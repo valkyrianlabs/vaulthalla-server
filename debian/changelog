@@ -1,3 +1,10 @@
+vaulthalla (1.28.1-1) unstable; urgency=high
+
+  * `vh health`: `--help` prints usage and `--json` is accepted (1.28.0 listed
+    findings for `--help` and refused `--json`).
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Sat, 28 Nov 2026 14:28:29 +0000
+
 vaulthalla (1.28.0-1) unstable; urgency=high
 
   * CLI: `--help`/`-h`/`-?` anywhere on a line is answered by the router with

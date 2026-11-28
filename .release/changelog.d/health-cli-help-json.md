@@ -1,1 +1,0 @@
-- `vh health`: `--help` prints usage and `--json` is accepted (1.28.0 listed findings for `--help` and refused `--json`).

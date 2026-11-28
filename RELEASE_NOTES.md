@@ -1,5 +1,15 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.28.1 -->
+## 1.28.1 — vh health: --help and --json
+
+_Released 2026-11-28_
+
+### Server health
+
+- `vh health --help` prints the command's usage, and `vh health --json` is accepted. In 1.28.0 `--help` listed the
+  findings and `--json` was refused.
+
 <!-- vl-release:entry version=1.28.0 -->
 ## 1.28.0 — Reconnect a mirror, and server health findings
 
