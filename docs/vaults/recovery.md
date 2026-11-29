@@ -23,7 +23,7 @@ File recovery is not a backup. Snapshots and local versions live on the same hos
 live in the same bucket. Keep a real recovery set as described in [Backup And Recovery](/vaults/backup-and-recovery).
 
 The same operations are in the CLI (`vh snapshot`, `vh recovery`, `vh vault recovery`, see the
-[command reference](/cli/command-reference#file-recovery)) and in the web console (see
+[command reference](/cli/recovery)) and in the web console (see
 [File Recovery In The Web Console](/web-console/recovery)). Both run the same checks.
 
 :::toc[On this page]{depth="3" theme="compact"}
@@ -650,7 +650,7 @@ The web console and the ws API report refusals with a stable code; the CLI print
 ## Related
 
 - [File Recovery In The Web Console](/web-console/recovery)
-- [Command Reference: File Recovery](/cli/command-reference#file-recovery)
+- [Command Reference: vh recovery](/cli/recovery)
 - [Managed Upstream Buckets](/vaults/upstream-buckets)
 - [Secrets And Key Export](/vaults/secrets-and-key-export)
 - [Backup And Recovery](/vaults/backup-and-recovery)

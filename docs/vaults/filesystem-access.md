@@ -72,7 +72,7 @@ The macOS server never mounts vaults: it has no FUSE bridge, does not use macFUS
 Without Desktop, or from scripts and other tools, use:
 
 - **The web console** for browsing, uploads, downloads, previews and shares.
-- **`vh fs`** for scripts and the command line. `vh fs ls`, `vh fs get` and `vh fs put` move files over the CLI socket with the same permissions as the console; downloads are written atomically and uploads are stored only when complete. See [Vault Files](/cli/command-reference#vault-files).
+- **`vh fs`** for scripts and the command line. `vh fs ls`, `vh fs get` and `vh fs put` move files over the CLI socket with the same permissions as the console; downloads are written atomically and uploads are stored only when complete. See [vh fs](/cli/fs).
 - **The S3 gateway** for tools and sync clients that speak S3. See [S3 Gateway](/s3-gateway).
 
 HTTP uploads on macOS stage in a private directory under the service's state root instead of going through a mount, so the console works fully without one.

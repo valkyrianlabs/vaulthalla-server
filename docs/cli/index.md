@@ -186,4 +186,4 @@ Use GPG recipients and files for exports whenever possible. Avoid pasting unencr
 
 ## Reference
 
-Use [Command Reference](/cli/command-reference) for the command families and examples.
+[Command Reference](/cli/command-reference) lists every namespace, with one reference page each: its commands, options, types and defaults.

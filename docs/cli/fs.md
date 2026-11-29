@@ -1,0 +1,132 @@
+---
+title: vh fs
+navTitle: fs
+description: Reference for vh fs - list, download, upload, create, move and delete vault files over the control socket, without a mount.
+order: 122
+status: published
+tags:
+  - cli
+  - reference
+---
+
+# vh fs
+
+`vh fs` reads and writes vault files without a mount, through the control socket. It is the command-line file path for
+hosts without a mount, which includes every Mac: the macOS server never mounts vaults, and Finder access belongs to
+Vaulthalla Desktop. It moves single files; for bulk transfers and sync clients use the S3 gateway.
+
+```bash
+vh fs ls <vault> <path> [--owner <user>]
+vh fs get <vault> <path> [-o <file>|-] [--owner <user>]
+vh fs put <vault> <local-file|-> <path> [--overwrite] [--owner <user>]
+vh fs mkdir <vault> <path> [--owner <user>]
+vh fs mv <vault> <from> <to> [--owner <user>]
+vh fs rm <vault> <path> [--recursive] [--owner <user>]
+```
+
+`vh` itself reads the local file (or standard input) for `put` and writes the local file for `get`; the daemon only
+ever sees the vault path. Permissions are the web console's: `ls` needs List, `get` needs Read, `put` needs Write on
+the new path (missing folders are created) and `--overwrite` needs Overwrite on the existing file. A path you can't
+read reports "permission denied" whether or not it exists. Removing someone's access stops their running transfer.
+`vh fs get` and `vh fs put` are never available to agents.
+
+::docs-table[vh fs exit codes]{kind="exit-codes"}
+| Code | Meaning |
+| --- | --- |
+| `0` | Done. |
+| `1` | `rm`: a folder that isn't empty, without `--recursive`. |
+| `64` | Invalid arguments. |
+| `65` | A damaged or incomplete transfer. |
+| `66` | No such file (local or, where you can read, in the vault). |
+| `69` | The vault is read-only here (a copy of another server's vault). |
+| `73` | The vault path exists (no `--overwrite`; for `mkdir` and `mv`, the path or destination), or the local output can't be written. |
+| `74` | Reading or writing a local file failed. |
+| `75` | Too many transfers in progress. |
+| `77` | Permission denied. |
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
+## Commands
+
+::docs-table[vh fs]{#vh-fs-commands kind="commands" from="cli:fs" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `ls` | `<vault> <path>` | `list` | read | List a directory in a vault (or show one file). |
+| `get` | `<vault> <path>` | `download` | read | Download a file from a vault. |
+| `put` | `<vault> <local> <path>` | `upload` | write | Upload a local file into a vault, encrypted like a web upload. |
+| `mkdir` | `<vault> <path>` |  | write | Create a folder in a vault. |
+| `mv` | `<vault> <from> <to>` | `move, rename` | write | Move or rename a file, link or folder in a vault. |
+| `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (restorable from there), folders and links are removed. |
+
+## `vh fs ls`
+
+::usage[vh fs ls <vault> <path> [--owner id|name]]
+
+::docs-table[vh fs ls]{kind="options" from="cli:fs ls" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs get`
+
+::usage[vh fs get <vault> <path> [--owner id|name] [--output <file>]]
+
+`get -o <file>` writes to a temporary file next to `<file>` and replaces `<file>` only when every byte arrived and the
+stored file passed its integrity check; anything else leaves `<file>` as it was. Without `-o`, the bytes go to standard
+output, and `vh` refuses to write them to a terminal unless you pass `-o -`.
+
+::docs-table[vh fs get]{kind="options" from="cli:fs get" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--output` | `-o` | `file` |  | Write to this local file (written by vh, atomically, only if the whole file arrived intact); - for stdout. |
+
+## `vh fs put`
+
+::usage[vh fs put <vault> <local> <path> [--owner id|name] [--overwrite]]
+
+A `put` stores nothing unless the whole file arrives, and a replacement fails if the file changed while uploading.
+
+::docs-table[vh fs put]{kind="options" from="cli:fs put" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--overwrite` |  | `flag` |  | Replace the file if it exists (needs the Overwrite permission on it). |
+
+## `vh fs mkdir`
+
+::usage[vh fs mkdir <vault> <path> [--owner id|name]]
+
+`mkdir`, `mv` and `rm` do what the web console's folder, move, rename and delete actions do, with the same permissions
+(Touch for a new folder; Rename within a folder, Move into another; Delete) and the same audit events. `mkdir` creates
+one folder in an existing one.
+
+::docs-table[vh fs mkdir]{kind="options" from="cli:fs mkdir" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs mv`
+
+::usage[vh fs mv <vault> <from> <to> [--owner id|name]]
+
+`mv` never replaces an entry at its destination.
+
+::docs-table[vh fs mv]{kind="options" from="cli:fs mv" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs rm`
+
+::usage[vh fs rm <vault> <path> [--owner id|name] [--recursive]]
+
+`rm` moves a file to the vault's trash, from where it can be restored; a folder is removed with its files going to the
+trash, and one that isn't empty needs `--recursive`.
+
+::docs-table[vh fs rm]{kind="options" from="cli:fs rm" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--recursive` | `-r` | `flag` |  | Remove a folder that isn't empty, with everything in it. |

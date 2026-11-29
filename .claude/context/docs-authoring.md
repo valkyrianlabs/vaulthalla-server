@@ -40,7 +40,7 @@ commands.
 
 `getting-started/` (installation = platform chooser, first-run, web-console) · `linux/` (index, installation,
 administration, troubleshooting) · `macos/` (index, installation, administration, troubleshooting) · `https/` (index,
-caddy, client-trust, nginx) · `web-console/` · `cli/` (incl. `command-reference.md`) · `vaults/` (local, S3/R2, sync,
+caddy, client-trust, nginx) · `web-console/` · `cli/` (`index.md`, the `command-reference.md` hub and one bound reference page per `vh` namespace; see `docs/facts.toml`) · `vaults/` (local, S3/R2, sync,
 filesystem access, encryption, secrets/key export, backup & recovery, S3 gateway) · `cost-control/` · `admin/` ·
 `sharing/` · `s3-gateway/` (8 pages) · `reference/` (runtime paths, configuration, platforms) · `troubleshooting/`
 (general only; install/service problems are per platform). Moved pages keep their old route in `redirectFrom`

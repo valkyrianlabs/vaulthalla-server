@@ -1,0 +1,265 @@
+---
+title: vh mirror
+navTitle: mirror
+description: Reference for vh mirror - mirror a vault between this server and a linked one, accept offers, handle held changes, switch or take over the core.
+order: 126
+status: published
+tags:
+  - cli
+  - reference
+---
+
+# vh mirror
+
+`vh mirror` keeps a copy of a vault on a [linked server](/cli/peer). One server is the vault's core; the other holds a
+copy and the vault's keys. Changes made on the copy are sent to the core, which may refuse them: a refused change is
+*held* on the copy, with its reason, until a super admin retries, saves or discards it. Most commands are for super
+admins and are recorded in the audit trail.
+
+```bash
+vh mirror add <vault> --to <peer>              # on the core
+vh mirror pending                              # on the other server
+vh mirror accept <offer>
+vh mirror list
+vh mirror held
+vh mirror switch <vault>                       # move the core role by agreement
+vh mirror detach <vault>                       # keep a copy as a standalone vault
+```
+
+When the core is gone for good, `vh mirror takeover` makes the copy the core; `vh mirror relink` mirrors a vault again
+with a server that still holds it and resolves how the two trees drifted.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
+## Commands
+
+::docs-table[vh mirror]{#vh-mirror-commands kind="commands" from="cli:mirror" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `add` | `<vault>` | `start` | write | Start mirroring one of this server's vaults to a linked server: this server stays the vault's core, the other gets a copy and the vault's keys. |
+| `pending` |  | `offers` | read | List the vaults linked servers offer this server that wait for a super admin's answer, and the relinks they ask of this server's vaults (vh mirror relink `<vault>` --accept \| --decline \| --approve): who asks, which vault, what accepting lets them see, the outcome to approve. |
+| `accept` | `<offer>` |  | write | Accept an offer: the other server then sends the vault's keys, this server proves each against the key it pinned when the servers were linked, and creates the vault (empty until its tree is copied). |
+| `decline` | `<offer>` |  | write | Decline an offer; the other server is told. |
+| `cancel` | `<vault>` | `remove` | destructive | End a vault's mirror, at any step. |
+| `list` |  | `ls` | read | List the mirrored vaults here (this server's role, the linked server, the grant), the starts in progress, and the vaults detached here (standalone now; the re-key pass is recommended). |
+| `info` | `<vault>` | `status, show` | read | Show one vault's mirror: this server's role, the linked server, the state, the grant and what step a start is at. |
+| `accept-all` | `<peer> <state>` |  | write | Whether this server accepts every vault a linked server offers without asking (off by default). |
+| `mirror-all` | `<peer> <state>` |  | write | On the core: whether this server mirrors every vault it owns to a linked server, new ones included (off by default). |
+| `keep-removed` | `<peer> <state>` |  | write | Whether this server keeps the vaults a linked server (their core) removes: with it on, a removal the core asks for leaves the copy here as an orphaned copy (off by default). |
+| `held` |  |  | read | List the changes made here to a vault this server mirrors that its core refused (held: the entry went back to the core's state and the change is kept, with the reason) or turned into a conflict copy. |
+| `discard` | `<held>` |  | destructive | Drop a held change (or dismiss a conflict copy's record); nothing in the vault changes. |
+| `retry` | `<held>` |  | write | Send a held change to the vault's core again, as the person who made it (after the core's grant changed, say); it comes back in the log, or is held again. |
+| `save` | `<held> <dest>` |  | read | Save the person's version of a held write (decrypted) to a local file; nothing in the vault changes. |
+| `detach` | `<vault>` |  | write | Leave a mirror with its files: a copy of another server's vault held here (live, stopped, diverged, expired or orphaned; link up, down or gone) becomes a standalone vault on this server, without asking the core, which is told when it is reachable. |
+| `versions` | `<vault> <state>` |  | write | Whether this server keeps versions of what a vault's core replaces or deletes (a vault held here as another server's mirror; off by default): before the core's change is applied here, the file's prior version is kept, bounded by the limits (when turning it on, unset ones default to the last 10 versions per file for 30 days; 0 is no limit of that kind). |
+| `resync` | `<vault>` |  | write | Start a copy that stopped (diverged, expired or stopped) over from its core's tree, without making it again: files whose bytes are here already are not fetched; changes still pending, this server's version of a file the core's replaces and anything the core's tree does not hold are kept as held changes (vh mirror held). |
+| `switch` | `<vault>` |  | write | Move a mirrored vault's core role to the other server by agreement, asked on either server: the core stops taking changes (the vault is read-only on both servers for moments), the mirror applies its last change with the same digest and nothing pending, then the roles swap in the next term. |
+| `takeover` | `<vault>` |  | write | On a mirror whose core is gone or cannot be reached: take over as the vault's core. |
+| `relink` | `<vault>` | `reconnect` | write | Mirror a vault again with a linked server that holds it too since a mirror between them ended (detached, the core ended it or the servers were unlinked, an old core rejoining or forked after a take over), and resolve how the two trees drifted. |
+
+## `vh mirror add`
+
+::usage[vh mirror add <vault> --to <server> [--json]]
+
+::docs-table[vh mirror add]{kind="options" from="cli:mirror add" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--to` |  | `server` |  | yes | The linked server to mirror it to. |
+| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+
+## `vh mirror pending`
+
+::usage[vh mirror pending [--json]]
+
+::docs-table[vh mirror pending]{kind="options" from="cli:mirror pending" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror accept`
+
+::usage[vh mirror accept <offer> [--json]]
+
+::docs-table[vh mirror accept]{kind="options" from="cli:mirror accept" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror decline`
+
+::usage[vh mirror decline <offer> [--json]]
+
+::docs-table[vh mirror decline]{kind="options" from="cli:mirror decline" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror cancel`
+
+::usage[vh mirror cancel <vault> [--offer <offer>] [--remove-copy] [--json]]
+
+::docs-table[vh mirror cancel]{kind="options" from="cli:mirror cancel" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--offer` |  | `offer` |  | The offer's number or uid instead of a vault. |
+| `--remove-copy` |  | `flag` |  | On the core: ask the mirror to remove its copy (it keeps it, orphaned, without this or when it keeps removed vaults). |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror list`
+
+::usage[vh mirror list [--json]]
+
+::docs-table[vh mirror list]{kind="options" from="cli:mirror list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror info`
+
+::usage[vh mirror info <vault> [--json]]
+
+::docs-table[vh mirror info]{kind="options" from="cli:mirror info" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror accept-all`
+
+::usage[vh mirror accept-all <peer> <state> [--json]]
+
+::docs-table[vh mirror accept-all]{kind="options" from="cli:mirror accept-all" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror mirror-all`
+
+::usage[vh mirror mirror-all <peer> <state> [--json]]
+
+::docs-table[vh mirror mirror-all]{kind="options" from="cli:mirror mirror-all" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror keep-removed`
+
+::usage[vh mirror keep-removed <peer> <state> [--json]]
+
+::docs-table[vh mirror keep-removed]{kind="options" from="cli:mirror keep-removed" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror held`
+
+::usage[vh mirror held [--vault <vault>] [--all] [--json]]
+
+::docs-table[vh mirror held]{kind="options" from="cli:mirror held" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--vault` |  | `vault` |  | One vault only (its number here). |
+| `--all` |  | `flag` |  | Include the ones discarded or retried. |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror discard`
+
+::usage[vh mirror discard <held> [--json]]
+
+::docs-table[vh mirror discard]{kind="options" from="cli:mirror discard" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror retry`
+
+::usage[vh mirror retry <held> [--json]]
+
+::docs-table[vh mirror retry]{kind="options" from="cli:mirror retry" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror save`
+
+::usage[vh mirror save <held> <dest>]
+
+## `vh mirror detach`
+
+::usage[vh mirror detach <vault> [options]]
+
+::docs-table[vh mirror detach]{kind="options" from="cli:mirror detach" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `user` |  | The new owner: a sign-in account here (default: you). |
+| `--name` |  | `name` |  | With --copy: the new vault's name (default: "`<name>` copy"). |
+| `--dry-run` | `--preview` | `flag` |  | Show what detaching would give, and change nothing. |
+| `--copy` |  | `flag` |  | Write a new, separate vault from the held copy instead, which stays as it is. |
+| `--status` |  | `flag` |  | With --copy: the newest copy's progress. |
+| `--cancel` |  | `flag` |  | With --copy: stop the running copy and remove its partial vault. |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror versions`
+
+::usage[vh mirror versions <vault> <state> [--keep-last <n>] [--max-age-days <days>] [--quota-bytes <bytes>] [--json]]
+
+::docs-table[vh mirror versions]{kind="options" from="cli:mirror versions" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--keep-last` |  | `n` |  | Versions kept per file. |
+| `--max-age-days` |  | `days` |  | Days a version is kept. |
+| `--quota-bytes` |  | `bytes` |  | Bytes the vault's versions may take. |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror resync`
+
+::usage[vh mirror resync <vault> [--json]]
+
+::docs-table[vh mirror resync]{kind="options" from="cli:mirror resync" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror switch`
+
+::usage[vh mirror switch <vault> [--accept-no-access] [--json]]
+
+::docs-table[vh mirror switch]{kind="options" from="cli:mirror switch" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--accept-no-access` |  | `flag` |  | Go ahead even though the old core would hold no role on the vault on its new core (its people could not read it there until one is set). |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh mirror takeover`
+
+::usage[vh mirror takeover <vault> --confirm <name> [--json]]
+
+::docs-table[vh mirror takeover]{kind="options" from="cli:mirror takeover" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--confirm` |  | `name` |  | yes | The vault's name, typed exactly. |
+| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+
+## `vh mirror relink`
+
+::usage[vh mirror relink <vault> [options]]
+
+::docs-table[vh mirror relink]{kind="options" from="cli:mirror relink" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--with` |  | `server` |  | The linked server holding the vault too. |
+| `--keep` |  | `side` |  | The hard override: this or theirs, whose tree wins everywhere. |
+| `--choose` |  | `choices` |  | Choices: uid=this\|theirs\|both\|default, kind:`<kind>`=..., all=... (comma-separated). |
+| `--core` |  | `side` |  | Which server becomes the core: this or theirs. |
+| `--default` |  | `choice` |  | The choice for entries left unset: this, theirs, both or core. |
+| `--show` |  | `kind` |  | List the drifted entries of one kind (or all). |
+| `--offset` |  | `n` |  | With --show or --review: skip this many entries. |
+| `--confirm` |  | `name` |  | The vault's name, typed exactly (to apply). |
+| `--review` |  | `flag` |  | Compare and list the drifted entries to choose for each. |
+| `--apply` |  | `flag` |  | Carry the saved plan out. |
+| `--status` |  | `flag` |  | The plan or the relink running, without comparing again. |
+| `--discard` |  | `flag` |  | End the relink here: the plan, or the request (the other server is told). |
+| `--accept` |  | `flag` |  | Asked by a linked server: let it compare its copy with this vault (names, places, hashes; no contents). |
+| `--decline` |  | `flag` |  | Asked by a linked server: decline its request or its outcome (nothing changes on either server). |
+| `--approve` |  | `flag` |  | Asked by a linked server: approve the outcome it proposes (with --confirm `<name>`). |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
