@@ -7,3 +7,10 @@
 [[source]]
 name = "cli"
 run = ["python3", "docs/_tools/cli-facts.py"]
+
+# config.yaml keys: `@fact config:<key>` beside the member that holds the built-in default. The literal
+# the member is initialised with is the fact's `default`.
+[[source]]
+name = "config"
+scan = ["core/include/config/Config.hpp"]
+literal = "default"
