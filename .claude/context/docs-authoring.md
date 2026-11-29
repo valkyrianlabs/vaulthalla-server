@@ -26,6 +26,11 @@ one with `npx payload-markdown@<version> skill check` instead.
   `theme="warning"` or the legacy `title=""`.
 - Reference tables (config keys, exit codes, commands, options) get a `::docs-table[Caption]{kind="…"}` line above the
   pipe table (kinds and header aliases: `.claude/skills/payload-markdown/reference/directive-spec.json`).
+- Source-bound tables: rows of a `docs-table` with `from="cli:…"` or `from="config:"` are checked against the source
+  by `pmdocs facts check` (CI build job, after the build; sources in `docs/facts.toml`). CLI facts come from
+  `build/core/usage.json` (`ninja -C build core/usage.json`), config defaults from `@fact config:<key>` markers in
+  `core/include/config/Config.hpp`. Drift means fix the registry or the marker, not the cell; `pmdocs facts scaffold
+  cli:<command>` prints a ready table for a new command.
 - Validate with `python3 .claude/skills/payload-markdown/scripts/check_payload_markdown_doc.py <files>`,
   then `pmdocs validate --source server`. CI's `docs-validate` job runs the latter, and `docs-publish` pushes with
   `--strict`: the site renders every page with payload-markdown and rejects the sync on any warning or error

@@ -65,6 +65,15 @@ jobs:
       - uses: ./.github/actions/runner
         with:
           test: 'true'
+      # The docs' source-bound reference tables (docs/facts.toml) against the usage registry this build wrote
+      # (build/core/usage.json) and the config defaults in core/include/config/Config.hpp. pmdocs >= 1.4.2 (CI image).
+      - name: Check source-bound docs tables
+        run: |
+          if [[ "$(pmdocs --help)" != *"pmdocs facts"* ]]; then
+            echo "::error::$(pmdocs --version) has no 'facts' command: the CI image (ci/Containerfile) needs pmdocs >= 1.4.2."
+            exit 1
+          fi
+          pmdocs facts check
 
   web:
     name: Web console (typecheck, lint, build, budgets)
