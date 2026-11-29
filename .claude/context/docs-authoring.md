@@ -21,7 +21,7 @@ don't hand-edit them. `pmdocs skill check` reports drift (validate/plan also war
   `debian/control`). Rules: `.claude/skills/payload-markdown-docs/reference/stack-toml.md`.
 - Never commit generated AI exports (`llms.txt`, `llms-full.txt`, `index.ai.yml|yaml`).
 - Validate with `python3 .claude/skills/payload-markdown/scripts/check_payload_markdown_doc.py <files>`,
-  then `pmdocs validate --source docs`. CI's `docs-validate` job runs the latter, and `docs-publish` pushes it.
+  then `pmdocs validate --source server`. CI's `docs-validate` job runs the latter, and `docs-publish` pushes it.
 
 ## Sections
 

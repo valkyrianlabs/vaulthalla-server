@@ -30,7 +30,7 @@ awk '/^```text$/{f=1;next} /^```$/{f=0} f' SECURITY_AUDIT_PROMPT.md | xclip -sel
 ```
 
 Expect the audit to take a while: the repository includes a C++ daemon, a web console, packaging, installers and
-release tooling. Then continue with the [installation guide](https://vaulthalla.io/docs/getting-started/installation).
+release tooling. Then continue with the [installation guide](https://vaulthalla.io/docs/server/getting-started/installation).
 
 ## The prompt
 

@@ -31,7 +31,7 @@ These profiles are helpful shortcuts, not a substitute for subsystem-specific ju
 
 ## Docs-Only Changes
 
-Docs are validated in the release pipeline with `pmdocs validate --source docs`. Locally, run:
+Docs are validated in the release pipeline with `pmdocs validate --source server`. Locally, run:
 
 ```bash
 bash tools/dev/verify.sh docs   # Payload Markdown checks on changed pages, then pmdocs validate when installed

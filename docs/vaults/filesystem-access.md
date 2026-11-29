@@ -63,13 +63,13 @@ An unknown value refuses to start rather than silently becoming another mode. On
 
 ## On macOS
 
-The macOS server never mounts vaults: it has no FUSE bridge, does not use macFUSE, and Finder shows no Vaulthalla volume from it. Finder integration belongs to Vaulthalla Desktop, a separate app for each Mac user that is in development: it will show the vaults you choose in Finder through Apple's File Provider, with every operation checked by the server under your own Vaulthalla account. Until it ships, Vaulthalla does not offer Finder access on a Mac. `vh status` says so on its mount line:
+The macOS server never mounts vaults: it has no FUSE bridge, does not use macFUSE, and Finder shows no Vaulthalla volume from it. Finder access comes from Vaulthalla Desktop, a separate app for each Mac user: it shows the vaults you choose in Finder through Apple's File Provider, with every operation checked by the server under your own Vaulthalla account. It works with a server on the same Mac or on another machine; see [Vaulthalla Desktop: Finder](https://vaulthalla.io/docs/desktop/finder). `vh status` says so on its mount line:
 
 ```text
   mount: disabled -> disabled — the server never mounts on this platform; Finder access is provided by Vaulthalla Desktop
 ```
 
-Use these instead:
+Without Desktop, or from scripts and other tools, use:
 
 - **The web console** for browsing, uploads, downloads, previews and shares.
 - **`vh fs`** for scripts and the command line. `vh fs ls`, `vh fs get` and `vh fs put` move files over the CLI socket with the same permissions as the console; downloads are written atomically and uploads are stored only when complete. See [Vault Files](/cli/command-reference#vault-files).

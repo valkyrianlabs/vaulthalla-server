@@ -13,12 +13,12 @@
 
 Vaulthalla is sovereignty-first, encrypted, self-hosted storage for hardware you own. It is a compiled C++ daemon,
 not a web app bolted onto a database: file contents are encrypted before they reach a disk or (by default) a bucket,
-whose provider still sees file and folder names; one permission model governs the web console, the `vh` CLI, the
-S3-compatible gateway and (on Linux) a real filesystem mount; and vaults sync to S3-compatible providers under budgets
-you set. It is a rapidly maturing alternative to tools like Nextcloud and MinIO, and it runs on Linux servers and
+where a new encrypted vault stores only opaquely named objects; one permission model governs the web console, the
+`vh` CLI, the S3-compatible gateway and (on Linux) a real filesystem mount; and vaults sync to S3-compatible
+providers under budgets you set. It is a rapidly maturing alternative to tools like Nextcloud and MinIO, and it runs on Linux servers and
 Apple Silicon Macs.
 
-> 📖 **Documentation: [vaulthalla.io/docs](https://vaulthalla.io/docs)** covers installation on both platforms,
+> 📖 **Documentation: [vaulthalla.io/docs/server](https://vaulthalla.io/docs/server)** covers installation on both platforms,
 > HTTPS, administration, storage, sharing, the S3 gateway, the CLI, backup and troubleshooting.
 
 ## Platforms
@@ -26,7 +26,7 @@ Apple Silicon Macs.
 | Platform | Architecture | Install | Status |
 | --- | --- | --- | --- |
 | Linux: Ubuntu 24.04 LTS (tested), Debian family | amd64 | Valkyrian Labs APT repository `apt.valkyrianlabs.com` (alias `apt.vaulthalla.sh`) | Production |
-| macOS 14 Sonoma or later | Apple Silicon (arm64) | Installer package or Homebrew cask | New: [see what is not supported yet](https://vaulthalla.io/docs/macos) |
+| macOS 14 Sonoma or later | Apple Silicon (arm64) | Installer package or Homebrew cask | New: [see what is not supported yet](https://vaulthalla.io/docs/server/macos) |
 
 Intel Macs, Windows and ARM Linux are not supported.
 
@@ -46,7 +46,7 @@ curl -fsSL https://apt.vaulthalla.sh/install.sh | bash
 
 Add `-s -- --interactive` after `bash` to choose an install profile and the Linux user who administers Vaulthalla.
 The installer adds the signed APT repository, installs the `vaulthalla` package with PostgreSQL and nginx, and starts
-the services. Upgrades arrive through `apt upgrade`. Guide: [Install On Linux](https://vaulthalla.io/docs/linux/installation).
+the services. Upgrades arrive through `apt upgrade`. Guide: [Install On Linux](https://vaulthalla.io/docs/server/linux/installation).
 
 ### macOS
 
@@ -60,7 +60,7 @@ brew install --cask valkyrianlabs/tap/vaulthalla-server   # server only, for hea
 run `sudo installer -pkg vaulthalla-<version>-arm64.pkg -target /`. The package is self-contained (it bundles
 PostgreSQL, Node and Caddy), sets up a hidden `_vaulthalla` service account and its LaunchDaemons, and enrolls you as
 the CLI administrator. It is signed by Valkyrian Labs LLC and notarized by Apple, so it also opens from Finder. Guide:
-[Install On macOS](https://vaulthalla.io/docs/macos/installation).
+[Install On macOS](https://vaulthalla.io/docs/server/macos/installation).
 
 ## First Run
 
@@ -83,8 +83,11 @@ the CLI administrator. It is signed by Valkyrian Labs LLC and notarized by Apple
 ![Vaulthalla web 'vaults' dashboard](https://media.vaulthalla.io/vaulthalla-web-ultrawide-vault-preview-10-11-26.png)
 
 - **Encrypted at rest, always.** Every vault is AES-256-GCM with per-vault keys; master keys are sealed by the host's
-  TPM2 on Linux (or a managed software TPM on VPS hosts). For S3/R2 vaults with upstream encryption (the default), file
-  contents are encrypted before upload. File and folder names are visible to your storage provider.
+  TPM2 on Linux (or a managed software TPM on VPS hosts) and by the Secure Enclave on macOS. For S3/R2 vaults with
+  upstream encryption and the opaque layout (both the default for new vaults since 1.22.1), your storage provider only
+  ever sees encrypted, opaquely named objects. It can't see your file names, folders or contents. It can see how many
+  objects you store, their sizes and when they change. Vaults created before 1.22 keep file and folder names visible
+  to the provider until `vh vault migrate-layout`.
 - **A real filesystem on Linux.** Vaults mount at `/mnt/vaulthalla` through a native FUSE driver, governed by the same
   permissions as everything else.
 - **Local or S3-backed storage.** Keep vaults on local disks or sync them to S3-compatible providers such as Cloudflare
@@ -102,17 +105,16 @@ the CLI administrator. It is signed by Valkyrian Labs LLC and notarized by Apple
 | | Feature |
 | --- | --- |
 | **Production** | Linux package, systemd services, FUSE mount, TPM2 key sealing, nginx/Certbot integration; encrypted local and S3/R2 vaults; sync (cache, sync, mirror); request and price budgets; RBAC; sharing; S3 gateway; web console; `vh` |
-| **New** | macOS: installer package and Homebrew cask, launchd services, bundled PostgreSQL, `vh setup caddy`; `vh fs` for file access over the CLI (the CLI file path on macOS, where the server never mounts) |
+| **New** | macOS: signed and notarized installer package and Homebrew cask, launchd services, bundled PostgreSQL, Secure Enclave key sealing, `vh setup caddy`; `vh fs` for file access over the CLI; Finder access through [Vaulthalla Desktop](https://vaulthalla.io/docs/desktop) (the server itself never mounts on macOS) |
 | **Experimental** | Hardware video encoding in the optional `vaulthalla-preview-media` package (software encoding is the tested path) |
-| **Planned** | Finder access on macOS through Vaulthalla Desktop's File Provider (the server itself never mounts on macOS), Secure Enclave key sealing on macOS (macOS keys are currently protected by file permissions and FileVault), an Apple-signed package, a native Mac app |
 
-The full list of platform differences is in [Platform Comparison](https://vaulthalla.io/docs/reference/platforms).
+The full list of platform differences is in [Platform Comparison](https://vaulthalla.io/docs/server/reference/platforms).
 
 ## Status
 
 Vaulthalla moves quickly and releases often. Check the [release notes](RELEASE_NOTES.md) before upgrading. Builds from
 source are for development only; production installs use the APT package on Linux and the installer package or
-Homebrew cask on macOS. Contributors start at [Development Setup](https://vaulthalla.io/docs/contributors/development-setup).
+Homebrew cask on macOS. Contributors start at [Development Setup](https://vaulthalla.io/docs/server/contributors/development-setup).
 
 ## Support
 

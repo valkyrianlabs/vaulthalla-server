@@ -126,7 +126,7 @@ run_docs() {
   if [[ "${#files[@]}" -eq 0 ]]; then mapfile -t files < <(find docs -name '*.md' | LC_ALL=C sort); fi
   log "payload-markdown checker on ${#files[@]} file(s)"
   python3 "$checker" "${files[@]}"
-  if command -v pmdocs >/dev/null; then log "pmdocs validate --source docs"; pmdocs validate --source docs
+  if command -v pmdocs >/dev/null; then log "pmdocs validate --source server"; pmdocs validate --source server
   else warn "pmdocs not installed; skipped package validation"; fi
 }
 

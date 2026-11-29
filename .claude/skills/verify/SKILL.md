@@ -24,7 +24,7 @@ bash tools/dev/verify.sh core web   # explicit profiles
 | `release` | `vlr check` + `vlr version check` (release.toml, staged `.release/` docs, version targets) | seconds |
 | `packaging` | `tools/contracts` (packaging, maintainer scripts, migrations, release workflow) + `tools/lab/tests`, with minimum test counts | seconds |
 | `lifecycle` | `deploy/lifecycle` unit tests (minimum test count) | seconds |
-| `docs` | payload-markdown checker on changed docs (or all), then `pmdocs validate --source docs` | seconds |
+| `docs` | payload-markdown checker on changed docs (or all), then `pmdocs validate --source server` | seconds |
 | `shell` | `bash -n` (+ shellcheck if installed) on changed `bin/`, `web/bin/`, and maintainer scripts | seconds |
 | `integration` | `make itest`: Tier A proofs as an isolated private instance (sudo; never touches the dev install) | ~10 s once built |
 | `all` | every profile except `integration` | |
