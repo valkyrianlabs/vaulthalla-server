@@ -66,6 +66,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
         Flag::WithAliases("enforce-budget-for-local-requests", "Count local/cache hits against gateway key budgets", {"enforce-budget-for-local-requests"}),
         jsonFlag
     };
+    create->description = "Create an inbound gateway credential (an access key and its secret, printed once) for a user: user-access follows that user's own permissions, vault-allowlist limits it to selected vaults with a default vault role, global needs an admin principal.";
     create->examples = {
         {"vh s3-gateway creds create laptop --json", "Create a user-access key and print the secret once."},
         {"vh s3-gateway creds create laptop --enforce-budget-for-local-requests", "Create a key that counts local/cache hits against gateway budgets."},
@@ -78,6 +79,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
     list->effect = CommandEffect::Read;
     list->optional = {Optional::ManyToOne("user", "Filter by user name or ID", {"user", "u"}, "user")};
     list->optional_flags = {jsonFlag};
+    list->description = "List the gateway credentials you may see, with their scope and expiry. Secrets are never shown.";
     list->examples = {{"vh s3-gateway creds list", "List gateway credentials visible to the caller."}};
 
     auto revoke = build(cmd->weak_from_this());
@@ -85,6 +87,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
     revoke->effect = CommandEffect::Destructive;
     revoke->positionals = {Positional::Alias("access_key_or_name", "Access key ID or credential name", "access-key-or-name")};
     revoke->optional = {Optional::ManyToOne("user", "User name or ID when revoking by name", {"user", "u"}, "user")};
+    revoke->description = "Revoke a gateway credential: requests signed with it are refused from now on.";
     revoke->examples = {{"vh s3-gateway creds revoke VH...", "Revoke a gateway credential."}};
 
     auto scope = build(cmd->weak_from_this());
@@ -96,6 +99,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
     scopeShow->aliases = {"show"};
     scopeShow->effect = CommandEffect::Read;
     scopeShow->optional_flags = {jsonFlag};
+    scopeShow->description = "Show a credential's final policy: its scope, principal, vaults, default role and upstream profile.";
     scopeShow->examples = {{"vh s3-gateway creds scope backup show", "Show final credential policy for a credential."}};
 
     auto scopeSet = build(scope->weak_from_this());
@@ -122,6 +126,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
         Flag::WithAliases("enforce-budget-for-local-requests", "Count local/cache hits against gateway key budgets", {"enforce-budget-for-local-requests"}),
         Flag::WithAliases("no-enforce-budget-for-local-requests", "Do not count local/cache hits against gateway key budgets", {"no-enforce-budget-for-local-requests"})
     };
+    scopeSet->description = "Change a credential's policy: its scope, principal, lifetime, default vault role, the upstream profile its CreateBucket uses and whether local and cache hits count against its budget.";
     scopeSet->examples = {
         {"vh s3-gateway creds scope backup set --scope vault-allowlist", "Change credential scope mode."},
         {"vh s3-gateway creds scope backup set --enforce-budget-for-local-requests", "Enable synthetic local/cache gateway budget accounting."},
@@ -144,6 +149,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
         Flag::WithAliases("delete", "Allow Delete operations", {"delete"}),
         Flag::WithAliases("admin", "Allow bucket admin operations", {"admin"}),
     };
+    allowVault->description = "Compatibility shorthand: add one vault to a credential's allowlist with boolean operation flags, still subject to the principal's permissions. Prefer --scope vault-allowlist with a default role.";
     allowVault->examples = {
         {"vh s3-gateway creds scope backup allow-vault photos --read --write",
          "Allow read/write access to one vault, still subject to RBAC."}
@@ -153,6 +159,7 @@ std::shared_ptr<CommandUsage> creds(const std::weak_ptr<CommandUsage>& parent) {
     revokeVault->aliases = {"revoke-vault"};
     revokeVault->effect = CommandEffect::Destructive;
     revokeVault->positionals = {Positional::Alias("vault", "Vault ID or name to revoke", "vault")};
+    revokeVault->description = "Remove one vault from a credential's allowlist.";
     revokeVault->examples = {{"vh s3-gateway creds scope backup revoke-vault photos", "Remove one vault from the allowlist."}};
 
     scope->subcommands = {scopeShow, scopeSet, allowVault, revokeVault};
@@ -248,6 +255,7 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
     list->aliases = {"list", "ls"};
     list->effect = CommandEffect::Read;
     list->optional_flags = {jsonFlag};
+    list->description = "List the gateway's bucket bindings.";
     list->examples = {{"vh s3-gateway bucket list", "List bound gateway buckets."}};
 
     auto bind = build(cmd->weak_from_this());
@@ -260,12 +268,14 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("mode", "Bucket mode: local, remote_cache, or remote_proxy", {"mode"}, "mode")
     };
     bind->optional_flags = {Flag::WithAliases("api_exclusive", "Mark binding API-exclusive", {"api-exclusive"})};
+    bind->description = "Expose an existing vault through the gateway as a bucket of this name.";
     bind->examples = {{"vh s3-gateway bucket bind photos --vault 12 --mode local", "Expose vault 12 as bucket photos."}};
 
     auto unbind = build(cmd->weak_from_this());
     unbind->aliases = {"unbind"};
     unbind->effect = CommandEffect::Destructive;
     unbind->positionals = {Positional::Alias("bucket", "Gateway bucket name", "bucket")};
+    unbind->description = "Remove a bucket binding. The vault and its files are untouched.";
     unbind->examples = {{"vh s3-gateway bucket unbind photos", "Remove a gateway bucket binding."}};
 
     auto createLocal = build(cmd->weak_from_this());
@@ -276,6 +286,7 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("owner", "Owner name or ID", {"owner"}, "user"),
         Optional::ManyToOne("quota", "Vault quota size", {"quota"}, "size")
     };
+    createLocal->description = "Create a local encrypted vault and bind it as a bucket of this name.";
     createLocal->examples = {{"vh s3-gateway bucket create-local archive --quota 500G", "Create and bind a local encrypted bucket."}};
 
     auto createRemoteCache = build(cmd->weak_from_this());
@@ -296,6 +307,7 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
                           "Accept the waiver for storing upstream data unencrypted over existing data",
                           {"accept-decryption-waiver"})
     };
+    createRemoteCache->description = "Create an API-exclusive cache bucket backed by an upstream S3 or R2 bucket, encrypted before upload unless --no-encrypt.";
     createRemoteCache->examples = {
         {"vh s3-gateway bucket create-remote-cache edge --api-key r2-main --upstream-bucket origin --encrypt",
          "Create an API-exclusive smart-cache gateway bucket backed by an upstream S3/R2 bucket."}
@@ -308,6 +320,7 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
     backfill->optional_flags = {
         Flag::WithAliases("calculate_etags", "Read local object bodies to calculate plaintext MD5 ETags", {"calculate-etags"})
     };
+    backfill->description = "Fill in the gateway's object metadata for a bucket's existing files, from local files or the remote index (--calculate-etags reads the bodies for MD5 ETags).";
     backfill->examples = {
         {"vh s3-gateway bucket backfill photos", "Backfill gateway object metadata from local files or the remote index."}
     };
@@ -334,6 +347,7 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Flag::WithAliases("no_require_verified_catalog", "Allow unverified provider pricing catalogs", {"no-require-verified-catalog"}),
         Flag::WithAliases("allow_stale_catalog", "Allow stale provider pricing catalogs", {"allow-stale-catalog"})
     };
+    setKey->description = "Set the admin-managed monthly price budget of one gateway credential.";
     setKey->examples = {{"vh s3-gateway budget set-key backup --monthly 5 --mode enforce", "Set an admin-managed monthly cap for one key."}};
 
     auto setKeyVault = build(cmd->weak_from_this());
@@ -352,6 +366,7 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Flag::WithAliases("no_require_verified_catalog", "Allow unverified provider pricing catalogs", {"no-require-verified-catalog"}),
         Flag::WithAliases("allow_stale_catalog", "Allow stale provider pricing catalogs", {"allow-stale-catalog"})
     };
+    setKeyVault->description = "Set the monthly price budget of one gateway credential on one vault.";
     setKeyVault->examples = {
         {"vh s3-gateway budget set-key-vault backup --vault photos --monthly 2 --mode enforce",
          "Set a monthly cap for one key/vault pair you can manage."}
@@ -365,12 +380,14 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("vault", "Vault ID or name", {"vault"}, "vault")
     };
     list->optional_flags = {jsonFlag};
+    list->description = "List gateway price budget policies, for every credential you may see or for one (--key).";
     list->examples = {{"vh s3-gateway budget list --key backup", "List gateway budget policies for one key."}};
 
     auto disableKey = build(cmd->weak_from_this());
     disableKey->aliases = {"disable-key"};
     disableKey->effect = CommandEffect::Write;
     disableKey->positionals = {Positional::Alias("access_key_or_name", "Access key ID or credential name", "access-key-or-name")};
+    disableKey->description = "Disable a credential's per-key price budget policy.";
     disableKey->examples = {{"vh s3-gateway budget disable-key backup", "Disable the admin-managed per-key budget policy."}};
 
     auto disableKeyVault = build(cmd->weak_from_this());
@@ -378,6 +395,7 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
     disableKeyVault->effect = CommandEffect::Write;
     disableKeyVault->positionals = {Positional::Alias("access_key_or_name", "Access key ID or credential name", "access-key-or-name")};
     disableKeyVault->required = {Option::Single("vault", "Vault ID or name", "vault", "vault")};
+    disableKeyVault->description = "Disable a credential's price budget policy on one vault.";
     disableKeyVault->examples = {{"vh s3-gateway budget disable-key-vault backup --vault photos", "Disable the key/vault budget policy."}};
 
     auto ledger = build(cmd->weak_from_this());
@@ -389,6 +407,7 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("limit", "Maximum rows", {"limit"}, "N")
     };
     ledger->optional_flags = {jsonFlag};
+    ledger->description = "List recent gateway budget ledger rows: what requests were charged to which policy.";
     ledger->examples = {{"vh s3-gateway budget ledger --key backup --limit 25", "Show recent gateway budget ledger rows."}};
 
     auto status = build(cmd->weak_from_this());
@@ -400,6 +419,7 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("limit", "Maximum ledger rows", {"limit"}, "N")
     };
     status->optional_flags = {jsonFlag};
+    status->description = "Show gateway budget policies with their usage and ledger state.";
     status->examples = {{"vh s3-gateway budget status --key backup", "Show policy, usage, and ledger status for one key."}};
 
     cmd->subcommands = {setKey, setKeyVault, list, disableKey, disableKeyVault, ledger, status};
@@ -444,6 +464,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     list->aliases = {"list", "ls"};
     list->effect = CommandEffect::Read;
     list->optional_flags = {jsonFlag};
+    list->description = "List the upstream profiles and the server's default profile.";
     list->examples = {{"vh s3-gateway upstream list", "List upstream profiles and the server default."}};
 
     auto show = build(cmd->weak_from_this());
@@ -451,6 +472,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     show->effect = CommandEffect::Read;
     show->positionals = {profilePos};
     show->optional_flags = {jsonFlag};
+    show->description = "Show one upstream profile and the credentials that use it.";
     show->examples = {{"vh s3-gateway upstream show vl-b2", "Show one profile and the credentials that use it."}};
 
     auto create = build(cmd->weak_from_this());
@@ -461,6 +483,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
                                        "api-key", "api-key")};
     create->optional = settings();
     create->optional_flags = encryptFlags();
+    create->description = "Create an upstream profile: the API key (with provider administration) and the S3 vault settings for the buckets a CreateBucket through the gateway creates.";
     create->examples = {
         {"vh s3-gateway upstream create vl-b2 --api-key b2-main --no-encrypt --sync-strategy mirror --on-sync-conflict keep_local",
          "Buckets created through this profile mirror to a Backblaze B2 bucket of the same name, unencrypted."},
@@ -477,6 +500,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     update->optional.push_back(Optional::ManyToOne("api_key", "Another upstream API key name or ID (new buckets only)",
                                                    {"api-key"}, "api-key"));
     update->optional_flags = encryptFlags();
+    update->description = "Change an upstream profile. Buckets already created from it follow a changed sync strategy or conflict policy unless their credential or the server says otherwise.";
     update->examples = {{"vh s3-gateway upstream update vl-b2 --sync-strategy sync",
                          "Change the sync strategy; buckets already created from the profile follow, unless their "
                          "credential or the server says otherwise."}};
@@ -485,6 +509,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     remove->aliases = {"delete", "remove", "rm"};
     remove->effect = CommandEffect::Destructive;
     remove->positionals = {profilePos};
+    remove->description = "Delete an upstream profile no credential uses. Buckets created from it are untouched.";
     remove->examples = {{"vh s3-gateway upstream delete vl-b2",
                          "Delete a profile no credential uses. Buckets created from it are untouched."}};
 

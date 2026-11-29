@@ -19,6 +19,12 @@ static const Optional localConflictOpt = Optional::Multi("local_conflict",
                                                          {"on-sync-conflict", "conflict"},
                                                          {"overwrite", "keep_both", "ask"}, "overwrite")
                                          .withLiteralValues();
+// The same option on commands that change an existing vault: left out, the vault keeps its policy (no default).
+static const Optional localConflictChangeOpt = Optional::Multi("local_conflict",
+                                                               "Conflict resolution strategy for local vaults",
+                                                               {"on-sync-conflict", "conflict"},
+                                                               {"overwrite", "keep_both", "ask"})
+                                               .withLiteralValues();
 static const Optional syncStrategyOpt = Optional::Multi("sync_strategy",
                                                         "Sync strategy for S3 vaults (new vaults default to "
                                                         "vaults.s3.default_remote_sync_strategy in config.yaml)",
@@ -151,6 +157,9 @@ static const auto s3StorageTierOpt = Optional::ManyToOne(
 static const auto enableS3Encryption = Flag::On("enable_s3_encrypt",
                                                 "Enable upstream encryption for S3 vaults. This is the default.",
                                                 {"encrypt"});
+// On commands that change an existing vault, encryption changes only when a flag is given.
+static const auto enableS3EncryptionChange = Flag::Off("enable_s3_encrypt", "Enable upstream encryption for the S3 vault.",
+                                                       {"encrypt"});
 static const auto disableS3Encryption = Flag::Off("disable_s3_encrypt", "Disable upstream encryption for S3 vaults.",
                                                   {"no-encrypt"});
 static const auto acceptOverwriteWaiver = Flag::Alias("accept_overwrite_waiver",
@@ -163,9 +172,9 @@ static const auto acceptDecryptionWaiver = Flag::Alias("accept_decryption_waiver
 // Upstream bucket provisioning (#237), for keys with provider administration enabled (vh upstream admin enable).
 static const auto bucketModeOpt = Optional::Single(
     "s3_bucket_mode",
-    "existing (default: bind --bucket as named), create (a new managed bucket; never takes over an existing one) or "
+    "existing (bind --bucket as named), create (a new managed bucket; never takes over an existing one) or "
     "adopt (associate an existing bucket after a read-only admission check)",
-    "bucket-mode", "existing|create|adopt")
+    "bucket-mode", "existing|create|adopt", "existing")
     .withGen("existing|create|adopt", contract::gen::constant("existing"));
 static const auto generateBucketFlag = Flag::Alias(
     "s3_generate_bucket", "With --bucket-mode create: pick an available bucket name", "generate-bucket");
@@ -188,6 +197,7 @@ static const auto acceptAdoptionFlag = Flag::Alias(
     "accept_adoption", "With --bucket-mode adopt: accept the admission report without being asked", "yes");
 
 static const GroupedOptions localVaultOpts("Local Vault Options", {localConflictOpt});
+static const GroupedOptions localVaultChangeOpts("Local Vault Options", {localConflictChangeOpt});
 
 static const GroupedOptions s3ProvisionOpts("S3 Bucket Provisioning (administrative keys)", {
                                                 bucketModeOpt,
@@ -210,6 +220,17 @@ static const GroupedOptions s3VaultOpts("S3 Vault Options", {
                                             acceptOverwriteWaiver,
                                             acceptDecryptionWaiver
                                         });
+static const GroupedOptions s3VaultChangeOpts("S3 Vault Options", {
+                                                  apiKeyOpt,
+                                                  s3BucketOpt,
+                                                  s3StorageTierOpt,
+                                                  syncStrategyOpt,
+                                                  s3ConflictOpt,
+                                                  enableS3EncryptionChange,
+                                                  disableS3Encryption,
+                                                  acceptOverwriteWaiver,
+                                                  acceptDecryptionWaiver
+                                              });
 
 static std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
@@ -245,7 +266,7 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->positionals = {vaultPos};
     cmd->optional = {descriptionOpt, quotaOpt, intervalOpt, owner};
     cmd->optional_flags = {interactiveFlag};
-    cmd->groups = {localVaultOpts, s3VaultOpts};
+    cmd->groups = {localVaultChangeOpts, s3VaultChangeOpts};
     cmd->examples = {
         {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
          "Update the description and quota of the vault with ID 42."},
@@ -516,8 +537,7 @@ static std::shared_ptr<CommandUsage> list(const std::weak_ptr<CommandUsage>& par
     cmd->aliases = {"list", "ls"};
     cmd->effect = CommandEffect::Read;
     cmd->description = "List the vaults your admin role lets you view (--accessible: every vault you can reach).";
-    cmd->required_flags = {localFlag, s3Flag, jsonFlag};
-    cmd->optional_flags = {accessibleFlag};
+    cmd->optional_flags = {localFlag, s3Flag, jsonFlag, accessibleFlag};
     cmd->optional = listQueryOptions();
     cmd->examples = {
         {"vh vaults", "List the vaults your admin role lets you view."},
@@ -1197,7 +1217,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
     cmd->optional = {owner, intervalOpt};
     cmd->groups = {
         {"Local Vault Options", {
-             localConflictOpt
+             localConflictChangeOpt
          }},
         {"S3 Vault Options", {
              syncStrategyOpt,

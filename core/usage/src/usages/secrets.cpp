@@ -107,10 +107,10 @@ static std::shared_ptr<CommandUsage> master_rotate(const std::weak_ptr<CommandUs
                        "then deleted. Super admins only; asks to confirm (--yes without a terminal).";
     cmd->optional = {
         slotOption(false),
-        Optional::ManyToOne("window_hours", "Recovery window in hours (1 to 2160; default 168)",
-                            {"window-hours", "window"}, "hours")
+        Optional::ManyToOne("window_hours", "Recovery window in hours (1 to 2160)",
+                            {"window-hours", "window"}, "hours", "168")
             .withGen("hours", contract::gen::intRange(1, 2160)),
-        Optional::ManyToOne("batch", "Key rows per staging transaction (1 to 10000; default 200)", {"batch"}, "rows")
+        Optional::ManyToOne("batch", "Key rows per staging transaction (1 to 10000)", {"batch"}, "rows", "200")
             .withGen("rows", contract::gen::intRange(1, 10000))};
     cmd->optional_flags = {yesFlag, jsonFlag};
     cmd->examples = {

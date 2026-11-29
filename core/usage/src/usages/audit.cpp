@@ -26,7 +26,7 @@ std::shared_ptr<CommandUsage> list(const std::weak_ptr<CommandUsage>& parent) {
     cmd->description = "Recent audit events, newest first. Needs admin.audits.view; viewing is itself recorded.";
     cmd->optional = {Optional::Single("action", "Only actions starting with this (\"auth.\", \"rbac.\")", "action",
                                       "prefix").withGen("prefix", contract::gen::pattern("auth.")),
-                     Optional::Single("limit", "How many events (1..1000, default 50)", "limit", "n")
+                     Optional::Single("limit", "How many events (1..1000)", "limit", "n", "50")
                          .withGen("n", contract::gen::intRange(1, 50)),
                      Optional::Single("device", "Only one paired device: what it did (under whatever scope) and what "
                                       "was done to it; its number from `vh device list --all`", "device", "number"),
