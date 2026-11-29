@@ -52,7 +52,8 @@ vh role
 
 `vh` fails fast instead of hanging when the daemon is unavailable, and its exit status is safe to use in scripts:
 
-| Exit | Meaning |
+::docs-table[vh exit codes]{kind="exit-codes"}
+| Code | Meaning |
 |---|---|
 | `0` | Success (`vh status`: healthy) |
 | `1` | The command failed, for example an unknown vault, user or group (`vh status`: degraded) |

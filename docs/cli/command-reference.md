@@ -17,7 +17,8 @@ This is an operator reference for the command families exposed through `vh`. Use
 
 ## Global
 
-| Command | Purpose |
+::docs-table[Global commands]{kind="commands"}
+| Command | What it does |
 | --- | --- |
 | `vh help` | Show root help. |
 | `vh help <namespace>` | Show help for a namespace or subcommand. |
@@ -311,7 +312,7 @@ vh fs mv <vault> <from> <to> [--owner <user>]
 vh fs rm <vault> <path> [--recursive] [--owner <user>]
 ```
 
-:::callout{theme="info" title="Where it fits"}
+:::callout[Where it fits]{variant="info"}
 `vh fs` is the command-line file path for hosts without a mount, which includes every Mac: the macOS server never
 mounts vaults, and Finder access belongs to Vaulthalla Desktop. It moves single files; for bulk transfers and sync
 clients use the S3 gateway.

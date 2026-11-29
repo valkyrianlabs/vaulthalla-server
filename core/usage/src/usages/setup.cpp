@@ -101,7 +101,7 @@ static std::shared_ptr<CommandUsage> nginx(const std::weak_ptr<CommandUsage>& pa
                        "which issues one certificate for both hostnames over Cloudflare DNS-01. Create the credentials file once with "
                        "'sudo install -d -m 0700 /etc/vaulthalla/certbot && sudo install -m 0600 /dev/null /etc/vaulthalla/certbot/cloudflare.ini "
                        "&& sudoedit /etc/vaulthalla/certbot/cloudflare.ini' and add the line 'dns_cloudflare_api_token = <token>' "
-                       "(Cloudflare dashboard: My Profile > API Tokens > 'Edit zone DNS' template). Guide: https://vaulthalla.io/docs/s3-gateway/setup";
+                       "(Cloudflare dashboard: My Profile > API Tokens > 'Edit zone DNS' template). Guide: https://vaulthalla.io/docs/server/s3-gateway/setup";
     cmd->optional = {nginxDomainOpt, nginxS3DomainOpt, nginxCertbotDnsCloudflareOpt};
     cmd->optional_flags = {nginxCertbotFlag, nginxPlainHttpFlag};
     cmd->examples = {

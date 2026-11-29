@@ -66,7 +66,7 @@ The installing user is enrolled for `vh` and becomes the CLI `admin`. Other loca
 ## Not Yet Supported
 
 :::callout[Know these limits before you rely on a Mac]{variant="warning"}
-- **No Finder access yet.** The server never mounts vaults on macOS. Finder integration belongs to Vaulthalla Desktop (the `vaulthalla` meta cask installs it beside the server), where it is still in development. Use the web console, the S3 gateway, or [`vh fs`](/cli/command-reference#vault-files). See [Filesystem Access](/vaults/filesystem-access#on-macos).
+- **No Finder access from the server itself.** The server never mounts vaults on macOS. Finder access comes from Vaulthalla Desktop (the `vaulthalla` meta cask installs it beside the server), which shows the vaults you choose in Finder through Apple's File Provider: see [Vaulthalla Desktop: Finder](https://vaulthalla.io/docs/desktop/finder). Without Desktop, use the web console, the S3 gateway, or [`vh fs`](/cli/command-reference#vault-files). See [Filesystem Access](/vaults/filesystem-access#on-macos).
 - **Unattended restarts need `fdesetup authrestart` when FileVault is on.** A cold boot waits at the FileVault login before any daemon runs. See [Restarts And FileVault](/macos/administration#restarts-and-filevault).
 - **`vh setup nginx`, `vh setup db` and `vh setup remote-db` are Linux commands.** On macOS the package sets up its own database, and HTTPS goes through Caddy.
 :::

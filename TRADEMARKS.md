@@ -12,8 +12,8 @@ endorsement, affiliation, or sponsorship by Valkyrian Labs LLC.
 
 Official Vaulthalla releases are the ones Valkyrian Labs LLC publishes: the
 Valkyrian Labs APT repository (`apt.valkyrianlabs.com`, also served as
-`apt.vaulthalla.sh`), the `vaulthalla/homebrew-tap` Homebrew
-tap, and releases in the `github.com/vaulthalla` organization.
+`apt.vaulthalla.sh`), the `valkyrianlabs/homebrew-tap` Homebrew tap
+(`valkyrianlabs/tap`), and releases in the `github.com/valkyrianlabs` organization.
 
 Forks, derivative works, or redistributed versions must not present
 themselves as official Vaulthalla releases or imply endorsement unless

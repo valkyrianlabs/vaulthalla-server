@@ -5,9 +5,11 @@ troubleshoot, and use. Keep implementation internals out unless they change an o
 `docs/contributors/` (8 pages) is contributor-facing, and `docs/dev/` holds implementation notes.
 
 Authoring rules come from the `payload-markdown` and `payload-markdown-docs` skills in `.claude/skills/`.
-Those are vendored by `pmdocs install skill --claude --docs-root ./docs --package-manager pnpm --force`, so
-don't hand-edit them. `pmdocs skill check` reports drift (validate/plan also warn on stderr); `pmdocs skill update
---agent claude` upgrades them in place.
+Don't hand-edit them. Install `payload-markdown-docs` with `pmdocs install skill --agent claude --force`, then the
+`payload-markdown` skill from its own release, `npx payload-markdown@<version> skill install --agent claude --force`:
+pmdocs carries an older copy of `payload-markdown` when no `node_modules` is present (pmdocs 1.4.1 has 1.8.1), so
+`pmdocs skill check` calls a newer installed copy "outdated" and `pmdocs skill update` would downgrade it. Check that
+one with `npx payload-markdown@<version> skill check` instead.
 
 ## Project conventions
 
@@ -20,8 +22,15 @@ don't hand-edit them. `pmdocs skill check` reports drift (validate/plan also war
   major tool is added, dropped or replaced (`core/meson.build`, `core/tools/*/meson.build`, `web/package.json`,
   `debian/control`). Rules: `.claude/skills/payload-markdown-docs/reference/stack-toml.md`.
 - Never commit generated AI exports (`llms.txt`, `llms-full.txt`, `index.ai.yml|yaml`).
+- Callouts take the colour from `variant` and the surface from `theme`: `:::callout[Title]{variant="warning"}`, never
+  `theme="warning"` or the legacy `title=""`.
+- Reference tables (config keys, exit codes, commands, options) get a `::docs-table[Caption]{kind="…"}` line above the
+  pipe table (kinds and header aliases: `.claude/skills/payload-markdown/reference/directive-spec.json`).
 - Validate with `python3 .claude/skills/payload-markdown/scripts/check_payload_markdown_doc.py <files>`,
-  then `pmdocs validate --source docs`. CI's `docs-validate` job runs the latter, and `docs-publish` pushes it.
+  then `pmdocs validate --source server`. CI's `docs-validate` job runs the latter, and `docs-publish` pushes with
+  `--strict`: the site renders every page with payload-markdown and rejects the sync on any warning or error
+  (renderer diagnostics, `broken_link`, `broken_anchor` such as a `#fragment` to a renamed heading). `pmdocs plan
+  --endpoint … --strict --full-check` prints the same findings without writing.
 
 ## Sections
 

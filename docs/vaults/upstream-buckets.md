@@ -32,7 +32,7 @@ Other S3-compatible providers (MinIO, Wasabi, ...) keep working as plain vault s
 supports. Bucket protection locks apply to them too; the rest of this page is AWS S3, Cloudflare R2 and Backblaze B2
 only.
 
-:::callout{theme="warning" title="Nothing here deletes data by default"}
+:::callout[Nothing here deletes data by default]{variant="warning"}
 Deleting or detaching a vault never deletes its bucket or objects. Deleting an upstream bucket is a separate,
 explicitly confirmed and audited operation, and only for buckets Vaulthalla created.
 :::

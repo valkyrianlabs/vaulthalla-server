@@ -124,7 +124,7 @@ Everything that holds data belongs to the hidden `_vaulthalla` account.
 | Web runtime | `127.0.0.1:36968` | both |
 | WebSocket server | `127.0.0.1:36969` | both |
 | HTTP server (previews, downloads, uploads) | `127.0.0.1:36970` | both |
-| S3 gateway (disabled by default) | `0.0.0.0:39000` | both |
+| S3 gateway (disabled by default) | `127.0.0.1:39000` | both |
 | Device listener (Vaulthalla Desktop; every interface after `vh device remote enable`) | `127.0.0.1:36972` | both |
 | Bundled PostgreSQL | `127.0.0.1:36971` | macOS |
 | Caddy | `:80`, `:443` (after `vh setup caddy`) | macOS |

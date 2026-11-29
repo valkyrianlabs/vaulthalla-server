@@ -29,7 +29,7 @@ Plan these items first:
 - Hardware TPM through `/dev/tpmrm0` or `/dev/tpm0`, or the packaged `swtpm` fallback.
 - Enough disk space for `/var/lib/vaulthalla`, PostgreSQL, cache data, and any local vault bodies.
 
-:::callout{theme="warning" title="Do not use the development install for production"}
+:::callout[Do not use the development install for production]{variant="warning"}
 `sudo make install -- -d` is a volatile development path. It can reset state and should not be used for production installs.
 :::
 
@@ -91,7 +91,7 @@ Rerun the installer, which configures the Valkyrian Labs source and key and reti
 curl -fsSL https://apt.vaulthalla.sh/install.sh | bash
 ```
 
-:::callout{theme="info" title="The Valkyrian Labs repository is required"}
+:::callout[The Valkyrian Labs repository is required]{variant="info"}
 Vaulthalla depends on libraries that are built for it and published only in this repository (PDFium as `libpdfium<branch>`, for example `libpdfium8059`, and the static `libpqxx-vh-dev` SDK). Installing a downloaded `.deb` without the repository configured leaves those dependencies unresolved.
 :::
 

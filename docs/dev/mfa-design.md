@@ -17,7 +17,7 @@ Design for [#325](https://github.com/valkyrianlabs/vaulthalla-server/issues/325)
 and the Desktop clarification) and the maintainer's decisions on PR #343. Section 1 maps each of them to the part of
 the design that encodes it, and section 14 records the decisions. The work is split into the issues in section 13.
 
-:::callout{theme="warning" title="Implementation boundary"}
+:::callout[Implementation boundary]{variant="warning"}
 This is a specification. Approving it is not a claim that any of it is implemented or validated at runtime. Until the
 issues in section 13 land with their tests, Desktop interop tests and the recorded browser demos (with and without
 1Password), Vaulthalla has no MFA, and nothing may describe it as having MFA.

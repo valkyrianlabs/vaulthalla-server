@@ -160,7 +160,7 @@ jobs:
           ref: ${{ github.event.inputs.ref || github.ref }}
 
       - name: Validate documentation package
-        run: pmdocs validate --source docs
+        run: pmdocs validate --source server
 
   release-artifacts:
     name: Prepare, build and validate release artifacts
@@ -607,12 +607,13 @@ jobs:
       - name: Validate and push docs
         run: |
           set -euo pipefail
-          pmdocs validate --source docs
+          pmdocs validate --source server
           for attempt in 1 2 3; do
             if timeout 300 pmdocs push \
               --endpoint "${DOCS_SYNC_ENDPOINT}" \
-              --source docs \
+              --source server \
               --github-oidc \
+              --strict \
               --publish; then
               exit 0
             fi

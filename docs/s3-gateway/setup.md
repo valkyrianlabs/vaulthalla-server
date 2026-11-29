@@ -133,7 +133,7 @@ sudoedit /etc/vaulthalla/certbot/cloudflare.ini
 
 `vh setup nginx` refuses the file if it is missing, is not a regular file, or is readable by group or others. Any path works. `/etc/vaulthalla/certbot/cloudflare.ini` is the convention used in these docs. Pass it as the value of `--certbot-dns-cloudflare`. The older two-flag form, `--certbot-dns-cloudflare --cloudflare-credentials <path>`, still works.
 
-:::callout{theme="warning" title="Leave the file in place after setup"}
+:::callout[Leave the file in place after setup]{variant="warning"}
 Certbot records the credentials path in `/etc/letsencrypt/renewal/<domain>.conf` and reads it on every renewal. Moving or deleting the file, or revoking the token, makes the next renewal fail. Package purge keeps `/etc/vaulthalla/certbot/` for this reason.
 :::
 

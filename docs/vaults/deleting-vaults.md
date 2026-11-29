@@ -29,7 +29,7 @@ Deleting a vault is a schedule, not an instant wipe. The vault disappears at onc
 
 **Delete now** skips the restore window: the purge starts within moments. It never shortens the key retention window.
 
-:::callout{theme="warning" title="Export the key of an encrypted S3 vault before keeping its bucket"}
+:::callout[Export the key of an encrypted S3 vault before keeping its bucket]{variant="warning"}
 When you delete an S3 vault but keep the objects in its bucket, they stay encrypted with the vault's key. If that key was never exported, losing it means losing that data for good. Export it first, or at the latest before the key retention window ends.
 :::
 

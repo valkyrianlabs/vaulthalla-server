@@ -52,7 +52,7 @@ The Cloudflare credentials file is the same on both: a root-owned `0600` file co
 **Public deployments** use a domain you own, such as `vault.example.com`, with a certificate from Let's Encrypt that every device already trusts. Either the host is reachable from the internet on ports 80/443 (HTTP-01 / TLS-ALPN), or you prove domain ownership through DNS (Cloudflare DNS-01) and the host can stay private.
 
 :::callout[Never expose the internal listeners]{variant="warning"}
-Do not publish ports 36968, 36969 or 36970 directly, or forward them from a router. They are plain HTTP and expect the proxy in front of them. Only the proxy's ports 80 and 443 belong on a network. The S3 gateway, when enabled, listens on `0.0.0.0:39000` by default; behind a proxy hostname, set `s3_gateway.host: 127.0.0.1` in [Configuration](/reference/configuration).
+Do not publish ports 36968, 36969 or 36970 directly, or forward them from a router. They are plain HTTP and expect the proxy in front of them. Only the proxy's ports 80 and 443 belong on a network. The S3 gateway, when enabled, listens on loopback (`127.0.0.1:39000`) by default, so remote S3 clients reach it through the proxy's S3 hostname; `s3_gateway.host` in [Configuration](/reference/configuration) changes the address.
 
 The device listener for Vaulthalla Desktop (`36972`) is the one exception: it speaks TLS itself, with a client certificate on both sides, and is never put behind the proxy. It listens on loopback until a super admin turns on remote connections. See [Direct Device Connections](/admin/direct-connections).
 :::
