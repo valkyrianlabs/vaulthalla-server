@@ -189,6 +189,7 @@ secrets:
   allow_development_file_backend: false
 ```
 
+::docs-table[secrets]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `require_hardware` | `false` | `true` refuses to seal or unseal unless a hardware TPM or the Secure Enclave protects the secrets (no swtpm, no files). |
@@ -233,7 +234,7 @@ auth:
 
 The daemon refuses to start, and the settings page refuses to save, when these rules are broken.
 
-:::callout{theme="warning" title="Changing rp_id"}
+:::callout[Changing rp_id]{variant="warning"}
 Each passkey belongs to the `rp_id` it was registered for. After a change, passkeys registered for the old one no
 longer work. They are kept, not deleted; their owners sign in another way and register new ones.
 :::
@@ -313,6 +314,7 @@ vaults:
     default_remote_conflict_policy: ask
 ```
 
+::docs-table[Vault defaults]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `vaults.s3.default_remote_sync_strategy` | `cache` | Sync strategy for a new S3/R2 vault created without `--sync-strategy` (or the web form's choice): `cache` indexes the bucket and fetches files when they are opened, `sync` keeps both sides complete, `mirror` makes one side match the other. |
@@ -464,6 +466,7 @@ stats_snapshots:
   rollup_1h_retention_days: 365
 ```
 
+::docs-table[stats_snapshots]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `retention_days` | `30` | Snapshot rows (`stats_snapshot`) and raw samples (`stats_*_sample`) older than this are deleted. Minimum 1. |
@@ -512,6 +515,7 @@ caching:
     expiry_days: 30
 ```
 
+::docs-table[Derived cache and thumbnails]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `caching.max_size_mb` | `10240` | Total size of the derived-artifact cache across all vaults: thumbnails, rendered PDF pages and image previews, video posters, converted STEP models and media transcodes. Least-recently-used artifacts are evicted past this size and regenerated on demand. Derived artifacts are encrypted with the vault key and are not charged to vault quotas. |
@@ -543,6 +547,7 @@ preview:
     max_edit_bytes: 2097152
 ```
 
+::docs-table[Preview settings]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `preview.max_render_pixels` | `64000000` | Largest image or PDF page (source pixels, checked from the file header before decoding) the server renders. Progressive JPEGs get half this budget, because their decoder buffers the full resolution. Allowed range 1,000,000 to 1,000,000,000. |

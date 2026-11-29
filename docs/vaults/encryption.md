@@ -73,7 +73,7 @@ Each vault has a generated 32-byte AES key. Vaulthalla encrypts that key with TP
 
 Key rotation creates a new vault key version, decrypts with the old key version, re-encrypts with the current key version, and records rotation state until complete.
 
-Rotation re-encrypts live files only. Retired key versions stay sealed in the database, and recovery data (snapshots, local versions, provider object versions) keeps the version it was sealed with. Restoring such a generation re-seals it under the current key as it is restored, and only after the old key authenticates it; no plaintext is written to disk. Vaulthalla refuses to delete a retired key while recovery data references it, and [key exports](/vaults/secrets-and-key-export#retired-keys-for-recovery-data) include those versions.
+Rotation re-encrypts live files only. Retired key versions stay sealed in the database, and recovery data (snapshots, local versions, provider object versions) keeps the version it was sealed with. Restoring such a generation re-seals it under the current key as it is restored, and only after the old key authenticates it; no plaintext is written to disk. Vaulthalla refuses to delete a retired key while recovery data references it, and [key exports](/vaults/secrets-and-key-export#every-key-version-a-vault-still-needs) include those versions.
 
 ```bash
 vh vault keys rotate <vault> --sync-now
@@ -266,7 +266,7 @@ Exporting without a recipient writes unencrypted key material:
 vh vault keys export all --output vaulthalla-vault-keys.json
 ```
 
-:::callout{theme="danger" title="Unencrypted key exports are live recovery material"}
+:::callout[Unencrypted key exports are live recovery material]{variant="danger"}
 Anyone who obtains unencrypted vault keys plus enough vault metadata and file bodies may be able to decrypt vault content. Use GPG-encrypted exports and store them separately from routine host backups.
 :::
 

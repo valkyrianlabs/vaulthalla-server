@@ -165,7 +165,7 @@ An upstream bucket that already exists is never taken over:
 
 A refused `CreateBucket` never falls back to a local vault. To put a gateway bucket over a bucket that already holds data, do it deliberately: create a vault that adopts it (`vh vault create <name> --s3 --api-key <key> --bucket <bucket> --bucket-mode adopt`), then `vh s3-gateway bucket bind`.
 
-:::callout[Mirror with keep_local]{theme="warning"}
+:::callout[Mirror with keep_local]{variant="warning"}
 A `mirror` vault with `keep_local` makes the upstream bucket match the vault: an upstream object the vault does not hold is deleted on the next sync pass. That is why a `CreateBucket` only ever uses a bucket it created or an empty one. Keep other writers out of buckets a mirror vault owns.
 :::
 

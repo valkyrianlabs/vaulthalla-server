@@ -34,7 +34,7 @@ A practical recovery set includes:
 | S3/R2 bucket data | Remote object bodies for S3-compatible vaults (and, with provider versioning, their object versions). |
 | Package version record | Helps restore with the same or compatible schema and runtime behavior. |
 
-:::callout{theme="warning" title="No single backup command covers everything"}
+:::callout[No single backup command covers everything]{variant="warning"}
 The current operator surfaces expose key and secret export commands, but a full backup still needs database, config, state, and object-storage backups using your normal infrastructure tooling.
 :::
 

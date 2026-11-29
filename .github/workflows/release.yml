@@ -613,6 +613,7 @@ jobs:
               --endpoint "${DOCS_SYNC_ENDPOINT}" \
               --source server \
               --github-oidc \
+              --strict \
               --publish; then
               exit 0
             fi

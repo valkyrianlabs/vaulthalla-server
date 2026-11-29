@@ -97,7 +97,7 @@ On the page you can:
 - Tick several files, or select all, and apply **Keep local** or **Keep remote** to all of them at once. Each file is handled on its own, and the page lists every file that could not be resolved with the reason.
 - Click a file to compare both copies side by side: sizes, modification times, hashes and types always; images, video and audio next to each other; text files as a line diff.
 
-:::callout{theme="info" title="Bucket reads are metered"}
+:::callout[Bucket reads are metered]{variant="info"}
 Previewing the bucket's copy downloads it from your provider, within the vault's request and price budgets. Small copies load when you open the comparison; larger ones wait for **Load the bucket copy**, and copies over 32 MiB are not previewed.
 :::
 

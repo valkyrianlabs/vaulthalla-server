@@ -52,7 +52,7 @@ cd vaulthalla-server
 
 Then open your AI coding agent in that folder and paste the prompt from [`SECURITY_AUDIT_PROMPT.md`](https://github.com/valkyrianlabs/vaulthalla-server/blob/main/SECURITY_AUDIT_PROMPT.md). The file also shows a one-line command that copies the prompt to your clipboard.
 
-:::callout{theme="info" title="The audit stays with you"}
+:::callout[The audit stays with you]{variant="info"}
 The audit runs locally with the agent you choose. Nothing in Vaulthalla starts an audit, sends your code or findings to Valkyrian Labs, or adds telemetry. The prompt tells your agent to change nothing, to ask you before preparing a report, and to send nothing without your explicit approval.
 :::
 

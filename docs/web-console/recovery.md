@@ -58,7 +58,7 @@ Neither action changes anything yet. Vaulthalla first makes a plan, and the **Re
 - the estimated provider cost, or "cannot be estimated" and why,
 - warnings, and blockers. A plan with blockers can't run.
 
-:::callout{theme="warning" title="Overwrites and removals need RESTORE"}
+:::callout[Overwrites and removals need RESTORE]{variant="warning"}
 When a restore would overwrite or remove existing files, you have to type `RESTORE` to confirm it. A restore that only creates files asks a plain yes/no question.
 :::
 

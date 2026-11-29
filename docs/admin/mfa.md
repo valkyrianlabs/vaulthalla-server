@@ -41,6 +41,7 @@ auth:
     step_up_ttl_seconds: 300       # 60..900
 ```
 
+::docs-table[auth.mfa]{kind="fields"}
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `policy` | `admins` | `admins`: the super admin and every account whose admin role can manage users or admins, roles, settings, or export or rotate encryption keys. `all`: every account. `optional`: nobody, except accounts you mark **Require MFA**. |
@@ -148,7 +149,7 @@ code from your authenticator app. The changes are grouped into *families*:
   `keys` or `data.destroy`: add a passkey or an authenticator app for those.
 - Recovery codes, a remembered session and Vaulthalla Desktop's connection never count as a confirmation. Five failed
   confirmations within 15 minutes sign that browser out.
-- **Not affected:** the local `vh` CLI, and Desktop's sync and key backup inside a [key-backup grant](#key-backup-grants).
+- **Not affected:** the local `vh` CLI, and Desktop's sync and key backup inside a [key-backup grant](#desktop-approvals-and-key-backup-grants).
   Agent tools (`/mcp`, `vh mcp`) can't confirm and are refused these actions.
 
 ## Recovery
@@ -219,7 +220,7 @@ transfers) never asks for anything. The actions in the `device.trust` and `keys`
 
 Automatic 1Password key backup is a **key-backup grant** you can see and turn off. It lets one paired Mac back up the
 keys of the vaults it names with no prompt; any other export from the Mac needs approval each time. See
-[Key-Backup Grants](/admin/devices#key-backup-grants) for managing them and
+[Approvals And Key-Backup Grants](/admin/devices#approvals-and-key-backup-grants) for managing them and
 [Device Approvals](/reference/device-approvals) for the protocol. Every approval, refusal and grant change is in the
 audit trail (`device.approval.`, `auth.approval.`, `keys.backup.`).
 

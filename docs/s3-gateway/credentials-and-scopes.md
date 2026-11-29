@@ -42,7 +42,7 @@ allowed = principal RBAC allows the action
 | `vault_allowlist` | App/service-key mode. Requires a key-level default vault role and selected vaults. The default role and key-level overrides apply to every selected vault. Optional per-vault role assignments and per-vault overrides replace or narrow behavior for one selected vault. |
 | `global` | Admin/service-key mode. Requires an admin/service principal and a key-level default vault role. The default role applies across gateway bucket bindings. Optional per-vault role assignments and overrides handle exceptions. Principal RBAC remains the ceiling. |
 
-:::callout[Secure default]{theme="warning"}
+:::callout[Secure default]{variant="warning"}
 For `vault_allowlist` and `global`, credentials without an enabled default vault role are denied even when the principal user has normal vault access. For `vault_allowlist`, a vault must also be selected. For `user_access`, the principal's Vaulthalla RBAC is enough and no gateway role row is expected.
 :::
 

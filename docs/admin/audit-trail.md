@@ -46,11 +46,12 @@ Writes never block a request. Events go into an in-memory queue that a backgroun
 
 Reading the trail needs the **view audits** admin permission (`admin.audits.view`). Super admins have it. Every view, verification and export is itself recorded.
 
-::::tabs{default="console"}
+:::tabs{default="console"}
 
 :::tab[Console]{value="console"}
 Open **System › Audit trail**. Filter by action prefix (`auth.`, `rbac.`, `fs.`, `s3.`) or outcome. **Verify chain** checks the whole retained trail. **Export** downloads it as NDJSON.
 :::
+
 :::tab[CLI]{value="cli"}
 ```bash
 vh audit list --action auth. --since 2026-11-01
@@ -59,7 +60,8 @@ vh audit export --since 2026-01-01 > audit-2026.ndjson
 ```
 `vh audit verify` exits with status 1 when the trail fails verification, and names the first bad event.
 :::
-::::
+
+:::
 
 ### Reconstruct an MFA recovery
 

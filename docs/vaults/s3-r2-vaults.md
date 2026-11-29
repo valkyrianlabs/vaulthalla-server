@@ -14,7 +14,7 @@ tags:
 
 S3/R2 vaults use an upstream S3/R2 bucket as Vaulthalla storage. Vaulthalla connects to the external provider bucket with an upstream provider credential, stores or indexes file bodies according to the vault sync policy, and keeps local metadata in PostgreSQL.
 
-:::callout{theme="info" title="Upstream storage, not downstream client access"}
+:::callout[Upstream storage, not downstream client access]{variant="info"}
 This page is about upstream S3/R2 storage: the external provider bucket Vaulthalla uses as a vault backend. If you want AWS CLI, rclone, MinIO mc, SDKs, or apps to talk to Vaulthalla using the S3 protocol, use [S3 Gateway](/s3-gateway) instead.
 :::
 
@@ -35,7 +35,7 @@ Use an upstream S3/R2 vault when Vaulthalla should store vault data in AWS S3, C
 
 ## Upstream Provider Credentials
 
-:::callout{theme="info" title="Let Vaulthalla manage the bucket"}
+:::callout[Let Vaulthalla manage the bucket]{variant="info"}
 With an AWS S3, Cloudflare R2 or Backblaze B2 credential, Vaulthalla can also create the bucket for you, adopt an
 existing one, protect buckets it must never touch, and (AWS, R2) sync from provider events instead of scans. On
 Backblaze B2, whose buckets always keep every version, it also sets how long old versions stay from the vault's

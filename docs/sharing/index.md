@@ -65,7 +65,7 @@ In the web filesystem browser, select a file or directory and open the share act
 
 After creation, copy the generated URL immediately.
 
-:::callout{theme="warning" title="Share URLs are shown only at create or rotate time"}
+:::callout[Share URLs are shown only at create or rotate time]{variant="warning"}
 Vaulthalla intentionally displays public share URLs only immediately after creation or rotation. If the URL is lost, rotate the share to generate a new one.
 :::
 

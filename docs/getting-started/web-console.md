@@ -49,10 +49,10 @@ sudo launchctl print system/sh.vaulthalla.server | grep -E 'state|pid'
 
 ### HTTP And HTTPS
 
-A fresh Linux package install serves the console over plain HTTP on port 80 (`http://<host>/`), which is enough to finish first run on a trusted network; a fresh Mac install serves it only on `http://127.0.0.1:36968`. The session cookie is marked `Secure` only when the browser-facing request arrived over HTTPS, as reported by the local proxy (`X-Forwarded-Proto`), so login works on both.
+On Linux, a fresh package install serves the console over HTTPS (`https://<host>/`) when nginx is installed and active, with a self-signed certificate the package generates for the host; `http://` on port 80 redirects to `https://`. Browsers ask you to accept that certificate the first time: compare it with the SHA-256 fingerprint `sudo vh setup nginx` prints (see [The Local Certificate](/https/nginx#the-local-certificate)). A fresh Mac install serves the console only on `http://127.0.0.1:36968`, on the Mac itself. The session cookie is marked `Secure` only when the browser-facing request arrived over HTTPS, as reported by the local proxy (`X-Forwarded-Proto`), so login works on both.
 
-:::callout{theme="warning" title="Use HTTPS beyond a trusted LAN"}
-Over plain HTTP, passwords and session tokens cross the network unencrypted. Before exposing the console, enable TLS: `sudo vh setup nginx --domain vault.example.com --certbot` on Linux, `sudo vh setup caddy --domain vault.home.arpa` on macOS.
+:::callout[Use a trusted certificate beyond a trusted LAN]{variant="warning"}
+The self-signed certificate encrypts the connection, but browsers cannot verify it, so every client has to check its fingerprint. Before exposing the console, give it a certificate browsers trust: `sudo vh setup nginx --domain vault.example.com --certbot` on Linux, `sudo vh setup caddy --domain vault.home.arpa` on macOS. A Linux host behind another TLS terminator can keep plain HTTP with `sudo vh setup nginx --plain-http`.
 :::
 
 ### First Login
