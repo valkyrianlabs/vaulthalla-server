@@ -286,7 +286,8 @@ TEST(CloudRelayReadOnly, EveryCommandOutsideTheReadOnlySetIsRefusedOnARelayedSes
     for (const auto* mutating : {"fs.upload.start", "fs.dir.create", "fs.entry.move", "vault.keys.export",
                                  "vault.keys.export.confirm", "device.pairing.approve", "device.revoke",
                                  "device.identity.rotate", "device.endpoints", "device.approval.challenge",
-                                 "device.approval.submit", "device.approval.key.register", "cloud.relay.enable",
+                                 "device.approval.submit", "device.approval.key.register",
+                                 "device.approval.key.replace", "cloud.relay.enable",
                                  "settings.update", "share.link.create", "auth.user.update"})
         EXPECT_EQ(protocols::ws::Router::classifyCommand(mutating, *relayed), Decision::DenyReadOnly) << mutating;
     // An unregistered command is refused too (the allowlist, not a denylist).

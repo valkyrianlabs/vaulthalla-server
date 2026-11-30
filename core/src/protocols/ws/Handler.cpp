@@ -219,7 +219,10 @@ void Handler::registerDeviceHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("device.identity.rotate", &handler::Devices::identityRotate);
     r->registerSessionOnlyHandler("device.server.identity", &handler::Devices::serverIdentity);
     r->registerSessionOnlyHandler("device.endpoints", &handler::Devices::endpoints);
-    r->registerSessionOnlyHandler("device.pairing.open", &handler::Devices::pairingOpen);
+    r->registerPayload("device.pairing.open",
+                       Router::RawPayloadHandler([](const json& payload, const std::shared_ptr<Session>& session) {
+                           return handler::Devices::pairingOpen(payload, session);
+                       }));
     r->registerPayload("device.pairing.close", &handler::Devices::pairingClose);
     r->registerSessionOnlyHandler("device.pairing.pending", &handler::Devices::pairingPending);
     r->registerPayload("device.pairing.approve", &handler::Devices::pairingApprove);
@@ -237,6 +240,7 @@ void Handler::registerDeviceHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("device.approval.request", &handler::Approvals::request);
     r->registerPayload("device.approval.status", &handler::Approvals::status);
     r->registerPayload("device.approval.key.register", &handler::Approvals::keyRegister);
+    r->registerPayload("device.approval.key.replace", &handler::Approvals::keyReplace);
     // #362: key-backup grants (a console session for its own devices, a device for itself).
     r->registerSessionOnlyHandler("device.backup.grant.list", &handler::Devices::backupGrantList);
     r->registerPayload("device.backup.grant.create", &handler::Devices::backupGrantCreate);

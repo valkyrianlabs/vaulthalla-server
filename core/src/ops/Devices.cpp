@@ -12,10 +12,12 @@
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
+#include "identities/Manager.hpp"
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Config.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/ws/Session.hpp"
 #include "runtime/Manager.hpp"
 
 #include <unistd.h>
@@ -24,6 +26,9 @@
 #include <array>
 #include <cctype>
 #include <cstdlib>
+#include <memory>
+#include <optional>
+#include <string>
 
 namespace vh::ops::devices {
 
@@ -46,6 +51,46 @@ void requireUser(const Actor& actor) {
 void requireSuperAdmin(const Actor& actor, const std::string& what) {
     requireActor(actor);
     if (!actor->isSuperAdmin()) throw Denied("only super admins may " + what);
+}
+
+// A person where the call comes from: the host socket, the web console, or a full-access device connected directly;
+// never an agent (MCP, `vh mcp`, a scoped device) or a device paired or connected through the relay. Empty when the
+// channel may; else why not.
+std::string notAPersonHere() {
+    const auto* scope = auth::stepup::Scope::current();
+    if (!scope) return {};  // the daemon's own callers and tests (ops/Actor.hpp)
+    switch (scope->channel()) {
+        case auth::stepup::Channel::Host:
+        case auth::stepup::Channel::Web: return {};
+        case auth::stepup::Channel::Agent: return "an agent or a device with limited access";
+        case auth::stepup::Channel::Device: {
+            const auto& session = scope->session();
+            const auto& device = session ? session->devicePeer() : nullptr;
+            if (!device || device->scoped() || device->readOnly())
+                return "a device with limited access or one connected through Vaulthalla Cloud";
+            return {};
+        }
+    }
+    return "an unknown caller";
+}
+
+// Pairing a device into another account (D3 has no device permission, and no admin permission governs other people's
+// devices: listing and revoking every user's device is the super admin's): a super admin, as a person.
+void requirePairForOthers(const Actor& actor) {
+    requireUser(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may pair a device into another account");
+    if (const auto why = notAPersonHere(); !why.empty())
+        throw Refused("device_scope", "pairing a device into another account is a person's decision: " + why +
+                                          " can't do it");
+}
+
+// The account a device is paired into on someone else's behalf: an account that can sign in.
+std::shared_ptr<identities::User> pairingTarget(const uint32_t userId) {
+    auto user = identities::manager().user(userId);
+    if (!user) throw NotFound("no account " + std::to_string(userId));
+    if (user->systemOnly() || !user->authorizing())
+        throw Invalid("account " + user->name() + " can't sign in, so no device can act as it");
+    return user;
 }
 
 std::string lower(std::string s) {
@@ -149,10 +194,25 @@ std::shared_ptr<const vh::device::ServerIdentity> serverIdentityOrThrow() {
 
 // ---- pairing, owner side
 
-vh::device::PairingWindow openWindow(const Actor& actor) {
+bool mayPairForOthers(const Actor& actor) {
+    return actor && !actor->systemOnly() && actor->authorizing() && actor->isSuperAdmin() && notAPersonHere().empty();
+}
+
+vh::device::PairingWindow openWindow(const Actor& actor, const std::optional<uint32_t> forUser) {
     requireUser(actor);
-    const auto window = pairing().open(actor->id, PairingClock::now());
-    log::Registry::audit()->info("[ops::devices] {} opened a pairing window (until {})", actor->name(), window.expires_at);
+    if (!forUser || *forUser == actor->id) {
+        const auto window = pairing().open(actor->id, PairingClock::now());
+        log::Registry::audit()->info("[ops::devices] {} opened a pairing window (until {})", actor->name(),
+                                     window.expires_at);
+        return window;
+    }
+    requirePairForOthers(actor);
+    const auto target = pairingTarget(*forUser);
+    const auto window = pairing().open(target->id, PairingClock::now(), vh::device::WindowKind::Device, actor->id);
+    vh::audit::record({.action = "device.pairing.open", .actor_id = actor->id, .actor = actor->name(),
+                       .details = {{"user_id", target->id}, {"user", target->name()},
+                                   {"expires_at", static_cast<int64_t>(window.expires_at)}}},
+                      "[ops::devices] " + actor->name() + " opened a pairing window for " + target->name());
     return window;
 }
 
@@ -169,19 +229,31 @@ PendingList pending(const Actor& actor) {
     const auto now = PairingClock::now();
     PendingList out;
     if (const auto window = pairing().window(now);
-        window && window->owner_id == actor->id && window->kind == vh::device::WindowKind::Device)
+        window && window->opened_by == actor->id && window->kind == vh::device::WindowKind::Device)
         out.window = window;
     out.requests = pairing().pending(actor->id, now);
     return out;
 }
 
 Device approve(const Actor& actor, const std::string& requestId, const std::string& code,
-               const std::optional<std::string>& scope) {
+               const std::optional<std::string>& scope, const std::optional<uint32_t> forUser) {
     requireUser(actor);
     if (scope) (void)validDeviceScope(*scope);
     // #359: device.trust, bound to this request, the key it pairs and the code the person chose (digested: the audit
     // trail never holds codes). Checked (a wrong code still denies) before the request is held for the approval.
     const auto check = pairing().checkApproval(actor->id, requestId, code, PairingClock::now());
+    // Another account's device: the approval names that account, and the approver may still pair for others now.
+    const bool forOther = check.owner_id != actor->id;
+    if (forUser.value_or(actor->id) != check.owner_id)
+        throw Invalid(forOther ? "this request pairs a device into account " + std::to_string(check.owner_id) +
+                                     ": approve it naming that account (user_id)"
+                               : "this request pairs a device into your own account: approve it without another "
+                                 "account");
+    std::shared_ptr<identities::User> target;
+    if (forOther) {
+        requirePairForOthers(actor);
+        target = pairingTarget(check.owner_id);
+    }
     // Scoped devices: the approver decides, never wider than the request asked; by default what it asked.
     const auto granted = scope.value_or(check.requested_scope.value_or("destructive"));
     if (check.requested_scope && deviceScopeRank(granted) > deviceScopeRank(*check.requested_scope))
@@ -194,7 +266,8 @@ Device approve(const Actor& actor, const std::string& requestId, const std::stri
     auth::stepup::require(auth::stepup::Family::DeviceTrust,
                           "device.pairing.approve:" + requestId + ":" + check.device_id + ":" +
                               vh::device::crypto::toHex(codeDigest).substr(0, 16) +
-                              (granted == "destructive" ? std::string() : ":" + granted));
+                              (granted == "destructive" ? std::string() : ":" + granted) +
+                              (forOther ? ":user:" + std::to_string(check.owner_id) : std::string()));
     const auto claim = pairing().beginApproval(actor->id, requestId, code, PairingClock::now());
     Device device;
     try {
@@ -212,19 +285,26 @@ Device approve(const Actor& actor, const std::string& requestId, const std::stri
         throw;
     }
     pairing().finishApproval(requestId, device.id, PairingClock::now());
+    nlohmann::json details{{"device", device.id}, {"via", device.paired_via},
+                           {"key", shortId(device.spki_sha256)}, {"source_ip", claim.source_ip},
+                           {"scope", device.scope},
+                           {"requested_scope", check.requested_scope ? nlohmann::json(*check.requested_scope)
+                                                                     : nlohmann::json(nullptr)}};
+    // Another account's device: the audit names both, the approver (actor) and the account it acts as.
+    if (target) {
+        details["user_id"] = target->id;
+        details["user"] = target->name();
+    }
     vh::audit::record({.action = "device.pairing.approve", .actor_id = actor->id, .actor = actor->name(),
-                       .details = {{"device", device.id}, {"via", device.paired_via},
-                                   {"key", shortId(device.spki_sha256)}, {"source_ip", claim.source_ip},
-                                   {"scope", device.scope},
-                                   {"requested_scope", check.requested_scope ? nlohmann::json(*check.requested_scope)
-                                                                             : nlohmann::json(nullptr)}}},
+                       .details = std::move(details)},
                       "[ops::devices] " + actor->name() + " approved device " + shortId(device.spki_sha256) + " ('" +
                           device.name + "', " + device.platform + ") from " + claim.source_ip +
                           (claim.relayed ? " via Vaulthalla Cloud" : "") + " with " + device.scope + " access" +
-                          (check.requested_scope ? " (it asked for " + *check.requested_scope + ")" : std::string()));
+                          (check.requested_scope ? " (it asked for " + *check.requested_scope + ")" : std::string()) +
+                          (target ? " for " + target->name() : std::string()));
     if (claim.approval_key)
         vh::audit::record({.action = "device.approval.key.register", .actor_id = actor->id, .actor = actor->name(),
-                       .details = {{"device", device.id}, {"via", "pairing"},
+                       .details = {{"device", device.id}, {"via", "pairing"}, {"user_id", device.user_id},
                                    {"key", vh::device::crypto::toHex(claim.approval_key->spkiSha256).substr(0, 16)}}},
                       "[ops::devices] device " + shortId(device.spki_sha256) +
                           " was paired with an approval key");

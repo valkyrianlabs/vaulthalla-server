@@ -82,6 +82,7 @@ std::vector<WsEffect> effectTable() {
         {"dashboard.preferences.update", "write"},
         {"device.approval.challenge", "write"},
         {"device.approval.key.register", "write"},
+        {"device.approval.key.replace", "write"},
         {"device.approval.request", "write"},
         {"device.approval.status", "read"},
         {"device.approval.submit", "write"},

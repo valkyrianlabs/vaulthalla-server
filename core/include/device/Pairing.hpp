@@ -20,8 +20,10 @@
 // owner that created them, so a restart dropping them costs a Desktop one "start over"; nothing secret (the nonces,
 // the code) ever touches disk.
 //
-// One window at a time, node-wide: a request names no account, so it goes to the open window's owner. A second
-// user's open() is refused (conflict) until that window closes or expires; the owner reopening extends it. The rule
+// One window at a time, node-wide: a request names no account, so it goes to the open window's owner, the account the
+// device will act as. Whoever opened the window answers its requests: the owner, or (ops::devices decides who may) a
+// super admin who opened it for another account (opened_by). Another opener's open() is refused (conflict) until that
+// window closes or expires; the same opener reopening it for the same owner extends it. The rule
 // covers linking another server too (design/peers/link.md): a window is for devices or for a server (WindowKind), and
 // while one kind is open the other is refused. Server link requests themselves live in peer::Pairing, which asks this
 // class for the window.
@@ -44,10 +46,11 @@ enum class RequestState { AwaitingConfirm, Pending, Approving, Approved, Denied,
 enum class WindowKind { Device, Peer };
 
 struct PairingWindow {
-    uint32_t owner_id{};
+    uint32_t owner_id{};   // the account a device paired in it acts as
     std::time_t opened_at{};
     std::time_t expires_at{};
     WindowKind kind{WindowKind::Device};
+    uint32_t opened_by{};  // who answers its requests: owner_id, unless opened for another account
 };
 
 // What device.pair.request carries (validated by the caller).
@@ -72,6 +75,7 @@ struct PairRequestReceipt {
 // three code_choices (random order; the two decoys are fixed per request).
 struct PendingRequest {
     std::string request_id{};
+    uint32_t owner_id{};  // the account the device would act as
     std::string name{};
     std::string platform{};
     std::string app_version{};
@@ -102,6 +106,7 @@ struct ApprovalClaim {
 // What checkApproval found: the device key the approval would pair, and the scope the request asked for.
 struct ApprovalCheck {
     std::string device_id{};
+    uint32_t owner_id{};  // the account the device would act as
     std::optional<std::string> requested_scope{};
 };
 
@@ -119,28 +124,32 @@ public:
 
     // ---- the owner's side
 
-    // Opens (or, for its own owner, extends) the window. ops::Conflict while another user's window is open, or a
-    // window of the other kind (a device window while linking a server, and the reverse).
-    PairingWindow open(uint32_t ownerId, time_point now, WindowKind kind = WindowKind::Device);
+    // Opens (or, for the same opener and owner, extends) the window for `ownerId`, answered by `openedBy` (absent: the
+    // owner). ops::Conflict while another opener's window is open, the opener's own for another account, or a window
+    // of the other kind (a device window while linking a server, and the reverse).
+    PairingWindow open(uint32_t ownerId, time_point now, WindowKind kind = WindowKind::Device,
+                       std::optional<uint32_t> openedBy = std::nullopt);
     // The open window, whatever its kind.
     [[nodiscard]] std::optional<PairingWindow> window(time_point now);
-    // Closes the open window of `kind` when `ownerId` owns it, or whoever owns it when `any`; its requests expire.
+    // Closes the open window of `kind` when `openerId` opened it, or whoever did when `any`; its requests expire.
     // False when there was nothing to close.
-    bool close(uint32_t ownerId, bool any, time_point now, WindowKind kind = WindowKind::Device);
-    // The owner's confirmed requests, oldest first.
-    [[nodiscard]] std::vector<PendingRequest> pending(uint32_t ownerId, time_point now);
+    bool close(uint32_t openerId, bool any, time_point now, WindowKind kind = WindowKind::Device);
+    // The confirmed requests `approverId` answers (those of the window they opened), oldest first. The calls below
+    // take the same approver: a request is answered only by whoever opened its window.
+    [[nodiscard]] std::vector<PendingRequest> pending(uint32_t approverId, time_point now);
     // Number matching: `code` must be the request's SAS (constant-time compare). Any other code denies the request
     // (ops::Invalid). ops::NotFound for a request that isn't the caller's, isn't pending, or is gone.
-    [[nodiscard]] ApprovalClaim beginApproval(uint32_t ownerId, const std::string& requestId, const std::string& code,
-                                              time_point now);
+    [[nodiscard]] ApprovalClaim beginApproval(uint32_t approverId, const std::string& requestId,
+                                              const std::string& code, time_point now);
     // The same checks as beginApproval (a wrong code denies), without holding the request: the device key (SPKI SHA-256
-    // hex) the approval would pair. ops::devices::approve binds its device.trust step-up to it (#359).
-    [[nodiscard]] ApprovalCheck checkApproval(uint32_t ownerId, const std::string& requestId, const std::string& code,
-                                              time_point now);
+    // hex) the approval would pair and the account it would act as. ops::devices::approve binds its device.trust
+    // step-up to them (#359).
+    [[nodiscard]] ApprovalCheck checkApproval(uint32_t approverId, const std::string& requestId,
+                                              const std::string& code, time_point now);
     void finishApproval(const std::string& requestId, uint32_t deviceRowId, time_point now);
     // The devices row could not be written: the request is denied (the device starts over).
     void abortApproval(const std::string& requestId, time_point now);
-    void deny(uint32_t ownerId, const std::string& requestId, time_point now);
+    void deny(uint32_t approverId, const std::string& requestId, time_point now);
 
     // ---- the device's side (pairing-only connections; `peer` is the connection's key)
 
@@ -164,6 +173,7 @@ private:
     struct Request {
         std::string id{};
         uint32_t owner_id{};
+        uint32_t approver_id{};  // the window's opened_by
         crypto::Hash device_spki{};
         std::string name{}, platform{}, app_version{}, source_ip{};
         crypto::Hash commitment{}, nonce_server{};
@@ -186,7 +196,7 @@ private:
     void expireLocked(time_point now);
     void finishLocked(std::map<std::string, Request>::iterator it, RequestState state, std::optional<uint32_t> rowId,
                       time_point now);
-    std::map<std::string, Request>::iterator ownedLocked(uint32_t ownerId, const std::string& requestId);
+    std::map<std::string, Request>::iterator ownedLocked(uint32_t approverId, const std::string& requestId);
 
     std::mutex mutex_;
     std::optional<PairingWindow> window_;

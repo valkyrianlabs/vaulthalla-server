@@ -53,8 +53,31 @@ It is registered in one of two ways:
   approves it in the web console: the command answers `step_up_required` (`device.trust`, target
   `device.approval.key.register:<device row>:<key SPKI SHA-256>`) until a console approval for exactly that target.
 
-An approval key is never the device's mTLS key and never a key this node already knows. Revoking the device revokes
-its approval key.
+An approval key is never the device's mTLS key and never a key this node already knows (or knew: a revoked or
+replaced key stays known for good). Revoking the device revokes its approval key.
+
+### Replacing the approval key
+
+A device moves to a new approval key, for instance when Vaulthalla Desktop creates one that also allows the Apple
+Watch, with a signature from its **current** key. Nothing else authorizes it: not a console approval, not a step-up.
+
+1. `device.approval.key.replace {public_key_spki_b64}` with the new key alone answers `{replaced: false,
+   challenge_id, challenge, payload_b64, family, target, expires_at}`: a challenge under the same rules and limits as
+   `device.approval.challenge` (single use, 120 seconds, this session, at most 4 open per session). The payload is the
+   [canonical one](#challenge-and-signature) with `family` `approval_key.replace` and `target`
+   `device.approval.key.replace:<device row>:<current key SPKI SHA-256>:<new key SPKI SHA-256>`, so it names exactly
+   this device, its current key and the new key.
+2. The device checks the payload, asks for the person's presence and signs it with the **current** key.
+3. `device.approval.key.replace {public_key_spki_b64, challenge_id, signature_b64}` with the same new key answers
+   `{replaced: true, key}` (the new key's SPKI SHA-256).
+
+The new key is then the device's approval key (registered_via `replacement`, registered now). The old key is retired:
+it never approves anything again and can never be registered again, on this device or another. A bad signature or a
+challenge for another replacement is `invalid`, an expired, used or another session's challenge `not_found`, a key
+this node knows `conflict`, a device without a key `approval_key_unavailable` (it registers one instead). Only a
+full-access device connected directly replaces its key: never a scoped device (`device_scope`) or one paired or
+connected through the relay. A replaced key counts as registered at its replacement for the
+[recovery exception](#key-backup-grants).
 
 The server can't verify that the key really asks for Touch ID: macOS gives it no attestation of that. The key is
 trusted because a person registered it through an approved action, it can't be exported, and every signature is
@@ -128,6 +151,24 @@ digest>`. On an already-paired Desktop: open the window (`device.pairing.open`),
 the web console the same approval is a passkey or password plus TOTP step-up, and `vh device pair` on the node needs
 none.
 
+### Into another account
+
+A super admin may pair a new device into **another account**. No admin permission governs other people's devices
+(listing and revoking every user's device is the super admin's too), so nobody else may. It is a person's decision:
+never an agent, a scoped device or a device connected through the relay (`device_scope`); the console, `vh` on the
+node and a full-access device connected directly may. `device.pairing.open` and `device.pairing.pending` answer
+`may_pair_for_others`, so Desktop knows beforehand whether to offer it.
+
+1. `device.pairing.open {user_id}` opens the window for that account (one that can sign in). The window says
+   `owner_id` (the account), `owner_name` and `opened_by` (the super admin). Only whoever opened it sees and answers its
+   requests; each pending request carries `owner_id` too.
+2. `device.pairing.approve {request_id, code, user_id}` must name the same account (any other, or none, is
+   `invalid`). The `device.trust` step-up works as for one's own device, with `:user:<id>` at the end of the target.
+3. The new device belongs to that account and acts with that account's permissions, never the approver's.
+
+Both are audited with the super admin as the actor and the account in the details (`device.pairing.open`,
+`device.pairing.approve`: `user_id`, `user`).
+
 ## Key-backup grants
 
 Vaulthalla Desktop backs up the keys of your vaults to 1Password in the background. A **key-backup grant** is what lets
@@ -168,5 +209,6 @@ versions).
 
 Every submission and console decision is in the audit trail (`vh audit list`): `device.approval.submit` (success,
 failure, denied), `auth.approval.request`, `auth.approval.approve` (success, failure, denied), `auth.approval.deny`,
-and `device.approval.key.register`. Details carry the family, target, request id and device row, never signatures,
-assertions or codes.
+`device.approval.key.register` and `device.approval.key.replace` (success, failure, denied; the old and new key's
+first 16 hex digits). Details carry the family, target, request id and device row, never signatures, assertions or
+codes.

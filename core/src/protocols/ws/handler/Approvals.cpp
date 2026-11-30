@@ -8,6 +8,9 @@
 #include "protocols/ws/core/Refusal.hpp"
 
 #include <chrono>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace vh::protocols::ws::handler {
 
@@ -81,6 +84,22 @@ json Approvals::keyRegister(const json& payload, const std::shared_ptr<Session>&
     ops::devices::registerApprovalKey(session->user, *session->devicePeer(),
                                       approvalsBase64(payload, "public_key_spki_b64"));
     return {{"registered", true}};
+}
+
+json Approvals::keyReplace(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto signature = approvalsOptionalString(payload, "signature_b64")
+                               ? std::optional(approvalsBase64(payload, "signature_b64"))
+                               : std::nullopt;
+    const auto r = approval::replaceKey(session, approvalsBase64(payload, "public_key_spki_b64"),
+                                        approvalsOptionalString(payload, "challenge_id"), signature);
+    if (r.replaced) return {{"replaced", true}, {"key", r.key}};
+    return {{"replaced", false},
+            {"challenge_id", r.challenge_id},
+            {"challenge", vh::device::crypto::toHex(r.challenge)},
+            {"payload_b64", vh::device::crypto::toBase64(r.payload)},
+            {"family", std::string(approval::kKeyReplaceFamily)},
+            {"target", r.target},
+            {"expires_at", r.expires_at}};
 }
 
 json Approvals::list(const std::shared_ptr<Session>& session) {

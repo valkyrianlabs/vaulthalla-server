@@ -89,7 +89,7 @@ export default function PairDeviceDialog({ open, onOpenChange }: { open: boolean
 
   const openWindow = useCallback(async () => {
     try {
-      const opened = await api.send('device.pairing.open', null)
+      const opened = await api.send('device.pairing.open', {})
       if (!alive.current) {
         // Dismissed while the open was in flight: don't leave a window behind.
         void api.send('device.pairing.close', {}).catch(() => undefined)

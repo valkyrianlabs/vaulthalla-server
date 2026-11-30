@@ -429,7 +429,9 @@ Normative protocol: `docs/pairing.md` in `valkyrianlabs/vaulthalla-desktop` (its
   and any other code denies. No long poll on `device.pair.status` (answered at once).
 - **ops::devices** (`ops/Devices.cpp`): D3, no new permission bits: any signed-in user opens windows and approves for
   their own account; list/rename/revoke own devices (others' are `not_found`); super admins list (`--all`) and revoke
-  every device. Rotation checks in the spec's order (current key, P-256 cert, never-seen key, ±300 s, signature under
+  every device, and pair into another account (`device.pairing.open|approve {user_id}`; `PairingWindow::opened_by`,
+  only the opener sees and answers a window's requests; `mayPairForOthers`: super admin on the host, web or a
+  full-access direct device, answered as `may_pair_for_others`; step-up target gets `:user:<id>`; audited with both). Rotation checks in the spec's order (current key, P-256 cert, never-seen key, ±300 s, signature under
   the connection's key and this server's SPKI); a retry from the previous key naming the same new key succeeds
   again, another key is `conflict`. Remote connections (D1): `ops::config::setDeviceRemote` (super admins, like
   `settings.update`) writes `device_server.remote` through the settings commit, which calls
@@ -1157,6 +1159,11 @@ satisfy, revocation, regression list).
 approval_key` (validated `crypto::p256KeyFromSpki`, never the connection's key or a known one; inserted with the device
 row in `Devices::insert`'s transaction) or `device.approval.key.register` (`ops::devices::registerApprovalKey`:
 device.trust target `device.approval.key.register:<row>:<spki hex>`, so only a console approval satisfies it).
+`device.approval.key.replace` (`auth::approval::replaceKey`): two calls; a challenge in the same store
+(`OpenChallenge::key_replace`, never spendable by `submit`), payload family `approval_key.replace`, target
+`device.approval.key.replace:<row>:<old hex>:<new hex>`, verified with the live key, then
+`ApprovalKeys::replaceKey` (registered_via `replacement`, old hash into migration 174's `device_approval_keys_retired`,
+which `known()` and `Devices::insert` read). Full-access direct devices only; audit `device.approval.key.replace`.
 `device.approval.challenge|submit`: in-memory challenges (32 random bytes, 120 s, ≤ 4 per session, bound to session
 uuid, family, target; spent by the first answer from that session; another session's attempt doesn't spend it);
 `crypto::approvalMessage` = "vh-device-approval-v1" 0 node_id 0 server SPKI hash, device (peer) SPKI hash, challenge,

@@ -175,7 +175,8 @@ TEST(DeviceApprovalRouting, DeviceCommandsOnlyOnADeviceAndConsoleApprovalsNeverO
     const auto web = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     web->user = detachedAdmin(5102);
     for (const auto* cmd : {"device.approval.challenge", "device.approval.submit", "device.approval.request",
-                            "device.approval.status", "device.approval.key.register"}) {
+                            "device.approval.status", "device.approval.key.register",
+                            "device.approval.key.replace"}) {
         EXPECT_EQ(protocols::ws::Router::classifyCommand(cmd, *device), Decision::Allow) << cmd;
         EXPECT_EQ(protocols::ws::Router::classifyCommand(cmd, *web), Decision::Deny) << cmd << " on a console";
     }
@@ -295,7 +296,8 @@ TEST(DeviceApprovalContract, TheCommandsAreBookedWhereTheyRun) {
     std::map<std::string, contract::WsCommandUsage> book;
     for (auto& c : contract::ws::commands()) book.emplace(c.command, c);
     for (const auto* cmd : {"device.approval.challenge", "device.approval.submit", "device.approval.request",
-                            "device.approval.status", "device.approval.key.register"}) {
+                            "device.approval.status", "device.approval.key.register",
+                            "device.approval.key.replace"}) {
         ASSERT_TRUE(book.contains(cmd)) << cmd;
         EXPECT_EQ(book.at(cmd).auth, "device") << cmd;
     }

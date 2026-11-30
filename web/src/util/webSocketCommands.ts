@@ -1143,6 +1143,7 @@ export interface WebSocketCommandMap {
   'device.approval.request': WsContract['device.approval.request']
   'device.approval.status': WsContract['device.approval.status']
   'device.approval.key.register': WsContract['device.approval.key.register']
+  'device.approval.key.replace': WsContract['device.approval.key.replace']
   // Key-backup grants (#362): a device's no-prompt key backup for the vaults it names. create, extend and confirm need a
   // device.trust step-up (the Step-up dialog); revoke needs none. A console session names the device by device_id.
   'device.backup.grant.list': WsContract['device.backup.grant.list']

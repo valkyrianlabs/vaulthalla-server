@@ -20,6 +20,7 @@ struct Approvals {
     static json request(const json& payload, const std::shared_ptr<Session>& session);
     static json status(const json& payload, const std::shared_ptr<Session>& session);
     static json keyRegister(const json& payload, const std::shared_ptr<Session>& session);
+    static json keyReplace(const json& payload, const std::shared_ptr<Session>& session);
 
     static json list(const std::shared_ptr<Session>& session);
     static json approve(const json& payload, const std::shared_ptr<Session>& session);
