@@ -19,6 +19,15 @@ internet, and finally a TLS passthrough on port 443. This page covers how that w
 Desktop can also connect from outside the network. Pairing, revoking and the remote-connections switch are covered
 in [Paired Devices](/admin/devices).
 
+## Quick answer
+
+- **Desktop and the node on the same network:** `vh device remote enable` (a super admin command), plus a firewall
+  rule for `36972/tcp` if the host runs a firewall.
+- **From another network:** use a VPN (nothing is exposed), or follow [Direct WAN On Port 36972](#direct-wan-on-port-36972)
+  or [TLS Passthrough On Port 443](#tls-passthrough-on-port-443). The device name must be DNS-only, never a
+  Cloudflare-proxied record.
+- **It doesn't connect:** read the reason Desktop shows for each route and match it in [Troubleshooting](#troubleshooting).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -54,6 +63,7 @@ Desktop collects candidate addresses for a node from several sources:
 It probes up to four candidates at once, best class first, with three seconds per probe and six seconds in all. It
 then picks the best class that verified:
 
+::docs-table[Route classes]{kind="generic"}
 | Class (as Desktop shows it) | Addresses |
 | --- | --- |
 | Localhost | `127.0.0.1`, `::1`: Desktop and the node on the same Mac |
@@ -106,6 +116,7 @@ it every time, as described in [Pair a device](/admin/devices#pair-a-device).
 Desktop on the same network needs only `vh device remote enable` (a super admin command) and, if the host runs a
 firewall, a rule for `36972/tcp`. To connect from elsewhere, pick one of these:
 
+::docs-table[Ways to connect from outside]{kind="generic"}
 | Option | What you set up | Use it when |
 | --- | --- | --- |
 | VPN (Tailscale, WireGuard, ZeroTier) | The VPN on the node and the Mac. Nothing is exposed. | You already run one. This is the safest choice. |
@@ -291,7 +302,8 @@ prove that the node is reachable from the internet. The proof is a Desktop conne
 
 ## Troubleshooting
 
-| Desktop shows for a candidate | Likely cause | Fix |
+::docs-table[Route problems]{kind="problems"}
+| Symptom | Cause | Fix |
 | --- | --- | --- |
 | "a different server answered there" (`identity_mismatch`) | Another server or another node answers at that address: a stale DNS record, a reused LAN address, a port forward pointing at the wrong host, a TLS-terminating proxy (a proxied Cloudflare record), or, on a passthrough, an SNI router that sends the name to the console (the name is missing from its map). | Fix the record or the forward. Make the device name DNS-only. Desktop ignores that candidate and doesn't ask to pair again. |
 | "no answer in time" (`timeout`) | A firewall drops the packets: the host firewall, a cloud security group, a missing router forward, or a network that blocks outbound 36972. | Open the port at every layer ([Host Firewalls](#host-firewalls)), add the forward, or use a passthrough on 443. |
@@ -321,3 +333,10 @@ Turning on remote access exposes the device listener's address. Weigh what that 
 - **Limit who can reach the port.** Where only known networks connect, restrict the firewall rule to them.
 - **Revoke lost or retired Macs.** `vh device revoke <id>` (or **Devices** in the console) closes the device's
   connections and refuses its key from then on. See [Manage devices](/admin/devices#manage-devices).
+
+:::related
+- [Paired Devices](/admin/devices) Pairing, revoking and the remote-connections switch.
+- [Share Port 443 With Vaulthalla Desktop](/https/nginx#share-port-443-with-vaulthalla-desktop) The nginx `stream` configuration for a passthrough.
+- [Caddy](/https/caddy#vaulthalla-desktop-and-port-443) Why macOS can't do a passthrough with the bundled Caddy.
+- [Uploads](/web-console/uploads) How the browser uploads, and what Cloudflare limits.
+:::

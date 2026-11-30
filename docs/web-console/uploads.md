@@ -19,6 +19,18 @@ server or a daemon restart costs only the parts in flight, not the whole file. V
 mechanism over its own direct connection, with larger, adaptively sized parts: see
 [Direct Device Connections](/admin/direct-connections).
 
+## Quick answer
+
+::docs-table[Upload problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| An upload stops after a reload | A browser can't keep access to a file across a reload. | Reload the console, choose the same file again and upload it to the same folder: it resumes ([Resuming After A Reload](#resuming-after-a-reload)). |
+| Files fail with 413 behind Cloudflare | A request body is over Cloudflare's per-plan limit. | Keep `transfer.http.max_part_bytes` at or below 95,000,000 behind Free or Pro ([Behind Cloudflare](#behind-cloudflare)), or use Vaulthalla Desktop. |
+| "insufficient storage" before any data is sent | The files, plus the bytes promised to the vault's other open uploads, don't fit the vault's free space. | Free space or raise the vault quota ([What The Server Does With An Upload](#what-the-server-does-with-an-upload)). |
+| The file fails with "key changed" | The vault key was rotated during the upload. | Upload the file again. |
+| The file is reported as already existing or changed | A file appeared at the target while the upload ran. It is never overwritten or silently dropped. | Rename or remove the existing file, then upload again. |
+| A 524 from Cloudflare | The origin took longer than about 100 seconds to answer. | Nothing to do: it is retried like any other busy answer. |
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -76,15 +88,21 @@ server with request buffering off. No new location or prefix is needed.
 
 A console served through a proxied (orange-cloud) Cloudflare record works, with these limits:
 
-- **Request body size.** Cloudflare's documented limits cap each request body by plan: 100 MB on Free and Pro, 200 MB
-  on Business, 500 MB by default on Enterprise. A larger request is refused with 413, and the console then reports
-  the file as failed. The default 64 MiB part (67,108,864 bytes) fits every plan. Behind Free or Pro, keep
-  `transfer.http.max_part_bytes` at or below 95,000,000.
+- **Request body size.** Cloudflare's documented limits cap each request body by plan (below). A larger request is
+  refused with 413, and the console then reports the file as failed. The default 64 MiB part (67,108,864 bytes) fits
+  every plan. Behind Free or Pro, keep `transfer.http.max_part_bytes` at or below 95,000,000.
 - **Response timeout.** Cloudflare gives the origin about 100 seconds to answer a request (error 524 after that).
   Parts and finish requests answer well within it, and a 524 is retried like any other busy answer.
 - **Terms of service.** Cloudflare's service-specific terms restrict using the CDN to serve video or a
   disproportionate share of large files without its paid products. Review Cloudflare's terms before routing bulk file
   transfers through its proxy.
+
+::docs-table[Cloudflare request body limits]{kind="generic"}
+| Cloudflare plan | Request body limit |
+| --- | --- |
+| Free and Pro | 100 MB |
+| Business | 200 MB |
+| Enterprise | 500 MB by default |
 
 For large or frequent transfers, keep them off the proxy: use Vaulthalla Desktop, which connects directly to the
 device listener over a DNS-only name or a VPN ([Direct Device Connections](/admin/direct-connections)), or serve the
@@ -116,6 +134,7 @@ These rules apply to every resumable upload: browser, share link or Desktop.
 
 ### The Upload Spool
 
+::docs-table[Upload spool location]{kind="generic"}
 | Platform | Path |
 | --- | --- |
 | Linux | `/var/lib/vaulthalla/.upload-spool/<upload id>/` |
@@ -137,3 +156,9 @@ incomplete part files and spool directories that no longer belong to an upload.
 The `transfer:` section of `config.yaml` sets part sizes, parts in flight, file and session limits, commit workers and
 expiry. Out-of-range values stop the daemon from starting and are refused in the console. See
 [Configuration](/reference/configuration#service-endpoints).
+
+:::related
+- [Direct Device Connections](/admin/direct-connections) Vaulthalla Desktop's direct route for large transfers.
+- [Cloudflare In Front Of The Console](/https#cloudflare-in-front-of-the-console) What the proxy limits.
+- [Sharing](/sharing) Upload links and their limits.
+:::

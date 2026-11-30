@@ -11,16 +11,18 @@ tags:
 
 # Operator Emails
 
-Vaulthalla can send operator email through Resend or AWS SES. The runtime uses this channel for watchdog alerts, weekly digests, and security notifications.
+Vaulthalla sends operator email through Resend or AWS SES. The runtime uses this channel for watchdog alerts, weekly digests, and security notifications. Email-validated [share links](/sharing) use the same provider for their verification codes.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
-## Configuration
+## Quick answer: set up and test email
 
-Enable the email provider in `config.yaml` and store provider credentials with `vh email provider ... set`. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
+:::steps
 
-Minimal recipient shape:
+### Set the provider and recipients
+
+Edit `config.yaml`. Set `email.provider` to `resend`, `ses` or `none`:
 
 ```yaml
 email:
@@ -40,35 +42,39 @@ operator_emails:
       - security@example.com
 ```
 
-Set `email.provider` to `resend`, `ses`, or `none` in `config.yaml`. Provider credentials are stored through:
+### Store the provider credentials
 
-```text
+```bash
 vh email provider resend set
 vh email provider ses set
 ```
 
-Validation and smoke checks:
+Run the one for your provider. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
 
-```text
+### Check and send a test
+
+```bash
 vh email doctor
 vh email test --dry-run
 vh email test --send --to ops@example.com
 vh email history --limit 100
 ```
 
+:::
+
+If a step fails, see [Troubleshooting](#troubleshooting).
+
 ## Notification Types
 
-Watchdog alerts use `operator_emails.recipients.alerts` and are deduped/rate-limited by runtime health fingerprint.
+::docs-table[Notification types]{kind="generic"}
+| Notification | Recipients | Behavior |
+| --- | --- | --- |
+| Watchdog alerts | `operator_emails.recipients.alerts` | Deduplicated and rate-limited by runtime health fingerprint. |
+| Weekly digests | `operator_emails.recipients.weekly` | Deduplicated by week start. |
+| Security alerts | `operator_emails.recipients.security` | Admin role create, update and delete events, sent from both the shell command path and the websocket handler path after the database mutation succeeds. |
+| Account security notices (multi-factor sign-in) | `operator_emails.recipients.security`, plus a copy to the account's own address when it has one | A recovery-code sign-in, an MFA reset, ten failed second factors in a row, a passkey suspended as a possible clone, and the MFA policy weakened (security recipients only). |
 
-Weekly digests use `operator_emails.recipients.weekly` and are deduped by week start.
-
-Security alerts use `operator_emails.recipients.security`. Admin role create, update, and delete events are emitted from both the shell command path and websocket handler path after the database mutation succeeds.
-
-Account security notices (multi-factor sign-in) also go to `operator_emails.recipients.security`, and a copy to the
-account's own email address when it has one: a recovery-code sign-in, an MFA reset, ten failed second factors in a
-row, a passkey suspended as a possible clone, and the MFA policy weakened (security recipients only). The account
-alone is told when one of its factors is added, renamed or removed, or new recovery codes are saved. They need
-`security_alerts.enabled`; the [audit trail](/admin/audit-trail) records every one of these events either way.
+The account alone is told when one of its factors is added, renamed or removed, or new recovery codes are saved. Account notices need `security_alerts.enabled`; the [audit trail](/admin/audit-trail) records every one of these events either way.
 
 Security alert controls:
 
@@ -81,12 +87,21 @@ operator_emails:
 
 ## Privacy
 
-Operator emails should never include raw secrets, provider credentials, auth tokens, session tokens, share tokens, raw IP addresses, or user agents.
+Operator emails never include raw secrets, provider credentials, auth tokens, session tokens, share tokens, raw IP addresses, or user agents.
 
 Admin role security alerts include only the action, role id/name/description, a capped permission flag summary, actor username/user id, source path, timestamp, instance name, and optional base URL.
 
 ## Troubleshooting
 
-If no email is sent, check `vh email doctor`, then inspect `vh email history --limit 100`. Disabled email, provider `none`, missing recipients, missing secrets manager, and provider failures are recorded as suppressed or failed delivery attempts.
+::docs-table[Email problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| No email is sent | Email disabled, provider `none`, missing recipients, missing secrets manager, or a provider failure. These are recorded as suppressed or failed delivery attempts. | Run `vh email doctor`, then inspect `vh email history --limit 100`. |
+| Security alerts are missing | A switch or recipient is not set. | Confirm `operator_emails.enabled`, `operator_emails.security_alerts.enabled`, `operator_emails.security_alerts.admin_role_changes`, and at least one `operator_emails.recipients.security` recipient. |
+| Creating an email-validated share fails with `share_email_unavailable` | Email is not enabled. | Finish the setup above, then retry. |
 
-If security alerts are missing, confirm `operator_emails.enabled`, `operator_emails.security_alerts.enabled`, `operator_emails.security_alerts.admin_role_changes`, and at least one `operator_emails.recipients.security` recipient.
+:::related
+- [Sharing](/sharing#operator-email-dependency) Email-validated links depend on this provider.
+- [Multi-Factor Sign-In](/admin/mfa) The account notices MFA sends.
+- [Configuration](/reference/configuration#operator-email) The `email` and `operator_emails` keys.
+:::

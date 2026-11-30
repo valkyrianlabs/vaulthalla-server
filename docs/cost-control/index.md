@@ -18,11 +18,23 @@ Vaulthalla has two complementary cost-control systems for S3-compatible vaults:
 
 Use both for important S3/R2 vaults. Request budgets bound the shape of a sync run, while price budgets bound estimated currency exposure.
 
+## Quick answer
+
+For a new S3/R2 vault, the defaults already apply a `balanced` request budget. Add a price budget in `report` mode, then dry-run before the first sync:
+
+```bash
+vh pricing budget set-vault <vault> --mode report --max-run 0.25
+vh vault sync dry-run <vault>
+```
+
+If a sync stopped on a limit, see [What A Stall Means](#what-a-stall-means).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Which Control Should I Use?
 
+::docs-table[Which control to use]{kind="generic"}
 | Goal | Use |
 | --- | --- |
 | Prevent an accidental bucket-wide LIST scan | Request budgets |
@@ -63,8 +75,11 @@ See [Price Budgets](/cost-control/price-budgets).
 
 The web console exposes both cost-control concepts in different places:
 
-- Vault form and sync policy controls: request-budget preset, custom request limits, sync interval, max remote-index age, strategy, and conflict policy.
-- Cost Control page: price-budget policies, status, ledger, notifications, and overrides.
+::docs-table[Where each control lives in the web console]{kind="generic"}
+| Control | Where |
+| --- | --- |
+| Request budgets | The vault form and sync policy: request-budget preset, custom request limits, sync interval, max remote-index age, strategy, and conflict policy. |
+| Price budgets | The **Cost control** page: price-budget policies, status, ledger, notifications, and overrides. |
 
 ## Recommended Policy
 
@@ -81,3 +96,15 @@ For a new S3/R2 vault:
 ## What A Stall Means
 
 When a cost control blocks work, Vaulthalla usually records the sync event as stalled with a reason. A stall is a safety stop. Inspect the reason, dry-run the next plan, and raise only the limit that matches the intended operation.
+
+```bash
+vh vault sync info <vault>
+vh vault sync dry-run <vault>
+```
+
+:::related
+- [Request Budgets](/cost-control/request-budgets) Presets, fields and index freshness.
+- [Price Budgets](/cost-control/price-budgets) Scopes, modes and limits.
+- [S3 Cost Guardrails Runbook](/admin/s3-cost-guardrails) The operating procedure for large buckets.
+- [S3 Gateway Cost Controls](/s3-gateway/cost-controls) Budgets on gateway credentials.
+:::

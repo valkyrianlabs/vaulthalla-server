@@ -13,24 +13,33 @@ tags:
 
 Price budgets estimate provider cost before remote work runs. They can report, warn, or enforce global, provider-level, and vault-level limits.
 
+## Quick answer
+
+```bash
+vh pricing budget set-vault archive --mode report --max-run 0.25    # start by reporting
+vh pricing budget status                                            # check it
+vh pricing budget set-vault archive --mode enforce --max-run 0.25   # enforce once estimates match your bill
+```
+
+Pick a [scope](#scopes) and a [mode](#modes). Start with `report`, move to `warn`, then `enforce`.
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
-## Policy Levels
+## Scopes
 
-| Level | Scope | Example |
-| --- | --- | --- |
-| Global | All priced storage operations | Cap all S3/R2 sync work to a daily limit. |
-| Provider | One provider such as AWS S3 or Cloudflare R2 | Enforce tighter rules on AWS than R2. |
-| Vault | One vault | Give a large archive vault its own run limit. |
-
-Supported provider keys include:
-
-- `aws-s3`
-- `cloudflare-r2`
+::docs-table[Price budget scopes]{kind="generic"}
+| Scope | Applies to | Set with | Example |
+| --- | --- | --- | --- |
+| Global | All priced storage operations | `vh pricing budget set-global` | Cap all S3/R2 sync work to a daily limit. |
+| Provider | One provider: `aws-s3` or `cloudflare-r2` | `vh pricing budget set-provider <provider>` | Enforce tighter rules on AWS than R2. |
+| Vault | One vault | `vh pricing budget set-vault <vault>` | Give a large archive vault its own run limit. |
 
 ## Modes
 
+A budget's mode is one of `off | report | warn | enforce`. When `--mode` is omitted, a price budget only reports.
+
+::docs-table[Price budget modes]{kind="generic"}
 | Mode | Behavior |
 | --- | --- |
 | `off` | Policy is disabled. |
@@ -42,12 +51,13 @@ Start with `report`, move to `warn`, then move to `enforce` after the estimates 
 
 ## Limits
 
-Common limits:
-
-- `--max-run`: maximum estimated cost for one operation or sync run.
-- `--max-daily`: maximum estimated cost per day.
-- `--max-monthly`: maximum estimated cost per month.
-- `--currency`: currency code, usually `USD`.
+::docs-table[Price budget limits]{kind="options"}
+| Option | Type | Default | Summary |
+| --- | --- | --- | --- |
+| `--max-run` | `amount` | | Maximum estimated cost for one operation or sync run. |
+| `--max-daily` | `amount` | | Maximum estimated cost per day. |
+| `--max-monthly` | `amount` | | Maximum estimated cost per month. |
+| `--currency` | `code` | | Currency code, usually `USD`. |
 
 Examples:
 
@@ -59,10 +69,9 @@ vh pricing budget set-vault archive --mode report --max-run 0.25
 
 Who may set what, on the CLI and in the web console alike:
 
-- Global and provider budgets are super-admin only. A provider budget must name a supported provider (`aws-s3`, `cloudflare-r2`).
+- Global and provider budgets are for super admins only. A provider budget must name a supported provider (`aws-s3` or `cloudflare-r2`).
 - A vault budget needs permission to edit that vault. Owning the vault is not enough on its own, so an owner can't remove a budget an admin imposed.
 - Only S3/R2 vaults carry price budgets.
-- When `--mode` is omitted, a price budget only reports.
 
 ## Catalog Freshness
 
@@ -108,7 +117,7 @@ vh pricing budget disable-vault archive
 
 ## Web Console
 
-Use the Cost Control page for interactive policy management. It exposes policy editors, status, ledger views, notifications, and override handling.
+Use the **Cost control** page for interactive policy management. It exposes policy editors, status, ledger views, notifications, and override handling.
 
 ## How Price Budgets Interact With Request Budgets
 
@@ -130,3 +139,10 @@ vh vault sync dry-run <vault>
 ```
 
 If the run is intentional, raise the appropriate policy or approve an override through the operator flow.
+
+:::related
+- [Request Budgets](/cost-control/request-budgets) Operation-count limits on the sync policy.
+- [S3 Cost Guardrails Runbook](/admin/s3-cost-guardrails) The operating procedure for large buckets.
+- [vh pricing](/cli/pricing) Every `vh pricing` command and option.
+- [Users, Groups And Roles](/admin/users-groups-roles) Who may edit a vault's budget.
+:::

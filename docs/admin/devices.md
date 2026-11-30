@@ -15,8 +15,20 @@ tags:
 
 Vaulthalla Desktop (the native macOS app) talks to a node through the **device listener**, a separate endpoint
 the daemon serves itself on port `36972`. A paired device acts as the account that approved it, with that account's
-permissions: there are no device-specific permissions to manage. Pairing never asks for a password and never uses
+permissions, narrowed by the device's scope (read, write, destructive or full; `vh device scope`). Pairing never asks for a password and never uses
 a browser cookie; each side pins the other's key instead.
+
+## Quick answer
+
+::docs-table[Common device tasks]{kind="generic"}
+| I want to | Do this |
+| --- | --- |
+| Pair a Mac | **Devices › Pair a device** in the web console, or `vh device pair` on the node, then pick the code the Mac shows ([Pair a device](#pair-a-device)). |
+| Pair a Mac that runs on the server's own host | Nothing: Desktop sets it up by itself ([This Mac pairs on its own](#this-mac-pairs-on-its-own)). |
+| Pair a device into another user's account | Super admin only ([Pair a device into another account](#pair-a-device-into-another-account)). |
+| Unpair a lost or retired Mac | `vh device revoke <id>` or the revoke button in **Devices** ([Manage devices](#manage-devices)). |
+| Turn off or check a key backup | **Devices › My devices**, Key backup column ([Approvals And Key-Backup Grants](#approvals-and-key-backup-grants)). |
+| Let a Mac connect from another network | `vh device remote enable`, then see [Direct Device Connections](/admin/direct-connections). |
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -36,10 +48,8 @@ a browser cookie; each side pins the other's key instead.
 
 ## Pair a device
 
-Any signed-in user can pair devices to their own account, from the web console or the CLI. A super admin can also
-pair a device into another account from a paired Mac (Vaulthalla Desktop) or through the WebSocket API: the device
-belongs to that account and has its permissions, never the super admin's, and the audit trail names both (see
-[Device Approvals](/reference/device-approvals#into-another-account)).
+Any signed-in user can pair devices to their own account, from the web console or the CLI. Pairing into someone
+else's account is a super admin's decision ([below](#pair-a-device-into-another-account)).
 
 ### In the web console
 
@@ -96,6 +106,21 @@ until when. A super admin can close it early with `vh device pair --close --any`
 The code is what proves the Mac is talking to this node and not to something in between. Never approve a request
 you didn't start, and never pick a code the Mac isn't showing.
 :::
+
+### Pair a device into another account
+
+A super admin can pair a new device into **another account**: from the web console or from a paired Mac running
+Vaulthalla Desktop (through the WebSocket API, `device.pairing.open` and `device.pairing.approve` take a `user_id`).
+No other role can, and an agent, a scoped device or a device connected through the relay never can.
+
+- The device belongs to that account and has **its** permissions, never the super admin's.
+- The usual `device.trust` approval applies, as for a device paired into your own account.
+- The audit trail names both the super admin (the actor) and the account.
+- Only whoever opened the window sees and answers its requests. A window opened for another account is still the
+  node's one pairing window.
+
+The protocol, including `may_pair_for_others`, which tells Desktop beforehand whether to offer it, is in
+[Device Approvals](/reference/device-approvals#into-another-account).
 
 ### This Mac pairs on its own
 
@@ -160,17 +185,46 @@ A device follows its account:
 A paired Mac proves which device is connecting, never that a person is there. Sync, file access and transfers never
 ask for anything. A few actions need a person's approval, and the Mac asks for it in one of two ways:
 
-- **Touch ID on the Mac,** through a separate key Desktop keeps in the Secure Enclave (its *approval key*). It
-  approves only vault-key operations and approving another device, one action and one target each, and expires after
-  two minutes.
-- **A passkey in the web console.** Anything else Desktop asks for appears for every console tab you are signed in
-  to, and only a passkey approves it. An authenticator code or a password can't. Without a passkey, do the action in
-  the console or with `vh`.
+::docs-table[How a device gets an approval]{kind="generic"}
+| Way | What approves | Covers |
+| --- | --- | --- |
+| Touch ID on the Mac | The Mac's **approval key**, signed after Touch ID. One action and one target each; expires after two minutes. | Vault-key operations and approving another device only. |
+| A passkey in the web console | Anything else Desktop asks for appears for every console tab you are signed in to, and only a passkey approves it. An authenticator code or a password can't. | Every other approval. Without a passkey, do the action in the console or with `vh`. |
 
 A new Mac can be approved from a Mac you already paired, with Touch ID, instead of from the console. Pairing from the
 console or with `vh device pair` works as before, and the local CLI never asks for an approval.
 
-**Key backup.** Automatic 1Password key backup is a *key-backup grant*: it lets one paired Mac back up the keys of the
+### What an approval key is
+
+A **device approval key** is a second key a paired Mac keeps, separate from the key that connects it to the node (that
+one has to work unattended). Vaulthalla Desktop creates it in the Mac's Secure Enclave, where it can't be exported and
+every signature needs Touch ID or the Mac password. The node stores only its public half, one per device.
+
+- It is registered with the pairing request, or later (once) for a device that was paired without one. A person
+  approves a later registration in the web console.
+- It approves only vault-key operations and approving another device. Anything else needs a passkey in the console.
+- The node can't check that the key really asks for Touch ID; it trusts the key because a person registered it through
+  an approved action, it can't be exported, and each signature covers one action and one target.
+- Revoking the device revokes its approval key.
+
+### Replace the approval key
+
+A Mac can move to a new approval key, for example when Vaulthalla Desktop creates one that also allows the Apple
+Watch. The current key signs a request that names exactly the new key, after the person confirms on the Mac. Nothing
+in the console is needed, and a console approval or step-up can't do it instead.
+
+- The old key is retired for good: it never approves anything again and can never be registered again, on this device
+  or another.
+- Only a full-access device connected directly can replace its key: never a scoped device, or one paired or connected
+  through the relay.
+- A Mac with no approval key can't replace one; it registers one instead.
+- The replacement is recorded in the audit trail as `device.approval.key.replace`.
+
+The challenge, payload and error answers are in [Device Approvals](/reference/device-approvals#replacing-the-approval-key).
+
+### Key backup
+
+Automatic 1Password key backup is a *key-backup grant*: it lets one paired Mac back up the keys of the
 vaults it names, with no prompt, on every reconnect and after every key rotation. Any other key export from that Mac
 (another vault, a manual export) needs your approval each time. **Devices › My devices** has a Key backup column to
 confirm or turn off a grant.
@@ -241,12 +295,17 @@ reachable through a router: a Desktop connecting from outside is the proof (see
 
 ## Troubleshooting
 
-- **`vh device remote status` says it is not listening:** the reason follows (usually the port is in use by
-  another program). The daemon keeps retrying every 30 seconds; nothing else is affected.
-- **Desktop says the node's identity changed:** the node's key was replaced (the state directory was restored without
-  its sealed secrets, or a super admin ran `vh secret device-identity rotate`, which also revokes every paired device:
-  [Rotate The Device Identity](/vaults/secrets-and-key-export#rotate-the-device-identity)). Pair again; the old pin
-  can't be trusted automatically.
-- **Desktop says this Mac was unpaired:** the device was revoked, or its account deleted. Pair again.
-- **Desktop connects on the LAN but not from outside, or a route shows an error:** see the symptom table in
-  [Direct Device Connections](/admin/direct-connections#troubleshooting).
+::docs-table[Device problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `vh device remote status` says it is not listening | Usually the port is in use by another program. The reason follows in the output. | Free the port. The daemon keeps retrying every 30 seconds; nothing else is affected. |
+| Desktop says the node's identity changed | The node's key was replaced: the state directory was restored without its sealed secrets, or a super admin ran `vh secret device-identity rotate`, which also revokes every paired device ([Rotate The Device Identity](/vaults/secrets-and-key-export#rotate-the-device-identity)). | Pair again; the old pin can't be trusted automatically. |
+| Desktop says this Mac was unpaired | The device was revoked, or its account deleted. | Pair again. |
+| Desktop connects on the LAN but not from outside, or a route shows an error | Routing, firewall or DNS. | See the symptom table in [Direct Device Connections](/admin/direct-connections#troubleshooting). |
+
+:::related
+- [Device Approvals](/reference/device-approvals) The approval key, signed challenges and console approvals, protocol level.
+- [Direct Device Connections](/admin/direct-connections) Reaching the node from outside your network.
+- [Multi-Factor Sign-In](/admin/mfa#desktop-approvals-and-key-backup-grants) Step-up families and the recovery cooldown.
+- [vh device](/cli/device) Every `vh device` command and option.
+:::

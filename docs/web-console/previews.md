@@ -20,6 +20,7 @@ Opening a file in **Files** (double-click or Enter), or on a share link, shows i
 
 ## What Opens In The Browser
 
+::docs-table[What opens in the browser]{kind="generic"}
 | File type | How it is shown | Needs |
 | --- | --- | --- |
 | Photos and raster images (JPEG, PNG, GIF, BMP, PNM) | Server-rendered JPEG preview, plus thumbnails in the file list | Preview |
@@ -68,6 +69,7 @@ The server limit for saved text is `preview.text.max_edit_bytes` (2 MiB by defau
 
 A share link carries its own operations. The two that matter for previews:
 
+::docs-table[What share link recipients can see]{kind="generic"}
 | Link allows | Recipients can see |
 | --- | --- |
 | Preview only | Image previews, PDF pages and thumbnails (server-rendered JPEGs). Nothing else: no original bytes. |
@@ -83,11 +85,16 @@ Downloading a file streams it directly at any size; the console checks the downl
 
 ## When A Preview Fails
 
-| Message or symptom | Meaning |
-| --- | --- |
-| The 3D converter isn't installed / Server-side conversion isn't available | The optional helper package is not installed on the server. |
-| This model could not be converted / The conversion failed | The converter rejected or could not finish this file. It is not retried until the file changes or the failure expires. |
-| The server is busy | Too many renders or conversions at once, or the HTTP connection limit was reached. Try again shortly. |
-| A remote-only file in a cloud vault won't open | The server policy does not allow fetching it for a preview, or a request or price budget refused the fetch. |
+::docs-table[Preview problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| "The 3D converter isn't installed" or "Server-side conversion isn't available" | The optional helper package is not installed on the server. | Install it ([Install On Linux](/linux/installation#optional-preview-packages)) or download the file. |
+| "This model could not be converted" or "The conversion failed" | The converter rejected or could not finish this file. It is not retried until the file changes or the failure expires. | Download the file, or replace it with a fixed version. |
+| "The server is busy" | Too many renders or conversions at once, or the HTTP connection limit was reached. | Try again shortly. |
+| A remote-only file in a cloud vault won't open | The server policy does not allow fetching it for a preview, or a request or price budget refused the fetch. | Check the vault's [cost controls](/cost-control), or download the file. |
 
-See [General Troubleshooting](/troubleshooting/general-troubleshooting#previews-and-media) for the operator side.
+:::related
+- [General Troubleshooting](/troubleshooting/general-troubleshooting#previews-and-media) The operator side of preview problems.
+- [Sharing](/sharing) Link operations, download counting and limits.
+- [Configuration](/reference/configuration#rich-previews) The `http_preview_server` and `preview` settings.
+:::
