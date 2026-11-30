@@ -103,7 +103,7 @@ The S3 domain proxies requests to the direct gateway listener and preserves the 
 1. Put the DNS zones for both hostnames on Cloudflare. They can be the same zone, as in `vaulthalla.example.com` and `s3.vaulthalla.example.com`.
 2. Point both hostnames at the host (`A`/`AAAA` records, or local DNS for LAN-only hosts). Issuance does not need this, but clients do.
 3. Install the Certbot plugin: `sudo apt install certbot python3-certbot-dns-cloudflare`. The package recommends it, so it is usually present already.
-4. Create a Cloudflare API token: in the Cloudflare dashboard, open **My Profile → API Tokens → Create Token**, choose the **Edit zone DNS** template, and set **Zone Resources** to the zone or zones above. The token needs the **Zone → DNS → Edit** permission.
+4. Create a Cloudflare API token: in the Cloudflare dashboard, open **My Profile › API Tokens › Create Token**, choose the **Edit zone DNS** template, and set **Zone Resources** to the zone or zones above. The token needs the **Zone › DNS › Edit** permission.
 :::
 
 ### Create The Credentials File
@@ -166,7 +166,7 @@ DNS-01 proves domain ownership by writing a temporary TXT record through the Clo
 | `Cloudflare credentials file must not be group/world accessible` | The file is readable by group or others. | `sudo chmod 0600 <path>` |
 | `certbot Cloudflare DNS plugin is not installed` | The Certbot Cloudflare plugin is missing. | `sudo apt install python3-certbot-dns-cloudflare` |
 | Certbot reports `Either dns_cloudflare_api_token (recommended), or dns_cloudflare_email and dns_cloudflare_api_key are required` | The file has no usable setting. | Check the variable name and the `=`. |
-| Certbot reports a Cloudflare authentication or zone error | The token is wrong, expired, or lacks **Zone → DNS → Edit** on the zone of one of the hostnames. | Create or fix the token and update the credentials file. |
+| Certbot reports a Cloudflare authentication or zone error | The token is wrong, expired, or lacks **Zone › DNS › Edit** on the zone of one of the hostnames. | Create or fix the token and update the credentials file. |
 
 ## Path-Style And SigV4
 

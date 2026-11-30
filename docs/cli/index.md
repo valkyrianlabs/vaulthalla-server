@@ -11,10 +11,31 @@ tags:
 
 # CLI Guide
 
-The Vaulthalla CLI is installed as `vh` and `vaulthalla`. Both invoke the same local command client. Use `vh` in examples unless you prefer the long command name.
+The Vaulthalla CLI is installed as `vh` and `vaulthalla`. Both invoke the same local command client. Use `vh` in examples unless you prefer the long command name. `vh help <command>` or `--help` anywhere on a command line prints that command's usage and runs nothing.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
+
+## Find The Command
+
+::docs-table[Common tasks]{kind="generic"}
+| Task | Command | Reference |
+| --- | --- | --- |
+| Is the server healthy? | `vh status`, `vh health` | [vh health](/cli/health) |
+| Add a person | `vh user create <name> --role <role>` | [vh user](/cli/user) |
+| Create a vault | `vh vault create <name> --local` or `--s3 ...` | [vh vault](/cli/vault) |
+| Give someone access to a vault | `vh vault role assign <vault> <role> --user <name>` | [vh vault](/cli/vault) |
+| List, fetch, upload, move or delete files | `vh fs ls\|get\|put\|mv\|rm <vault> <path>` | [vh fs](/cli/fs) |
+| Check or run an S3/R2 sync | `vh vault sync info <vault>`, `vh sync` | [vh sync](/cli/sync) |
+| Restore an earlier version | `vh recovery list <vault>` | [vh recovery](/cli/recovery) |
+| Export vault keys and secrets | `vh vault keys export`, `vh secret export` | [vh secrets](/cli/secrets) |
+| Pair Vaulthalla Desktop | `vh device pair` | [vh device](/cli/device) |
+| Link another server | `vh peer pair`, `vh peer link <address>` | [vh peer](/cli/peer) |
+| Mirror a vault to a linked server | `vh mirror add <vault> --to <server>` | [vh mirror](/cli/mirror) |
+| Set up HTTPS | `sudo vh setup nginx` (Linux), `sudo vh setup caddy` (macOS) | [vh setup](/cli/setup) |
+| Expose a vault as an S3 bucket | `vh s3-gateway ...` | [vh s3-gateway](/cli/s3-gateway) |
+
+[Command Reference](/cli/command-reference) lists every namespace.
 
 ## How The CLI Connects
 
@@ -71,7 +92,7 @@ vh status >/dev/null || echo "vaulthalla is not healthy"
 
 Lifecycle commands modify host services and require `sudo`. They run locally and don't need the daemon.
 
-:::tabs{default="linux"}
+:::tabs{default="linux" sync="os"}
 
 :::tab[Linux]{value="linux"}
 ```bash
@@ -127,13 +148,15 @@ vh vaults --json
 
 ## Common Operator Flow
 
-1. Check health:
+:::steps
+
+### Check health
 
 ```bash
 vh status
 ```
 
-2. Create or verify users and roles:
+### Create or verify users and roles
 
 ```bash
 vh user create alice --role admin
@@ -141,7 +164,7 @@ vh group create operators --desc "Operations team"
 vh permissions --type vault
 ```
 
-3. Create an S3 API key if needed:
+### Add an S3 API key, if a vault will use a bucket
 
 ```bash
 vh api-key create r2-main \
@@ -151,26 +174,30 @@ vh api-key create r2-main \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
 
-4. Create a vault:
+### Create a vault
 
 ```bash
 vh vault create docs --local --quota 50G
 vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive --sync-strategy cache
 ```
 
-5. Inspect sync state:
+### Inspect sync state
 
 ```bash
 vh vault sync info archive
 vh vault sync dry-run archive
 ```
 
-6. Export recovery material before storing critical data:
+### Export recovery material before storing critical data
 
 ```bash
 vh vault keys export all --recipient <gpg-fingerprint> --output vaulthalla-vault-keys.json.gpg
 vh secret export all --recipient <gpg-fingerprint> --output vaulthalla-secrets.json.gpg
 ```
+
+See [Backup And Recovery](/vaults/backup-and-recovery): these exports are part of a recovery set, not a full backup.
+
+:::
 
 ## CLI Security Notes
 

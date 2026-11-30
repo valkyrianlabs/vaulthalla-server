@@ -135,7 +135,7 @@ A VPN needs no node configuration. Its addresses are advertised automatically as
 vh device remote enable
 ```
 
-The listener then accepts IPv4 and IPv6 on every interface. Super admins can also use **Devices → All devices →
+The listener then accepts IPv4 and IPv6 on every interface. Super admins can also use **Devices › All devices ›
 Remote connections** in the web console.
 
 ### Open the port in the host firewall
@@ -253,7 +253,7 @@ sudo nft -f /etc/nftables.conf
 
 :::tab[macOS]{value="macos"}
 The macOS application firewall filters by program, not by port. When it is on, allow incoming connections for
-`vaulthalla-server` in **System Settings → Network → Firewall → Options**, or:
+`vaulthalla-server` in **System Settings › Network › Firewall › Options**, or:
 
 ```bash
 sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/local/bin/vaulthalla-server
@@ -292,7 +292,7 @@ What the node can tell you:
 These checks only inspect the node itself. They can't see your router, your ISP or a cloud firewall, so they can't
 prove that the node is reachable from the internet. The proof is a Desktop connecting from outside:
 
-- In Desktop, the node's **Overview → Connection** panel shows the active route class (Localhost, LAN, VPN, Direct
+- In Desktop, the node's **Overview › Connection** panel shows the active route class (Localhost, LAN, VPN, Direct
   WAN, Passthrough), the endpoint and address reached, the verified key, the round-trip time and the transfer
   throughput. For every candidate that wasn't used, it says why, with a technical detail line. **Test Connection**
   runs a fresh selection and measures throughput without writing anything on the node.

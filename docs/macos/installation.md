@@ -73,7 +73,7 @@ pkgutil --check-signature vaulthalla-<version>-arm64.pkg   # Developer ID Instal
 spctl --assess --type install -v vaulthalla-<version>-arm64.pkg   # accepted, source=Notarized Developer ID
 ```
 
-Packages before 1.18.0 are unsigned. Opened from Finder, macOS blocks them the first time: choose **Open Anyway** next to the message in **System Settings → Privacy & Security**, then open the package again.
+Packages before 1.18.0 are unsigned. Opened from Finder, macOS blocks them the first time: choose **Open Anyway** next to the message in **System Settings › Privacy & Security**, then open the package again.
 
 ## What The Installer Does
 

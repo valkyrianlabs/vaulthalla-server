@@ -73,7 +73,7 @@ vh upstream admin status <api-key> --probe
 or missing, with the permission to grant. A missing capability doesn't block the rest: a credential that can list and
 create buckets but not create queues still manages buckets, and event-driven sync reports exactly what is missing.
 
-In the web console: **Credentials** → the credential → **Provider administration**.
+In the web console: **Credentials** › the credential › **Provider administration**.
 
 ### AWS S3
 

@@ -157,7 +157,7 @@ or off, or export keys or secrets.
 **Devices** in the web console lists your devices: name, platform, app version, when it was paired and last seen,
 its last address and its device id (the short form; the copy button copies all of it). Use the pencil to rename a
 device and the revoke button to unpair it. Revoked devices stay in the list behind **Show revoked**. Super admins
-also get **Devices → All devices**, which lists every user's devices with their owner.
+also get **Devices › All devices**, which lists every user's devices with their owner.
 
 From the CLI:
 
@@ -245,10 +245,10 @@ The Desktop side (the prompts, turning backup on per vault) ships in Vaulthalla 
 
 ## Remote connections
 
-Remote connections are a node setting, changed by super admins. In the web console, **Devices → All devices →
+Remote connections are a node setting, changed by super admins. In the web console, **Devices › All devices ›
 Remote connections** shows whether the listener is listening, its address and port, its open connections, any bind
 error and the server key fingerprint (the pin Desktop records), with an **Allow remote connections** switch. Off,
-only this machine can pair and connect; on, Macs on your network can pair and reconnect. **Settings → Device
+only this machine can pair and connect; on, Macs on your network can pair and reconnect. **Settings › Device
 listener** links there. From the CLI:
 
 ```bash

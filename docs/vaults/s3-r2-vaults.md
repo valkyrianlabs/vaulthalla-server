@@ -190,7 +190,7 @@ What to know:
 - A vault's recovery recipients carry over: their key envelopes are copied into the bucket before the switch.
 - An S3 gateway bucket bound to the vault keeps working and serves the vault as a cached remote from then on.
 - Attaching a bucket is decided by a person: it isn't available to agents.
-- The web console has the same flow under **Vault → Settings → Remote storage**: choose a credential and an empty
+- The web console has the same flow under **Vault › Settings › Remote storage**: choose a credential and an empty
   bucket, follow the progress, and abort or resume from there.
 
 ## Detaching A Bucket From A Vault
@@ -233,8 +233,8 @@ What to know:
 - Provider versioning as the vault's recovery mode becomes local snapshots; queued uploads of earlier versions are
   dropped (the versions stay local recovery points).
 - An S3 gateway bucket bound to the vault serves it as a local bucket from then on.
-- Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault → Settings
-  → Remote storage**, with a step-up confirmation.
+- Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault › Settings
+  › Remote storage**, with a step-up confirmation.
 
 ## Remote Access
 

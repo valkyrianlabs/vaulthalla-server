@@ -118,7 +118,7 @@ Issuance happens in the background after Caddy starts. `vh setup caddy` waits fo
 
 ### Public Names Through Cloudflare DNS
 
-When the Mac shouldn't or can't be reachable from the internet, prove ownership through DNS instead. Create a Cloudflare API token with **Zone → DNS → Edit** on the zone, and store it in a root-owned, `0600` file in the same format `vh setup nginx --certbot-dns-cloudflare` uses on Linux:
+When the Mac shouldn't or can't be reachable from the internet, prove ownership through DNS instead. Create a Cloudflare API token with **Zone › DNS › Edit** on the zone, and store it in a root-owned, `0600` file in the same format `vh setup nginx --certbot-dns-cloudflare` uses on Linux:
 
 ```bash
 sudo install -d -m 0700 /etc/vaulthalla

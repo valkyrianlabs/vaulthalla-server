@@ -83,7 +83,7 @@ The operation bits are:
 
 ## Turning Sharing Off
 
-Operators control which links work with the `sharing` section of [`config.yaml`](/reference/configuration), or **Settings → Sharing** in the web console (super admins):
+Operators control which links work with the `sharing` section of [`config.yaml`](/reference/configuration), or **Settings › Sharing** in the web console (super admins):
 
 ```yaml
 sharing:

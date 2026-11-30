@@ -294,7 +294,7 @@ Web-console users are signed out after a period without using the console:
 
 Only real input counts: keyboard, pointer and scrolling in an open console tab. Background activity (pages refreshing their data, reconnects, token renewal) never keeps a session alive, and the server keeps the time itself. Once a session has been idle for longer than the timeout, its sign-in is revoked: the page shows the sign-in screen, and reloading or reopening the console doesn't sign in again until the password is entered. Several tabs of one sign-in count as one, so working in any of them keeps all of them signed in.
 
-Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings → Services → Connections** in the web console.
+Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Services › Connections** in the web console.
 
 ## Sharing
 
@@ -454,7 +454,7 @@ Stats snapshot settings control dashboard trend collection and how long its hist
 | `stats_snapshots.rollup_5m_retention_days` | `30` | 5-minute trend rollups older than this are deleted. Dashboard windows of up to 7 days read this tier, so a value below 7 shortens those charts. Minimum 1. |
 | `stats_snapshots.rollup_1h_retention_days` | `365` | Hourly trend rollups older than this are deleted. Longer dashboard windows (up to 30 days) read this tier. Never less than `rollup_5m_retention_days`; a smaller value is raised to it. |
 
-The daemon purges once a day, starting shortly after it starts. Every key is optional: a missing key keeps the default shown here. Settings saved from the web console (**Settings → Health history**) apply at the next purge.
+The daemon purges once a day, starting shortly after it starts. Every key is optional: a missing key keeps the default shown here. Settings saved from the web console (**Settings › Health history**) apply at the next purge.
 
 Earlier releases kept both rollup tiers for 365 days whatever the config said, so the 5-minute tier could grow to most of the database. The first purge after upgrading deletes that backlog, which can take a minute on a large install.
 

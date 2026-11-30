@@ -80,7 +80,7 @@ vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-day
 vh vault recovery set <vault> --mode provider-versioning --retention 90d
 ```
 
-In the web console: **Vaults → (vault) → Settings → Recovery**.
+In the web console: **Vaults › (vault) › Settings › Recovery**.
 
 - The mode decides what can be *created*: snapshots need `local-snapshots`, and provider versioning is turned on by
   choosing `provider-versioning`. Snapshots and versions that already exist stay recoverable whatever the mode is.
@@ -421,7 +421,7 @@ says "cannot be estimated" with the reason, never $0.00, and asks for the separa
 vh vault recovery set <vault> --mode provider-versioning --retention 90d
 ```
 
-In the web console: **Settings → Recovery → Provider versioning**, choose a retention, then **Review costs and
+In the web console: **Settings › Recovery › Provider versioning**, choose a retention, then **Review costs and
 enable…**.
 
 Vaulthalla then:
@@ -563,7 +563,7 @@ rule from the vault's recovery mode, so the mode means the same on B2 as anywher
 vh recovery costs <vault>
 ```
 
-In the web console: **Vaults → (vault) → Sync & cost → Provider versioning cost**. The report has four parts:
+In the web console: **Vaults › (vault) › Sync & cost › Provider versioning cost**. The report has four parts:
 
 1. **Versioning surcharge**: before activation, what enabling would add. Once active: month to date, projected this
    month, the steady-state monthly cost, the version history held, the write activity behind its growth, the retention

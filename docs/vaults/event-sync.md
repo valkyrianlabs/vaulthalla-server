@@ -50,7 +50,7 @@ vh upstream events status <vault>
 ```
 
 Or when creating a vault: `vh vault create ... --bucket-mode create --events`, or the event-sync option under the
-advanced settings of **New vault**. For an existing vault: the vault's **Settings** → **Event-driven sync**.
+advanced settings of **New vault**. For an existing vault: the vault's **Settings** › **Event-driven sync**.
 
 Vaulthalla then:
 
@@ -118,7 +118,7 @@ vh upstream events status
 vh upstream events status <vault>
 ```
 
-Status shows the subscription state (`pending`, `active`, `failed` or `removing`), the queue and its health (last poll, last event, backlog, consecutive failures and the last error), and the inbox (pending, applied, failed, handled and own writes in the last 24 hours). The same appears in the vault's **Settings** → **Event-driven sync**.
+Status shows the subscription state (`pending`, `active`, `failed` or `removing`), the queue and its health (last poll, last event, backlog, consecutive failures and the last error), and the inbox (pending, applied, failed, handled and own writes in the last 24 hours). The same appears in the vault's **Settings** › **Event-driven sync**.
 
 ### Fix A Subscription
 

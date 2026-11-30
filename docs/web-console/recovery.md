@@ -90,7 +90,7 @@ Restoring a provider version that Vaulthalla didn't write needs a separate ackno
 
 ## Vault Recovery Settings
 
-**Vaults → (vault) → Settings → Recovery** shows the vault's recovery status and lets you change it:
+**Vaults › (vault) › Settings › Recovery** shows the vault's recovery status and lets you change it:
 
 - **Mode**: Off, Local snapshots or, for S3 vaults, Provider versioning. Provider versioning is disabled with the reason when the provider doesn't support it (Cloudflare R2, for example) or when your role lacks `admin.upstream.configure`. Leaving Provider versioning doesn't suspend the bucket's versioning.
 - **Provider versioning**: the bucket, region, storage class, versioning status (including "propagating" until AWS has applied it to every write), whether Vaulthalla enabled it, object lock, MFA delete, retention, the effective expiry of replaced versions and lifecycle rules from other applications. When the bucket is versioned while the vault's mode is something else, the panel says so. **Suspend versioning** stops new versions and deletes nothing.
@@ -118,7 +118,7 @@ Shortening the retention asks for confirmation first, because the provider perma
 
 ## Recovery Costs
 
-For S3 vaults, **Vaults → (vault) → Sync & cost** shows a **Provider versioning cost** panel, labelled "Estimates, not provider invoices". Its four sections match `vh recovery costs`:
+For S3 vaults, **Vaults › (vault) › Sync & cost** shows a **Provider versioning cost** panel, labelled "Estimates, not provider invoices". Its four sections match `vh recovery costs`:
 
 1. **Versioning surcharge**: before activation, what enabling would add. Once active: month to date, projected this month, the next 30 days, the version history held (with a note when the bucket holds versions from before Vaulthalla started measuring), the write activity behind the growth, the retention and the cost alert.
 2. **Current object storage**: context only. It isn't part of the surcharge.
