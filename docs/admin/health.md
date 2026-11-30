@@ -1,0 +1,120 @@
+---
+title: Server Health
+navTitle: Server Health
+description: The health findings a Vaulthalla server reports, what each one means and where to look, and how to acknowledge or silence them from the CLI and the web console.
+order: 8
+status: published
+tags:
+  - admin
+  - health
+  - monitoring
+---
+
+# Server Health
+
+The server reports what is wrong as **health findings**: a database it can't reach, worker pools under pressure, a
+budget that blocked syncs. Each finding has a stable **class** (such as `system.fuse.error_rate_high`), a severity
+(warning or error) and the place to look. An operator can **acknowledge** a finding ("I have seen this") or **silence**
+a class ("stop telling me about this"). Nothing is hidden or made to look healthy: a silenced error is still an error.
+
+```bash
+vh health                          # the findings and their state; exit 0, 1 or 2
+vh health ack <class>              # I have seen this
+vh health silence <class> --for 24h
+vh health unsilence <class>
+```
+
+In the web console: **System › Health**. The **Overview** lists findings under **Needs attention**, with
+**Acknowledge**, **Silence** and a link to the page that helps; **Silenced** lists every silence with **Turn back on**.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
+## Acknowledge Or Silence
+
+::docs-table[Acknowledge and silence]{kind="generic"}
+| | Acknowledge | Silence |
+| --- | --- | --- |
+| Means | "I have seen this" | "Stop telling me about this" |
+| Applies to | The finding that is active now | A class of finding, active or not |
+| Ends | By itself, when the finding clears or gets worse | When its time runs out (`--for 30m`, `24h`, `7d`; the console offers 1 hour, 24 hours, 7 days) or when turned back on; without a time, until turned back on |
+| Covers a worse severity | No | No: `--severity warning` silences warnings only, and an error of that class still asks for a person |
+| Note | Optional, up to 500 characters (`--note`) | Optional, up to 500 characters (`--note`) |
+| Undo | `vh health unsilence <class>` | `vh health unsilence <class>` (console: **Turn back on**) |
+
+The server keeps this state, so every operator, `vh` and every paired Mac see the same thing. Each change is recorded
+in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silence`, `.unsilence`) with who did it.
+
+## What Changes And What Doesn't
+
+- The Health pages, `overall_status` and the error and warning counts keep the true status: a silenced error is still
+  an error there, listed as silenced with who did it and until when.
+- The health dot in the console's top bar counts only what nobody has acknowledged or silenced, and says "Nothing new"
+  when everything has been seen.
+- `vh health` exits by what is still **unattended**, so it can drive a monitoring check:
+
+::docs-table[vh health exit status]{kind="exit-codes"}
+| Code | Meaning |
+| --- | --- |
+| `0` | Nothing asks for a person. |
+| `1` | An unattended warning. |
+| `2` | An unattended error. |
+
+## Who May
+
+::docs-table[Health permissions]{kind="generic"}
+| Action | Needs |
+| --- | --- |
+| See findings (`vh health`, the Health pages) | `admin.stats.view` |
+| Acknowledge, silence, turn back on | `admin.stats.manage` (the built-in `super_admin` role has it; add it to another admin role with `--allow-stats-manage`) |
+| AI agents and scoped devices | Read findings only, never change their state |
+
+See [Users, Groups And Roles](/admin/users-groups-roles).
+
+## Findings And Where To Look
+
+The class is what `vh health ack` and `vh health silence` take. The last column is the console page each finding links
+to.
+
+::docs-table[Health finding classes]{kind="generic"}
+| Class | Finding | Worst severity | Where to look |
+| --- | --- | --- | --- |
+| `system.health.unhealthy` | The server is not healthy | error | Health › Runtime |
+| `system.health.fuse_missing` | The filesystem is not mounted | warning | Health › Runtime |
+| `system.threadpools.pressured` | Worker pools are under pressure | warning | Health › Runtime |
+| `system.threadpools.saturated` | Worker pools are saturated | error | Health › Runtime |
+| `system.threadpools.degraded` | A worker pool is degraded | error | Health › Runtime |
+| `system.connections.unauthenticated_critical` | Unauthenticated connections are piling up | error | Health › Runtime |
+| `system.connections.unknown` | Connection state is unavailable | warning | Health › Runtime |
+| `system.fuse.error_rate_high` | Filesystem errors are high | error | Health › Filesystem |
+| `system.fuse.error_rate_elevated` | Filesystem errors are elevated | warning | Health › Filesystem |
+| `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
+| `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
+| `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
+| `system.db.disconnected` | The database is unreachable | error | Health › Storage |
+| `system.db.critical` | The database is in a critical state | error | Health › Storage |
+| `system.db.warning` | The database needs attention | warning | Health › Storage |
+| `system.retention.overdue` | Cleanup is overdue | error | Health › Storage |
+| `system.retention.warning` | Records are past their cleanup time | warning | Health › Storage |
+| `system.retention.unknown` | Retention state is unavailable | warning | Health › Storage |
+| `system.operations.stalled` | An operation or upload has stalled | error | Health › Activity |
+| `system.operations.failed_recent` | Operations failed in the last day | warning | Health › Activity |
+| `system.operations.active_work` | Work is queued or running | warning | Health › Activity |
+| `system.pricing.blocked` | A budget blocked syncs | error | Cost control |
+| `system.pricing.warnings` | Budget warnings are waiting | warning | Cost control |
+| `system.pricing.vault_overage` | A vault is heading over budget | warning | Cost control |
+| `system.pricing.critical_alerts` | Critical budget alerts are waiting | error | Cost control |
+| `system.pricing.catalog` | The price catalog needs attention | warning | Cost control |
+| `system.pricing.pending_overrides` | Budget override requests are waiting | warning | Cost control |
+
+`system.operations.active_work` is normal work, not a fault. For what to do next, see
+[Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),
+[General Troubleshooting](/troubleshooting/general-troubleshooting) and [Cost Control](/cost-control).
+
+## Paired Macs And Other Clients
+
+A client that subscribes (`health.subscribe`, the `health.push` capability) is told within 15 seconds when a finding
+appears, clears or changes, and at once when someone acknowledges, silences or turns one back on. An account that can no
+longer see the findings is told nothing more about them. See [WebSocket Protocol](/reference/ws-protocol).
+
+Command reference: [vh health](/cli/health).
