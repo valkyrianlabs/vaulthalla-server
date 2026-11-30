@@ -97,6 +97,15 @@ vh vault keys rotate all
 
 Use `--sync-now` when remote encrypted objects should be brought forward immediately where supported by the sync plan.
 
+### Mirrored Vaults
+
+A [mirrored vault](/mirroring) is rotated on its core. The core first sends the new key version to the mirror, wrapped
+to the mirror's key and proven against the attestation key the mirror pinned when the servers were linked, and rotates
+only once the mirror has it; if the mirror is not live or refuses the key, nothing is rotated. Old versions stay on both
+servers until the re-sealed files arrive. Rotating on the mirror's side, and key salvage on a mirrored vault, are
+refused. A copy [detached](/mirroring/states-and-recovery#leave-with-the-files-detach) from a mirror keeps the original's
+keys until you rotate it. See [Rotate A Mirrored Vault's Key](/mirroring/mirroring-a-vault#rotate-a-mirrored-vaults-key).
+
 ## Content Format And Conversion
 
 File content is stored in VHF1, an authenticated, chunked format: a header that names the vault, the file and the key
