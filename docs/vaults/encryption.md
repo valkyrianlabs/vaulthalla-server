@@ -16,9 +16,23 @@ Vaulthalla combines host-protected master keys (TPM2 on Linux, the Secure Enclav
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Common Tasks
+
+::docs-table[Encryption tasks]{kind="generic"}
+| I want to | Run | Details |
+| --- | --- | --- |
+| See a vault's storage layout | `vh vault info <vault>` | [Vaults From Before Opaque Storage](#vaults-from-before-opaque-storage) |
+| Export vault keys for disaster recovery | `vh vault keys export all --recipient <gpg-fingerprint> --output vaulthalla-vault-keys.json.gpg` | [Export Vault Keys](#export-vault-keys) |
+| Export internal secrets | `vh secret export all --recipient <gpg-fingerprint> --output vaulthalla-secrets.json.gpg` | [Export Internal Secrets](#export-internal-secrets) |
+| Rotate a vault's key | `vh vault keys rotate <vault> --sync-now` | [Per-Vault Keys](#per-vault-keys) |
+| Move an older S3/R2 vault to opaque storage | `vh vault migrate-layout <vault>` | [Migrating A Vault To Opaque Storage](#migrating-a-vault-to-opaque-storage) |
+| Change upstream encryption on an existing vault | `vh vault update <vault> --no-encrypt --accept-decryption-waiver`, or `--encrypt --accept-overwrite-waiver` | [Changing Upstream Encryption](#changing-upstream-encryption) |
+| Check progress of the VHF1 conversion | `vh vault format status all` | [Content Format And Conversion](#content-format-and-conversion) |
+
 ## Key Layers
 
-| Layer | Purpose |
+::docs-table[Key layers]{kind="terms"}
+| Layer | Meaning |
 | --- | --- |
 | Host key protection | Protects Vaulthalla master keys on the host: TPM or `swtpm` on Linux, the Secure Enclave on macOS. |
 | Vault master key provider | Encrypts stored per-vault keys. |
@@ -30,6 +44,7 @@ Vaulthalla combines host-protected master keys (TPM2 on Linux, the Secure Enclav
 
 Master keys (the vault master key, the database password, API-key and S3 gateway secrets) are sealed by a platform backend before they are stored. `vh status` names the backend in use.
 
+::docs-table[Master key protection by platform]{kind="generic"}
 | Platform | Backend | What protects the keys |
 | --- | --- | --- |
 | Linux | TPM2 (hardware TPM, or the managed `swtpm`) | The keys are sealed to the TPM; a copy of the state directory alone doesn't unseal them on another host. |
@@ -114,10 +129,16 @@ vh vault format status all
 vh vault format status <vault> --json
 ```
 
-`state` is `converted` when nothing legacy is left, `pending` or `converting` while work remains, `blocked` during a key
-rotation or salvage, `disabled` when the conversion is turned off, and `awaiting_layout_migration` when only an
-upstream-encrypted vault's live files are left (`vh vault migrate-layout` converts them). `remaining` lists live files and recovery blobs still in the legacy
-format, as items and bytes on disk.
+::docs-table[Conversion states]{kind="terms"}
+| `state` | Meaning |
+| --- | --- |
+| `converted` | Nothing legacy is left. |
+| `pending`, `converting` | Work remains. |
+| `blocked` | A key rotation or salvage is running. |
+| `disabled` | The conversion is turned off. |
+| `awaiting_layout_migration` | Only an upstream-encrypted vault's live files are left; `vh vault migrate-layout` converts them. |
+
+`remaining` lists live files and recovery blobs still in the legacy format, as items and bytes on disk.
 
 ## S3/R2 Upstream Encryption
 
@@ -135,6 +156,7 @@ Your storage provider only ever sees encrypted, opaquely named objects. It can't
 Opaque storage hides names and contents, not everything. Your storage provider, or anyone with access to the bucket,
 its access logs or its inventory reports, can still see:
 
+::docs-table[What opaque storage still reveals]{kind="generic"}
 | What | How exactly |
 | --- | --- |
 | How many files you store | The number of objects under `o/` (files plus a few bounded metadata objects). |
@@ -157,6 +179,14 @@ less for renames: a rename or move of a file or folder rewrites no object, only 
 An `opaque_v1` vault can be rebuilt from its bucket and your recovery kit on another server; see
 [Restore A Vault From Its Bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket).
 
+### With Upstream Encryption Off
+
+With upstream encryption disabled (`--no-encrypt`):
+
+- Object payloads written by Vaulthalla are plaintext from Vaulthalla's perspective.
+- Provider-side encryption may still exist, but it is outside Vaulthalla's key model.
+- Anyone with bucket read access and provider decryption rights may read uploaded object bodies.
+
 ### Vaults From Before Opaque Storage
 
 Encrypting S3/R2 vaults created before release 1.22 keep the earlier layout, `path_v0`, until you migrate them.
@@ -173,17 +203,30 @@ Nothing converts them on upgrade. Migrate each one yourself when you are ready.
 format, under the same key version (it is not a key rotation), so no content is ever written in plaintext.
 
 :::steps
-1. **Check it can run.** The vault must encrypt upstream, its keys must be loaded, no key rotation or salvage may be
-   running, and it needs recovery material that doesn't depend on this server: a recovery recipient or a current key
-   export ([Recovery Recipients](/vaults/secrets-and-key-export#recovery-recipients)). A bucket with a protection lock
-   can't be migrated. `vh vault migrate-layout <vault> --status` shows the layout and any migration.
-2. **Start it.** `vh vault migrate-layout <vault>`. It runs in the background. Files stay readable and writable
-   through the mount, the web console and the S3 gateway; the vault's sync waits until the migration is done, and
-   changes made meanwhile upload right after.
-3. **Follow it.** `vh vault migrate-layout <vault> --status` shows the state, the cost estimate and what was sent.
-4. **Clean up later.** The old path-named objects stay untouched in the bucket for a waiting period (7 days by
-   default). After it, `vh vault migrate-layout <vault> --cleanup` lists what would be deleted, and
-   `--cleanup --confirm <vault name>` deletes it.
+
+### Check it can run
+
+The vault must encrypt upstream, its keys must be loaded, no key rotation or salvage may be
+running, and it needs recovery material that doesn't depend on this server: a recovery recipient or a current key
+export ([Recovery Recipients](/vaults/secrets-and-key-export#recovery-recipients)). A bucket with a protection lock
+can't be migrated. `vh vault migrate-layout <vault> --status` shows the layout and any migration.
+
+### Start it
+
+`vh vault migrate-layout <vault>`. It runs in the background. Files stay readable and writable
+through the mount, the web console and the S3 gateway; the vault's sync waits until the migration is done, and
+changes made meanwhile upload right after.
+
+### Follow it
+
+`vh vault migrate-layout <vault> --status` shows the state, the cost estimate and what was sent.
+
+### Clean up later
+
+The old path-named objects stay untouched in the bucket for a waiting period (7 days by
+default). After it, `vh vault migrate-layout <vault> --cleanup` lists what would be deleted, and
+`--cleanup --confirm <vault name>` deletes it.
+
 :::
 
 What the migration does:
@@ -220,16 +263,11 @@ history. `vaults.layout_migration.cleanup_wait_days` sets the waiting period
 ([Configuration](/reference/configuration#vault-layout-migration)). The server's health (`legacy_content`) says whether any legacy content is
 left on it.
 
-With upstream encryption disabled:
-
-- Object payloads written by Vaulthalla are plaintext from Vaulthalla's perspective.
-- Provider-side encryption may still exist, but it is outside Vaulthalla's key model.
-- Anyone with bucket read access and provider decryption rights may read uploaded object bodies.
-
 ### Who Can Read What
 
 These statements are for the deployment Vaulthalla supports today: you run the daemon on your own hardware, with your own bucket or local disk, and you hold the recovery material ([key exports](#export-vault-keys), [internal secret exports](#export-internal-secrets)). Valkyrian Labs receives no keys, exports or recovery material and has no access to your server. It remains the software vendor: the updates you install come from it, signed, and you decide when to take them (`sudo apt-mark hold vaulthalla` pins a version on Linux).
 
+::docs-table[Who can read what]{kind="generic"}
 | Who | Local vault | S3/R2, upstream encryption on | S3/R2, upstream encryption off |
 | --- | --- | --- | --- |
 | The storage provider, or anyone with bucket access | Not involved | Encrypted, opaquely named objects; counts, sizes and change times are visible ([what remains](#what-opaque-storage-still-reveals)). Vaults from before release 1.22 (`path_v0`): file and folder names are visible too | Everything: contents and names |

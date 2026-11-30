@@ -18,6 +18,7 @@ a backup job) reach the vault within seconds, and only the objects that changed 
 Vaulthalla-owned queue; Vaulthalla records each event durably, updates the vault's remote index, and syncs just those
 keys. No bucket listing is repeated.
 
+::docs-table[Event-driven sync by provider]{kind="generic"}
 | Provider | Path | Needs |
 | --- | --- | --- |
 | AWS S3 | bucket notification → Amazon SQS Standard queue → Vaulthalla | an administrative credential with the SQS permissions in [Managed Upstream Buckets](/vaults/upstream-buckets#aws-s3) |
@@ -28,7 +29,14 @@ No Worker, Lambda or public webhook endpoint is deployed; Vaulthalla pulls from 
 Other providers, including Backblaze B2, sync on the vault's interval: B2's event notifications aren't available
 through the S3-compatible API Vaulthalla uses, so event-driven sync is refused for B2 vaults with that reason.
 
-:::toc[On this page]{depth="3" theme="compact"}
+Quick answer, for an AWS S3 or Cloudflare R2 vault whose credential has provider administration turned on:
+
+```bash
+vh upstream events enable <vault>
+vh upstream events status <vault>
+```
+
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
 ## Turn It On
@@ -93,13 +101,13 @@ reports the conflict and changes nothing. A queue that already has a Worker cons
 Objects Vaulthalla writes carry Vaulthalla metadata (and, with upstream encryption on, are encrypted with the vault
 key). An object some other tool uploaded has none and is plaintext:
 
-- With `--foreign-objects import` it is imported as a vault file and sealed locally, including when it overwrites a
-  file the vault already has. Each import into a vault that encrypts upstream is logged. This is the default for vaults
-  that don't encrypt upstream and for adopted buckets (adoption accepted their foreign objects).
-- With `--foreign-objects ignore`, new objects without Vaulthalla metadata are skipped (one HEAD each to tell them
-  apart) and counted in the status, and a metadata-free object over an encrypted file is treated as below. This is the
-  default for vaults that encrypt upstream.
-- Without an importing subscription, a vault that encrypts upstream treats a metadata-free object, or one relabelled
+::docs-table[--foreign-objects values]{kind="terms"}
+| Value | Meaning |
+| --- | --- |
+| `import` | A foreign object is imported as a vault file and sealed locally, including when it overwrites a file the vault already has. Each import into a vault that encrypts upstream is logged. Default for vaults that don't encrypt upstream and for adopted buckets (adoption accepted their foreign objects). |
+| `ignore` | New objects without Vaulthalla metadata are skipped (one HEAD each to tell them apart) and counted in the status; a metadata-free object over an encrypted file is treated as below. Default for vaults that encrypt upstream. |
+
+Without an importing subscription, a vault that encrypts upstream treats a metadata-free object, or one relabelled
   `vh-encrypted: false`, over one of its encrypted files as tampering: it fails authentication and the vault keeps its
   copy. An object that claims to be Vaulthalla-encrypted but fails authentication is never imported.
 
@@ -110,25 +118,16 @@ vh upstream events status
 vh upstream events status <vault>
 ```
 
-Status shows the subscription state (`pending`, `active`, `failed`, `removing`), the queue and its health (last poll,
-last event, backlog, consecutive failures and the last error), and the inbox (pending, applied, failed, handled and own
-writes in the last 24 hours). The same appears in the vault's **Settings** → **Event-driven sync**.
+Status shows the subscription state (`pending`, `active`, `failed` or `removing`), the queue and its health (last poll, last event, backlog, consecutive failures and the last error), and the inbox (pending, applied, failed, handled and own writes in the last 24 hours). The same appears in the vault's **Settings** → **Event-driven sync**.
 
-- **Queue or provider outage:** Vaulthalla backs off (up to 5 minutes between polls), marks the queue `degraded`
-  after repeated failures, and recovers by itself. Messages stay in the queue meanwhile.
-- **Failed provisioning** (a missing permission, a conflicting rule): fix the cause, then
+### Fix A Subscription
 
-  ```bash
-  vh upstream events repair <vault>
-  ```
-
-  Repair re-creates whatever is missing and re-arms the subscription; it is safe to run any time.
-- **Missed events** (a queue deleted outside Vaulthalla, retention expired): run a full reconcile, which is always
-  available as recovery:
-
-  ```bash
-  vh vault sync reconcile <vault> --allow-list-scan
-  ```
+::docs-table[Event-driven sync problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Queue marked `degraded` | A queue or provider outage. Vaulthalla backs off (up to 5 minutes between polls) and recovers by itself; messages stay in the queue meanwhile. | Wait; check `vh upstream events status <vault>`. |
+| Subscription `failed` | Provisioning failed: a missing permission or a conflicting rule. | Fix the cause, then run `vh upstream events repair <vault>`. Repair re-creates whatever is missing and re-arms the subscription; it is safe to run any time. |
+| Events missed | A queue was deleted outside Vaulthalla, or retention expired. | Run a full reconcile, which is always available as recovery: `vh vault sync reconcile <vault> --allow-list-scan`. |
 
 ## Turn It Off
 

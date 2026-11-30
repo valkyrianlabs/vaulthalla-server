@@ -19,8 +19,29 @@ Vaulthalla's S3 gateway while this server runs, and directly from the vault's up
 Vaulthalla creates both credentials and hands them over only as an OpenPGP message encrypted to a public key you pinned
 beforehand. No person, agent, log line or API response sees the secrets in plaintext.
 
-:::toc[On this page]{depth="3" theme="compact"}
+Quick answer: pin the backup tool's public key once, then issue a grant for a vault.
+
+```bash
+vh vault read-grant recipient add --fingerprint <fingerprint> --key-file recipient.asc
+vh vault read-grant issue <vault> --recipient <fingerprint>
+```
+
+:::toc[On this page]{depth="2" theme="compact"}
 :::
+
+## Commands
+
+::docs-table[Read grant tasks]{kind="generic"}
+| Task | Command | Needs |
+| --- | --- | --- |
+| Pin a recipient | `vh vault read-grant recipient add --fingerprint <fingerprint> --key-file recipient.asc` | Super admin; a step-up in the web console (the host CLI is exempt). Not available to agents. |
+| List or remove recipients | `vh vault read-grant recipient list`, `vh vault read-grant recipient remove <fingerprint>` | As above. |
+| Issue a grant | `vh vault read-grant issue <vault> --recipient <fingerprint>` | `vault.sync.action.read_grants` on the vault, and being able to list and read it. |
+| List grants | `vh vault read-grant list [--vault <vault>] [--all] [--json]` | |
+| Show a grant | `vh vault read-grant show <grant> [--ciphertext] [--json]` | |
+| Revoke a grant | `vh vault read-grant revoke <grant>` | |
+
+Each step is explained below. The full option reference is [vh vault](/cli/vault#vh-vault-read-grant).
 
 ## What a grant contains
 
@@ -37,6 +58,7 @@ endpoint, region, bucket, key id and secret; the vault's id and name; the grant 
 upstream are stored readable). The document is encrypted to one or two pinned recipients and returned as an
 ASCII-armored OpenPGP message. Vaulthalla records the grant (ids only, and the armored message), never a secret.
 
+::docs-table[What a grant gives, by vault]{kind="generic"}
 | Vault | What you get |
 | --- | --- |
 | Backblaze B2, upstream encryption off | Gateway credential and B2 read key |
@@ -135,3 +157,9 @@ A gateway-only grant has `"upstream": null` and `upstream_omitted` set to `local
 GnuPG (`gpg`) must be installed on the server: the Debian package depends on `gpg` and the macOS cask on Homebrew's
 `gnupg`. Vaulthalla runs it in a throwaway directory that holds only the recipients' public keys, never starts an
 agent, and passes the document over a pipe.
+
+:::related
+- [S3 Gateway](/s3-gateway) Binding a vault and gateway credentials.
+- [Managed Upstream Buckets](/vaults/upstream-buckets) Provider administration, which the upstream key needs.
+- [Backup And Recovery](/vaults/backup-and-recovery) The recovery set a backup tool belongs to.
+:::

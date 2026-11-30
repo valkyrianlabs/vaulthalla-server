@@ -20,11 +20,12 @@ administration turned on, Vaulthalla lists the account's buckets, creates new bu
 manages its own lifecycle and event rules, and cleans up buckets it created. You choose the vault configuration;
 Vaulthalla runs the bucket machinery.
 
-| | AWS S3 | Cloudflare R2 | Backblaze B2 |
+::docs-table[What Vaulthalla manages per provider]{kind="matrix"}
+| Capability | AWS S3 | Cloudflare R2 | Backblaze B2 |
 | --- | --- | --- | --- |
 | Bucket inventory, protection locks | yes | yes | yes |
 | Create and adopt buckets, detach, cleanup | yes | yes | yes |
-| Lifecycle rules | yes | yes | only the rule for a vault's file history (others in the Backblaze console) |
+| Lifecycle rules | yes | yes | partial: only the rule for a vault's file history (others in the Backblaze console) |
 | [Event-driven sync](/vaults/event-sync) | yes | yes | no |
 | [Provider versioning](/vaults/recovery#provider-versioning-aws-s3) | yes | no | [yes](/vaults/recovery#provider-versioning-on-backblaze-b2) |
 
@@ -37,12 +38,27 @@ Deleting or detaching a vault never deletes its bucket or objects. Deleting an u
 explicitly confirmed and audited operation, and only for buckets Vaulthalla created.
 :::
 
-:::toc[On this page]{depth="3" theme="compact"}
+:::toc[On this page]{depth="2" theme="compact"}
 :::
+
+## Common Tasks
+
+::docs-table[Managed bucket tasks]{kind="generic"}
+| I want to | Run | Details |
+| --- | --- | --- |
+| Turn provider administration on for a credential | `vh upstream admin enable <api-key>` | [One Credential Per Account](#one-credential-per-account) |
+| See what the credential can do | `vh upstream admin status <api-key> --probe` | [One Credential Per Account](#one-credential-per-account) |
+| List the account's buckets | `vh upstream buckets <api-key>` | [Bucket Inventory](#bucket-inventory) |
+| Create a vault with a new bucket | `vh vault create media --s3 --api-key <api-key> --bucket-mode create --generate-bucket` | [Create A Vault With A New Bucket](#create-a-vault-with-a-new-bucket) |
+| Use an existing bucket that holds data | `vh upstream adopt-check <api-key> <bucket>`, then `vh vault create ... --bucket-mode adopt` | [Adopt An Existing Bucket](#adopt-an-existing-bucket) |
+| Keep Vaulthalla away from a bucket | `vh upstream protect <api-key> <bucket> --reason "..."` | [Protection Locks](#protection-locks) |
+| Release a bucket no vault uses | `vh upstream detach <api-key> <bucket>` | [Vault Deletion, Detach And Cleanup](#vault-deletion-detach-and-cleanup) |
+| Delete a bucket Vaulthalla created | `vh upstream cleanup <api-key> <bucket>` | [Vault Deletion, Detach And Cleanup](#vault-deletion-detach-and-cleanup) |
+| Review who changed what | `vh upstream audit` | [Audit Log](#audit-log) |
 
 ## One Credential Per Account
 
-Provider administration extends the [upstream provider credential](/vaults/s3-r2-vaults) you already use. It does not
+Provider administration extends the [upstream provider credential](/vaults/s3-r2-vaults#upstream-provider-credentials) you already use. It does not
 need extra cloud identities: one access-key pair per account does everything. Vaulthalla splits authority between
 people with its own `admin.upstream` permissions (see [Permissions](#permissions)).
 
@@ -161,6 +177,7 @@ vh upstream buckets <api-key> --state unmanaged
 The inventory is one account-level `ListBuckets` page merged with what Vaulthalla knows. It makes no bucket-level or
 object calls. Each bucket has one state:
 
+::docs-table[Bucket states]{kind="terms"}
 | State | Meaning |
 | --- | --- |
 | `managed` | Vaulthalla created it for a vault. |
@@ -266,6 +283,7 @@ every other rule unchanged. A vault with [provider versioning](/vaults/recovery#
 day, and its retention is the `NoncurrentDays` of `vaulthalla-managed`. For those vaults, change the retention with
 `vh vault recovery set --retention`, which asks before history is shortened.
 
+::docs-table[vh upstream lifecycle options by provider]{kind="generic"}
 | Option | AWS S3 | Cloudflare R2 |
 | --- | --- | --- |
 | `--abort-multipart-days N` (incomplete multipart uploads) | yes | yes |
@@ -319,6 +337,7 @@ because a vault creation or a sync failed.
 Provider administration uses its own admin permission module, `admin.upstream`, on top of the credential permissions
 (`admin.keys.api.*`) every operation also needs for the key it uses:
 
+::docs-table[admin.upstream permissions]{kind="generic"}
 | Permission | Allows | Built-in roles |
 | --- | --- | --- |
 | `admin.upstream.view` | inventory, inspect, event status, audit log | super_admin, admin, platform_operator, security_admin, auditor, vault_admin |

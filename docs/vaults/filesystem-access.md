@@ -1,7 +1,7 @@
 ---
 title: Filesystem Access
 navTitle: Filesystem Access
-description: How vaults are reached as files - the FUSE mount on Linux, its identity and permission model, mount modes, and the options on macOS, where the server never mounts vaults.
+description: The ways to reach vault files - the FUSE mount on Linux, vh fs (ls, get, put, mkdir, mv, rm), the web console and the S3 gateway - plus the mount's permission model, mount modes and the options on macOS.
 order: 205
 status: published
 tags:
@@ -13,19 +13,40 @@ tags:
 
 # Filesystem Access
 
-Every vault can be reached through the web console, the CLI and the S3 gateway on every platform. On Linux, vaults are also a real filesystem: the daemon mounts them through its own FUSE driver, and ordinary programs read and write them as files. This page explains that mount, its permission model, and what to use on macOS, where the server never mounts vaults.
+Every vault can be reached through the web console, `vh fs` and the S3 gateway on every platform. On Linux, vaults are also a real filesystem: the daemon mounts them through its own FUSE driver, and ordinary programs read and write them as files. This page compares the ways in, explains the Linux mount and its permission model, and says what to use on macOS, where the server never mounts vaults.
 
-:::toc[On this page]{depth="3" theme="compact"}
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
-## At A Glance
+## Ways To Reach Vault Files
 
-| Way in | Linux | macOS |
+Every way in checks the same Vaulthalla roles and permissions: a user sees only the vaults and paths their roles allow.
+
+::docs-table[Ways to reach vault files]{kind="matrix"}
+| Way in | Use it for | Linux | macOS |
+| --- | --- | --- | --- |
+| Mount at `/mnt/vaulthalla` (FUSE) | Ordinary programs, shells and editors that expect files | yes | no |
+| `vh fs` over the CLI socket | Scripts and single-file transfers: list, download, upload, create folders, move and delete | yes | yes |
+| Web console | Browsing, uploads, downloads, previews and shares | yes | yes |
+| [S3 gateway](/s3-gateway) | Sync clients and tools that speak S3: AWS CLI, rclone, MinIO mc, backup tools, bulk transfers | yes | yes |
+
+The macOS server never mounts vaults. Finder access comes from Vaulthalla Desktop, a separate app; see [On macOS](#on-macos).
+
+## Use `vh fs`
+
+`vh fs` reads and writes vault files without a mount, through the control socket. It moves single files; for bulk transfers use the S3 gateway. The full reference, with options and exit codes, is [vh fs](/cli/fs).
+
+::docs-table[vh fs commands]{kind="generic"}
+| Task | Command | Effect |
 | --- | --- | --- |
-| Web console (browse, upload, download, preview, share) | Yes | Yes |
-| `vh fs ls`, `vh fs get`, `vh fs put` over the CLI socket | Yes | Yes (the CLI file path on macOS) |
-| S3 gateway (vaults as buckets) | Yes | Yes |
-| Filesystem mount | `/mnt/vaulthalla` (FUSE) | None: the server never mounts on macOS |
+| List a folder, or show one file | `vh fs ls <vault> <path>` | Read-only. |
+| Download a file | `vh fs get <vault> <path> -o <file>` | Writes the local file atomically, only when the whole file arrived intact. |
+| Upload a file | `vh fs put <vault> <local-file> <path> [--overwrite]` | Stores nothing unless the whole file arrives. `--overwrite` replaces an existing file and needs Overwrite on it. |
+| Create a folder | `vh fs mkdir <vault> <path>` | Creates one folder in an existing one. |
+| Move or rename | `vh fs mv <vault> <from> <to>` | Never replaces an entry at the destination. |
+| Delete | `vh fs rm <vault> <path> [--recursive]` | Moves a file to the vault's trash, from where it can be restored. A folder that isn't empty needs `--recursive`. |
+
+`mkdir`, `mv` and `rm` do what the web console's folder, move, rename and delete actions do, with the same permissions and audit events.
 
 ## The Linux Mount
 
@@ -47,12 +68,17 @@ ls /mnt/vaulthalla
 df -h -x fuse.vaulthalla-fuse     # list other filesystems without touching the mount
 ```
 
-If the daemon stops uncleanly the mount can be left stale; see [FUSE Mount Fails](/linux/troubleshooting#fuse-mount-fails). Scripts and monitoring should not `stat` the mount point blindly: if the daemon is wedged, filesystem calls into the mount can block. Prefer `vh status`, which reports the mount state without entering it.
+If the mount is stale after an unclean daemon stop, see [FUSE Mount Fails](/linux/troubleshooting#fuse-mount-fails).
+
+:::callout[Don't probe the mount from scripts]{variant="warning"}
+If the daemon is wedged, filesystem calls into the mount can block. Scripts and monitoring should not `stat` the mount point blindly. Use `vh status`, which reports the mount state without entering it.
+:::
 
 ## Mount Modes
 
 `mount.mode` in [config.yaml](/reference/configuration) records which mount the operator intends:
 
+::docs-table[mount.mode values]{kind="generic"}
 | Mode | Meaning | Shipped |
 | --- | --- | --- |
 | `multiuser` | One mount for every local user, each checked by uid. | Linux (the default there) |
@@ -72,7 +98,7 @@ The macOS server never mounts vaults: it has no FUSE bridge, does not use macFUS
 Without Desktop, or from scripts and other tools, use:
 
 - **The web console** for browsing, uploads, downloads, previews and shares.
-- **`vh fs`** for scripts and the command line. `vh fs ls`, `vh fs get` and `vh fs put` move files over the CLI socket with the same permissions as the console; downloads are written atomically and uploads are stored only when complete. See [vh fs](/cli/fs).
+- **`vh fs`** for scripts and the command line: `ls`, `get`, `put`, `mkdir`, `mv` and `rm` over the CLI socket, with the same permissions as the console. See [Use `vh fs`](#use-vh-fs).
 - **The S3 gateway** for tools and sync clients that speak S3. See [S3 Gateway](/s3-gateway).
 
 HTTP uploads on macOS stage in a private directory under the service's state root instead of going through a mount, so the console works fully without one.

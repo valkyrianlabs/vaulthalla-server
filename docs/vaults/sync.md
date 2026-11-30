@@ -12,24 +12,30 @@ tags:
 
 # Sync
 
-Vault sync keeps Vaulthalla's local state, metadata, and remote object storage aligned according to the vault type and sync policy. S3/R2 sync adds remote-index management, request budgeting, and price-budget checks.
+Vault sync keeps Vaulthalla's local state, metadata and remote object storage aligned according to the vault type and sync policy. S3/R2 sync adds remote-index management, request budgeting and price-budget checks.
 
-:::toc[On this page]{depth="3" theme="compact"}
+```bash
+vh vault sync <vault>              # sync now
+vh vault sync info <vault>         # policy and remote-index state
+vh vault sync dry-run <vault>      # plan the work first
+```
+
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
-## Manual Sync
+## Sync Commands
 
-Trigger a sync:
-
-```bash
-vh vault sync <vault>
-```
-
-Inspect policy and remote-index state:
-
-```bash
-vh vault sync info <vault>
-```
+::docs-table[Sync commands]{kind="generic"}
+| Task | Command | Notes |
+| --- | --- | --- |
+| Sync now | `vh vault sync <vault>` | |
+| Show policy and remote-index state | `vh vault sync info <vault>` | Source, indexed time, manifest ETag, generated time, object count, fresh or stale. |
+| Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict`, `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |
+| Plan without syncing | `vh vault sync dry-run <vault>` | [Dry-Run](#dry-run) |
+| Index a large existing bucket | `vh vault sync inventory <vault> --file inventory.csv` | [Import S3 Inventory](#import-s3-inventory) |
+| Feed saved event notifications | `vh vault sync events <vault> --file s3-events.json` | [Ingest S3 Events](#ingest-s3-events) |
+| List the bucket once | `vh vault sync reconcile <vault> --allow-list-scan` | [Reconcile](#reconcile) |
+| Resolve sync conflicts | `vh sync resolve` | [Resolving Conflicts](#resolving-conflicts) |
 
 Change common policy fields:
 
@@ -45,33 +51,26 @@ vh vault sync set archive --sync-strategy cache --on-sync-conflict keep_local
 vh vault sync set archive --max-remote-index-age 24h
 ```
 
-## Strategies For S3/R2
+## Sync Strategies
 
+S3/R2 vaults have one sync strategy. These are the strategies of one vault's sync against its bucket:
+
+::docs-table[S3/R2 sync strategies]{kind="generic"}
 | Strategy | Use when | Important behavior |
 | --- | --- | --- |
-| `cache` | You want a local working cache over a bucket | Remote objects can be indexed without downloading every body. Bodies are fetched when accessed or planned. |
-| `sync` | Local and remote should both accept changes | Changes on either side can be propagated according to conflict policy. |
-| `mirror` | The local vault should publish to the bucket | Remote changes are not treated as local source changes. |
+| `cache` | You want a local working cache over a bucket. | Remote objects can be indexed without downloading every body. Bodies are fetched when accessed or planned. |
+| `sync` | Local and remote should both accept changes. | Changes on either side can be propagated according to the conflict policy. |
+| `mirror` | The local vault should publish to the bucket. | Remote changes are not treated as local source changes. |
 
-Choose the strategy before connecting Vaulthalla to a bucket with existing data. Use dry-run and request budgets to understand planned work.
+Choose the strategy before connecting Vaulthalla to a bucket with existing data. Use dry-run and request budgets to understand planned work. Local vaults have no strategy; their only sync setting is the conflict policy below.
 
 A vault created without a strategy or conflict policy gets the operator's defaults, `vaults.s3.default_remote_sync_strategy` (`cache` unless changed) and `vaults.s3.default_remote_conflict_policy` (`ask` unless changed); see [Configuration](/reference/configuration#vault-defaults).
 
 ## Conflict Policies
 
-Local vault policies:
+Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)). S3/R2 vaults use these:
 
-- `overwrite`
-- `keep_both`
-- `ask`
-
-S3/R2 vault policies:
-
-- `keep_local`
-- `keep_remote`
-- `keep_newest`
-- `ask`
-
+::docs-table[S3/R2 conflict policies]{kind="generic"}
 | Policy | When a file differs on both sides |
 | --- | --- |
 | `ask` (default for new vaults) | The conflict is recorded and that file waits for a decision. Everything else keeps syncing. |
@@ -92,18 +91,7 @@ The `keep_*` policies settle every content difference themselves, as before. A f
 
 ## Resolving Conflicts
 
-Resolving a conflict needs the vault permission `vault.sync.action.resolve_conflicts` and Overwrite on the file. Built-in vault roles that can trigger a sync (contributor, editor, manager, power user) include it, and upgrades grant it to every role that already had sync trigger. Admins get it through their vault globals. The vault owner gets it through their own role's self scope.
-
-The other sync permissions work the same way: a vault role assigned to a user, or to a group the user belongs to, grants its `vault.sync.*` permissions (trigger a sync, view or edit sync settings, sign the encryption waiver) on that vault, in addition to whatever the admin vault globals grant.
-
-Each conflict has two decisions:
-
-- **Keep local** uploads the local copy over the remote object.
-- **Keep remote** downloads the remote object over the local copy, decrypted and re-sealed exactly like a sync download.
-
-A decision applies to the versions that were recorded. If either side changed since then, the resolution is refused and the conflict stays open; the next sync refreshes it, then decide again. Transfers count against the vault's S3 request budget and price budgets like sync does.
-
-From the CLI:
+To resolve a conflict, list it and choose a decision:
 
 ```bash
 vh sync resolve                                        # interactive, in a terminal
@@ -116,6 +104,20 @@ vh sync resolve --vault photos --all --keep-remote --yes
 
 In the web console, the **Sync Conflicts** button in the top bar and the **System > Sync Conflicts** page appear while there are conflicts you can resolve. See [Web console](/web-console#sync-conflicts).
 
+Resolving a conflict needs the vault permission `vault.sync.action.resolve_conflicts` and Overwrite on the file. Built-in vault roles that can trigger a sync (contributor, editor, manager, power user) include it, and upgrades grant it to every role that already had sync trigger. Admins get it through their vault globals. The vault owner gets it through their own role's self scope.
+
+The other sync permissions work the same way: a vault role assigned to a user, or to a group the user belongs to, grants its `vault.sync.*` permissions (trigger a sync, view or edit sync settings, sign the encryption waiver) on that vault, in addition to whatever the admin vault globals grant.
+
+Each conflict has two decisions:
+
+::docs-table[Conflict decisions]{kind="terms"}
+| Decision | Meaning |
+| --- | --- |
+| Keep local | Uploads the local copy over the remote object. |
+| Keep remote | Downloads the remote object over the local copy, decrypted and re-sealed exactly like a sync download. |
+
+A decision applies to the versions that were recorded. If either side changed since then, the resolution is refused and the conflict stays open; the next sync refreshes it, then decide again. Transfers count against the vault's S3 request budget and price budgets like sync does.
+
 ## Remote Index
 
 S3/R2 vaults maintain a remote object index. The index lets Vaulthalla plan sync work without repeatedly scanning a large bucket.
@@ -125,7 +127,7 @@ The remote-index flow can use:
 - A Vaulthalla manifest under `.vaulthalla/`.
 - Local database index rows.
 - S3 Inventory imports.
-- S3 Event Notification ingestion.
+- S3 Event Notification ingestion, automatic with [Event-Driven Sync](/vaults/event-sync).
 - Explicit reconcile scans.
 
 `vh vault sync info <vault>` reports remote-index source, indexed time, manifest ETag, generated time, object count, and fresh or stale status.
@@ -142,19 +144,12 @@ vh vault sync dry-run <vault>
 
 Default dry-run is local-index-only. It reads local state and the local remote index, builds a plan, and prints estimated request and traffic pressure. It does not invent a plan when no usable remote index exists.
 
-Refresh the remote index only when you intentionally allow S3 work:
-
-```bash
-vh vault sync dry-run <vault> --refresh-index
-vh vault sync dry-run <vault> --refresh-remote-index
-```
-
-Pricing controls:
-
-```bash
-vh vault sync dry-run <vault> --refresh-pricing
-vh vault sync dry-run <vault> --no-pricing
-```
+::docs-table[vh vault sync dry-run options]{kind="options"}
+| Option | Type | Default | Summary |
+| --- | --- | --- | --- |
+| `--refresh-index`, `--refresh-remote-index` | `flag` | | Refresh the remote index first. Use it only when you intentionally allow S3 work. |
+| `--refresh-pricing` | `flag` | | Refresh the price catalog before estimating. |
+| `--no-pricing` | `flag` | | Skip price estimates. |
 
 Dry-run output is the safest way to compare request budgets, price budgets, and planned body downloads before real sync work starts.
 
@@ -207,11 +202,10 @@ Archive-tier objects can be indexed without body download. If the provider requi
 
 When a request or downloaded-byte budget is exceeded, the sync event is marked `stalled` with a budget-related reason. This is expected protective behavior, not necessarily a service failure.
 
-Start with:
+::docs-table[Sync stalls]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Sync event is `stalled` with a budget-related reason | A request or downloaded-byte budget was exceeded. | Run `vh vault sync info <vault>` and `vh vault sync dry-run <vault>`, then raise the narrow exhausted budget field rather than switching to unlimited. See [Request Budgets](/cost-control/request-budgets). |
+| Sync stalls on a stale remote index | The local index is older than `max_remote_index_age` and the manifest can't be refreshed. | Check `vh vault sync info <vault>` and fix why the manifest can't be refreshed (bucket reachable, credential valid), or raise `--max-remote-index-age`. |
+| Planned body downloads are skipped | The objects are in an archive storage class. | Restore the objects with the provider, then sync again ([Archive-Tier Objects](#archive-tier-objects)). |
 
-```bash
-vh vault sync info <vault>
-vh vault sync dry-run <vault>
-```
-
-Then raise the narrow exhausted budget field rather than switching to unlimited.
