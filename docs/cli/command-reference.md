@@ -56,8 +56,8 @@ data (`destructive`); agents and paired devices are limited by it. A namespace h
 | `help` | `-h, --h, --help` | read | Show help about a command or namespace. |
 | `version` | `-v, --v, --version` | read | Show version information about Vaulthalla. |
 
-`vh cloud` links a server to a Vaulthalla Cloud account. Vaulthalla Cloud isn't open yet, so the namespace is not
-documented here.
+`vh cloud`, which links a server to a Vaulthalla Cloud account, is not documented here: Vaulthalla Cloud is not yet
+available.
 
 ## Global Commands
 

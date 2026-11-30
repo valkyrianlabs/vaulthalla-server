@@ -198,7 +198,7 @@ vh-recovery kit show kit.json
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |
 | `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback). |
 | `--salvage` |  | `flag` |  | Versions that can't be proven: re-encrypt what their keys decrypt under a fresh key; never store the supplied keys. |
-| `--from-cloud` |  | `flag` |  | Instead of --kit or --export: have the keys relayed through your linked Vaulthalla Cloud account (needs --vault-uid and a terminal). Prints a restore code; approve on vaulthalla.cloud and deliver from a device that holds a recovery recipient after checking it shows the same code. |
+| `--from-cloud` |  | `flag` |  | Instead of --kit or --export: have the keys relayed through a linked Vaulthalla Cloud account, which is not yet available (needs --vault-uid and a terminal). |
 
 ## `vh vault deleted`
 
