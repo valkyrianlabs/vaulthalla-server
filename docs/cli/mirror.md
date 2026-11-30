@@ -29,6 +29,9 @@ vh mirror detach <vault>                       # keep a copy as a standalone vau
 When the core is gone for good, `vh mirror takeover` makes the copy the core; `vh mirror relink` mirrors a vault again
 with a server that still holds it and resolves how the two trees drifted.
 
+The guide: [Mirroring A Vault](/mirroring/mirroring-a-vault), and [Mirror States And Recovery](/mirroring/states-and-recovery)
+for what each state means and the way out.
+
 :::toc[On this page]{depth="2" theme="compact"}
 :::
 
