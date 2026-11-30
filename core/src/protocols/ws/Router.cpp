@@ -251,7 +251,8 @@ bool Router::isDeviceOnlyCommand(const std::string_view command) {
         std::string_view{"device.approval.submit"},
         std::string_view{"device.approval.request"},
         std::string_view{"device.approval.status"},
-        std::string_view{"device.approval.key.register"}
+        std::string_view{"device.approval.key.register"},
+        std::string_view{"device.approval.key.replace"}
     };
     return containsCommand(commands, command);
 }

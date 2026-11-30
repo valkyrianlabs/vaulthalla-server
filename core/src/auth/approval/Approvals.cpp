@@ -27,6 +27,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 
 namespace vh::auth::approval {
@@ -107,6 +108,7 @@ struct OpenChallenge {
     std::string target;
     int64_t expires_at{};
     ApprovalClock::time_point issued{};
+    bool key_replace{false};  // device.approval.key.replace's challenge (family unused): never a step-up's
 };
 
 struct ChallengeStore {
@@ -123,11 +125,42 @@ ChallengeStore& challengeStore() {
     return store;
 }
 
+// Keeps `c` open: at most kMaxChallengesPerSession per session (a new one replaces the oldest), kMaxChallenges in all.
+void challengeKeep(const OpenChallenge& c) {
+    auto& store = challengeStore();
+    std::scoped_lock lock(store.mutex);
+    store.expireLocked(approvalUnix(ApprovalClock::now()));
+    std::vector<std::unordered_map<std::string, OpenChallenge>::iterator> mine;
+    for (auto it = store.open.begin(); it != store.open.end(); ++it)
+        if (it->second.session_uuid == c.session_uuid) mine.push_back(it);
+    if (mine.size() >= kMaxChallengesPerSession) {
+        const auto oldest = std::ranges::min_element(mine, {}, [](const auto& it) { return it->second.issued; });
+        store.open.erase(*oldest);
+    }
+    if (store.open.size() >= kMaxChallenges)
+        throw ops::Refused("rate_limited", "Too many approvals are open on this node; try again in a minute");
+    store.open.emplace(c.id, c);
+}
+
+// Spends the open challenge `challengeId` of this session (single use, whatever the answer); nullopt when there is none.
+std::optional<OpenChallenge> challengeTake(const std::string& sessionUuid, const std::string& challengeId) {
+    auto& store = challengeStore();
+    std::scoped_lock lock(store.mutex);
+    store.expireLocked(approvalUnix(ApprovalClock::now()));
+    // Another session's id is not this session's to spend.
+    const auto it = store.open.find(challengeId);
+    if (it == store.open.end() || it->second.session_uuid != sessionUuid) return std::nullopt;
+    auto taken = it->second;
+    store.open.erase(it);
+    return taken;
+}
+
 std::vector<uint8_t> approvalPayload(const OpenChallenge& c, const device::Peer& peer) {
     const auto identity = device::currentServerIdentity();
     if (!identity) throw std::runtime_error("the device listener has no server identity yet");
+    const std::string_view family = c.key_replace ? kKeyReplaceFamily : stepup::to_string(c.family);
     auto payload = device::crypto::approvalMessage(protocols::device::endpoints::nodeId(), identity->spkiSha256(),
-                                                    peer.spki, c.challenge, stepup::to_string(c.family), c.target,
+                                                    peer.spki, c.challenge, family, c.target,
                                                     static_cast<uint64_t>(c.expires_at));
     if (!payload) throw ops::Invalid("the target can't be signed");
     return std::move(*payload);
@@ -269,22 +302,7 @@ Challenge challenge(const std::shared_ptr<protocols::ws::Session>& session, cons
                     .expires_at = approvalUnix(ApprovalClock::now() + kChallengeTtl),
                     .issued = ApprovalClock::now()};
     auto payload = approvalPayload(c, *caller.peer);
-    {
-        auto& store = challengeStore();
-        std::scoped_lock lock(store.mutex);
-        store.expireLocked(approvalUnix(ApprovalClock::now()));
-        // At most kMaxChallengesPerSession open per session: a new one replaces the oldest.
-        std::vector<std::unordered_map<std::string, OpenChallenge>::iterator> mine;
-        for (auto it = store.open.begin(); it != store.open.end(); ++it)
-            if (it->second.session_uuid == c.session_uuid) mine.push_back(it);
-        if (mine.size() >= kMaxChallengesPerSession) {
-            const auto oldest = std::ranges::min_element(mine, {}, [](const auto& it) { return it->second.issued; });
-            store.open.erase(*oldest);
-        }
-        if (store.open.size() >= kMaxChallenges)
-            throw ops::Refused("rate_limited", "Too many approvals are open on this node; try again in a minute");
-        store.open.emplace(c.id, c);
-    }
+    challengeKeep(c);
     return {.challenge_id = c.id, .challenge = c.challenge, .payload = std::move(payload), .family = family,
             .target = bound, .expires_at = c.expires_at};
 }
@@ -292,19 +310,9 @@ Challenge challenge(const std::shared_ptr<protocols::ws::Session>& session, cons
 Submitted submit(const std::shared_ptr<protocols::ws::Session>& session, const std::string& challengeId,
                  const std::vector<uint8_t>& signature) {
     const auto caller = approvalDeviceCaller(session);
-    std::optional<OpenChallenge> taken;
-    {
-        auto& store = challengeStore();
-        std::scoped_lock lock(store.mutex);
-        store.expireLocked(approvalUnix(ApprovalClock::now()));
-        // Single use: spent by this answer whatever it is. Another session's id is not this session's to spend.
-        if (const auto it = store.open.find(challengeId);
-            it != store.open.end() && it->second.session_uuid == session->uuid) {
-            taken = it->second;
-            store.open.erase(it);
-        }
-    }
-    if (!taken) throw ops::NotFound("That approval expired or was used. Ask for a new challenge.");
+    // Single use: spent by this answer whatever it is. A key replacement's challenge never answers a step-up.
+    const auto taken = challengeTake(session->uuid, challengeId);
+    if (!taken || taken->key_replace) throw ops::NotFound("That approval expired or was used. Ask for a new challenge.");
     const auto familyName = std::string(stepup::to_string(taken->family));
     const auto failed = [&](const std::string& reason, const audit::Outcome outcome) {
         audit::record({.action = "device.approval.submit", .outcome = outcome, .actor_id = caller.user->id,
@@ -344,6 +352,94 @@ Submitted submit(const std::shared_ptr<protocols::ws::Session>& session, const s
                   "[auth::approval] " + caller.user->name() + " approved a " + familyName +
                       " operation with the device's approval key");
     return {.family = taken->family, .target = taken->target, .expires_at = expires};
+}
+
+// ---- replacing the approval key -----------------------------------------------------------------------------------------
+
+KeyReplacement replaceKey(const std::shared_ptr<protocols::ws::Session>& session, const std::vector<uint8_t>& newSpkiDer,
+                          const std::optional<std::string>& challengeId,
+                          const std::optional<std::vector<uint8_t>>& signature) {
+    const auto caller = approvalDeviceCaller(session);
+    // Only the device itself, fully trusted and connected directly: a scoped device is an agent, and a device paired
+    // or connected through the relay is a browser that holds no approval key.
+    if (caller.peer->scoped())
+        throw ops::Refused("device_scope", "a device with limited access can't replace an approval key");
+    if (caller.peer->readOnly())
+        throw ops::Denied("a device connected through Vaulthalla Cloud holds no approval key");
+    const auto row = db::query::device::Devices::byId(caller.row_id);
+    if (!row || row->revoked() || row->user_id != caller.user->id)
+        throw ops::Refused("device_unknown", "this device is not paired with this node");
+    const auto current = liveApprovalKey(caller.row_id);
+    if (!current)
+        throw ops::Refused("approval_key_unavailable",
+                           "This device has no approval key to replace: register one (device.approval.key.register)");
+
+    const auto key = device::crypto::p256KeyFromSpki(newSpkiDer);
+    if (!key)
+        throw ops::Invalid("public_key_spki_b64 must be a P-256 SubjectPublicKeyInfo (91 bytes of DER, an uncompressed "
+                           "point), in standard base64");
+    const auto newHex = device::crypto::toHex(key->spkiSha256);
+    if (key->spkiSha256 == caller.peer->spki)
+        throw ops::Invalid("the approval key must be a second key, not the connection's");
+    if (newHex == current->spki_sha256) throw ops::Conflict("that is already this device's approval key");
+    if (db::query::device::ApprovalKeys::known(newHex))
+        throw ops::Conflict("this approval key is already known to this node; use a new key");
+    const auto target = "device.approval.key.replace:" + std::to_string(caller.row_id) + ":" + current->spki_sha256 +
+                        ":" + newHex;
+
+    if (!challengeId) {
+        if (signature) throw ops::Invalid("signature_b64 answers a challenge: pass its challenge_id too");
+        OpenChallenge c{.id = device::crypto::randomHex(16),
+                        .session_uuid = session->uuid,
+                        .user_id = caller.user->id,
+                        .device_row_id = caller.row_id,
+                        .challenge = device::crypto::randomNonce(),
+                        .family = stepup::Family::DeviceTrust,
+                        .target = target,
+                        .expires_at = approvalUnix(ApprovalClock::now() + kChallengeTtl),
+                        .issued = ApprovalClock::now(),
+                        .key_replace = true};
+        auto payload = approvalPayload(c, *caller.peer);
+        challengeKeep(c);
+        return {.challenge_id = c.id, .challenge = c.challenge, .payload = std::move(payload), .target = target,
+                .expires_at = c.expires_at};
+    }
+    if (!signature) throw ops::Invalid("signature_b64 is required with challenge_id");
+
+    const auto failed = [&](const std::string& reason, const audit::Outcome outcome) {
+        audit::record({.action = "device.approval.key.replace", .outcome = outcome, .actor_id = caller.user->id,
+                       .actor = caller.user->name(),
+                       .details = {{"device", caller.row_id}, {"from", current->spki_sha256.substr(0, 16)},
+                                   {"to", newHex.substr(0, 16)}, {"reason", reason}}},
+                      "[auth::approval] replacing the approval key of device " + std::to_string(caller.row_id) +
+                          " was refused: " + reason,
+                      spdlog::level::warn);
+    };
+    const auto taken = challengeTake(session->uuid, *challengeId);
+    if (!taken || !taken->key_replace) {
+        failed("challenge_unknown", audit::Outcome::Denied);
+        throw ops::NotFound("That challenge expired or was used. Ask for a new one.");
+    }
+    // Issued for exactly this replacement: this device and user, its current key and this new key.
+    if (taken->device_row_id != caller.row_id || taken->user_id != caller.user->id || taken->target != target) {
+        failed("challenge_mismatch", audit::Outcome::Denied);
+        throw ops::Invalid("That challenge was issued for another replacement. Ask for a new one.");
+    }
+    // The payload as it is now: a node or server key that changed since the challenge never verifies.
+    const auto payload = approvalPayload(*taken, *caller.peer);
+    if (signature->empty() || signature->size() > 80 ||
+        !device::crypto::verifyEcdsaP256Sha256(current->public_key_spki, payload, *signature)) {
+        failed("bad_signature", audit::Outcome::Failure);
+        throw ops::Invalid("The signature does not verify under this device's current approval key");
+    }
+    const auto replaced = db::query::device::ApprovalKeys::replaceKey(caller.row_id, current->spki_sha256, key->spkiDer,
+                                                                      newHex);
+    audit::record({.action = "device.approval.key.replace", .actor_id = caller.user->id, .actor = caller.user->name(),
+                   .details = {{"device", caller.row_id}, {"from", current->spki_sha256.substr(0, 16)},
+                               {"to", newHex.substr(0, 16)}, {"via", "approval_key"}}},
+                  "[auth::approval] device " + row->spki_sha256.substr(0, 16) +
+                      " replaced its approval key, signed by the old one");
+    return {.replaced = true, .key = replaced.spki_sha256};
 }
 
 // ---- console approvals --------------------------------------------------------------------------------------------------
@@ -561,6 +657,12 @@ void resetForTesting() {
     std::scoped_lock lock(store.mutex);
     store.approvals.clear();
     store.recentByDevice.clear();
+}
+
+void ageChallengesForTesting(const std::chrono::seconds by) {
+    auto& store = challengeStore();
+    std::scoped_lock lock(store.mutex);
+    for (auto& [_, c] : store.open) c.expires_at -= by.count();
 }
 
 void setPushForTesting(PushDelivery delivery) {

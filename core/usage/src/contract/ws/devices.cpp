@@ -352,6 +352,35 @@ std::vector<WsCommandUsage> deviceCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    out.push_back({
+        .command = "device.approval.key.replace",
+        .description = "Replace this device's approval key with a new one, authorized by a signature from the current "
+                       "key (a device without one registers it instead: approval_key_unavailable). Two calls on this "
+                       "session. First the new key alone (public_key_spki_b64: a P-256 SubjectPublicKeyInfo, 91 bytes "
+                       "of DER, standard base64, that no device here has or had): it answers replaced false with a "
+                       "challenge (single use, 120 s, this session; the limits of device.approval.challenge) and "
+                       "payload_b64, device.approval.challenge's payload with family \"approval_key.replace\" and target "
+                       "device.approval.key.replace:<device row>:<current key SPKI SHA-256>:<new key SPKI SHA-256>. "
+                       "Then the same key with challenge_id and signature_b64, the current key's DER signature over "
+                       "payload_b64: replaced true, and the new key is the device's approval key; the old one is retired "
+                       "and never approves or registers again. invalid: a bad signature or a challenge for another "
+                       "replacement; not_found: expired, used or another session's; conflict: the key is known here. "
+                       "Never on a scoped device (device_scope) or through the relay.",
+        .auth = "device",
+        .payload = {str("public_key_spki_b64").gen(gen::pattern("{A}{a}{9}{a}")),
+                    str("challenge_id").opt().nullable().desc("From the first call; with signature_b64."),
+                    str("signature_b64").opt().nullable().desc("DER Ecdsa-Sig-Value by the current key, standard base64.")},
+        .response = {boolean("replaced"),
+                     str("challenge_id").opt(), hex64("challenge").opt(),
+                     str("payload_b64").opt().desc("Standard base64: the exact bytes to sign."),
+                     str("family").oneOf({"approval_key.replace"}).opt(), str("target").opt(),
+                     uinteger("expires_at").opt().desc("Unix seconds (also in the payload)."),
+                     hex64("key").opt().desc("Once replaced: the new approval key's SPKI SHA-256.")},
+        .refusal_codes = {"denied", "invalid", "conflict", "not_found", "unauthorized", "device_unknown",
+                          "device_scope", "rate_limited", "approval_key_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
     // ---- devices
 
     out.push_back({

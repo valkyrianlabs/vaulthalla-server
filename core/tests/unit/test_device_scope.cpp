@@ -64,7 +64,7 @@ TEST(DeviceScope, EveryHttpLaneIsClassified) {
 TEST(DeviceScope, WhatAScopedDeviceNeverRuns) {
     for (const auto* cmd : {"device.pairing.open", "device.pairing.approve", "device.pairing.pending", "device.pair.request",
                             "device.approval.challenge", "device.approval.submit", "device.approval.request",
-                            "device.approval.key.register", "device.backup.grant.list", "device.backup.grant.create",
+                            "device.approval.key.register", "device.approval.key.replace", "device.backup.grant.list", "device.backup.grant.create",
                             "vault.keys.export", "vault.keys.export.confirm", "vault.keys.import", "connector.status",
                             "connector.grants.revoke", "device.scope.set"}) {
         EXPECT_TRUE(Router::isScopedDeviceForbidden(cmd)) << cmd;

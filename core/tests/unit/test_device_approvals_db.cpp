@@ -8,6 +8,7 @@
 //   - console approvals: a passkey with user verification only (TOTP and passwords refused, an account without a
 //     passkey refused), the push, the grant on the asking session only, deny, the rate limits;
 //   - an approval key registered later through a console approval, once;
+//   - an approval key replaced by a signature of the current one (device.approval.key.replace), the old one retired;
 //   - the audit events;
 //   - table-driven over the contract: every command a paired device may run that has no step_up annotation never
 //     answers step_up_required (Desktop's routine traffic never prompts).
@@ -32,6 +33,7 @@
 #include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -577,6 +579,178 @@ TEST_F(DeviceApprovalsDb, AnApprovalKeyIsRegisteredLaterThroughAConsoleApproval)
 
     // And now it approves with it.
     ASSERT_TRUE(approveWithKey(d, key, "keys", "vault.keys.import:1").ok);
+}
+
+// device.approval.key.replace: the current approval key signs a payload naming exactly this replacement (this device,
+// its current key, the new key, a nonce and an expiry). Every other answer is refused and changes nothing; once it
+// succeeds the old key never approves, replaces or registers again.
+TEST_F(DeviceApprovalsDb, AnApprovalKeyIsReplacedOnlyBySignatureOfTheCurrentOne) {
+    const auto owner = newUser("unprivileged");
+    const ApprovalKey oldKey, newKey, other, otherDeviceKey;
+    const auto paired = pairedDevice(owner, &oldKey);
+    const auto& d = paired.session;
+    const auto otherDevice = pairedDevice(owner, &otherDeviceKey);
+
+    const auto begin = [&](const SessionPtr& s, const ApprovalKey& k) {
+        return run(s, [&] { return h::Approvals::keyReplace(json{{"public_key_spki_b64", k.spkiB64()}}, s); });
+    };
+    const auto finish = [&](const SessionPtr& s, const ApprovalKey& k, const json& challengeId,
+                            const std::vector<uint8_t>& signature) {
+        return run(s, [&] {
+            return h::Approvals::keyReplace(json{{"public_key_spki_b64", k.spkiB64()}, {"challenge_id", challengeId},
+                                                 {"signature_b64", crypto::toBase64(signature)}},
+                                            s);
+        });
+    };
+    const auto payloadB64 = [](const Answer& c) { return *crypto::fromBase64(c.data.at("payload_b64").get<std::string>()); };
+    const auto liveKey = [&] { return db::query::device::ApprovalKeys::forDevice(paired.row.id)->spki_sha256; };
+    const std::string target =
+        "device.approval.key.replace:" + std::to_string(paired.row.id) + ":" + oldKey.spkiHex() + ":" + newKey.spkiHex();
+
+    // The challenge: the canonical approval payload, family approval_key.replace, the target naming both keys.
+    const auto c = begin(d, newKey);
+    ASSERT_TRUE(c.ok) << c.code << " " << c.message;
+    EXPECT_EQ(c.data.at("replaced"), false);
+    EXPECT_EQ(c.data.at("family"), "approval_key.replace");
+    EXPECT_EQ(c.data.at("target"), target);
+    EXPECT_EQ(payloadB64(c), payloadOf(fieldsOf(c.data, *paired.peer)));
+
+    // A wrong key's signature: refused, and the challenge is spent (the right signature then finds nothing).
+    EXPECT_EQ(finish(d, newKey, c.data.at("challenge_id"), other.sign(payloadB64(c))).code, "invalid");
+    EXPECT_EQ(finish(d, newKey, c.data.at("challenge_id"), oldKey.sign(payloadB64(c))).code, "not_found");
+    // The new key's own signature is not the old key's.
+    const auto c2 = begin(d, newKey);
+    EXPECT_EQ(finish(d, newKey, c2.data.at("challenge_id"), newKey.sign(payloadB64(c2))).code, "invalid");
+
+    // A payload for another device, or another new key, signed by the right key: it never verifies.
+    using Edit = std::function<void(PayloadFields&)>;
+    for (const auto& [what, edit] : std::vector<std::pair<std::string, Edit>>{
+             {"another device", [&](PayloadFields& f) { f.device = otherDevice.peer->spki; }},
+             {"another new key", [&](PayloadFields& f) {
+                  f.target = "device.approval.key.replace:" + std::to_string(paired.row.id) + ":" + oldKey.spkiHex() +
+                             ":" + other.spkiHex();
+              }},
+             {"another device row", [&](PayloadFields& f) {
+                  f.target = "device.approval.key.replace:" + std::to_string(otherDevice.row.id) + ":" +
+                             oldKey.spkiHex() + ":" + newKey.spkiHex();
+              }},
+             {"a step-up family", [&](PayloadFields& f) { f.family = "device.trust"; }},
+             {"a later expiry", [&](PayloadFields& f) { f.expires += 600; }}}) {
+        const auto ci = begin(d, newKey);
+        ASSERT_TRUE(ci.ok) << what;
+        auto fields = fieldsOf(ci.data, *paired.peer);
+        edit(fields);
+        EXPECT_EQ(finish(d, newKey, ci.data.at("challenge_id"), oldKey.sign(payloadOf(fields))).code, "invalid") << what;
+    }
+    // A challenge issued for one new key never installs another.
+    const auto forNew = begin(d, newKey);
+    EXPECT_EQ(finish(d, other, forNew.data.at("challenge_id"), oldKey.sign(payloadB64(forNew))).code, "invalid");
+    // Another device's challenge is not this session's to spend; a step-up challenge is not a replacement's, nor the
+    // reverse.
+    const auto theirs = begin(otherDevice.session, newKey);
+    ASSERT_TRUE(theirs.ok);
+    EXPECT_EQ(finish(d, newKey, theirs.data.at("challenge_id"), oldKey.sign(payloadB64(theirs))).code, "not_found");
+    const auto stepUp = run(d, [&] {
+        return h::Approvals::challenge(json{{"family", "keys"}, {"target", "vault.keys.import:1"}}, d);
+    });
+    ASSERT_TRUE(stepUp.ok);
+    EXPECT_EQ(finish(d, newKey, stepUp.data.at("challenge_id"), oldKey.sign(payloadB64(stepUp))).code, "not_found");
+    const auto asStepUp = begin(d, newKey);
+    EXPECT_EQ(run(d, [&] {
+                  return h::Approvals::submit(json{{"challenge_id", asStepUp.data.at("challenge_id")},
+                                                   {"signature_b64", crypto::toBase64(oldKey.sign(payloadB64(asStepUp)))}},
+                                              d);
+              }).code,
+              "not_found");
+    // Expired.
+    const auto stale = begin(d, newKey);
+    ageChallengesForTesting(kChallengeTtl + std::chrono::seconds(1));
+    EXPECT_EQ(finish(d, newKey, stale.data.at("challenge_id"), oldKey.sign(payloadB64(stale))).code, "not_found");
+    // What a new key may be: P-256, not the connection's, nobody's here.
+    EXPECT_EQ(run(d, [&] { return h::Approvals::keyReplace(json{{"public_key_spki_b64", "bm90IGEga2V5"}}, d); }).code,
+              "invalid");
+    EXPECT_EQ(begin(d, oldKey).code, "conflict") << "already its key";
+    EXPECT_EQ(begin(d, otherDeviceKey).code, "conflict") << "another device's approval key";
+    EXPECT_EQ(liveKey(), oldKey.spkiHex()) << "nothing above changed the key";
+
+    // Success.
+    const auto good = begin(d, newKey);
+    const auto sig = oldKey.sign(payloadB64(good));
+    const auto replaced = finish(d, newKey, good.data.at("challenge_id"), sig);
+    ASSERT_TRUE(replaced.ok) << replaced.code << " " << replaced.message;
+    EXPECT_EQ(replaced.data.at("replaced"), true);
+    EXPECT_EQ(replaced.data.at("key"), newKey.spkiHex());
+    const auto row = db::query::device::ApprovalKeys::forDevice(paired.row.id);
+    ASSERT_TRUE(row);
+    EXPECT_EQ(row->spki_sha256, newKey.spkiHex());
+    EXPECT_EQ(row->public_key_spki, newKey.spki());
+    EXPECT_EQ(row->registered_via, "replacement");
+    EXPECT_FALSE(row->revoked());
+    // Replayed: refused (the key is already the device's, and the challenge was spent).
+    EXPECT_EQ(finish(d, newKey, good.data.at("challenge_id"), sig).code, "conflict");
+
+    // The retired key: never approves, never comes back on this device or another, never pairs.
+    EXPECT_EQ(approveWithKey(d, oldKey, "keys", "vault.keys.import:1").code, "invalid");
+    ASSERT_TRUE(approveWithKey(d, newKey, "keys", "vault.keys.import:1").ok) << "the new key approves";
+    EXPECT_EQ(begin(d, oldKey).code, "conflict") << "never replaced back";
+    const auto keyless = pairedDevice(owner);
+    EXPECT_EQ(run(keyless.session, [&] {
+                  return h::Approvals::keyRegister(json{{"public_key_spki_b64", oldKey.spkiB64()}}, keyless.session);
+              }).code,
+              "conflict");
+    (void)ops::devices::openWindow(owner);
+    EXPECT_THROW((void)newDeviceRequest(oldKey.spkiB64()), ops::Conflict);
+    EXPECT_TRUE(db::query::device::ApprovalKeys::known(oldKey.spkiHex()));
+
+    // And the next replacement is signed by the new key.
+    const auto again = begin(d, other);
+    ASSERT_TRUE(again.ok);
+    EXPECT_EQ(finish(d, other, again.data.at("challenge_id"), oldKey.sign(payloadB64(again))).code, "invalid");
+    const auto next = begin(d, other);
+    ASSERT_TRUE(finish(d, other, next.data.at("challenge_id"), newKey.sign(payloadB64(next))).ok);
+
+    const auto audited = auditActions(owner->id, "device.approval.key.replace");
+    EXPECT_EQ(std::ranges::count(audited, std::string("device.approval.key.replace/success")), 2);
+    EXPECT_GE(std::ranges::count(audited, std::string("device.approval.key.replace/failure")), 7)
+        << "every bad signature is audited";
+    EXPECT_GE(std::ranges::count(audited, std::string("device.approval.key.replace/denied")), 3)
+        << "unknown, spent, expired and mismatched challenges are audited";
+}
+
+// Only the device itself replaces its key: never a scoped device (an agent), a relayed one, a console session, or a
+// device without a key (it registers one instead).
+TEST_F(DeviceApprovalsDb, OnlyAFullAccessDirectDeviceReplacesItsApprovalKey) {
+    const auto owner = newUser("unprivileged");
+    const ApprovalKey key, next;
+    const auto begin = [&](const SessionPtr& s) {
+        return run(s, [&] { return h::Approvals::keyReplace(json{{"public_key_spki_b64", next.spkiB64()}}, s); });
+    };
+
+    const auto keyless = pairedDevice(owner);
+    EXPECT_EQ(begin(keyless.session).code, "approval_key_unavailable");
+
+    const auto scoped = pairedDevice(owner, &key);
+    ASSERT_TRUE(db::query::device::Devices::setScope(scoped.row.id, "read"));
+    scoped.peer->scope = "read";
+    const auto agent = reconnect(scoped, owner);
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.approval.key.replace", *agent),
+              protocols::ws::Router::CommandAuthDecision::DenyScope);
+    EXPECT_EQ(begin(agent).code, "device_scope") << "the handler refuses it too";
+
+    const ApprovalKey relayedKey;
+    const auto relayed = pairedDevice(owner, &relayedKey);
+    relayed.peer->relayed = true;
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.approval.key.replace", *relayed.session),
+              protocols::ws::Router::CommandAuthDecision::DenyReadOnly);
+    EXPECT_EQ(begin(relayed.session).code, "denied");
+
+    const auto web = console(owner);
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.approval.key.replace", *web),
+              protocols::ws::Router::CommandAuthDecision::Deny);
+    EXPECT_EQ(begin(web).code, "device_unknown");
+
+    EXPECT_EQ(db::query::device::ApprovalKeys::forDevice(scoped.row.id)->spki_sha256, key.spkiHex());
+    EXPECT_EQ(db::query::device::ApprovalKeys::forDevice(relayed.row.id)->spki_sha256, relayedKey.spkiHex());
 }
 
 // Design 5.4/6.1, table-driven over the contract: every command a paired device's session may run that carries no

@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Device approvals (#361; MFA design note docs/dev/mfa-design.md sections 6.1-6.3 and 6.5, decision D6;
@@ -82,6 +83,41 @@ struct Submitted {
 [[nodiscard]] Submitted submit(const std::shared_ptr<protocols::ws::Session>& session, const std::string& challengeId,
                                const std::vector<uint8_t>& signature);
 
+// ---- replacing the approval key ---------------------------------------------------------------------------------------
+//
+// device.approval.key.replace: a device moves to a new approval key, authorized by a signature from its current one
+// (never by a console approval or any other step-up: only the key being replaced speaks for the device here). Two calls
+// on the device's own session:
+//   1. the new key's SPKI only: a challenge from the same store, under the same limits, as device.approval.challenge
+//      (single use, kChallengeTtl, this session), and the payload to sign: device::crypto::approvalMessage with the
+//      family kKeyReplaceFamily and the target "device.approval.key.replace:<device row>:<current key SPKI SHA-256
+//      hex>:<new key SPKI SHA-256 hex>", so it names exactly this replacement;
+//   2. the same SPKI with challenge_id and the current key's signature: verified over the payload as it is now, then
+//      the new key replaces the old one, which is retired for good (db::query::device::ApprovalKeys::replaceKey).
+// Only a full-access device connected directly (never a scoped one, which is an agent, or one paired or connected
+// through the relay), whose user is the session's, with a live approval key (else
+// ops::Refused("approval_key_unavailable"): a device without one registers it instead). Audited
+// device.approval.key.replace (success, or failure with the reason).
+
+inline constexpr std::string_view kKeyReplaceFamily = "approval_key.replace";
+
+struct KeyReplacement {
+    bool replaced{false};
+    // Call 1: the challenge.
+    std::string challenge_id{};
+    device::crypto::Hash challenge{};
+    std::vector<uint8_t> payload{};
+    std::string target{};
+    int64_t expires_at{};
+    // Call 2: the new key's SPKI SHA-256 (hex).
+    std::string key{};
+};
+
+[[nodiscard]] KeyReplacement replaceKey(const std::shared_ptr<protocols::ws::Session>& session,
+                                        const std::vector<uint8_t>& newSpkiDer,
+                                        const std::optional<std::string>& challengeId,
+                                        const std::optional<std::vector<uint8_t>>& signature);
+
 // ---- console approvals --------------------------------------------------------------------------------------------------
 
 inline constexpr std::chrono::minutes kRequestTtl{5};
@@ -138,6 +174,8 @@ struct ApproveAnswer {
 
 // Tests: drops every challenge and request.
 void resetForTesting();
+// Tests: moves every open challenge's expiry `by` into the past.
+void ageChallengesForTesting(std::chrono::seconds by);
 // Tests: where auth.approval.pending goes instead of the console sessions' sockets (empty: back to them).
 using PushDelivery = std::function<void(const std::shared_ptr<protocols::ws::Session>&, const nlohmann::json&)>;
 void setPushForTesting(PushDelivery delivery);

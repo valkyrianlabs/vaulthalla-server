@@ -116,8 +116,10 @@ Device Devices::insert(const NewDevice& d) {
                              std::string(d.relayed ? "relay" : "listener"), d.scope});
             const auto id = res.one_field_ref().as<uint32_t>();
             if (d.approval_key_spki) {
-                // A key no device has as its own (an approval key is a second key, never the mTLS one).
-                if (!txn.exec("SELECT 1 FROM devices WHERE spki_sha256 = $1 OR previous_spki_sha256 = $1",
+                // A key no device has as its own (an approval key is a second key, never the mTLS one), and never a
+                // retired approval key (migration 174).
+                if (!txn.exec("SELECT 1 FROM devices WHERE spki_sha256 = $1 OR previous_spki_sha256 = $1 "
+                              "UNION ALL SELECT 1 FROM device_approval_keys_retired WHERE spki_sha256 = $1",
                               pqxx::params{d.approval_key_sha256})
                          .empty())
                     throw ops::Conflict("the approval key is already known to this node");
