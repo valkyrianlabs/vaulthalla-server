@@ -12,10 +12,33 @@ tags:
 
 # S3 Gateway Semantics
 
-This page summarizes how S3 operations map to Vaulthalla vault state. The gateway aims for useful S3-compatible client behavior while keeping Vaulthalla metadata, encryption, sync, and budget rules authoritative.
+This page lists which S3 operations the gateway supports and how they map to Vaulthalla vault state. The gateway aims for useful S3-compatible client behavior while keeping Vaulthalla metadata, encryption, sync, and budget rules authoritative.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
+
+## Supported Operations
+
+::docs-table[S3 operations]{kind="matrix"}
+| Operation | Supported | Notes |
+| --- | --- | --- |
+| ListBuckets, HeadBucket | yes | Authorized by vault list permission. |
+| ListObjectsV2, ListObjects | yes | Metadata-only. See [LIST](#list). |
+| HeadObject, GetObject | yes | See [HEAD](#head) and [GET](#get). |
+| PutObject | yes | Local-first. See [PUT, COPY, And Multipart Completion](#put-copy-and-multipart-completion). |
+| CopyObject | yes | The source needs read permission, the destination write permission. |
+| DeleteObject, DeleteObjects | yes | Unversioned. See [DELETE](#delete). |
+| Multipart upload, ListMultipartUploads | yes | Parts are encrypted at rest. See [Multipart Storage](#multipart-storage). |
+| CreateBucket | partial | Only for an admin principal with bucket-management and vault-create rights. See [Buckets Created By S3 Clients](/s3-gateway/buckets#buckets-created-by-s3-clients). |
+| Reading bucket configuration (location, versioning, lifecycle, policy, ...) | partial | Answers as S3 does for a bucket that never had the feature configured. See [Bucket Subresources](#bucket-subresources). |
+| Writing or deleting bucket configuration | no | `501 NotImplemented`; nothing changes. |
+| ListObjectVersions, object versioning | no | `501 NotImplemented`. |
+| ACLs and policy status | no | `501 NotImplemented`: access is decided by Vaulthalla RBAC and credential scopes. |
+| IAM policy and bucket policy emulation | no | Use [credential scopes](/s3-gateway/credentials-and-scopes). |
+| Lifecycle rules | no | |
+| Object lock, legal hold, MFA delete | no | |
+| SigV4a streaming uploads | no | `501 NotImplemented`. |
+| Vaulthalla undo-delete for gateway deletes | no | Gateway DELETE is unversioned. |
 
 ## LIST
 
@@ -25,6 +48,7 @@ LIST does not decrypt object bodies, read plaintext to calculate ETags, refresh 
 
 Both listing calls are served, for local and remote-backed buckets alike:
 
+::docs-table[Listing calls]{kind="generic"}
 | Call | Request | Resumes from |
 | --- | --- | --- |
 | ListObjectsV2 | `GET /bucket?list-type=2` | `continuation-token` (the `NextContinuationToken` of the page before), or `start-after` for a first page |
@@ -48,8 +72,9 @@ A page holds up to `max-keys` items, 1000 at most. With a `delimiter`, each comm
 
 ## Bucket Subresources
 
-A bucket request that names a subresource (`GET /bucket?versioning`, `PUT /bucket?lifecycle`, `DELETE /bucket?policy`, ...) is a configuration call. It is never answered as a listing, and it never creates or deletes a bucket. The gateway has no bucket configuration of its own (see [Limitations](#limitations)), so a GET answers what S3 answers for a bucket that never had the feature configured:
+A bucket request that names a subresource (`GET /bucket?versioning`, `PUT /bucket?lifecycle`, `DELETE /bucket?policy`, ...) is a configuration call. It is never answered as a listing, and it never creates or deletes a bucket. The gateway has no bucket configuration of its own (see [Supported Operations](#supported-operations)), so a GET answers what S3 answers for a bucket that never had the feature configured:
 
+::docs-table[Bucket subresource answers]{kind="generic"}
 | Subresource | GET answer |
 | --- | --- |
 | `location` | 200, an empty `LocationConstraint` (`us-east-1`) |
@@ -111,6 +136,7 @@ The gateway does not directly delete upstream S3/R2 objects as the primary DELET
 
 S3 ETags are client-visible gateway metadata. They are not the same thing as Vaulthalla local `content_hash`.
 
+::docs-table[ETag sources]{kind="generic"}
 | Source | ETag behavior |
 | --- | --- |
 | Single PUT | MD5 of the S3 request body, quoted. |
@@ -145,14 +171,13 @@ vh s3-gateway bucket backfill archive --calculate-etags
 
 ## Limitations
 
-Current S3 Gateway behavior does not implement:
-
-- IAM policy or bucket policy emulation.
-- ACLs.
-- S3 object versioning, including ListObjectVersions.
-- Lifecycle rules.
-- Object lock, legal hold, or MFA delete.
-- Bucket configuration of any kind (CORS, tagging, encryption settings, website, replication, notifications, logging). [Bucket Subresources](#bucket-subresources) lists what each configuration call answers.
-- Vaulthalla undo-delete integration for gateway deletes.
+[Supported Operations](#supported-operations) lists what is not implemented. [Bucket Subresources](#bucket-subresources) lists what each bucket configuration call answers.
 
 Large PUT and multipart bodies are accepted by the gateway path, but operators should size `max_body_size_mb`, client retry behavior, and request budgets for the workload.
+
+:::related
+- [Clients](/s3-gateway/clients) Commands for AWS CLI, rclone and MinIO mc.
+- [Buckets](/s3-gateway/buckets) Bucket modes and what each does with fetched objects.
+- [Cost Controls](/s3-gateway/cost-controls) Which requests consume upstream budgets.
+- [Sync](/vaults/sync) How local-first writes reach the upstream bucket.
+:::

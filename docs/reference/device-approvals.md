@@ -25,6 +25,7 @@ for it by its device key, so only the account's permissions decide, with no appr
 such operation is audited as `auth.stepup.grant` with `method: device_session`. For every other family a command on a
 paired device's session answers `step_up_required` with `methods` saying how this device can get it approved:
 
+::docs-table[Approval methods]{kind="generic"}
 | Method | What it is | Families |
 | --- | --- | --- |
 | `device_approval` | A signature by the device's **approval key** over a server challenge | `keys`, `device.trust` (the key-backup grant commands are `device.trust`) |
@@ -107,6 +108,7 @@ target 0x00
 UInt64BE(expires_at)
 ```
 
+::docs-table[Payload fields]{kind="generic"}
 | Field | Value |
 | --- | --- |
 | `node_id` | The node id `device.pair.status` and `device.endpoints` report |
@@ -177,6 +179,7 @@ vaults one by one. A key export from the device for a vault its grant names need
 after every key rotation. Any other export (another vault, an export of all vaults, a suspended grant) needs your
 approval for that one export: `step_up_required` with family `keys` and target `vault.keys.export:<vault id>`.
 
+::docs-table[Key-backup grant commands]{kind="generic"}
 | Command | What it does | Approval |
 | --- | --- | --- |
 | `device.backup.grant.list` | Your grants (on a device's own session, that device's only) | none |
@@ -207,8 +210,19 @@ versions).
 
 ## Audit
 
-Every submission and console decision is in the audit trail (`vh audit list`): `device.approval.submit` (success,
-failure, denied), `auth.approval.request`, `auth.approval.approve` (success, failure, denied), `auth.approval.deny`,
-`device.approval.key.register` and `device.approval.key.replace` (success, failure, denied; the old and new key's
-first 16 hex digits). Details carry the family, target, request id and device row, never signatures, assertions or
-codes.
+Every submission and console decision is in the audit trail (`vh audit list`):
+
+- `device.approval.submit` (success, failure, denied);
+- `auth.approval.request`;
+- `auth.approval.approve` (success, failure, denied);
+- `auth.approval.deny`;
+- `device.approval.key.register` and `device.approval.key.replace` (success, failure, denied; the old and new key's first 16 hex digits).
+
+Details carry the family, target, request id and device row, never signatures, assertions or codes.
+
+:::related
+- [WebSocket Protocol](/reference/ws-protocol) Versions, capabilities and error codes.
+- [Paired Devices](/admin/devices) Pairing, device management and key-backup grants for operators.
+- [Multi-Factor Sign-In](/admin/mfa) Passkeys and step-up in the web console.
+- [Audit Trail](/admin/audit-trail) Reading the events listed above.
+:::

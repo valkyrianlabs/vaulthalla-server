@@ -1,12 +1,31 @@
-# Transfer protocol: direct endpoints and resumable uploads
+---
+title: Transfer Protocol
+navTitle: Transfer Protocol
+description: How clients find a node's direct endpoints and upload large files with resumable sessions - endpoint advertisement, Desktop endpoint selection, the /upload/sessions API, transfer lanes and their configuration.
+order: 730
+status: published
+tags:
+  - reference
+  - protocol
+  - desktop
+  - uploads
+---
+
+# Transfer Protocol
+
+This page is for client implementers: Vaulthalla Desktop, the web console and any other client that connects to a node's device listener or uploads large files. It specifies how a client learns which addresses reach a node, how it picks one, and how it uploads files in resumable sessions that survive dropped connections and daemon restarts. Operators who only want the settings should read [Resumable Uploads](/reference/configuration#resumable-uploads) and [Device Listener](/reference/configuration#device-listener) in the configuration reference.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
 
 Normative for the daemon (`core/`), the web console (`web/`) and Vaulthalla Desktop
 (`valkyrianlabs/vaulthalla-desktop`). "MUST", "SHOULD" and "MAY" are normative. Sizes are bytes; "MiB" is 2^20,
 "MB" is 10^6. Every size and offset on the wire is an unsigned 64-bit integer (JSON numbers ≤ 2^53, which every
 legal value is).
 
-Capabilities (`meta.hello` → `capabilities`, `core/usage/src/contract/protocol.cpp`):
+Capabilities (`meta.hello` → `capabilities`, `core/usage/src/contract/protocol.cpp`; see [WebSocket Protocol](/reference/ws-protocol#capabilities)):
 
+::docs-table[Transfer capabilities]{kind="generic"}
 | Capability | Since | Meaning |
 |---|---|---|
 | `device.endpoints` | 1.20.0 | ws `device.endpoints` (Device sessions) and `endpoints` in `device.pairing.open` |
@@ -343,10 +362,21 @@ committed under an outgoing version after the rotation pass had run would become
 
 JSON `{error: {code, message}}` with the status (412 adds `error.etag` and the `ETag` header; refusals about one
 file of a create carry its `file_id`; 409 `incomplete` carries the §3.2 status); never status-by-substring.
-400 `bad_request`/`digest_mismatch`, 401 `unauthorized`, 403 `forbidden`, 404 `not_found` (unknown, expired,
-cancelled or someone else's session: no oracle), 405 `method_not_allowed`, 409 `part_overlap`/`part_conflict`/
-`file_state`/`incomplete`/`already_exists`/`conflict`, 411 `length_required`, 412 `precondition_failed` (+ `ETag`),
-413 `file_too_large`/`part_too_large`, 429 `too_many_parts_in_flight`, 503 `busy`, 507 `insufficient_storage`.
+::docs-table[Upload session errors]{kind="generic"}
+| Status | Codes |
+| --- | --- |
+| 400 | `bad_request`, `digest_mismatch` |
+| 401 | `unauthorized` |
+| 403 | `forbidden` |
+| 404 | `not_found` (unknown, expired, cancelled or someone else's session: no oracle) |
+| 405 | `method_not_allowed` |
+| 409 | `part_overlap`, `part_conflict`, `file_state`, `incomplete`, `already_exists`, `conflict` |
+| 411 | `length_required` |
+| 412 | `precondition_failed` (+ `ETag`) |
+| 413 | `file_too_large`, `part_too_large` |
+| 429 | `too_many_parts_in_flight` |
+| 503 | `busy` |
+| 507 | `insufficient_storage` |
 
 ## 4. Device transfer lanes (`device.lanes.transfer`, device listener only)
 
@@ -367,6 +397,8 @@ cancelled or someone else's session: no oracle), 405 `method_not_allowed`, 409 `
   on the web listener or behind nginx).
 
 ## 5. Configuration (`/etc/vaulthalla/config.yaml`)
+
+The same keys, with their defaults and meanings, are in the configuration reference ([Device Listener](/reference/configuration#device-listener), [Resumable Uploads](/reference/configuration#resumable-uploads)); this section gives the validation rules a client or tool can rely on.
 
 ```yaml
 device_server:
@@ -403,3 +435,10 @@ http.max_part_bytes ≤ max_part_bytes` (a listener whose cap is below the minim
 `1 ≤ max_parts_in_flight ≤ 16`, `1 ≤ commit_workers ≤ 8`, `1 ≤ max_session_files ≤ 65536`, both TTLs ≥ 1 hour.
 Out of range: the daemon refuses to start with a clear message (config load), and `settings.update` refuses with
 `invalid`. Nothing is clamped; a key left out keeps its default.
+
+:::related
+- [WebSocket Protocol](/reference/ws-protocol) The `meta.hello` handshake and the capabilities this page gates on.
+- [Uploads](/web-console/uploads) How uploads behave for browsers, share links and proxies.
+- [Direct Device Connections](/admin/direct-connections) The operator's side of the device listener and its endpoints.
+- [Device Approvals](/reference/device-approvals) How a paired device gets a person's approval for sensitive actions.
+:::

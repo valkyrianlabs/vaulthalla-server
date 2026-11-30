@@ -12,7 +12,14 @@ tags:
 
 # S3 Gateway Setup
 
-Use this page to enable the S3 Gateway service and choose how downstream S3 clients reach Vaulthalla.
+Use this page to enable the S3 gateway and choose how S3 clients reach it. For a first working bucket, follow the [Quick Start](/s3-gateway#quick-start).
+
+Pick the endpoint by where the client runs:
+
+| Client | Endpoint | Section |
+| --- | --- | --- |
+| On the Vaulthalla host, or on a trusted private network | Direct listener, `http://127.0.0.1:39000` | [Direct Listener](#direct-listener) |
+| Anywhere else | Managed HTTPS hostname, `https://s3.vaulthalla.example.com` | [Managed Nginx S3-Domain Endpoint](#managed-nginx-s3-domain-endpoint) (Linux); on macOS, `vh setup caddy --s3-domain` ([Caddy](/https/caddy)) |
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -21,13 +28,12 @@ Use this page to enable the S3 Gateway service and choose how downstream S3 clie
 
 The gateway runtime service is named `S3GatewayService`. Enabling or disabling it updates Vaulthalla config and restarts only the gateway service.
 
-```bash
-vh s3-gateway status
-vh s3-gateway enable
-vh s3-gateway disable
-```
-
-`vh s3-gateway status` reports the configured endpoint, readiness, and request counters. Disabling the service does not remove gateway credentials, bucket bindings, or budget policies.
+::docs-table[Service commands]{kind="commands"}
+| Command | What it does |
+| --- | --- |
+| `vh s3-gateway status` | Reports the configured endpoint, readiness, and request counters. |
+| `vh s3-gateway enable` | Turns the gateway on. |
+| `vh s3-gateway disable` | Turns the gateway off. Credentials, bucket bindings, and budget policies stay. |
 
 ## Config
 
@@ -74,11 +80,7 @@ aws configure set s3.addressing_style path
 aws --endpoint-url http://127.0.0.1:39000 s3api list-buckets
 ```
 
-The default local URL is:
-
-```text
-http://127.0.0.1:39000
-```
+The default local URL is `http://127.0.0.1:39000`. The call needs a [gateway credential](/s3-gateway/credentials-and-scopes) configured in the client; a refusal is explained in [Credentials And Scopes](/s3-gateway/credentials-and-scopes#scope-modes).
 
 Keep SigV4 enabled for real client validation. Downstream clients should generally use path-style addressing, especially when they share configuration with the public S3-domain endpoint.
 
@@ -93,15 +95,7 @@ sudo vh setup nginx \
   --certbot-dns-cloudflare /etc/vaulthalla/certbot/cloudflare.ini
 ```
 
-The S3 domain proxies requests to the direct gateway listener and preserves the signed URI. It marks requests as path-style-only so the router does not interpret `s3.vaulthalla.example.com` as a virtual-hosted bucket.
-
-### Why The S3 Domain Needs Cloudflare DNS-01
-
-`--s3-domain` works only with `--certbot-dns-cloudflare <credentials>`. `--certbot` is refused with `--s3-domain requires --certbot-dns-cloudflare <credentials> for managed HTTPS routing`.
-
-With an S3 domain, Vaulthalla writes both HTTPS server blocks itself, so it needs one certificate that covers both hostnames before Nginx is reloaded. The only certificate mode that issues that certificate is `certbot certonly` with Certbot's Cloudflare DNS plugin. `--certbot` hands the HTTPS block to Certbot's Nginx plugin, which edits the site for `--domain` only and has no S3 host to add.
-
-DNS-01 proves domain ownership by writing a temporary TXT record through the Cloudflare API. Let's Encrypt never connects to the host, so the S3 domain works on LAN, lab, and firewalled hosts that have no inbound port 80. The Cloudflare credentials file is where Certbot gets the API token for those TXT records.
+The S3 domain proxies requests to the direct gateway listener and preserves the signed URI. It marks requests as path-style-only so the router does not interpret `s3.vaulthalla.example.com` as a virtual-hosted bucket. The command needs a Cloudflare DNS token in a credentials file: [Prerequisites](#prerequisites) and [Create The Credentials File](#create-the-credentials-file) set it up first, and [Why The S3 Domain Needs Cloudflare DNS-01](#why-the-s3-domain-needs-cloudflare-dns-01) explains the requirement.
 
 ### Prerequisites
 
@@ -154,16 +148,25 @@ Setup then:
 
 The S3 domain is recorded in the managed site, so later runs of `sudo vh setup nginx --certbot-dns-cloudflare <path>` keep it without repeating `--s3-domain`.
 
+### Why The S3 Domain Needs Cloudflare DNS-01
+
+`--s3-domain` works only with `--certbot-dns-cloudflare <credentials>`. `--certbot` is refused with `--s3-domain requires --certbot-dns-cloudflare <credentials> for managed HTTPS routing`.
+
+With an S3 domain, Vaulthalla writes both HTTPS server blocks itself, so it needs one certificate that covers both hostnames before Nginx is reloaded. The only certificate mode that issues that certificate is `certbot certonly` with Certbot's Cloudflare DNS plugin. `--certbot` hands the HTTPS block to Certbot's Nginx plugin, which edits the site for `--domain` only and has no S3 host to add.
+
+DNS-01 proves domain ownership by writing a temporary TXT record through the Cloudflare API. Let's Encrypt never connects to the host, so the S3 domain works on LAN, lab, and firewalled hosts that have no inbound port 80. The Cloudflare credentials file is where Certbot gets the API token for those TXT records.
+
 ### Troubleshooting
 
-| Message | Fix |
-|---|---|
-| `--s3-domain requires --certbot-dns-cloudflare <credentials> for managed HTTPS routing` | Replace `--certbot` with `--certbot-dns-cloudflare <path>`. |
-| `--certbot-dns-cloudflare requires the Cloudflare credentials file path` | Put the file path right after the flag: `--certbot-dns-cloudflare <path>`. |
-| `Cloudflare credentials file must not be group/world accessible` | `sudo chmod 0600 <path>` |
-| `certbot Cloudflare DNS plugin is not installed` | `sudo apt install python3-certbot-dns-cloudflare` |
-| Certbot reports `Either dns_cloudflare_api_token (recommended), or dns_cloudflare_email and dns_cloudflare_api_key are required` | The file has no usable setting. Check the variable name and the `=`. |
-| Certbot reports a Cloudflare authentication or zone error | The token is wrong, expired, or lacks **Zone → DNS → Edit** on the zone of one of the hostnames. |
+::docs-table[Nginx S3 domain problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `--s3-domain requires --certbot-dns-cloudflare <credentials> for managed HTTPS routing` | `--certbot` was used with `--s3-domain`. | Replace `--certbot` with `--certbot-dns-cloudflare <path>`. |
+| `--certbot-dns-cloudflare requires the Cloudflare credentials file path` | The flag has no path after it. | Put the file path right after the flag: `--certbot-dns-cloudflare <path>`. |
+| `Cloudflare credentials file must not be group/world accessible` | The file is readable by group or others. | `sudo chmod 0600 <path>` |
+| `certbot Cloudflare DNS plugin is not installed` | The Certbot Cloudflare plugin is missing. | `sudo apt install python3-certbot-dns-cloudflare` |
+| Certbot reports `Either dns_cloudflare_api_token (recommended), or dns_cloudflare_email and dns_cloudflare_api_key are required` | The file has no usable setting. | Check the variable name and the `=`. |
+| Certbot reports a Cloudflare authentication or zone error | The token is wrong, expired, or lacks **Zone → DNS → Edit** on the zone of one of the hostnames. | Create or fix the token and update the credentials file. |
 
 ## Path-Style And SigV4
 
@@ -203,13 +206,7 @@ Use the browser workflow for interactive setup:
 
 ## CLI Workflow
 
-Use the CLI for automation and host-local checks:
-
-```bash
-vh s3-gateway status
-vh s3-gateway enable
-vh s3-gateway disable
-```
+Use the CLI for automation and host-local checks. The service commands are under [Service Commands](#service-commands); every subcommand and option is in the [`vh s3-gateway` reference](/cli/s3-gateway).
 
 Credentials:
 
@@ -248,3 +245,10 @@ vh s3-gateway budget disable-key-vault backup --vault archive
 vh s3-gateway budget status --key backup
 vh s3-gateway budget ledger --key backup --limit 50
 ```
+
+:::related
+- [Clients](/s3-gateway/clients) Point AWS CLI, rclone and MinIO mc at the endpoint.
+- [Credentials And Scopes](/s3-gateway/credentials-and-scopes) Create the gateway key a client signs with.
+- [Configuration](/reference/configuration#s3-gateway) Every `s3_gateway` key with its default.
+- [Nginx](/https/nginx) The managed Nginx site and its other options.
+:::

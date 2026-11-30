@@ -12,10 +12,22 @@ tags:
 
 # S3 Gateway Validation
 
-Use focused validation for S3 Gateway changes. Do not run live remote smoke unless the environment is configured for it or the validation pass explicitly requires it.
+This page is for people changing the S3 gateway or its docs. It lists the checks to run from the repository root. Do not run live remote smoke unless the environment is configured for it or the validation pass explicitly requires it.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
+
+## Which Check To Run
+
+::docs-table[Gateway checks]{kind="commands"}
+| Command | Use it for |
+| --- | --- |
+| `tools/smoke/s3_gateway_e2e.sh --local-only` | Day-to-day local and development validation. No remote provider needed. |
+| `tools/smoke/s3_gateway_list_paging.py --bucket <bucket>` | Listing and paging against a running gateway. Read-only. |
+| `tools/smoke/s3_gateway_bucket_subresources.py --bucket <bucket>` | Bucket configuration answers against a running gateway. GET only. |
+| `tools/smoke/s3_gateway_e2e.sh --require-remote --prefix <prefix>` | Live R2/S3 smoke. Needs remote environment. |
+| `tools/smoke/s3_gateway_scoped_budget_smoke.sh --budget-denial <mode>` | Budget denial paths (`synthetic`, `actual-upstream`, `both`). |
+| `tools/smoke/s3_gateway_merge_ready.sh` | Final branch validation, with a written report. |
 
 ## Web And Local Smoke
 
@@ -25,7 +37,7 @@ For local/dev validation from the repo root:
 tools/smoke/s3_gateway_e2e.sh --local-only
 ```
 
-The wrapper sources known local environment files, starts the web dev server when needed, attempts to enable and start the S3 Gateway service before failing reachability, runs the self-seeding Playwright S3 Gateway suite, and then runs local S3 smoke.
+The wrapper sources known local environment files, starts the web dev server when needed, attempts to enable and start the S3 gateway service before failing reachability, runs the self-seeding Playwright S3 gateway suite, and then runs local S3 smoke.
 
 The browser suite creates a fresh `e2e_s3gw_*` admin user during global setup for local/dev validation and stores the generated password under `test-results/s3-gateway-e2e/e2e.env` with private permissions.
 
@@ -92,9 +104,14 @@ The wrapper writes `test-results/s3-gateway-e2e/merge-ready-report.txt` with pas
 For docs-only changes to this category, run:
 
 ```bash
-pmdocs validate --source main-docs
+pmdocs validate --source server
 pnpm --dir web run typecheck
 git diff --check
 ```
 
 Run additional gateway smoke only when the docs change is coupled to runtime behavior, client examples need live verification, or release validation requires it.
+
+:::related
+- [Semantics](/s3-gateway/semantics) The behavior these checks assert.
+- [Cost Controls](/s3-gateway/cost-controls) Budget denials the scoped smoke exercises.
+:::

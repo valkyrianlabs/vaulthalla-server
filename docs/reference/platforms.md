@@ -18,9 +18,25 @@ Vaulthalla is one code base: vault formats, encryption, the database schema, RBA
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## At A Glance
+
+::docs-table[Feature support by platform]{kind="matrix"}
+| Feature | Linux | macOS |
+| --- | --- | --- |
+| Web console, `vh` CLI, S3 gateway, sharing, sync | yes | yes |
+| FUSE mount of vaults | yes | no |
+| HTTPS with `vh setup nginx` | yes | no |
+| HTTPS with `vh setup caddy` | no | yes |
+| Own certificate (`--cert` / `--key`) | not automated | yes |
+| Remote database (`vh setup remote-db`) | yes | not automated |
+| Master key protection | TPM2 (hardware or the managed software TPM) | Secure Enclave |
+| Preview converter packages (CAD, media) | yes | no |
+| Unattended reboot | yes | with FileVault on, only through `sudo fdesetup authrestart` |
+
 ## Support
 
-| | Linux | macOS |
+::docs-table[Support and install]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Architecture | amd64 | arm64 (Apple Silicon) |
 | Operating system | Ubuntu 24.04 LTS (tested) | macOS 14 Sonoma or later |
@@ -31,7 +47,8 @@ Vaulthalla is one code base: vault formats, encryption, the database schema, RBA
 
 ## Services
 
-| | Linux | macOS |
+::docs-table[Services]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Manager | systemd | launchd (LaunchDaemons, system domain) |
 | Daemon | `vaulthalla.service` | `sh.vaulthalla.server` |
@@ -44,7 +61,8 @@ Vaulthalla is one code base: vault formats, encryption, the database schema, RBA
 
 ## Paths
 
-| | Linux | macOS |
+::docs-table[Paths]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Configuration | `/etc/vaulthalla/config.yaml` | `/Library/Application Support/Vaulthalla/config.yaml` |
 | State, vault data, sealed secrets | `/var/lib/vaulthalla` | `/Library/Application Support/Vaulthalla/state` |
@@ -56,7 +74,8 @@ Full maps: [Runtime Paths](/reference/runtime-paths).
 
 ## Database
 
-| | Linux | macOS |
+::docs-table[Database]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Server | Distribution PostgreSQL 16 (11 or newer works), or a remote server | Bundled PostgreSQL 16 |
 | Address | local socket / `localhost:5432`, or remote | `127.0.0.1:36971` |
@@ -65,7 +84,8 @@ Full maps: [Runtime Paths](/reference/runtime-paths).
 
 ## Keys And Encryption
 
-| | Linux | macOS |
+::docs-table[Keys and encryption]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Vault data | AES-256-GCM | AES-256-GCM |
 | Master key protection | TPM2: hardware, or the managed software TPM | The Secure Enclave, keys created and used only by the daemon under launchd |
@@ -76,7 +96,8 @@ See [Encryption](/vaults/encryption#how-master-keys-are-protected).
 
 ## Filesystem
 
-| | Linux | macOS |
+::docs-table[Filesystem]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Mount | FUSE at `/mnt/vaulthalla`, `multiuser` | None: the server never mounts (`mount.mode` is always `disabled`; Finder access belongs to Vaulthalla Desktop) |
 | File access without a mount | web console, `vh fs`, S3 gateway | web console, `vh fs`, S3 gateway |
@@ -86,7 +107,8 @@ See [Filesystem Access](/vaults/filesystem-access).
 
 ## HTTPS
 
-| | Linux | macOS |
+::docs-table[HTTPS]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Command | `sudo vh setup nginx` | `sudo vh setup caddy` |
 | Internal names | HTTP only | Vaulthalla CA (name-constrained) |
@@ -97,7 +119,8 @@ See [HTTPS And Reverse Proxies](/https).
 
 ## CLI Access
 
-| | Linux | macOS |
+::docs-table[CLI access]{kind="matrix"}
+| Aspect | Linux | macOS |
 | --- | --- | --- |
 | Group | `vaulthalla` | `_vaulthalla` |
 | Enroll a user | `sudo usermod -aG vaulthalla <user>` | `sudo dseditgroup -o edit -a <user> -t user _vaulthalla` |
@@ -107,3 +130,10 @@ See [HTTPS And Reverse Proxies](/https).
 ## Previews
 
 The optional converter packages `vaulthalla-preview-cad` (STEP models) and `vaulthalla-preview-media` (video and audio probing, poster frames, transcodes) are Debian packages and exist only on Linux. On macOS, previews that need them show that the converter isn't installed; images, PDFs, text and browser-playable media preview as usual.
+
+:::related
+- [Linux](/linux) Install, administer and troubleshoot on Ubuntu.
+- [macOS](/macos) Install, administer and troubleshoot on Apple Silicon.
+- [Runtime Paths](/reference/runtime-paths) Every file, socket and service path.
+- [Configuration](/reference/configuration) The `config.yaml` keys, which are the same on both platforms.
+:::
