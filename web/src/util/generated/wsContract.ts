@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '5a774ba486bbcebc71656b3bcc07380313bb3244acaf31512ebbdd4a282c1654'
+export const WS_CONTRACT_HASH = 'c3591a1e2ec581a3d7b2a087a577f1b60178c841805348bda48d8ca488a38d6e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'fb2eb50b685f7091174b75d352410329a3ab874281197b5e75237c9eacb3def9'
@@ -4883,6 +4883,32 @@ export interface WsContract {
     response: { registered: boolean }
   }
   /**
+   * Replace this device's approval key with a new one, authorized by a signature from the current key (a
+   * device without one registers it instead: approval_key_unavailable). Two calls on this session. First the
+   * new key alone (public_key_spki_b64: a P-256 SubjectPublicKeyInfo, 91 bytes of DER, standard base64, that
+   * no device here has or had): it answers replaced false with a challenge (single use, 120 s, this session;
+   * the limits of device.approval.challenge) and payload_b64, device.approval.challenge's payload with family
+   * "approval_key.replace" and target device.approval.key.replace:<device row>:<current key SPKI
+   * SHA-256>:<new key SPKI SHA-256>. Then the same key with challenge_id and signature_b64, the current key's
+   * DER signature over payload_b64: replaced true, and the new key is the device's approval key; the old one
+   * is retired and never approves or registers again. invalid: a bad signature or a challenge for another
+   * replacement; not_found: expired, used or another session's; conflict: the key is known here. Never on a
+   * scoped device (device_scope) or through the relay.
+   */
+  'device.approval.key.replace': {
+    payload: { public_key_spki_b64: string; challenge_id?: string | null; signature_b64?: string | null }
+    response: {
+      replaced: boolean
+      challenge_id?: string
+      challenge?: string
+      payload_b64?: string
+      family?: 'approval_key.replace'
+      target?: string
+      expires_at?: number
+      key?: string
+    }
+  }
+  /**
    * Ask a person to approve a step-up in the web console (any family; the one way for families the approval
    * key can't approve, and for a device without one). summary (1-160 characters) is shown with the family and
    * target. The account's console sessions get auth.approval.pending; a person approves with a passkey
@@ -5070,15 +5096,24 @@ export interface WsContract {
    * password + TOTP; on an already-paired device its approval key (device.approval.challenge/submit) or a
    * console approval; `vh device pair` on the node needs none. scope: what the device may do (default: what
    * the request asked, else destructive); never wider than the request asked (invalid). A scope narrower than
-   * destructive is part of the step-up target, so an approval for one scope never pairs another.
+   * destructive is part of the step-up target, so an approval for one scope never pairs another. A request in
+   * a window opened for another account pairs into that account (the device acts as it, never as the
+   * approver): user_id must name it (invalid otherwise, and for naming an account on one's own request), the
+   * caller must still be a super admin acting as a person (denied, device_scope), and the step-up target ends
+   * :user:<id>. Audited device.pairing.approve with the approver and the account.
    */
   'device.pairing.approve': {
-    payload: { request_id: string; code: string; scope?: 'read' | 'write' | 'destructive' | null }
+    payload: {
+      request_id: string
+      code: string
+      scope?: 'read' | 'write' | 'destructive' | null
+      user_id?: number | null
+    }
     response: { device: WsModels['Device'] }
   }
   /**
-   * Close the caller's own pairing window; its requests expire. any: whoever's window is open (super admins
-   * only).
+   * Close the pairing window the caller opened (for themselves or another account); its requests expire. any:
+   * whoever's window is open (super admins only).
    */
   'device.pairing.close': {
     payload: { any?: boolean }
@@ -5092,15 +5127,25 @@ export interface WsContract {
     response: { denied: boolean }
   }
   /**
-   * Open a 10-minute pairing window owned by the caller (reopening extends it). One window per node: conflict
-   * while another user's is open. Also says what to type into Desktop: the listener's port and whether
-   * devices on other hosts can reach it (remote), and what the vaulthalla://pair link carries (node_id,
-   * server_spki_sha256, endpoints; transfer-protocol.md §1.2).
+   * Open a 10-minute pairing window owned by the caller (reopening extends it). user_id: open it for another
+   * account instead (one that can sign in): its devices act as that account, with its permissions, and the
+   * caller answers its requests. Super admins only (denied), as a person (device_scope: never an agent, a
+   * scoped or a relayed device; may_pair_for_others says beforehand); audited device.pairing.open with the
+   * account. One window per node: conflict while another user's is open, or the caller's own for another
+   * account. Also says what to type into Desktop: the listener's port and whether devices on other hosts can
+   * reach it (remote), and what the vaulthalla://pair link carries (node_id, server_spki_sha256, endpoints;
+   * transfer-protocol.md §1.2).
    */
   'device.pairing.open': {
-    payload: null
+    payload: { user_id?: number | null }
     response: {
-      window: { owner_id: number; opened_at: number; expires_at: number }
+      window: {
+        owner_id: number
+        owner_name: string | null
+        opened_by: number
+        opened_at: number
+        expires_at: number
+      }
       server_time: number
       port: number
       remote: boolean
@@ -5119,20 +5164,30 @@ export interface WsContract {
           interface?: string
         }[]
       }
+      may_pair_for_others: boolean
     }
   }
   /**
-   * The caller's open window and its confirmed requests. Each offers three code_choices (random order): one
-   * is the code the device shows, two are decoys fixed for the request. The real code is never returned on
-   * its own. Also answered on a paired device's session (an already-paired Desktop approving a new one,
-   * design 8.4); approval_key_present says the request carries an approval key.
+   * The window the caller opened and its confirmed requests (owner_id: the account each would act as, another
+   * one's when the window was opened for it). Each offers three code_choices (random order): one is the code
+   * the device shows, two are decoys fixed for the request. The real code is never returned on its own. Also
+   * answered on a paired device's session (an already-paired Desktop approving a new one, design 8.4);
+   * approval_key_present says the request carries an approval key. may_pair_for_others: whether this account,
+   * here, may open a window for another account.
    */
   'device.pairing.pending': {
     payload: null
     response: {
-      window: { owner_id: number; opened_at: number; expires_at: number } | null
+      window: {
+        owner_id: number
+        owner_name: string | null
+        opened_by: number
+        opened_at: number
+        expires_at: number
+      } | null
       requests: {
         request_id: string
+        owner_id: number
         name: string
         platform: string
         app_version: string
@@ -5146,6 +5201,7 @@ export interface WsContract {
         expires_at: number
       }[]
       server_time: number
+      may_pair_for_others: boolean
     }
   }
   /**
@@ -10867,6 +10923,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'dashboard.preferences.update',
   'device.approval.challenge',
   'device.approval.key.register',
+  'device.approval.key.replace',
   'device.approval.request',
   'device.approval.status',
   'device.approval.submit',

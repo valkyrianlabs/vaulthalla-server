@@ -67,7 +67,8 @@ void Pairing::expireLocked(const time_point now) {
         const auto next = std::next(it);
         // An approval in progress finishes on its own (the devices row is being written).
         const bool windowGone = !window_ || window_->kind != WindowKind::Device ||
-                                window_->owner_id != it->second.owner_id;
+                                window_->owner_id != it->second.owner_id ||
+                                window_->opened_by != it->second.approver_id;
         if (it->second.state != RequestState::Approving && (windowGone || it->second.expires_at <= now))
             finishLocked(it, RequestState::Expired, std::nullopt, now);
         it = next;
@@ -80,21 +81,26 @@ void Pairing::expireLocked(const time_point now) {
     }
 }
 
-PairingWindow Pairing::open(const uint32_t ownerId, const time_point now, const WindowKind kind) {
+PairingWindow Pairing::open(const uint32_t ownerId, const time_point now, const WindowKind kind,
+                            const std::optional<uint32_t> openedBy) {
+    const auto opener = openedBy.value_or(ownerId);
     std::scoped_lock lock(mutex_);
     expireLocked(now);
     const auto until = window_ ? clockText(PairingClock::from_time_t(window_->expires_at)) : std::string();
-    if (window_ && window_->owner_id != ownerId)
+    if (window_ && window_->opened_by != opener)
         throw ops::Conflict(std::string(window_->kind == WindowKind::Peer ? "another user is linking a server to"
                                                                           : "another user is pairing a device on") +
                             " this node until " + until + "; try again then");
+    if (window_ && window_->owner_id != ownerId)
+        throw ops::Conflict("your pairing window for another account is open until " + until +
+                            ": close it first (one pairing window at a time)");
     if (window_ && window_->kind != kind)
         throw ops::Conflict(std::string("your ") +
                             (window_->kind == WindowKind::Peer ? "window for linking a server" : "device pairing window") +
                             " is open until " + until + ": close it first (one pairing window at a time)");
     const auto opened = window_ ? window_->opened_at : toTime(now);
     window_ = PairingWindow{.owner_id = ownerId, .opened_at = opened, .expires_at = toTime(now + kPairingWindowLifetime),
-                            .kind = kind};
+                            .kind = kind, .opened_by = opener};
     return *window_;
 }
 
@@ -104,22 +110,22 @@ std::optional<PairingWindow> Pairing::window(const time_point now) {
     return window_;
 }
 
-bool Pairing::close(const uint32_t ownerId, const bool any, const time_point now, const WindowKind kind) {
+bool Pairing::close(const uint32_t openerId, const bool any, const time_point now, const WindowKind kind) {
     std::scoped_lock lock(mutex_);
     expireLocked(now);
-    if (!window_ || window_->kind != kind || (!any && window_->owner_id != ownerId)) return false;
+    if (!window_ || window_->kind != kind || (!any && window_->opened_by != openerId)) return false;
     window_.reset();
     expireLocked(now);  // every request of the window expires with it
     return true;
 }
 
-std::vector<PendingRequest> Pairing::pending(const uint32_t ownerId, const time_point now) {
+std::vector<PendingRequest> Pairing::pending(const uint32_t approverId, const time_point now) {
     std::scoped_lock lock(mutex_);
     expireLocked(now);
     std::vector<PendingRequest> out;
     for (const auto& [id, r] : requests_) {
-        if (r.owner_id != ownerId || r.state != RequestState::Pending) continue;
-        out.push_back(PendingRequest{.request_id = id, .name = r.name, .platform = r.platform,
+        if (r.approver_id != approverId || r.state != RequestState::Pending) continue;
+        out.push_back(PendingRequest{.request_id = id, .owner_id = r.owner_id, .name = r.name, .platform = r.platform,
                                      .app_version = r.app_version, .source_ip = r.source_ip,
                                      .device_id = crypto::toHex(r.device_spki), .relayed = r.relayed,
                                      .code_choices = r.choices,
@@ -131,19 +137,19 @@ std::vector<PendingRequest> Pairing::pending(const uint32_t ownerId, const time_
     return out;
 }
 
-std::map<std::string, Pairing::Request>::iterator Pairing::ownedLocked(const uint32_t ownerId,
+std::map<std::string, Pairing::Request>::iterator Pairing::ownedLocked(const uint32_t approverId,
                                                                        const std::string& requestId) {
     const auto it = requests_.find(requestId);
-    if (it == requests_.end() || it->second.owner_id != ownerId || it->second.state != RequestState::Pending)
+    if (it == requests_.end() || it->second.approver_id != approverId || it->second.state != RequestState::Pending)
         throw ops::NotFound("no pending pairing request '" + requestId + "' (it may have expired)");
     return it;
 }
 
-ApprovalClaim Pairing::beginApproval(const uint32_t ownerId, const std::string& requestId, const std::string& code,
+ApprovalClaim Pairing::beginApproval(const uint32_t approverId, const std::string& requestId, const std::string& code,
                                      const time_point now) {
     std::scoped_lock lock(mutex_);
     expireLocked(now);
-    const auto it = ownedLocked(ownerId, requestId);
+    const auto it = ownedLocked(approverId, requestId);
     auto& r = it->second;
     // Whatever was typed is compared as six digits; anything else is a wrong code, and a wrong code denies.
     const auto chosen = crypto::normalizeCode(code).value_or("");
@@ -159,18 +165,18 @@ ApprovalClaim Pairing::beginApproval(const uint32_t ownerId, const std::string& 
                          .requested_scope = r.requested_scope};
 }
 
-ApprovalCheck Pairing::checkApproval(const uint32_t ownerId, const std::string& requestId, const std::string& code,
+ApprovalCheck Pairing::checkApproval(const uint32_t approverId, const std::string& requestId, const std::string& code,
                                      const time_point now) {
     std::scoped_lock lock(mutex_);
     expireLocked(now);
-    const auto it = ownedLocked(ownerId, requestId);
+    const auto it = ownedLocked(approverId, requestId);
     const auto chosen = crypto::normalizeCode(code).value_or("");
     if (chosen.empty() || !crypto::constantTimeEqual(chosen, it->second.code)) {
         finishLocked(it, RequestState::Denied, std::nullopt, now);
         throw ops::Invalid("that is not the code the device shows: the request was denied (pair again from the "
                            "device and compare the codes)");
     }
-    return ApprovalCheck{.device_id = crypto::toHex(it->second.device_spki),
+    return ApprovalCheck{.device_id = crypto::toHex(it->second.device_spki), .owner_id = it->second.owner_id,
                          .requested_scope = it->second.requested_scope};
 }
 
@@ -186,10 +192,10 @@ void Pairing::abortApproval(const std::string& requestId, const time_point now) 
         finishLocked(it, RequestState::Denied, std::nullopt, now);
 }
 
-void Pairing::deny(const uint32_t ownerId, const std::string& requestId, const time_point now) {
+void Pairing::deny(const uint32_t approverId, const std::string& requestId, const time_point now) {
     std::scoped_lock lock(mutex_);
     expireLocked(now);
-    finishLocked(ownedLocked(ownerId, requestId), RequestState::Denied, std::nullopt, now);
+    finishLocked(ownedLocked(approverId, requestId), RequestState::Denied, std::nullopt, now);
 }
 
 PairRequestReceipt Pairing::request(const Peer& peer, const PairRequestInput& input, const time_point now) {
@@ -219,6 +225,7 @@ PairRequestReceipt Pairing::request(const Peer& peer, const PairRequestInput& in
     do r.id = crypto::randomHex(8);
     while (requests_.contains(r.id) || outcomes_.contains(r.id));
     r.owner_id = window_->owner_id;
+    r.approver_id = window_->opened_by;
     r.device_spki = peer.spki;
     r.name = input.name;
     r.platform = input.platform;

@@ -151,6 +151,24 @@ digest>`. On an already-paired Desktop: open the window (`device.pairing.open`),
 the web console the same approval is a passkey or password plus TOTP step-up, and `vh device pair` on the node needs
 none.
 
+### Into another account
+
+A super admin may pair a new device into **another account**. No admin permission governs other people's devices
+(listing and revoking every user's device is the super admin's too), so nobody else may. It is a person's decision:
+never an agent, a scoped device or a device connected through the relay (`device_scope`); the console, `vh` on the
+node and a full-access device connected directly may. `device.pairing.open` and `device.pairing.pending` answer
+`may_pair_for_others`, so Desktop knows beforehand whether to offer it.
+
+1. `device.pairing.open {user_id}` opens the window for that account (one that can sign in). The window says
+   `owner_id` (the account), `owner_name` and `opened_by` (the super admin). Only whoever opened it sees and answers its
+   requests; each pending request carries `owner_id` too.
+2. `device.pairing.approve {request_id, code, user_id}` must name the same account (any other, or none, is
+   `invalid`). The `device.trust` step-up works as for one's own device, with `:user:<id>` at the end of the target.
+3. The new device belongs to that account and acts with that account's permissions, never the approver's.
+
+Both are audited with the super admin as the actor and the account in the details (`device.pairing.open`,
+`device.pairing.approve`: `user_id`, `user`).
+
 ## Key-backup grants
 
 Vaulthalla Desktop backs up the keys of your vaults to 1Password in the background. A **key-backup grant** is what lets

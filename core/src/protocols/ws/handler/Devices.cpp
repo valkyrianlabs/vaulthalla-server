@@ -2,6 +2,8 @@
 
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
+#include "identities/Manager.hpp"
+#include "identities/User.hpp"
 #include "ops/BackupGrants.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
@@ -10,7 +12,9 @@
 #include "protocols/ws/Session.hpp"
 #include "config/Registry.hpp"
 
+#include <cstdint>
 #include <ctime>
+#include <optional>
 
 #include <nlohmann/json.hpp>
 
@@ -69,8 +73,21 @@ std::vector<uint32_t> requiredVaultIds(const json& payload) {
     return out;
 }
 
+// The account a payload names (user_id), if any.
+std::optional<uint32_t> optionalUserId(const json& payload) {
+    if (!payload.is_object() || !payload.contains("user_id") || payload.at("user_id").is_null()) return std::nullopt;
+    if (!payload.at("user_id").is_number_integer() || payload.at("user_id").get<int64_t>() < 1 ||
+        payload.at("user_id").get<int64_t>() > 0x7fffffffLL)
+        throw ops::Invalid("user_id is a positive integer (an account's id)");
+    return payload.at("user_id").get<uint32_t>();
+}
+
 json windowJson(const vh::device::PairingWindow& w) {
-    return {{"owner_id", w.owner_id}, {"opened_at", static_cast<int64_t>(w.opened_at)},
+    const auto owner = identities::manager().user(w.owner_id);
+    return {{"owner_id", w.owner_id},
+            {"owner_name", owner ? json(owner->name()) : json(nullptr)},
+            {"opened_by", w.opened_by},
+            {"opened_at", static_cast<int64_t>(w.opened_at)},
             {"expires_at", static_cast<int64_t>(w.expires_at)}};
 }
 
@@ -166,8 +183,10 @@ json Devices::endpoints(const std::shared_ptr<Session>& session) {
     return out;
 }
 
-json Devices::pairingOpen(const std::shared_ptr<Session>& session) {
-    const auto window = devices::openWindow(actorOf(session));
+json Devices::pairingOpen(const std::shared_ptr<Session>& session) { return pairingOpen(json(nullptr), session); }
+
+json Devices::pairingOpen(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto window = devices::openWindow(actorOf(session), optionalUserId(payload));
     // What the person types into Desktop: the listener's port, and whether another host can reach it at all; and
     // what the "Pair a device" link carries (node id, server pin, endpoints).
     const auto cfg = config::Registry::get().device_server;
@@ -179,7 +198,8 @@ json Devices::pairingOpen(const std::shared_ptr<Session>& session) {
             {"node_id", bootstrap.node_id},
             {"server_spki_sha256", bootstrap.server_spki_sha256.empty() ? json(nullptr)
                                                                         : json(bootstrap.server_spki_sha256)},
-            {"endpoints", endpointsJson(bootstrap.endpoints)}};
+            {"endpoints", endpointsJson(bootstrap.endpoints)},
+            {"may_pair_for_others", devices::mayPairForOthers(actorOf(session))}};
 }
 
 json Devices::pairingClose(const json& payload, const std::shared_ptr<Session>& session) {
@@ -192,6 +212,7 @@ json Devices::pairingPending(const std::shared_ptr<Session>& session) {
     json requests = json::array();
     for (const auto& r : list.requests) {
         json entry{{"request_id", r.request_id},
+                   {"owner_id", r.owner_id},
                    {"name", r.name},
                    {"platform", r.platform},
                    {"app_version", r.app_version},
@@ -207,7 +228,7 @@ json Devices::pairingPending(const std::shared_ptr<Session>& session) {
         requests.push_back(std::move(entry));
     }
     return {{"window", list.window ? windowJson(*list.window) : json(nullptr)}, {"requests", std::move(requests)},
-            {"server_time", serverTime()}};
+            {"server_time", serverTime()}, {"may_pair_for_others", devices::mayPairForOthers(actorOf(session))}};
 }
 
 json Devices::pairingApprove(const json& payload, const std::shared_ptr<Session>& session) {
@@ -215,7 +236,7 @@ json Devices::pairingApprove(const json& payload, const std::shared_ptr<Session>
                            ? std::optional(requiredString(payload, "scope"))
                            : std::nullopt;
     return {{"device", devices::approve(actorOf(session), requiredString(payload, "request_id"),
-                                        requiredString(payload, "code"), scope)}};
+                                        requiredString(payload, "code"), scope, optionalUserId(payload))}};
 }
 
 json Devices::pairingDeny(const json& payload, const std::shared_ptr<Session>& session) {

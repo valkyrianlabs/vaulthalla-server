@@ -434,8 +434,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"console_approval_required", {}}, {"approval_key_unavailable", {}},
         {"passkey_required", {"auth.approval.approve"}}, {"approval_failed", {"auth.approval.approve"}},
         // Scoped devices: a scoped device unpairing another, or anyone's scope changed from a device; an agent replacing
-        // an approval key.
-        {"device_scope", {"device.revoke", "device.scope.set", "device.approval.key.replace"}},
+        // an approval key or pairing into another account.
+        {"device_scope", {"device.revoke", "device.scope.set", "device.approval.key.replace", "device.pairing.open",
+                          "device.pairing.approve"}},
         // design/peers/link.md: linked servers (every peer.* command, below).
         {"peer_forbidden", {}}};
     const auto stepUp = contract::stepUpTable();

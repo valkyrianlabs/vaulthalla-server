@@ -26,8 +26,24 @@ WsField requestIdField() {
 }
 
 WsField windowObject() {
-    return object("window", "", {uinteger("owner_id"), uinteger("opened_at"), uinteger("expires_at")})
-        .desc("The pairing window: its owner and Unix times. Requests go to its owner.");
+    return object("window", "",
+                  {uinteger("owner_id").desc("The account a device paired in it acts as."),
+                   str("owner_name").nullable().desc("That account's name."),
+                   uinteger("opened_by").desc("Who opened it and answers its requests: owner_id, unless a super "
+                                              "admin opened it for another account."),
+                   uinteger("opened_at"), uinteger("expires_at")})
+        .desc("The pairing window: its account, who answers it, and Unix times.");
+}
+
+WsField mayPairForOthers() {
+    return boolean("may_pair_for_others")
+        .desc("Whether the signed-in account, on this session, may open a window for another account (user_id) and "
+              "approve its requests into it: a super admin on the host, in the console or on a full-access device "
+              "connected directly; never an agent, a scoped or a relayed device.");
+}
+
+WsField userIdField(std::string what) {
+    return uinteger("user_id").min(1).opt().nullable().gen(gen::ref("user", {"id"})).desc(std::move(what));
 }
 
 WsField listenerStatus() {
@@ -181,16 +197,20 @@ std::vector<WsCommandUsage> deviceCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
-    // ---- the owner's side of pairing (any signed-in user, for their own account)
+    // ---- the owner's side of pairing (any signed-in user, for their own account; super admins for another)
 
     out.push_back({
         .command = "device.pairing.open",
-        .description = "Open a 10-minute pairing window owned by the caller (reopening extends it). One window per "
-                       "node: conflict while another user's is open. Also says what to type into Desktop: the "
-                       "listener's port and whether devices on other hosts can reach it (remote), and what the "
-                       "vaulthalla://pair link carries (node_id, server_spki_sha256, endpoints; "
+        .description = "Open a 10-minute pairing window owned by the caller (reopening extends it). user_id: open it "
+                       "for another account instead (one that can sign in): its devices act as that account, with its "
+                       "permissions, and the caller answers its requests. Super admins only (denied), as a person "
+                       "(device_scope: never an agent, a scoped or a relayed device; may_pair_for_others says "
+                       "beforehand); audited device.pairing.open with the account. One window per node: conflict "
+                       "while another user's is open, or the caller's own for another account. Also says what to type "
+                       "into Desktop: the listener's port and whether devices on other hosts can reach it (remote), "
+                       "and what the vaulthalla://pair link carries (node_id, server_spki_sha256, endpoints; "
                        "transfer-protocol.md §1.2).",
-        .input = "none",
+        .payload = {userIdField("Another account to pair a device into (super admins only); absent: the caller's.")},
         .response = {windowObject(), uinteger("server_time").desc("The node's clock (Unix seconds), to count down by."),
                      uinteger("port").desc("The device listener's port."),
                      boolean("remote").desc("Remote connections on; else only a Desktop on the node itself can pair."),
@@ -199,15 +219,20 @@ std::vector<WsCommandUsage> deviceCommands() {
                          .desc("The server key's SPKI hash (the pairing link's spki=); null until the listener has "
                                "loaded its identity."),
                      object("endpoints", "", endpointFields())
-                         .desc("device.endpoints' answer without node_id: what the pairing link's endpoints= lists.")},
-        .refusal_codes = opsRefusals(),
+                         .desc("device.endpoints' answer without node_id: what the pairing link's endpoints= lists."),
+                     mayPairForOthers()},
+        .refusal_codes = [] {
+            auto codes = opsRefusals();
+            codes.emplace_back("device_scope");
+            return codes;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 
     out.push_back({
         .command = "device.pairing.close",
-        .description = "Close the caller's own pairing window; its requests expire. any: whoever's window is open "
-                       "(super admins only).",
+        .description = "Close the pairing window the caller opened (for themselves or another account); its "
+                       "requests expire. any: whoever's window is open (super admins only).",
         .payload = {boolean("any").opt().gen(gen::boolean())},
         .response = {boolean("closed").desc("False when no such window was open.")},
         .refusal_codes = opsRefusals(),
@@ -216,15 +241,18 @@ std::vector<WsCommandUsage> deviceCommands() {
 
     out.push_back({
         .command = "device.pairing.pending",
-        .description = "The caller's open window and its confirmed requests. Each offers three code_choices (random "
-                       "order): one is the code the device shows, two are decoys fixed for the request. The real code "
-                       "is never returned on its own. Also answered on a paired device's session (an already-paired "
-                       "Desktop approving a new one, design 8.4); approval_key_present says the request carries an "
-                       "approval key.",
+        .description = "The window the caller opened and its confirmed requests (owner_id: the account each would "
+                       "act as, another one's when the window was opened for it). Each offers three code_choices "
+                       "(random order): one is the code the device shows, two are decoys fixed for the request. The "
+                       "real code is never returned on its own. Also answered on a paired device's session (an "
+                       "already-paired Desktop approving a new one, design 8.4); approval_key_present says the request "
+                       "carries an approval key. may_pair_for_others: whether this account, here, may open a window "
+                       "for another account.",
         .input = "none",
         .response = {windowObject().nullable(),
                      objectArray("requests", "",
-                                 {str("request_id"), str("name"), str("platform"), str("app_version"),
+                                 {str("request_id"), uinteger("owner_id").desc("The account the device would act as."),
+                                  str("name"), str("platform"), str("app_version"),
                                   str("source_ip"), hex64("device_id"), strArray("code_choices"),
                                   boolean("approval_key_present"),
                                   str("via").oneOf({"listener", "relay"}).desc(
@@ -233,7 +261,8 @@ std::vector<WsCommandUsage> deviceCommands() {
                                   str("requested_scope").oneOf({"read", "write", "destructive"}).opt().desc(
                                       "Scoped devices: the scope the request asked for; absent when it asked none."),
                                   uinteger("created_at"), uinteger("expires_at")}),
-                     uinteger("server_time").desc("The node's clock (Unix seconds), to count down by.")},
+                     uinteger("server_time").desc("The node's clock (Unix seconds), to count down by."),
+                     mayPairForOthers()},
         .refusal_codes = opsRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -247,12 +276,22 @@ std::vector<WsCommandUsage> deviceCommands() {
                        "(device.approval.challenge/submit) or a console approval; `vh device pair` on the node needs "
                        "none. scope: what the device may do (default: what the request asked, else destructive); "
                        "never wider than the request asked (invalid). A scope narrower than destructive is part of the "
-                       "step-up target, so an approval for one scope never pairs another.",
+                       "step-up target, so an approval for one scope never pairs another. A request in a window opened "
+                       "for another account pairs into that account (the device acts as it, never as the approver): "
+                       "user_id must name it (invalid otherwise, and for naming an account on one's own request), the "
+                       "caller must still be a super admin acting as a person (denied, device_scope), and the step-up "
+                       "target ends :user:<id>. Audited device.pairing.approve with the approver and the account.",
         .payload = {requestIdField(),
                     str("code").gen(gen::ref("device.pairing_request", {"code"})).desc("Six digits (spaces allowed)."),
-                    str("scope").oneOf({"read", "write", "destructive"}).opt().nullable()},
+                    str("scope").oneOf({"read", "write", "destructive"}).opt().nullable(),
+                    userIdField("The account the request pairs into, when it is not the caller's (the window's "
+                                "owner_id).")},
         .response = {deviceObject()},
-        .refusal_codes = opsRefusals(),
+        .refusal_codes = [] {
+            auto codes = opsRefusals();
+            codes.emplace_back("device_scope");
+            return codes;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 

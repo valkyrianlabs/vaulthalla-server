@@ -753,6 +753,161 @@ TEST_F(DeviceApprovalsDb, OnlyAFullAccessDirectDeviceReplacesItsApprovalKey) {
     EXPECT_EQ(db::query::device::ApprovalKeys::forDevice(relayed.row.id)->spki_sha256, relayedKey.spkiHex());
 }
 
+// A super admin's paired Mac pairs a new device into another account: the window names the account, the approval
+// names it again, device.trust is stepped up with the approval key (the account in the target), the device acts as
+// the account, never as the approver, and the audit names both.
+TEST_F(DeviceApprovalsDb, ASuperAdminPairsADeviceIntoAnotherAccount) {
+    const auto admin = newUser("super_admin");
+    const auto alice = newUser("unprivileged");
+    const ApprovalKey adminKey, incomingKey;
+    const auto paired = pairedDevice(admin, &adminKey);
+    const auto& a = paired.session;
+
+    const auto before = run(a, [&] { return h::Devices::pairingPending(a); });
+    ASSERT_TRUE(before.ok) << before.message;
+    EXPECT_EQ(before.data.at("may_pair_for_others"), true) << "Desktop knows before it offers it";
+    const auto opened = run(a, [&] { return h::Devices::pairingOpen(json{{"user_id", alice->id}}, a); });
+    ASSERT_TRUE(opened.ok) << opened.code << " " << opened.message;
+    EXPECT_EQ(opened.data.at("window").at("owner_id"), alice->id);
+    EXPECT_EQ(opened.data.at("window").at("owner_name"), alice->name());
+    EXPECT_EQ(opened.data.at("window").at("opened_by"), admin->id);
+    EXPECT_EQ(opened.data.at("may_pair_for_others"), true);
+    // The account itself neither sees nor answers the request: whoever opened the window does.
+    const auto incoming = newDeviceRequest(incomingKey.spkiB64());
+    const auto pending = run(a, [&] { return h::Devices::pairingPending(a); });
+    ASSERT_EQ(pending.data.at("requests").size(), 1u);
+    EXPECT_EQ(pending.data.at("requests")[0].at("owner_id"), alice->id);
+    EXPECT_EQ(pending.data.at("window").at("owner_id"), alice->id);
+    EXPECT_TRUE(ops::devices::pending(alice).requests.empty());
+    EXPECT_FALSE(ops::devices::pending(alice).window);
+    EXPECT_THROW((void)ops::devices::approve(alice, incoming.request_id, incoming.code), ops::NotFound);
+
+    const auto approveAs = [&](const std::optional<uint32_t> user) {
+        json p{{"request_id", incoming.request_id}, {"code", incoming.code}};
+        if (user) p["user_id"] = *user;
+        return run(a, [&] { return h::Devices::pairingApprove(p, a); });
+    };
+    EXPECT_EQ(approveAs(std::nullopt).code, "invalid") << "the approval states the account";
+    EXPECT_EQ(approveAs(admin->id).code, "invalid") << "never into the approver's account";
+    const auto refused = approveAs(alice->id);
+    ASSERT_EQ(refused.code, "step_up_required") << refused.message;
+    EXPECT_EQ(refused.data.at("family"), "device.trust");
+    const auto target = refused.data.at("target").get<std::string>();
+    EXPECT_TRUE(target.starts_with("device.pairing.approve:" + incoming.request_id + ":" + incoming.peer->spkiHex + ":"));
+    EXPECT_TRUE(target.ends_with(":user:" + std::to_string(alice->id))) << target;
+    ASSERT_TRUE(approveWithKey(a, adminKey, "device.trust", target).ok);
+    const auto approved = approveAs(alice->id);
+    ASSERT_TRUE(approved.ok) << approved.code << " " << approved.message;
+
+    const auto row = db::query::device::Devices::byId(approved.data.at("device").at("id").get<uint32_t>());
+    ASSERT_TRUE(row);
+    EXPECT_EQ(row->user_id, alice->id) << "the device acts as the account, never the approver";
+    EXPECT_EQ(row->approved_by, admin->id);
+    EXPECT_EQ(db::query::device::ApprovalKeys::forDevice(row->id)->spki_sha256, incomingKey.spkiHex());
+    EXPECT_EQ(ops::devices::pairStatus(*incoming.peer, incoming.request_id).state, vh::device::RequestState::Approved);
+    const auto aliceDevices = ops::devices::list(alice);
+    EXPECT_TRUE(std::ranges::any_of(aliceDevices, [&](const auto& d) { return d.id == row->id; }));
+
+    // The audit: the approver is the actor, the account is named.
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    const auto details = [&](const std::string& action) {
+        return db::Transactions::exec("pairing audit", [&](pqxx::work& txn) {
+            return json::parse(txn.exec("SELECT details FROM audit_event WHERE actor_id = $1 AND action = $2 "
+                                        "ORDER BY seq DESC LIMIT 1",
+                                        pqxx::params{admin->id, action})
+                                   .one_field_ref()
+                                   .as<std::string>());
+        });
+    };
+    const auto approveAudit = details("device.pairing.approve");
+    EXPECT_EQ(approveAudit.at("user_id"), alice->id);
+    EXPECT_EQ(approveAudit.at("user"), alice->name());
+    EXPECT_EQ(approveAudit.at("device"), row->id);
+    EXPECT_EQ(details("device.pairing.open").at("user_id"), alice->id);
+}
+
+// Who may pair into another account: super admins only (no admin permission governs other people's devices), as a
+// person; one's own account works as before; the window's opener answers it, nobody else.
+TEST_F(DeviceApprovalsDb, PairingIntoAnotherAccountIsForSuperAdminsAsPeopleOnly) {
+    const auto admin = newUser("super_admin");
+    const auto roleAdmin = newUser("admin");
+    const auto alice = newUser("unprivileged");
+    const auto bob = newUser("unprivileged");
+
+    // Own account, unchanged: no user_id (or one's own), the window is the caller's and answers to them.
+    const auto web = console(alice);
+    const auto own = run(web, [&] { return h::Devices::pairingOpen(json(nullptr), web); });
+    ASSERT_TRUE(own.ok) << own.message;
+    EXPECT_EQ(own.data.at("window").at("owner_id"), alice->id);
+    EXPECT_EQ(own.data.at("window").at("opened_by"), alice->id);
+    EXPECT_EQ(own.data.at("may_pair_for_others"), false);
+    const auto mine = newDeviceRequest(std::nullopt);
+    const auto mineDevice = [&] {
+        const Scope host(stepup::Channel::Host);
+        return ops::devices::approve(alice, mine.request_id, mine.code, std::nullopt, alice->id);
+    }();
+    EXPECT_EQ(mineDevice.user_id, alice->id);
+    (void)ops::devices::closeWindow(alice);
+
+    // An ordinary user and an admin-role account (no super admin): denied, and told beforehand.
+    for (const auto& who : {alice, roleAdmin}) {
+        const auto s = console(who);
+        EXPECT_EQ(run(s, [&] { return h::Devices::pairingOpen(json{{"user_id", bob->id}}, s); }).code, "denied")
+            << who->name();
+        EXPECT_EQ(run(s, [&] { return h::Devices::pairingPending(s); }).data.at("may_pair_for_others"), false);
+    }
+    EXPECT_FALSE(vh::device::Pairing::instance().window(SysClock::now())) << "nothing was opened";
+
+    // A super admin's agent: a scoped device (the router refuses it first), an MCP call, a relayed device.
+    const auto scoped = pairedDevice(admin);
+    ASSERT_TRUE(db::query::device::Devices::setScope(scoped.row.id, "write"));
+    scoped.peer->scope = "write";
+    const auto agent = reconnect(scoped, admin);
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.pairing.open", *agent),
+              protocols::ws::Router::CommandAuthDecision::DenyScope);
+    EXPECT_EQ(run(agent, [&] { return h::Devices::pairingOpen(json{{"user_id", bob->id}}, agent); }).code,
+              "device_scope");
+    {
+        const Scope mcp(stepup::Channel::Agent);
+        EXPECT_THROW((void)ops::devices::openWindow(admin, bob->id), ops::Refused);
+        EXPECT_FALSE(ops::devices::mayPairForOthers(admin));
+    }
+    const auto relayed = pairedDevice(admin);
+    relayed.peer->relayed = true;
+    EXPECT_EQ(run(relayed.session, [&] { return h::Devices::pairingOpen(json{{"user_id", bob->id}}, relayed.session); })
+                  .code,
+              "device_scope");
+    EXPECT_FALSE(vh::device::Pairing::instance().window(SysClock::now())) << "nothing was opened";
+
+    // A super admin in the console: a window for bob; an account that doesn't exist is not_found.
+    const auto adminWeb = console(admin);
+    EXPECT_EQ(run(adminWeb, [&] { return h::Devices::pairingOpen(json{{"user_id", 999999}}, adminWeb); }).code,
+              "not_found");
+    ASSERT_TRUE(run(adminWeb, [&] { return h::Devices::pairingOpen(json{{"user_id", bob->id}}, adminWeb); }).ok);
+    EXPECT_EQ(run(adminWeb, [&] { return h::Devices::pairingOpen(json{{"user_id", alice->id}}, adminWeb); }).code,
+              "conflict")
+        << "one window at a time: close the one for bob first";
+    EXPECT_THROW((void)ops::devices::openWindow(bob), ops::Conflict) << "bob can't take the window over";
+    const auto forBob = newDeviceRequest(std::nullopt);
+    EXPECT_THROW((void)ops::devices::approve(bob, forBob.request_id, forBob.code), ops::NotFound)
+        << "the opener answers the window's requests";
+    // From the console, the step-up as for one's own (the grant names the account in its target).
+    const auto approveOnWeb = [&] {
+        return h::Devices::pairingApprove(
+            json{{"request_id", forBob.request_id}, {"code", forBob.code}, {"user_id", bob->id}}, adminWeb);
+    };
+    const auto refused = run(adminWeb, approveOnWeb);
+    ASSERT_EQ(refused.code, "step_up_required");
+    adminWeb->stepUp().addGrant({.user_id = admin->id, .refresh_jti = adminWeb->tokens->refreshToken->jti,
+                                 .family = Family::DeviceTrust, .target = refused.data.at("target").get<std::string>(),
+                                 .method = "webauthn", .expires_at = SysClock::now() + std::chrono::minutes(5)});
+    const auto approved = run(adminWeb, approveOnWeb);
+    ASSERT_TRUE(approved.ok) << approved.code << " " << approved.message;
+    EXPECT_EQ(approved.data.at("device").at("user_id"), bob->id);
+    EXPECT_EQ(auditActions(admin->id, "device.pairing.%"),
+              (std::vector<std::string>{"device.pairing.open/success", "device.pairing.approve/success"}));
+}
+
 // Design 5.4/6.1, table-driven over the contract: every command a paired device's session may run that carries no
 // step_up annotation never answers step_up_required. Each runs through the daemon's router on a device session of a
 // super admin (so RBAC lets it as far as it goes) with a payload made from its contract fields; the trail's

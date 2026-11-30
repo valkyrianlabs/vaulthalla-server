@@ -219,7 +219,10 @@ void Handler::registerDeviceHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("device.identity.rotate", &handler::Devices::identityRotate);
     r->registerSessionOnlyHandler("device.server.identity", &handler::Devices::serverIdentity);
     r->registerSessionOnlyHandler("device.endpoints", &handler::Devices::endpoints);
-    r->registerSessionOnlyHandler("device.pairing.open", &handler::Devices::pairingOpen);
+    r->registerPayload("device.pairing.open",
+                       Router::RawPayloadHandler([](const json& payload, const std::shared_ptr<Session>& session) {
+                           return handler::Devices::pairingOpen(payload, session);
+                       }));
     r->registerPayload("device.pairing.close", &handler::Devices::pairingClose);
     r->registerSessionOnlyHandler("device.pairing.pending", &handler::Devices::pairingPending);
     r->registerPayload("device.pairing.approve", &handler::Devices::pairingApprove);

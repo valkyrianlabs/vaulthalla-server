@@ -36,7 +36,10 @@ a browser cookie; each side pins the other's key instead.
 
 ## Pair a device
 
-Any signed-in user can pair devices to their own account, from the web console or the CLI.
+Any signed-in user can pair devices to their own account, from the web console or the CLI. A super admin can also
+pair a device into another account from a paired Mac (Vaulthalla Desktop) or through the WebSocket API: the device
+belongs to that account and has its permissions, never the super admin's, and the audit trail names both (see
+[Device Approvals](/reference/device-approvals#into-another-account)).
 
 ### In the web console
 

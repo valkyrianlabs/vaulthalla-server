@@ -14,9 +14,11 @@
 #include <vector>
 
 // Paired devices (Vaulthalla Desktop), shared by `vh device ...` and the ws device.* commands. D3: a device acts as
-// the user who approved it, with that user's RBAC, and there are no device permissions: any signed-in user may open
-// a pairing window and approve devices for their own account; super admins may list and revoke every device. The
-// listener's network exposure (remote connections) is a daemon setting: super admins only, like settings.update.
+// the account it was paired into, with that account's RBAC, and there are no device permissions: any signed-in user may
+// open a pairing window and approve devices for their own account; super admins may list and revoke every device, and
+// pair a device into another account (no admin permission governs other people's devices, so nothing else may), as a
+// person only (never an agent, a scoped device or a relayed one). The listener's network exposure (remote connections)
+// is a daemon setting: super admins only, like settings.update.
 //
 // The device's own side of pairing and rotation (device.pair.*, device.identity.rotate) takes the connection's Peer
 // (its key, decided at the TLS handshake) instead of an actor.
@@ -26,13 +28,21 @@ using vh::device::Device;
 
 // ---- pairing, owner side
 
-[[nodiscard]] vh::device::PairingWindow openWindow(const Actor& actor);
-// Closes the caller's own window. With `any`, whoever's window is open (super admins only; `vh device pair --close
-// --any`). False when no such window was open.
+// Opens the caller's window for their own account, or with `forUser` (another account that can sign in) one whose
+// requests the caller answers and whose devices act as that account: mayPairForOthers only (ops::Denied for anyone but
+// a super admin, ops::Refused "device_scope" from an agent, a scoped or a relayed device). Audited device.pairing.open
+// with the account.
+[[nodiscard]] vh::device::PairingWindow openWindow(const Actor& actor,
+                                                   std::optional<uint32_t> forUser = std::nullopt);
+// Whether `actor`, where the call comes from, may pair a device into another account (what device.pairing.open and
+// .pending answer as may_pair_for_others).
+[[nodiscard]] bool mayPairForOthers(const Actor& actor);
+// Closes the window the caller opened. With `any`, whoever's window is open (super admins only; `vh device pair
+// --close --any`). False when no such window was open.
 bool closeWindow(const Actor& actor, bool any = false);
 
 struct PendingList {
-    std::optional<vh::device::PairingWindow> window{};  // the caller's open window, if any
+    std::optional<vh::device::PairingWindow> window{};  // the window the caller opened, if any
     std::vector<vh::device::PendingRequest> requests{};
 };
 [[nodiscard]] PendingList pending(const Actor& actor);
@@ -40,8 +50,12 @@ struct PendingList {
 // Number matching: `code` must be the one the device shows (any other code denies the request: ops::Invalid).
 // Scoped devices: `scope` (read | write | destructive) is what the device may do; absent: what the request asked, else
 // destructive. Never wider than the request asked (ops::Invalid). A narrower scope is part of the device.trust target.
+// A request in a window opened for another account pairs into that account: `forUser` must name it (ops::Invalid
+// otherwise, and for naming any account on one's own request), the caller must still be allowed (mayPairForOthers),
+// and ":user:<id>" ends the device.trust target. Audited with both the approver and the account.
 [[nodiscard]] Device approve(const Actor& actor, const std::string& requestId, const std::string& code,
-                             const std::optional<std::string>& scope = std::nullopt);
+                             const std::optional<std::string>& scope = std::nullopt,
+                             std::optional<uint32_t> forUser = std::nullopt);
 void deny(const Actor& actor, const std::string& requestId);
 
 // ---- pairing, device side

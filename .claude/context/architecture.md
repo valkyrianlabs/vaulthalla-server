@@ -429,7 +429,9 @@ Normative protocol: `docs/pairing.md` in `valkyrianlabs/vaulthalla-desktop` (its
   and any other code denies. No long poll on `device.pair.status` (answered at once).
 - **ops::devices** (`ops/Devices.cpp`): D3, no new permission bits: any signed-in user opens windows and approves for
   their own account; list/rename/revoke own devices (others' are `not_found`); super admins list (`--all`) and revoke
-  every device. Rotation checks in the spec's order (current key, P-256 cert, never-seen key, ±300 s, signature under
+  every device, and pair into another account (`device.pairing.open|approve {user_id}`; `PairingWindow::opened_by`,
+  only the opener sees and answers a window's requests; `mayPairForOthers`: super admin on the host, web or a
+  full-access direct device, answered as `may_pair_for_others`; step-up target gets `:user:<id>`; audited with both). Rotation checks in the spec's order (current key, P-256 cert, never-seen key, ±300 s, signature under
   the connection's key and this server's SPKI); a retry from the previous key naming the same new key succeeds
   again, another key is `conflict`. Remote connections (D1): `ops::config::setDeviceRemote` (super admins, like
   `settings.update`) writes `device_server.remote` through the settings commit, which calls

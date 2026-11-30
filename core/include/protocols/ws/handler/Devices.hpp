@@ -22,6 +22,8 @@ struct Devices {
     static json endpoints(const std::shared_ptr<Session>& session);
     // The owner's side of pairing.
     static json pairingOpen(const std::shared_ptr<Session>& session);
+    // user_id: open the window for another account (super admins, as a person).
+    static json pairingOpen(const json& payload, const std::shared_ptr<Session>& session);
     static json pairingClose(const json& payload, const std::shared_ptr<Session>& session);
     static json pairingPending(const std::shared_ptr<Session>& session);
     static json pairingApprove(const json& payload, const std::shared_ptr<Session>& session);
