@@ -7,7 +7,7 @@ troubleshoot, and use. Keep implementation internals out unless they change an o
 Authoring rules come from the `payload-markdown` and `payload-markdown-docs` skills in `.claude/skills/`.
 Don't hand-edit them. Install `payload-markdown-docs` with `pmdocs install skill --agent claude --force`, then the
 `payload-markdown` skill from its own release, `npx payload-markdown@<version> skill install --agent claude --force`:
-pmdocs carries an older copy of `payload-markdown` when no `node_modules` is present (pmdocs 1.4.1 has 1.8.1), so
+pmdocs carries its own copy of `payload-markdown` when no `node_modules` is present (pmdocs 1.5.0 has 1.9.3, the current release), which may lag a newer release, so
 `pmdocs skill check` calls a newer installed copy "outdated" and `pmdocs skill update` would downgrade it. Check that
 one with `npx payload-markdown@<version> skill check` instead.
 
@@ -68,8 +68,8 @@ filesystem access, encryption, secrets/key export, backup & recovery, S3 gateway
   `/Library/Logs/Vaulthalla`.
 - macOS limits (never promise otherwise until shipped and accepted): no FUSE/Finder mount, ever, from the server (#262;
   Finder access belongs to Vaulthalla Desktop's File Provider, in development; `vh fs`, console, S3 gateway
-  instead), secrets backend `file` (0600 files + FileVault, not Secure Enclave), unsigned package, no
-  `vh setup db|remote-db|nginx`. HTTPS on macOS is `vh setup caddy` (internal CA with X.509 name constraints, Let's
+  instead), no `vh setup db|remote-db|nginx`. Since 1.21 the master key is sealed by the Secure Enclave (secrets
+  backend `secure-enclave`); the package is signed and notarized since 1.18. HTTPS on macOS is `vh setup caddy` (internal CA with X.509 name constraints, Let's
   Encrypt, `--dns-cloudflare`, `--cert/--key`); on Linux `vh setup nginx`.
 - CLI names: `vh`, `vaulthalla`. Socket: `/run/vaulthalla/cli.sock` (macOS: `…/Vaulthalla/run/cli.sock`). Non-root
   operators need the `vaulthalla` group (macOS `_vaulthalla`, `dseditgroup`) plus a UID mapping (`vh setup
