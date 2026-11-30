@@ -26,6 +26,8 @@ vh peer policy set <peer> <vault-role>
 
 The address is a host, `host:port` or `[v6]:port`; the port defaults to the device listener's, 36972.
 
+Step by step, with what you will see and what to do when linking fails: [Linking Servers](/mirroring/linking-servers).
+
 :::toc[On this page]{depth="2" theme="compact"}
 :::
 

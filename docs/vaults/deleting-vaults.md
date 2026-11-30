@@ -18,16 +18,31 @@ Deleting a vault is a schedule, not an instant wipe. The vault disappears at onc
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Quick Answer
+
+```bash
+vh vault delete <vault>          # restorable until the retention window ends (default 5 minutes)
+vh vault deleted                 # what is pending, purging, or purged with its key still kept
+vh vault restore <vault>         # bring it back before the purge starts
+```
+
 ## What Happens When You Delete A Vault
 
-1. **Right away**, the vault disappears from listings, the FUSE mount at `/mnt/vaulthalla`, sync, share links and the S3 gateway. Its name, slug, FUSE name and S3 bucket binding stay reserved.
-2. **Until `vaults.retention_window` ends** (default `5m`), you can restore it exactly as it was: files, roles, share links and sync settings.
-3. **Then the daemon purges it**: the vault's local backing and cache directories are removed, the bucket's objects too when you chose that, and the vault's database rows go. The name is free again.
-
-[File recovery](/vaults/recovery) data follows the same schedule: local snapshots and local versions are removed with the vault's local data. Provider versions are never deleted: when you chose to delete a versioned bucket's objects, the purge leaves delete markers, and the old versions stay in the bucket (and are billed) until its retention removes them. Export the vault's keys before deleting it if you want those versions to stay readable: the export of a deleted vault carries its current key only, not the retired versions old object versions may be sealed with.
-4. **The sealed encryption key is kept** until `vaults.tpm_retention_window` ends (default `90d`, `180d` for S3 vaults), counted from the deletion. After that it is destroyed. A small record of the deleted vault (name, key version, timestamps) stays.
+::docs-table[Deletion timeline]{kind="generic"}
+| When | What happens |
+| --- | --- |
+| Right away | The vault disappears from listings, the FUSE mount at `/mnt/vaulthalla`, sync, share links and the S3 gateway. Its name, slug, FUSE name and S3 bucket binding stay reserved. |
+| Until `vaults.retention_window` ends (default `5m`) | You can restore it exactly as it was: files, roles, share links and sync settings. |
+| Then | The daemon purges it: the vault's local backing and cache directories are removed, the bucket's objects too when you chose that, and the vault's database rows go. The name is free again. |
+| Until `vaults.tpm_retention_window` ends (default `90d`, `180d` for S3 vaults, counted from the deletion) | The sealed encryption key is kept, so encrypted copies elsewhere stay recoverable. After that it is destroyed. A small record of the deleted vault (name, key version, timestamps) stays. |
 
 **Delete now** skips the restore window: the purge starts within moments. It never shortens the key retention window.
+
+[File recovery](/vaults/recovery) data follows the same schedule: local snapshots and local versions are removed with
+the vault's local data. Provider versions are never deleted: when you chose to delete a versioned bucket's objects, the
+purge leaves delete markers, and the old versions stay in the bucket (and are billed) until its retention removes them.
+Export the vault's keys before deleting it if you want those versions to stay readable: the export of a deleted vault
+carries its current key only, not the retired versions old object versions may be sealed with.
 
 :::callout[Export the key of an encrypted S3 vault before keeping its bucket]{variant="warning"}
 When you delete an S3 vault but keep the objects in its bucket, they stay encrypted with the vault's key. If that key was never exported, losing it means losing that data for good. Export it first, or at the latest before the key retention window ends.
@@ -47,6 +62,7 @@ In a terminal the command asks, in order:
 
 Without a terminal, or with `--yes`, the command does what the flags say and nothing else:
 
+::docs-table[vh vault delete flags]{kind="generic"}
 | Flag | Effect |
 | --- | --- |
 | (none) | Scheduled delete, restorable until the retention window ends. S3 bucket objects are kept. |
@@ -54,6 +70,7 @@ Without a terminal, or with `--yes`, the command does what the flags say and not
 | `--delete-upstream` | S3: delete every object in the bucket when the vault is purged. |
 | `--keep-upstream` | S3: keep the bucket's objects (the default). |
 | `--accept-key-loss` | S3: keep encrypted objects in the bucket although the key was never exported. |
+| `--mirror-copy remove\|leave` | A vault mirrored to a linked server: remove its copy there, or leave it as an orphaned copy. Required for a mirrored vault. |
 | `--yes` | Don't ask. |
 
 Examples:
@@ -65,6 +82,14 @@ vh vault delete archive --owner alice --delete-upstream --yes
 ```
 
 Running `vh vault delete <vault> --now` on a vault that is already pending deletion purges it on the next pass.
+
+## Delete A Mirrored Vault
+
+On a vault's core, deleting a [mirrored vault](/mirroring) needs `--mirror-copy remove` or `--mirror-copy leave`; the
+console asks the same. The copy on the linked server is read-only until the purge, follows again if you restore the
+vault, and is removed or left as an orphaned copy at the purge. You can change the choice until then. A copy held for
+another server is never deleted as a vault: detach it, or remove an orphaned copy with `vh mirror cancel`. See
+[Delete A Mirrored Vault](/mirroring/mirroring-a-vault#delete-a-mirrored-vault).
 
 ## Restore Or Review Deleted Vaults
 
@@ -80,7 +105,7 @@ A restore works until the purge starts. Once it has started it cannot be undone.
 
 ## Delete From The Web Console
 
-Open the vault, then **Settings → Delete vault**. One dialog shows how long the vault stays restorable and how long its key is kept, asks S3 vaults whether to delete the bucket's objects too, and shows the key warning with the export command to copy. **Delete** schedules the deletion; **Delete now** asks you to type the vault name.
+Open the vault, then **Settings › Delete vault**. One dialog shows how long the vault stays restorable and how long its key is kept, asks S3 vaults whether to delete the bucket's objects too, and shows the key warning with the export command to copy. A mirrored vault also asks what happens to the copy on the other server. **Delete** schedules the deletion; **Delete now** asks you to type the vault name.
 
 The **Deleted vaults** panel on the Vaults page lists pending and purged deletions with **Restore** and **Purge now**.
 

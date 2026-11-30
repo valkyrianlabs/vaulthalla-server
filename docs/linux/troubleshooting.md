@@ -20,6 +20,21 @@ Use this guide when the package install, first-run setup, services, database boo
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Common Problems
+
+::docs-table[Common Linux problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `vh` reports a socket or permission error | The account isn't in the `vaulthalla` group, or the daemon isn't running. | `id` and `systemctl status vaulthalla.service`, then add the group: [CLI Cannot Connect](#cli-cannot-connect). |
+| `admin` has no Linux UID, or `vh setup assign-admin` refuses | `admin` is unbound, or bound to a different UID. | Run `vh setup assign-admin` as the intended operator: [Admin UID Not Assigned](#admin-uid-not-assigned). |
+| `apt update` reports `NO_PUBKEY 6D64CB7BDFC30EC6` | The source's keyring doesn't have the Valkyrian Labs LLC key yet. | `sudo apt install vaulthalla-archive-keyring valkyrianlabs-archive-keyring`, or rerun the installer: [APT Repository Or Package Fails](#apt-repository-or-package-fails). |
+| Install stops with an "existing Vaulthalla PostgreSQL database" error, or `vaulthalla.service` can't authenticate | A database survived a reinstall and this host has no sealed credential for it. | `sudo vh setup db --adopt` or `--overwrite`: [Database Bootstrap Fails](#database-bootstrap-fails). |
+| Install finishes but `vaulthalla.service` isn't started and the TPM backend is "deferred" | No hardware TPM and no `swtpm`. | `sudo apt install swtpm swtpm-tools`, then `sudo dpkg-reconfigure vaulthalla`: [TPM Or swtpm Fails](#tpm-or-swtpm-fails). |
+| `vaulthalla.service` stays failed after you fix its cause | systemd stops retrying after 10 failed starts within 10 minutes. | `sudo systemctl reset-failed vaulthalla`, then restart it. |
+| Logs mention missing AES or PCLMUL support | The CPU doesn't meet the AES-256-GCM runtime requirements. | Move to supported hardware: [Crypto Initialization Fails](#crypto-initialization-fails). |
+| `vh setup nginx` fails | nginx isn't valid, isn't running, or a conflicting site exists. | `sudo nginx -t`, then rerun setup: [Nginx Setup Fails](#nginx-setup-fails). |
+| `/mnt/vaulthalla` is stale after a crash | The FUSE mount outlived the daemon. | `sudo fusermount3 -uz /mnt/vaulthalla`, then restart the daemon: [FUSE Mount Fails](#fuse-mount-fails). |
+
 ## Start With Status
 
 ```bash
@@ -28,6 +43,8 @@ systemctl status vaulthalla.service
 systemctl status vaulthalla-web.service
 systemctl status vaulthalla-swtpm.service
 ```
+
+A healthy install shows `vh status` exiting `0` (`1` is degraded, `2` is critical) and the units `active (running)`. `vaulthalla-swtpm.service` runs only on hosts without a hardware TPM.
 
 Follow logs:
 
@@ -249,3 +266,11 @@ grep user_allow_other /etc/fuse.conf
 ## When To Stop
 
 Stop and take a backup before destructive choices such as database teardown, package purge, or manual state deletion. If the host already contains production vault data, preserve PostgreSQL, `/etc/vaulthalla`, `/var/lib/vaulthalla`, and any `swtpm` state before continuing.
+
+:::related
+- [Administer On Linux](/linux/administration) Units, logs, CLI access and lifecycle commands.
+- [Install On Linux](/linux/installation) Install profiles, TPM and database bootstrap.
+- [Serve Vaulthalla With nginx](/https/nginx) Modes, certificates and removal.
+- [General Troubleshooting](/troubleshooting/general-troubleshooting) Sync, S3 vaults, previews and shares.
+- [Backup And Recovery](/vaults/backup-and-recovery) Build a recovery set before any destructive repair.
+:::

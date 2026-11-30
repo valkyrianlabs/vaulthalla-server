@@ -15,13 +15,36 @@ tags:
 
 The server, the web console and Vaulthalla Desktop release independently. A client may connect to a server that is newer or older than the one it was built against, so every WebSocket session can start with a handshake that settles which protocol version the two speak and which features the server has.
 
-This page is the policy behind that handshake. It applies to the WebSocket API on the web socket (`/ws`, the console and API clients) and on the device listener (paired Desktop clients). The server's contract document (`vh_usage --json`) publishes the same facts under `protocol` and `capabilities`.
+This page is the policy behind that handshake, for people writing clients. It applies to the WebSocket API on the web socket (`/ws`, the console and API clients) and on the device listener (paired Desktop clients). The server's contract document (`vh_usage --json`) publishes the same facts under `protocol` and `capabilities`.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## What A Client Does
+
+:::steps
+
+### Say hello
+
+Send `meta.hello` first thing after connecting, or on the web socket right after signing in ([The Hello Exchange](#the-hello-exchange)).
+
+### Read the answer
+
+Keep `protocol.version`, `capabilities` and `commands`. A `protocol_unsupported` error means no version is shared: tell the user which side to upgrade ([Negotiation](#negotiation)).
+
+### Detect features, never versions
+
+Check `commands` for a command and `capabilities` for anything else. Never decide from the product version ([Capabilities](#capabilities)).
+
+### Ignore what you do not know
+
+Skip unknown response members and unknown enum values ([Breaking And Additive Changes](#breaking-and-additive-changes)).
+
+:::
+
 ## Three Different Versions
 
+::docs-table[Versions]{kind="generic"}
 | Version | Example | What it says |
 | --- | --- | --- |
 | Product version | `1.19.0` | The Vaulthalla release. Informational: never decide compatibility from it. |
@@ -84,12 +107,13 @@ A capability is a feature a client must detect that the `commands` list cannot s
 
 Names are stable dotted lower-case identifiers (`fs.entry.metadata_version`). A capability is never renamed, reused or removed while the protocol lasts: a server that stops offering a feature does so in a new protocol version.
 
+::docs-table[Capabilities]{kind="generic"}
 | Capability | Since | Meaning |
 | --- | --- | --- |
-| `device.endpoints` | 1.20.0 | `device.endpoints` (paired devices), plus `node_id`, `server_spki_sha256` and `endpoints` in `device.pairing.open` and `diagnostics` in `device.remote.status` (transfer protocol §1). |
+| `device.endpoints` | 1.20.0 | `device.endpoints` (paired devices), plus `node_id`, `server_spki_sha256` and `endpoints` in `device.pairing.open` and `diagnostics` in `device.remote.status` ([transfer protocol](/reference/transfer-protocol) §1). |
 | `device.lanes.download` | 1.16.0 | The device listener serves `/download/content` (Range, conditional requests) as the device's user. |
 | `device.lanes.preview` | 1.16.0 | The device listener serves `/preview` as the device's user. |
-| `device.lanes.transfer` | 1.20.0 | The device listener serves `/transfer/probe`, `/transfer/sink` and `/transfer/source` (throughput calibration; transfer protocol §4). |
+| `device.lanes.transfer` | 1.20.0 | The device listener serves `/transfer/probe`, `/transfer/sink` and `/transfer/source` (throughput calibration; [transfer protocol](/reference/transfer-protocol) §4). |
 | `device.lanes.upload` | 1.16.0 | The device listener serves the `/upload` session lane as the device's user. |
 | `device.mcp` | 1.16.0 | The device listener serves remote MCP at `POST /mcp`. |
 | `device.server.identity` | 1.16.0 | A paired device can read the server key's pin over its own session. |
@@ -98,13 +122,14 @@ Names are stable dotted lower-case identifiers (`fs.entry.metadata_version`). A 
 | `fs.entry.metadata_version` | 1.17.0 | Entries carry `metadata_version`, which changes on rename and move. |
 | `fs.entry.stable_id` | 1.17.0 | An entry keeps its id across rename and move. |
 | `http.upload.content` | 1.17.0 | `PUT /upload/content`: a streaming conditional create or replace. |
-| `http.upload.resumable` | 1.20.0 | `/upload/sessions`: resumable uploads with idempotent parts (transfer protocol, section 3). |
+| `http.upload.resumable` | 1.20.0 | `/upload/sessions`: resumable uploads with idempotent parts ([transfer protocol](/reference/transfer-protocol), section 3). |
 | `ws.envelope.optional_payload` | 1.16.0 | A request without `payload` reads as `{}`. |
 
 ## Error Codes
 
 A typed refusal is an `ERROR` answer whose `data.code` a client can act on without reading the message. Codes any command may answer with are listed in the contract's `envelope.error_codes`; a command's own codes are in its `refusal_kinds` and `confirmations`.
 
+::docs-table[Error codes]{kind="errors"}
 | Code | When |
 | --- | --- |
 | `unknown_command` | No command by that name on this server. Sent to signed-in web sessions and paired devices; the message stays `Unknown command` for clients that match the text. An anonymous web socket is refused with `UNAUTHORIZED` first, and a device that isn't paired gets `device_unknown`. |
@@ -121,9 +146,28 @@ A sync client follows a vault with `fs.changes.list` instead of listing its fold
 3. Ask for changes since the anchor, and from then on since the `revision` of the last answer. Ask again at once while `more` is true.
 4. When the answer says `expired`, list the vault again and continue from the `revision` it carries.
 
-Instead of asking on a timer, a client can subscribe: `fs.changes.subscribe` with `vault_ids` makes the server send an unsolicited frame `{"command": "fs.changed", "data": {"vault_id": 3, "revision": 1042}}` after changes to one of those vaults commit. The frame has no `requestId` and carries no changes: it means "ask again" (step 3). Events for one vault are merged while the client is slow to read. A vault the caller can no longer see is dropped from the subscription with a last event carrying `"subscribed": false`. `fs.changes.unsubscribe` stops them; closing the session ends every subscription.
+### Subscribing Instead Of Polling
 
-Changes are `create`, `update`, `rename`, `move` and `delete`, keyed by `entry_id`, which stays the same across rename and move. A caller sees only changes to entries it can see: a rename or move into its view reads as `create`, out of it as `delete`. A cursor expires when it is older than the journal's retention, when it doesn't come from this server, or when an authorization change may have changed what the caller sees in the vault.
+Instead of asking on a timer, a client can subscribe with `fs.changes.subscribe` and `vault_ids`. After changes to one of those vaults commit, the server sends an unsolicited frame:
+
+```json
+{"command": "fs.changed", "data": {"vault_id": 3, "revision": 1042}}
+```
+
+- The frame has no `requestId` and carries no changes: it means "ask again" (step 3 above).
+- Events for one vault are merged while the client is slow to read.
+- A vault the caller can no longer see is dropped from the subscription with a last event carrying `"subscribed": false`.
+- `fs.changes.unsubscribe` stops them; closing the session ends every subscription.
+
+### What A Change Is
+
+Changes are `create`, `update`, `rename`, `move` and `delete`, keyed by `entry_id`, which stays the same across rename and move. A caller sees only changes to entries it can see: a rename or move into its view reads as `create`, out of it as `delete`.
+
+A cursor expires when:
+
+- it is older than the journal's retention;
+- it doesn't come from this server;
+- an authorization change may have changed what the caller sees in the vault.
 
 ## Breaking And Additive Changes
 
@@ -162,3 +206,9 @@ The overlap is what lets clients and servers upgrade in any order: a server that
 ### The Compatibility Check
 
 Every build runs `tools/contracts/protocol_compat.py --check` (the meson test `protocol_compat`). It compares the server's WebSocket surface with the frozen baseline of the current protocol version and fails on any breaking change, listing each one and the steps above. Additive changes pass; `--write` freezes them into the baseline, and it refuses to overwrite a baseline with a breaking change.
+
+:::related
+- [Device Approvals](/reference/device-approvals) The step-up exchange on a paired device's session.
+- [Transfer Protocol](/reference/transfer-protocol) Direct endpoints and resumable uploads.
+- [Paired Devices](/admin/devices) Pairing and the device listener from the operator's side.
+:::

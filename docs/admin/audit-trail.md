@@ -14,8 +14,25 @@ tags:
 
 Vaulthalla records security-relevant actions in a tamper-evident audit trail. Every event is stored in the database as a link in a hash chain, the server signs the end of the chain at regular intervals, and the same lines go to `audit.log` and, optionally, to syslog.
 
+## Quick answer
+
+Reading the trail needs `admin.audits.view` (super admins have it). From the CLI:
+
+```bash
+vh audit list --action auth. --since 2026-11-01   # review events by action prefix
+vh audit verify                                   # check the whole retained trail
+vh audit export --since 2026-01-01 > audit-2026.ndjson
+```
+
+In the web console it is **System › Audit trail**. [Review And Verify](#review-and-verify) has the details;
+[Retention And Forwarding](#retention-and-forwarding) says how long events are kept.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
 ## What Is Recorded
 
+::docs-table[Recorded areas]{kind="generic"}
 | Area | Events |
 | --- | --- |
 | Sign-in | Successful and refused sign-ins (with the reason and client address), sign-outs, idle sign-outs, password changes and resets |
@@ -104,6 +121,20 @@ auditing:
     syslog_facility: authpriv    # auth | authpriv | local0..local7
 ```
 
+::docs-table[auditing.trail]{kind="fields"}
+| Key | Type | Default | Summary |
+| --- | --- | --- | --- |
+| `retention_days` | `integer` | `2190` | Days to keep events (six years). Minimum 30. |
+| `head_interval_minutes` | `integer` | `15` | How often the server signs the newest event's hash. Range 1 to 1440. |
+| `syslog` | `boolean` | `false` | Also send audit events to the local syslog. |
+| `syslog_facility` | `string` | `authpriv` | Syslog facility: `auth`, `authpriv` or `local0` to `local7`. |
+
 The daemon purges events older than `retention_days` once a day. It always keeps the newest signed head and the events after it. The default of six years matches the HIPAA documentation retention period (45 CFR 164.316(b)(2)). Shorten it only if your own policy allows.
 
 With `syslog: true`, each audit line goes to the local syslog as `vaulthalla-audit`, and journald or rsyslog can forward it. `auditing.audit_log` keeps controlling the rotation of `audit.log` itself.
+
+:::related
+- [Multi-Factor Sign-In](/admin/mfa) The events an MFA recovery leaves behind.
+- [Paired Devices](/admin/devices#approvals-and-key-backup-grants) Approval and key-backup events (`device.approval.`, `keys.backup.`).
+- [Configuration](/reference/configuration#audit-trail) The `auditing` settings.
+:::

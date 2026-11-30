@@ -14,11 +14,20 @@ tags:
 
 Linux is Vaulthalla's original and most complete platform. The `vaulthalla` Debian package installs the daemon, the web console, the `vh` CLI, systemd units, a lifecycle utility, the SQL migrations and an nginx template, and sets up PostgreSQL, TPM-backed key protection and nginx when it can do so safely. Upgrades arrive through `apt`.
 
+To install it now:
+
+```bash
+curl -fsSL https://apt.vaulthalla.sh/install.sh | bash
+```
+
+Then follow [Install On Linux](/linux/installation#verify-the-install) to check it and [First Run](/getting-started/first-run) to sign in.
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Supported Hosts
 
+::docs-table[Supported hosts]{kind="generic"}
 | Requirement | Supported |
 | --- | --- |
 | Architecture | amd64 (x86-64) with AES and PCLMUL instructions |
@@ -30,6 +39,7 @@ Linux is Vaulthalla's original and most complete platform. The `vaulthalla` Debi
 
 ## What Runs
 
+::docs-table[Units and services]{kind="generic"}
 | Unit | Role |
 | --- | --- |
 | `vaulthalla.service` | The daemon. Owns the CLI socket `/run/vaulthalla/cli.sock` and the FUSE mount at `/mnt/vaulthalla`. |
@@ -51,7 +61,10 @@ The daemon runs as the `vaulthalla` system user. Operators use `vh` from their o
 
 ## Next Steps
 
-- [Install on Linux](/linux/installation)
-- [Administer the Linux service](/linux/administration)
-- [Serve Vaulthalla over HTTPS with nginx](/https/nginx)
-- [Linux Troubleshooting](/linux/troubleshooting)
+:::related
+- [Install on Linux](/linux/installation) APT install, profiles, upgrade and removal.
+- [Administer the Linux service](/linux/administration) Units, logs, CLI access and lifecycle commands.
+- [Serve Vaulthalla over HTTPS with nginx](/https/nginx) Local certificate, Let's Encrypt and the S3 hostname.
+- [Linux Troubleshooting](/linux/troubleshooting) Package, service, database, TPM, nginx and FUSE problems.
+- [Platform Comparison](/reference/platforms) Every difference between Linux and macOS.
+:::

@@ -11,7 +11,9 @@ tags:
 
 # Web Console
 
-The Vaulthalla web console is a packaged Next.js application served locally (by `vaulthalla-web.service` on Linux, the `sh.vaulthalla.web` LaunchDaemon on macOS) and normally exposed through the HTTPS proxy that `sudo vh setup nginx` (Linux) or `sudo vh setup caddy` (macOS) configures.
+The Vaulthalla web console is a packaged Next.js application served locally (by `vaulthalla-web.service` on Linux, the `sh.vaulthalla.web` LaunchDaemon on macOS) and normally exposed through the HTTPS proxy that `sudo vh setup nginx` (Linux) or `sudo vh setup caddy` (macOS) configures. Use it to browse and share files, manage vaults, users and roles, and watch server health.
+
+To sign in for the first time, go to [First Login](#first-login).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -27,9 +29,9 @@ https://vault.home.arpa
 
 The web runtime listens on `127.0.0.1:36968`, and the daemon's WebSocket and HTTP endpoints listen on local ports for the proxy (see [HTTPS And Reverse Proxies](/https)). Operators normally do not connect to those ports directly; on a Mac without HTTPS, `http://127.0.0.1:36968` works on the Mac itself.
 
-Relevant services:
+To check that the web console and the daemon run:
 
-:::tabs{default="linux"}
+:::tabs{default="linux" sync="os"}
 
 :::tab[Linux]{value="linux"}
 ```bash
@@ -49,7 +51,13 @@ sudo launchctl print system/sh.vaulthalla.server | grep -E 'state|pid'
 
 ### HTTP And HTTPS
 
-On Linux, a fresh package install serves the console over HTTPS (`https://<host>/`) when nginx is installed and active, with a self-signed certificate the package generates for the host; `http://` on port 80 redirects to `https://`. Browsers ask you to accept that certificate the first time: compare it with the SHA-256 fingerprint `sudo vh setup nginx` prints (see [The Local Certificate](/https/nginx#the-local-certificate)). A fresh Mac install serves the console only on `http://127.0.0.1:36968`, on the Mac itself. The session cookie is marked `Secure` only when the browser-facing request arrived over HTTPS, as reported by the local proxy (`X-Forwarded-Proto`), so login works on both.
+::docs-table[What a fresh install serves]{kind="generic"}
+| Platform | Address | Certificate |
+| --- | --- | --- |
+| Linux | `https://<host>/` when nginx is installed and active; `http://` on port 80 redirects to it | A self-signed certificate the package generates for the host. Browsers ask you to accept it the first time: compare it with the SHA-256 fingerprint `sudo vh setup nginx` prints (see [The Local Certificate](/https/nginx#the-local-certificate)). |
+| macOS | `http://127.0.0.1:36968`, on the Mac itself only | None until you run `sudo vh setup caddy`. |
+
+The session cookie is marked `Secure` only when the browser-facing request arrived over HTTPS, as reported by the local proxy (`X-Forwarded-Proto`), so login works on both.
 
 :::callout[Use a trusted certificate beyond a trusted LAN]{variant="warning"}
 The self-signed certificate encrypts the connection, but browsers cannot verify it, so every client has to check its fingerprint. Before exposing the console, give it a certificate browsers trust: `sudo vh setup nginx --domain vault.example.com --certbot` on Linux, `sudo vh setup caddy --domain vault.home.arpa` on macOS. A Linux host behind another TLS terminator can keep plain HTTP with `sudo vh setup nginx --plain-http`.
@@ -57,28 +65,40 @@ The self-signed certificate encrypts the connection, but browsers cannot verify 
 
 ### First Login
 
-There is no default password. When the service first starts with a new database, it generates a strong password for the web `admin` account (16 random bytes, shown as 32 hex characters), unique to this install, and writes a copy to a root-readable file:
+There is no default password. When the service first starts with a new database, it generates a strong password for the web `admin` account (16 random bytes, shown as 32 hex characters), unique to this install, and writes a copy to a root-readable file.
+
+:::steps
+
+### Read the generated password
 
 ```bash
 sudo cat /var/lib/vaulthalla/super_admin_initial_password                                 # Linux
 sudo cat "/Library/Application Support/Vaulthalla/state/super_admin_initial_password"     # macOS
 ```
 
-Sign in as `admin` with it. The session is a normal one; nothing forces you to change the password first. Repeated failed logins are rate-limited per client address and account.
+### Sign in as admin
 
-Changing it is recommended but not required:
+Open the console and sign in as `admin` with that password. The session is a normal one; nothing forces you to change the password first. Repeated failed logins are rate-limited per client address and account.
 
-- Change it with `vh setup set-super-admin-password`, run as the local user bound as the Vaulthalla super admin (on Linux see `vh setup assign-admin`; on macOS the installing user is bound), without `sudo`. Changing it from the web console works too. Either way the file is removed.
-- Or keep the generated password and delete the file (`sudo rm` the path above). Deleting the file doesn't change the password.
+### Change the password (recommended)
+
+Run `vh setup set-super-admin-password` as the local user bound as the Vaulthalla super admin (on Linux see `vh setup assign-admin`; on macOS the installing user is bound), without `sudo`. Changing it from the web console works too. Either way the file is removed.
+
+Or keep the generated password and delete the file (`sudo rm` the path above). Deleting the file doesn't change the password.
+
+:::
 
 Until you do one or the other, the console shows the super admin a warning, and on Linux `vh setup nginx` asks what to do before putting the console behind nginx. The file is written only once: deleting it never makes a new one appear, and upgrades, reinstalls and restarts keep the existing password.
 
+:::details[Upgrading from before 1.8.0]
 Installs older than 1.8.0 seeded the same default password everywhere. If `admin` still uses it, the first start of 1.8.0 replaces it with a generated one, writes it to the file above, and ends the account's web sessions. Passwords you set yourself are not touched.
+:::
 
 ## Main Areas
 
 One sidebar groups the console. It only shows the areas your role can use:
 
+::docs-table[Sidebar sections]{kind="generic"}
 | Section | Pages |
 |---|---|
 | (top) | **Files**, **Shares**, **Vaults** |
@@ -108,12 +128,17 @@ People who open a share link see the same file browser, limited to the operation
 
 **Vaults** lists every vault you can manage with its storage, owner, usage and status. **New vault** creates a local or S3-compatible vault. Opening a vault shows its tabs:
 
-- **Overview**: capacity, sync health, activity, recovery readiness, security, share links, retention, cost and trends, as reported by the daemon.
-- **Access**: who has which vault role (users and groups), assign, change or remove a role, and path-scoped permission overrides.
-- **Shares**: the vault's share links.
-- **Sync & cost**: the S3 sync policy and request guardrails, and a summary of the vault's price budget.
-- **Gateway**: S3 gateway bucket bindings for this vault.
-- **Settings**: name, description, quota, owner, slug and FUSE name, and deleting the vault. **Remote storage** gives a local vault a bucket, follows the upload, aborts or resumes it, and detaches the bucket from an S3/R2 vault again ([Attaching A Bucket To A Local Vault](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault), [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault)); attaching, detaching and aborting ask for a step-up confirmation. Deleting a vault removes it from Vaulthalla; the data on disk or in the bucket is left in place.
+::docs-table[Vault tabs]{kind="generic"}
+| Tab | Shows |
+| --- | --- |
+| **Overview** | Capacity, sync health, activity, recovery readiness, security, share links, retention, cost and trends, as reported by the daemon. |
+| **Access** | Who has which vault role (users and groups): assign, change or remove a role, and path-scoped permission overrides. |
+| **Shares** | The vault's share links. |
+| **Sync & cost** | The S3 sync policy and request guardrails, and a summary of the vault's price budget. |
+| **Gateway** | S3 gateway bucket bindings for this vault. |
+| **Settings** | Name, description, quota, owner, slug and FUSE name, and deleting the vault (see below). |
+
+In **Settings**, **Remote storage** gives a local vault a bucket, follows the upload, aborts or resumes it, and detaches the bucket from an S3/R2 vault again ([Attaching A Bucket To A Local Vault](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault), [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault)). Attaching, detaching and aborting ask for a step-up confirmation. Deleting a vault removes it from Vaulthalla; the data on disk or in the bucket is left in place.
 
 For S3-compatible vaults, creation asks for:
 
@@ -133,6 +158,8 @@ The form defaults new S3 vaults toward bounded behavior: cache-style sync, upstr
 
 **Health** shows the daemon's own view of runtime, filesystem, storage and activity, with a customizable overview of cards. Severity always comes from the daemon: when a value isn't measured, or the daemon can't be reached, the console says "not available" or "unknown" rather than showing it as healthy. The dot next to the search box in the top bar shows the overall status.
 
+For what each finding means and what to do about it, see [Server Health](/admin/health).
+
 Health and the top-bar dot need the `admin.stats.view` admin permission. The built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles have it; grant it to another role in **Roles** (Health and stats) or with `vh role admin update <role> --allow-stats-view`. A vault's own statistics on its **Overview** tab don't need it: they are shown to the vault's owner and to admins whose role can view that vault's statistics (`admin.vaults.*.view_stats`).
 
 ## Cost Control
@@ -151,8 +178,11 @@ Use **Notifications** (operator email) to configure provider credentials, run dr
 
 ## Troubleshooting Access
 
-If the web console is unavailable on Linux:
+Check the web service, the daemon and, if you use it, nginx:
 
+:::tabs{default="linux" sync="os"}
+
+:::tab[Linux]{value="linux"}
 ```bash
 systemctl status vaulthalla-web.service
 journalctl -fu vaulthalla-web.service
@@ -160,7 +190,31 @@ systemctl status vaulthalla.service
 journalctl -fu vaulthalla.service
 sudo nginx -t
 ```
+:::
 
-On macOS, see [The Web Console Doesn't Load](/macos/troubleshooting#the-web-console-doesnt-load).
+:::tab[macOS]{value="macos"}
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:36968/
+sudo launchctl print system/sh.vaulthalla.web | grep -E 'state|last exit'
+sudo tail -n 40 /Library/Logs/Vaulthalla/web.log
+```
 
-If the console says it can't reach the server, the daemon is down or restarting, or the WebSocket proxy path (`/ws`) is wrong; the page reconnects on its own once it's back. If login succeeds but a page shows an error, check the core daemon logs first. If previews or downloads fail, also check the preview endpoint proxy and vault permissions.
+More: [The Web Console Doesn't Load](/macos/troubleshooting#the-web-console-doesnt-load).
+:::
+
+:::
+
+::docs-table[Console problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The console says it can't reach the server | The daemon is down or restarting, or the WebSocket proxy path (`/ws`) is wrong. | Check the daemon with the commands above. The page reconnects on its own once the daemon is back. |
+| Login succeeds but a page shows an error | A fault in the core daemon. | Read the daemon log first. |
+| Previews or downloads fail | The preview endpoint proxy, or the vault role doesn't allow it. | Check the proxy routes for `/preview`, `/download` and `/upload`, and the vault permissions. See [General Troubleshooting](/troubleshooting/general-troubleshooting#previews-and-media). |
+
+:::related
+- [HTTPS And Reverse Proxies](/https) Serve the console over HTTPS.
+- [File Previews](/web-console/previews) What the preview sheet can show.
+- [Uploads](/web-console/uploads) Resumable uploads and proxy limits.
+- [Operator Emails](/admin/operator-emails) Notification routing and delivery history.
+- [Server Health](/admin/health) Health findings and what to do about them.
+:::

@@ -14,13 +14,27 @@ tags:
 
 A gateway bucket is a downstream S3 bucket name exposed by Vaulthalla and bound to a Vaulthalla vault. It is the name downstream S3 clients use in commands such as `s3://archive/path/file.txt`.
 
-Bucket bindings are routing topology, not access policy. A binding maps `downstream bucket name -> Vaulthalla vault`. It does not grant any gateway credential access to that vault. Gateway credentials still need `user_access` principal permissions or role-based credential policy.
+Bucket bindings are routing topology, not access policy. A binding maps `downstream bucket name -> Vaulthalla vault`. It does not grant any gateway credential access to that vault. Gateway credentials still need `user_access` principal permissions or role-based credential policy ([Credentials And Scopes](/s3-gateway/credentials-and-scopes)).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Quick Answer
+
+::docs-table[Bucket commands]{kind="commands"}
+| Command | What it does |
+| --- | --- |
+| `vh s3-gateway bucket create-local archive` | Creates a new local bucket and its vault. |
+| `vh s3-gateway bucket bind photos --vault 12 --mode local` | Exposes an existing local vault. |
+| `vh s3-gateway bucket bind archive-edge --vault archive --mode remote_cache` | Exposes an existing S3/R2 vault. |
+| `vh s3-gateway bucket create-remote-cache edge --api-key r2-main --upstream-bucket origin --encrypt` | Creates a new S3/R2-backed bucket and its vault. |
+| `vh s3-gateway bucket list` | Shows what is bound. |
+
+To let clients create buckets themselves (`aws s3 mb`), see [Buckets Created By S3 Clients](#buckets-created-by-s3-clients).
+
 ## Bucket Modes
 
+::docs-table[Bucket modes]{kind="generic"}
 | Mode | Vault backing | Behavior |
 | --- | --- | --- |
 | `local` | Local Vaulthalla vault | Encrypted local object store exposed through S3. |
@@ -61,7 +75,7 @@ vh s3-gateway bucket bind archive-edge --vault archive --mode remote_cache
 vh s3-gateway bucket bind archive-proxy --vault archive --mode remote_proxy
 ```
 
-Binding an existing vault requires S3 Gateway bucket-management authority plus authority to manage the vault. Binding does not grant object access to gateway credentials; each credential still needs `user_access` principal permissions or a role-based credential policy with a default role and, for `vault_allowlist`, a selected vault row.
+Binding an existing vault requires S3 gateway bucket-management authority plus authority to manage the vault. Binding does not grant object access to gateway credentials; each credential still needs `user_access` principal permissions or a role-based credential policy with a default role and, for `vault_allowlist`, a selected vault row.
 
 Create a new remote-cache gateway bucket and its backing S3/R2 vault:
 
@@ -82,6 +96,7 @@ An S3 client can create a bucket itself with a plain `CreateBucket` (`aws s3 mb`
 
 What the new bucket is depends on the credential:
 
+::docs-table[What CreateBucket creates]{kind="generic"}
 | The credential's setting | `CreateBucket` creates |
 | --- | --- |
 | Nothing (the default) | A local vault, bound in `local` mode. |
@@ -112,6 +127,7 @@ vh s3-gateway upstream update vl-b2 --bucket-prefix acme-
 vh s3-gateway upstream delete vl-b2
 ```
 
+::docs-table[Upstream profile options]{kind="options"}
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--api-key` | required | The provider credential. It must be enabled for provider administration (`vh upstream admin enable <api-key>`): AWS S3, Cloudflare R2 or Backblaze B2. |
@@ -155,6 +171,7 @@ With a profile, `CreateBucket <name>`:
 
 An upstream bucket that already exists is never taken over:
 
+::docs-table[Existing upstream buckets]{kind="generic"}
 | The upstream name | Result |
 | --- | --- |
 | Free | Created, and recorded as created by Vaulthalla. |
@@ -215,6 +232,7 @@ A bucket follows the profile it was created from. Pointing a credential at anoth
 
 ### Permissions
 
+::docs-table[Upstream profile permissions]{kind="generic"}
 | Action | Needs |
 | --- | --- |
 | Create, change or delete a profile | `admin.s3_gateway.manage_buckets`, `admin.upstream.provision`, and permission to use the provider credential. |
@@ -225,7 +243,7 @@ A profile can't be deleted while a credential (as its own profile or on its allo
 
 ## API-Exclusive Buckets
 
-API-exclusive buckets are intended for vaults created and owned primarily through S3 Gateway. They keep downstream S3 client expectations clearer by reducing unrelated Vaulthalla workflows that might create conflicting object state in the same vault.
+API-exclusive buckets are intended for vaults created and owned primarily through the S3 gateway. They keep downstream S3 client expectations clearer by reducing unrelated Vaulthalla workflows that might create conflicting object state in the same vault.
 
 Use API-exclusive local buckets for MinIO-like local object storage. Use API-exclusive remote-cache buckets when Vaulthalla should expose an S3-compatible proxy/cache edge while relying on the remote object index, manifest sync, and configured upstream provider bucket.
 
@@ -239,3 +257,10 @@ vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
 The default backfill is metadata-only. `--calculate-etags` intentionally reads and decrypts local object bodies to calculate plaintext MD5 ETags and is only supported for local Vaulthalla files.
+
+:::related
+- [Credentials And Scopes](/s3-gateway/credentials-and-scopes) Give a key access to the bucket's vault.
+- [Semantics](/s3-gateway/semantics) How reads and writes behave on local and remote-backed buckets.
+- [Sync](/vaults/sync) The strategies and conflict policies behind remote-backed buckets.
+- [File Recovery](/vaults/recovery) Provider versioning and its cost disclosure.
+:::

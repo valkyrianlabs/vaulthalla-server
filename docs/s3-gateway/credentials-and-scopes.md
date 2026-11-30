@@ -12,19 +12,36 @@ tags:
 
 # S3 Gateway Credentials And Scopes
 
-Gateway credentials are inbound downstream S3 credentials issued by Vaulthalla. They are not upstream provider credentials and should not reuse AWS, Cloudflare R2, or other provider keys.
+A gateway credential is the inbound S3 key a client signs requests with. It is issued by Vaulthalla and is not an upstream provider credential: never reuse AWS, Cloudflare R2 or other provider keys for it.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Pick A Scope
+
+Create a credential with the scope that matches who uses it:
+
+```bash
+# Personal key, bounded by your own vault permissions.
+vh s3-gateway creds create laptop --scope user-access --json
+
+# One app or one bucket: a default role on the selected vault.
+vh s3-gateway creds create backup \
+  --scope vault-allowlist \
+  --default-role contributor \
+  --selected-vault archive \
+  --json
+```
+
+The secret access key is shown only in this output (or the console dialog). It is encrypted at rest and later used by Vaulthalla for SigV4 verification, so copy it before closing.
+
 ## Credential Types
 
+::docs-table[Credential types]{kind="generic"}
 | Credential | Used by | Purpose |
 | --- | --- | --- |
-| Gateway credential | Downstream S3 clients -> Vaulthalla | Authenticate AWS CLI, rclone, MinIO mc, SDKs, and apps to S3 Gateway. |
-| Upstream provider credential | Vaulthalla -> upstream provider | Let Vaulthalla access an upstream S3/R2 bucket for an S3/R2 vault. Created with `vh api-key`. |
-
-The gateway secret access key is shown only when created. It is encrypted at rest and later used by Vaulthalla for SigV4 verification.
+| Gateway credential | Downstream S3 clients to Vaulthalla | Authenticate AWS CLI, rclone, MinIO mc, SDKs, and apps to the S3 gateway. |
+| Upstream provider credential | Vaulthalla to the upstream provider | Let Vaulthalla access an upstream S3/R2 bucket for an S3/R2 vault. Created with `vh api-key`. |
 
 ## Scope Modes
 
@@ -36,11 +53,12 @@ allowed = principal RBAC allows the action
           and gateway budget preflight allows estimated cost
 ```
 
-| Scope | Behavior |
-| --- | --- |
-| `user_access` | Personal-key mode. No gateway vault role, default role, or selected vault list is configured. After the principal user's normal RBAC allows an action, the credential may proceed, still subject to enabled state, expiry, budgets, and credential identity. |
-| `vault_allowlist` | App/service-key mode. Requires a key-level default vault role and selected vaults. The default role and key-level overrides apply to every selected vault. Optional per-vault role assignments and per-vault overrides replace or narrow behavior for one selected vault. |
-| `global` | Admin/service-key mode. Requires an admin/service principal and a key-level default vault role. The default role applies across gateway bucket bindings. Optional per-vault role assignments and overrides handle exceptions. Principal RBAC remains the ceiling. |
+::docs-table[Scope modes]{kind="generic"}
+| Scope | Use it for | Requires | What it allows |
+| --- | --- | --- | --- |
+| `user_access` | Personal keys | Nothing beyond the principal's own RBAC. No gateway vault role, default role, or selected vault list is configured. | Whatever the principal's normal RBAC allows, still subject to enabled state, expiry, budgets, and credential identity. |
+| `vault_allowlist` | Apps and services | A key-level default vault role and selected vaults. | The default role and key-level overrides apply to every selected vault. Optional per-vault role assignments and per-vault overrides replace or narrow behavior for one selected vault. |
+| `global` | Admin and service keys | An admin or service principal and a key-level default vault role. | The default role applies across gateway bucket bindings. Optional per-vault role assignments and overrides handle exceptions. Principal RBAC remains the ceiling. |
 
 :::callout[Secure default]{variant="warning"}
 For `vault_allowlist` and `global`, credentials without an enabled default vault role are denied even when the principal user has normal vault access. For `vault_allowlist`, a vault must also be selected. For `user_access`, the principal's Vaulthalla RBAC is enough and no gateway role row is expected.
@@ -48,10 +66,11 @@ For `vault_allowlist` and `global`, credentials without an enabled default vault
 
 ## Vault Roles And Overrides
 
-Each role-based gateway credential has one default vault role. The role uses the same filesystem permission model as ordinary Vaulthalla vault roles. Optional default/key-level overrides apply to every selected vault for `vault_allowlist` and every gateway bucket binding for `global`.
+Each role-based gateway credential has one default vault role. The role uses the same filesystem permission model as ordinary Vaulthalla vault roles. Optional default (key-level) overrides apply to every selected vault for `vault_allowlist` and every gateway bucket binding for `global`.
 
 Per-vault role assignments are optional exceptions. If a selected or globally bound vault has an enabled per-vault assignment, that role replaces the key default role for that vault. Per-vault overrides apply after key-level overrides; when the same permission and glob appear in both places, the per-vault override wins.
 
+::docs-table[S3 actions and the permission they need]{kind="generic"}
 | S3 action | RBAC-style permission gate |
 | --- | --- |
 | List buckets, head bucket, list objects | Vault list permission on the bucket root or requested prefix. |
@@ -63,23 +82,13 @@ Deny overrides win according to the filesystem policy evaluator. The principal u
 
 ## Principal Assignment
 
-Non-admin users can create gateway credentials only for themselves. Creating or updating a credential whose principal differs from the actor requires the explicit `admin.s3_gateway.assign_principal` permission; super-admins have it through the built-in full S3 Gateway permission set.
+Non-admin users can create gateway credentials only for themselves. Creating or updating a credential whose principal differs from the actor requires the explicit `admin.s3_gateway.assign_principal` permission; super-admins have it through the built-in full S3 gateway permission set.
 
 ## CLI Examples
 
-Create credentials:
+More credentials (the personal and single-bucket keys are under [Pick A Scope](#pick-a-scope)):
 
 ```bash
-# Personal full-access key, bounded by the user's normal vault permissions.
-vh s3-gateway creds create laptop --scope user-access --json
-
-# Single-bucket backup key. The default role applies to the selected vault.
-vh s3-gateway creds create backup \
-  --scope vault-allowlist \
-  --default-role contributor \
-  --selected-vault archive \
-  --json
-
 # Multi-vault read-only analytics key.
 vh s3-gateway creds create analytics \
   --scope vault-allowlist \
@@ -103,7 +112,12 @@ vh s3-gateway creds scope backup revoke-vault archive
 vh s3-gateway creds revoke VH...
 ```
 
-Shorthand grants always include listing and reading; `--write`, `--delete` and `--admin` add to them. Only admins can grant `--admin` (role administration), and a grant never exceeds what the principal can already do on that vault. Naming vaults without `--scope` creates a vault-allowlist credential. Asking for `--scope user-access` while naming vaults is refused, not silently changed. `revoke-vault` removes both the vault selection and any per-vault role.
+How the `allow-vault` shorthand behaves:
+
+- Grants always include listing and reading; `--write`, `--delete` and `--admin` add to them.
+- Only admins can grant `--admin` (role administration), and a grant never exceeds what the principal can already do on that vault.
+- Naming vaults without `--scope` creates a vault-allowlist credential. Asking for `--scope user-access` while naming vaults is refused, not silently changed.
+- `revoke-vault` removes both the vault selection and any per-vault role.
 
 The `allow-vault` shorthand and boolean create flags are compatibility paths. At save time, Vaulthalla converts them into selected vaults, a default role when it can infer one, and per-vault role exceptions only when needed. New automation should use the default-role and selected-vault model, with `creds role assign` only for per-vault exceptions.
 
@@ -124,7 +138,7 @@ vh s3-gateway creds role revoke backup --vault archive
 
 Overrides need both `--effect allow|deny` and `--pattern` (or `--path`); there is no default that grants everything. Revoking a role or removing an override that doesn't exist is an error. A vault named without `--owner` must be your own, or the only vault with that name; an ambiguous name is refused.
 
-The role commands write `s3_gateway_credential_vault_role_assignment` and `s3_gateway_credential_vault_role_override` rows directly. They are exception tools, not the primary selected-vault list. Boolean create flags and `creds scope allow-vault` are CLI/API shorthand that writes the selected-vault, default-role, and per-vault exception tables.
+The role commands write `s3_gateway_credential_vault_role_assignment` and `s3_gateway_credential_vault_role_override` rows directly. They are exception tools, not the primary selected-vault list.
 
 Local/cache budget accounting is off by default. Enable it only when a gateway credential should consume key budgets for pure local buckets, metadata-only requests, cache hits, and sync-deferred local-first writes/deletes:
 
@@ -170,3 +184,10 @@ In the console's **S3 gateway** page:
 Upstream profiles are created and edited on the page's **Upstream** tab.
 
 The web console exposes **Count local/cache hits against gateway request budgets** for the same `enforce_budget_for_local_requests` setting.
+
+:::related
+- [Buckets](/s3-gateway/buckets) Bind vaults to bucket names and set up upstream profiles.
+- [Cost Controls](/s3-gateway/cost-controls) Cap what a key can spend.
+- [Users, Groups, And Roles](/admin/users-groups-roles#vault-roles) The vault roles a default role is chosen from.
+- [vh s3-gateway](/cli/s3-gateway) Every `creds` subcommand and option.
+:::

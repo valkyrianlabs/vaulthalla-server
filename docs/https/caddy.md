@@ -56,8 +56,17 @@ Uses a certificate you already have, for example from a company CA.
 
 :::
 
+Then check the result:
+
+```bash
+sudo vh setup caddy --status
+```
+
+`--status` shows the hostnames, the certificate source, the certificate being served and the daemon state. If the setup fails, see [Troubleshooting](#troubleshooting).
+
 ## How The Certificate Source Is Chosen
 
+::docs-table[Certificate source by option]{kind="generic"}
 | You pass | Certificate source |
 | --- | --- |
 | `--cert` and `--key` | Your files, copied into Caddy's private directory. |
@@ -109,7 +118,7 @@ Issuance happens in the background after Caddy starts. `vh setup caddy` waits fo
 
 ### Public Names Through Cloudflare DNS
 
-When the Mac shouldn't or can't be reachable from the internet, prove ownership through DNS instead. Create a Cloudflare API token with **Zone → DNS → Edit** on the zone, and store it in a root-owned, `0600` file in the same format `vh setup nginx --certbot-dns-cloudflare` uses on Linux:
+When the Mac shouldn't or can't be reachable from the internet, prove ownership through DNS instead. Create a Cloudflare API token with **Zone › DNS › Edit** on the zone, and store it in a root-owned, `0600` file in the same format `vh setup nginx --certbot-dns-cloudflare` uses on Linux:
 
 ```bash
 sudo install -d -m 0700 /etc/vaulthalla
@@ -151,7 +160,8 @@ Vaulthalla Desktop doesn't go through Caddy: it connects to the device listener 
 
 ## Options
 
-| Option | Effect |
+::docs-table[vh setup caddy options]{kind="options"}
+| Option | Summary |
 | --- | --- |
 | `--domain <name>` | The console hostname. Required the first time. |
 | `--s3-domain <name>` | A second hostname for the S3 gateway; `none` removes it. |
@@ -169,6 +179,7 @@ Vaulthalla Desktop doesn't go through Caddy: it connects to the device listener 
 
 ## What It Sets Up
 
+::docs-table[What setup creates]{kind="generic"}
 | Item | Where |
 | --- | --- |
 | LaunchDaemon | `sh.vaulthalla.caddy`, running Caddy as `_vaulthalla`. macOS lets an unprivileged process listen on ports 80 and 443. |
@@ -182,24 +193,33 @@ Package upgrades stop Caddy with the other daemons and start it again with the c
 
 ## Status, Changes And Removal
 
-```bash
-sudo vh setup caddy --status
-sudo vh setup caddy                            # re-apply the saved settings
-sudo vh teardown caddy                         # stop serving HTTPS; keep certificates and the CA
-sudo vh teardown caddy --purge                 # also delete certificates, the ACME account and the CA
-```
+::docs-table[Status, change and removal commands]{kind="generic"}
+| Command | Effect |
+| --- | --- |
+| `sudo vh setup caddy --status` | Shows the hostnames, certificate source, served certificate and daemon state. |
+| `sudo vh setup caddy` | Re-applies the saved settings. |
+| `sudo vh teardown caddy` | Stops serving HTTPS; keeps certificates and the CA. |
+| `sudo vh teardown caddy --purge` | Also deletes certificates, the ACME account and the CA. |
 
 `teardown` also removes the `--hosts-entry` line. Devices that trusted the Vaulthalla CA keep trusting it until you remove it there: see [Remove Trust](/https/client-trust#remove-trust).
 
 ## Troubleshooting
 
-| Message or symptom | Fix |
-| --- | --- |
-| `port 80 is in use by …` / `port 443 is in use by …` | Another program listens there (a web server, another proxy). Stop it, or use `--listen` to bind to a different address. |
-| `… is an internal name: public CAs can't issue for it` | Drop `--email`/`--dns-cloudflare`, or use `--cert`. |
-| `the generated configuration didn't validate; nothing was changed` | The lines above say why; the previous configuration keeps running. |
-| `didn't answer with a valid certificate` | Check `caddy.log`. For internal names, check the hostname resolves on the Mac (`--hosts-entry`). |
-| `not answering with a trusted certificate yet` (public) | Issuance is still running or failing: DNS must point at the Mac and ports 80/443 must reach it, or use `--dns-cloudflare`. |
-| The browser warns about the certificate | The device doesn't trust the Vaulthalla CA, or the name isn't one it covers. See [Trust The Vaulthalla CA](/https/client-trust). |
+::docs-table[vh setup caddy problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `port 80 is in use by …` / `port 443 is in use by …` | Another program listens there (a web server, another proxy). | Stop it, or use `--listen` to bind to a different address. |
+| `… is an internal name: public CAs can't issue for it` | `--email` or `--dns-cloudflare` was combined with an internal name. | Drop `--email`/`--dns-cloudflare`, or use `--cert`. |
+| `the generated configuration didn't validate; nothing was changed` | The generated configuration has a fault; the previous configuration keeps running. | The lines above the message say why. |
+| `didn't answer with a valid certificate` | The proxy didn't serve a valid certificate for the name. | Check `caddy.log`. For internal names, check the hostname resolves on the Mac (`--hosts-entry`). |
+| `not answering with a trusted certificate yet` (public) | Issuance is still running or failing. | DNS must point at the Mac and ports 80/443 must reach it, or use `--dns-cloudflare`. |
+| The browser warns about the certificate | The device doesn't trust the Vaulthalla CA, or the name isn't one it covers. | [Trust The Vaulthalla CA](/https/client-trust). |
 
 `vh setup caddy` is macOS-only. On Linux it says so and points at [nginx](/https/nginx).
+
+:::related
+- [HTTPS And Reverse Proxies](/https) How Linux and macOS compare, and what the proxy routes.
+- [Trust The Vaulthalla CA](/https/client-trust) Install the internal CA on each device.
+- [macOS Troubleshooting](/macos/troubleshooting#https-through-caddy) Quick checks for Caddy problems.
+- [S3 Gateway Setup](/s3-gateway/setup) Enable the gateway before serving its hostname.
+:::

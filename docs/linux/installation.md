@@ -15,33 +15,20 @@ tags:
 
 Vaulthalla is packaged for amd64 Linux systems that use APT, systemd, FUSE, PostgreSQL, nginx, and TPM-compatible secret protection; Ubuntu 24.04 LTS is the tested target. The recommended path is the signed APT repository. Source installs are useful for development only.
 
-:::toc[On this page]{depth="3" theme="compact"}
-:::
-
-## Before You Install
-
-Plan these items first:
-
-- A Linux host with systemd.
-- A user account that will operate `vh`.
-- PostgreSQL, either local or remote.
-- Nginx if you want the web console exposed through a domain.
-- Hardware TPM through `/dev/tpmrm0` or `/dev/tpm0`, or the packaged `swtpm` fallback.
-- Enough disk space for `/var/lib/vaulthalla`, PostgreSQL, cache data, and any local vault bodies.
-
-:::callout[Do not use the development install for production]{variant="warning"}
-`sudo make install -- -d` is a volatile development path. It can reset state and should not be used for production installs.
-:::
-
-## Recommended APT Install
-
-Use the install script for the normal packaged install:
+Check the [requirements](#requirements), then install with one command:
 
 ```bash
 curl -fsSL https://apt.vaulthalla.sh/install.sh | bash
 ```
 
-For an interactive install with prompts for optional setup:
+Then check it with `vh status` ([Verify The Install](#verify-the-install)) and sign in with [First Run](/getting-started/first-run). If the install stops, see [Linux Troubleshooting](/linux/troubleshooting).
+
+:::toc[On this page]{depth="3" theme="compact"}
+:::
+
+## Recommended APT Install
+
+The install script adds the signed repository and installs the `vaulthalla` package. For an interactive install with prompts for optional setup, including the Linux user who administers Vaulthalla:
 
 ```bash
 curl -fsSL https://apt.vaulthalla.sh/install.sh | bash -s -- --interactive
@@ -53,6 +40,21 @@ From a checked-out repository, the same helper is available as:
 ./bin/vh/install.sh
 ./bin/vh/install.sh --interactive
 ```
+
+:::callout[Do not use the development install for production]{variant="warning"}
+`sudo make install -- -d` is a volatile development path. It can reset state and should not be used for production installs.
+:::
+
+## Requirements
+
+Plan these items before you run the installer:
+
+- A Linux host with systemd.
+- A user account that will operate `vh`.
+- PostgreSQL, either local or remote.
+- Nginx if you want the web console exposed through a domain.
+- Hardware TPM through `/dev/tpmrm0` or `/dev/tpm0`, or the packaged `swtpm` fallback.
+- Enough disk space for `/var/lib/vaulthalla`, PostgreSQL, cache data, and any local vault bodies.
 
 ## Manual APT Setup
 
@@ -97,35 +99,16 @@ Vaulthalla depends on libraries that are built for it and published only in this
 
 ## Install Profiles
 
-The default package includes the core daemon, CLI, web runtime, systemd units, lifecycle utility, SQL assets, Nginx template, and recommended dependencies.
+The default package includes the core daemon, CLI, web runtime, systemd units, lifecycle utility, SQL assets, Nginx template, and recommended dependencies. Use a profile when the host already has the services you need or you want to skip part of the setup. The repository helper takes one profile flag at a time.
 
-Use a lean install when the host already has the required services and you do not want recommended packages installed:
+::docs-table[Install profiles]{kind="generic"}
+| Profile | Package install | Repository helper | Effect |
+| --- | --- | --- | --- |
+| Lean | `sudo apt install --no-install-recommends vaulthalla` | `./bin/vh/install.sh --lean` | Skips recommended packages, for hosts that already have the required services. |
+| No database | `VH_SKIP_DB_BOOTSTRAP=1 sudo -E apt install vaulthalla` | `./bin/vh/install.sh --no-db` | Skips local database bootstrap. |
+| No nginx | `VH_SKIP_NGINX_CONFIG=1 sudo -E apt install vaulthalla` | `./bin/vh/install.sh --no-nginx` | Skips nginx setup. |
 
-```bash
-sudo apt install --no-install-recommends vaulthalla
-```
-
-Skip local database bootstrap during package install:
-
-```bash
-VH_SKIP_DB_BOOTSTRAP=1 sudo -E apt install vaulthalla
-```
-
-Skip Nginx setup during package install:
-
-```bash
-VH_SKIP_NGINX_CONFIG=1 sudo -E apt install vaulthalla
-```
-
-The repository helper also accepts install-time controls:
-
-```bash
-./bin/vh/install.sh --lean
-./bin/vh/install.sh --no-db
-./bin/vh/install.sh --no-nginx
-./bin/vh/install.sh --assign-user <linux-user>
-./bin/vh/install.sh --skip-admin-assign
-```
+Two more helper flags control the admin account: `--assign-user <linux-user>` claims the `admin` binding explicitly for that user, and `--skip-admin-assign` skips the claim. See [The Admin UID Binding](/linux/administration#the-admin-uid-binding).
 
 ## Optional Preview Packages
 
@@ -152,16 +135,17 @@ Without the packages, STEP files are listed and downloadable but have no 3D prev
 
 ## What The Package Creates
 
-The package installs these main runtime pieces:
-
-- `vaulthalla.service` for the core daemon, which also owns the local CLI control socket `/run/vaulthalla/cli.sock`.
-- `vaulthalla-web.service` for the packaged web console.
-- `vaulthalla-swtpm.service` when the software TPM fallback is needed.
-- `/usr/bin/vh` and `/usr/bin/vaulthalla`, both pointing at the CLI.
-- `/etc/vaulthalla/config.yaml` for runtime configuration. It is copied from the packaged default at `/usr/share/vaulthalla/config/config.yaml` only when missing, and upgrades never overwrite it.
-- `/var/lib/vaulthalla` for Vaulthalla state.
-- `/run/vaulthalla` for sockets and runtime secrets.
-- `/mnt/vaulthalla` for the FUSE filesystem surface.
+::docs-table[Installed units and paths]{kind="generic"}
+| Item | Purpose |
+| --- | --- |
+| `vaulthalla.service` | The core daemon, which also owns the local CLI control socket `/run/vaulthalla/cli.sock`. |
+| `vaulthalla-web.service` | The packaged web console. |
+| `vaulthalla-swtpm.service` | The software TPM fallback, when it is needed. |
+| `/usr/bin/vh`, `/usr/bin/vaulthalla` | Both point at the CLI. |
+| `/etc/vaulthalla/config.yaml` | Runtime configuration. Copied from the packaged default at `/usr/share/vaulthalla/config/config.yaml` only when missing; upgrades never overwrite it. |
+| `/var/lib/vaulthalla` | Vaulthalla state. |
+| `/run/vaulthalla` | Sockets and runtime secrets. |
+| `/mnt/vaulthalla` | The FUSE filesystem surface. |
 
 See [Runtime Paths](/reference/runtime-paths) for the full path map.
 
@@ -221,13 +205,13 @@ Modes, Cloudflare DNS-01, the S3 hostname and removal are covered in [Serve Vaul
 
 ## Verify The Install
 
-After installation:
-
 ```bash
 vh status
 systemctl status vaulthalla.service
 systemctl status vaulthalla-web.service
 ```
+
+`vh status` exits `0` when healthy, `1` degraded and `2` critical. Both units should show `active (running)`.
 
 If the CLI reports a socket or permission error, finish [CLI Access](/linux/administration#cli-access): the `vaulthalla` group and the admin UID binding.
 
@@ -246,19 +230,19 @@ The database server must be PostgreSQL 11 or newer; local installs on Ubuntu 24.
 
 ## Remove Or Purge
 
-Remove the package while preserving most state:
+::docs-table[Removal commands]{kind="generic"}
+| Command | Effect |
+| --- | --- |
+| `sudo apt remove vaulthalla` | Removes the package and preserves most state. Reinstalling re-enables and starts the services. |
+| `sudo apt purge vaulthalla` | Also removes package-managed config and state (details below). |
+| `sudo vh teardown db` | While the package is installed, tears down the local database; stops `vaulthalla.service` first. |
+| `sudo vh teardown nginx` | Removes the managed nginx configuration. |
 
-```bash
-sudo apt remove vaulthalla
-```
+:::callout[Purge deletes the sealed secrets]{variant="danger"}
+Purge removes `/etc/vaulthalla/config.yaml`, `/var/log/vaulthalla`, `/var/log/vaulthalla-package.log`, the web cache, and the contents of `/var/lib/vaulthalla`, including the sealed secrets. Take a backup first: see [Backup And Recovery](/vaults/backup-and-recovery).
+:::
 
-Purge package-managed config:
-
-```bash
-sudo apt purge vaulthalla
-```
-
-Purge removes `/etc/vaulthalla/config.yaml`, `/var/log/vaulthalla`, `/var/log/vaulthalla-package.log`, the web cache, and the contents of `/var/lib/vaulthalla`, including the sealed secrets. If `/var/lib/vaulthalla` is a mount point, such as a dedicated data disk, purge empties it without crossing into other filesystems and keeps the directory. Operator-provided certbot credentials under `/etc/vaulthalla/certbot/` are kept because certbot renewal still references them.
+If `/var/lib/vaulthalla` is a mount point, such as a dedicated data disk, purge empties it without crossing into other filesystems and keeps the directory. Operator-provided certbot credentials under `/etc/vaulthalla/certbot/` are kept because certbot renewal still references them.
 
 Package purge does not silently destroy a preserved database. Interactive purge flows may offer database cleanup. Noninteractive purge preserves database state. `vh` is gone after purge, so remove a preserved database with:
 
@@ -267,16 +251,9 @@ sudo -u postgres psql -c 'DROP DATABASE IF EXISTS vaulthalla WITH (FORCE);'
 sudo -u postgres psql -c 'DROP ROLE IF EXISTS vaulthalla;'
 ```
 
-While the package is installed, tear down the local database with this command, which stops `vaulthalla.service` first:
-
-```bash
-sudo vh teardown db
-```
-
-Reinstalling after `apt remove` re-enables and starts the services.
-
-To remove managed Nginx configuration:
-
-```bash
-sudo vh teardown nginx
-```
+:::related
+- [Administer On Linux](/linux/administration) Units, logs, CLI access and lifecycle commands.
+- [Serve Vaulthalla With nginx](/https/nginx) Certificates, the S3 hostname and removal.
+- [Linux Troubleshooting](/linux/troubleshooting) Diagnose package, database, TPM and nginx problems.
+- [Backup And Recovery](/vaults/backup-and-recovery) Export keys and build a recovery set before you purge.
+:::

@@ -24,6 +24,8 @@ vh health unsilence <class>
 
 An acknowledgement ends when the finding clears or gets worse; a silence never covers the finding getting worse.
 
+Every finding class, its severity and where to look: [Server Health](/admin/health).
+
 :::toc[On this page]{depth="2" theme="compact"}
 :::
 

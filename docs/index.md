@@ -98,12 +98,25 @@ A recovery set that actually restores: database, state, configuration, key and s
 Request budgets and price budgets that stop S3/R2 work before it runs up a bill.
 :::
 
+:::card[Mirrored Vaults]{href="/mirroring" linkScope="title"}
+Link a second server and keep a full, encrypted copy of a vault there that can take over.
+:::
+
+:::card[Server Health]{href="/admin/health" linkScope="title"}
+What the server reports as wrong, where to look, and how to acknowledge or silence it.
+:::
+
+:::card[File Recovery]{href="/vaults/recovery" linkScope="title"}
+Snapshots, local versions and provider versions, and how to restore from them.
+:::
+
 :::
 
 ## Administration And Reference
 
-- [Users, Groups And Roles](/admin/users-groups-roles), [S3 Gateway Administration](/admin/s3-gateway), [Operator Emails](/admin/operator-emails), [AI Agents And MCP](/admin/mcp-and-agents).
-- [Configuration](/reference/configuration), [Runtime Paths](/reference/runtime-paths), [Platform Comparison](/reference/platforms), [WebSocket Protocol](/reference/ws-protocol), [Command Reference](/cli/command-reference).
+- [Administration](/admin): [Users, Groups And Roles](/admin/users-groups-roles), [Multi-Factor Sign-In](/admin/mfa), [Paired Devices](/admin/devices), [Server Health](/admin/health), [Audit Trail](/admin/audit-trail), [Operator Emails](/admin/operator-emails), [AI Agents And MCP](/admin/mcp-and-agents), [Linked Servers And Mirrored Vaults](/mirroring).
+- Reference: [Command Reference](/cli/command-reference), [Configuration](/reference/configuration), [Runtime Paths](/reference/runtime-paths), [Platform Comparison](/reference/platforms).
+- For client implementers: [WebSocket Protocol](/reference/ws-protocol), [Transfer Protocol](/reference/transfer-protocol), [Device Approvals](/reference/device-approvals).
 - When something breaks: [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting), then [General Troubleshooting](/troubleshooting/general-troubleshooting) for vaults, sync, previews, shares and costs.
 
 ## What Ships Today
@@ -112,8 +125,9 @@ Request budgets and price budgets that stop S3/R2 work before it runs up a bill.
 | --- | --- |
 | Linux (amd64, APT): daemon, web console, CLI, FUSE mount, TPM2 sealing, nginx integration | Production |
 | Encrypted local and S3/R2 vaults, sync, cost controls, RBAC, sharing, S3 gateway | Production, on both platforms |
-| macOS (Apple Silicon): installer package, Homebrew cask, launchd, bundled PostgreSQL, Secure Enclave key sealing, `vh setup caddy` | New in this release |
-| `vh fs` file transfers over the CLI socket | Production, on both platforms (the CLI file path on macOS) |
+| macOS (Apple Silicon): installer package, Homebrew cask, launchd, bundled PostgreSQL, Secure Enclave key sealing, `vh setup caddy` | Production (see [what is not supported yet](/macos#not-yet-supported)) |
+| `vh fs` file transfers and file operations over the CLI socket | Production, on both platforms (the CLI file path on macOS) |
+| Linked servers and mirrored vaults | Shipped in 1.27.1 |
 | Hardware video encoding in `vaulthalla-preview-media` | Detected, not yet validated on real GPUs |
 | Finder access on macOS through Vaulthalla Desktop (the server never mounts on macOS), an Apple-signed package | Planned, not shipped |
 

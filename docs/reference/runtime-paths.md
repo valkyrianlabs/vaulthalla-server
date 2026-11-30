@@ -11,15 +11,28 @@ tags:
 
 # Runtime Paths
 
-Use this reference when backing up, troubleshooting, or verifying package layout. Linux paths come first; the [macOS](#macos) section maps the same roles onto the Mac's layout. The differences are summarized in [Platform Comparison](/reference/platforms).
+Use this reference when backing up, troubleshooting, or verifying package layout. The table below covers the paths most tasks need on both platforms. The [Linux](#linux) and [macOS](#macos) sections list every path, and [Network Defaults](#network-defaults) lists the listener ports. The differences are summarized in [Platform Comparison](/reference/platforms).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
+
+## Common Paths
+
+::docs-table[Common paths on Linux and macOS]{kind="paths" layout="table"}
+| Linux path | macOS path | Purpose |
+| --- | --- | --- |
+| `/etc/vaulthalla/config.yaml` | `/Library/Application Support/Vaulthalla/config.yaml` | Main runtime configuration ([Configuration](/reference/configuration)). |
+| `/var/lib/vaulthalla` | `/Library/Application Support/Vaulthalla/state` | State, local vault bodies, sealed secrets. |
+| `/run/vaulthalla/cli.sock` | `/Library/Application Support/Vaulthalla/run/cli.sock` | CLI socket. |
+| journald (`journalctl -u vaulthalla`); `/var/log/vaulthalla` where file logging is configured | `/Library/Logs/Vaulthalla` | Logs. |
+| `/mnt/vaulthalla` | none | FUSE mount. The macOS server never mounts vaults. |
+| `/usr/share/vaulthalla` | `/usr/local/share/vaulthalla` | Packaged SQL migrations and templates. |
 
 ## Linux
 
 ### Core Paths
 
+::docs-table[Linux core paths]{kind="paths" layout="table"}
 | Path | Purpose |
 | --- | --- |
 | `/etc/vaulthalla/config.yaml` | Main runtime configuration. |
@@ -36,6 +49,7 @@ Use this reference when backing up, troubleshooting, or verifying package layout
 
 ### Services
 
+::docs-table[Linux services]{kind="generic"}
 | Service | Purpose |
 | --- | --- |
 | `vaulthalla.service` | Core daemon. Owns the CLI socket `/run/vaulthalla/cli.sock`. |
@@ -44,6 +58,7 @@ Use this reference when backing up, troubleshooting, or verifying package layout
 
 ### Nginx Paths
 
+::docs-table[Nginx paths]{kind="paths" layout="table"}
 | Path | Purpose |
 | --- | --- |
 | `/usr/share/vaulthalla/nginx/vaulthalla.conf` | Packaged Nginx template. |
@@ -55,6 +70,7 @@ Use `sudo vh setup nginx` and `sudo vh teardown nginx` instead of editing manage
 
 ### TPM Paths
 
+::docs-table[TPM paths]{kind="paths" layout="table"}
 | Path | Purpose |
 | --- | --- |
 | `/dev/tpmrm0` | Preferred hardware TPM resource manager device. |
@@ -74,7 +90,7 @@ The CLI connects to:
 /run/vaulthalla/cli.sock
 ```
 
-If `vh` fails with a permission error:
+If `vh` fails with a permission error, check the socket, your groups and the service ([Linux Troubleshooting](/linux/troubleshooting#cli-cannot-connect)):
 
 ```bash
 ls -l /run/vaulthalla/cli.sock
@@ -89,23 +105,24 @@ systemctl status vaulthalla.service
 
 Everything that holds data belongs to the hidden `_vaulthalla` account.
 
-| Path | Owner and mode | Purpose |
-| --- | --- | --- |
-| `/Library/Application Support/Vaulthalla` | `root:wheel 0755` | Service root. |
-| `…/config.yaml` | `root:_vaulthalla 0640` | Runtime configuration. Written only when missing. |
-| `…/state` | `_vaulthalla 0700` | Vault data (ciphertext), sealed secrets (`.sealed_*.blob`, bound to this Mac's Secure Enclave), previews cache, upload staging, unfinished resumable uploads (`.upload-spool`), local snapshots and versions (`.vh-recovery`), the initial admin password. |
-| `…/run` | `_vaulthalla 0750` | The CLI socket `cli.sock` (`0660`, group `_vaulthalla`) and the one-time database password handoff. |
-| `…/postgres` | `_vaulthalla 0700` | The bundled PostgreSQL cluster (`data/`) and its socket. |
-| `…/caddy` | `_vaulthalla 0700` | After `vh setup caddy`: the Caddyfile, certificates, ACME account and the Vaulthalla CA. |
-| `…/vaulthalla-local-ca.crt` | `0644` | The Vaulthalla CA certificate to install on devices (internal names). |
-| `…/mount` | `_vaulthalla 0700` | Unused: the server never mounts vaults on macOS. |
-| `…/uninstall.sh`, `…/vaulthalla-provision` | `root:wheel 0755` | Copies kept outside the package receipt so uninstalling still works after the program files are gone. |
-| `/Library/Logs/Vaulthalla` | `_vaulthalla 0750` | `vaulthalla.log`, `server.log`, `web.log`, `postgres.log`, `caddy.log`. |
-
-`…` is `/Library/Application Support/Vaulthalla`.
+::docs-table[macOS data and configuration paths]{kind="paths" layout="table"}
+| Path | Owner | Mode | Purpose |
+| --- | --- | --- | --- |
+| `/Library/Application Support/Vaulthalla` | `root:wheel` | `0755` | Service root. |
+| `/Library/Application Support/Vaulthalla/config.yaml` | `root:_vaulthalla` | `0640` | Runtime configuration. Written only when missing. |
+| `/Library/Application Support/Vaulthalla/state` | `_vaulthalla` | `0700` | Vault data (ciphertext), sealed secrets (`.sealed_*.blob`, bound to this Mac's Secure Enclave), previews cache, upload staging, unfinished resumable uploads (`.upload-spool`), local snapshots and versions (`.vh-recovery`), the initial admin password. |
+| `/Library/Application Support/Vaulthalla/run` | `_vaulthalla` | `0750` | The CLI socket `cli.sock` (`0660`, group `_vaulthalla`) and the one-time database password handoff. |
+| `/Library/Application Support/Vaulthalla/postgres` | `_vaulthalla` | `0700` | The bundled PostgreSQL cluster (`data/`) and its socket. |
+| `/Library/Application Support/Vaulthalla/caddy` | `_vaulthalla` | `0700` | After `vh setup caddy`: the Caddyfile, certificates, ACME account and the Vaulthalla CA. |
+| `/Library/Application Support/Vaulthalla/vaulthalla-local-ca.crt` |  | `0644` | The Vaulthalla CA certificate to install on devices (internal names). |
+| `/Library/Application Support/Vaulthalla/mount` | `_vaulthalla` | `0700` | Unused: the server never mounts vaults on macOS. |
+| `/Library/Application Support/Vaulthalla/uninstall.sh` | `root:wheel` | `0755` | Copy kept outside the package receipt so uninstalling still works after the program files are gone. |
+| `/Library/Application Support/Vaulthalla/vaulthalla-provision` | `root:wheel` | `0755` | Copy kept outside the package receipt for the same reason. |
+| `/Library/Logs/Vaulthalla` | `_vaulthalla` | `0750` | `vaulthalla.log`, `server.log`, `web.log`, `postgres.log`, `caddy.log`. |
 
 ### Programs
 
+::docs-table[macOS program paths]{kind="paths" layout="table"}
 | Path | Purpose |
 | --- | --- |
 | `/usr/local/bin/vh`, `vaulthalla`, `vaulthalla-cli`, `vaulthalla-server` | CLI and daemon. |
@@ -119,6 +136,7 @@ Everything that holds data belongs to the hidden `_vaulthalla` account.
 
 ## Network Defaults
 
+::docs-table[Network defaults]{kind="generic"}
 | Listener | Default | Platform |
 | --- | --- | --- |
 | Web runtime | `127.0.0.1:36968` | both |
@@ -133,3 +151,10 @@ Everything that holds data belongs to the hidden `_vaulthalla` account.
 These listeners are intended for local service wiring and the HTTPS proxy, not direct public exposure; the device
 listener is the exception once remote connections are on (mutual TLS with pinned keys, see
 [Paired Devices](/admin/devices) and [Direct Device Connections](/admin/direct-connections)). The isolated development instance adds 100 to the Vaulthalla ports.
+
+:::related
+- [Platform Comparison](/reference/platforms) Where Linux and macOS differ beyond paths.
+- [Configuration](/reference/configuration) The `config.yaml` keys.
+- [Backup And Recovery](/vaults/backup-and-recovery) What to back up from these paths.
+- [Paired Devices](/admin/devices) The device listener and its sealed key.
+:::

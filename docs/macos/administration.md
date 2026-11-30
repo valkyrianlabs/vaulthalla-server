@@ -12,13 +12,14 @@ tags:
 
 # Administer On macOS
 
-The macOS service is four LaunchDaemons in the system domain, all running as the hidden `_vaulthalla` account. This page covers the day-to-day operations: controlling the daemons, reading logs, giving other local users CLI access, the bundled database, configuration, and the provisioning tool that keeps all of it in shape.
+The macOS service is four LaunchDaemons in the system domain, all running as the hidden `_vaulthalla` account. This page covers the day-to-day operations: controlling the daemons, reading logs, giving other local users CLI access, the bundled database, configuration, and the provisioning tool that keeps all of it in shape. To restart the server, run `sudo launchctl kickstart -k system/sh.vaulthalla.server`.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Control The Daemons
 
+::docs-table[LaunchDaemons]{kind="generic"}
 | Label | What it is |
 | --- | --- |
 | `sh.vaulthalla.postgres` | Bundled PostgreSQL |
@@ -26,12 +27,15 @@ The macOS service is four LaunchDaemons in the system domain, all running as the
 | `sh.vaulthalla.web` | Web console |
 | `sh.vaulthalla.caddy` | HTTPS front end (after [`vh setup caddy`](/https/caddy)) |
 
-```bash
-sudo launchctl print system/sh.vaulthalla.server            # state, pid, last exit code
-sudo launchctl kickstart -k system/sh.vaulthalla.server     # restart
-sudo launchctl bootout system/sh.vaulthalla.server          # stop (and unload until the next bootstrap)
-sudo launchctl bootstrap system /Library/LaunchDaemons/sh.vaulthalla.server.plist   # start again
-```
+Use the label of the daemon you want in place of `sh.vaulthalla.server`:
+
+::docs-table[launchctl commands]{kind="generic"}
+| Task | Command |
+| --- | --- |
+| Show state, pid and last exit code | `sudo launchctl print system/sh.vaulthalla.server` |
+| Restart | `sudo launchctl kickstart -k system/sh.vaulthalla.server` |
+| Stop (and unload until the next bootstrap) | `sudo launchctl bootout system/sh.vaulthalla.server` |
+| Start again | `sudo launchctl bootstrap system /Library/LaunchDaemons/sh.vaulthalla.server.plist` |
 
 The daemons start at boot, before anyone logs in, and keep running across logouts. launchd restarts the server whenever it exits with an error (at most every 10 seconds) and keeps the web console, PostgreSQL and Caddy running whatever their exit status. The server tolerates a database that is not up yet: it exits and launchd retries until PostgreSQL answers.
 
@@ -39,6 +43,7 @@ Stopping the server gives it 30 seconds to shut down cleanly before launchd stop
 
 ## Logs
 
+::docs-table[Log files]{kind="generic"}
 | File | Contents |
 | --- | --- |
 | `/Library/Logs/Vaulthalla/vaulthalla.log` | The daemon's own log (runtime, storage, sync, auth, audit). |
@@ -122,13 +127,19 @@ The daemon's database password was generated at install time and handed over thr
 
 `vaulthalla-provision` sets up and repairs everything outside the program files: the account, directories, database, configuration and LaunchDaemons. The installer runs it; you can run it to check or repair an install. Without options it only prints what it would change.
 
+The tool is not on your `PATH`. Set `P` to its full path once; the commands below use it:
+
 ```bash
 P=/usr/local/lib/vaulthalla/vaulthalla-provision
-sudo "$P"                          # plan: what would change (nothing, on a healthy install)
-sudo "$P" --apply                  # make it so
-sudo "$P" --apply --enroll alice   # also enroll alice for vh (and bind admin if nobody holds it)
-sudo "$P" --remove                 # stop and remove the LaunchDaemons; data and account stay
 ```
+
+::docs-table[vaulthalla-provision]{kind="generic"}
+| Command | Effect |
+| --- | --- |
+| `sudo "$P"` | Plan: prints what would change (nothing, on a healthy install). |
+| `sudo "$P" --apply` | Makes it so. |
+| `sudo "$P" --apply --enroll alice` | Also enrolls alice for `vh` (and binds `admin` if nobody holds it). |
+| `sudo "$P" --remove` | Stops and removes the LaunchDaemons; data and account stay. |
 
 It refuses rather than repairs anything that doesn't look like its own: a `_vaulthalla` account with different settings, a symlinked or foreign-owned directory, a non-empty database directory that isn't a cluster. `--remove --purge` additionally deletes the data and the account, after checking that nothing is mounted under the directories; prefer the [uninstaller](/macos/installation#uninstall), which also removes the program files.
 
@@ -146,18 +157,25 @@ Keep FileVault on either way: vault data and the database are on the same disk.
 
 The keys are available from the first unlock after a boot, before anyone logs in. What starts the daemon depends on FileVault:
 
-- **FileVault on, cold boot or plain restart:** the Mac stops at the FileVault login screen with the disk still locked, so no daemon runs, Vaulthalla included, until someone logs in or unlocks the disk. This is how FileVault works, not a Vaulthalla failure.
-- **FileVault on, unattended restart:** restart with
+::docs-table[Restarts and FileVault]{kind="generic"}
+| Situation | What happens |
+| --- | --- |
+| FileVault on, cold boot or plain restart | The Mac stops at the FileVault login screen with the disk still locked, so no daemon runs, Vaulthalla included, until someone logs in or unlocks the disk. This is how FileVault works, not a Vaulthalla failure. |
+| FileVault on, unattended restart | Restart with `sudo fdesetup authrestart`. It unlocks the disk once on the way back up. The Mac comes back to the login window, and launchd starts Vaulthalla there, before anyone logs in. |
+| FileVault off | The daemon starts at every boot. The keys are still sealed by the Secure Enclave, but the vault data and the database on disk are not encrypted at rest. |
 
-  ```bash
-  sudo fdesetup authrestart
-  ```
-
-  It unlocks the disk once on the way back up. The Mac comes back to the login window, and launchd starts Vaulthalla there, before anyone logs in. Use it for updates and maintenance on a headless Mac. (`fdesetup authrestart -delayminutes -1` arms it for the next restart instead, for example one an update triggers.)
-- **FileVault off:** the daemon starts at every boot. The keys are still sealed by the Secure Enclave, but the vault data and the database on disk are not encrypted at rest.
+Use `sudo fdesetup authrestart` for updates and maintenance on a headless Mac. `fdesetup authrestart -delayminutes -1` arms it for the next restart instead, for example one an update triggers.
 
 After any restart, `vh status` from an enrolled user confirms the daemon unsealed its keys.
 
 ## Isolated Development Instance
 
 Contributors can install a development build beside the packaged service with `make dev`. It uses its own account (`_vaulthalla_dev`), paths (`…/Vaulthalla-dev`), LaunchDaemons (`sh.vaulthalla.dev.*`), database and ports (+100), and a `vh-dev` CLI, so it never touches the production install. See [Development Setup](/contributors/development-setup#preferred-dev-workflow).
+
+:::related
+- [Install On macOS](/macos/installation) Install, upgrade and uninstall.
+- [macOS Troubleshooting](/macos/troubleshooting) Installer, daemon, database, CLI and Caddy problems.
+- [Serve Vaulthalla With Caddy](/https/caddy) HTTPS for the console and the S3 gateway.
+- [Users, Groups And Roles](/admin/users-groups-roles) Grant vault roles to the users you enrolled.
+- [Server Health](/admin/health) What the console's health findings mean.
+:::

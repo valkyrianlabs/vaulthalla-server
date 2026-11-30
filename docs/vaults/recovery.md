@@ -26,11 +26,27 @@ The same operations are in the CLI (`vh snapshot`, `vh recovery`, `vh vault reco
 [command reference](/cli/recovery)) and in the web console (see
 [File Recovery In The Web Console](/web-console/recovery)). Both run the same checks.
 
-:::toc[On this page]{depth="3" theme="compact"}
+## Common Tasks
+
+::docs-table[Common recovery tasks]{kind="generic"}
+| I want to | Run | Details |
+| --- | --- | --- |
+| Take a snapshot before something risky | `vh vault recovery set <vault> --mode local-snapshots`, then `vh snapshot create <vault> /finance --name "before audit"` | [Take A Snapshot](#take-a-snapshot) |
+| See the earlier versions of a file | `vh recovery list <vault> /reports/q3.xlsx` | [Plan First](#plan-first) |
+| Restore a file or a deleted folder | `vh recovery restore <recovery-id>` (for example `lv-81` or `snap-12`) | [Confirm And Run](#confirm-and-run) |
+| Restore into another folder instead of overwriting | `vh recovery restore snap-12 --to /restored` | [Destinations](#destinations) |
+| Rebuild a folder as it was at a moment (S3 vaults with provider versions) | `vh recovery plan <vault> /finance --at 2026-10-01T12:00:00Z --prune` | [Point In Time](#point-in-time) |
+| Keep earlier contents of files that change often | `vh vault recovery set <vault> --local-versioning on --keep-last 10` | [Turn On Local Versioning](#turn-on-local-versioning) |
+| Keep complete history of an S3 vault in the bucket | `vh vault recovery set <vault> --mode provider-versioning --retention 90d` | [Turn On Provider Versioning](#turn-on-provider-versioning) |
+| Check what a vault keeps and what it costs | `vh vault recovery status <vault>`, `vh recovery costs <vault>` | [Costs](#costs) |
+| Understand a refusal | The message or code in the console or CLI | [Troubleshooting](#troubleshooting) |
+
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
 ## Three Kinds Of History
 
+::docs-table[Three kinds of history]{kind="generic"}
 | | Local snapshots | Local versioning | Provider versioning |
 | --- | --- | --- | --- |
 | What it keeps | A named recovery point of a file or a folder tree | The previous contents of a file each time its contents change | Every object version and delete marker in the bucket |
@@ -64,7 +80,7 @@ vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-day
 vh vault recovery set <vault> --mode provider-versioning --retention 90d
 ```
 
-In the web console: **Vaults → (vault) → Settings → Recovery**.
+In the web console: **Vaults › (vault) › Settings › Recovery**.
 
 - The mode decides what can be *created*: snapshots need `local-snapshots`, and provider versioning is turned on by
   choosing `provider-versioning`. Snapshots and versions that already exist stay recoverable whatever the mode is.
@@ -99,6 +115,7 @@ Nothing is ever snapshotted automatically: not on writes, deletes, renames, sync
 A snapshot captures the last saved version of each file. Changes still open through the mounted filesystem, not yet
 saved, aren't in it. The snapshot lists what it left out and why (`vh recovery inspect snap-<id>`):
 
+::docs-table[Files a snapshot skips]{kind="generic"}
 | Skipped | Why |
 | --- | --- |
 | `symlink` | A symlink is a path, not content. |
@@ -205,217 +222,6 @@ In a `cache` vault (and an S3 gateway remote-cache bucket) with provider version
 released as soon as the bucket holds it, unless a snapshot uses it. The host keeps history bodies only while they are
 waiting to be uploaded, never as a second copy of what the provider already keeps.
 
-## Provider Versioning (AWS S3)
-
-With provider versioning, the bucket itself keeps every version of every object. Vaulthalla turns it on after showing
-what it will cost, sets how long old versions are kept, indexes the versions, and restores from them.
-
-:::callout[Turning on versioning can't be undone]{variant="danger"}
-Once an AWS bucket keeps versions, it can never go back to unversioned. It can only be suspended, which stops new
-versions and keeps (and bills) the existing ones until their retention expires them.
-:::
-
-### Supported Providers
-
-- **AWS S3**: supported, as described in this section.
-- **Backblaze B2**: supported, with differences: see [Provider Versioning On Backblaze B2](#provider-versioning-on-backblaze-b2).
-- **Cloudflare R2**: refused. R2 has no object versioning (no version ids, noncurrent versions or delete markers). Use
-  local snapshots or local versioning on R2.
-- **Other S3-compatible providers**: refused. Provider versioning is supported on AWS S3 and Backblaze B2 buckets only.
-
-| | AWS S3 | Backblaze B2 | Cloudflare R2 |
-| --- | --- | --- | --- |
-| Versions kept | once versioning is turned on | always (can't be turned off) | never |
-| Mode `off` | the bucket stays as it is (unversioned unless turned on) | only the latest version is kept | nothing to keep |
-| Retention N days / indefinite | yes | yes | no |
-| Turn on (PutBucketVersioning), propagation window | yes, 15 minutes | not needed | no |
-| Suspend | yes | no (use mode `off`) | no |
-| Restore by provider copy | yes | no: by transfer (GET, re-seal, PUT) | no |
-| `vh vault recovery status` `capabilities` | `enable`, `suspend`, `retention_*`, `restore_copy` | `always_versioned`, `retention_*`, `history_off`, `restore_transfer` | none |
-
-### Prerequisites
-
-- The vault's API key has provider administration turned on (`vh upstream admin enable <api-key>`) and the IAM
-  permissions listed in [Managed Upstream Buckets](/vaults/upstream-buckets#aws-s3).
-- The bucket is managed or adopted by Vaulthalla. An existing vault's unmanaged bucket can be adopted in the same step
-  (`--adopt-bucket`, or the console's confirmation). That runs the usual admission check first; nothing in the bucket
-  is deleted, overwritten or converted. A bucket another vault uses, or that holds another vault's index, is refused.
-- The bucket isn't [protected](/vaults/upstream-buckets#protection-locks). Vaulthalla never changes a protected bucket.
-- You hold the permissions in [Recovery Mode](#recovery-mode).
-
-### The Cost Disclosure
-
-Before versioning is turned on, Vaulthalla shows **Provider Versioning — Estimated Monthly Cost**:
-
-```bash
-vh vault recovery disclosure <vault> --retention 90d
-```
-
-It shows the provider, bucket, region and storage class; the vault's current data and its measured write traffic; the
-estimated additional monthly storage with its range and basis; the growth of version history over 12 months; the cost
-under each retention (30, 90 and 365 days, indefinite); the confidence of the estimate and the price catalog's
-freshness; what isn't included; the cost of recovery operations; and the consequences (irreversibility, the
-propagation window, retention deleting history, minimum storage durations, object lock and MFA delete when present).
-Reading it makes at most one administrative request to the bucket and no object requests.
-
-The disclosure ends in a token that is valid for 10 minutes and only for you, this bucket, this retention and the
-price figures shown. If any of them changes, or the daemon restarts, you are shown a fresh disclosure.
-
-Turning versioning on then needs these acknowledgements:
-
-| Acknowledgement | When | CLI (typed / flag) |
-| --- | --- | --- |
-| The disclosure itself | always | `ENABLE VERSIONING` / `--yes` |
-| Unpriced recurring charges | when the cost can't be estimated | `ACCEPT UNPRICED` / `--accept-unpriced` |
-| A shorter retention | when it shortens the history kept now | `SHORTEN` / `--accept-retention-shortening` |
-| Bucket adoption | when the bucket is unmanaged | `ADOPT` / `--adopt-bucket` |
-
-`vh vault recovery set --mode provider-versioning` always fetches and prints the disclosure, even with `--yes`.
-
-:::callout[Charges you can't see yet still apply]{variant="warning"}
-When Vaulthalla can't estimate the cost (no price profile, pricing turned off, or a billing rule it doesn't model), it
-says "cannot be estimated" with the reason, never $0.00, and asks for the separate unpriced acknowledgement.
-:::
-
-### Turn On Provider Versioning
-
-```bash
-vh vault recovery set <vault> --mode provider-versioning --retention 90d
-```
-
-In the web console: **Settings → Recovery → Provider versioning**, choose a retention, then **Review costs and
-enable…**.
-
-Vaulthalla then:
-
-1. Reads the bucket's versioning once more.
-2. Enables it only if it isn't already enabled, and reads it back until AWS confirms (a short, bounded wait; if AWS
-   hasn't confirmed by then it says so and shows it once it does).
-3. Records a 15-minute propagation window. AWS can take up to 15 minutes before every write is versioned. Until then the
-   status says **propagating**, and Vaulthalla doesn't rely on versions for recovery or replay the upload backlog.
-4. Writes the retention lifecycle rules (below).
-5. Records it all in the upstream audit log.
-
-A bucket that already keeps versions is left as it is: Vaulthalla records it and sets the retention.
-
-### Retention
-
-You choose how long a version is kept after it stops being current: `30d`, `90d`, `365d` or `indefinite` (the CLI
-accepts any whole number of days from 1 to 36,500). There is no default.
-
-- The retention is Vaulthalla's own lifecycle rule `vaulthalla-managed` (`NoncurrentDays`). Indefinite removes the
-  expiry from that rule.
-- Every other lifecycle rule on the bucket is kept exactly as it was. Rules from other applications that expire
-  noncurrent versions are listed in the status and the disclosure, and the shortest one that covers the whole vault
-  wins. Vaulthalla warns when one is shorter than your choice.
-- Shortening the retention (indefinite to days, or fewer days) makes AWS permanently delete older versions sooner,
-  including history that exists now. It always needs the separate confirmation, from scripts too, and in the web
-  console a step-up (data.destroy). Agents can't shorten it.
-- The expiry shown for a provider version in recovery history assumes Vaulthalla's retention. Check
-  `vh vault recovery status --refresh` for rules from other applications.
-
-Vaulthalla also adds `vaulthalla-manifest-versions`, which expires old copies of its own index under `.vaulthalla/`
-after one day. That index is rewritten often, and keeping its history would only add cost.
-
-`vh upstream lifecycle --expire-noncurrent-days` edits the same `vaulthalla-managed` rule. Prefer
-`vh vault recovery set --retention` for versioned vaults, so the shortening confirmation and the recorded retention
-stay in step.
-
-### Suspend Versioning
-
-```bash
-vh vault recovery suspend <vault>
-```
-
-Suspending stops new versions. Nothing is deleted: existing versions stay in the bucket, billed, until the retention
-expires them. It asks you to type `SUSPEND` (`--yes` for scripts). Buckets with object lock can't be suspended.
-
-Vaulthalla never suspends versioning on its own: not when you change the mode, not when costs exceed the alert, not when
-the vault is deleted.
-
-### What Vaulthalla Never Does
-
-- Turn on versioning when it creates a bucket.
-- Delete object versions when a vault is deleted or purged. With the opt-in upstream purge, a versioned bucket gets
-  delete markers over its objects, and the old versions remain until the retention removes them.
-- Change versioning or lifecycle on a protected bucket, or on an unmanaged one you didn't agree to adopt.
-- Expose object versions through the [S3 gateway](/s3-gateway).
-
-### Provider Versions In Recovery History
-
-Vaulthalla indexes the versions it writes from AWS's responses. Versions it didn't write (from before it watched the
-bucket, or from other applications) are listed when you ask for them:
-
-```bash
-vh recovery list <vault> /finance --refresh --provider-only
-```
-
-`--refresh` (the console's **Check provider for versions**) lists the bucket's versions for that path. It reads
-metadata only, downloads no file contents, and counts against the vault's request budget.
-
-## Provider Versioning On Backblaze B2
-
-Every Backblaze B2 bucket keeps every version of every file, and of every deleted file (a delete only adds a hide
-marker), and that can't be switched off. What decides how long they stay is a lifecycle rule. Vaulthalla writes that
-rule from the vault's recovery mode, so the mode means the same on B2 as anywhere else:
-
-| Mode | What the bucket keeps |
-| --- | --- |
-| `off` or `local-snapshots` | Only the latest version. An old version is deleted a day after it is replaced or the file is deleted (B2's "keep only the last version", `daysFromHidingToDeleting: 1`), then the hide marker. |
-| `provider-versioning --retention 30d` | Old versions for 30 days after they stop being current (any 1 to 36,500 days). |
-| `provider-versioning --retention indefinite` | Everything: Vaulthalla removes its rule. |
-
-### New And Existing Buckets
-
-- **A bucket Vaulthalla creates** on B2 starts with only the latest version kept: the owner's default is versioning
-  off, and on B2 that is a rule. An [S3 gateway upstream profile](/s3-gateway/buckets) can set another default for
-  the buckets it creates (`--versioning 30d`).
-- **A bucket Vaulthalla adopted** (with data in it) keeps its rules until you choose a mode for it. So does a bucket
-  created before this release (1.25.0 created them without a rule). For each such vault, choose one:
-
-  ```bash
-  vh vault recovery status <vault> --refresh
-  # keep only the latest version (deletes the history kept so far, a day after the rule is set)
-  vh vault recovery set <vault> --mode off --accept-retention-shortening
-  # or keep 30 days of history
-  vh vault recovery set <vault> --mode provider-versioning --retention 30d --yes --accept-unpriced \
-      --accept-retention-shortening
-  ```
-
-  Both delete history that exists now, so both need `--accept-retention-shortening` (typed `SHORTEN` at a terminal);
-  in the web console they also ask for a step-up, and agents can't run them. Turning on provider versioning also
-  shows the cost disclosure (`--yes` acknowledges it; `--accept-unpriced` when Vaulthalla has no price for B2). Run
-  them on the server as an administrator with `admin.upstream.configure` and the right to use the vault's API key.
-- **An unmanaged bucket** is never changed silently: setting the mode changes only the vault's preference and says
-  so, unless you adopt the bucket in the same step (`--adopt-bucket`).
-- **A protected bucket** is never touched.
-
-### What Is Different On B2
-
-- **Nothing to turn on, nothing to suspend.** There is no propagation window: old versions count as recovery history
-  as soon as the retention is set. `vh vault recovery suspend` is refused; use `--mode off`.
-- **The rule covers the vault's files only.** For an encrypted vault (opaque storage) it applies to `o/`, where every
-  file's content lives, and no rule of Vaulthalla's ever touches `.vaulthalla/`: on B2 the encrypted manifest keeps its
-  older roots there as versions and removes the ones it no longer needs itself. A `--no-encrypt` vault names objects
-  after their paths, so its rule covers the whole bucket, and `vaulthalla-manifest-versions` expires its index's old
-  copies after a day. After moving a B2 vault to opaque storage (`vh vault migrate-layout`), run `vh vault recovery
-  set <vault> --mode <its mode>` once to scope its rule to `o/`.
-- **Other rules stay.** Rules other applications or people set in the Backblaze console are kept exactly as they
-  are. B2 rules overlap freely and the shortest applies, so `vh vault recovery status --refresh` lists them and warns
-  when one deletes sooner than your retention, deletes current files, or reaches `.vaulthalla/` of an encrypted vault.
-- **How Vaulthalla knows its own rule.** B2 rules have no name. Vaulthalla records the rules it wrote in the bucket's
-  own bucket info (`vaulthalla-lifecycle`, next to any other entries, which are kept), and treats a rule as its own
-  only when it matches that record exactly. If you edit Vaulthalla's rule in the console, it becomes yours: Vaulthalla
-  keeps it and writes its own again on the next change, and status says so.
-- **Concurrent changes are refused, not overwritten.** Every write is conditional on the bucket revision Vaulthalla
-  read (`ifRevisionIs`); a change made in between is a conflict, and running the command again reads the bucket anew.
-- **Restores copy nothing on the provider.** Backblaze doesn't document copying from a version id, so every restore of
-  a provider version downloads it, verifies it and uploads it again (`provider_transfer`).
-- **The application key** needs Backblaze's `writeBuckets` capability to set the rule (and `listBuckets` to read it),
-  on top of what [provider administration](/vaults/upstream-buckets#backblaze-b2) already needs. Vaulthalla reads and
-  writes B2 rules through Backblaze's native API, never its S3 lifecycle calls (Backblaze advises against mixing the
-  two).
-
 ## Restore
 
 ### Plan First
@@ -432,6 +238,7 @@ vh recovery plan <vault> /finance --at 2026-10-01T12:00:00Z --prune
 The plan lists every item with its action, source, destination, size and method, the counts, a consistency note, the
 estimated provider requests and cost, warnings and blockers:
 
+::docs-table[Restore plan actions]{kind="terms"}
 | Action | Meaning |
 | --- | --- |
 | `create` | Nothing is at the destination; the file or folder is created. |
@@ -520,6 +327,7 @@ Finished plans are kept for 30 days.
 
 Recovery uses your normal vault permissions; there are no separate recovery permissions.
 
+::docs-table[Recovery permissions]{kind="generic"}
 | Operation | Needs |
 | --- | --- |
 | See a recovery point | Read (download) on its path, and List for a folder. For a path that no longer exists: Read and List on the nearest existing folder. Points you can't read aren't shown. |
@@ -533,6 +341,220 @@ Recovery uses your normal vault permissions; there are no separate recovery perm
 Every item is authorized again when the restore runs. Recovery never bypasses file permissions or bucket protection
 locks.
 
+## Provider Versioning (AWS S3)
+
+With provider versioning, the bucket itself keeps every version of every object. Vaulthalla turns it on after showing
+what it will cost, sets how long old versions are kept, indexes the versions, and restores from them.
+
+:::callout[Turning on versioning can't be undone]{variant="danger"}
+Once an AWS bucket keeps versions, it can never go back to unversioned. It can only be suspended, which stops new
+versions and keeps (and bills) the existing ones until their retention expires them.
+:::
+
+### Supported Providers
+
+- **AWS S3**: supported, as described in this section.
+- **Backblaze B2**: supported, with differences: see [Provider Versioning On Backblaze B2](#provider-versioning-on-backblaze-b2).
+- **Cloudflare R2**: refused. R2 has no object versioning (no version ids, noncurrent versions or delete markers). Use
+  local snapshots or local versioning on R2.
+- **Other S3-compatible providers**: refused. Provider versioning is supported on AWS S3 and Backblaze B2 buckets only.
+
+::docs-table[Provider versioning by provider]{kind="generic"}
+| | AWS S3 | Backblaze B2 | Cloudflare R2 |
+| --- | --- | --- | --- |
+| Versions kept | once versioning is turned on | always (can't be turned off) | never |
+| Mode `off` | the bucket stays as it is (unversioned unless turned on) | only the latest version is kept | nothing to keep |
+| Retention N days / indefinite | yes | yes | no |
+| Turn on (PutBucketVersioning), propagation window | yes, 15 minutes | not needed | no |
+| Suspend | yes | no (use mode `off`) | no |
+| Restore by provider copy | yes | no: by transfer (GET, re-seal, PUT) | no |
+| `vh vault recovery status` `capabilities` | `enable`, `suspend`, `retention_*`, `restore_copy` | `always_versioned`, `retention_*`, `history_off`, `restore_transfer` | none |
+
+### Prerequisites
+
+- The vault's API key has provider administration turned on (`vh upstream admin enable <api-key>`) and the IAM
+  permissions listed in [Managed Upstream Buckets](/vaults/upstream-buckets#aws-s3).
+- The bucket is managed or adopted by Vaulthalla. An existing vault's unmanaged bucket can be adopted in the same step
+  (`--adopt-bucket`, or the console's confirmation). That runs the usual admission check first; nothing in the bucket
+  is deleted, overwritten or converted. A bucket another vault uses, or that holds another vault's index, is refused.
+- The bucket isn't [protected](/vaults/upstream-buckets#protection-locks). Vaulthalla never changes a protected bucket.
+- You hold the permissions in [Recovery Mode](#recovery-mode).
+
+### The Cost Disclosure
+
+Before versioning is turned on, Vaulthalla shows **Provider Versioning — Estimated Monthly Cost**:
+
+```bash
+vh vault recovery disclosure <vault> --retention 90d
+```
+
+It shows the provider, bucket, region and storage class; the vault's current data and its measured write traffic; the
+estimated additional monthly storage with its range and basis; the growth of version history over 12 months; the cost
+under each retention (30, 90 and 365 days, indefinite); the confidence of the estimate and the price catalog's
+freshness; what isn't included; the cost of recovery operations; and the consequences (irreversibility, the
+propagation window, retention deleting history, minimum storage durations, object lock and MFA delete when present).
+Reading it makes at most one administrative request to the bucket and no object requests.
+
+The disclosure ends in a token that is valid for 10 minutes and only for you, this bucket, this retention and the
+price figures shown. If any of them changes, or the daemon restarts, you are shown a fresh disclosure.
+
+Turning versioning on then needs these acknowledgements:
+
+::docs-table[Acknowledgements to turn versioning on]{kind="generic"}
+| Acknowledgement | When | CLI (typed / flag) |
+| --- | --- | --- |
+| The disclosure itself | always | `ENABLE VERSIONING` / `--yes` |
+| Unpriced recurring charges | when the cost can't be estimated | `ACCEPT UNPRICED` / `--accept-unpriced` |
+| A shorter retention | when it shortens the history kept now | `SHORTEN` / `--accept-retention-shortening` |
+| Bucket adoption | when the bucket is unmanaged | `ADOPT` / `--adopt-bucket` |
+
+`vh vault recovery set --mode provider-versioning` always fetches and prints the disclosure, even with `--yes`.
+
+:::callout[Charges you can't see yet still apply]{variant="warning"}
+When Vaulthalla can't estimate the cost (no price profile, pricing turned off, or a billing rule it doesn't model), it
+says "cannot be estimated" with the reason, never $0.00, and asks for the separate unpriced acknowledgement.
+:::
+
+### Turn On Provider Versioning
+
+```bash
+vh vault recovery set <vault> --mode provider-versioning --retention 90d
+```
+
+In the web console: **Settings › Recovery › Provider versioning**, choose a retention, then **Review costs and
+enable…**.
+
+Vaulthalla then:
+
+1. Reads the bucket's versioning once more.
+2. Enables it only if it isn't already enabled, and reads it back until AWS confirms (a short, bounded wait; if AWS
+   hasn't confirmed by then it says so and shows it once it does).
+3. Records a 15-minute propagation window. AWS can take up to 15 minutes before every write is versioned. Until then the
+   status says **propagating**, and Vaulthalla doesn't rely on versions for recovery or replay the upload backlog.
+4. Writes the retention lifecycle rules (below).
+5. Records it all in the upstream audit log.
+
+A bucket that already keeps versions is left as it is: Vaulthalla records it and sets the retention.
+
+### Retention
+
+You choose how long a version is kept after it stops being current: `30d`, `90d`, `365d` or `indefinite` (the CLI
+accepts any whole number of days from 1 to 36,500). There is no default.
+
+- The retention is Vaulthalla's own lifecycle rule `vaulthalla-managed` (`NoncurrentDays`). Indefinite removes the
+  expiry from that rule.
+- Every other lifecycle rule on the bucket is kept exactly as it was. Rules from other applications that expire
+  noncurrent versions are listed in the status and the disclosure, and the shortest one that covers the whole vault
+  wins. Vaulthalla warns when one is shorter than your choice.
+- Shortening the retention (indefinite to days, or fewer days) makes AWS permanently delete older versions sooner,
+  including history that exists now. It always needs the separate confirmation, from scripts too, and in the web
+  console a step-up (data.destroy). Agents can't shorten it.
+- The expiry shown for a provider version in recovery history assumes Vaulthalla's retention. Check
+  `vh vault recovery status --refresh` for rules from other applications.
+
+Vaulthalla also adds `vaulthalla-manifest-versions`, which expires old copies of its own index under `.vaulthalla/`
+after one day. That index is rewritten often, and keeping its history would only add cost.
+
+`vh upstream lifecycle --expire-noncurrent-days` edits the same `vaulthalla-managed` rule. Prefer
+`vh vault recovery set --retention` for versioned vaults, so the shortening confirmation and the recorded retention
+stay in step.
+
+### Suspend Versioning
+
+```bash
+vh vault recovery suspend <vault>
+```
+
+Suspending stops new versions. Nothing is deleted: existing versions stay in the bucket, billed, until the retention
+expires them. It asks you to type `SUSPEND` (`--yes` for scripts). Buckets with object lock can't be suspended.
+
+Vaulthalla never suspends versioning on its own: not when you change the mode, not when costs exceed the alert, not when
+the vault is deleted.
+
+### What Vaulthalla Never Does
+
+- Turn on versioning when it creates a bucket.
+- Delete object versions when a vault is deleted or purged. With the opt-in upstream purge, a versioned bucket gets
+  delete markers over its objects, and the old versions remain until the retention removes them.
+- Change versioning or lifecycle on a protected bucket, or on an unmanaged one you didn't agree to adopt.
+- Expose object versions through the [S3 gateway](/s3-gateway).
+
+### Provider Versions In Recovery History
+
+Vaulthalla indexes the versions it writes from AWS's responses. Versions it didn't write (from before it watched the
+bucket, or from other applications) are listed when you ask for them:
+
+```bash
+vh recovery list <vault> /finance --refresh --provider-only
+```
+
+`--refresh` (the console's **Check provider for versions**) lists the bucket's versions for that path. It reads
+metadata only, downloads no file contents, and counts against the vault's request budget.
+
+## Provider Versioning On Backblaze B2
+
+Every Backblaze B2 bucket keeps every version of every file, and of every deleted file (a delete only adds a hide
+marker), and that can't be switched off. What decides how long they stay is a lifecycle rule. Vaulthalla writes that
+rule from the vault's recovery mode, so the mode means the same on B2 as anywhere else:
+
+::docs-table[What a B2 bucket keeps by mode]{kind="generic"}
+| Mode | What the bucket keeps |
+| --- | --- |
+| `off` or `local-snapshots` | Only the latest version. An old version is deleted a day after it is replaced or the file is deleted (B2's "keep only the last version", `daysFromHidingToDeleting: 1`), then the hide marker. |
+| `provider-versioning --retention 30d` | Old versions for 30 days after they stop being current (any 1 to 36,500 days). |
+| `provider-versioning --retention indefinite` | Everything: Vaulthalla removes its rule. |
+
+### New And Existing Buckets
+
+- **A bucket Vaulthalla creates** on B2 starts with only the latest version kept: the owner's default is versioning
+  off, and on B2 that is a rule. An [S3 gateway upstream profile](/s3-gateway/buckets) can set another default for
+  the buckets it creates (`--versioning 30d`).
+- **A bucket Vaulthalla adopted** (with data in it) keeps its rules until you choose a mode for it. So does a bucket
+  created before this release (1.25.0 created them without a rule). For each such vault, choose one:
+
+  ```bash
+  vh vault recovery status <vault> --refresh
+  # keep only the latest version (deletes the history kept so far, a day after the rule is set)
+  vh vault recovery set <vault> --mode off --accept-retention-shortening
+  # or keep 30 days of history
+  vh vault recovery set <vault> --mode provider-versioning --retention 30d --yes --accept-unpriced \
+      --accept-retention-shortening
+  ```
+
+  Both delete history that exists now, so both need `--accept-retention-shortening` (typed `SHORTEN` at a terminal);
+  in the web console they also ask for a step-up, and agents can't run them. Turning on provider versioning also
+  shows the cost disclosure (`--yes` acknowledges it; `--accept-unpriced` when Vaulthalla has no price for B2). Run
+  them on the server as an administrator with `admin.upstream.configure` and the right to use the vault's API key.
+- **An unmanaged bucket** is never changed silently: setting the mode changes only the vault's preference and says
+  so, unless you adopt the bucket in the same step (`--adopt-bucket`).
+- **A protected bucket** is never touched.
+
+### What Is Different On B2
+
+- **Nothing to turn on, nothing to suspend.** There is no propagation window: old versions count as recovery history
+  as soon as the retention is set. `vh vault recovery suspend` is refused; use `--mode off`.
+- **The rule covers the vault's files only.** For an encrypted vault (opaque storage) it applies to `o/`, where every
+  file's content lives, and no rule of Vaulthalla's ever touches `.vaulthalla/`: on B2 the encrypted manifest keeps its
+  older roots there as versions and removes the ones it no longer needs itself. A `--no-encrypt` vault names objects
+  after their paths, so its rule covers the whole bucket, and `vaulthalla-manifest-versions` expires its index's old
+  copies after a day. After moving a B2 vault to opaque storage (`vh vault migrate-layout`), run `vh vault recovery
+  set <vault> --mode <its mode>` once to scope its rule to `o/`.
+- **Other rules stay.** Rules other applications or people set in the Backblaze console are kept exactly as they
+  are. B2 rules overlap freely and the shortest applies, so `vh vault recovery status --refresh` lists them and warns
+  when one deletes sooner than your retention, deletes current files, or reaches `.vaulthalla/` of an encrypted vault.
+- **How Vaulthalla knows its own rule.** B2 rules have no name. Vaulthalla records the rules it wrote in the bucket's
+  own bucket info (`vaulthalla-lifecycle`, next to any other entries, which are kept), and treats a rule as its own
+  only when it matches that record exactly. If you edit Vaulthalla's rule in the console, it becomes yours: Vaulthalla
+  keeps it and writes its own again on the next change, and status says so.
+- **Concurrent changes are refused, not overwritten.** Every write is conditional on the bucket revision Vaulthalla
+  read (`ifRevisionIs`); a change made in between is a conflict, and running the command again reads the bucket anew.
+- **Restores copy nothing on the provider.** Backblaze doesn't document copying from a version id, so every restore of
+  a provider version downloads it, verifies it and uploads it again (`provider_transfer`).
+- **The application key** needs Backblaze's `writeBuckets` capability to set the rule (and `listBuckets` to read it),
+  on top of what [provider administration](/vaults/upstream-buckets#backblaze-b2) already needs. Vaulthalla reads and
+  writes B2 rules through Backblaze's native API, never its S3 lifecycle calls (Backblaze advises against mixing the
+  two).
+
 ## Costs
 
 ### What Is Estimated
@@ -541,7 +563,7 @@ locks.
 vh recovery costs <vault>
 ```
 
-In the web console: **Vaults → (vault) → Sync & cost → Provider versioning cost**. The report has four parts:
+In the web console: **Vaults › (vault) › Sync & cost › Provider versioning cost**. The report has four parts:
 
 1. **Versioning surcharge**: before activation, what enabling would add. Once active: month to date, projected this
    month, the steady-state monthly cost, the version history held, the write activity behind its growth, the retention
@@ -619,7 +641,8 @@ vault's keys before you delete it.
 
 The web console and the ws API report refusals with a stable code; the CLI prints the same message and exits `2`.
 
-| Code or message | Meaning | What to do |
+::docs-table[Recovery refusals and what to do]{kind="problems"}
+| Symptom | Cause | Fix |
 | --- | --- | --- |
 | `recovery_versioning_disclosure` | No disclosure token, or it expired or no longer matches (bucket, retention, prices, person, a daemon restart). | Review the disclosure again and confirm. The CLI does this for you. |
 | `recovery_versioning_unpriced` | The cost can't be estimated. | Accept the unpriced charges, or fix the price catalog first. |
@@ -647,10 +670,10 @@ The web console and the ws API report refusals with a stable code; the CLI print
 | A point is not restorable: "blob missing" | Its stored copy is gone from the host. | Use another point. |
 | The backlog keeps a last error | Replays to the bucket fail. | Check the bucket, the key's permissions and the vault's budgets. The next pass retries. |
 
-## Related
-
-- [File Recovery In The Web Console](/web-console/recovery)
-- [Command Reference: vh recovery](/cli/recovery)
-- [Managed Upstream Buckets](/vaults/upstream-buckets)
-- [Secrets And Key Export](/vaults/secrets-and-key-export)
-- [Backup And Recovery](/vaults/backup-and-recovery)
+:::related
+- [File Recovery In The Web Console](/web-console/recovery) The same operations in the console.
+- [Command Reference: vh recovery](/cli/recovery) Every `vh recovery`, `vh snapshot` and `vh vault recovery` option.
+- [Managed Upstream Buckets](/vaults/upstream-buckets) Provider administration and lifecycle rules.
+- [Secrets And Key Export](/vaults/secrets-and-key-export) Key exports, including retired key versions.
+- [Backup And Recovery](/vaults/backup-and-recovery) The recovery set for a whole installation.
+:::

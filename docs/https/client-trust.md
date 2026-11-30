@@ -14,6 +14,14 @@ tags:
 
 An internal hostname such as `vault.home.arpa` gets its certificate from the CA that [`vh setup caddy`](/https/caddy#internal-names-with-the-vaulthalla-ca) creates. Each device that opens Vaulthalla has to trust that CA once. Until it does, browsers show a certificate warning: do not click through it, because the warning is the only thing telling you that you reached your own server.
 
+On the Mac that runs Vaulthalla, one command trusts the CA there:
+
+```bash
+sudo vh setup caddy --trust
+```
+
+For every other device, copy the CA certificate to it and install it: [Install It](#install-it).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -62,8 +70,8 @@ macOS asks for confirmation. Safari, Chrome and most apps use the System keychai
 
 :::tab[iPhone and iPad]{value="ios"}
 1. Send the `.crt` to the device (AirDrop or Mail) and open it. iOS says a profile was downloaded.
-2. Open **Settings → General → VPN & Device Management**, select the profile and choose **Install**.
-3. Open **Settings → General → About → Certificate Trust Settings** and turn on full trust for the Vaulthalla CA.
+2. Open **Settings › General › VPN & Device Management**, select the profile and choose **Install**.
+3. Open **Settings › General › About › Certificate Trust Settings** and turn on full trust for the Vaulthalla CA.
 
 Step 3 is easy to miss: without it, the certificate is installed but not trusted.
 :::
@@ -90,13 +98,13 @@ Edge and Chrome use the Windows store.
 :::
 
 :::tab[Android]{value="android"}
-**Settings → Security → More security settings → Encryption & credentials → Install a certificate → CA certificate**, then pick the file. The menu names vary by vendor.
+**Settings › Security › More security settings › Encryption & credentials › Install a certificate › CA certificate**, then pick the file. The menu names vary by vendor.
 
 Android trusts user-installed CAs in Chrome, but many apps ignore them by design.
 :::
 
 :::tab[Firefox]{value="firefox"}
-Firefox on macOS and Windows trusts certificates from the system store when `security.enterprise_roots.enabled` is on (the default there). Otherwise import it: **Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import**, and tick "Trust this CA to identify websites".
+Firefox on macOS and Windows trusts certificates from the system store when `security.enterprise_roots.enabled` is on (the default there). Otherwise import it: **Settings › Privacy & Security › Certificates › View Certificates › Authorities › Import**, and tick "Trust this CA to identify websites".
 :::
 
 :::
@@ -104,6 +112,16 @@ Firefox on macOS and Windows trusts certificates from the system store when `sec
 ## Name Resolution
 
 Trust is only half of it: the device must also resolve `vault.home.arpa` to the Mac. Add a DNS record (A or AAAA) for it on your router or local DNS server. On the Mac itself, `sudo vh setup caddy --hosts-entry` adds a marked `/etc/hosts` line for testing.
+
+## If The Browser Still Warns
+
+::docs-table[Trust problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The warning is still there on iPhone or iPad | The profile is installed but not trusted. | Turn on full trust under **Settings › General › About › Certificate Trust Settings**. |
+| Firefox or a Chromium snap still warns on Linux | The browser keeps its own certificate store. | Import the certificate in the browser: see the Firefox tab above. |
+| The name doesn't load at all | The device can't resolve it. | Add a DNS record: see [Name Resolution](#name-resolution). |
+| The warning appeared after a hostname or CA change | The name is outside the CA's constraints, or Vaulthalla created a new CA. | Install the new certificate: see [When The CA Changes](#when-the-ca-changes). |
 
 ## When The CA Changes
 
@@ -123,4 +141,10 @@ sudo rm /usr/local/share/ca-certificates/vaulthalla-local-ca.crt
 sudo update-ca-certificates --fresh
 ```
 
-On iPhone and iPad, remove the profile in **Settings → General → VPN & Device Management**. On Windows, use `certmgr.msc` → Trusted Root Certification Authorities. The certificate's common name starts with `Vaulthalla Local CA`, followed by the hostname and the date it was created.
+On iPhone and iPad, remove the profile in **Settings › General › VPN & Device Management**. On Windows, use `certmgr.msc` → Trusted Root Certification Authorities. The certificate's common name starts with `Vaulthalla Local CA`, followed by the hostname and the date it was created.
+
+:::related
+- [Serve Vaulthalla With Caddy](/https/caddy#internal-names-with-the-vaulthalla-ca) How the Vaulthalla CA is created and scoped.
+- [HTTPS And Reverse Proxies](/https) Internal and public deployments compared.
+- [macOS Troubleshooting](/macos/troubleshooting#https-through-caddy) Quick checks for Caddy problems.
+:::

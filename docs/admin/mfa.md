@@ -26,6 +26,19 @@ anything (see [HIPAA And Other Frameworks](#hipaa-and-other-frameworks)).
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Quick answer
+
+::docs-table[Common MFA tasks]{kind="generic"}
+| I want to | Do this |
+| --- | --- |
+| Require MFA for every administrator | Nothing: `auth.mfa.policy` is `admins` by default. Change it under **Settings › Security › Multi-factor sign-in** ([Policy And Defaults](#policy-and-defaults)). |
+| Require MFA for everyone | Set `auth.mfa.policy` to `all`. |
+| Require MFA for one account | `vh user mfa require <user>`, or **Users › a user › Require MFA**. |
+| Sign in after losing my phone or passkey | Use another factor, or a recovery code ([Recovery](#recovery)). |
+| Let a user back in who lost every factor | **Users › a user › Sign-in factors › Reset MFA**, or `vh user mfa reset <user> --reason "…"` ([Recovery](#recovery)). |
+| Recover as the sole super admin | `vh user mfa reset <user>` on the server, as your own Linux user, never with `sudo` ([Admin reset and the CLI](#admin-reset-and-the-cli)). |
+| Use passkeys | Set `auth.webauthn.rp_id` to a host name ([Passkeys](#passkeys)). |
+
 ## Policy And Defaults
 
 Set the policy under **Settings › Security › Multi-factor sign-in** or in `config.yaml`
@@ -131,6 +144,7 @@ auth:
 Right before a sensitive change in the web console, a dialog asks for your passkey, or your password together with a
 code from your authenticator app. The changes are grouped into *families*:
 
+::docs-table[Step-up families]{kind="generic"}
 | Family | Examples of what asks | How long it covers |
 | --- | --- | --- |
 | `account.credentials` | Changing a password, adding or removing a passkey or authenticator app, replacing recovery codes, resetting another account's MFA | `step_up_ttl_seconds` |
@@ -154,6 +168,7 @@ code from your authenticator app. The changes are grouped into *families*:
 
 ## Recovery
 
+::docs-table[Ways back from a lost factor]{kind="generic"}
 | What was lost | The way back |
 | --- | --- |
 | One factor, another remains | Sign in with the other, remove the lost one in **Account › Security**, and revoke a lost Mac in **Devices**. |
@@ -253,5 +268,12 @@ before relying on them.
   confirm something. A passkey signs the challenge, not the dialog text.
 - **An authorized administrator.** MFA resets are audited and need a step-up; they are not prevented.
 - **The first factor of a new account.** Whoever first completes enrollment with the correct password owns that
-  factor. Keep the generated super-admin password file private.
+  factor. Keep the generated super admin password file private.
 - **What a device does with keys it receives.** The server can't prove Desktop stored an exported key in 1Password.
+
+:::related
+- [Users, Groups And Roles](/admin/users-groups-roles) Who may reset another account's factors.
+- [Audit Trail](/admin/audit-trail#reconstruct-an-mfa-recovery) Follow an MFA recovery event by event.
+- [Paired Devices](/admin/devices) Approvals, key-backup grants and revoking a lost Mac.
+- [Configuration](/reference/configuration#multi-factor-sign-in-mfa) The `auth.mfa` and `auth.webauthn` keys.
+:::

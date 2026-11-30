@@ -15,23 +15,53 @@ tags:
 S3/R2 vaults use an upstream S3/R2 bucket as Vaulthalla storage. Vaulthalla connects to the external provider bucket with an upstream provider credential, stores or indexes file bodies according to the vault sync policy, and keeps local metadata in PostgreSQL.
 
 :::callout[Upstream storage, not downstream client access]{variant="info"}
-This page is about upstream S3/R2 storage: the external provider bucket Vaulthalla uses as a vault backend. If you want AWS CLI, rclone, MinIO mc, SDKs, or apps to talk to Vaulthalla using the S3 protocol, use [S3 Gateway](/s3-gateway) instead.
+This page is about upstream S3/R2 storage: the external provider bucket Vaulthalla uses as a vault backend. If you want AWS CLI, rclone, MinIO mc, SDKs, or apps to talk to Vaulthalla using the S3 protocol, use the [S3 gateway](/s3-gateway) instead.
 :::
 
-:::toc[On this page]{depth="3" theme="compact"}
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
-## Upstream Versus Downstream S3
+## Quick Start
 
-| Concept | Upstream S3/R2 Vault | Downstream S3 Gateway |
-| --- | --- | --- |
-| Who connects? | Vaulthalla -> provider | S3 client -> Vaulthalla |
-| Credential type | `vh api-key` upstream provider credential | `vh s3-gateway creds` inbound gateway credential |
-| Bucket meaning | External AWS/R2 bucket | Vaulthalla gateway bucket bound to a vault |
-| Encryption | Upstream object encryption setting | Client-visible S3 protocol; Vaulthalla storage encryption still applies |
-| Sync | Controls provider side effects | Gateway mutates Vaulthalla; sync owns upstream side effects |
+You need a bucket in AWS S3, Cloudflare R2 or another S3-compatible provider. To have Vaulthalla create the bucket instead, see [Managed Upstream Buckets](/vaults/upstream-buckets).
 
-Use an upstream S3/R2 vault when Vaulthalla should store vault data in AWS S3, Cloudflare R2, or another compatible provider. Use S3 Gateway when downstream clients should access Vaulthalla through the S3 protocol.
+:::steps
+
+### Save the provider credential
+
+```bash
+vh api-key create r2-main \
+  --access <access-key> \
+  --secret <secret-key> \
+  --provider cloudflare-r2 \
+  --endpoint https://<account-id>.r2.cloudflarestorage.com
+```
+
+Vaulthalla validates the credential when it is created. For AWS, use `--provider aws --endpoint https://s3.amazonaws.com --region us-east-1`; more in [Upstream Provider Credentials](#upstream-provider-credentials).
+
+### Create the vault
+
+```bash
+vh vault create archive \
+  --s3 \
+  --api-key r2-main \
+  --bucket vaulthalla-archive \
+  --sync-strategy cache \
+  --encrypt
+```
+
+### Check it
+
+```bash
+vh vault sync info archive
+vh vault sync dry-run archive
+```
+
+`info` shows the sync policy and remote-index state; `dry-run` builds a plan from the local index only and prints the estimated request and traffic pressure. See [Sync](/vaults/sync#dry-run).
+
+:::
+
+Some providers answer `AccessDenied` to broad bucket-list checks even when the credential is valid for your bucket. Grant what [Minimum Upstream Bucket Permissions](#minimum-upstream-bucket-permissions) lists, then test with a dry-run.
 
 ## Upstream Provider Credentials
 
@@ -43,7 +73,7 @@ Backblaze B2, whose buckets always keep every version, it also sets how long old
 See [Managed Upstream Buckets](/vaults/upstream-buckets) and [Event-Driven Sync](/vaults/event-sync).
 :::
 
-Create an upstream provider credential before creating the vault:
+Create an upstream provider credential before creating the vault. Cloudflare R2:
 
 ```bash
 vh api-key create r2-main \
@@ -53,7 +83,7 @@ vh api-key create r2-main \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
 
-AWS-style example:
+AWS:
 
 ```bash
 vh api-key create aws-main \
@@ -92,19 +122,18 @@ vh vault create archive \
   --encrypt
 ```
 
-Useful options:
-
-| Option | Purpose |
-| --- | --- |
-| `--api-key` | Upstream provider credential name or id. |
-| `--bucket` | Upstream S3/R2 bucket name. |
-| `--storage-tier` or `--storage-class` | Provider storage class such as `standard`, `standard_ia`, or `infrequent_access`. |
-| `--sync-strategy` | `cache`, `sync`, or `mirror`. Without it, the vault gets `vaults.s3.default_remote_sync_strategy` from `config.yaml` (`cache`). |
-| `--on-sync-conflict` | S3 conflict policy: `keep_local`, `keep_remote`, `keep_newest`, or `ask`. Without it, the vault gets `vaults.s3.default_remote_conflict_policy` (`ask`: a file changed on both sides waits for `vh sync resolve` or the console; see [Sync](/vaults/sync#resolving-conflicts)). |
-| `--encrypt` | Encrypt upstream object bodies before upload. |
-| `--no-encrypt` | Store upstream object bodies without Vaulthalla encryption. |
-| `--interval` | Sync interval. |
-| `--owner` | Create for a specific owner where permitted. |
+::docs-table[vh vault create options for S3/R2 vaults]{kind="options"}
+| Option | Type | Default | Summary |
+| --- | --- | --- | --- |
+| `--api-key` | `name\|id` | | Upstream provider credential. |
+| `--bucket` | `name` | | Upstream S3/R2 bucket name. |
+| `--storage-tier`, `--storage-class` | `class` | | Provider storage class such as `standard`, `standard_ia`, or `infrequent_access`. |
+| `--sync-strategy` | `cache\|sync\|mirror` | `vaults.s3.default_remote_sync_strategy` (`cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
+| `--on-sync-conflict` | `keep_local\|keep_remote\|keep_newest\|ask` | `vaults.s3.default_remote_conflict_policy` (`ask`) | Under `ask`, a file changed on both sides waits for `vh sync resolve` or the console; see [Sync](/vaults/sync#resolving-conflicts). |
+| `--encrypt` | `flag` | | Encrypt upstream object bodies before upload. |
+| `--no-encrypt` | `flag` | | Store upstream object bodies without Vaulthalla encryption. |
+| `--interval` | `duration` | | Sync interval. |
+| `--owner` | `user` | | Create for a specific owner where permitted. |
 
 ## Attaching A Bucket To A Local Vault
 
@@ -161,7 +190,7 @@ What to know:
 - A vault's recovery recipients carry over: their key envelopes are copied into the bucket before the switch.
 - An S3 gateway bucket bound to the vault keeps working and serves the vault as a cached remote from then on.
 - Attaching a bucket is decided by a person: it isn't available to agents.
-- The web console has the same flow under **Vault → Settings → Remote storage**: choose a credential and an empty
+- The web console has the same flow under **Vault › Settings › Remote storage**: choose a credential and an empty
   bucket, follow the progress, and abort or resume from there.
 
 ## Detaching A Bucket From A Vault
@@ -204,8 +233,8 @@ What to know:
 - Provider versioning as the vault's recovery mode becomes local snapshots; queued uploads of earlier versions are
   dropped (the versions stay local recovery points).
 - An S3 gateway bucket bound to the vault serves it as a local bucket from then on.
-- Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault → Settings
-  → Remote storage**, with a step-up confirmation.
+- Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault › Settings
+  › Remote storage**, with a step-up confirmation.
 
 ## Remote Access
 
@@ -218,8 +247,9 @@ vh vault remote access finance --set none
 vh vault remote access finance --set full
 ```
 
+::docs-table[Remote access levels]{kind="terms"}
 | Access | What the vault does |
-|---|---|
+| --- | --- |
 | `full` | Everything, as usual. |
 | `read-only` | Files are read and fetched from the bucket as before, but nothing is uploaded, deleted or published there. The vault's sync passes are skipped (recorded as `skipped: remote read-only`); changes made on this server are kept and go up with the first pass once access is full again. A key rotation waits. |
 | `none` | No request goes to the bucket at all. Files with a copy on this server keep working; files without one can't be opened (`remote_unavailable`). |
@@ -268,8 +298,9 @@ versions, and whether a read pinned to an ETag (`If-Match` on GET) is honoured.
 On a bucket without conditional writes that keeps object versions (Backblaze B2, whose buckets keep every version by
 default), the probe reports `version_log`:
 
+::docs-table[Vaults on a bucket without conditional writes]{kind="generic"}
 | Vault | What happens |
-|---|---|
+| --- | --- |
 | Without upstream encryption (`--no-encrypt`) | Works. Its index is written without conditions; one server writes it, and only its current version is ever read (so a whole-bucket history rule is safe for it). |
 | Encrypting, created before release 1.22 (`path_v0`) | Works, as before: its index is written without conditions. It can be moved to opaque storage there (`vh vault migrate-layout`). |
 | Encrypting, opaque storage (`opaque_v1`) | Works. The encrypted manifest's root is written as a new version of `.vaulthalla/root` on each publish, and the server lists the root's versions once to confirm its own version is the one that counts. Restarts, `vh vault recover`, recovery recipients and key rotation work as on any other bucket. |
@@ -291,11 +322,16 @@ What changes for an opaque vault on such a bucket:
   that reaches `.vaulthalla/`.
 - **One server per vault.** A vault restored elsewhere with `vh vault recover` takes the vault over: the old server,
   if it still runs, stops publishing the vault's manifest and alerts its operators (`manifest_superseded`).
-- **New alerts** (operator notifications, and the vault's sync stalls until someone looks):
-  `manifest_order_violation` (the provider listed the root's versions in a different order than before, so the server
-  can no longer tell which root counts), `manifest_superseded` (above), `manifest_publish_mode_mismatch` (another
-  server published the vault's root in the other mode). A publish whose own root version doesn't appear in the
-  listing within about 15 seconds stays pending (`listing_lag` in the stall reason) and the next pass completes it.
+- **New alerts** raise operator notifications, and the vault's sync stalls until someone looks (table below). A publish
+  whose own root version doesn't appear in the listing within about 15 seconds stays pending (`listing_lag` in the
+  stall reason) and the next pass completes it.
+
+::docs-table[Manifest alerts on a bucket without conditional writes]{kind="errors"}
+| Code | Meaning |
+| --- | --- |
+| `manifest_order_violation` | The provider listed the root's versions in a different order than before, so the server can no longer tell which root counts. |
+| `manifest_superseded` | Another server took the vault over with `vh vault recover`; this one stops publishing the manifest. |
+| `manifest_publish_mode_mismatch` | Another server published the vault's root in the other mode. |
 
 A bucket that neither honours conditional writes nor keeps versions is `insufficient`: creating an encrypting vault on
 it is refused (`bucket_capability_insufficient`), as are moving one there and a layout migration onto it. An existing
@@ -310,13 +346,14 @@ every vault using it probe again.
 
 ## Sync Strategies
 
-| Strategy | Behavior |
+::docs-table[Sync strategies at a glance]{kind="terms"}
+| Strategy | Meaning |
 | --- | --- |
 | `cache` | Keep a local cache and index remote-only objects without downloading every body up front. Bodies are fetched as needed. |
 | `sync` | Two-way synchronization between local and remote state. |
 | `mirror` | Local-to-remote mirror behavior. Remote changes are not treated as authoritative local changes. |
 
-See [Sync](/vaults/sync) before enabling a strategy on an existing upstream bucket.
+These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
 
 ## Storage Tiers
 
@@ -338,6 +375,19 @@ The Vaults page exposes the same major upstream S3/R2 settings:
 - Sync enabled state.
 
 Use the web console for interactive setup and `vh vault sync info <vault>` for a scriptable view of the resulting policy.
+
+## Upstream Versus Downstream S3
+
+::docs-table[Upstream S3/R2 vault versus downstream S3 gateway]{kind="generic"}
+| Concept | Upstream S3/R2 vault | Downstream S3 gateway |
+| --- | --- | --- |
+| Who connects? | Vaulthalla -> provider | S3 client -> Vaulthalla |
+| Credential type | `vh api-key` upstream provider credential | `vh s3-gateway creds` inbound gateway credential |
+| Bucket meaning | External AWS/R2 bucket | Vaulthalla gateway bucket bound to a vault |
+| Encryption | Upstream object encryption setting | Client-visible S3 protocol; Vaulthalla storage encryption still applies |
+| Sync | Controls provider side effects | Gateway mutates Vaulthalla; sync owns upstream side effects |
+
+Use an upstream S3/R2 vault when Vaulthalla should store vault data in AWS S3, Cloudflare R2, or another compatible provider. Use the S3 gateway when downstream clients should access Vaulthalla through the S3 protocol.
 
 ## Expose This Vault Through S3 Gateway
 

@@ -15,9 +15,23 @@ Use this guide after Vaulthalla is installed but an operator workflow is failing
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Find Your Problem
+
+::docs-table[Where to look]{kind="problems"}
+| Symptom | Likely cause | Go to |
+| --- | --- | --- |
+| `vh` says permission denied | Your account isn't in the service's group, or isn't mapped to a Vaulthalla user. | [CLI Permission Error](#cli-permission-error) |
+| Login works but pages are empty | The daemon or the WebSocket path is down, or the account's roles are missing. | [Web Login Works But Pages Are Empty](#web-login-works-but-pages-are-empty) |
+| A preview, download or media stream fails | A role or share link lacks the operation, a converter is missing, or an integrity check failed. | [Previews And Media](#previews-and-media) |
+| An S3/R2 vault can't connect | Wrong endpoint, provider, bucket, credentials or region, or a budget blocks it. | [S3/R2 Vault Cannot Connect](#s3r2-vault-cannot-connect) |
+| Sync does nothing | A budget, a stale index, a conflict policy or an archive-tier object stops it. | [Sync Stalled](#sync-stalled) |
+| Work is blocked by cost control | A request budget or price budget is enforcing. | [Cost Control Blocks Work](#cost-control-blocks-work) |
+| A share link fails | The link is disabled, the operation isn't granted, or email delivery fails. | [Share Link Does Not Work](#share-link-does-not-work) |
+| A backup indicator looks wrong | It is a policy or status signal, not proof a backup ran. | [Backup Readiness Looks Wrong](#backup-readiness-looks-wrong) |
+
 ## Fast Triage
 
-:::tabs{default="linux"}
+:::tabs{default="linux" sync="os"}
 
 :::tab[Linux]{value="linux"}
 ```bash
@@ -39,20 +53,13 @@ sudo tail -n 200 /Library/Logs/Vaulthalla/vaulthalla.log
 
 :::
 
-For vault sync:
+Then, for vault sync or for permissions:
 
-```bash
-vh vault sync info <vault>
-vh vault sync dry-run <vault>
-```
-
-For permissions:
-
-```bash
-vh user info <user>
-vh vault role list <vault>
-vh permissions --type vault
-```
+::docs-table[Triage commands]{kind="generic"}
+| Question | Commands |
+| --- | --- |
+| Why isn't a vault syncing? | `vh vault sync info <vault>` and `vh vault sync dry-run <vault>` |
+| Who can do what? | `vh user info <user>`, `vh vault role list <vault>` and `vh permissions --type vault` |
 
 ## CLI Permission Error
 
@@ -64,7 +71,7 @@ getent group vaulthalla
 ls -l /run/vaulthalla/cli.sock
 ```
 
-If group membership was just changed, refresh the session with `newgrp vaulthalla` or log out and back in. Then confirm the Vaulthalla user has the expected Linux UID mapping. On macOS, see [vh Says Permission Denied](/macos/troubleshooting#vh-says-permission-denied).
+If group membership was just changed, refresh the session with `newgrp vaulthalla` or log out and back in. Then confirm the Vaulthalla user has the expected Linux UID mapping (see [Linux Troubleshooting](/linux/troubleshooting#cli-cannot-connect)). On macOS, see [vh Says Permission Denied](/macos/troubleshooting#vh-says-permission-denied).
 
 ## Web Login Works But Pages Are Empty
 
@@ -76,7 +83,9 @@ journalctl -u vaulthalla.service -n 200
 sudo nginx -t
 ```
 
-If the dashboard loads but filesystem or vault data does not, check the user's admin role, vault role, and group membership.
+On macOS, use the macOS commands from [Fast Triage](#fast-triage) instead of `nginx -t`.
+
+If the console loads but file or vault data does not, check the user's admin role, vault role, and group membership.
 
 If the console keeps showing its reconnecting state and the journal has `Connection limit (websocket_server.max_connections = N) reached`, every WebSocket slot is taken (each open console tab and public share page holds one). Close idle tabs or raise `websocket_server.max_connections`.
 
@@ -93,6 +102,17 @@ Then search the daemon log for the failing request:
 ```bash
 journalctl -u vaulthalla.service -n 500 | grep -Ei 'HttpHandler|IntegrityRegistry|DerivedStore|HttpServer'
 ```
+
+### Preview Errors At A Glance
+
+::docs-table[Preview and media errors]{kind="errors"}
+| Code | Meaning |
+| --- | --- |
+| `503` `converter_unavailable` | The converter helper is missing or can't run. See [Converter Unavailable](#converter-unavailable). |
+| `422` `conversion_failed` | The helper rejected the file, hit a limit or crashed. See [STEP Conversion Or Media Transcode Failed](#step-conversion-or-media-transcode-failed). |
+| `503` with `Retry-After` | The conversion queue, render slots or preview connections are full. It clears on its own. |
+| `503` `content_unavailable` | A cloud file's bytes aren't cached and the server may not fetch them. See [Content Unavailable For Cloud Files](#content-unavailable-for-cloud-files). |
+| `500` `integrity_failed` | The file failed its AES-GCM check. See [Integrity Failures](#integrity-failures). |
 
 ### Converter Unavailable
 
@@ -165,15 +185,16 @@ vh vault sync info <vault>
 vh vault sync dry-run <vault>
 ```
 
-Common stall causes:
-
-- Request budget exceeded.
-- Price budget enforcement denied the run.
-- Remote index is stale.
-- Manifest conflict repeated.
-- Archive-tier object needs provider restore.
-- Missing encryption metadata for an encrypted remote object.
-- Conflict policy requires operator decision.
+::docs-table[Common stall causes]{kind="generic"}
+| Cause | Where to look |
+| --- | --- |
+| Request budget exceeded | `vh vault sync info <vault>`; see [Cost Control Blocks Work](#cost-control-blocks-work) |
+| Price budget enforcement denied the run | `vh pricing budget status`; see [Cost Control Blocks Work](#cost-control-blocks-work) |
+| Remote index is stale | [Remote Index Is Stale](#remote-index-is-stale) |
+| Manifest conflict repeated | The stall reason in `vh vault sync info <vault>` |
+| Archive-tier object needs provider restore | The provider's restore flow for that object |
+| Missing encryption metadata for an encrypted remote object | [Encrypted S3 Object Cannot Be Read](#encrypted-s3-object-cannot-be-read) |
+| Conflict policy requires operator decision | The vault's conflict policy |
 
 Raise only the limit or fix only the condition named in the stall reason.
 
@@ -251,11 +272,30 @@ Use [Backup And Recovery](/vaults/backup-and-recovery) to build and test a real 
 
 Before direct database edits, state deletion, or bucket rewrites:
 
-1. Stop affected services if needed.
-2. Back up PostgreSQL.
-3. Back up `/etc/vaulthalla`.
-4. Back up `/var/lib/vaulthalla`.
-5. Back up `/var/lib/swtpm/vaulthalla` if using software TPM.
-6. Export vault keys and internal secrets where possible.
+:::steps
 
+### Stop affected services if needed
+
+On Linux, `sudo systemctl stop vaulthalla.service`. On macOS, `sudo launchctl bootout system/sh.vaulthalla.server`.
+
+### Back up the database, configuration and state
+
+Back up PostgreSQL, `/etc/vaulthalla` and `/var/lib/vaulthalla`. On macOS the state and configuration are under `/Library/Application Support/Vaulthalla`. If you use a software TPM, back up `/var/lib/swtpm/vaulthalla` too.
+
+### Export vault keys and internal secrets
+
+Export them where possible: see [Backup And Recovery](/vaults/backup-and-recovery).
+
+:::
+
+:::callout[Repair without recovery material can lose data]{variant="warning"}
 Manual repair without recovery material can convert a recoverable fault into data loss.
+:::
+
+:::related
+- [Linux Troubleshooting](/linux/troubleshooting) Package, services, database, TPM, nginx and FUSE.
+- [macOS Troubleshooting](/macos/troubleshooting) Installer, launchd, database, CLI and Caddy.
+- [Server Health](/admin/health) What the console's health findings mean.
+- [Mirroring](/mirroring) Linked servers and mirrored vaults.
+- [Backup And Recovery](/vaults/backup-and-recovery) Build and test a real recovery set.
+:::

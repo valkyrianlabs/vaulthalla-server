@@ -12,13 +12,45 @@ tags:
 
 # S3 Gateway Cost Controls
 
-Gateway cost controls extend Vaulthalla's S3/R2 price-budget model with budgets tied to inbound gateway credentials. They are separate from the upstream request budgets and provider/vault/global price budgets used by sync.
+Gateway cost controls extend Vaulthalla's S3/R2 price-budget model with budgets tied to inbound gateway credentials. They are separate from the upstream request budgets and provider/vault/global price budgets used by sync ([Cost Control](/cost-control)).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Set A Budget
+
+```bash
+# Monthly spend cap per key. Key-wide caps are admin-managed.
+vh s3-gateway budget set-key backup \
+  --monthly 5 \
+  --mode enforce \
+  --currency USD
+
+# Monthly spend cap for one key/vault pair.
+vh s3-gateway budget set-key-vault backup \
+  --vault archive \
+  --monthly 2 \
+  --mode enforce \
+  --currency USD
+
+vh s3-gateway budget status --key backup
+vh s3-gateway budget ledger --key backup --limit 50
+```
+
+`status` reports the budget's status; `ledger` lists recent ledger rows, which [Denial Behavior](#denial-behavior) explains how to read.
+
+When `--mode` (or the web console's mode) is omitted, a gateway key budget enforces its cap, and the catalog age limit defaults to 43200 seconds. Both surfaces use the same defaults.
+
+Disable a policy:
+
+```bash
+vh s3-gateway budget disable-key backup
+vh s3-gateway budget disable-key-vault backup --vault archive
+```
+
 ## Gateway Budget Scopes
 
+::docs-table[Gateway budget scopes]{kind="terms"}
 | Scope | Purpose |
 | --- | --- |
 | `gateway_credential` | Monthly cap for one inbound gateway key across all gateway buckets. |
@@ -26,6 +58,7 @@ Gateway cost controls extend Vaulthalla's S3/R2 price-budget model with budgets 
 
 Modes match normal price budgets:
 
+::docs-table[Budget modes]{kind="terms"}
 | Mode | Behavior |
 | --- | --- |
 | `off` | Ignore the policy. |
@@ -53,43 +86,15 @@ When enabled, pure local buckets, remote-cache hits, metadata-only requests, and
 
 Synthetic local usage uses `s3_gateway.synthetic_local_request_cost_usd` and never creates provider, vault, or global upstream ledger rows.
 
-## CLI Examples
-
-```bash
-# Monthly spend cap per key. Key-wide caps are admin-managed.
-vh s3-gateway budget set-key backup \
-  --monthly 5 \
-  --mode enforce \
-  --currency USD
-
-# Monthly spend cap for one key/vault pair.
-vh s3-gateway budget set-key-vault backup \
-  --vault archive \
-  --monthly 2 \
-  --mode enforce \
-  --currency USD
-
-vh s3-gateway budget status --key backup
-vh s3-gateway budget ledger --key backup --limit 50
-```
-
-When `--mode` (or the web console's mode) is omitted, a gateway key budget enforces its cap, and the catalog age limit defaults to 43200 seconds. Both surfaces use the same defaults.
-
-Disable policies:
-
-```bash
-vh s3-gateway budget disable-key backup
-vh s3-gateway budget disable-key-vault backup --vault archive
-```
-
 ## Denial Behavior
 
-Price-budget enforcement returns S3 XML with:
+Budget enforcement returns S3 XML with these codes:
 
-| Budget failure | S3 code | HTTP status |
+::docs-table[Budget denial responses]{kind="errors"}
+| S3 code | HTTP status | When |
 | --- | --- | --- |
-| Gateway or upstream price budget exceeded | `AccessDenied` | 403 |
-| Upstream S3/R2 request budget exceeded | `SlowDown` | 503-style S3 throttling response |
+| `AccessDenied` | 403 | A gateway or upstream price budget is exceeded. |
+| `SlowDown` | 503-style S3 throttling response | An upstream S3/R2 request budget is exceeded. |
 
 Price-budget denial messages begin with `S3 gateway price budget exceeded` and include the blocking scope, policy id, window, limit, used-before amount, remaining-before amount, requested cost, currency, provider key, vault id, gateway credential id, operation, and request UUID.
 
@@ -101,3 +106,10 @@ Use budget status and ledger output to distinguish actual upstream use from synt
 vh s3-gateway budget status --key backup --vault archive
 vh s3-gateway budget ledger --key backup --limit 25
 ```
+
+:::related
+- [Credentials And Scopes](/s3-gateway/credentials-and-scopes) The keys that budgets attach to.
+- [Price Budgets](/cost-control/price-budgets) The provider, vault and global budgets gateway budgets build on.
+- [Request Budgets](/cost-control/request-budgets) The upstream request limits behind `SlowDown`.
+- [Setup](/s3-gateway/setup) The `synthetic_local_request_cost_usd` keys.
+:::

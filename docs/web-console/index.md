@@ -12,13 +12,16 @@ tags:
 
 # Web Console Workflows
 
-The Vaulthalla web console is the browser-based control surface for most operator tasks. It is not an arbitrary host shell. It sends authenticated WebSocket commands to the Vaulthalla daemon and exposes supported workflows through pages, forms, tables, and file actions.
+The Vaulthalla web console is the browser-based control surface for most operator tasks. It is not an arbitrary host shell. It sends authenticated WebSocket commands to the Vaulthalla daemon and exposes supported workflows through pages, forms, tables, and file actions. To open it for the first time, see [Web Console](/getting-started/web-console).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Web Console Versus CLI
 
+Find the page for a task, or the `vh` command that does the same.
+
+::docs-table[Web console pages and their CLI equivalents]{kind="generic"}
 | Task | Web console | CLI |
 | --- | --- | --- |
 | View runtime health | Health | `vh status` |
@@ -39,9 +42,9 @@ Use the CLI for lifecycle commands, recovery exports, automation, and host-local
 
 The Health area (formerly the dashboard) summarizes runtime health, filesystem activity, storage, operations, and trends. It can show setup advisories, such as an unbound CLI admin UID, without marking the whole runtime unhealthy.
 
-Health needs the `admin.stats.view` admin permission (held by the built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles). A vault's own statistics are shown to its owner and to admins with `view_stats` on that vault. `vh status` stays available to every local operator in the `vaulthalla` group: it is the host-level liveness check and works while the database is down, so it doesn't look up an account.
+Health needs the `admin.stats.view` admin permission (held by the built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles). Acknowledging and silencing findings needs `admin.stats.manage`. A vault's own statistics are shown to its owner and to admins with `view_stats` on that vault. `vh status` stays available to every local operator in the `vaulthalla` group: it is the host-level liveness check and works while the database is down, so it doesn't look up an account.
 
-Treat dashboard backup/recovery indicators as status signals. They do not prove a real backup has completed.
+Treat Health's backup and recovery indicators as status signals. They do not prove a real backup has completed.
 
 ## Filesystem
 
@@ -58,11 +61,7 @@ Typical actions include:
 
 If an action is missing or denied, check the user's vault role and any path overrides.
 
-See [File Previews](/web-console/previews) for what opens in the browser (images, PDFs, video and audio, 3D models, text and Markdown editing) and what preview-only share links allow.
-
-See [File Recovery](/web-console/recovery) for recovery history, restores, snapshots and provider versioning.
-
-See [Uploads](/web-console/uploads) for resumable uploads: part sizes, resuming after a reload, and what reverse proxies and Cloudflare need.
+Related pages: [File Previews](/web-console/previews), [File Recovery](/web-console/recovery) and [Uploads](/web-console/uploads), listed at the end of this page.
 
 ## Vault Management
 
@@ -119,13 +118,13 @@ vh vault sync dry-run <vault>
 
 **S3 gateway** manages the downstream S3-compatible protocol surface. Use it to check service readiness, create gateway credentials, bind gateway buckets, set gateway key and key/vault budgets, review ledger/status details, and copy client snippets.
 
-See [S3 Gateway](/s3-gateway) for endpoint setup, downstream client examples, credential scopes, bucket modes, budget behavior, and S3 operation semantics.
+[S3 Gateway](/s3-gateway) covers endpoint setup, downstream client examples, credential scopes, bucket modes, budget behavior, and S3 operation semantics.
 
 ## Shares
 
 The web console is the primary share workflow. It creates the one-time public URL or email-validated share URL, lets operators rotate links, and restricts share-mode file actions to the share role.
 
-See [Sharing](/sharing).
+Link options, limits and what recipients can do are in [Sharing](/sharing).
 
 ## Operator Email
 
@@ -148,3 +147,11 @@ Use `vh` instead of the web console for:
 - Vault key and internal secret exports.
 - Shell-based automation.
 - Recovery and low-level service troubleshooting.
+
+:::related
+- [File Previews](/web-console/previews) What opens in the browser (images, PDFs, video and audio, 3D models, text and Markdown editing) and what preview-only share links allow.
+- [File Recovery](/web-console/recovery) Recovery history, restores, snapshots and provider versioning.
+- [Uploads](/web-console/uploads) Resumable uploads: part sizes, resuming after a reload, and what reverse proxies and Cloudflare need.
+- [Sharing](/sharing) Share links created from **Files** and managed on **Shares**.
+- [Cost Control](/cost-control) Request budgets and price budgets.
+:::

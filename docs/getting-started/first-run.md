@@ -1,6 +1,6 @@
 ---
 title: First Run
-description: After installing on Linux or macOS - sign in, secure the admin account, confirm CLI access, serve HTTPS, create a vault and set up recovery.
+description: After installing on Linux or macOS - confirm CLI access, sign in, secure the admin account, serve HTTPS, create a vault and set up recovery.
 order: 20
 status: published
 tags:
@@ -11,7 +11,7 @@ tags:
 
 # First Run
 
-After installation, a few steps turn a fresh install into one you can rely on: secure the built-in `admin` account, confirm that `vh` works from your account, put the console behind HTTPS, create a vault, and set up recovery material before important data goes in.
+After installation, five steps turn a fresh install into one you can rely on: confirm that `vh` works from your account, sign in and change the built-in `admin` password, put the console behind HTTPS, create a vault, and set up recovery material before important data goes in.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -20,71 +20,67 @@ After installation, a few steps turn a fresh install into one you can rely on: s
 
 :::steps
 
-### Confirm the service is healthy
+### Confirm that vh works
+
+Run it from your own account, not with `sudo`:
 
 ```bash
 vh status
 ```
 
-`vh status` exits `0` when healthy, `1` degraded, `2` critical. If `vh` can't connect, see [CLI Access](#cli-access) below.
+`vh status` exits `0` when the service is healthy, `1` when degraded and `2` when critical. On macOS the installing user is already enrolled, so this works right away. On Linux it works if the installer enrolled you.
 
-### Sign in and change the admin password
+If `vh` reports a permission or socket error, see [Give Your Account CLI Access](#give-your-account-cli-access), then [Linux Troubleshooting](/linux/troubleshooting#cli-cannot-connect) or [macOS Troubleshooting](/macos/troubleshooting#vh-says-permission-denied).
 
-Each install generates its own `admin` password and keeps a plaintext copy readable only by root. Sign in with it, then change it (or keep it and delete the file).
+### Sign in as admin
 
-### Confirm CLI access
+Each install generates its own `admin` password and keeps a plaintext copy readable only by root. Read it, then open the console:
 
-Run `vh` from your own account, not with `sudo`.
-
-### Serve the console over HTTPS
-
-[nginx on Linux](/https/nginx), [Caddy on macOS](/https/caddy).
-
-### Create a vault and export its keys
-
-[Local Vaults](/vaults/local-vaults) or [S3 And R2 Vaults](/vaults/s3-r2-vaults), then [Backup And Recovery](/vaults/backup-and-recovery).
-
-:::
-
-## Sign In
-
-:::tabs{default="linux"}
-
-:::tab[Linux]{value="linux"}
 ```bash
-sudo cat /var/lib/vaulthalla/super_admin_initial_password
+sudo cat /var/lib/vaulthalla/super_admin_initial_password                                 # Linux
+sudo cat "/Library/Application Support/Vaulthalla/state/super_admin_initial_password"     # macOS
+open http://127.0.0.1:36968                                                               # macOS only
 ```
 
-Open `https://<host>/` (through the nginx site the package set up; your browser asks you to accept the host's local certificate the first time, see [nginx](/https/nginx#the-local-certificate)) and sign in as `admin`.
-:::
+On Linux, open `https://<host>/`. The package set up the nginx site for it. Your browser warns about the host's local certificate the first time: compare it with the SHA-256 fingerprint `sudo vh setup nginx` prints, then accept it (see [The Local Certificate](/https/nginx#the-local-certificate)).
 
-:::tab[macOS]{value="macos"}
-```bash
-sudo cat "/Library/Application Support/Vaulthalla/state/super_admin_initial_password"
-open http://127.0.0.1:36968
-```
+On macOS without HTTPS, the console answers only on the Mac itself.
 
-Without HTTPS the console answers only on the Mac itself. Sign in as `admin`.
-:::
+Sign in as `admin` with the password from the file. More about signing in and the console's areas: [Web Console](/getting-started/web-console#first-login).
 
-:::
+### Change the admin password
 
-Then change the password from the account bound to `admin`:
+From the account bound to `admin`, without `sudo`:
 
 ```bash
 vh setup set-super-admin-password
 ```
 
-It asks for the new password and removes the plaintext copy. More about signing in, password policy and the console's areas: [Web Console](/getting-started/web-console#first-login).
+The command asks for the new password and removes the plaintext copy. Until you change the password or delete the file, the console shows the super admin a warning. Changing it in the console works too.
 
-## CLI Access
+### Serve the console over HTTPS
 
-`vh` talks to the daemon over a local socket that only members of the service's group can open, and maps each caller to a Vaulthalla user by uid.
+Linux: [nginx](/https/nginx), through `sudo vh setup nginx`. macOS: [Caddy](/https/caddy), through `sudo vh setup caddy`. For a private network name or a public domain, see [HTTPS And Reverse Proxies](/https).
 
-:::tabs{default="linux"}
+### Create a vault and export its keys
 
-:::tab[Linux]{value="linux"}
-The socket is `/run/vaulthalla/cli.sock` and the group is `vaulthalla`. If the installer didn't enroll you:
+Create a [local vault](/vaults/local-vaults) or an [S3/R2 vault](/vaults/s3-r2-vaults) (an S3/R2 vault needs an API key first). Then export keys and plan backups: [Backup And Recovery](/vaults/backup-and-recovery).
+
+:::
+
+## Give Your Account CLI Access
+
+`vh` talks to the daemon over a local socket that only members of the service's group can open, and maps each caller to a Vaulthalla user by uid. Day-to-day commands (`vh vault`, `vh user`, `vh api-key`, `vh vault sync`) need no `sudo`. Only lifecycle commands do: [CLI Guide](/cli#lifecycle-commands).
+
+::docs-table[CLI access on each platform]{kind="generic"}
+| Item | Linux | macOS |
+| --- | --- | --- |
+| Socket | `/run/vaulthalla/cli.sock` | `/Library/Application Support/Vaulthalla/run/cli.sock` |
+| Group | `vaulthalla` | `_vaulthalla` |
+| Who is enrolled | The user chosen at install (the interactive installer asks, or `--assign-user`) | The installing user, bound to `admin` |
+| More users | [CLI Access on Linux](/linux/administration#cli-access) | [CLI Access on macOS](/macos/administration#cli-access) |
+
+On Linux, if the installer didn't enroll you:
 
 ```bash
 sudo usermod -aG vaulthalla "$USER"
@@ -92,23 +88,13 @@ newgrp vaulthalla
 vh setup assign-admin
 ```
 
-`vh setup assign-admin` binds `admin` to your Linux UID when it is still unbound. Until someone claims it, the first non-root user to reach the socket can. Details: [CLI Access on Linux](/linux/administration#cli-access).
-:::
-
-:::tab[macOS]{value="macos"}
-The socket is `/Library/Application Support/Vaulthalla/run/cli.sock` and the group is `_vaulthalla`. The installer enrolled you and bound you to `admin`, so `vh` works right away. To add other local users: [CLI Access on macOS](/macos/administration#cli-access).
-:::
-
-:::
-
-Day-to-day commands (`vh vault`, `vh user`, `vh api-key`, `vh vault sync`) need no `sudo`. Only lifecycle commands do: [CLI Guide](/cli#lifecycle-commands).
+`vh setup assign-admin` binds `admin` to your Linux UID when it is still unbound. Until someone claims it, the first non-root user to reach the socket can.
 
 ## Database
 
-:::tabs{default="linux"}
+On macOS there is nothing to do: the package runs its own PostgreSQL 16 cluster, private to Vaulthalla, and set it up at install time. See [The Bundled Database](/macos/administration#the-bundled-database).
 
-:::tab[Linux]{value="linux"}
-The package bootstraps a local PostgreSQL database when one is installed and healthy. If you skipped it (`VH_SKIP_DB_BOOTSTRAP=1`) or use a remote database:
+On Linux, the package bootstraps a local PostgreSQL database when one is installed and healthy. If you skipped it (`VH_SKIP_DB_BOOTSTRAP=1`) or use a remote database:
 
 ```bash
 sudo vh setup db
@@ -117,17 +103,12 @@ sudo vh setup remote-db --host db.example.com --port 5432 --user vaulthalla \
 ```
 
 See [Local PostgreSQL Bootstrap](/linux/installation#local-postgresql-bootstrap).
+
+:::related
+- [Create a local vault](/vaults/local-vaults) Add storage on this host.
+- [Create an S3/R2 vault](/vaults/s3-r2-vaults) Sync with a bucket.
+- [Share files](/sharing) Links for people without accounts.
+- [Users, groups and roles](/admin/users-groups-roles) Add people and decide what they can reach.
+- [Backup and recovery](/vaults/backup-and-recovery) Export vault keys before important data goes in.
+- [Filesystem access](/vaults/filesystem-access) On Linux, browse vaults through the FUSE mount.
 :::
-
-:::tab[macOS]{value="macos"}
-Nothing to do: the package runs its own PostgreSQL 16 cluster, private to Vaulthalla, and set it up at install time. See [The Bundled Database](/macos/administration#the-bundled-database).
-:::
-
-:::
-
-## Next Steps
-
-- [Create a local vault](/vaults/local-vaults) or [an S3/R2 vault](/vaults/s3-r2-vaults) (an S3/R2 vault needs an API key first).
-- [Share files](/sharing) and [add users and roles](/admin/users-groups-roles).
-- [Export vault keys and plan backups](/vaults/backup-and-recovery) before putting important data in.
-- On Linux, browse vaults through the [FUSE mount](/vaults/filesystem-access).

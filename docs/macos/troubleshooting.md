@@ -35,7 +35,7 @@ The last command changes nothing: on a healthy install it ends with `0 change(s)
 
 Packages from 1.18.0 are signed and notarized and open normally; if macOS still says it can't verify the developer, the download is not the published file. Check it against its `.sha256` and with `spctl --assess --type install -v <pkg>` (it should say `source=Notarized Developer ID`), and download it again from the [GitHub releases](https://github.com/valkyrianlabs/vaulthalla-server/releases).
 
-Packages before 1.18.0 are unsigned: the first time, open **System Settings → Privacy & Security** and choose **Open Anyway** next to the message about the package, then open it again. See [Install On macOS](/macos/installation#open-the-package).
+Packages before 1.18.0 are unsigned: the first time, open **System Settings › Privacy & Security** and choose **Open Anyway** next to the message about the package, then open it again. See [Install On macOS](/macos/installation#open-the-package).
 
 ## The Installation Failed
 
@@ -45,14 +45,15 @@ Installer reports "The installation failed" when the package's post-install prov
 grep -E 'postinstall|preinstall' /var/log/install.log | tail -40
 ```
 
-| Message | Meaning and fix |
-| --- | --- |
-| `an existing _vaulthalla account doesn't match what this script creates (…)` | An account with that name exists with different settings (listed in the parentheses). Inspect it with `dscl . -read /Users/_vaulthalla`. Vaulthalla never adopts or changes an account it didn't create. |
-| `a user named 'vaulthalla' already exists` / `a group named 'vaulthalla' already exists` | Another account already uses the alias the service needs. |
-| `… exists, owned by … (expected _vaulthalla:_vaulthalla); refusing to take it over` | A directory under `/Library/Application Support/Vaulthalla` belongs to someone else. |
-| `… is a symlink; refusing to use it` | A path the service owns was replaced by a symlink. |
-| `…/postgres/data exists but is not a PostgreSQL cluster` | Leftovers in the database directory. Move them aside. |
-| `the bundled PostgreSQL did not come up` | See [The Database Doesn't Start](#the-database-doesnt-start). |
+::docs-table[Installer failures]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `an existing _vaulthalla account doesn't match what this script creates (…)` | An account with that name exists with different settings (listed in the parentheses). Vaulthalla never adopts or changes an account it didn't create. | Inspect it with `dscl . -read /Users/_vaulthalla`. |
+| `a user named 'vaulthalla' already exists` / `a group named 'vaulthalla' already exists` | Another account already uses the alias the service needs. | Resolve the conflicting account, then install again. |
+| `… exists, owned by … (expected _vaulthalla:_vaulthalla); refusing to take it over` | A directory under `/Library/Application Support/Vaulthalla` belongs to someone else. | Correct the owner or move the directory aside, then install again. |
+| `… is a symlink; refusing to use it` | A path the service owns was replaced by a symlink. | Replace the symlink with the directory it stands in for, then install again. |
+| `…/postgres/data exists but is not a PostgreSQL cluster` | Leftovers in the database directory. | Move them aside, then install again. |
+| `the bundled PostgreSQL did not come up` | The database failed to start. | See [The Database Doesn't Start](#the-database-doesnt-start). |
 
 After fixing the cause, install the package again; provisioning picks up where it stopped.
 
@@ -94,9 +95,12 @@ sudo -u _vaulthalla /usr/local/libexec/vaulthalla/postgresql/bin/pg_isready \
 sudo tail -n 60 /Library/Logs/Vaulthalla/postgres.log
 ```
 
-- **Port 36971 in use:** another program holds it (`sudo lsof -nP -iTCP:36971 -sTCP:LISTEN`).
-- **"database files are incompatible" or a damaged cluster:** restore from a dump (see [Backup And Recovery](/vaults/backup-and-recovery)); never initialize over the data directory.
-- **The server can't authenticate after a restore:** the daemon's sealed password no longer matches the role. Set a new password on the role and hand it to the daemon through `run/db_password` (owned by `_vaulthalla`, mode `0600`); the daemon seals it on its next start.
+::docs-table[Database problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Port 36971 in use | Another program holds it. | Find it with `sudo lsof -nP -iTCP:36971 -sTCP:LISTEN`. |
+| "database files are incompatible" or a damaged cluster | The cluster can't be opened. | Restore from a dump (see [Backup And Recovery](/vaults/backup-and-recovery)); never initialize over the data directory. |
+| The server can't authenticate after a restore | The daemon's sealed password no longer matches the role. | Set a new password on the role and hand it to the daemon through `run/db_password` (owned by `_vaulthalla`, mode `0600`); the daemon seals it on its next start. |
 
 The server also survives a database restart on its own: its connections reconnect once PostgreSQL is back, and when PostgreSQL starts after it (at boot), launchd retries the server until it can connect.
 
@@ -117,14 +121,15 @@ sudo vh setup caddy --status
 sudo tail -n 40 /Library/Logs/Vaulthalla/caddy.log
 ```
 
-| Symptom | Cause and fix |
-| --- | --- |
-| `port 443 is in use by …` | Another program listens on :80 or :443. Stop it, or bind Caddy to one address with `--listen`. |
-| The browser says the certificate isn't trusted (internal name) | The device doesn't trust the Vaulthalla CA yet. See [Trust The Vaulthalla CA](/https/client-trust). |
-| The hostname doesn't resolve | Add a DNS record on your router, or `--hosts-entry` for the Mac itself. |
-| A public certificate never arrives | Without `--dns-cloudflare`, Let's Encrypt must reach the Mac on ports 80/443 at that name. Check `caddy.log`, then try `--dns-cloudflare`. Rehearse with `--acme-staging` to avoid rate limits. |
-| `the generated configuration didn't validate; nothing was changed` | The working configuration is still in place. The lines before the message say why (for example, a malformed Cloudflare token). |
-| `has no Cloudflare DNS module` | The Caddy in use isn't the package's. Source builds use Homebrew's Caddy, which has no DNS providers. |
+::docs-table[Caddy problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `port 443 is in use by …` | Another program listens on :80 or :443. | Stop it, or bind Caddy to one address with `--listen`. |
+| The browser says the certificate isn't trusted (internal name) | The device doesn't trust the Vaulthalla CA yet. | [Trust The Vaulthalla CA](/https/client-trust). |
+| The hostname doesn't resolve | No DNS record points the name at the Mac. | Add a DNS record on your router, or `--hosts-entry` for the Mac itself. |
+| A public certificate never arrives | Without `--dns-cloudflare`, Let's Encrypt must reach the Mac on ports 80/443 at that name. | Check `caddy.log`, then try `--dns-cloudflare`. Rehearse with `--acme-staging` to avoid rate limits. |
+| `the generated configuration didn't validate; nothing was changed` | The generated configuration has a fault (for example, a malformed Cloudflare token). | The working configuration is still in place. The lines before the message say why. |
+| `has no Cloudflare DNS module` | The Caddy in use isn't the package's. Source builds use Homebrew's Caddy, which has no DNS providers. | Use the package's Caddy. |
 
 More in [Serve Vaulthalla With Caddy](/https/caddy#troubleshooting).
 
@@ -163,3 +168,11 @@ grep -E 'postinstall|preinstall' /var/log/install.log | tail -60
 ```
 
 The install acceptance checks that logs never contain the admin or database password; still, check anything you paste for vault or file names you'd rather not share.
+
+:::related
+- [Administer On macOS](/macos/administration) launchd, logs, CLI access and FileVault restarts.
+- [Install On macOS](/macos/installation) Install, upgrade and uninstall.
+- [Serve Vaulthalla With Caddy](/https/caddy) Options and certificate sources.
+- [General Troubleshooting](/troubleshooting/general-troubleshooting) Sync, S3 vaults, previews and shares.
+- [Backup And Recovery](/vaults/backup-and-recovery) Restore keys and the database.
+:::

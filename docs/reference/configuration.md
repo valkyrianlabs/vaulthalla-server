@@ -11,14 +11,35 @@ tags:
 
 # Configuration
 
-The main configuration file is:
+`config.yaml` holds the settings that are intentionally file-based. Edit it, then restart the daemon:
 
-| Platform | Path |
+:::tabs{default="linux" sync="os"}
+
+:::tab[Linux]{value="linux"}
+```bash
+sudoedit /etc/vaulthalla/config.yaml
+sudo systemctl restart vaulthalla
+```
+:::
+
+:::tab[macOS]{value="macos"}
+```bash
+sudoedit "/Library/Application Support/Vaulthalla/config.yaml"
+sudo launchctl kickstart -k system/sh.vaulthalla.server
+```
+:::
+
+:::
+
+Several sections below say where a bad value stops the daemon from starting.
+
+::docs-table[config.yaml location]{kind="paths" layout="table"}
+| Path | Platform |
 | --- | --- |
-| Linux | `/etc/vaulthalla/config.yaml` |
-| macOS | `/Library/Application Support/Vaulthalla/config.yaml` |
+| `/etc/vaulthalla/config.yaml` | Linux |
+| `/Library/Application Support/Vaulthalla/config.yaml` | macOS |
 
-The keys are the same on both platforms. Installs write the file only when it is missing and upgrades never overwrite it. The daemon reads it at startup: restart it after an edit (`sudo systemctl restart vaulthalla` on Linux, `sudo launchctl kickstart -k system/sh.vaulthalla.server` on macOS).
+The keys are the same on both platforms. Installs write the file only when it is missing and upgrades never overwrite it. The daemon reads it at startup, so changes need the restart above.
 
 Most operators should use CLI setup commands for lifecycle changes and edit `config.yaml` only for settings that are intentionally file-based.
 
@@ -127,17 +148,11 @@ The S3-compatible gateway is a separate runtime service and is disabled by defau
 | `s3_gateway.multipart.min_part_size_mb` | `5` | Smallest multipart part but the last, in MiB (at least 5). |
 | `s3_gateway.multipart.abort_after_days` | `7` | Incomplete multipart uploads are aborted after this many days (at least 1). |
 
-See [S3 Gateway Setup](/s3-gateway/setup) before enabling it on a network interface.
+To enable it and pick an endpoint, see [S3 Gateway Setup](/s3-gateway/setup); read it before enabling the gateway on a network interface.
 
 `require_sigv4` should stay enabled outside development. When it is disabled, the gateway accepts a development-only auth context only if `dev.enabled` is true or the configured host is loopback. Production listeners should use real gateway credentials with explicit scope and normal Vaulthalla RBAC.
 
-Clients can use the direct listener, or the managed Nginx dedicated S3 hostname:
-
-```bash
-aws --endpoint-url http://127.0.0.1:39000 s3api list-buckets
-aws configure set s3.addressing_style path
-aws --endpoint-url https://s3.vaulthalla.example.com s3api list-buckets
-```
+Clients can use the direct listener, or the managed Nginx dedicated S3 hostname. Client commands are in [S3 Gateway Clients](/s3-gateway/clients).
 
 The public S3 hostname is path-style reverse-proxy mode. SigV4 signs ordinary S3 paths such as `/bucket/key`; Nginx preserves the signed URI and marks the request as path-style-only so the router does not infer a bucket from the public host. `s3_gateway.multipart.part_dir` is no longer a valid setting; multipart parts use a Vaulthalla-owned hidden backing path with opaque per-upload directories.
 
@@ -279,7 +294,7 @@ Web-console users are signed out after a period without using the console:
 
 Only real input counts: keyboard, pointer and scrolling in an open console tab. Background activity (pages refreshing their data, reconnects, token renewal) never keeps a session alive, and the server keeps the time itself. Once a session has been idle for longer than the timeout, its sign-in is revoked: the page shows the sign-in screen, and reloading or reopening the console doesn't sign in again until the password is entered. Several tabs of one sign-in count as one, so working in any of them keeps all of them signed in.
 
-Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings → Services → Connections** in the web console.
+Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Services › Connections** in the web console.
 
 ## Sharing
 
@@ -439,7 +454,7 @@ Stats snapshot settings control dashboard trend collection and how long its hist
 | `stats_snapshots.rollup_5m_retention_days` | `30` | 5-minute trend rollups older than this are deleted. Dashboard windows of up to 7 days read this tier, so a value below 7 shortens those charts. Minimum 1. |
 | `stats_snapshots.rollup_1h_retention_days` | `365` | Hourly trend rollups older than this are deleted. Longer dashboard windows (up to 30 days) read this tier. Never less than `rollup_5m_retention_days`; a smaller value is raised to it. |
 
-The daemon purges once a day, starting shortly after it starts. Every key is optional: a missing key keeps the default shown here. Settings saved from the web console (**Settings → Health history**) apply at the next purge.
+The daemon purges once a day, starting shortly after it starts. Every key is optional: a missing key keeps the default shown here. Settings saved from the web console (**Settings › Health history**) apply at the next purge.
 
 Earlier releases kept both rollup tiers for 365 days whatever the config said, so the 5-minute tier could grow to most of the database. The first purge after upgrading deletes that backlog, which can take a minute on a large install.
 
@@ -541,3 +556,9 @@ Development settings are not production controls:
 | `dev.enabled` | `false` | Development behaviour. |
 
 Do not enable development behavior on production hosts unless a maintainer-specific procedure requires it.
+
+:::related
+- [Runtime Paths](/reference/runtime-paths) Where the file, state, sockets and logs live.
+- [Platform Comparison](/reference/platforms) What differs between Linux and macOS.
+- [Web Console Workflows](/web-console) The console, where some of these settings can also be changed.
+:::

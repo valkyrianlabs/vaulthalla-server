@@ -16,11 +16,32 @@ tags:
 
 The web console exposes the same file recovery operations as `vh snapshot`, `vh recovery` and `vh vault recovery` (see [vh recovery](/cli/recovery)). The daemon decides what you can see and do, with your normal vault permissions. The console only shows its answers. How each kind of history works, what it costs and what the refusals mean is in [File Recovery](/vaults/recovery).
 
+## Quick answer: restore a file or folder
+
+:::steps
+
+### Open its history
+
+In **Files**, right-click the file or folder (or use its ⋯ menu) and choose **Recovery history…**. A file preview also has a **History** button.
+
+### Pick a point and preview
+
+Click **Restore…** on a recovery point. Leave **Restore to** empty to restore over the original path, or enter another vault path to restore a copy there. The **Restore preview** shows exactly what would change; nothing has changed yet.
+
+### Confirm
+
+If the restore would overwrite or remove existing files, type `RESTORE`. A restore that only creates files asks a plain yes/no question.
+
+:::
+
+Recovery mode, snapshots and local versioning are set per vault: see [Vault Recovery Settings](#vault-recovery-settings).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Where Recovery Points Come From
 
+::docs-table[Kinds of recovery points]{kind="generic"}
 | Kind | What it is | Where it lives |
 | --- | --- | --- |
 | Snapshots | Named recovery points of a file or folder that someone created | Encrypted on this server; they count against the vault quota |
@@ -33,12 +54,15 @@ In **Files**, right-click a file or folder (or use its ⋯ menu) and choose **Re
 
 The sheet groups recovery points into **Snapshots**, **Local versions** and **Provider versions**. Each point shows its time, size, why it was kept, its retention and badges:
 
-- **Current**: the provider's current version of the object.
-- **Delete marker**: the provider recorded a deletion at this time.
-- **Pending upload**: a local version still waiting to be replayed to the bucket. It can't be deleted until it has been sent.
-- **Not written by Vaulthalla**: a provider version found in the bucket that Vaulthalla didn't write.
-- **Older key** / **Key unavailable**: the encryption key version the point was sealed with.
-- **Not restorable**, with the reason.
+::docs-table[Recovery point badges]{kind="terms"}
+| Badge | Meaning |
+| --- | --- |
+| **Current** | The provider's current version of the object. |
+| **Delete marker** | The provider recorded a deletion at this time. |
+| **Pending upload** | A local version still waiting to be replayed to the bucket. It can't be deleted until it has been sent. |
+| **Not written by Vaulthalla** | A provider version found in the bucket that Vaulthalla didn't write. |
+| **Older key** / **Key unavailable** | The encryption key version the point was sealed with. |
+| **Not restorable** | The point can't be restored; the console gives the reason. |
 
 Provider versions also show their estimated monthly cost. When the cost can't be estimated, the console says "not estimated" and never shows $0.00.
 
@@ -66,7 +90,7 @@ Restoring a provider version that Vaulthalla didn't write needs a separate ackno
 
 ## Vault Recovery Settings
 
-**Vaults → (vault) → Settings → Recovery** shows the vault's recovery status and lets you change it:
+**Vaults › (vault) › Settings › Recovery** shows the vault's recovery status and lets you change it:
 
 - **Mode**: Off, Local snapshots or, for S3 vaults, Provider versioning. Provider versioning is disabled with the reason when the provider doesn't support it (Cloudflare R2, for example) or when your role lacks `admin.upstream.configure`. Leaving Provider versioning doesn't suspend the bucket's versioning.
 - **Provider versioning**: the bucket, region, storage class, versioning status (including "propagating" until AWS has applied it to every write), whether Vaulthalla enabled it, object lock, MFA delete, retention, the effective expiry of replaced versions and lifecycle rules from other applications. When the bucket is versioned while the vault's mode is something else, the panel says so. **Suspend versioning** stops new versions and deletes nothing.
@@ -94,7 +118,7 @@ Shortening the retention asks for confirmation first, because the provider perma
 
 ## Recovery Costs
 
-For S3 vaults, **Vaults → (vault) → Sync & cost** shows a **Provider versioning cost** panel, labelled "Estimates, not provider invoices". Its four sections match `vh recovery costs`:
+For S3 vaults, **Vaults › (vault) › Sync & cost** shows a **Provider versioning cost** panel, labelled "Estimates, not provider invoices". Its four sections match `vh recovery costs`:
 
 1. **Versioning surcharge**: before activation, what enabling would add. Once active: month to date, projected this month, the next 30 days, the version history held (with a note when the bucket holds versions from before Vaulthalla started measuring), the write activity behind the growth, the retention and the cost alert.
 2. **Current object storage**: context only. It isn't part of the surcharge.
@@ -102,3 +126,9 @@ For S3 vaults, **Vaults → (vault) → Sync & cost** shows a **Provider version
 4. **Not modelled**: account-level items the estimate leaves out, and its assumptions.
 
 The **Cost control** overview links to each S3 vault's panel. It doesn't add the vault estimates together, because each one has its own basis and confidence.
+
+:::related
+- [File Recovery](/vaults/recovery) How each kind of history works, what it costs and what the refusals mean.
+- [vh recovery](/cli/recovery) The same operations from the CLI.
+- [Request Budgets](/cost-control/request-budgets) **Check provider for versions** counts against the vault's request budget.
+:::

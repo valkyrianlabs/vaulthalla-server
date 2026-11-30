@@ -2,7 +2,7 @@
 title: AI Agents And MCP
 navTitle: AI Agents (MCP)
 description: Let Claude Code, Codex or another MCP client operate Vaulthalla through vh mcp, with your permissions, confirmations kept for you, and keys out of reach.
-order: 40
+order: 42
 status: published
 tags:
   - admin
@@ -15,33 +15,44 @@ tags:
 
 `vh mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server built into the `vh` CLI. An AI agent
 such as Claude Code or Codex starts it and can then list, inspect and change Vaulthalla the way you would with `vh`,
-inside the limits below. `vh skill install` sets an agent up in one step.
+inside the limits below.
+
+## Quick answer: set up an agent
+
+```bash
+vh skill install --agent claude    # Claude Code
+vh skill install --agent codex     # Codex
+```
+
+This writes the Vaulthalla skill and registers `vh mcp` with the agent's own CLI. You need the same access as for `vh`:
+membership in the `vaulthalla` group and a mapped Vaulthalla account. Options, manual registration and what the command
+writes are in [Set up an agent](#set-up-an-agent).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## What an agent can and can't do
 
-- **It acts as you.** Every tool call is an ordinary, non-interactive `vh` command over the local control socket, so
-  the daemon maps it to your Vaulthalla account exactly as it maps your own `vh` commands. Your roles and permissions
-  decide what works. An agent can't do anything your `vh` can't.
-- **Destructive commands always need your OK.** Anything marked destructive (deleting a vault or a user, rotating
-  keys, revoking a credential, restoring over files) is refused by the MCP server itself until the agent passes
-  `confirm: {"destructive": true}`, even where the command wouldn't ask at a terminal. The agent is told to show you
-  what will be affected and to pass it only after you approve.
-- **It asks before confirmations.** Commands that would ask you to confirm in a terminal (deleting a user or a vault,
-  accepting an encryption waiver, restoring over files, a bucket cleanup) refuse the first time. The agent gets the
-  refusal's message and is told to show it to you; it can only go ahead by passing a `confirm` value, and its skill
-  tells it to do so only after you explicitly approve that action. The server never passes `--yes`, `--accept-*` or
-  `--confirm-token` on its own, and it rejects them inside a command.
-- **Keys and secrets stay with you.** These commands are never available to agents: `vh vault keys export`,
-  `vh secrets export`, `vh secrets update`, every `vh setup` and `vh teardown` command (including
-  `vh setup set-super-admin-password`), and `vh fs get` / `vh fs put`. Neither are pairing decisions
-  (`vh device pair`, `approve`, `deny`), `vh device remote enable|disable`, `vh cloud link|unlink` or `vh cloud key confirm|forget`, nor the master
-  secret rotations (`vh secret master rotate|finalize|rollback`, `vh secret jwt rotate`,
-  `vh secret device-identity rotate`). Where a vault's data is stored is your decision too: `vh vault remote attach`,
-  `vh vault remote detach` and `vh vault remote access` are never available to agents (they can read `vh vault remote status`). To back up a vault key, run
-  `vh vault keys export <vault>` yourself in a terminal.
+::docs-table[Agent limits]{kind="generic"}
+| Rule | What it means |
+| --- | --- |
+| It acts as you | Every tool call is an ordinary, non-interactive `vh` command over the local control socket, so the daemon maps it to your Vaulthalla account exactly as it maps your own `vh` commands. Your roles and permissions decide what works. An agent can't do anything your `vh` can't. |
+| Destructive commands always need your OK | Anything marked destructive (deleting a vault or a user, rotating keys, revoking a credential, restoring over files) is refused by the MCP server itself until the agent passes `confirm: {"destructive": true}`, even where the command wouldn't ask at a terminal. The agent is told to show you what will be affected and to pass it only after you approve. |
+| It asks before confirmations | Commands that would ask you to confirm in a terminal (deleting a user or a vault, accepting an encryption waiver, restoring over files, a bucket cleanup) refuse the first time. The agent gets the refusal's message and is told to show it to you; it can only go ahead by passing a `confirm` value, and its skill tells it to do so only after you explicitly approve that action. The server never passes `--yes`, `--accept-*` or `--confirm-token` on its own, and it rejects them inside a command. |
+| Keys and secrets stay with you | See the list below. To back up a vault key, run `vh vault keys export <vault>` yourself in a terminal. |
+
+These commands are never available to agents:
+
+::docs-table[Commands agents can never run]{kind="generic"}
+| Commands | Why |
+| --- | --- |
+| `vh vault keys export`, `vh secrets export`, `vh secrets update` | Keys and secrets. |
+| Every `vh setup` and `vh teardown` command, including `vh setup set-super-admin-password` | Host setup and the super admin's password. |
+| `vh fs get`, `vh fs put` | File transfer through the CLI. |
+| `vh device pair`, `approve`, `deny`; `vh device remote enable` and `disable` | Pairing decisions and who may connect. |
+| `vh cloud link`, `unlink`; `vh cloud key confirm`, `forget` | Account link and key decisions. |
+| `vh secret master rotate`, `finalize`, `rollback`; `vh secret jwt rotate`; `vh secret device-identity rotate` | Master secret rotations. |
+| `vh vault remote attach`, `detach`, `access` | Where a vault's data is stored is your decision. Agents can read `vh vault remote status`. |
 
 :::callout[Your account, your blast radius]{variant="warning"}
 An agent with your account can still make every change your account can: delete vaults, revoke credentials, change
@@ -51,7 +62,7 @@ a confirmation.
 
 ## Set up an agent
 
-Install the skill and register the server with the agent's own CLI:
+`vh skill install` sets an agent up in one step: it installs the skill and registers the server with the agent's own CLI.
 
 :::tabs{default="claude"}
 
@@ -126,11 +137,18 @@ the account the Mac is paired with. Each call is abandoned after 10 minutes; the
 
 ## Troubleshooting
 
-| Symptom | Cause |
-| --- | --- |
-| Tools fail with exit 69 or 75 | The daemon isn't running or isn't responding. The server itself still starts; check the service. |
-| A tool fails with exit 124 | The command gave no result before the deadline (`VAULTHALLA_MCP_TIMEOUT`). |
-| Tools fail with exit 77 | The agent's user isn't in the `vaulthalla` group, or its login session predates joining it. |
-| "user not found: no Vaulthalla user is mapped to Linux UID …" | Map the account first (`vh setup assign-admin` for the first operator, or `--linux-uid` on `vh user update`). |
-| `vh skill install` says the skill already exists | You or an older version changed it. Re-run with `--force` to replace it. |
-| A command is "not available to agents" | It is on the exclusion list above. Run it yourself in a terminal. |
+::docs-table[Agent problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Tools fail with exit 69 or 75 | The daemon isn't running or isn't responding. The server itself still starts. | Check the service. |
+| A tool fails with exit 124 | The command gave no result before the deadline (`VAULTHALLA_MCP_TIMEOUT`). | Check the state before retrying, as the daemon may still finish the command. Raise the timeout if the command is legitimately slow. |
+| Tools fail with exit 77 | The agent's user isn't in the `vaulthalla` group, or its login session predates joining it. | Add the user to the group and start a new login session. |
+| "user not found: no Vaulthalla user is mapped to Linux UID …" | No Vaulthalla account is mapped to that Linux user. | `vh setup assign-admin` for the first operator, or `--linux-uid` on `vh user update`. |
+| `vh skill install` says the skill already exists | You or an older version changed it. | Re-run with `--force` to replace it. |
+| A command is "not available to agents" | It is on the exclusion list above. | Run it yourself in a terminal. |
+
+:::related
+- [Users, Groups And Roles](/admin/users-groups-roles) The account whose permissions the agent inherits.
+- [Paired Devices](/admin/devices#what-a-paired-device-can-reach) Remote MCP for a paired Mac.
+- [vh mcp and vh skill](/cli/agents) The CLI reference for agent setup.
+:::

@@ -29,6 +29,7 @@ sudo vh setup nginx --domain vault.example.com --s3-domain s3.vault.example.com 
   --certbot-dns-cloudflare /etc/vaulthalla/certbot/cloudflare.ini
 ```
 
+::docs-table[nginx modes]{kind="generic"}
 | Mode | Certificate | Requirements |
 | --- | --- | --- |
 | No certificate option | The host's local certificate (self-signed), `/etc/vaulthalla/tls/local.crt` | None. Browsers ask you to trust the certificate once; compare the SHA-256 fingerprint `vh setup nginx` prints. |
@@ -58,6 +59,7 @@ It also checks the built-in `admin` password: if the generated initial password 
 
 ## What It Configures
 
+::docs-table[nginx paths]{kind="generic"}
 | Item | Path |
 | --- | --- |
 | Managed site | `/etc/nginx/sites-available/vaulthalla` and its `sites-enabled` symlink |
@@ -201,13 +203,30 @@ The passthrough reaches the listener over loopback, so it works with remote conn
 
 ## Check And Remove
 
+To check the setup:
+
 ```bash
 sudo nginx -t
 systemctl status nginx
 curl -I https://vault.example.com/
+```
+
+If a check fails, see [Nginx Setup Fails](/linux/troubleshooting#nginx-setup-fails).
+
+To remove it:
+
+```bash
 sudo vh teardown nginx
 ```
 
 `vh teardown nginx` removes the Vaulthalla site and restores the distribution default site if setup disabled it; it leaves unrelated nginx configuration alone. `VH_SKIP_NGINX_CONFIG=1` at install time opts out of automatic nginx setup, and that choice is remembered across upgrades until `vh setup nginx` opts back in.
 
 `vh setup nginx` is a Linux command. On macOS, use [Caddy](/https/caddy).
+
+:::related
+- [HTTPS And Reverse Proxies](/https) How Linux and macOS compare, and what the proxy routes.
+- [Trusting Certificates On Clients](/https/client-trust) Accept the local certificate on each device.
+- [S3 Gateway Setup](/s3-gateway/setup#managed-nginx-s3-domain-endpoint) The Cloudflare token and the S3 hostname, step by step.
+- [Direct Device Connections](/admin/direct-connections) Vaulthalla Desktop and port 36972.
+- [Linux Troubleshooting](/linux/troubleshooting) Diagnose nginx, Certbot and service problems.
+:::

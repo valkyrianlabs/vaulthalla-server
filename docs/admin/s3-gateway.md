@@ -1,6 +1,6 @@
 ---
 title: S3 Gateway Administration
-description: Manage S3 Gateway service status, credentials, bucket bindings, budgets, and client snippets from the web console or CLI.
+description: Manage S3 gateway service status, credentials, bucket bindings, budgets, and client snippets from the web console or CLI.
 order: 30
 status: published
 tags:
@@ -11,30 +11,50 @@ tags:
 
 # S3 Gateway Administration
 
-S3 Gateway is documented as a top-level protocol surface in [S3 Gateway](/s3-gateway). This administration page focuses on the management workflows operators use after deciding to expose Vaulthalla vaults to downstream S3 clients.
+The S3 gateway is documented as a protocol surface in [S3 Gateway](/s3-gateway). This page covers the management work operators do after deciding to expose Vaulthalla vaults to downstream S3 clients.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Quick answer: give a client access
+
+```bash
+vh s3-gateway status                       # is the service ready?
+vh s3-gateway enable                       # if not
+vh s3-gateway creds create laptop --json   # the secret access key is printed once
+vh s3-gateway bucket bind photos --vault 12 --mode local
+```
+
+The secret access key is shown only once, so copy it immediately. A credential is not access by itself: it needs a bucket bound to a vault and a role that allows the operation. Client examples are in [S3 Gateway Clients](/s3-gateway/clients).
+
 ## Web Console
 
-Open **S3 gateway** (under Storage & cost) in the web console.
-
-Operators can use the page to:
+Open **S3 gateway** (under Storage & cost) in the web console. On that page you can:
 
 - Check service status, readiness, configured endpoint, and request counters.
-- Create gateway credentials for downstream S3 clients.
-- Copy the secret access key immediately after creation; it is shown only once.
-- Choose `user_access`, `vault_allowlist`, or `global` scope.
+- Create gateway credentials for downstream S3 clients and copy the secret access key (shown only once).
 - Edit credential scope, expiry, description, local/cache budget enforcement, default gateway vault role, selected vaults, per-vault role exceptions, and path overrides.
 - Create local gateway buckets and bind existing local or S3/R2 vaults.
 - Save, disable, inspect, and troubleshoot gateway key and key/vault budgets.
 - Review recent budget ledger rows and budget status.
 - Copy client snippets for AWS CLI and MinIO mc.
 
-Use [Credentials And Scopes](/s3-gateway/credentials-and-scopes), [Buckets](/s3-gateway/buckets), and [Cost Controls](/s3-gateway/cost-controls) for the full model behind these controls.
+The full model behind these controls is in [Credentials And Scopes](/s3-gateway/credentials-and-scopes), [Buckets](/s3-gateway/buckets), and [Cost Controls](/s3-gateway/cost-controls).
 
-Gateway authorization is RBAC-native: the principal user's Vaulthalla RBAC is always the ceiling. `user_access` uses only that principal RBAC. `vault_allowlist` uses selected vaults plus a key-level default vault role, default overrides, and optional per-vault exceptions. `global` covers gateway bucket bindings but still requires a key-level default vault role. Assigning a gateway credential to a principal other than the actor requires `admin.s3_gateway.assign_principal`. Local gateway bucket creation remains self-service for the actor when they have normal vault-create permission for themselves; creating for another owner requires S3 Gateway bucket-management authority plus vault-create authority for that owner.
+## Credential Scopes
+
+Gateway authorization is RBAC-native: the principal user's Vaulthalla RBAC is always the ceiling.
+
+::docs-table[Credential scopes]{kind="generic"}
+| Scope | What it grants |
+| --- | --- |
+| `user_access` | Uses only the principal user's RBAC. |
+| `vault_allowlist` | Uses the selected vaults plus a key-level default vault role, default overrides, and optional per-vault exceptions. |
+| `global` | Covers gateway bucket bindings but still requires a key-level default vault role. |
+
+- Assigning a gateway credential to a principal other than the actor requires `admin.s3_gateway.assign_principal`.
+- Local gateway bucket creation is self-service for the actor when they have normal vault-create permission for themselves. Creating for another owner requires S3 gateway bucket-management authority (`admin.s3_gateway.manage_buckets`) plus vault-create authority for that owner.
+- Bucket bindings are routing: downstream bucket name to Vaulthalla vault. They do not grant access to gateway credentials.
 
 ## CLI Equivalents
 
@@ -73,8 +93,6 @@ vh s3-gateway bucket create-remote-cache edge --api-key r2-main --upstream-bucke
 vh s3-gateway bucket backfill archive
 ```
 
-Bucket bindings are routing: downstream bucket name -> Vaulthalla vault. They do not grant access to gateway credentials.
-
 Budgets:
 
 ```bash
@@ -87,8 +105,11 @@ vh s3-gateway budget status --key backup
 vh s3-gateway budget ledger --key backup --limit 50
 ```
 
-## Related Guides
+The complete option lists are in [vh s3-gateway](/cli/s3-gateway).
 
-- [S3 Gateway Setup](/s3-gateway/setup) covers service enablement, direct listener access, managed Nginx S3-domain endpoints, and path-style SigV4 behavior.
-- [S3 Gateway Clients](/s3-gateway/clients) shows AWS CLI, rclone, and MinIO mc examples for downstream S3 access.
-- [S3 Gateway Semantics](/s3-gateway/semantics) explains LIST, HEAD, GET, PUT, DELETE, ETags, multipart uploads, backfill, and limitations.
+:::related
+- [S3 Gateway Setup](/s3-gateway/setup) Service enablement, direct listener access, managed nginx S3-domain endpoints, and path-style SigV4 behavior.
+- [S3 Gateway Clients](/s3-gateway/clients) AWS CLI, rclone, and MinIO mc examples.
+- [S3 Gateway Semantics](/s3-gateway/semantics) LIST, HEAD, GET, PUT, DELETE, ETags, multipart uploads, backfill, and limitations.
+- [Users, Groups And Roles](/admin/users-groups-roles) The `admin.s3_gateway.*` permissions and vault roles.
+:::

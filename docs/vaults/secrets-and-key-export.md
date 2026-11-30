@@ -13,11 +13,41 @@ tags:
 
 Vaulthalla separates vault encryption keys from internal runtime secrets. Export both before storing critical data and whenever your recovery plan changes.
 
-:::toc[On this page]{depth="3" theme="compact"}
+## Key Export Or Secret Export
+
+Vault keys and internal secrets are separate material with separate commands:
+
+::docs-table[Vault key export versus internal secret export]{kind="generic"}
+| | Vault key export | Internal secret export |
+| --- | --- | --- |
+| Covers | The encryption key of each vault, every key version the vault still needs | The database password, JWT secret, MFA seal and MFA pepper |
+| Export with | `vh vault keys export` | `vh secret export` |
+| Put back with | `vh vault keys import` (or `vh vault recover` from a bucket) | `vh secret set` |
+| Needed to | Recover encrypted vault content outside the original TPM context | Reconnect to an existing database, keep tokens and MFA working after a restore |
+| Goes stale | After every key rotation: export again | Export again whenever your recovery plan changes |
+| Who can run it | Super admins, or a role with the encryption-key export permission; from the local `vh` CLI or a paired device, never the web console or an AI agent | Super admins, or a role with the encryption-key export permission |
+
+## Common Tasks
+
+::docs-table[Key and secret tasks]{kind="generic"}
+| I want to | Go to |
+| --- | --- |
+| Export vault keys for disaster recovery | [Export Vault Keys](#export-vault-keys) |
+| Check that every vault's key is backed up | [Check Key Backup Status](#check-key-backup-status) |
+| Make a vault recoverable from its bucket | [Recovery Recipients](#recovery-recipients) |
+| Export the database and JWT secrets | [Export Internal Secrets](#export-internal-secrets) |
+| Rebuild a vault on a new server | [Restore A Vault From Its Bucket](#restore-a-vault-from-its-bucket) |
+| Put a vault's key back after losing the host master | [Restore Vault Keys](#restore-vault-keys) |
+| Put secrets back on a restored host | [Restore Internal Secrets](#restore-internal-secrets) |
+| Rotate a master, the JWT secret or the device identity | [Rotate The Vault Master](#rotate-the-vault-master) |
+| Understand how secrets are sealed | [How Secrets Are Sealed](#how-secrets-are-sealed) |
+
+:::toc[On this page]{depth="2" theme="compact"}
 :::
 
 ## What To Export
 
+::docs-table[What to export]{kind="generic"}
 | Material | Command family | Why it matters |
 | --- | --- | --- |
 | Vault keys | `vh vault keys export` | Required to recover encrypted vault content outside the original TPM context. |
@@ -91,31 +121,22 @@ vh vault keys status archive --json
 
 For each vault it reports the current key version with its key check and attestation, the last exported version and when (stale after a rotation), whether a rotation is under way, and every version the vault still needs with its key check, and the vault's last [salvage](#salvage-unverified-keys) if there was one. Deleted vaults whose key is still retained are included and marked. It needs the permission to view encryption keys, the same as `vh vault keys inspect`.
 
-### Key Checks
+## Export Internal Secrets
 
-A key check identifies one key version without revealing it, so you can verify that a backup holds the key the server uses: compute the check from the backed-up key and compare it with the server's.
-
-```text
-key_check = BLAKE2b-128(key = the 32 key bytes,
-                        message = "vh-key-check-v1" ‖ vault_id ‖ UInt32BE(version))
+```bash
+vh secret export all \
+  --recipient <gpg-fingerprint> \
+  --output vaulthalla-secrets.json.gpg
 ```
 
-The output is 16 bytes, written as 32 lowercase hex digits. `vault_id` is the vault's numeric id written as ASCII decimal (`42`), and the version is the last 4 bytes, big-endian. This is libsodium's `crypto_generichash` with a 16-byte output, or `hashlib.blake2b(message, digest_size=16, key=key)` in Python. Test vector: with the key bytes `00 01 02 … 1f`, vault 42 and version 3, the key check is `72e4c8b7f8ab43b8ed8869a57cef1703`.
+Single-secret examples:
 
-A key check is a keyed hash of the key (a PRF output): it identifies the key version and reveals nothing usable about the key itself. The server records the key check of every key version it creates, and of older ones the next time it reads them.
-
-### Key Attestations
-
-Every export also carries, for each key version, the server's **attestation**: a signature by this server over the version's key check, proving the key is one this server created or held. It is what lets `vh vault keys import` restore the key later (see [Restore Vault Keys](#restore-vault-keys)). Like the key check it is public and reveals nothing about the key.
-
-```text
-attestation = Ed25519(server signing key,
-                      "vh-key-attest-v1" ‖ node_id ‖ UInt64BE(vault_id) ‖ UInt32BE(version) ‖ key_check (16 bytes))
+```bash
+vh secret export db-password --recipient <gpg-fingerprint> --output db-password.json.gpg
+vh secret export jwt-secret --recipient <gpg-fingerprint> --output jwt-secret.json.gpg
 ```
 
-In the export it appears as `"attestation": {"key_id": 1, "signature": "<base64>", "public_key": "<base64>"}` next to each `key_check`; `public_key` is the signing key's public half, which lets a restore on another server check the signature against the key you kept (exports from before it was added still import on their own server). `node_id` is this installation's id (the one paired devices record); `key_id` names which of the server's signing keys signed. The signing key is created on first use, sealed by the host (TPM2 or `swtpm` on Linux, the Secure Enclave on macOS), and never leaves it. If it can no longer be unsealed (for example after the TPM state was reset), the server creates a new one and keeps the public half of every old one, so attestations in older exports still verify. Test vector: signing seed `00 01 02 … 1f`, node id `00000000-0000-4000-8000-000000000001`, vault 42, version 3 and the key check above give the public key `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8` and the signature `fbda258fa125ef4237a54b7cde732c073ba598fa4a1a782226aa82514ee5c36a3ad452e6d36593337dc1619e61391c6ae20685155b11cc2b6deaf637e893840c`.
-
-Exports taken before attestations existed have none. Export your vault keys again after upgrading so every backup can be restored.
+When `--recipient` is used, provide `--output` so the encrypted result lands in a file.
 
 ## Recovery Recipients
 
@@ -124,32 +145,38 @@ An export is a snapshot: after a key rotation, the new key exists only on the ho
 Recovery stays under your control. The server only ever receives the public key; the kit's seed never leaves your device. Envelopes go to the vault's own bucket (for a local vault, which has none, they stay in this server's database) and nowhere else, and Valkyrian Labs receives no recovery keys or decryption authority. No account, payment, storage subscription or upgrade enrolls a recipient: only you do, with the commands below.
 
 :::steps
-1. **Create a kit on your own computer, not on the server.** `vh-recovery` ships with the package and runs offline:
 
-   ```bash
-   vh-recovery kit create --output vaulthalla-recovery-kit.json
-   ```
+### Create a kit on your own computer, not on the server
 
-   It writes the kit (mode `0600`, never over an existing file) and prints its public key. Keep the kit offline or in your password manager: anyone holding it can decrypt the vaults it serves. One kit can serve many vaults.
+`vh-recovery` ships with the package and runs offline:
 
-2. **Enroll the public key on each vault:**
+```bash
+vh-recovery kit create --output vaulthalla-recovery-kit.json
+```
 
-   ```bash
-   vh vault keys recipient add photos --public-key 9jB0b7LvRAo3+fTz//m8OhJQkp39Kcd1PjiFpjtmrTs= --label "Kit 2026-11"
-   ```
+It writes the kit (mode `0600`, never over an existing file) and prints its public key. Keep the kit offline or in your password manager: anyone holding it can decrypt the vaults it serves. One kit can serve many vaults.
 
-   Every key version the vault holds is wrapped right away. A later rotation writes the new version's envelope before the new key encrypts anything; if the bucket can't be reached, the rotation doesn't start.
+### Enroll the public key on each vault
 
-   A local vault has no bucket, so its envelopes are kept in the server's database instead. They restore the vault's keys on this host when its vault master is lost, and they are copied into the bucket when you [attach one](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault). They don't replace a backup of a local vault: its files exist only on this server's disk.
+```bash
+vh vault keys recipient add photos --public-key 9jB0b7LvRAo3+fTz//m8OhJQkp39Kcd1PjiFpjtmrTs= --label "Kit 2026-11"
+```
 
-3. **Pin the vault in the kit**, so a restore on another server can verify the keys were this server's:
+Every key version the vault holds is wrapped right away. A later rotation writes the new version's envelope before the new key encrypts anything; if the bucket can't be reached, the rotation doesn't start.
 
-   ```bash
-   vh vault keys status photos --json > photos-status.json
-   vh-recovery kit add-vault vaulthalla-recovery-kit.json --status photos-status.json
-   ```
+A local vault has no bucket, so its envelopes are kept in the server's database instead. They restore the vault's keys on this host when its vault master is lost, and they are copied into the bucket when you [attach one](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault). They don't replace a backup of a local vault: its files exist only on this server's disk.
 
-   This records the vault's uid, this server's id, its attestation public keys and the manifest checkpoint. It is public information; the status never contains key material.
+### Pin the vault in the kit
+
+This lets a restore on another server verify the keys were this server's:
+
+```bash
+vh vault keys status photos --json > photos-status.json
+vh-recovery kit add-vault vaulthalla-recovery-kit.json --status photos-status.json
+```
+
+This records the vault's uid, this server's id, its attestation public keys and the manifest checkpoint. It is public information; the status never contains key material.
+
 :::
 
 `vh vault keys recipient list <vault>` shows the recipients, the key versions wrapped to each and the vault's recovery state. `vh vault keys recipient revoke <vault> <grant_id>` stops new envelopes for a recipient. It can't take back envelopes it already has: those keep unwrapping the key versions they cover, so the command (and `vh vault keys status`) tells you when to rotate the key (`vh vault keys rotate <vault>`) to cut it off from new data.
@@ -176,24 +203,114 @@ Backup runs under a *key-backup grant* you can see, confirm and turn off (**Devi
 
 Keys leave and enter the server only through the local `vh` CLI or a paired device. The web console never receives or sends key material, and AI agents (MCP) can read key status but never export or import keys. A paired device needs the same permission to export keys as the CLI.
 
-## Export Internal Secrets
+## Storage Rules
+
+Use these rules for recovery material:
+
+- Encrypt exports to an operator-controlled GPG recipient.
+- Store exports outside the Vaulthalla host.
+- Keep at least one offline or separately administered copy.
+- Do not store key exports in the same bucket they protect unless additional independent encryption is applied.
+- Document which export belongs to which Vaulthalla version and database backup.
+
+## Permissions
+
+Key and secret exports require elevated Vaulthalla permissions. Super admins can export; other users need the appropriate encryption-key export permission.
+
+Exports are audit-sensitive operations. Treat them as operational events, not routine casual diagnostics.
+
+## Restore Vault Keys
+
+`vh vault keys import` is a **recovery mechanism**: it puts back key versions a vault already had, when this host can no longer use them. It cannot be used to set your own key or to add a key version: it restores only versions the server's own records show the vault had, proven by the server's [attestation](#key-attestations) in the export. Use it when:
+
+- the host's master key was lost or replaced, for example after restoring the database onto a new host or reinstalling the TPM or `swtpm` state, so the vault's sealed keys no longer unseal and the vault can't start;
+- the database was restored from a backup older than a key rotation, so a key version the vault's files still need is missing;
+- a deleted vault that can still be restored (pending deletion).
+
+The vault itself (its database records and its encrypted files on this host) must still exist. When the database is gone too, rebuild the vault from its bucket instead ([Restore A Vault From Its Bucket](#restore-a-vault-from-its-bucket)); that needs an S3 vault created with opaque storage (every new encrypting S3 vault since this release). A vault whose objects are still named after their paths, or a local vault, needs its database: restore the database first, then import the keys.
 
 ```bash
-vh secret export all \
-  --recipient <gpg-fingerprint> \
-  --output vaulthalla-secrets.json.gpg
+vh vault keys import archive --file archive-keys.json
+gpg --decrypt archive-keys.json.gpg | vh vault keys import archive --file - --confirm-name archive
 ```
 
-Single-secret examples:
+`vh` reads the file on your side and sends its contents; the server never opens a path you name. Decrypt a GPG export first, ideally into a pipe as above so the keys never touch disk.
+
+Each key version in the export gets one of these outcomes:
+
+::docs-table[Import outcomes per key version]{kind="terms"}
+| Outcome | Meaning |
+| --- | --- |
+| `restored` | The vault's records reference the version, and the export's attestation for it verifies as this server's signature over this vault, version and key (or the key matches one the server still holds). The key is re-sealed under this host's master key. |
+| `unchanged` | The server already holds exactly this key. Nothing is written. |
+| `needs_salvage` | The vault had this version, but nothing proves the key in the export is it: an export from before attestations, a signature by another server, or a key check that doesn't match the server's record. Nothing is written for it. |
+| `refused` | The vault has no record of this version. An import never introduces a key version, and never moves the vault's current version. |
+
+A key that this host can still unseal is never replaced: if the export holds different bytes for it, the whole import is refused (is the export from another node?). An export whose key doesn't match its own key check is damaged and refused as a whole. Restored keys are written in one step, the vault starts again, and a rotation that was under way continues.
+
+### Salvage Unverified Keys
+
+For versions answered `needs_salvage`, `--salvage` makes a best effort without ever trusting the supplied key:
 
 ```bash
-vh secret export db-password --recipient <gpg-fingerprint> --output db-password.json.gpg
-vh secret export jwt-secret --recipient <gpg-fingerprint> --output jwt-secret.json.gpg
+vh vault keys import archive --file old-export.json --salvage
 ```
 
-When `--recipient` is used, provide `--output` so the encrypted result lands in a file.
+The server creates a fresh key of its own as the vault's next key version, then, for every file sealed under the unverified version, checks whether the supplied key decrypts it. Files it decrypts are re-encrypted under the fresh key (with the same crash-safe steps a key rotation uses; an interrupted salvage resumes when you run it again with the same key). Files it doesn't decrypt (damaged, or not this key's) are reported as unrecoverable. The supplied key is held in memory only for the pass and is never stored. Files whose only copy is in an S3 bucket are downloaded once through the vault's price budget and request limits; if the budget refuses, they are reported as skipped with the estimate, and running the salvage again later retries them.
 
-## Seed Internal Secrets
+Salvage asks you to type the vault's name, prints a report (files re-encrypted, unrecoverable, skipped, deferred because they were open for writing, failed) and records it in the audit log and in `vh vault keys status`. What it guarantees: every file it re-encrypted authenticated under the supplied key and is now under a key this server created; nothing it couldn't decrypt was changed; the supplied key is not kept. What it doesn't: files sealed under the version that didn't decrypt stay unreadable, and recovery data (snapshots, local versions, provider versions) sealed under that version stays unreadable. A deleted vault must be restored before it can be salvaged.
+
+### A Vault Whose Key Is Missing
+
+Vaulthalla never creates a new key for a vault that already holds encrypted data on its own: a new key could decrypt none of it. If a vault's key record is missing, its key doesn't unseal on this host, or a key version its files are sealed under is gone (for example after restoring an older database), the vault does not start. `vh status` reports degraded and names the vault, the console's health turns degraded, `vh vault keys status` shows the key as unavailable with the reason (`key_missing`, `key_unsealable` or `version_missing`), and the daemon log says which command restores it. Import the keys and the vault starts again (or salvage them, which starts it on a fresh key). A new or empty vault still gets its first key automatically.
+
+Writing asks you to type the vault's name; without a terminal, pass it with `--confirm-name`. The import needs the same permission as export. A Mac paired with Vaulthalla Desktop restores keys from 1Password the same way over its paired connection. Neither the web console nor AI agents can import keys.
+
+Test the restore path before relying on it: keep database backups, Vaulthalla state, TPM or `swtpm` state (Linux), and encrypted key exports together as a recovery set.
+
+## Restore A Vault From Its Bucket
+
+An S3 vault created with opaque storage keeps an encrypted manifest in its bucket (file and folder names, the tree, the trash, provider versions, snapshot records and the vault's key history) next to its encrypted files and its recovery envelopes. `vh vault recover` rebuilds the vault from your bucket and your recovery kit into a server you run, even if the original one is gone. No account or payment is needed, and nothing is sent anywhere but your own server and bucket.
+
+:::steps
+
+### On the new server
+
+Add an API key that reaches the bucket (`vh api-key create`).
+
+### See what a restore would do
+
+This writes nothing:
+
+```bash
+vh vault recover --api-key r2-main --bucket finance-vault --kit vaulthalla-recovery-kit.json --dry-run
+```
+
+The report lists the files, folders, trash, provider versions and snapshots the manifest holds, and how each key version is proven.
+
+### Restore it
+
+```bash
+vh vault recover --api-key r2-main --bucket finance-vault --kit vaulthalla-recovery-kit.json
+```
+
+The vault comes back with its name (`--into` picks another), in the cache strategy: nothing is downloaded until a file is read.
+
+:::
+
+**Only keys your material proves are restored.** The kit's seed unwraps the vault's envelopes, but anyone who can write to the bucket could plant an envelope, so an envelope proves nothing about where a key came from. A key version is restored only when the original server's [attestation](#key-attestations) of it verifies against an attestation key your kit pins (step 3 of [Recovery Recipients](#recovery-recipients)), or that a key export carries (`--export <file>`, alone or with the kit). The new server's own signing keys never count. Every version that can't be proven stops the restore with `salvage_required`; the dry run says why for each. `--salvage` then re-encrypts every file the supplied keys decrypt under a fresh key the new server creates, and never stores the supplied keys (it asks you to type the vault's name).
+
+**Freshness.** The bucket can present an older, but authentic, state of the vault. The checkpoint `vh-recovery kit add-vault` pins bounds that: a manifest older than it is refused unless you pass `--accept-rollback`. Without a checkpoint the report says "freshness unverified: no checkpoint supplied". Refresh the kit (`kit add-vault` again) after you add files you can't afford to lose to a rollback.
+
+**When the manifest is damaged.** A missing or unreadable manifest root falls back to an older one the provider kept (versioned buckets); with none, the restore rebuilds blind: every object that authenticates comes back under `/Recovered/<id>` without its name. A damaged part of the manifest is reported, and its files land under `/Recovered` the same way. Objects the manifest doesn't name (an interrupted upload) are recovered there too; files whose object is gone are restored with their names and reported as missing.
+
+After a restore, refresh your kit from the new server (`vh vault keys status <vault> --json` and `vh-recovery kit add-vault`): versions it creates from now on are attested by its key. The restored server publishes a new manifest, so the old server, should it come back, refuses to sync over it. `vh vault recover` needs the same permission as a key export and runs from the local `vh` CLI or a paired device (with a person's approval), never the web console or an AI agent.
+
+## Restore Internal Secrets
+
+Two tasks put internal secrets back: seeding them from files on a host you restored, and recovering after the host master (the sealed key that wraps them) is lost.
+
+### Seed Internal Secrets
 
 Set the database password from a file:
 
@@ -216,42 +333,19 @@ vh secret set mfa-pepper /root/mfa-pepper.json --code <one of your recovery code
 
 The CLI reads and trims the file contents. Protect the source file and remove temporary copies after use.
 
-## Permissions
-
-Key and secret exports require elevated Vaulthalla permissions. Super admins can export; other users need the appropriate encryption-key export permission.
-
-Exports are audit-sensitive operations. Treat them as operational events, not routine casual diagnostics.
-
-## How Secrets Are Sealed
-
-Vaulthalla seals its master secrets to the machine: a TPM on Linux, the Secure Enclave on macOS. `vh status` and **Health › Runtime** show the backend and what actually protects it:
-
-| Posture | Means |
-| --- | --- |
-| `hardware` | A hardware TPM or the Secure Enclave. The sealed files are useless on another machine. |
-| `software` | swtpm, a software TPM. The files have no hardware binding, and anyone who can read the swtpm state and the sealed files can unseal them. |
-| `development` | Plain files, for development only. |
-
-For hosts that hold regulated data, require hardware sealing in `config.yaml`:
-
-```yaml
-secrets:
-  require_hardware: true
-```
-
-With this setting, Vaulthalla refuses to seal or unseal anything unless a hardware TPM or the Secure Enclave protects it. The setting is read from `config.yaml` only; the console cannot change it.
-
-On macOS, Vaulthalla refuses to start its sealing when the Secure Enclave can't be used (an Intel Mac without a T2 chip, or a daemon not running under launchd). Earlier versions silently fell back to plain files instead. A development machine may opt in to the file backend with `secrets.allow_development_file_backend: true`.
-
-:::callout[A lost master secret is never replaced silently]{variant="warning"}
-If the sealed master that protects vault keys, provider API keys, S3 gateway credentials or the internal secrets ([A Lost Host Master](#a-lost-host-master)) is missing while those records still exist, Vaulthalla refuses to create a new one, because a new one could never decrypt them. Inside a rotation's recovery window, the log names the rollback command that restores the rows from the previous master. The affected vaults don't start, and the log says why. Restore the state directory (with the same TPM or Secure Enclave), or import the vault key backups ([Restore Vault Keys](#restore-vault-keys)) and the internal secrets ([Seed Internal Secrets](#seed-internal-secrets)).
-:::
-
 ### A Lost Host Master
 
 The host master (`master`, `.sealed_master.blob` in the state directory) wraps the internal secrets: the JWT secret, the MFA keys that seal TOTP seeds and hash recovery codes, the share-link pepper and email provider credentials. When its sealed blob is missing while any of those (other than the JWT secret) are in the database, Vaulthalla refuses to start and names them in the log. That happens when the state directory is lost, or when a database is restored onto a new host.
 
-There are three ways back in, best first.
+There are three ways back in, best first:
+
+::docs-table[Ways back after a lost host master]{kind="generic"}
+| Way | You need | What it costs you |
+| --- | --- | --- |
+| 1. Restore the state directory | The sealed blob, on the same TPM or Secure Enclave | Nothing: everything opens as it was. |
+| 2. Import the MFA keys from their exports | Exports of `mfa-seal` and `mfa-pepper` | Everyone signs in again; share links are reissued; email provider credentials are entered again. TOTP and recovery codes keep working. |
+| 3. Give those secrets up | Nothing | Everyone signs in again; users enroll TOTP and print recovery codes again; share links stop resolving; email provider credentials are entered again. |
+
 
 **1. Restore the state directory** with the blob, on the same TPM or Secure Enclave. Everything then opens again as it was.
 
@@ -288,53 +382,6 @@ SQL
 
 Then start Vaulthalla. It creates a new host master, and with it a new JWT secret (everyone signs in again), new MFA keys and a new share-link pepper. Users enroll TOTP and print recovery codes again, existing share links stop resolving (create or rotate the ones you still need), and email provider credentials have to be entered again. Vault keys are not affected: they have their own master and their own exports ([Restore Vault Keys](#restore-vault-keys)).
 
-## Bind Secrets To Secure Boot (TPM PCR 7)
-
-By default a sealed secret opens for anyone who can read the state directory and reach this machine's TPM, which stops copying the disk to another machine but not booting this one into another operating system. On Linux you can additionally bind sealed secrets to **PCR 7**, the TPM register that records the secure-boot state (whether Secure Boot is on, its keys and which authorities verified the boot). A bound secret opens only while PCR 7 holds the value it had when it was sealed.
-
-The binding is opt-in and never silent:
-
-1. **Prerequisites.** A hardware TPM (`vh status` shows `hardware`; swtpm is refused, because its state sits on the same disk), a backup of every vault's keys (`vh vault keys status all` shows each current version exported, or covered by recovery recipients), and a `vh secret export all` taken in the last 24 hours, stored off this host.
-2. **Turn it on** in `config.yaml` and restart Vaulthalla:
-
-   ```yaml
-   secrets:
-     tpm_pcr_policy: pcr7
-   ```
-
-   Secrets sealed from now on are bound. Secrets that already exist are **not** touched by the setting.
-3. **Bind the existing secrets**, as a super admin at the terminal:
-
-   ```bash
-   sudo vh secret reseal --pcr7
-   ```
-
-   It refuses, listing every reason at once, unless a hardware TPM seals the secrets, every vault's keys have a confirmed backup and the export is under 24 hours old. Then it asks to confirm. Each sealed secret is unsealed, sealed again beside the old blob, unsealed and compared byte for byte, and only then swapped in; a crash at any point leaves a blob that opens (the next start finishes or rolls back the swap). No secret changes, nothing is re-encrypted and no database row is touched. Agents can't run it, and it is audited as `secrets.reseal`.
-
-`vh secret policy` shows the configured policy, what every sealed secret carries, the age of the last export and any warning. **Health** and `vh status` turn to `degraded` with a warning when secrets are PCR-bound and no `vh secret export all` is newer than 30 days, or when the sealed secrets do not match the configured policy.
-
-macOS is not affected: the Secure Enclave has no PCRs, `tpm_pcr_policy` does nothing there and `vh secret reseal` reports that there is nothing to reseal.
-
-### Firmware And Secure Boot Updates
-
-A firmware update, a change to the Secure Boot keys (PK, KEK, db, dbx) or a different boot configuration changes PCR 7. After that the bound secrets do not open. Vaulthalla fails closed: it refuses to start with an error naming PCR 7 and the recovery paths, it never creates new secrets over the ones it cannot open, and it never regenerates the key attestation key. Nothing is lost; the blobs are intact and open again as soon as PCR 7 has its old value.
-
-**Planned update (the drill).** The TPM cannot bind to a value it has not measured yet, so resealing before the reboot cannot carry the secrets across a change of PCR 7. Take the binding off for the update and put it back after:
-
-1. `vh secret export all --output <file> --recipient <fingerprint>` and `vh vault keys status all`; store the export off this host.
-2. Set `tpm_pcr_policy: none` in `config.yaml`, restart Vaulthalla and run `sudo vh secret reseal --none`. `vh secret policy` shows every secret unbound.
-3. Apply the update and reboot. Start Vaulthalla and check `vh status`.
-4. Set `tpm_pcr_policy: pcr7` again, restart, take a fresh export and run `sudo vh secret reseal --pcr7`.
-
-If the update turns out not to change PCR 7 (most BIOS updates do, a kernel update does not), the secrets stay bound and nothing in this list is needed.
-
-**Recovery after an unplanned change**, either way:
-
-- **A recovery boot.** Boot the configuration the secrets were sealed under (the previous firmware, or Secure Boot settings as they were). Start Vaulthalla there. To turn the policy off for good, set `tpm_pcr_policy: none` in `config.yaml`, restart and run `sudo vh secret reseal --none`; to keep it, update the firmware again and use the planned procedure.
-- **The exports.** If the old state cannot be recovered, set the unusable `.sealed_*.blob` directories in the state directory aside and restore as for a lost master: the host master from the internal secret exports ([A Lost Host Master](#a-lost-host-master), `vh secret set`), the vault keys from their backups ([Restore Vault Keys](#restore-vault-keys)). The restored secrets are sealed under the new PCR 7. Vaulthalla refuses to mint replacements over the stored records, so this needs the exports; keep them current.
-
-Test the drill on a non-production host before relying on it: enable the policy, take the exports, change the secure-boot state, confirm the typed refusal, then recover both ways.
-
 ## Rotate The Vault Master
 
 The vault master is the installation secret that wraps every vault key. Rotating it replaces that secret without re-encrypting a single file: only the wraps of the vault keys change, and the vault keys themselves stay the same. Rotation is for super admins, from a terminal; agents and the web console can't do it.
@@ -348,10 +395,25 @@ vh secret master finalize             # end the recovery window now
 
 What `rotate` does:
 
-1. **Stage.** It seals a new master (`vault_master.v2`, `.v3`, ...) beside the current one, then writes the new wrap of every key row (live vaults, retired key versions, and the retained keys of deleted vaults) in batches. If it is interrupted (a crash, a restart, a power cut), run it again: it continues where it stopped. Nothing switches while staging, and every vault keeps working on the current master.
-2. **Verify.** It unwraps every staged row under the new master and checks that it is the same key as under the current one, and that it matches the key's recorded [key check](#key-checks). Any mismatch stops the rotation before anything switches.
-3. **Switch.** One step moves every row to the new master. Rows written while the rotation ran (a new vault, a key rotation) are rewrapped and verified in the same step.
-4. **Recovery window.** The previous master and every row's previous wrap are kept for 7 days (`--window-hours` sets 1 hour to 90 days). Inside the window, `rollback` returns every key to the previous master. When the window ends, by itself or with `finalize`, every row is verified under the new master again, and only then is the previous master deleted.
+:::steps
+
+### Stage
+
+It seals a new master (`vault_master.v2`, `.v3`, ...) beside the current one, then writes the new wrap of every key row (live vaults, retired key versions, and the retained keys of deleted vaults) in batches. If it is interrupted (a crash, a restart, a power cut), run it again: it continues where it stopped. Nothing switches while staging, and every vault keeps working on the current master.
+
+### Verify
+
+It unwraps every staged row under the new master and checks that it is the same key as under the current one, and that it matches the key's recorded [key check](#key-checks). Any mismatch stops the rotation before anything switches.
+
+### Switch
+
+One step moves every row to the new master. Rows written while the rotation ran (a new vault, a key rotation) are rewrapped and verified in the same step.
+
+### Recovery window
+
+The previous master and every row's previous wrap are kept for 7 days (`--window-hours` sets 1 hour to 90 days). Inside the window, `rollback` returns every key to the previous master. When the window ends, by itself or with `finalize`, every row is verified under the new master again, and only then is the previous master deleted.
+
+:::
 
 A rotation refuses to start while a recovery window is still open, and when a key row doesn't unwrap under the current master (import that vault's keys first). Every step is recorded in the audit trail (`secrets.master.rotate`, `secrets.master.rollback`, `secrets.master.finalize`), refusals included.
 
@@ -412,92 +474,124 @@ sudo vh secret device-identity rotate     # asks to confirm; --yes without a ter
 
 If the rotation is interrupted before that transaction, nothing changed and the next start deletes the unused new key; after it, the new key is in effect and the next start writes its certificate if it is missing.
 
-## Storage Rules
+## Bind Secrets To Secure Boot (TPM PCR 7)
 
-Use these rules for recovery material:
+By default a sealed secret opens for anyone who can read the state directory and reach this machine's TPM, which stops copying the disk to another machine but not booting this one into another operating system. On Linux you can additionally bind sealed secrets to **PCR 7**, the TPM register that records the secure-boot state (whether Secure Boot is on, its keys and which authorities verified the boot). A bound secret opens only while PCR 7 holds the value it had when it was sealed.
 
-- Encrypt exports to an operator-controlled GPG recipient.
-- Store exports outside the Vaulthalla host.
-- Keep at least one offline or separately administered copy.
-- Do not store key exports in the same bucket they protect unless additional independent encryption is applied.
-- Document which export belongs to which Vaulthalla version and database backup.
-
-## Restore A Vault From Its Bucket
-
-An S3 vault created with opaque storage keeps an encrypted manifest in its bucket (file and folder names, the tree, the trash, provider versions, snapshot records and the vault's key history) next to its encrypted files and its recovery envelopes. `vh vault recover` rebuilds the vault from your bucket and your recovery kit into a server you run, even if the original one is gone. No account or payment is needed, and nothing is sent anywhere but your own server and bucket.
+The binding is opt-in and never silent:
 
 :::steps
-1. **On the new server**, add an API key that reaches the bucket (`vh api-key create`).
 
-2. **See what a restore would do**, without writing anything:
+### Prerequisites
 
-   ```bash
-   vh vault recover --api-key r2-main --bucket finance-vault --kit vaulthalla-recovery-kit.json --dry-run
-   ```
+A hardware TPM (`vh status` shows `hardware`; swtpm is refused, because its state sits on the same disk), a backup of every vault's keys (`vh vault keys status all` shows each current version exported, or covered by recovery recipients), and a `vh secret export all` taken in the last 24 hours, stored off this host.
 
-   The report lists the files, folders, trash, provider versions and snapshots the manifest holds, and how each key version is proven.
+### Turn it on
 
-3. **Restore it:**
+Set this in `config.yaml` and restart Vaulthalla:
 
-   ```bash
-   vh vault recover --api-key r2-main --bucket finance-vault --kit vaulthalla-recovery-kit.json
-   ```
+```yaml
+secrets:
+  tpm_pcr_policy: pcr7
+```
 
-   The vault comes back with its name (`--into` picks another), in the cache strategy: nothing is downloaded until a file is read.
+Secrets sealed from now on are bound. Secrets that already exist are **not** touched by the setting.
+
+### Bind the existing secrets
+
+As a super admin at the terminal:
+
+```bash
+sudo vh secret reseal --pcr7
+```
+
+It refuses, listing every reason at once, unless a hardware TPM seals the secrets, every vault's keys have a confirmed backup and the export is under 24 hours old. Then it asks to confirm. Each sealed secret is unsealed, sealed again beside the old blob, unsealed and compared byte for byte, and only then swapped in; a crash at any point leaves a blob that opens (the next start finishes or rolls back the swap). No secret changes, nothing is re-encrypted and no database row is touched. Agents can't run it, and it is audited as `secrets.reseal`.
+
 :::
 
-**Only keys your material proves are restored.** The kit's seed unwraps the vault's envelopes, but anyone who can write to the bucket could plant an envelope, so an envelope proves nothing about where a key came from. A key version is restored only when the original server's [attestation](#key-attestations) of it verifies against an attestation key your kit pins (step 3 of [Recovery Recipients](#recovery-recipients)), or that a key export carries (`--export <file>`, alone or with the kit). The new server's own signing keys never count. Every version that can't be proven stops the restore with `salvage_required`; the dry run says why for each. `--salvage` then re-encrypts every file the supplied keys decrypt under a fresh key the new server creates, and never stores the supplied keys (it asks you to type the vault's name).
+`vh secret policy` shows the configured policy, what every sealed secret carries, the age of the last export and any warning. **Health** and `vh status` turn to `degraded` with a warning when secrets are PCR-bound and no `vh secret export all` is newer than 30 days, or when the sealed secrets do not match the configured policy.
 
-**Freshness.** The bucket can present an older, but authentic, state of the vault. The checkpoint `vh-recovery kit add-vault` pins bounds that: a manifest older than it is refused unless you pass `--accept-rollback`. Without a checkpoint the report says "freshness unverified: no checkpoint supplied". Refresh the kit (`kit add-vault` again) after you add files you can't afford to lose to a rollback.
+macOS is not affected: the Secure Enclave has no PCRs, `tpm_pcr_policy` does nothing there and `vh secret reseal` reports that there is nothing to reseal.
 
-**When the manifest is damaged.** A missing or unreadable manifest root falls back to an older one the provider kept (versioned buckets); with none, the restore rebuilds blind: every object that authenticates comes back under `/Recovered/<id>` without its name. A damaged part of the manifest is reported, and its files land under `/Recovered` the same way. Objects the manifest doesn't name (an interrupted upload) are recovered there too; files whose object is gone are restored with their names and reported as missing.
+### Firmware And Secure Boot Updates
 
-After a restore, refresh your kit from the new server (`vh vault keys status <vault> --json` and `vh-recovery kit add-vault`): versions it creates from now on are attested by its key. The restored server publishes a new manifest, so the old server, should it come back, refuses to sync over it. `vh vault recover` needs the same permission as a key export and runs from the local `vh` CLI or a paired device (with a person's approval), never the web console or an AI agent.
+A firmware update, a change to the Secure Boot keys (PK, KEK, db, dbx) or a different boot configuration changes PCR 7. After that the bound secrets do not open. Vaulthalla fails closed: it refuses to start with an error naming PCR 7 and the recovery paths, it never creates new secrets over the ones it cannot open, and it never regenerates the key attestation key. Nothing is lost; the blobs are intact and open again as soon as PCR 7 has its old value.
 
-## Restore Vault Keys
+**Planned update (the drill).** The TPM cannot bind to a value it has not measured yet, so resealing before the reboot cannot carry the secrets across a change of PCR 7. Take the binding off for the update and put it back after:
 
-`vh vault keys import` is a **recovery mechanism**: it puts back key versions a vault already had, when this host can no longer use them. It cannot be used to set your own key or to add a key version: it restores only versions the server's own records show the vault had, proven by the server's [attestation](#key-attestations) in the export. Use it when:
+1. `vh secret export all --output <file> --recipient <fingerprint>` and `vh vault keys status all`; store the export off this host.
+2. Set `tpm_pcr_policy: none` in `config.yaml`, restart Vaulthalla and run `sudo vh secret reseal --none`. `vh secret policy` shows every secret unbound.
+3. Apply the update and reboot. Start Vaulthalla and check `vh status`.
+4. Set `tpm_pcr_policy: pcr7` again, restart, take a fresh export and run `sudo vh secret reseal --pcr7`.
 
-- the host's master key was lost or replaced, for example after restoring the database onto a new host or reinstalling the TPM or `swtpm` state, so the vault's sealed keys no longer unseal and the vault can't start;
-- the database was restored from a backup older than a key rotation, so a key version the vault's files still need is missing;
-- a deleted vault that can still be restored (pending deletion).
+If the update turns out not to change PCR 7 (most BIOS updates do, a kernel update does not), the secrets stay bound and nothing in this list is needed.
 
-The vault itself (its database records and its encrypted files on this host) must still exist. When the database is gone too, rebuild the vault from its bucket instead ([Restore A Vault From Its Bucket](#restore-a-vault-from-its-bucket)); that needs an S3 vault created with opaque storage (every new encrypting S3 vault since this release). A vault whose objects are still named after their paths, or a local vault, needs its database: restore the database first, then import the keys.
+**Recovery after an unplanned change**, either way:
 
-```bash
-vh vault keys import archive --file archive-keys.json
-gpg --decrypt archive-keys.json.gpg | vh vault keys import archive --file - --confirm-name archive
-```
+- **A recovery boot.** Boot the configuration the secrets were sealed under (the previous firmware, or Secure Boot settings as they were). Start Vaulthalla there. To turn the policy off for good, set `tpm_pcr_policy: none` in `config.yaml`, restart and run `sudo vh secret reseal --none`; to keep it, update the firmware again and use the planned procedure.
+- **The exports.** If the old state cannot be recovered, set the unusable `.sealed_*.blob` directories in the state directory aside and restore as for a lost master: the host master from the internal secret exports ([A Lost Host Master](#a-lost-host-master), `vh secret set`), the vault keys from their backups ([Restore Vault Keys](#restore-vault-keys)). The restored secrets are sealed under the new PCR 7. Vaulthalla refuses to mint replacements over the stored records, so this needs the exports; keep them current.
 
-`vh` reads the file on your side and sends its contents; the server never opens a path you name. Decrypt a GPG export first, ideally into a pipe as above so the keys never touch disk.
+Test the drill on a non-production host before relying on it: enable the policy, take the exports, change the secure-boot state, confirm the typed refusal, then recover both ways.
 
-Each key version in the export gets one of these outcomes:
+## How Secrets Are Sealed
 
-| Outcome | When |
+Vaulthalla seals its master secrets to the machine: a TPM on Linux, the Secure Enclave on macOS. `vh status` and **Health › Runtime** show the backend and what actually protects it:
+
+::docs-table[Sealing posture]{kind="terms"}
+| Posture | Meaning |
 | --- | --- |
-| `restored` | The vault's records reference the version, and the export's attestation for it verifies as this server's signature over this vault, version and key (or the key matches one the server still holds). The key is re-sealed under this host's master key. |
-| `unchanged` | The server already holds exactly this key. Nothing is written. |
-| `needs_salvage` | The vault had this version, but nothing proves the key in the export is it: an export from before attestations, a signature by another server, or a key check that doesn't match the server's record. Nothing is written for it. |
-| `refused` | The vault has no record of this version. An import never introduces a key version, and never moves the vault's current version. |
+| `hardware` | A hardware TPM or the Secure Enclave. The sealed files are useless on another machine. |
+| `software` | swtpm, a software TPM. The files have no hardware binding, and anyone who can read the swtpm state and the sealed files can unseal them. |
+| `development` | Plain files, for development only. |
 
-A key that this host can still unseal is never replaced: if the export holds different bytes for it, the whole import is refused (is the export from another node?). An export whose key doesn't match its own key check is damaged and refused as a whole. Restored keys are written in one step, the vault starts again, and a rotation that was under way continues.
+For hosts that hold regulated data, require hardware sealing in `config.yaml`:
 
-### Salvage Unverified Keys
-
-For versions answered `needs_salvage`, `--salvage` makes a best effort without ever trusting the supplied key:
-
-```bash
-vh vault keys import archive --file old-export.json --salvage
+```yaml
+secrets:
+  require_hardware: true
 ```
 
-The server creates a fresh key of its own as the vault's next key version, then, for every file sealed under the unverified version, checks whether the supplied key decrypts it. Files it decrypts are re-encrypted under the fresh key (with the same crash-safe steps a key rotation uses; an interrupted salvage resumes when you run it again with the same key). Files it doesn't decrypt (damaged, or not this key's) are reported as unrecoverable. The supplied key is held in memory only for the pass and is never stored. Files whose only copy is in an S3 bucket are downloaded once through the vault's price budget and request limits; if the budget refuses, they are reported as skipped with the estimate, and running the salvage again later retries them.
+With this setting, Vaulthalla refuses to seal or unseal anything unless a hardware TPM or the Secure Enclave protects it. The setting is read from `config.yaml` only; the console cannot change it.
 
-Salvage asks you to type the vault's name, prints a report (files re-encrypted, unrecoverable, skipped, deferred because they were open for writing, failed) and records it in the audit log and in `vh vault keys status`. What it guarantees: every file it re-encrypted authenticated under the supplied key and is now under a key this server created; nothing it couldn't decrypt was changed; the supplied key is not kept. What it doesn't: files sealed under the version that didn't decrypt stay unreadable, and recovery data (snapshots, local versions, provider versions) sealed under that version stays unreadable. A deleted vault must be restored before it can be salvaged.
+On macOS, Vaulthalla refuses to start its sealing when the Secure Enclave can't be used (an Intel Mac without a T2 chip, or a daemon not running under launchd). Earlier versions silently fell back to plain files instead. A development machine may opt in to the file backend with `secrets.allow_development_file_backend: true`.
 
-### A Vault Whose Key Is Missing
+:::callout[A lost master secret is never replaced silently]{variant="warning"}
+If the sealed master that protects vault keys, provider API keys, S3 gateway credentials or the internal secrets ([A Lost Host Master](#a-lost-host-master)) is missing while those records still exist, Vaulthalla refuses to create a new one, because a new one could never decrypt them. Inside a rotation's recovery window, the log names the rollback command that restores the rows from the previous master. The affected vaults don't start, and the log says why. Restore the state directory (with the same TPM or Secure Enclave), or import the vault key backups ([Restore Vault Keys](#restore-vault-keys)) and the internal secrets ([Seed Internal Secrets](#seed-internal-secrets)).
+:::
 
-Vaulthalla never creates a new key for a vault that already holds encrypted data on its own: a new key could decrypt none of it. If a vault's key record is missing, its key doesn't unseal on this host, or a key version its files are sealed under is gone (for example after restoring an older database), the vault does not start. `vh status` reports degraded and names the vault, the console's health turns degraded, `vh vault keys status` shows the key as unavailable with the reason (`key_missing`, `key_unsealable` or `version_missing`), and the daemon log says which command restores it. Import the keys and the vault starts again (or salvage them, which starts it on a fresh key). A new or empty vault still gets its first key automatically.
+## Key Checks And Attestations
 
-Writing asks you to type the vault's name; without a terminal, pass it with `--confirm-name`. The import needs the same permission as export. A Mac paired with Vaulthalla Desktop restores keys from 1Password the same way over its paired connection. Neither the web console nor AI agents can import keys.
+Both are public values that reveal nothing about a key. They let a backup or a restore prove which key version it holds.
 
-Test the restore path before relying on it: keep database backups, Vaulthalla state, TPM or `swtpm` state (Linux), and encrypted key exports together as a recovery set.
+### Key Checks
+
+A key check identifies one key version without revealing it, so you can verify that a backup holds the key the server uses: compute the check from the backed-up key and compare it with the server's.
+
+```text
+key_check = BLAKE2b-128(key = the 32 key bytes,
+                        message = "vh-key-check-v1" ‖ vault_id ‖ UInt32BE(version))
+```
+
+The output is 16 bytes, written as 32 lowercase hex digits. `vault_id` is the vault's numeric id written as ASCII decimal (`42`), and the version is the last 4 bytes, big-endian. This is libsodium's `crypto_generichash` with a 16-byte output, or `hashlib.blake2b(message, digest_size=16, key=key)` in Python. Test vector: with the key bytes `00 01 02 … 1f`, vault 42 and version 3, the key check is `72e4c8b7f8ab43b8ed8869a57cef1703`.
+
+A key check is a keyed hash of the key (a PRF output): it identifies the key version and reveals nothing usable about the key itself. The server records the key check of every key version it creates, and of older ones the next time it reads them.
+
+### Key Attestations
+
+Every export also carries, for each key version, the server's **attestation**: a signature by this server over the version's key check, proving the key is one this server created or held. It is what lets `vh vault keys import` restore the key later (see [Restore Vault Keys](#restore-vault-keys)). Like the key check it is public and reveals nothing about the key.
+
+```text
+attestation = Ed25519(server signing key,
+                      "vh-key-attest-v1" ‖ node_id ‖ UInt64BE(vault_id) ‖ UInt32BE(version) ‖ key_check (16 bytes))
+```
+
+In the export it appears as `"attestation": {"key_id": 1, "signature": "<base64>", "public_key": "<base64>"}` next to each `key_check`; `public_key` is the signing key's public half, which lets a restore on another server check the signature against the key you kept (exports from before it was added still import on their own server). `node_id` is this installation's id (the one paired devices record); `key_id` names which of the server's signing keys signed. The signing key is created on first use, sealed by the host (TPM2 or `swtpm` on Linux, the Secure Enclave on macOS), and never leaves it. If it can no longer be unsealed (for example after the TPM state was reset), the server creates a new one and keeps the public half of every old one, so attestations in older exports still verify. Test vector: signing seed `00 01 02 … 1f`, node id `00000000-0000-4000-8000-000000000001`, vault 42, version 3 and the key check above give the public key `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8` and the signature `fbda258fa125ef4237a54b7cde732c073ba598fa4a1a782226aa82514ee5c36a3ad452e6d36593337dc1619e61391c6ae20685155b11cc2b6deaf637e893840c`.
+
+Exports taken before attestations existed have none. Export your vault keys again after upgrading so every backup can be restored.
+
+:::related
+- [Encryption](/vaults/encryption) Master keys, per-vault keys and what a provider can see.
+- [Backup And Recovery](/vaults/backup-and-recovery) The whole recovery set for an installation.
+- [File Recovery](/vaults/recovery) Earlier versions of files, and the keys they need.
+- [vh secrets](/cli/secrets) Command reference for internal secrets.
+:::

@@ -14,6 +14,17 @@ tags:
 
 Request budgets limit how much S3/R2 request pressure a vault sync policy can spend. They are the first defense against accidental scans, runaway downloads, and surprise provider bills.
 
+## Quick answer
+
+A sync stalled on a budget: read the reason, then raise only the exhausted field.
+
+```bash
+vh vault sync info <vault>
+vh vault sync set <vault> --s3-budget-get 2000
+```
+
+New S3 sync policies start with the `balanced` preset. See [Presets](#presets) to pick another and [Troubleshooting Budget Stalls](#troubleshooting-budget-stalls).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -28,6 +39,7 @@ vh vault sync set <vault> --s3-budget-preset bulk
 vh vault sync set <vault> --s3-budget-preset unlimited
 ```
 
+::docs-table[Request budget presets]{kind="generic"}
 | Preset | Use for |
 | --- | --- |
 | `conservative` | Unknown buckets, exploratory imports, or first sync tests. |
@@ -58,6 +70,7 @@ vh vault sync set archive --s3-budget-get unlimited
 
 ## Budget Fields
 
+::docs-table[Request budget fields]{kind="generic"}
 | Field | What it controls |
 | --- | --- |
 | `--s3-budget-list` | Bucket listing and reconcile scan pressure. |
@@ -125,11 +138,19 @@ vh vault sync info <vault>
 
 ## Troubleshooting Budget Stalls
 
-If sync stalls:
-
 ```bash
 vh vault sync info <vault>
 vh vault sync dry-run <vault>
 ```
 
-Read the stall reason, then raise only the exhausted field. For example, if LIST is exhausted during reconcile, raise `--s3-budget-list` or switch to inventory/event ingestion instead of making every request type unlimited.
+::docs-table[Budget stalls]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Sync is `stalled` with a budget reason | One field is exhausted, for example LIST during reconcile. | Raise only that field (`--s3-budget-list`), or switch to inventory and event ingestion instead of making every request type unlimited. |
+| Sync is `stalled` on index age | The local remote index is older than `--max-remote-index-age` and can't be refreshed. | Import S3 Inventory, ingest events, or reconcile ([Large Bucket Pattern](#large-bucket-pattern)). |
+
+:::related
+- [S3 Cost Guardrails Runbook](/admin/s3-cost-guardrails) Setup procedures, reconcile windows and failure modes.
+- [Price Budgets](/cost-control/price-budgets) Currency limits, which are a separate system.
+- [vh vault](/cli/vault#vh-vault-sync-set) The `vh vault sync set` options.
+:::

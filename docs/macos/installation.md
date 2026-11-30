@@ -19,21 +19,32 @@ Vaulthalla ships for macOS as one installer package, `vaulthalla-<version>-arm64
 
 ## Choose An Install Path
 
+Either path installs the same server and leaves it running. If the installer reports failure, see [The Installation Failed](/macos/troubleshooting#the-installation-failed).
+
 :::tabs{default="brew"}
 
 :::tab[Homebrew]{value="brew"}
+For a headless or self-hosted Mac, install the server only:
+
+```bash
+brew install --cask valkyrianlabs/tap/vaulthalla-server
+```
+
+For local-first use on this Mac, install the server and Vaulthalla Desktop (macOS 27 or later):
+
+```bash
+brew trust valkyrianlabs/tap      # once: the meta cask's dependencies load from the tap
+brew install --cask valkyrianlabs/tap/vaulthalla
+```
+
+::docs-table[Homebrew casks]{kind="generic"}
 | Cask | Installs | For |
 | --- | --- | --- |
 | `valkyrianlabs/tap/vaulthalla` | Server + Desktop | local-first use on this Mac, the full experience (macOS 27 or later) |
 | `valkyrianlabs/tap/vaulthalla-server` | Server only | headless and self-hosted Macs (macOS 14 or later) |
 | `valkyrianlabs/tap/vaulthalla-desktop` | Desktop only | managing Vaulthalla nodes on other machines |
 
-`vaulthalla` is a meta cask: it installs nothing itself and depends on the other two, so each installs and upgrades to its own latest release. Homebrew loads dependency casks only from a trusted tap, so trust the tap once:
-
-```bash
-brew trust valkyrianlabs/tap
-brew install --cask valkyrianlabs/tap/vaulthalla
-```
+`vaulthalla` is a meta cask: it installs nothing itself and depends on the other two, so each installs and upgrades to its own latest release. Homebrew loads dependency casks only from a trusted tap, which is why the meta cask needs `brew trust` once.
 
 The install ends by opening Vaulthalla Desktop once, already set up with the server on this Mac: there is no pairing code to compare, because your macOS account is the proof. Desktop pairs through the server's `vh` as you, so it acts as the Vaulthalla account you're bound to (`admin`, for the person who installed the server). See [This Mac Pairs On Its Own](/admin/devices#this-mac-pairs-on-its-own). Upgrades don't open it again.
 
@@ -62,12 +73,13 @@ pkgutil --check-signature vaulthalla-<version>-arm64.pkg   # Developer ID Instal
 spctl --assess --type install -v vaulthalla-<version>-arm64.pkg   # accepted, source=Notarized Developer ID
 ```
 
-Packages before 1.18.0 are unsigned. Opened from Finder, macOS blocks them the first time: choose **Open Anyway** next to the message in **System Settings → Privacy & Security**, then open the package again.
+Packages before 1.18.0 are unsigned. Opened from Finder, macOS blocks them the first time: choose **Open Anyway** next to the message in **System Settings › Privacy & Security**, then open the package again.
 
 ## What The Installer Does
 
 The package's post-install step runs `vaulthalla-provision --apply --enroll <you>`, which is idempotent: upgrades take the same path and change only what is missing.
 
+::docs-table[Installer steps]{kind="generic"}
 | Step | Result |
 | --- | --- |
 | Service account | Creates `_vaulthalla`, a hidden role account (no shell, no home, no password) with a uid in 450–499, and the alias `vaulthalla`. An existing `_vaulthalla` is used only if it matches exactly; otherwise the install stops without changing it. |
@@ -109,7 +121,7 @@ vh status
 sudo launchctl print system/sh.vaulthalla.server | grep -E 'state|pid'
 ```
 
-`vh status` reports the daemon, database and storage health. On macOS it includes:
+`vh status` reports the daemon, database and storage health. If it can't connect, see [vh Says Permission Denied](/macos/troubleshooting#vh-says-permission-denied) and [vh Says The Daemon Is Not Running](/macos/troubleshooting#vh-says-the-daemon-is-not-running). On macOS the report includes:
 
 ```text
   mount: disabled -> disabled — the server never mounts on this platform; Finder access is provided by Vaulthalla Desktop
@@ -120,6 +132,7 @@ The server never mounts vaults on macOS (Finder access belongs to [Vaulthalla De
 
 ## What Gets Installed Where
 
+::docs-table[Installed paths]{kind="generic"}
 | Path | Contents |
 | --- | --- |
 | `/usr/local/bin/vh`, `vaulthalla`, `vaulthalla-cli`, `vaulthalla-server` | The CLI (both names) and the daemon. |
@@ -134,31 +147,32 @@ The full map is in [Runtime Paths](/reference/runtime-paths).
 
 ## Upgrade
 
-Install the newer package the same way, or with Homebrew:
+Install the newer package the same way you installed it, with Homebrew or the installer:
 
 ```bash
-brew upgrade --cask valkyrianlabs/tap/vaulthalla-server
-sudo installer -pkg vaulthalla-<new-version>-arm64.pkg -target /
+brew upgrade --cask valkyrianlabs/tap/vaulthalla-server                     # Homebrew
+sudo installer -pkg vaulthalla-<new-version>-arm64.pkg -target /            # installer package
 ```
 
 The installer stops the LaunchDaemons, replaces the files, and provisioning starts them again, including Caddy if you configured it. Vaults, the database, configuration and the CLI binding are kept. Reinstalling the same version is safe and repairs a damaged install.
 
 ## Uninstall
 
-Remove the program and keep your data, so a later install picks up where you left off:
+::docs-table[Uninstall commands]{kind="generic"}
+| Goal | Installer package | Homebrew |
+| --- | --- | --- |
+| Remove the program and keep your data, so a later install picks up where you left off | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh"` | `brew uninstall --cask valkyrianlabs/tap/vaulthalla-server` |
+| Remove everything: vault data, the database, logs, configuration, certificates and the `_vaulthalla` account | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh" --purge` | `brew uninstall --zap --cask valkyrianlabs/tap/vaulthalla-server` |
 
-```bash
-sudo "/Library/Application Support/Vaulthalla/uninstall.sh"
-```
-
-Remove everything, including vault data, the database, logs, configuration, certificates and the `_vaulthalla` account:
-
-```bash
-sudo "/Library/Application Support/Vaulthalla/uninstall.sh" --purge
-```
-
-With Homebrew, `brew uninstall --cask valkyrianlabs/tap/vaulthalla-server` keeps data and `brew uninstall --zap --cask valkyrianlabs/tap/vaulthalla-server` purges it. Uninstalling the `vaulthalla` meta cask leaves the server and the app installed.
+Uninstalling the `vaulthalla` meta cask leaves the server and the app installed.
 
 :::callout[Purge is permanent]{variant="danger"}
 `--purge` deletes local vault data and the keys that decrypt it. Export vault keys and back up first: see [Backup And Recovery](/vaults/backup-and-recovery). Devices that trusted the Vaulthalla CA keep trusting it until you remove it there, and lines added with `vh setup caddy --hosts-entry` are removed by `vh teardown caddy`, not by the uninstaller.
+:::
+
+:::related
+- [Administer On macOS](/macos/administration) launchd, logs, CLI access and the bundled database.
+- [Serve Vaulthalla With Caddy](/https/caddy) Put the console behind HTTPS.
+- [macOS Troubleshooting](/macos/troubleshooting) Installer, daemon, database and Caddy problems.
+- [First Run](/getting-started/first-run) Sign in, secure `admin` and create a vault.
 :::
