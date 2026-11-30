@@ -23,7 +23,7 @@ Use this guide after Vaulthalla is installed but an operator workflow is failing
 | `vh` says permission denied | Your account isn't in the service's group, or isn't mapped to a Vaulthalla user. | [CLI Permission Error](#cli-permission-error) |
 | Login works but pages are empty | The daemon or the WebSocket path is down, or the account's roles are missing. | [Web Login Works But Pages Are Empty](#web-login-works-but-pages-are-empty) |
 | A preview, download or media stream fails | A role or share link lacks the operation, a converter is missing, or an integrity check failed. | [Previews And Media](#previews-and-media) |
-| An S3/R2 vault can't connect | Wrong endpoint, provider, bucket, credentials or region, or a budget blocks it. | [S3/R2 Vault Cannot Connect](#s3r2-vault-cannot-connect) |
+| An S3/R2 vault can't connect | Wrong endpoint, provider, bucket, credentials or region, or a budget blocks it. | [S3 Or R2 Vault Cannot Connect](#s3-or-r2-vault-cannot-connect) |
 | Sync does nothing | A budget, a stale index, a conflict policy or an archive-tier object stops it. | [Sync Stalled](#sync-stalled) |
 | Work is blocked by cost control | A request budget or price budget is enforcing. | [Cost Control Blocks Work](#cost-control-blocks-work) |
 | A share link fails | The link is disabled, the operation isn't granted, or email delivery fails. | [Share Link Does Not Work](#share-link-does-not-work) |
@@ -157,7 +157,7 @@ Either way, once a file version has failed, the daemon refuses it until the file
 
 The managed Nginx site on fresh installs sets `proxy_buffering off` and `proxy_max_temp_file_size 0` on `/preview` and `/download`. Upgrades never rewrite an existing site, so older sites don't have those lines; streaming still works because the daemon sends `X-Accel-Buffering: no` on every streamed response, which tells Nginx not to buffer it. If you run a hand-written site or a different proxy, make sure it doesn't buffer `/download` and `/preview` responses to disk, since those contain decrypted file content.
 
-## S3/R2 Vault Cannot Connect
+## S3 Or R2 Vault Cannot Connect
 
 Inspect the API key and vault:
 

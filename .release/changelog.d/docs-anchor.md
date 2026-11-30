@@ -1,0 +1,1 @@
+- fix(docs): troubleshooting page anchor that failed the strict publish check for 1.29.0.
