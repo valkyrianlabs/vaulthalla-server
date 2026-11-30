@@ -112,7 +112,7 @@ Request budgets and price budgets that stop S3/R2 work before it runs up a bill.
 | --- | --- |
 | Linux (amd64, APT): daemon, web console, CLI, FUSE mount, TPM2 sealing, nginx integration | Production |
 | Encrypted local and S3/R2 vaults, sync, cost controls, RBAC, sharing, S3 gateway | Production, on both platforms |
-| macOS (Apple Silicon): installer package, Homebrew cask, launchd, bundled PostgreSQL, Secure Enclave key sealing, `vh setup caddy` | New in this release |
+| macOS (Apple Silicon): installer package, Homebrew cask, launchd, bundled PostgreSQL, Secure Enclave key sealing, `vh setup caddy` | Production (see [what is not supported yet](/macos#not-yet-supported)) |
 | `vh fs` file transfers over the CLI socket | Production, on both platforms (the CLI file path on macOS) |
 | Hardware video encoding in `vaulthalla-preview-media` | Detected, not yet validated on real GPUs |
 | Finder access on macOS through Vaulthalla Desktop (the server never mounts on macOS), an Apple-signed package | Planned, not shipped |

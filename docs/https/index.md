@@ -12,7 +12,14 @@ tags:
 
 # HTTPS And Reverse Proxies
 
-Vaulthalla's own listeners (web console, WebSocket server, HTTP transfer server) bind to `127.0.0.1` and speak plain HTTP. A reverse proxy in front of them terminates TLS, serves one hostname, and routes each path to the right listener. Vaulthalla configures that proxy for you with one command per platform.
+Vaulthalla's own listeners (web console, WebSocket server, HTTP transfer server) bind to `127.0.0.1` and speak plain HTTP. A reverse proxy in front of them terminates TLS, serves one hostname, and routes each path to the right listener. Vaulthalla configures that proxy for you with one command per platform:
+
+```bash
+sudo vh setup nginx --domain vault.example.com --certbot    # Linux, public domain
+sudo vh setup caddy --domain vault.home.arpa --trust        # macOS, private network name
+```
+
+Pick the path that matches your platform and hostname below.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -31,7 +38,8 @@ The package's bundled Caddy, run as the service account. A Vaulthalla CA for int
 
 :::
 
-| | Linux: `vh setup nginx` | macOS: `vh setup caddy` |
+::docs-table[nginx and Caddy compared]{kind="generic"}
+| Topic | Linux: `vh setup nginx` | macOS: `vh setup caddy` |
 | --- | --- | --- |
 | Proxy | Distribution nginx | Caddy bundled in the package |
 | Runs as | nginx's own user | `_vaulthalla` (unprivileged; macOS allows it :80/:443) |
@@ -61,6 +69,7 @@ The device listener for Vaulthalla Desktop (`36972`) is the one exception: it sp
 
 Both integrations generate the same routes:
 
+::docs-table[Proxy routes]{kind="generic"}
 | Path | Goes to | Notes |
 | --- | --- | --- |
 | `/ws` | WebSocket server (`127.0.0.1:36969`) | Upgraded connections for the console. |
@@ -89,3 +98,11 @@ Bulk file transfers are better off the proxy too: Vaulthalla Desktop over a DNS-
 A DNS-only record publishes your origin's address. Keep that in mind if you rely on the proxy to hide the console's origin: see [Security](/admin/direct-connections#security).
 
 The S3 gateway's own rules behind a CDN are in [S3 Gateway Setup](/s3-gateway/setup#behind-cloudflare-or-another-cdn).
+
+:::related
+- [Serve Vaulthalla With nginx](/https/nginx) Linux modes, certificates and the S3 hostname.
+- [Serve Vaulthalla With Caddy](/https/caddy) macOS certificate sources and options.
+- [Trust The Vaulthalla CA](/https/client-trust) Install the internal CA on each device.
+- [Direct Device Connections](/admin/direct-connections) How Vaulthalla Desktop reaches a node.
+- [S3 Gateway Setup](/s3-gateway/setup) The S3 hostname and gateway settings.
+:::

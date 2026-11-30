@@ -14,11 +14,20 @@ tags:
 
 Vaulthalla runs on Apple Silicon Macs as a headless system service: the same C++ daemon, web console, `vh` CLI, encrypted vaults, RBAC, sharing and S3 gateway as on Linux, started at boot by launchd before anyone logs in. It installs from a self-contained installer package or a Homebrew cask, and both run the same package.
 
+To install the server now:
+
+```bash
+brew install --cask valkyrianlabs/tap/vaulthalla-server
+```
+
+Then sign in at `http://127.0.0.1:36968` as `admin`. [Install On macOS](/macos/installation) has the installer package, the Desktop cask and the first password.
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Requirements
 
+::docs-table[macOS requirements]{kind="generic"}
 | Requirement | Supported |
 | --- | --- |
 | Hardware | Apple Silicon (arm64). Intel Macs are not supported. |
@@ -32,6 +41,7 @@ Nothing else is required: the package brings its own PostgreSQL, Node runtime, C
 
 The package installs four LaunchDaemons in the system domain. All of them run as `_vaulthalla`, a hidden role account the installer creates; none runs as root.
 
+::docs-table[LaunchDaemons]{kind="generic"}
 | LaunchDaemon | Role | Listens on |
 | --- | --- | --- |
 | `sh.vaulthalla.postgres` | The bundled PostgreSQL 16 cluster, private to Vaulthalla | `127.0.0.1:36971` and a socket only `_vaulthalla` can reach |
@@ -75,6 +85,7 @@ The installing user is enrolled for `vh` and becomes the CLI `admin`. Other loca
 
 Shared behavior is documented once; the differences that matter to an operator are summarized here and in detail in [Platform Comparison](/reference/platforms).
 
+::docs-table[Linux and macOS compared]{kind="generic"}
 | Topic | Linux | macOS |
 | --- | --- | --- |
 | Install channel | APT (`apt.valkyrianlabs.com`, alias `apt.vaulthalla.sh`) | Installer package or Homebrew cask |
@@ -88,7 +99,9 @@ Shared behavior is documented once; the differences that matter to an operator a
 
 ## Next Steps
 
-- [Install on macOS](/macos/installation)
-- [Administer the macOS service](/macos/administration)
-- [Serve Vaulthalla over HTTPS with Caddy](/https/caddy)
-- [macOS Troubleshooting](/macos/troubleshooting)
+:::related
+- [Install on macOS](/macos/installation) Homebrew, the installer package, upgrade and uninstall.
+- [Administer the macOS service](/macos/administration) launchd, logs, CLI access, the bundled database and FileVault.
+- [Serve Vaulthalla over HTTPS with Caddy](/https/caddy) Internal CA, Let's Encrypt or your own certificate.
+- [macOS Troubleshooting](/macos/troubleshooting) Installer, daemon, database, CLI and Caddy problems.
+:::

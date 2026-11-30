@@ -14,6 +14,14 @@ tags:
 
 An internal hostname such as `vault.home.arpa` gets its certificate from the CA that [`vh setup caddy`](/https/caddy#internal-names-with-the-vaulthalla-ca) creates. Each device that opens Vaulthalla has to trust that CA once. Until it does, browsers show a certificate warning: do not click through it, because the warning is the only thing telling you that you reached your own server.
 
+On the Mac that runs Vaulthalla, one command trusts the CA there:
+
+```bash
+sudo vh setup caddy --trust
+```
+
+For every other device, copy the CA certificate to it and install it: [Install It](#install-it).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -105,6 +113,16 @@ Firefox on macOS and Windows trusts certificates from the system store when `sec
 
 Trust is only half of it: the device must also resolve `vault.home.arpa` to the Mac. Add a DNS record (A or AAAA) for it on your router or local DNS server. On the Mac itself, `sudo vh setup caddy --hosts-entry` adds a marked `/etc/hosts` line for testing.
 
+## If The Browser Still Warns
+
+::docs-table[Trust problems]{kind="problems"}
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The warning is still there on iPhone or iPad | The profile is installed but not trusted. | Turn on full trust under **Settings → General → About → Certificate Trust Settings**. |
+| Firefox or a Chromium snap still warns on Linux | The browser keeps its own certificate store. | Import the certificate in the browser: see the Firefox tab above. |
+| The name doesn't load at all | The device can't resolve it. | Add a DNS record: see [Name Resolution](#name-resolution). |
+| The warning appeared after a hostname or CA change | The name is outside the CA's constraints, or Vaulthalla created a new CA. | Install the new certificate: see [When The CA Changes](#when-the-ca-changes). |
+
 ## When The CA Changes
 
 `vh setup caddy` creates a new CA when you configure a hostname outside the current one's constraints, and `vh teardown caddy --purge` deletes it. Devices then need the new certificate. Plan names up front with `--ca-scope` (for example `--ca-scope home.arpa`) to avoid this.
@@ -124,3 +142,9 @@ sudo update-ca-certificates --fresh
 ```
 
 On iPhone and iPad, remove the profile in **Settings → General → VPN & Device Management**. On Windows, use `certmgr.msc` → Trusted Root Certification Authorities. The certificate's common name starts with `Vaulthalla Local CA`, followed by the hostname and the date it was created.
+
+:::related
+- [Serve Vaulthalla With Caddy](/https/caddy#internal-names-with-the-vaulthalla-ca) How the Vaulthalla CA is created and scoped.
+- [HTTPS And Reverse Proxies](/https) Internal and public deployments compared.
+- [macOS Troubleshooting](/macos/troubleshooting#https-through-caddy) Quick checks for Caddy problems.
+:::
