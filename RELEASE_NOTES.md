@@ -1,5 +1,52 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.29.0 -->
+## 1.29.0 — Replaceable approval keys, pairing for another account and a mirroring guide
+
+_Released 2026-11-30_
+
+#### Help and advice text corrected
+
+- After a take over, `vh mirror info`, the write refusal and the log now point at `vh mirror relink` as the way to bring an old core's changes back together with the new core. They used to promise a merge that does not exist.
+- `--json` is described as "Output in JSON format" on every command, not only lists.
+- `vh vault role override add|update --pattern` is described as the glob it is (`/reports/**`), not a regex.
+- `vh peer policy --help` no longer names an internal design file.
+
+### Paired devices
+
+- A paired Mac can replace its approval key: `device.approval.key.replace` installs a new key when the current one
+  signs a payload naming exactly that replacement. The old key is retired for good: it never approves anything again
+  and can't be registered again. Vaulthalla Desktop uses it to move a Mac to a key that also allows the Apple Watch.
+  Only a full-access device connected directly can do it, never a scoped device or one connected through the relay.
+  Migration 174 adds the record of retired keys (additive).
+
+- A super admin can pair a new device into another account, from the web console or from a paired Mac:
+  `device.pairing.open` and `device.pairing.approve` take `user_id`. The device belongs to that account and has its
+  permissions, never the approver's; the usual `device.trust` approval applies, and the audit names both the super
+  admin and the account. No other role may, and never an agent, a scoped device or a relayed one.
+  `device.pairing.open` and `.pending` say whether the signed-in account may (`may_pair_for_others`).
+
+### Documentation
+
+- The command reference now has a page per `vh` namespace, with every command, option, type and default, and the
+  configuration reference lists each `config.yaml` key with its built-in default. Both are checked against the
+  source on every change, which corrected the documented token lifetimes (60 minutes and 7 days) and other defaults.
+- `vh help` is more precise: `vh vault list` no longer marks its filters as required, defaults show as defaults, and
+  every `vh s3-gateway` command has a description.
+
+- The documentation at vaulthalla.io/docs is reorganised around the task a reader came for: install commands and quick
+  answers come first, procedures are numbered steps, and options, roles and permissions, states, paths, exit codes and
+  symptom/cause/fix lists are tables. Administration has a landing page, and macOS is described consistently
+  (Secure Enclave key sealing, production status).
+- **New: Linked Servers And Mirrored Vaults.** From two servers to a mirrored vault: linking, the linked server's vault
+  role, offering and accepting a vault, working in the copy, held changes, versions on the mirror, key rotation and
+  deleting a mirrored vault, and a page with every mirror state, what it means and the way out (link down, resync,
+  switch, take over, the old core returning, detach, relink).
+- **New: Server Health.** Every health finding class with its severity and where to look, acknowledging versus
+  silencing, and `vh health` exit codes for monitoring.
+- Corrected: role and override examples use the real `--allow-<permission>` / `--deny-<permission>` flags, and paired
+  devices are described with their scopes.
+
 <!-- vl-release:entry version=1.28.1 -->
 ## 1.28.1 — vh health: --help and --json
 

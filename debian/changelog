@@ -1,3 +1,27 @@
+vaulthalla (1.29.0-1) unstable; urgency=high
+
+  * Add device.approval.key.replace: a paired device replaces its approval key
+    with a signature by the current one; the old key is retired and never
+    accepted again (migration 174, device_approval_keys_retired).
+  * CLI help: `vh vault list` no longer lists `--local`, `--s3` and `--json` as
+    required; option defaults that were only in the help prose are stated as
+    defaults; the `vh s3-gateway` commands without a description get one;
+    `vault update` and `vault sync set` no longer show create's defaults.
+  * Docs: the CLI reference has one page per `vh` namespace and the
+    configuration reference states each key's built-in default; both are
+    checked against the source in CI (`pmdocs facts check`).
+  * Documentation reorganised for readers (task-first pages, reference tables);
+    new pages for linked servers and mirrored vaults and for server health
+    findings.
+  * fix(cli): mirror advice after a take over names `vh mirror relink` instead
+    of an unbuilt merge; `--json`, `--pattern` and `vh peer policy` help text
+    corrected.
+  * device.pairing.open and device.pairing.approve take user_id: super admins
+    pair a device into another account (audited with both); pairing windows
+    record who opened them and only the opener answers their requests.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Mon, 30 Nov 2026 23:04:35 +0000
+
 vaulthalla (1.28.1-1) unstable; urgency=high
 
   * `vh health`: `--help` prints usage and `--json` is accepted (1.28.0 listed

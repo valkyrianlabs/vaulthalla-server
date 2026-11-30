@@ -1,1 +1,0 @@
-- fix(cli): mirror advice after a take over names `vh mirror relink` instead of an unbuilt merge; `--json`, `--pattern` and `vh peer policy` help text corrected.
