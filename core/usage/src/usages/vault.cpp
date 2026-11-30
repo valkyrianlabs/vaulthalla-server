@@ -129,9 +129,9 @@ static const auto allowEffectFlag = Flag::Alias("allow", "Make the override an a
 static const auto denyEffectFlag = Flag::Alias("deny", "Make the override a deny", "deny");
 
 static const auto regexPattern = Optional::Single("regex_pattern",
-                                                  "Regex pattern to scope the override to specific paths", "pattern",
-                                                  "regex")
-                                  .withGen("regex", contract::gen::path("/{a}{a}{a}{a}/**"));
+                                                  "Glob pattern to scope the override to specific paths (/reports/**)",
+                                                  "pattern", "glob")
+                                  .withGen("glob", contract::gen::path("/{a}{a}{a}{a}/**"));
 
 static const auto localFlag = Flag::Alias("local_filter", "Show only local vaults", "local");
 static const auto s3Flag = Flag::Alias("s3_filter", "Show only S3-backed vaults", "s3");

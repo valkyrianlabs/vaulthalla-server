@@ -79,7 +79,7 @@ vh vault list --accessible --json
 | `--filter` |  | `text` |  | Only show entries matching this text. |
 | `--local` |  | `flag` |  | Show only local vaults. |
 | `--s3` |  | `flag` |  | Show only S3-backed vaults. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--accessible` |  | `flag` |  | Every vault you can reach (as owner, through a vault role of yours or a group's, or your admin role) with what you can do there: browse (open its files) and manage (its settings). Takes no filters or paging. |
 
 ## `vh vault create`
@@ -194,7 +194,7 @@ vh-recovery kit show kit.json
 | `--vault-uid` |  | `uid` |  | Which vault of the bucket (its uid; default: the kit's). |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--confirm-name` |  | `name` |  | The vault's name, confirming a salvage without a terminal. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |
 | `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback). |
 | `--salvage` |  | `flag` |  | Versions that can't be proven: re-encrypt what their keys decrypt under a fresh key; never store the supplied keys. |
@@ -209,7 +209,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 ::docs-table[vh vault deleted]{kind="options" from="cli:vault deleted" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh vault info`
 
@@ -286,13 +286,13 @@ Override flags are `--allow-<permission>` and `--deny-<permission>`, named as `v
 
 ### `vh vault role override add`
 
-::usage[vh vault role override add <vault> <role_id> --user id|name [--pattern <regex>] [--owner id|name] [--enable] [--disable]]
+::usage[vh vault role override add <vault> <role_id> --user id|name [--pattern <glob>] [--owner id|name] [--enable] [--disable]]
 
 ::docs-table[vh vault role override add]{kind="options" from="cli:vault role override add" complete}
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--user` | `-u, --group, -g` | `id\|name` |  | yes | Specify the user or group the command is targeting. |
-| `--pattern` |  | `regex` |  | no | Regex pattern to scope the override to specific paths. |
+| `--pattern` |  | `glob` |  | no | Glob pattern to scope the override to specific paths (/reports/**). |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--enable` |  | `flag` |  | no | Enable the override (default). |
 | `--disable` |  | `flag` |  | no | Disable the override. |
@@ -305,7 +305,7 @@ Override flags are `--allow-<permission>` and `--deny-<permission>`, named as `v
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--user` | `-u, --group, -g` | `id\|name` |  | yes | Specify the user or group the command is targeting. |
-| `--pattern` |  | `regex` |  | no | Regex pattern to scope the override to specific paths. |
+| `--pattern` |  | `glob` |  | no | Glob pattern to scope the override to specific paths (/reports/**). |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--allow` |  | `flag` |  | no | Make the override an allow. |
 | `--deny` |  | `flag` |  | no | Make the override a deny. |
@@ -388,7 +388,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh vault key export`
 
@@ -412,7 +412,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | `--recovery-kit` | `--kit` | `path` |  | Instead of --file: a recovery kit (vh-recovery kit create). Its seed unwraps the vault's key envelopes from the vault's bucket; only versions this node attested are restored. Read on your side; - for standard input. |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--confirm-name` |  | `name` |  | The vault's name, confirming the import without a terminal. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--salvage` |  | `flag` |  | Best effort for versions that can't be proven: re-encrypt what their key decrypts under a fresh key; never store the supplied key. |
 
 ### `vh vault key rotate`
@@ -451,7 +451,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh vault key recipient add`
 
@@ -463,7 +463,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--public-key` | `--key` | `key` |  | The recipient's X25519 public key (base64 or 64 hex digits). |
 | `--label` |  | `label` |  | A name you recognize the kit by. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--account-key` |  | `flag` |  | Add the linked account's pinned recovery key instead of a public key. |
 
 ### `vh vault key recipient revoke`
@@ -474,7 +474,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh vault format`
 
@@ -495,7 +495,7 @@ pass did. See [Encryption](/vaults/encryption#content-format-and-conversion).
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh vault migrate-layout`
 
@@ -517,7 +517,7 @@ vh vault migrate-layout <vault> --cleanup [--confirm <vault name>]
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--confirm` |  | `name` |  | With --cleanup: the vault's name, confirming the deletion of the legacy objects the dry run lists. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--status` |  | `flag` |  | Show the migration's state; change nothing. |
 | `--cleanup` |  | `flag` |  | After the waiting period: list the legacy objects that would be deleted (with --confirm: delete them). |
 | `--accept-unpriced` |  | `flag` |  | Start even when the cost can't be priced. |
@@ -543,7 +543,7 @@ provider changed, or when a vault reports `bucket_capability_changed`. See
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh vault remote`
 
@@ -584,7 +584,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--bucket` |  | `name` |  | yes | The empty bucket the vault's content goes to. |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--storage-tier` | `--storage-class` | `tier` |  | no | Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 | `--accept-unpriced` |  | `flag` |  | no | Start even when the cost can't be priced. |
 
 ### `vh vault remote detach`
@@ -596,7 +596,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | --- | --- | --- | --- | --- | --- |
 | `--confirm` |  | `name` |  | yes | The vault's name, confirming that it stops using its bucket. |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh vault remote access`
 
@@ -608,7 +608,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--set` |  | `mode` |  | yes | full, read-only or none. |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--reason` |  | `text` |  | no | Why (shown in the status and the audit trail). |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh vault remote status`
 
@@ -618,7 +618,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh vault remote abort`
 
@@ -629,7 +629,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | --- | --- | --- | --- | --- | --- |
 | `--confirm` |  | `name` |  | yes | The vault's name, confirming the abort. |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh vault sync`
 
@@ -854,7 +854,7 @@ vh vault read-grant revoke <grant>
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--recipient` |  | `fingerprint` |  | A pinned recipient's fingerprint (vh vault read-grant recipient list); give it twice to encrypt to two recipients. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--gateway-only` |  | `flag` |  | Issue the S3 gateway half alone (a local vault, or one that encrypts its objects upstream). |
 
 ### `vh vault read-grant list`
@@ -866,7 +866,7 @@ vh vault read-grant revoke <grant>
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--vault` |  | `vault` |  | Only this vault's grants (name or ID). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--all` |  | `flag` |  | Include revoked grants. |
 
 ### `vh vault read-grant show`
@@ -876,7 +876,7 @@ vh vault read-grant revoke <grant>
 ::docs-table[vh vault read-grant show]{kind="options" from="cli:vault read-grant show" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--ciphertext` |  | `flag` |  | Print the armored OpenPGP message. |
 
 ### `vh vault read-grant revoke`
@@ -886,7 +886,7 @@ vh vault read-grant revoke <grant>
 ::docs-table[vh vault read-grant revoke]{kind="options" from="cli:vault read-grant revoke" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh vault read-grant recipient`
 
@@ -904,7 +904,7 @@ vh vault read-grant revoke <grant>
 ::docs-table[vh vault read-grant recipient list]{kind="options" from="cli:vault read-grant recipient list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--all` |  | `flag` |  | Include removed recipients. |
 
 ### `vh vault read-grant recipient add`
@@ -918,7 +918,7 @@ vh vault read-grant revoke <grant>
 | `--key-file` |  | `path` |  | The armored public key (- for standard input). |
 | `--keyserver` |  | `url` |  | Fetch the key from this keyserver by its fingerprint (https). |
 | `--label` |  | `label` |  | A name you recognize the key by. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh vault read-grant recipient remove`
 
@@ -927,4 +927,4 @@ vh vault read-grant revoke <grant>
 ::docs-table[vh vault read-grant recipient remove]{kind="options" from="cli:vault read-grant recipient remove" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |

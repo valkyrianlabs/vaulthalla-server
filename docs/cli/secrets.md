@@ -89,7 +89,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--slot` |  | `slot` | `vault` | Which master: vault (vault_master, the default), api-keys (ak_master), s3-gateway (s3gw_master), or all. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh secrets master rotate`
 
@@ -102,7 +102,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | `--window-hours` | `--window` | `hours` | `168` | Recovery window in hours (1 to 2160). |
 | `--batch` |  | `rows` | `200` | Key rows per staging transaction (1 to 10000). |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh secrets master finalize`
 
@@ -113,7 +113,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | --- | --- | --- | --- | --- |
 | `--slot` |  | `slot` | `vault` | Which master: vault (vault_master, the default), api-keys (ak_master: provider API key secrets), s3-gateway (s3gw_master: S3 gateway credential secrets). |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh secrets master rollback`
 
@@ -124,7 +124,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | --- | --- | --- | --- | --- |
 | `--slot` |  | `slot` | `vault` | Which master: vault (vault_master, the default), api-keys (ak_master: provider API key secrets), s3-gateway (s3gw_master: S3 gateway credential secrets). |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh secrets jwt`
 
@@ -141,7 +141,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh secrets device-identity`
 
@@ -158,7 +158,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--revoke-peers` |  | `flag` |  | Emergency: tell no linked server and unlink every one (the identity key may be compromised). |
 
 ## `vh secrets policy`
@@ -168,7 +168,7 @@ terminal), and none of these commands is available to agents. Treat exports as s
 ::docs-table[vh secrets policy]{kind="options" from="cli:secrets policy" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh secrets reseal`
 
@@ -183,4 +183,4 @@ terminal), and none of these commands is available to agents. Treat exports as s
 | `--pcr7` |  | `flag` |  | Assert that secrets.tpm_pcr_policy is pcr7 (the command reseals to what config.yaml says). |
 | `--none` |  | `flag` |  | Assert that secrets.tpm_pcr_policy is none (removes the PCR 7 binding). |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |

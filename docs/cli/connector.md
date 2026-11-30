@@ -49,7 +49,7 @@ vh connector revoke-all
 ::docs-table[vh connector status]{kind="options" from="cli:connector status" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh connector enable`
 
@@ -59,7 +59,7 @@ vh connector revoke-all
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--url` | `-u` | `origin` |  | yes | The public origin, https://`<host>`. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh connector disable`
 
@@ -68,7 +68,7 @@ vh connector revoke-all
 ::docs-table[vh connector disable]{kind="options" from="cli:connector disable" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh connector set`
 
@@ -80,7 +80,7 @@ vh connector revoke-all
 | `--max-scope` |  | `scope` |  | The widest scope a grant may have. |
 | `--dcr` |  | `on\|off` |  | Dynamic client registration: on or off. |
 | `--client-hosts` |  | `hosts` |  | any, or host names separated by commas. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh connector list`
 
@@ -90,7 +90,7 @@ vh connector revoke-all
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--all` | `-a` | `flag` |  | Every user's grants (super admins only). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh connector revoke`
 
@@ -121,7 +121,7 @@ vh connector revoke-all
 ::docs-table[vh connector client list]{kind="options" from="cli:connector client list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh connector client add`
 
@@ -132,7 +132,7 @@ vh connector revoke-all
 | --- | --- | --- | --- | --- | --- |
 | `--name` | `-n` | `name` |  | yes | The client's name (1-64 characters). |
 | `--redirect` | `-r` | `uri` |  | yes | The exact redirect URI. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh connector client remove`
 

@@ -45,7 +45,7 @@ json serveResync(const uint32_t callerPeerId, const json& payload) {
     // A `starting` row of this very mirror is a resync that did not complete: asked again, it runs again.
     if (!mv || mv->peer_id != callerPeerId || mv->role != "core") resyncNotFound();
     if (mv->state == "paused")
-        throw vh::ops::Refused("mirror_paused", "following this vault is paused on its core server; resume it there first");
+        throw vh::ops::Refused("mirror_paused", "following this vault is paused on its core server; a resync can start once it follows again");
     const auto vaultId = mv->vault_id;
     const auto term = mv->term + 1;
     if (!mq::Resync::prepareCoreRebaseline(vaultId, callerPeerId)) resyncNotFound();

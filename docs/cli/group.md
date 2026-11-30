@@ -51,7 +51,7 @@ See [Users, Groups And Roles](/admin/users-groups-roles).
 | `--sort` |  | `field` |  | Sort by this field. |
 | `--direction` |  | `asc\|desc` |  | Sort direction: asc or desc. |
 | `--filter` |  | `text` |  | Only show entries matching this text. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh group create`
 

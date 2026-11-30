@@ -478,10 +478,11 @@ nlohmann::json toJson(const Mirrored& m) {
             const auto rj = vh::db::query::mirror::Rejoins::openOf(m.vault_id);
             j["advice"] = fmt::format(
                 "Linked server {} took over as this vault's core in term {} while this server was cut off, and this "
-                "server holds {} change(s) it never received; the vault is read-only here until they are merged (the "
-                "merge is the next step). Meanwhile: start this copy over from it (vh mirror resync {}: your changes kept "
-                "as held changes), or detach it (vh mirror detach {}).",
-                r.peer_id, rj ? rj->new_term : r.term + 1, rj ? rj->changes : 0u, m.vault_id, m.vault_id);
+                "server holds {} change(s) it never received; the vault is read-only here until the two are brought back "
+                "together. Compare them and choose what stays (vh mirror relink {} --with {}), start this copy over from "
+                "it (vh mirror resync {}: your changes kept as held changes), or detach it (vh mirror detach {}).",
+                r.peer_id, rj ? rj->new_term : r.term + 1, rj ? rj->changes : 0u, m.vault_id, r.peer_id, m.vault_id,
+                m.vault_id);
         } else if (r.role == "core" && r.state == "forked")
             j["advice"] = fmt::format(
                 "Both servers took over as this vault's core while they were cut off; it is read-only on both. Pick the "
@@ -489,12 +490,12 @@ nlohmann::json toJson(const Mirrored& m) {
                 "kept one does not is kept as held changes) or detach it.");
         else if (r.role == "core" && tk && tk->old_core_outcome == std::optional<std::string>("rejoining"))
             j["advice"] = fmt::format("The old core, linked server {}, holds {} change(s) this server never received; it "
-                                      "waits read-only for the merge (the next step) or a resync there.",
+                                      "waits read-only for a relink (vh mirror relink) or a resync there.",
                                       tk->peer_id, tk->old_core_changes.value_or(0));
         else if (r.role == "core" && tk)
             j["advice"] = fmt::format("This server took over as the core in term {} (fork point ({}, {})); the old core, "
-                                      "linked server {}, may hold changes this server never received: they are merged "
-                                      "when it returns.",
+                                      "linked server {}, may hold changes this server never received: when it returns, "
+                                      "vh mirror relink brings the two back together.",
                                       tk->term, tk->from_term, tk->fork_seq, tk->peer_id);
     }
     j["detached"] = m.detached ? vh::mirror::leave::toJson(*m.detached) : nlohmann::json(nullptr);

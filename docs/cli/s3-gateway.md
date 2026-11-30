@@ -90,7 +90,7 @@ compatibility shorthand only.
 | `--delete` |  | `flag` |  | Allow Delete operations for scoped vaults. |
 | `--admin` |  | `flag` |  | Allow bucket admin operations for scoped vaults. |
 | `--enforce-budget-for-local-requests` |  | `flag` |  | Count local/cache hits against gateway key budgets. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway creds list`
 
@@ -100,7 +100,7 @@ compatibility shorthand only.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--user` | `-u` | `user` |  | Filter by user name or ID. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway creds revoke`
 
@@ -134,7 +134,7 @@ reads it back (with `--json`, under `upstream`).
 ::docs-table[vh s3-gateway creds scope show]{kind="options" from="cli:s3-gateway creds scope show" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway creds scope set`
 
@@ -189,7 +189,7 @@ reads it back (with `--json`, under `upstream`).
 ::docs-table[vh s3-gateway creds role list]{kind="options" from="cli:s3-gateway creds role list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway creds role assign`
 
@@ -200,7 +200,7 @@ reads it back (with `--json`, under `upstream`).
 | --- | --- | --- | --- | --- | --- |
 | `--vault` |  | `vault` |  | yes | Vault ID or name. |
 | `--role` |  | `role` |  | yes | Vault role name or ID. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh s3-gateway creds role revoke`
 
@@ -228,7 +228,7 @@ reads it back (with `--json`, under `upstream`).
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--vault` |  | `vault` |  | yes | Vault ID or name. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh s3-gateway creds role override add`
 
@@ -243,7 +243,7 @@ reads it back (with `--json`, under `upstream`).
 | `--effect` |  | `effect` |  | no | allow or deny. |
 | `--allow` | `--allow-effect` | `flag` |  | no | Allow (same as --effect allow). |
 | `--deny` | `--deny-effect` | `flag` |  | no | Deny (same as --effect deny). |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh s3-gateway creds role override remove`
 
@@ -274,7 +274,7 @@ reads it back (with `--json`, under `upstream`).
 ::docs-table[vh s3-gateway bucket list]{kind="options" from="cli:s3-gateway bucket list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway bucket bind`
 
@@ -346,7 +346,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 ::docs-table[vh s3-gateway upstream list]{kind="options" from="cli:s3-gateway upstream list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway upstream show`
 
@@ -355,7 +355,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 ::docs-table[vh s3-gateway upstream show]{kind="options" from="cli:s3-gateway upstream show" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway upstream create`
 
@@ -373,7 +373,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--encrypt` |  | `flag` |  | no | Encrypt objects before they are uploaded (the default). |
 | `--no-encrypt` |  | `flag` |  | no | Store objects upstream as they are, readable straight from the provider. |
 | `--accept-versioning` |  | `flag` |  | no | Accept that the profile's buckets keep (and bill for) old versions. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ### `vh s3-gateway upstream update`
 
@@ -391,7 +391,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--encrypt` |  | `flag` |  | Encrypt objects before they are uploaded (the default). |
 | `--no-encrypt` |  | `flag` |  | Store objects upstream as they are, readable straight from the provider. |
 | `--accept-versioning` |  | `flag` |  | Accept that the profile's buckets keep (and bill for) old versions. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway upstream delete`
 
@@ -446,7 +446,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | --- | --- | --- | --- | --- |
 | `--key` |  | `access-key-or-name` |  | Access key ID or credential name. |
 | `--vault` |  | `vault` |  | Vault ID or name. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway budget disable-key`
 
@@ -471,7 +471,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--key` |  | `access-key-or-name` |  | Access key ID or credential name. |
 | `--vault` |  | `vault` |  | Vault ID or name. |
 | `--limit` |  | `N` |  | Maximum rows. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh s3-gateway budget status`
 
@@ -483,4 +483,4 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--key` |  | `access-key-or-name` |  | Access key ID or credential name. |
 | `--vault` |  | `vault` |  | Vault ID or name. |
 | `--limit` |  | `N` |  | Maximum ledger rows. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |

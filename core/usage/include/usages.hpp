@@ -60,7 +60,7 @@ const auto subjectOption = Option::Multi("subject", "Specify the user or group t
 const auto permissionsFlags = Flag::WithAliases("permissions", "Permission flags to set for the new role (see 'vh permissions') min=1",
                           ALL_SHELL_PERMS_STR);
 
-const auto jsonFlag = Flag::WithAliases("json_output", "Output the list in JSON format", {"json", "j"});
+const auto jsonFlag = Flag::WithAliases("json_output", "Output in JSON format", {"json", "j"});
 
 const auto limitOpt = Optional::ManyToOne("limit", "Limit the number of vaults displayed", {"limit", "n"}, "limit")
                          .withGen("limit", contract::gen::intRange(1, 50));
