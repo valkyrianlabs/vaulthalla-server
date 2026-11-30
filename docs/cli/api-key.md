@@ -60,7 +60,7 @@ A credential can also administer its account's buckets: see [vh upstream](/cli/u
 | `--sort` |  | `field` |  | Sort by this field. |
 | `--direction` |  | `asc\|desc` |  | Sort direction: asc or desc. |
 | `--filter` |  | `text` |  | Only show entries matching this text. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh api-key create`
 

@@ -69,7 +69,7 @@ for what each state means and the way out.
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--to` |  | `server` |  | yes | The linked server to mirror it to. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh mirror pending`
 
@@ -78,7 +78,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror pending]{kind="options" from="cli:mirror pending" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror accept`
 
@@ -87,7 +87,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror accept]{kind="options" from="cli:mirror accept" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror decline`
 
@@ -96,7 +96,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror decline]{kind="options" from="cli:mirror decline" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror cancel`
 
@@ -107,7 +107,7 @@ for what each state means and the way out.
 | --- | --- | --- | --- | --- |
 | `--offer` |  | `offer` |  | The offer's number or uid instead of a vault. |
 | `--remove-copy` |  | `flag` |  | On the core: ask the mirror to remove its copy (it keeps it, orphaned, without this or when it keeps removed vaults). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror list`
 
@@ -116,7 +116,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror list]{kind="options" from="cli:mirror list" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror info`
 
@@ -125,7 +125,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror info]{kind="options" from="cli:mirror info" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror accept-all`
 
@@ -134,7 +134,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror accept-all]{kind="options" from="cli:mirror accept-all" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror mirror-all`
 
@@ -143,7 +143,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror mirror-all]{kind="options" from="cli:mirror mirror-all" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror keep-removed`
 
@@ -152,7 +152,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror keep-removed]{kind="options" from="cli:mirror keep-removed" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror held`
 
@@ -163,7 +163,7 @@ for what each state means and the way out.
 | --- | --- | --- | --- | --- |
 | `--vault` |  | `vault` |  | One vault only (its number here). |
 | `--all` |  | `flag` |  | Include the ones discarded or retried. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror discard`
 
@@ -172,7 +172,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror discard]{kind="options" from="cli:mirror discard" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror retry`
 
@@ -181,7 +181,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror retry]{kind="options" from="cli:mirror retry" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror save`
 
@@ -200,7 +200,7 @@ for what each state means and the way out.
 | `--copy` |  | `flag` |  | Write a new, separate vault from the held copy instead, which stays as it is. |
 | `--status` |  | `flag` |  | With --copy: the newest copy's progress. |
 | `--cancel` |  | `flag` |  | With --copy: stop the running copy and remove its partial vault. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror versions`
 
@@ -212,7 +212,7 @@ for what each state means and the way out.
 | `--keep-last` |  | `n` |  | Versions kept per file. |
 | `--max-age-days` |  | `days` |  | Days a version is kept. |
 | `--quota-bytes` |  | `bytes` |  | Bytes the vault's versions may take. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror resync`
 
@@ -221,7 +221,7 @@ for what each state means and the way out.
 ::docs-table[vh mirror resync]{kind="options" from="cli:mirror resync" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror switch`
 
@@ -231,7 +231,7 @@ for what each state means and the way out.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--accept-no-access` |  | `flag` |  | Go ahead even though the old core would hold no role on the vault on its new core (its people could not read it there until one is set). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror takeover`
 
@@ -241,7 +241,7 @@ for what each state means and the way out.
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--confirm` |  | `name` |  | yes | The vault's name, typed exactly. |
-| `--json` | `-j` | `flag` |  | no | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh mirror relink`
 
@@ -265,4 +265,4 @@ for what each state means and the way out.
 | `--accept` |  | `flag` |  | Asked by a linked server: let it compare its copy with this vault (names, places, hashes; no contents). |
 | `--decline` |  | `flag` |  | Asked by a linked server: decline its request or its outcome (nothing changes on either server). |
 | `--approve` |  | `flag` |  | Asked by a linked server: approve the outcome it proposes (with --confirm `<name>`). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |

@@ -222,8 +222,9 @@ std::string sentence(const std::string_view code) {
                "and are changed there";
     if (code == kRejoining)
         return "Another server took over as this vault's core while this server was cut off, and this server holds changes "
-               "it never received; the vault is read-only here until they are merged (vh mirror info: vh mirror resync "
-               "keeps them as held changes and follows the new core)";
+               "it never received; the vault is read-only here until the two are brought back together (vh mirror "
+               "info: vh mirror relink compares them, vh mirror resync keeps yours as held changes and follows the "
+               "new core)";
     if (code == kForked)
         return "Both servers took over as this vault's core while they were cut off; it is read-only on both until an "
                "operator picks the server whose vault stays and runs vh mirror resync (or detaches) on the other";

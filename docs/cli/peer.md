@@ -45,7 +45,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | `info` | `<peer>` | `show` | read | Show one linked server: its key, keys, endpoints and the link's health. |
 | `rename` | `<peer> <name>` |  | write | Rename a linked server here (the other server keeps its own name for this one). |
 | `unlink` | `<peer>` |  | destructive | Unlink a server: its key is refused from now on, its connections close, and it is told if it is connected. |
-| `policy` |  |  |  | A linked server's default vault role on this server (design/peers/identity.md): the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
+| `policy` |  |  |  | A linked server's default vault role on this server: the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
 
 ## `vh peer pair`
 
@@ -64,7 +64,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 ::docs-table[vh peer pending]{kind="options" from="cli:peer pending" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh peer approve`
 
@@ -88,7 +88,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--fingerprint` |  | `hex` |  | The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh peer list`
 
@@ -98,7 +98,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--all` | `-a` | `flag` |  | Unlinked servers too. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh peer info`
 
@@ -107,7 +107,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 ::docs-table[vh peer info]{kind="options" from="cli:peer info" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh peer rename`
 
@@ -135,7 +135,7 @@ it another (`vh vault role assign <vault> <role> --peer <server>`).
 ::docs-table[vh peer policy show]{kind="options" from="cli:peer policy show" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh peer policy set`
 

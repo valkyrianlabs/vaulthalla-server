@@ -63,7 +63,7 @@ Assigning a vault role to a user, group or linked server is `vh vault role assig
 | `--sort` |  | `field` |  | Sort by this field. |
 | `--direction` |  | `asc\|desc` |  | Sort direction: asc or desc. |
 | `--filter` |  | `text` |  | Only show entries matching this text. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh role admin create`
 
@@ -116,7 +116,7 @@ Assigning a vault role to a user, group or linked server is `vh vault role assig
 | `--sort` |  | `field` |  | Sort by this field. |
 | `--direction` |  | `asc\|desc` |  | Sort direction: asc or desc. |
 | `--filter` |  | `text` |  | Only show entries matching this text. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh role vault create`
 

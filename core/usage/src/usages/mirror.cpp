@@ -289,7 +289,7 @@ std::shared_ptr<CommandUsage> takeover(const std::weak_ptr<CommandUsage>& parent
                        "records the next term with itself as the core, the last change it applied from the old core as "
                        "the fork point and its tree then as the fork base; changes made here and still pending become "
                        "ordinary changes, held ones stay listed. The old core may hold changes this server never "
-                       "received; they are merged when it returns. Refused while the core answers (use vh mirror "
+                       "received; when it returns, vh mirror relink brings the two back together. Refused while the core answers (use vh mirror "
                        "switch). Also the way out of a planned switch whose core never came back. Type the vault's name "
                        "with --confirm. Super admins, or holders of admin.mirror.takeover (Take over as core); audited.";
     cmd->positionals = {vaultPos};

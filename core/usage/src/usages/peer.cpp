@@ -169,7 +169,7 @@ std::shared_ptr<CommandUsage> policySet(const std::weak_ptr<CommandUsage>& paren
 std::shared_ptr<CommandUsage> policy(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
     cmd->aliases = {"policy"};
-    cmd->description = "A linked server's default vault role on this server (design/peers/identity.md): the role it "
+    cmd->description = "A linked server's default vault role on this server: the role it "
                        "holds on every vault mirrored with it; a vault's own assignment for it overrides it, "
                        "implicit_deny meaning no access.";
     cmd->subcommands = {policyShow(cmd->weak_from_this()), policySet(cmd->weak_from_this())};

@@ -70,7 +70,7 @@ json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t
     const auto& t = taken.takeover;
     std::string warning =
         "linked server " + std::to_string(t.peer_id) + ", the old core, may hold changes this server never received "
-        "(after the fork point); they are merged when it returns";
+        "(after the fork point); when it returns, vh mirror relink brings the two back together";
     if (coreDeleting)
         warning += "; the old core was deleting the vault: it stays this server's vault, and that deletion no longer "
                    "reaches it";
@@ -212,8 +212,8 @@ bool takeoverDecide(const mq::Rejoin& r) {
                                     "committed nothing since and is its mirror now",
                                     r.vault_id, r.peer_id, r.new_term)
                       : fmt::format("[mirror] vault {}: linked server {} took over as its core in term {}; this server "
-                                    "holds {} change(s) it never received and stays read-only until they are merged "
-                                    "(or vh mirror resync)",
+                                    "holds {} change(s) it never received and stays read-only until vh mirror "
+                                    "relink or vh mirror resync",
                                     r.vault_id, r.peer_id, r.new_term, d.changes),
                   d.phase == "following" ? spdlog::level::info : spdlog::level::warn);
     vh::mirror::follow::Follower::instance()->wake(r.vault_id);

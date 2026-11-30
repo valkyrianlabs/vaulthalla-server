@@ -63,7 +63,7 @@ vh device revoke 3
 ::docs-table[vh device pending]{kind="options" from="cli:device pending" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh device approve`
 
@@ -87,7 +87,7 @@ vh device revoke 3
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--all` | `-a` | `flag` |  | Every user's devices (super admins only). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh device rename`
 
@@ -109,7 +109,7 @@ vh device revoke 3
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--scope` |  | `scope` |  | Only this scope: read or write. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh device remote`
 
@@ -130,7 +130,7 @@ writes `device_server.remote` in [config.yaml](/reference/configuration#service-
 ::docs-table[vh device remote status]{kind="options" from="cli:device remote status" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ### `vh device remote enable`
 

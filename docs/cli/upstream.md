@@ -85,7 +85,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--probe` |  | `flag` |  | Check the credential against the provider again. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream buckets`
 
@@ -98,7 +98,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | `--filter` |  | `text` |  | Only bucket names containing this text. |
 | `--limit` |  | `n` | `1000` | At most this many buckets. |
 | `--page-token` |  | `token` |  | Continue a listing. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream protect`
 
@@ -125,7 +125,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 ::docs-table[vh upstream inspect]{kind="options" from="cli:upstream inspect" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream lifecycle`
 
@@ -140,7 +140,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | `--prefix` |  | `prefix` |  | Apply the rule to keys with this prefix only. |
 | `--clear` |  | `flag` |  | Remove Vaulthalla's lifecycle rule. |
 | `--yes` |  | `flag` |  | Don't ask: confirm the action (for scripts). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream adopt-check`
 
@@ -151,7 +151,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | --- | --- | --- | --- | --- |
 | `--max-objects` |  | `n` | `10000` | List at most N keys. |
 | `--sample` |  | `n` | `16` | Read metadata of at most N sample objects. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream detach`
 
@@ -167,7 +167,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | `--confirm-token` |  | `token` |  | Run the cleanup a preflight planned. |
 | `--keep-bucket` |  | `flag` |  | Delete the objects but keep the (empty) bucket. |
 | `--preflight` |  | `flag` |  | Only print the preflight. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream events`
 
@@ -216,7 +216,7 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using a name). |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh upstream audit`
 
@@ -227,4 +227,4 @@ S3-compatible API has no lifecycle or event-notification calls and its buckets a
 | --- | --- | --- | --- | --- |
 | `--bucket` |  | `name` |  | Only entries for this bucket. |
 | `--limit` |  | `n` | `100` | At most N entries. |
-| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
