@@ -110,7 +110,7 @@ std::shared_ptr<CommandUsage> recoveryList(const std::weak_ptr<CommandUsage>& pa
                        "directory): snapshots, local versions and provider versions. Points you can't read are left "
                        "out.";
     cmd->positionals = {rbVaultPos, rbPathPos};
-    cmd->optional = {rbOwner, Optional::Single("limit", "At most N points (default 200)", "limit", "n")
+    cmd->optional = {rbOwner, Optional::Single("limit", "At most N points", "limit", "n", "200")
                                   .withGen("n", contract::gen::intRange(1, 50))};
     cmd->optional_flags = {
         Flag::Alias("refresh", "List the provider's versions of the path first (metadata only, request-budgeted)",

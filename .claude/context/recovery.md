@@ -527,7 +527,7 @@ payload shape from its options and reads it with the same readers, so validation
 ## Status / open items (2026-10-16)
 
 Built on `feat/recovery`: the three backends, the dispatcher, CLI/ws/web surfaces, operator docs
-(`docs/vaults/recovery.md`, `docs/web-console/recovery.md`, `docs/cli/command-reference.md#file-recovery`).
+(`docs/vaults/recovery.md`, `docs/web-console/recovery.md`, `docs/cli/recovery.md`, `docs/cli/vault.md#vh-vault-recovery`).
 
 Dispatcher as built (`ops/RecoveryPoints.cpp`): points are filtered by filesystem Read (+ List for directories; a path
 that is gone is judged on its nearest existing folder), a file's history drops the snapshots whose `lv-` members it

@@ -1,0 +1,140 @@
+---
+title: vh peer
+navTitle: peer
+description: Reference for vh peer - link this server with other Vaulthalla servers, approve link requests and set a linked server's default vault role.
+order: 125
+status: published
+tags:
+  - cli
+  - reference
+---
+
+# vh peer
+
+`vh peer` links this server with other Vaulthalla servers, the first step before [mirroring](/cli/mirror) a vault
+between them. A linked server is its own kind of principal: it never acts as a user. Linking is a pairing like a
+device's: one server opens a 10-minute window (`vh peer pair`), the other asks to link (`vh peer link <address>`), and
+a super admin on the first picks the code the second shows.
+
+```bash
+vh peer pair                                   # on server A (super admins)
+vh peer link a.example.com                     # on server B: shows a code to pick on A
+vh peer approve <request> --code <code>        # on A, without the interactive prompt
+vh peer list
+vh peer policy set <peer> <vault-role>
+```
+
+The address is a host, `host:port` or `[v6]:port`; the port defaults to the device listener's, 36972.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
+## Commands
+
+::docs-table[vh peer]{#vh-peer-commands kind="commands" from="cli:peer" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `pair` |  |  | write | Open a 10-minute window for linking another server to this one, and print this server's address, node id and key. |
+| `pending` |  | `requests` | read | List the servers waiting in your window to be linked, each with three codes to choose from. |
+| `approve` | `<request>` |  | write | Approve a link request with the code the other server shows. |
+| `deny` | `<request>` |  | write | Decline a link request. |
+| `link` | `<address>` |  | write | Link this server with the one at `<address>` (host, host:port or [v6]:port; the device port 36972 by default), whose super admin has run `vh peer pair`. |
+| `list` |  | `ls` | read | List the linked servers and each link's health; --all includes unlinked ones. |
+| `info` | `<peer>` | `show` | read | Show one linked server: its key, keys, endpoints and the link's health. |
+| `rename` | `<peer> <name>` |  | write | Rename a linked server here (the other server keeps its own name for this one). |
+| `unlink` | `<peer>` |  | destructive | Unlink a server: its key is refused from now on, its connections close, and it is told if it is connected. |
+| `policy` |  |  |  | A linked server's default vault role on this server (design/peers/identity.md): the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
+
+## `vh peer pair`
+
+::usage[vh peer pair [--close] [--json]]
+
+::docs-table[vh peer pair]{kind="options" from="cli:peer pair" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--close` |  | `flag` |  | Close your window instead. |
+| `--json` | `-j` | `flag` |  | Open the window without waiting and print it as JSON. |
+
+## `vh peer pending`
+
+::usage[vh peer pending [--json]]
+
+::docs-table[vh peer pending]{kind="options" from="cli:peer pending" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh peer approve`
+
+::usage[vh peer approve <request> [--code <code>] [--fingerprint <hex>]]
+
+::docs-table[vh peer approve]{kind="options" from="cli:peer approve" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--code` |  | `code` |  | The six-digit code the other server shows. |
+| `--fingerprint` |  | `hex` |  | The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other. |
+
+## `vh peer deny`
+
+::usage[vh peer deny <request>]
+
+## `vh peer link`
+
+::usage[vh peer link <address> [--fingerprint <hex>] [--json]]
+
+::docs-table[vh peer link]{kind="options" from="cli:peer link" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--fingerprint` |  | `hex` |  | The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other. |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh peer list`
+
+::usage[vh peer list [--all] [--json]]
+
+::docs-table[vh peer list]{kind="options" from="cli:peer list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--all` | `-a` | `flag` |  | Unlinked servers too. |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh peer info`
+
+::usage[vh peer info <peer> [--json]]
+
+::docs-table[vh peer info]{kind="options" from="cli:peer info" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+## `vh peer rename`
+
+::usage[vh peer rename <peer> <name>]
+
+## `vh peer unlink`
+
+::usage[vh peer unlink <peer>]
+
+## `vh peer policy`
+
+A linked server's default vault role is the role it holds on every vault mirrored with it, unless the vault assigns
+it another (`vh vault role assign <vault> <role> --peer <server>`).
+
+::docs-table[vh peer policy]{#vh-peer-policy-commands kind="commands" from="cli:peer policy" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `show` | `<peer>` | `get, info` | read | Show a linked server's default vault role here: the role it holds on every vault mirrored with it, unless the vault assigns it another (`vh vault role assign <vault> <role> --peer <server>`). |
+| `set` | `<peer> <role>` |  | write | Set a linked server's default vault role here (a vault role's name or id), or `none`. |
+
+### `vh peer policy show`
+
+::usage[vh peer policy show <peer> [--json]]
+
+::docs-table[vh peer policy show]{kind="options" from="cli:peer policy show" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output the list in JSON format. |
+
+### `vh peer policy set`
+
+::usage[vh peer policy set <peer> <role>]

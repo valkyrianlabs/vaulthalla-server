@@ -19,10 +19,11 @@ constexpr static uintmax_t MAX_UPLOAD_SIZE_BYTES = static_cast<uintmax_t>(2) * 1
 constexpr static uintmax_t MAX_PREVIEW_SIZE_BYTES = 100 * 1024 * 1024;        // 100MB
 
 struct WebsocketConfig {
-    bool enabled = true;
-    std::string host = "127.0.0.1";  // loopback unless configured (#324): the proxy terminates TLS
+    bool enabled = true;  // @fact config:websocket_server.enabled
+    // loopback unless configured (#324): the proxy terminates TLS
+    std::string host = "127.0.0.1";  // @fact config:websocket_server.host
     uint16_t port = 33369;
-    unsigned int max_connections = 1024;
+    unsigned int max_connections = 1024;  // @fact config:websocket_server.max_connections
     uintmax_t max_upload_size_bytes = MAX_UPLOAD_SIZE_BYTES;
     // Browser origins (scheme://host[:port]) allowed to open the websocket besides the one the request is addressed
     // to (#324): for a console served from another host. Same-origin and non-browser clients (no Origin) need nothing.
@@ -30,11 +31,12 @@ struct WebsocketConfig {
 };
 
 struct HttpPreviewConfig {
-    bool enabled = true;
-    std::string host = "127.0.0.1";  // loopback unless configured (#324): the proxy terminates TLS
+    bool enabled = true;  // @fact config:http_preview_server.enabled
+    // loopback unless configured (#324): the proxy terminates TLS
+    std::string host = "127.0.0.1";  // @fact config:http_preview_server.host
     uint16_t port = 33370;
-    unsigned int max_connections = 512;
-    uintmax_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;
+    unsigned int max_connections = 512;  // @fact config:http_preview_server.max_connections
+    uintmax_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;  // @fact config:http_preview_server.max_preview_size_mb default=100
 };
 
 // The device listener (Vaulthalla Desktop's mutual-TLS endpoint, docs/pairing.md). There is no host: it listens on
@@ -53,8 +55,8 @@ struct DeviceAdvertiseEndpoint {
 
 // device_server.advertise: what ws device.endpoints lists (docs/reference/transfer-protocol.md §1.1, §5).
 struct DeviceAdvertiseConfig {
-    bool interfaces = true;    // advertise interface addresses
-    bool include_ipv6 = true;
+    bool interfaces = true;    // advertise interface addresses; @fact config:device_server.advertise.interfaces
+    bool include_ipv6 = true;  // @fact config:device_server.advertise.include_ipv6
     std::vector<std::string> exclude_interfaces = {"docker*", "br-*", "veth*", "virbr*", "podman*", "cni*",
                                                    "flannel*", "lxc*"};
     std::vector<std::string> hostnames;               // extra LAN names (kind lan, the listener's port)
@@ -66,16 +68,16 @@ struct DeviceAdvertiseConfig {
 void normalize(DeviceAdvertiseConfig& c);
 
 struct DeviceServerConfig {
-    bool enabled = true;
-    uint16_t port = kDefaultDeviceServerPort;
-    bool remote = false;
-    unsigned int max_connections = 256;
+    bool enabled = true;  // @fact config:device_server.enabled
+    uint16_t port = kDefaultDeviceServerPort;  // @fact config:device_server.port default=36972
+    bool remote = false;  // @fact config:device_server.remote
+    unsigned int max_connections = 256;  // @fact config:device_server.max_connections
     DeviceAdvertiseConfig advertise;
 };
 
 struct S3GatewayMultipartConfig {
-    uint32_t min_part_size_mb = 5;
-    uint32_t abort_after_days = 7;
+    uint32_t min_part_size_mb = 5;  // @fact config:s3_gateway.multipart.min_part_size_mb
+    uint32_t abort_after_days = 7;  // @fact config:s3_gateway.multipart.abort_after_days
 };
 
 struct S3GatewaySyntheticLocalRequestCostConfig {
@@ -90,21 +92,22 @@ struct S3GatewaySyntheticLocalRequestCostConfig {
 };
 
 struct S3GatewayConfig {
-    bool enabled = false;
-    std::string host = "127.0.0.1";  // loopback unless configured (#324): the proxy terminates TLS
-    uint16_t port = 39000;
+    bool enabled = false;  // @fact config:s3_gateway.enabled
+    // loopback unless configured (#324): the proxy terminates TLS
+    std::string host = "127.0.0.1";  // @fact config:s3_gateway.host
+    uint16_t port = 39000;  // @fact config:s3_gateway.port
     unsigned int max_connections = 1024;
     uintmax_t max_body_size_bytes = 5ull * 1024ull * 1024ull * 1024ull;
-    bool require_sigv4 = true;
-    bool allow_path_style = true;
-    bool allow_virtual_hosted_style = true;
+    bool require_sigv4 = true;  // @fact config:s3_gateway.require_sigv4
+    bool allow_path_style = true;  // @fact config:s3_gateway.allow_path_style
+    bool allow_virtual_hosted_style = true;  // @fact config:s3_gateway.allow_virtual_hosted_style
     std::string default_bucket_mode = "local";
     bool default_api_exclusive = true;
     // Upstream profiles (migration 154). default_upstream_profile: the profile a CreateBucket uses for credentials
     // that opted into the server default (empty: none). reapply_upstream_profile_changes: whether a change of a
     // profile's sync settings is re-applied to the buckets created from it, for credentials with no choice of their own.
-    std::string default_upstream_profile{};
-    bool reapply_upstream_profile_changes = true;
+    std::string default_upstream_profile{};  // @fact config:s3_gateway.default_upstream_profile default=null
+    bool reapply_upstream_profile_changes = true;  // @fact config:s3_gateway.reapply_upstream_profile_changes
     // default_remote_sync_strategy / default_remote_conflict_policy moved to vaults.s3 (#164); config.yaml still
     // accepts them here as deprecated aliases (loadConfig).
     S3GatewayMultipartConfig multipart;
@@ -113,12 +116,12 @@ struct S3GatewayConfig {
 
 struct ThumbnailsConfig {
     std::vector<std::string> formats = {"jpg", "jpeg", "png", "webp", "pdf"};
-    std::vector<unsigned int> sizes = {128, 256, 512};
-    unsigned int expiry_days = 30;
+    std::vector<unsigned int> sizes = {128, 256, 512};  // @fact config:caching.thumbnails.sizes default="[128, 256, 512]"
+    unsigned int expiry_days = 30;  // @fact config:caching.thumbnails.expiry_days
 };
 
 struct CachingConfig {
-    unsigned int max_size_mb = 10240;
+    unsigned int max_size_mb = 10240;  // @fact config:caching.max_size_mb
     ThumbnailsConfig thumbnails;
 };
 
@@ -129,43 +132,46 @@ enum class PreviewHwaccel { Auto, Software, Vaapi, Qsv, Nvenc };
 enum class PreviewTranscodeMode { Off, OnDemand };
 
 struct PreviewMediaConfig {
-    PreviewIntegrityMode integrity = PreviewIntegrityMode::Optimistic;
-    PreviewRemoteMode remote = PreviewRemoteMode::Hydrate;
-    PreviewHwaccel hwaccel = PreviewHwaccel::Auto;
-    PreviewTranscodeMode transcode = PreviewTranscodeMode::OnDemand;
+    PreviewIntegrityMode integrity = PreviewIntegrityMode::Optimistic;  // @fact config:preview.media.integrity default=optimistic
+    PreviewRemoteMode remote = PreviewRemoteMode::Hydrate;  // @fact config:preview.media.remote default=hydrate
+    PreviewHwaccel hwaccel = PreviewHwaccel::Auto;  // @fact config:preview.media.hwaccel default=auto
+    PreviewTranscodeMode transcode = PreviewTranscodeMode::OnDemand;  // @fact config:preview.media.transcode default=on_demand
 };
 
 // Out-of-process converters (preview::derive). Helpers are separate executables in optional packages.
 struct PreviewDeriveConfig {
-    std::filesystem::path helper_dir = "/usr/lib/vaulthalla/helpers";
-    uint32_t max_concurrency = 2;
-    uint32_t max_queue = 64;
-    uint32_t max_ram_mb = 2048;            // RLIMIT_AS per helper
-    uint32_t max_cpu_seconds = 300;        // RLIMIT_CPU per helper
-    uint32_t wall_timeout_seconds = 600;   // SIGKILL of the helper's process group
-    uint32_t max_output_mb = 512;          // artifact size cap
-    uint32_t failure_ttl_hours = 24;       // negative-cache lifetime (or until the source changes)
+    std::filesystem::path helper_dir = "/usr/lib/vaulthalla/helpers";  // @fact config:preview.derive.helper_dir
+    uint32_t max_concurrency = 2;  // @fact config:preview.derive.max_concurrency
+    uint32_t max_queue = 64;  // @fact config:preview.derive.max_queue
+    uint32_t max_ram_mb = 2048;            // RLIMIT_AS per helper; @fact config:preview.derive.max_ram_mb
+    uint32_t max_cpu_seconds = 300;        // RLIMIT_CPU per helper; @fact config:preview.derive.max_cpu_seconds
+    // SIGKILL of the helper's process group
+    uint32_t wall_timeout_seconds = 600;  // @fact config:preview.derive.wall_timeout_seconds
+    uint32_t max_output_mb = 512;          // artifact size cap; @fact config:preview.derive.max_output_mb
+    // negative-cache lifetime (or until the source changes)
+    uint32_t failure_ttl_hours = 24;  // @fact config:preview.derive.failure_ttl_hours
 };
 
 struct PreviewTextConfig {
-    uint64_t max_edit_bytes = 2ull * 1024 * 1024;
+    uint64_t max_edit_bytes = 2ull * 1024 * 1024;  // @fact config:preview.text.max_edit_bytes default=2097152
 };
 
 struct PreviewConfig {
     PreviewMediaConfig media;
     PreviewDeriveConfig derive;
     PreviewTextConfig text;
-    uint64_t max_render_pixels = 64'000'000;  // source pixels (progressive JPEGs: half)
+    // source pixels (progressive JPEGs: half)
+    uint64_t max_render_pixels = 64'000'000;  // @fact config:preview.max_render_pixels default=64000000
 };
 
 // database.pool_size: the daemon's pooled PostgreSQL connections, read at startup and kept within
 // DBPool::kMinPoolSize..kMaxPoolSize (a value outside is clamped with a warning; Transactions::initFromConfig).
 struct DatabaseConfig {
-    std::string host = "localhost";
-    uint16_t port = 5432;
-    std::string name = "vaulthalla";
-    std::string user = "vaulthalla";
-    int pool_size = 24;
+    std::string host = "localhost";  // @fact config:database.host
+    uint16_t port = 5432;  // @fact config:database.port
+    std::string name = "vaulthalla";  // @fact config:database.name
+    std::string user = "vaulthalla";  // @fact config:database.user
+    int pool_size = 24;  // @fact config:database.pool_size
 };
 
 // auth.webauthn.* (#355, docs/dev/mfa-design.md section 4.1): the passkey relying party. Explicit configuration only:
@@ -173,9 +179,9 @@ struct DatabaseConfig {
 // means passkeys are unavailable. Rules: vl-webauthn's vl/webauthn/RelyingParty.hpp; config.yaml and settings.update both refuse
 // a value that breaks them.
 struct WebAuthnConfig {
-    std::string rp_id;
-    std::string rp_name = "Vaulthalla";
-    std::vector<std::string> origins;
+    std::string rp_id;  // @fact config:auth.webauthn.rp_id default=null
+    std::string rp_name = "Vaulthalla";  // @fact config:auth.webauthn.rp_name
+    std::vector<std::string> origins;  // @fact config:auth.webauthn.origins default="[]"
 };
 
 // Throws std::invalid_argument naming the first rule a WebAuthnConfig breaks.
@@ -193,11 +199,11 @@ void validateWebAuthn(const WebAuthnConfig& c);
 // config.yaml and settings.update refuse other values. Changing any of these (or auth.webauthn) bumps the policy epoch:
 // sessions are re-judged at next use, never grandfathered.
 struct MfaConfig {
-    std::string policy = "admins";
-    bool admin_webauthn_only = false;
-    bool admin_device_bound_only = false;
-    unsigned int recovery_cooldown_hours = 24;
-    unsigned int step_up_ttl_seconds = 300;
+    std::string policy = "admins";  // @fact config:auth.mfa.policy
+    bool admin_webauthn_only = false;  // @fact config:auth.mfa.admin_webauthn_only
+    bool admin_device_bound_only = false;  // @fact config:auth.mfa.admin_device_bound_only
+    unsigned int recovery_cooldown_hours = 24;  // @fact config:auth.mfa.recovery_cooldown_hours
+    unsigned int step_up_ttl_seconds = 300;  // @fact config:auth.mfa.step_up_ttl_seconds
 };
 
 inline constexpr std::array<std::string_view, 3> kMfaPolicies{"optional", "admins", "all"};
@@ -206,8 +212,8 @@ inline constexpr std::array<std::string_view, 3> kMfaPolicies{"optional", "admin
 void validateMfa(const MfaConfig& c);
 
 struct AuthConfig {
-    unsigned int access_token_expiry_minutes = 60;
-    unsigned int refresh_token_expiry_days = 7;
+    unsigned int access_token_expiry_minutes = 60;  // @fact config:auth.access_token_expiry_minutes
+    unsigned int refresh_token_expiry_days = 7;  // @fact config:auth.refresh_token_expiry_days
     WebAuthnConfig webauthn;
     MfaConfig mfa;
 };
@@ -225,15 +231,15 @@ struct ReplicasConfig {
 // sync.worker_threads and sync.max_concurrent_passes size the sync pools at startup
 // (concurrency::ThreadPoolManager::syncWorkersFor / syncPassesFor): 0 workers means one per CPU core.
 struct SyncConfig {
-    uint32_t event_audit_retention_days = 30;
-    uint32_t event_audit_max_entries = 10000;
-    uint32_t worker_threads = 0;
-    uint32_t max_concurrent_passes = 4;
+    uint32_t event_audit_retention_days = 30;  // @fact config:sync.event_audit_retention_days
+    uint32_t event_audit_max_entries = 10000;  // @fact config:sync.event_audit_max_entries
+    uint32_t worker_threads = 0;  // @fact config:sync.worker_threads
+    uint32_t max_concurrent_passes = 4;  // @fact config:sync.max_concurrent_passes
     ReplicasConfig replicas{};
 };
 
 struct StorageRatesApiConfig {
-    bool remote_refresh_enabled = false;
+    bool remote_refresh_enabled = false;  // @fact config:pricing.storage_rates_api.remote_refresh_enabled
     std::string base_url = "https://storage-rates-api.vaulthalla.cloud";
     uint32_t timeout_ms = 5000;
     uint32_t cache_ttl_seconds = 43200;
@@ -247,7 +253,7 @@ struct StorageRatesApiConfig {
 };
 
 struct PricingConfig {
-    bool enabled = true;
+    bool enabled = true;  // @fact config:pricing.enabled
     StorageRatesApiConfig storage_rates_api;
 };
 
@@ -256,23 +262,23 @@ struct DBSweeperConfig {
 };
 
 struct ConnectionLifecycleManagerConfig {
-    uint32_t idle_timeout_minutes = 30;
+    uint32_t idle_timeout_minutes = 30;  // @fact config:services.connection_lifecycle_manager.idle_timeout_minutes
     uint32_t unauthenticated_timeout_seconds = 60;
-    uint32_t sweep_interval_seconds = 60;
+    uint32_t sweep_interval_seconds = 60;  // @fact config:services.connection_lifecycle_manager.sweep_interval_seconds
 };
 
 struct StatsSnapshotsConfig {
-    bool enabled = true;
-    uint32_t runtime_interval_seconds = 60;
+    bool enabled = true;  // @fact config:stats_snapshots.enabled
+    uint32_t runtime_interval_seconds = 60;  // @fact config:stats_snapshots.runtime_interval_seconds
     uint32_t gauge_observation_interval_seconds = 3;
-    uint32_t vault_interval_seconds = 3600;
+    uint32_t vault_interval_seconds = 3600;  // @fact config:stats_snapshots.vault_interval_seconds
     // stats_snapshot rows and the raw typed samples (stats_*_sample).
-    uint32_t retention_days = 30;
+    uint32_t retention_days = 30;  // @fact config:stats_snapshots.retention_days
     // The typed-stats rollups (stats_metric_rollup), per tier. The dashboard reads 5-minute rollups for windows up to
     // 7 days and hourly ones for longer windows (up to 30 days). The hourly tier is kept at least as long as the
     // 5-minute one (the decoders enforce it), so history only ever gets coarser.
-    uint32_t rollup_5m_retention_days = 30;
-    uint32_t rollup_1h_retention_days = 365;
+    uint32_t rollup_5m_retention_days = 30;  // @fact config:stats_snapshots.rollup_5m_retention_days
+    uint32_t rollup_1h_retention_days = 365;  // @fact config:stats_snapshots.rollup_1h_retention_days
 };
 
 struct ServicesConfig {
@@ -286,34 +292,40 @@ struct ServicesConfig {
 // "email_validated" (recipient proves an invited address). Access for signed-in vault users is RBAC policy, not a
 // share switch. config.yaml still accepts enable_public_links as a deprecated alias of enable_email_validated.
 struct SharingConfig {
-    bool enabled = true;
-    bool enable_anonymous = true;
-    bool enable_email_validated = true;
+    bool enabled = true;  // @fact config:sharing.enabled
+    bool enable_anonymous = true;  // @fact config:sharing.enable_anonymous
+    bool enable_email_validated = true;  // @fact config:sharing.enable_email_validated
 };
 
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
-    std::string default_remote_sync_strategy = "cache";        // cache | sync | mirror
-    std::string default_remote_conflict_policy = "ask";        // ask | keep_local | keep_remote | keep_newest (#187)
+    // cache | sync | mirror
+    std::string default_remote_sync_strategy = "cache";  // @fact config:vaults.s3.default_remote_sync_strategy
+    // ask | keep_local | keep_remote | keep_newest (#187)
+    std::string default_remote_conflict_policy = "ask";  // @fact config:vaults.s3.default_remote_conflict_policy
     // Key retention for S3-backed vaults (#162): their data may stay in the bucket, so the key is kept longer.
-    std::chrono::seconds tpm_retention_window = std::chrono::days(180);
+    std::chrono::seconds tpm_retention_window = std::chrono::days(180);  // @fact config:vaults.s3.tpm_retention_window default=180d
 };
 
 // vaults.format_conversion.*: the background conversion of legacy (gcm0) local content to VHF1 (#372,
 // vault/FormatConversion.hpp). Read from config.yaml (kept when settings are saved), not exposed through the settings
 // API. Limits apply between items; a single file is converted at full speed and the pause after it keeps the average.
 struct VaultsFormatConversionConfig {
-    bool enabled = true;
-    uint32_t max_mib_per_second = 32;                                   // sealed bytes read; 0 = unlimited
-    uint32_t max_cpu_percent = 25;                                      // of one core, 1..100
-    std::chrono::seconds pass_interval = std::chrono::minutes(10);      // between passes over the vaults
+    bool enabled = true;  // @fact config:vaults.format_conversion.enabled
+    // sealed bytes read; 0 = unlimited
+    uint32_t max_mib_per_second = 32;  // @fact config:vaults.format_conversion.max_mib_per_second
+    // of one core, 1..100
+    uint32_t max_cpu_percent = 25;  // @fact config:vaults.format_conversion.max_cpu_percent
+    // between passes over the vaults
+    std::chrono::seconds pass_interval = std::chrono::minutes(10);  // @fact config:vaults.format_conversion.pass_interval default=10m
 };
 
 // vaults.layout_migration.*: the bucket layout migration path_v0 -> opaque_v1 (#373, vault/LayoutMigration.hpp). Read
 // from config.yaml, not the settings API. A migration records the waiting period it started with.
 struct VaultsLayoutMigrationConfig {
-    uint32_t cleanup_wait_days = 7;   // 1..365: legacy objects stay untouched this long after the cutover
+    // 1..365: legacy objects stay untouched this long after the cutover
+    uint32_t cleanup_wait_days = 7;  // @fact config:vaults.layout_migration.cleanup_wait_days
 };
 
 // vaults.remote_attach.*: attaching a remote to a local vault (vault/RemoteAttach.hpp). Read from config.yaml, not the
@@ -321,7 +333,7 @@ struct VaultsLayoutMigrationConfig {
 struct VaultsRemoteAttachConfig {
     // 1..20: how often files that changed while they were uploaded are sent again before the cutover; what is left then
     // uploads with the vault's first sync pass.
-    uint32_t max_passes = 3;
+    uint32_t max_passes = 3;  // @fact config:vaults.remote_attach.max_passes
 };
 
 // vaults.read_grants.*: vault read grants (ops/ReadGrants.hpp, `vh vault read-grant`). Read from config.yaml, not the
@@ -339,9 +351,9 @@ struct VaultsReadGrantsConfig {
 // window applies to vaults deleted after it changes: each deletion records its own purge and key-retention deadlines.
 struct VaultsConfig {
     // A deleted vault can be restored for this long; then its local data (and upstream data, when chosen) is purged.
-    std::chrono::seconds retention_window = std::chrono::minutes(5);
+    std::chrono::seconds retention_window = std::chrono::minutes(5);  // @fact config:vaults.retention_window default=5m
     // How long a deleted vault's sealed key is kept (always the full period, even for "delete now").
-    std::chrono::seconds tpm_retention_window = std::chrono::days(90);
+    std::chrono::seconds tpm_retention_window = std::chrono::days(90);  // @fact config:vaults.tpm_retention_window default=90d
     VaultsS3Config s3;
     VaultsFormatConversionConfig format_conversion;
     VaultsLayoutMigrationConfig layout_migration;
@@ -365,11 +377,11 @@ struct SesEmailConfig {
 };
 
 struct EmailConfig {
-    bool enabled = false;
-    EmailProviderKind provider = EmailProviderKind::None;
-    std::string from = "Vaulthalla <ops@example.com>";
+    bool enabled = false;  // @fact config:email.enabled
+    EmailProviderKind provider = EmailProviderKind::None;  // @fact config:email.provider default=none
+    std::string from = "Vaulthalla <ops@example.com>";  // @fact config:email.from
     std::optional<std::string> reply_to;
-    std::optional<std::string> base_url;
+    std::optional<std::string> base_url;  // @fact config:email.base_url default=null
     ResendEmailConfig resend;
     SesEmailConfig ses;
 };
@@ -402,7 +414,7 @@ struct OperatorEmailSecurityAlertsConfig {
 };
 
 struct OperatorEmailsConfig {
-    bool enabled = true;
+    bool enabled = true;  // @fact config:operator_emails.enabled
     OperatorEmailRecipientsConfig recipients;
     OperatorEmailAlertingConfig alerting;
     OperatorEmailDigestConfig weekly_digest;
@@ -429,10 +441,13 @@ struct FilesTrashedConfig {
 // The tamper-evident audit trail in the database (#323, audit/Trail.hpp): retention, how often the chain head is
 // signed, and whether events are also sent to the local syslog (journald/rsyslog forward them to a SIEM).
 struct AuditTrailConfig {
-    std::chrono::days retention_days = std::chrono::days(2190);  // 6 years (HIPAA §164.316(b)(2)); minimum 30
-    unsigned int head_interval_minutes = 15;                    // 1..1440
-    bool syslog = false;
-    std::string syslog_facility = "authpriv";                  // auth | authpriv | local0..local7
+    // 6 years (HIPAA §164.316(b)(2)); minimum 30
+    std::chrono::days retention_days = std::chrono::days(2190);  // @fact config:auditing.trail.retention_days default=2190
+    // 1..1440
+    unsigned int head_interval_minutes = 15;  // @fact config:auditing.trail.head_interval_minutes
+    bool syslog = false;  // @fact config:auditing.trail.syslog
+    // auth | authpriv | local0..local7
+    std::string syslog_facility = "authpriv";  // @fact config:auditing.trail.syslog_facility
 };
 
 struct AuditConfig {
@@ -450,25 +465,27 @@ struct MountConfig {
 };
 
 struct DevConfig {
-    bool enabled = false;
+    bool enabled = false;  // @fact config:dev.enabled
 };
 
 // transfer.* (docs/reference/transfer-protocol.md §5): resumable uploads (/upload/sessions). Out-of-range values are
 // refused, never clamped: the daemon does not start (loadConfig) and settings.update answers `invalid`.
 struct TransferHttpConfig {
-    uint64_t max_part_bytes = 64ull << 20;  // web listener cap (behind Cloudflare Free/Pro keep <= 95 000 000)
+    // web listener cap (behind Cloudflare Free/Pro keep <= 95 000 000)
+    uint64_t max_part_bytes = 64ull << 20;  // @fact config:transfer.http.max_part_bytes default=67108864
 };
 
 struct TransferConfig {
-    uint64_t part_default_bytes = 64ull << 20;
-    uint64_t part_min_bytes = 1ull << 20;
-    uint64_t max_part_bytes = 512ull << 20;  // device listener
-    uint32_t max_parts_in_flight = 4;        // per session
-    uint64_t max_file_bytes = 0;             // 0 = only the format limit (2^36 - 32)
-    uint32_t max_session_files = 4096;
-    uint32_t commit_workers = 2;
-    uint32_t session_idle_ttl_hours = 24;
-    uint32_t session_max_age_hours = 168;
+    uint64_t part_default_bytes = 64ull << 20;  // @fact config:transfer.part_default_bytes default=67108864
+    uint64_t part_min_bytes = 1ull << 20;  // @fact config:transfer.part_min_bytes default=1048576
+    uint64_t max_part_bytes = 512ull << 20;  // device listener; @fact config:transfer.max_part_bytes default=536870912
+    uint32_t max_parts_in_flight = 4;        // per session; @fact config:transfer.max_parts_in_flight
+    // 0 = only the format limit (2^36 - 32)
+    uint64_t max_file_bytes = 0;  // @fact config:transfer.max_file_bytes
+    uint32_t max_session_files = 4096;  // @fact config:transfer.max_session_files
+    uint32_t commit_workers = 2;  // @fact config:transfer.commit_workers
+    uint32_t session_idle_ttl_hours = 24;  // @fact config:transfer.session_idle_ttl_hours
+    uint32_t session_max_age_hours = 168;  // @fact config:transfer.session_max_age_hours
     TransferHttpConfig http;
 };
 
@@ -504,7 +521,7 @@ enum class LogFilePaths { Ids, Full };
 
 struct LoggingConfig {
     LogLevelsConfig levels;
-    LogFilePaths file_paths = LogFilePaths::Ids;
+    LogFilePaths file_paths = LogFilePaths::Ids;  // @fact config:logging.file_paths default=ids
 };
 
 // How sealed secrets may be protected (#326, crypto/secrets/KeyProvider.hpp). Read from config.yaml at startup; not a
@@ -525,13 +542,13 @@ struct CloudConfig {
 
 struct SecretsConfig {
     // Refuse to seal or unseal unless a hardware TPM or the Secure Enclave protects the secrets (no swtpm, no files).
-    bool require_hardware = false;
+    bool require_hardware = false;  // @fact config:secrets.require_hardware
     // macOS without a usable Secure Enclave: allow the plain-file development backend instead of refusing to start.
-    bool allow_development_file_backend = false;
+    bool allow_development_file_backend = false;  // @fact config:secrets.allow_development_file_backend
     // "none" (default) or "pcr7" (#351): secrets sealed from now on are bound to TPM PCR 7, the secure-boot state, so
     // they unseal only while it holds the value they were sealed under. Linux TPM only: the Secure Enclave is
     // unaffected. Existing blobs are never rebound by this setting; `vh secret reseal` does that, explicitly.
-    std::string tpm_pcr_policy = "none";
+    std::string tpm_pcr_policy = "none";  // @fact config:secrets.tpm_pcr_policy
 };
 
 struct Config {

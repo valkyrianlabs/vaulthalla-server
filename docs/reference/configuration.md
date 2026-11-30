@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Reference for the main Vaulthalla configuration areas operators commonly need to understand.
+description: Reference for the Vaulthalla config.yaml keys operators commonly need, with their built-in defaults and what they do.
 order: 710
 status: published
 tags:
@@ -22,42 +22,50 @@ The keys are the same on both platforms. Installs write the file only when it is
 
 Most operators should use CLI setup commands for lifecycle changes and edit `config.yaml` only for settings that are intentionally file-based.
 
+The **Default** column of each table is the built-in default: what the daemon uses when the key is missing. The shipped `config.yaml` sets most keys explicitly, sometimes to another value; where that matters the row says so.
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
 ## Service Endpoints
 
-Common sections:
+::docs-table[Service endpoints]{#service-endpoint-keys kind="fields" from="config:"}
+| Key | Default | Meaning | fact |
+| --- | --- | --- | --- |
+| `websocket_server.enabled` | `true` | Serve the WebSocket API. | |
+| `websocket_server.host` | `127.0.0.1` | Listen address. Loopback: browsers reach `/ws` through the proxy, which terminates TLS. | |
+| `websocket_server.port` | | Listen port. The shipped file sets `36969`; keep the key set, since without it the daemon falls back to a built-in port of its own. | `-` |
+| `websocket_server.max_connections` | `1024` | Open WebSocket connections across all users and share recipients. | |
+| `http_preview_server.enabled` | `true` | Serve previews, downloads, media playback and text saves. | |
+| `http_preview_server.host` | `127.0.0.1` | Listen address, behind the proxy's `/preview`, `/download` and `/upload` routes. | |
+| `http_preview_server.port` | | Listen port. The shipped file sets `36970`; keep the key set, as for `websocket_server.port`. | `-` |
+| `http_preview_server.max_connections` | `512` | Concurrent connections; each runs on its own thread, so a long video stream never blocks other requests. | |
+| `http_preview_server.max_preview_size_mb` | `100` | Largest source file rendered into an image or PDF preview, in MiB. The shipped file sets `512`. See [Rich Previews](#rich-previews). | |
 
-```yaml
-websocket_server:
-  enabled: true
-  host: 127.0.0.1
-  port: 36969
-  max_connections: 1024
-
-http_preview_server:
-  enabled: true
-  host: 127.0.0.1
-  port: 36970
-  max_connections: 512
-  max_preview_size_mb: 512
-```
-
-`websocket_server` is the API the web console (and public share pages) talk to through Nginx's `/ws` route. `max_connections` caps open WebSocket connections across all users and share recipients; past the cap, new connections get `503` with `Retry-After` until one closes, and the daemon logs a warning at most once a minute. Each open console tab holds one connection.
-
-`http_preview_server` serves previews, downloads, media playback and text saves behind Nginx's `/preview`, `/download` and `/upload` routes. `max_connections` caps concurrent connections (each runs on its own thread, so a long video stream never blocks other requests); over the cap, new connections get `503` with `Retry-After`. `max_preview_size_mb` is the largest source file the server will render into an image or PDF preview (the shipped file sets 512; without the key the built-in default is 100). See [Rich Previews](#rich-previews).
+`websocket_server` is the API the web console (and public share pages) talk to through Nginx's `/ws` route. Past `max_connections`, new connections get `503` with `Retry-After` until one closes, and the daemon logs a warning at most once a minute. Each open console tab holds one connection. Over the `http_preview_server` cap, new connections get `503` with `Retry-After` too. Both `max_connections` caps are read for every new connection, so a change made in the web console applies at once; the minimum is 1.
 
 The web service itself is managed by `vaulthalla-web.service` and normally listens on localhost for Nginx proxying.
 
+### Device Listener
+
 The device listener serves Vaulthalla Desktop directly (TLS 1.3 with pinned keys on both sides; no Nginx):
+
+::docs-table[Device listener]{#device-listener-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `device_server.enabled` | `true` | Serve paired devices. |
+| `device_server.port` | `36972` | Listen port. |
+| `device_server.remote` | `false` | Listen on every interface instead of loopback only. Changed with `vh device remote enable\|disable`. |
+| `device_server.max_connections` | `256` | Concurrent device connections. |
+| `device_server.advertise.interfaces` | `true` | Tell paired devices the host's interface addresses. |
+| `device_server.advertise.include_ipv6` | `true` | Include IPv6 interface addresses. |
+
+It listens on loopback (`127.0.0.1`, and `::1` when available) until `remote` is on, then on every interface, IPv4
+and IPv6 (`[::]`, or `0.0.0.0` where IPv6 is disabled). Change `remote` with `vh device remote enable|disable`
+(super admins), which rebinds the listener at once and writes the value here; there is no host setting.
 
 ```yaml
 device_server:
-  enabled: true
-  port: 36972
-  remote: false
-  max_connections: 256
   advertise:
     interfaces: true
     include_ipv6: true
@@ -66,73 +74,58 @@ device_server:
     public: []
 ```
 
-It listens on loopback (`127.0.0.1`, and `::1` when available) until `remote` is on, then on every interface, IPv4
-and IPv6 (`[::]`, or `0.0.0.0` where IPv6 is disabled). Change `remote` with `vh device remote enable|disable`
-(super admins), which rebinds the listener at once and writes the value here; there is no host setting.
-
 `advertise` decides what paired devices are told about where to reach the listener: interface addresses (`interfaces`,
-`include_ipv6`, minus interfaces matching `exclude_interfaces` globs), extra LAN names (`hostnames`), and addresses
-that reach it from outside (`public`: `host`, optional `port` (default: the listener's) and `kind` `lan`, `vpn`,
-`wan` (default) or `passthrough`). The node never looks up its public address itself. A malformed entry stops the
-daemon from starting, with a message naming it. Host names under `public` must be DNS-only records (a
-Cloudflare-proxied name can't carry device connections). See [Paired Devices](/admin/devices) and
+`include_ipv6`, minus interfaces matching `exclude_interfaces` globs; the list above is the default), extra LAN names
+(`hostnames`), and addresses that reach it from outside (`public`: `host`, optional `port` (default: the listener's)
+and `kind` `lan`, `vpn`, `wan` (default) or `passthrough`). The node never looks up its public address itself. A
+malformed entry stops the daemon from starting, with a message naming it. Host names under `public` must be DNS-only
+records (a Cloudflare-proxied name can't carry device connections). See [Paired Devices](/admin/devices) and
 [Direct Device Connections](/admin/direct-connections).
+
+### Resumable Uploads
 
 Resumable uploads (`/upload/sessions`, used by Vaulthalla Desktop and the web console when the server offers them)
 keep their state across restarts and resume at the byte:
 
-```yaml
-transfer:
-  part_default_bytes: 67108864   # 64 MiB
-  part_min_bytes: 1048576        # 1 MiB
-  max_part_bytes: 536870912      # 512 MiB, device listener
-  max_parts_in_flight: 4         # per session
-  max_file_bytes: 0              # 0 = only the format limit
-  max_session_files: 4096
-  commit_workers: 2
-  session_idle_ttl_hours: 24
-  session_max_age_hours: 168
-  http:
-    max_part_bytes: 67108864     # web listener
-```
+::docs-table[Resumable uploads]{#transfer-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `transfer.part_default_bytes` | `67108864` | Suggested part size (64 MiB). |
+| `transfer.part_min_bytes` | `1048576` | Smallest part but a file's last (1 MiB). |
+| `transfer.max_part_bytes` | `536870912` | Largest part on the device listener (512 MiB; at most 4 GiB). |
+| `transfer.max_parts_in_flight` | `4` | Concurrent part requests per session, 1 to 16; more get `429`. |
+| `transfer.max_file_bytes` | `0` | Largest file; `0` means only the format limit, 68719476704 bytes (the AES-GCM limit of the vault format). |
+| `transfer.max_session_files` | `4096` | Files per upload session. |
+| `transfer.commit_workers` | `2` | Workers that seal and commit uploaded files, 1 to 8. |
+| `transfer.session_idle_ttl_hours` | `24` | A session expires this long after its last part. |
+| `transfer.session_max_age_hours` | `168` | ...and at the latest this long after it began. |
+| `transfer.http.max_part_bytes` | `67108864` | Largest part on the web listener (browsers and share links, through the proxy). |
 
-`max_part_bytes` caps parts on the device listener (Vaulthalla Desktop); `http.max_part_bytes` caps them on the web
-listener (browsers and share links, through the proxy). Behind Cloudflare's proxy keep `http.max_part_bytes` under the
-plan's request body limit: at or below 95000000 on Free or Pro (Cloudflare's documented limit there is 100 MB).
-Values must satisfy `part_min_bytes <= part_default_bytes <= max_part_bytes <= 4 GiB`, `part_min_bytes <=
-http.max_part_bytes <= max_part_bytes`, `max_parts_in_flight` 1 to 16 and `commit_workers` 1 to 8; otherwise the
-daemon refuses to start and the console refuses the change. A file may be up to 68719476704 bytes (the AES-GCM
-limit of the vault format). Parts are encrypted as they arrive and wait in `<state>/.upload-spool/`
-(`/var/lib/vaulthalla/.upload-spool` on Linux; ciphertext only, outside every vault) until the file is sealed and
-committed by one of `commit_workers`; a session expires `session_idle_ttl_hours` after its last part and at the latest
-`session_max_age_hours` after it began, and its spool is then removed. How uploads behave for browsers, share links
-and proxies: [Uploads](/web-console/uploads).
+Behind Cloudflare's proxy keep `http.max_part_bytes` under the plan's request body limit: at or below 95000000 on
+Free or Pro (Cloudflare's documented limit there is 100 MB). Values must satisfy `part_min_bytes <=
+part_default_bytes <= max_part_bytes <= 4 GiB` and `part_min_bytes <= http.max_part_bytes <= max_part_bytes`;
+otherwise the daemon refuses to start and the console refuses the change. Parts are encrypted as they arrive and wait
+in `<state>/.upload-spool/` (`/var/lib/vaulthalla/.upload-spool` on Linux; ciphertext only, outside every vault)
+until the file is sealed and committed; an expired session's spool is removed. How uploads behave for browsers, share
+links and proxies: [Uploads](/web-console/uploads).
+
+### S3 Gateway
 
 The S3-compatible gateway is a separate runtime service and is disabled by default:
 
-```yaml
-s3_gateway:
-  enabled: false
-  host: 127.0.0.1
-  port: 39000
-  require_sigv4: true
-  allow_path_style: true
-  allow_virtual_hosted_style: true
-  default_upstream_profile: ""
-  reapply_upstream_profile_changes: true
-  multipart:
-    min_part_size_mb: 5
-    abort_after_days: 7
-  synthetic_local_request_cost_usd:
-    list: "0.00000001"
-    head: "0.00000001"
-    get: "0.00000001"
-    put: "0.00000001"
-    delete: "0.00000001"
-    copy: "0.00000001"
-    downloaded_gb: "0.00000000"
-    uploaded_gb: "0.00000000"
-```
+::docs-table[S3 gateway]{#s3-gateway-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `s3_gateway.enabled` | `false` | Run the gateway. `vh s3-gateway enable\|disable` sets it. |
+| `s3_gateway.host` | `127.0.0.1` | Listen address. Loopback: clients reach it over HTTPS through the proxy. |
+| `s3_gateway.port` | `39000` | Listen port. |
+| `s3_gateway.require_sigv4` | `true` | Require AWS Signature Version 4 on every request. |
+| `s3_gateway.allow_path_style` | `true` | Accept path-style requests (`/bucket/key`). |
+| `s3_gateway.allow_virtual_hosted_style` | `true` | Accept virtual-hosted-style requests (`bucket.host/key`). |
+| `s3_gateway.default_upstream_profile` | — | The [upstream profile](/s3-gateway/buckets#upstream-profiles) a `CreateBucket` uses for credentials set to follow the server default; empty (`""`) means none. |
+| `s3_gateway.reapply_upstream_profile_changes` | `true` | Apply a profile's changed sync strategy or conflict policy to the buckets already created from it, for credentials with no choice of their own. |
+| `s3_gateway.multipart.min_part_size_mb` | `5` | Smallest multipart part but the last, in MiB (at least 5). |
+| `s3_gateway.multipart.abort_after_days` | `7` | Incomplete multipart uploads are aborted after this many days (at least 1). |
 
 See [S3 Gateway Setup](/s3-gateway/setup) before enabling it on a network interface.
 
@@ -148,67 +141,72 @@ aws --endpoint-url https://s3.vaulthalla.example.com s3api list-buckets
 
 The public S3 hostname is path-style reverse-proxy mode. SigV4 signs ordinary S3 paths such as `/bucket/key`; Nginx preserves the signed URI and marks the request as path-style-only so the router does not infer a bucket from the public host. `s3_gateway.multipart.part_dir` is no longer a valid setting; multipart parts use a Vaulthalla-owned hidden backing path with opaque per-upload directories.
 
-`default_upstream_profile` names the [upstream profile](/s3-gateway/buckets#upstream-profiles) a `CreateBucket` uses for gateway credentials that were set to follow the server default; empty means none, and a credential that follows a default that isn't set gets an error, not a local vault. `reapply_upstream_profile_changes` decides whether a profile's changed sync strategy or conflict policy is also applied to the buckets already created from it, for credentials with no choice of their own.
+A credential that follows a `default_upstream_profile` that isn't set gets an error, not a local vault.
 
-`synthetic_local_request_cost_usd` is used only for S3 gateway credentials with local/cache budget enforcement enabled. It gives pure local buckets, metadata hits, cache hits, and sync-deferred gateway writes/deletes a nominal gateway-local cost for `gateway_credential` budgets without touching provider/vault/global upstream budgets.
+```yaml
+s3_gateway:
+  synthetic_local_request_cost_usd:
+    list: "0.00000001"
+    head: "0.00000001"
+    get: "0.00000001"
+    put: "0.00000001"
+    delete: "0.00000001"
+    copy: "0.00000001"
+    downloaded_gb: "0.00000000"
+    uploaded_gb: "0.00000000"
+```
+
+`synthetic_local_request_cost_usd` (the defaults are shown) is used only for S3 gateway credentials with local/cache budget enforcement enabled. It gives pure local buckets, metadata hits, cache hits, and sync-deferred gateway writes/deletes a nominal gateway-local cost for `gateway_credential` budgets without touching provider/vault/global upstream budgets.
 
 ## Database
 
 The database section controls PostgreSQL connection shape:
 
-```yaml
-database:
-  host: localhost
-  port: 5432
-  name: vaulthalla
-  user: vaulthalla
-  pool_size: 24
-```
+::docs-table[Database]{#database-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `database.host` | `localhost` | PostgreSQL host. |
+| `database.port` | `5432` | PostgreSQL port. |
+| `database.name` | `vaulthalla` | Database name. |
+| `database.user` | `vaulthalla` | Database role. |
+| `database.pool_size` | `24` | Pooled connections the server opens at startup, 4 to 256. |
 
-`pool_size` is the number of pooled PostgreSQL connections the server opens at startup. Values outside 4 to 256 are
-clamped, with a warning in the log. Keep it at least `sync.worker_threads` + `sync.max_concurrent_passes` (16 on a
-12-core host with the defaults) plus room for FUSE and the listeners; the server warns at startup when it is lower.
-PostgreSQL's own `max_connections` (100 by default) must cover every pool that connects to it.
+`pool_size` values outside 4 to 256 are clamped, with a warning in the log. Keep it at least `sync.worker_threads` +
+`sync.max_concurrent_passes` (16 on a 12-core host with the defaults) plus room for FUSE and the listeners; the server
+warns at startup when it is lower. PostgreSQL's own `max_connections` (100 by default) must cover every pool that
+connects to it.
 
 Use these setup commands rather than editing secrets directly:
 
 ```bash
 sudo vh setup db
 sudo vh setup remote-db --host <host> --user <user> --database <name> --password-file <path>
-vh secret set db-password /path/to/password-file
 ```
 
 ## Sealed Secrets
 
 The master secrets are sealed to the machine (a TPM on Linux, the Secure Enclave on macOS). These settings are read from `config.yaml` only, never from the console:
 
-```yaml
-secrets:
-  require_hardware: false
-  tpm_pcr_policy: none
-  allow_development_file_backend: false
-```
-
-::docs-table[secrets]{kind="fields"}
+::docs-table[Sealed secrets]{#secrets-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `require_hardware` | `false` | `true` refuses to seal or unseal unless a hardware TPM or the Secure Enclave protects the secrets (no swtpm, no files). |
-| `tpm_pcr_policy` | `none` | `pcr7` binds secrets sealed from now on to TPM PCR 7 (the secure-boot state), so they open only while it is unchanged. Existing secrets are rebound only by `sudo vh secret reseal --pcr7`. Linux TPM only: the Secure Enclave is unaffected. Any other value is refused at start. |
-| `allow_development_file_backend` | `false` | macOS without a usable Secure Enclave: allow plain 0600 key files. Development only. |
+| `secrets.require_hardware` | `false` | `true` refuses to seal or unseal unless a hardware TPM or the Secure Enclave protects the secrets (no swtpm, no files). |
+| `secrets.tpm_pcr_policy` | `none` | `pcr7` binds secrets sealed from now on to TPM PCR 7 (the secure-boot state), so they open only while it is unchanged. Existing secrets are rebound only by `sudo vh secret reseal --pcr7`. Linux TPM only: the Secure Enclave is unaffected. Any other value is refused at start. |
+| `secrets.allow_development_file_backend` | `false` | macOS without a usable Secure Enclave: allow plain 0600 key files. Development only. |
 
 See [How Secrets Are Sealed](/vaults/secrets-and-key-export#how-secrets-are-sealed) and [Bind Secrets To Secure Boot](/vaults/secrets-and-key-export#bind-secrets-to-secure-boot-tpm-pcr-7) before enabling `pcr7`: a firmware update locks bound secrets until they are restored.
 
 ## Authentication
 
-Authentication settings include access-token and refresh-token lifetimes:
-
-```yaml
-auth:
-  access_token_expiry_minutes: 15
-  refresh_token_expiry_days: 30
-```
+::docs-table[Token lifetimes]{#auth-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `auth.access_token_expiry_minutes` | `60` | Lifetime of an access token. |
+| `auth.refresh_token_expiry_days` | `7` | Lifetime of a refresh token. |
 
 Changing token lifetimes affects web and API sessions. Use short access tokens and rotate secrets deliberately.
+`auth.token_expiry_minutes` is the old name of the access token key; it is still read, with a deprecation warning,
+when the new one is absent.
 
 ### Passkeys (WebAuthn)
 
@@ -225,12 +223,12 @@ auth:
       - https://vault.example.com
 ```
 
-- `rp_id`: a lowercase host name, never an IP address (browsers refuse passkeys for IP addresses, so a console reached only by IP can't use passkeys). Internationalized
-  names use their `xn--` form. Empty (the default) leaves passkeys unavailable.
-- `rp_name`: the name authenticators show, 1 to 64 characters.
-- `origins`: the exact console origins, `https://host` or `https://host:port`, whose host is `rp_id` or a subdomain
-  of it; `http://localhost:<port>` is allowed for development. Write them as the browser shows them: lowercase, no
-  path or trailing slash, and no `:443`. Required when `rp_id` is set, at most 16.
+::docs-table[Passkeys]{#webauthn-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `auth.webauthn.rp_id` | — | A lowercase host name, never an IP address (browsers refuse passkeys for IP addresses, so a console reached only by IP can't use passkeys). Internationalized names use their `xn--` form. Empty (`""`, the default) leaves passkeys unavailable. |
+| `auth.webauthn.rp_name` | `Vaulthalla` | The name authenticators show, 1 to 64 characters. |
+| `auth.webauthn.origins` | `[]` | The exact console origins, `https://host` or `https://host:port`, whose host is `rp_id` or a subdomain of it; `http://localhost:<port>` is allowed for development. Write them as the browser shows them: lowercase, no path or trailing slash, and no `:443`. Required when `rp_id` is set, at most 16. |
 
 The daemon refuses to start, and the settings page refuses to save, when these rules are broken.
 
@@ -241,30 +239,27 @@ longer work. They are kept, not deleted; their owners sign in another way and re
 
 ### Multi-factor sign-in (MFA)
 
-```yaml
-auth:
-  mfa:
-    policy: admins                 # optional | admins | all
-    admin_webauthn_only: false
-    admin_device_bound_only: false
-    recovery_cooldown_hours: 24    # 1..168
-    step_up_ttl_seconds: 300       # 60..900
-```
+::docs-table[Multi-factor sign-in]{#mfa-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `auth.mfa.policy` | `admins` | Who must sign in with a second factor (a passkey or an authenticator app): `optional`, `admins` or `all`. |
+| `auth.mfa.admin_webauthn_only` | `false` | The accounts the `admins` policy names may use passkeys only, not authenticator apps. |
+| `auth.mfa.admin_device_bound_only` | `false` | ...and only passkeys that never leave their device; implies `admin_webauthn_only`. |
+| `auth.mfa.recovery_cooldown_hours` | `24` | How long sensitive actions wait after a recovery-code sign-in or an MFA reset, 1 to 168. |
+| `auth.mfa.step_up_ttl_seconds` | `300` | How long confirming a sensitive change (step-up) lasts, 60 to 900. |
 
-- `policy`: who must sign in with a second factor (a passkey or an authenticator app). `admins` (the default on new
-  and upgraded installs) covers the super admin and every account whose role may manage users, admins, roles,
-  settings or encryption keys; `all` covers every account; `optional` covers nobody, except accounts an administrator
-  marked **Require MFA** (`vh user mfa require`). An account that has a factor is always asked for it.
+- `policy`: `admins` (the default on new and upgraded installs) covers the super admin and every account whose role
+  may manage users, admins, roles, settings or encryption keys; `all` covers every account; `optional` covers nobody,
+  except accounts an administrator marked **Require MFA** (`vh user mfa require`). An account that has a factor is
+  always asked for it.
 - Raising the policy takes effect at each session's next request: a session signed in with a password alone is
   signed out, and its next sign-in is the guided setup. Nothing is grandfathered.
-- `admin_webauthn_only`: the accounts the `admins` policy names may use passkeys only, not authenticator apps.
-  `admin_device_bound_only`: only passkeys that never leave their device (security keys, platform passkeys that
-  don't sync), not synced ones such as 1Password or iCloud Keychain; it implies `admin_webauthn_only`. Both need
-  passkeys configured (`auth.webauthn.rp_id`), or the daemon refuses the setting. An administrator whose only factor
-  becomes disallowed is signed out and sets up an allowed one at the next sign-in.
-- `recovery_cooldown_hours`: after a recovery-code sign-in or an MFA reset, key export, device approval, account and
-  role administration, secrets and settings changes wait this long.
-- `step_up_ttl_seconds`: how long confirming a sensitive change (step-up) lasts.
+- `admin_device_bound_only` allows security keys and platform passkeys that don't sync, not synced ones such as
+  1Password or iCloud Keychain. Both admin flags need passkeys configured (`auth.webauthn.rp_id`), or the daemon
+  refuses the setting. An administrator whose only factor becomes disallowed is signed out and sets up an allowed one
+  at the next sign-in.
+- `recovery_cooldown_hours` covers key export, device approval, account and role administration, secrets and
+  settings changes.
 
 How the policy, step-up, recovery and lockout behave is described in [Multi-Factor Sign-In](/admin/mfa).
 
@@ -272,34 +267,30 @@ Changing the policy, the two admin flags or `auth.webauthn.rp_id` is a settings 
 recorded as `auth.mfa.policy.change` in the [audit trail](/admin/audit-trail). Weakening it (a lower policy, an
 admin flag turned off, a changed `rp_id`) is also emailed to `operator_emails.recipients.security`.
 
-
 ### Idle Sign-Out
 
 Web-console users are signed out after a period without using the console:
 
-```yaml
-services:
-  connection_lifecycle_manager:
-    idle_timeout_minutes: 30     # 0 turns idle sign-out off
-    sweep_interval_seconds: 60   # how often open connections are checked
-```
+::docs-table[Idle sign-out]{#idle-sign-out-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `services.connection_lifecycle_manager.idle_timeout_minutes` | `30` | Minutes without input before a web-console sign-in is revoked; `0` turns idle sign-out off. |
+| `services.connection_lifecycle_manager.sweep_interval_seconds` | `60` | How often open connections are checked (at least 15). |
 
 Only real input counts: keyboard, pointer and scrolling in an open console tab. Background activity (pages refreshing their data, reconnects, token renewal) never keeps a session alive, and the server keeps the time itself. Once a session has been idle for longer than the timeout, its sign-in is revoked: the page shows the sign-in screen, and reloading or reopening the console doesn't sign in again until the password is entered. Several tabs of one sign-in count as one, so working in any of them keeps all of them signed in.
 
 Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings → Services → Connections** in the web console.
 
-Both `max_connections` caps are read for every new connection, so a change made in the web console applies at once; the minimum is 1.
-
 ## Sharing
 
 Sharing settings decide which share links can be created and opened:
 
-```yaml
-sharing:
-  enabled: true                # every share link
-  enable_anonymous: true       # public links: anyone with the URL
-  enable_email_validated: true # links whose recipients verify an invited email address
-```
+::docs-table[Sharing]{#sharing-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sharing.enabled` | `true` | Every share link. |
+| `sharing.enable_anonymous` | `true` | Public links: anyone with the URL. |
+| `sharing.enable_email_validated` | `true` | Links whose recipients verify an invited email address. |
 
 Turning a switch off also stops links of that kind that were already handed out; turning it back on restores them. `enable_email_validated` was called `enable_public_links` before; the old name is still read, with a deprecation warning, and the new name wins if both are set. See [Sharing](/sharing#turning-sharing-off).
 
@@ -307,35 +298,25 @@ Turning a switch off also stops links of that kind that were already handed out;
 
 New vaults start from these settings when the request doesn't name its own:
 
-```yaml
-vaults:
-  s3:
-    default_remote_sync_strategy: cache
-    default_remote_conflict_policy: ask
-```
-
-::docs-table[Vault defaults]{kind="fields"}
+::docs-table[Vault defaults]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `vaults.s3.default_remote_sync_strategy` | `cache` | Sync strategy for a new S3/R2 vault created without `--sync-strategy` (or the web form's choice): `cache` indexes the bucket and fetches files when they are opened, `sync` keeps both sides complete, `mirror` makes one side match the other. |
 | `vaults.s3.default_remote_conflict_policy` | `ask` | What a new S3/R2 vault does when a file changed on both sides: `ask`, `keep_local`, `keep_remote` or `keep_newest`. With `ask` the conflict is recorded, that file waits for a decision (`vh sync resolve` or the console's Sync Conflicts page) and everything else keeps syncing; see [Sync](/vaults/sync#resolving-conflicts). |
 
-Existing vaults keep their own settings; change them with `vh vault sync update` or the vault's **Sync** tab. An unknown value is a configuration error and the daemon refuses to start until it is fixed. Before these keys moved here they were `s3_gateway.default_remote_sync_strategy` and `s3_gateway.default_remote_conflict_policy`; the old keys are still read (with a deprecation warning) when the new ones are absent, and an invalid old value is ignored. See [Sync Policies](/vaults/sync).
+Existing vaults keep their own settings; change them with `vh vault sync set` or the vault's **Sync** tab. An unknown value is a configuration error and the daemon refuses to start until it is fixed. Before these keys moved here they were `s3_gateway.default_remote_sync_strategy` and `s3_gateway.default_remote_conflict_policy`; the old keys are still read (with a deprecation warning) when the new ones are absent, and an invalid old value is ignored. See [Sync Policies](/vaults/sync).
 
 ## Pricing And Storage Rates
 
 Pricing configuration controls whether price-budget checks can estimate provider costs:
 
-```yaml
-pricing:
-  enabled: true
+::docs-table[Pricing]{#pricing-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pricing.enabled` | `true` | Estimate provider costs for price budgets. |
+| `pricing.storage_rates_api.remote_refresh_enabled` | `false` | Refresh the price catalog from the storage rates API. Opt-in. |
 
-storage_rates_api:
-  remote_refresh_enabled: false
-  fail_open: true
-```
-
-Remote refresh is opt-in. If you enforce price budgets, review catalog freshness policy and verification requirements in [Price Budgets](/cost-control/price-budgets).
+If you enforce price budgets, review catalog freshness policy and verification requirements in [Price Budgets](/cost-control/price-budgets).
 
 S3 gateway per-key budgets use the same price-budget service and pricing catalogs. Remote-backed gateway operations evaluate global, provider, vault, gateway credential, and gateway credential/vault policies before upstream-costing work. Local-only gateway buckets do not consume remote provider price budgets.
 
@@ -343,10 +324,10 @@ S3 gateway per-key budgets use the same price-budget service and pricing catalog
 
 File and folder names can be sensitive in their own right: a patient's name, a case number, a client. By default, log lines in `vaulthalla.log` and `audit.log` name a file by its entry id (`entry 42`). A path that has no entry yet (a failed create, for instance) appears as an opaque tag such as `path#3f9a1c2e5b7d0a46`.
 
-```yaml
-logging:
-  file_paths: ids    # ids | full
-```
+::docs-table[Logging]{#logging-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `logging.file_paths` | `ids` | How log lines name files: `ids` or `full`. |
 
 - `ids` (the default): entry ids and tags only. A tag stays the same for one path while the daemon runs, so you can follow one file through the log. The tag's key is random for each run and never stored, so a tag can't be matched against guessed names.
 - `full`: adds the vault path after the id, for example `entry 42 (/Reports/q3.pdf)`. Use it only on hosts that hold nothing sensitive.
@@ -359,65 +340,59 @@ The console keeps names out of web server logs too. It addresses files by entry 
 
 The tamper-evident audit trail in the database ([Audit Trail](/admin/audit-trail)):
 
-```yaml
-auditing:
-  trail:
-    retention_days: 2190
-    head_interval_minutes: 15
-    syslog: false
-    syslog_facility: authpriv
-```
-
-`retention_days` is at least 30 (the default is six years). `head_interval_minutes` sets how often the chain head is signed (1 to 1440). `syslog` also sends audit events to the local syslog under `syslog_facility`.
+::docs-table[Audit trail]{#audit-trail-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `auditing.trail.retention_days` | `2190` | Days audit events are kept (six years), at least 30. |
+| `auditing.trail.head_interval_minutes` | `15` | How often the chain head is signed, 1 to 1440. |
+| `auditing.trail.syslog` | `false` | Also send audit events to the local syslog. |
+| `auditing.trail.syslog_facility` | `authpriv` | The syslog facility: `auth`, `authpriv` or `local0` to `local7`. |
 
 ## Sync Audit Retention
 
 Sync event audit settings control how long sync event details are retained:
 
-```yaml
-sync:
-  event_audit_retention_days: 30
-  event_audit_max_entries: 10000
-```
+::docs-table[Sync audit retention]{#sync-audit-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sync.event_audit_retention_days` | `30` | Days sync events and conflicts are kept, at least 7. |
+| `sync.event_audit_max_entries` | `10000` | Sync events and conflicts kept at most, at least 1000. The shipped file sets `5000`. |
 
 Short retention reduces database growth but can remove useful sync troubleshooting context.
 
 ## Sync Concurrency
 
-```yaml
-sync:
-  worker_threads: 0          # 0 = one per CPU core (at least 4, at most 64)
-  max_concurrent_passes: 4
-```
+::docs-table[Sync concurrency]{#sync-concurrency-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sync.worker_threads` | `0` | Operations that run at once across all vaults. `0` means one per CPU core (at least 4, at most 64). |
+| `sync.max_concurrent_passes` | `4` | Sync passes that run at once; further due passes wait their turn. |
 
 A sync pass plans what a vault needs and hands each upload, download and delete to the sync worker threads, then waits
-for them. Passes run on threads of their own (`max_concurrent_passes` of them; further due passes wait their turn), so
-they never take a worker an operation needs. `worker_threads` is how many operations run at once across all vaults;
-they mostly wait on the network, so one per CPU core is the default. Both are read at startup. More workers need more
-database connections: see `database.pool_size`.
+for them. Passes run on threads of their own (`max_concurrent_passes` of them), so they never take a worker an
+operation needs. Operations mostly wait on the network, so one worker per CPU core is the default. Both are read at
+startup. More workers need more database connections: see `database.pool_size`.
 
 ## Vault Deletion
 
-```yaml
-vaults:
-  retention_window: 5m           # restorable this long after a delete; then the data is purged
-  tpm_retention_window: 90d      # how long a deleted vault's sealed key is kept
-  s3:
-    tpm_retention_window: 180d   # key retention for S3 vaults (their data may stay in the bucket)
-```
+::docs-table[Vault deletion]{#vault-deletion-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.retention_window` | `5m` | A deleted vault is restorable this long; then its data is purged. |
+| `vaults.tpm_retention_window` | `90d` | How long a deleted vault's sealed key is kept. |
+| `vaults.s3.tpm_retention_window` | `180d` | Key retention for S3 vaults, whose data may stay in the bucket. |
 
-Durations take `s`, `m`, `h`, `d` or `w`. Each deletion records its own deadlines, so a change applies to vaults deleted afterwards. "Delete now" skips `retention_window` but never shortens the key retention window. The section is optional: a missing key keeps the default shown here. Settings saved from the web console apply immediately. See [Deleting And Restoring Vaults](/vaults/deleting-vaults).
+Durations take `s`, `m`, `h`, `d` or `w`. Each deletion records its own deadlines, so a change applies to vaults deleted afterwards. "Delete now" skips `retention_window` but never shortens the key retention window. Settings saved from the web console apply immediately. See [Deleting And Restoring Vaults](/vaults/deleting-vaults).
 
 ## Vault Format Conversion
 
-```yaml
-vaults:
-  format_conversion:
-    enabled: true             # convert legacy-format content to VHF1 in the background
-    max_mib_per_second: 32    # sealed bytes read per second; 0 = unlimited
-    max_cpu_percent: 25       # share of one CPU core, 1 to 100
-    pass_interval: 10m        # how often a pass looks for work
-```
+::docs-table[Vault format conversion]{#format-conversion-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.format_conversion.enabled` | `true` | Convert legacy-format content to VHF1 in the background. |
+| `vaults.format_conversion.max_mib_per_second` | `32` | Sealed bytes read per second, in MiB; `0` means unlimited. |
+| `vaults.format_conversion.max_cpu_percent` | `25` | Share of one CPU core, 1 to 100. |
+| `vaults.format_conversion.pass_interval` | `10m` | How often a pass looks for work. |
 
 The background conversion re-seals content stored in the legacy encryption format as VHF1 (see
 [Encryption](/vaults/encryption#content-format-and-conversion)). The limits are averages: one file is converted at
@@ -427,11 +402,10 @@ Track progress with `vh vault format status all`.
 
 ## Vault Layout Migration
 
-```yaml
-vaults:
-  layout_migration:
-    cleanup_wait_days: 7      # 1 to 365: old path-named objects stay untouched this long after the cutover
-```
+::docs-table[Vault layout migration]{#layout-migration-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.layout_migration.cleanup_wait_days` | `7` | Days old path-named objects stay untouched after the cutover, 1 to 365. |
 
 `vh vault migrate-layout` moves an encrypting S3/R2 vault from path-named objects to opaque storage (see
 [Encryption](/vaults/encryption#migrating-a-vault-to-opaque-storage)). After the cutover the old objects stay in the
@@ -440,11 +414,10 @@ waiting period it started with. Read from `config.yaml` at startup; not changed 
 
 ## Remote Attach
 
-```yaml
-vaults:
-  remote_attach:
-    max_passes: 3             # 1 to 20: how often changed files are sent again before the vault switches over
-```
+::docs-table[Remote attach]{#remote-attach-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.remote_attach.max_passes` | `3` | How often changed files are sent again before the vault switches over, 1 to 20. |
 
 `vh vault remote attach` turns a local vault into an S3/R2 vault in place (see
 [S3 and R2 vaults](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault)). The vault stays in use while its files
@@ -456,22 +429,15 @@ changed from the web console.
 
 Stats snapshot settings control dashboard trend collection and how long its history is kept:
 
-```yaml
-stats_snapshots:
-  enabled: true
-  runtime_interval_seconds: 60
-  vault_interval_seconds: 3600
-  retention_days: 30
-  rollup_5m_retention_days: 30
-  rollup_1h_retention_days: 365
-```
-
-::docs-table[stats_snapshots]{kind="fields"}
+::docs-table[stats_snapshots]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `retention_days` | `30` | Snapshot rows (`stats_snapshot`) and raw samples (`stats_*_sample`) older than this are deleted. Minimum 1. |
-| `rollup_5m_retention_days` | `30` | 5-minute trend rollups older than this are deleted. Dashboard windows of up to 7 days read this tier, so a value below 7 shortens those charts. Minimum 1. |
-| `rollup_1h_retention_days` | `365` | Hourly trend rollups older than this are deleted. Longer dashboard windows (up to 30 days) read this tier. Never less than `rollup_5m_retention_days`; a smaller value is raised to it. |
+| `stats_snapshots.enabled` | `true` | Collect dashboard trend data. |
+| `stats_snapshots.runtime_interval_seconds` | `60` | Window of the persisted runtime, cache, FUSE and database samples. |
+| `stats_snapshots.vault_interval_seconds` | `3600` | How often vault capacity, sync and activity snapshots are taken (at least 300). |
+| `stats_snapshots.retention_days` | `30` | Snapshot rows (`stats_snapshot`) and raw samples (`stats_*_sample`) older than this are deleted. Minimum 1. |
+| `stats_snapshots.rollup_5m_retention_days` | `30` | 5-minute trend rollups older than this are deleted. Dashboard windows of up to 7 days read this tier, so a value below 7 shortens those charts. Minimum 1. |
+| `stats_snapshots.rollup_1h_retention_days` | `365` | Hourly trend rollups older than this are deleted. Longer dashboard windows (up to 30 days) read this tier. Never less than `rollup_5m_retention_days`; a smaller value is raised to it. |
 
 The daemon purges once a day, starting shortly after it starts. Every key is optional: a missing key keeps the default shown here. Settings saved from the web console (**Settings → Health history**) apply at the next purge.
 
@@ -507,15 +473,7 @@ Every key in this section is optional. Existing installs need no edits: a missin
 
 ### Derived Cache And Thumbnails
 
-```yaml
-caching:
-  max_size_mb: 10240
-  thumbnails:
-    sizes: [128, 256, 512]
-    expiry_days: 30
-```
-
-::docs-table[Derived cache and thumbnails]{kind="fields"}
+::docs-table[Derived cache and thumbnails]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `caching.max_size_mb` | `10240` | Total size of the derived-artifact cache across all vaults: thumbnails, rendered PDF pages and image previews, video posters, converted STEP models and media transcodes. Least-recently-used artifacts are evicted past this size and regenerated on demand. Derived artifacts are encrypted with the vault key and are not charged to vault quotas. |
@@ -526,28 +484,7 @@ caching:
 
 ### Preview Settings
 
-```yaml
-preview:
-  max_render_pixels: 64000000
-  media:
-    integrity: optimistic      # optimistic | strict
-    remote: hydrate            # hydrate | ranged | off
-    hwaccel: auto              # auto | software | vaapi | qsv | nvenc
-    transcode: on_demand       # off | on_demand
-  derive:
-    helper_dir: /usr/lib/vaulthalla/helpers
-    max_concurrency: 2
-    max_queue: 64
-    max_ram_mb: 2048
-    max_cpu_seconds: 300
-    wall_timeout_seconds: 600
-    max_output_mb: 512
-    failure_ttl_hours: 24
-  text:
-    max_edit_bytes: 2097152
-```
-
-::docs-table[Preview settings]{kind="fields"}
+::docs-table[Preview settings]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `preview.max_render_pixels` | `64000000` | Largest image or PDF page (source pixels, checked from the file header before decoding) the server renders. Progressive JPEGs get half this budget, because their decoder buffers the full resolution. Allowed range 1,000,000 to 1,000,000,000. |
@@ -573,18 +510,17 @@ The converters run as separate, sandboxed processes from optional packages; see 
 
 Operator email sections configure provider and recipients:
 
-```yaml
-email:
-  enabled: true
-  provider: resend
-  from: "Vaulthalla <ops@example.com>"
-  base_url: "https://vault.example.com"
+::docs-table[Operator email]{#email-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `email.enabled` | `false` | Send operator email. |
+| `email.provider` | `none` | `resend` or `ses`; set the credentials with `vh email provider`. |
+| `email.from` | `Vaulthalla <ops@example.com>` | The sender address. |
+| `email.base_url` | — | The console address links in emails point to, such as `https://vault.example.com`. |
+| `operator_emails.enabled` | `true` | Send the alert, weekly and security emails once email is set up. |
 
-operator_emails:
-  enabled: true
-```
-
-See [Operator Emails](/admin/operator-emails).
+Recipients, the weekly recap, security alerts and alerting are under `operator_emails` too, and are easiest to change
+with `vh email`. See [Operator Emails](/admin/operator-emails).
 
 ## Filesystem Mount
 
@@ -599,9 +535,9 @@ mount:
 
 Development settings are not production controls:
 
-```yaml
-dev:
-  enabled: false
-```
+::docs-table[Development settings]{#dev-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dev.enabled` | `false` | Development behaviour. |
 
 Do not enable development behavior on production hosts unless a maintainer-specific procedure requires it.

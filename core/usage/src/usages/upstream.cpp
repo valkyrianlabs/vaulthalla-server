@@ -88,7 +88,7 @@ static std::shared_ptr<CommandUsage> buckets(const std::weak_ptr<CommandUsage>& 
             .withGen("managed|adopted|unmanaged|protected", contract::gen::oneOf({"managed", "adopted", "unmanaged", "protected"})),
         Optional::Single("filter", "Only bucket names containing this text", "filter", "text")
             .withGen("text", contract::gen::pattern("{a}{a}")),
-        Optional::Single("limit", "At most this many buckets (default 1000)", "limit", "n")
+        Optional::Single("limit", "At most this many buckets", "limit", "n", "1000")
             .withGen("n", contract::gen::intRange(1, 50)),
         Optional::Single("page_token", "Continue a listing", "page-token", "token")};
     cmd->optional_flags = {jsonFlag};
@@ -168,9 +168,9 @@ static std::shared_ptr<CommandUsage> adoptCheck(const std::weak_ptr<CommandUsage
                        "encryption of a sample, versioning, object lock, blockers.";
     cmd->positionals = {apiKeyPos, bucketPos};
     cmd->optional = {
-        Optional::Single("max_objects", "List at most N keys (default 10000)", "max-objects", "n")
+        Optional::Single("max_objects", "List at most N keys", "max-objects", "n", "10000")
             .withGen("n", contract::gen::intRange(1, 1000)),
-        Optional::Single("sample", "Read metadata of at most N sample objects (default 16)", "sample", "n")
+        Optional::Single("sample", "Read metadata of at most N sample objects", "sample", "n", "16")
             .withGen("n", contract::gen::intRange(0, 16))};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh upstream adopt-check aws-admin legacy-photos", "Check 'legacy-photos' before adopting it."}};
@@ -217,8 +217,8 @@ static std::shared_ptr<CommandUsage> eventsEnable(const std::weak_ptr<CommandUsa
     cmd->optional = {owner,
                      Optional::Single("prefix", "Only keys with this prefix", "prefix", "prefix"),
                      Optional::Single("foreign_objects",
-                                      "Objects other tools uploaded (no Vaulthalla metadata): import (default) or ignore",
-                                      "foreign-objects", "import|ignore")
+                                      "Objects other tools uploaded (no Vaulthalla metadata): import or ignore",
+                                      "foreign-objects", "import|ignore", "import")
                          .withGen("import|ignore", contract::gen::oneOf({"import", "ignore"}))};
     cmd->examples = {{"vh upstream events enable 42", "Sync vault 42 from its bucket's event notifications."},
                      {"vh upstream events enable photos --owner alice --prefix camera/ --foreign-objects import",
@@ -280,7 +280,7 @@ static std::shared_ptr<CommandUsage> audit(const std::weak_ptr<CommandUsage>& pa
     cmd->effect = CommandEffect::Read;
     cmd->description = "The upstream control-plane audit log, newest first.";
     cmd->optional = {Optional::Single("bucket", "Only entries for this bucket", "bucket", "name"),
-                     Optional::Single("limit", "At most N entries (default 100)", "limit", "n")
+                     Optional::Single("limit", "At most N entries", "limit", "n", "100")
                          .withGen("n", contract::gen::intRange(1, 50))};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh upstream audit", "Recent upstream control-plane actions."},

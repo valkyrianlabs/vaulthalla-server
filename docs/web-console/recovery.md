@@ -14,7 +14,7 @@ tags:
 
 # File Recovery In The Web Console
 
-The web console exposes the same file recovery operations as `vh snapshot`, `vh recovery` and `vh vault recovery` (see [File Recovery](/cli/command-reference#file-recovery)). The daemon decides what you can see and do, with your normal vault permissions. The console only shows its answers. How each kind of history works, what it costs and what the refusals mean is in [File Recovery](/vaults/recovery).
+The web console exposes the same file recovery operations as `vh snapshot`, `vh recovery` and `vh vault recovery` (see [vh recovery](/cli/recovery)). The daemon decides what you can see and do, with your normal vault permissions. The console only shows its answers. How each kind of history works, what it costs and what the refusals mean is in [File Recovery](/vaults/recovery).
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
