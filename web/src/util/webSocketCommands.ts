@@ -906,6 +906,25 @@ export interface WebSocketCommandMap {
 
   'share.session.open': { payload: { public_token: string }; response: ShareSessionOpenResponse }
 
+  // Lockbox (design/core/lockbox.md). The public pair is all a `/ws/lockbox` session may run (features/lockbox); the
+  // management commands run in console and device sessions.
+  'lockbox.public.open': WsContract['lockbox.public.open']
+  'lockbox.public.submit': WsContract['lockbox.public.submit']
+
+  'lockbox.create': WsContract['lockbox.create']
+
+  'lockbox.list': WsContract['lockbox.list']
+
+  'lockbox.get': WsContract['lockbox.get']
+
+  'lockbox.collect': WsContract['lockbox.collect']
+
+  'lockbox.purge': WsContract['lockbox.purge']
+
+  'lockbox.revoke': WsContract['lockbox.revoke']
+
+  'lockbox.delete': WsContract['lockbox.delete']
+
   'share.email.challenge.start': {
     payload: { email: string; public_token?: string; session_token?: string }
     response: ShareEmailChallengeStartResponse

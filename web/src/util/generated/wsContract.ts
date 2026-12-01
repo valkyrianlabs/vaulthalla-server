@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c3591a1e2ec581a3d7b2a087a577f1b60178c841805348bda48d8ca488a38d6e'
+export const WS_CONTRACT_HASH = 'afedc0b242706b9167978cc4c2d70bcc9d380dc44e7134ee121f75955957fd13'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'fb2eb50b685f7091174b75d352410329a3ab874281197b5e75237c9eacb3def9'
+export const WS_MODELS_HASH = '07a98e92310428fae07dc4990e19083af7dd0e1b99470b87a24eb667321b0864'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -37,6 +37,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'health.push',
   'http.upload.content',
   'http.upload.resumable',
+  'lockbox.v1',
   'ws.envelope.optional_payload',
 ]
 
@@ -911,6 +912,30 @@ export interface WsModels {
     revoked_at: number | null
     revoked_reason: 'manual' | 'device_revoked' | 'user_inactive' | 'export_permission' | 'recovery_code' | 'admin_reset' | 'cli_reset' | 'device_idle' | null
     active: boolean
+  }
+  /**
+   * One lockbox (a row of migration 175 without its token material): lockbox::Lockbox via
+   * protocols::ws::handler::lockbox::Lockboxes::lockboxJson. Times are Unix seconds. Never carries the token,
+   * its hash or the sealed envelope (lockbox.collect returns that beside it).
+   */
+  'Lockbox': {
+    id: string
+    owner_id: number
+    title: string
+    template?: string
+    template_sha256: string
+    state: 'open' | 'sealed' | 'collected' | 'revoked' | 'expired' | 'lost'
+    opener_kind: 'device' | 'console'
+    opener_device_id: number | null
+    opener_wrap?: string
+    opener_key_sha256: string
+    created_at: number
+    expires_at: number
+    sealed_at: number | null
+    sealed_until: number | null
+    closed_at: number | null
+    submitter_address: string | null
+    submitter_user_agent: string | null
   }
   /**
    * logging.levels.* (Config.cpp to_json(LogLevelsConfig)).
@@ -5682,6 +5707,99 @@ export interface WsContract {
   'health.unsubscribe': {
     payload: null
     response: { subscribed: boolean }
+  }
+  /**
+   * The sealed envelope (LBX1, standard base64) for its opener to decrypt locally: the owner, and for a
+   * device opener only a session of the device that created it, for a console opener only a console session.
+   * Does not wipe it (lockbox.purge does). manage_all never collects.
+   */
+  'lockbox.collect': {
+    payload: { id: string }
+    response: { lockbox: WsModels['Lockbox']; envelope: string }
+  }
+  /**
+   * Create a lockbox: a template the client is asked, the opener that will hold its private key, and how long
+   * the link works. Whoever creates it is its opener: a device session may only create a device opener (bound
+   * to its own device), a console session only a console opener (with the wrapped key). The plaintext token
+   * is returned here once; the creator builds the link <origin>/lockbox#<token>.<base64url recipient key>.
+   * Every state change pushes {"command": "lockbox.changed", "data": {lockbox_id, state}} (no requestId) to
+   * every signed-in session of the owner, device sessions included.
+   */
+  'lockbox.create': {
+    payload: {
+      template: string
+      opener: { kind: 'device' | 'console'; key_sha256: string; wrap?: string | null }
+      expires_in_seconds?: number | null
+    }
+    response: { lockbox: WsModels['Lockbox']; public_token: string; public_url_path: string }
+  }
+  /**
+   * Removes a lockbox in a terminal state (collected, revoked, expired, lost): the owner, or
+   * admin.lockbox.manage_all. An open or sealed one is revoked first.
+   */
+  'lockbox.delete': {
+    payload: { id: string }
+    response: { id: string; deleted: boolean }
+  }
+  /**
+   * One lockbox with its template; opener_wrap only for its owner. Someone else's lockbox is not_found unless
+   * the caller holds admin.lockbox.manage_all.
+   */
+  'lockbox.get': {
+    payload: { id: string }
+    response: { lockbox: WsModels['Lockbox'] }
+  }
+  /**
+   * Lockboxes, metadata only (no template, no wrap): your own, or everyone's with scope all
+   * (admin.lockbox.manage_all). Expired and lost rows are settled first.
+   */
+  'lockbox.list': {
+    payload: { scope?: 'own' | 'all' }
+    response: { lockboxes: WsModels['Lockbox'][] }
+  }
+  /**
+   * Open a lockbox link. Runs only on the /ws/lockbox handshake (no cookie, no session). A valid token for a
+   * closed lockbox answers its state without the template; an unknown token is not_found. Rate limited per
+   * client address and token: 20 per 5 minutes (ERROR without a code, "Rate limit exceeded. Try again in
+   * Ns.").
+   */
+  'lockbox.public.open': {
+    payload: { token: string }
+    response: {
+      lockbox_id: string
+      state: 'open' | 'sealed' | 'collected' | 'revoked' | 'expired' | 'lost'
+      expires_at: number
+      template?: string
+    }
+  }
+  /**
+   * Seal the answer: the envelope the page sealed to the link's key. One time: open -> sealed in one atomic
+   * step; a second submit, or a lockbox no longer open, is lockbox_closed; a malformed envelope (or one for
+   * another lockbox or template) lockbox_envelope_invalid. The node validates structure only and never
+   * decrypts. Rate limited per client address and token: 6 per 15 minutes (ERROR without a code, as
+   * lockbox.public.open).
+   */
+  'lockbox.public.submit': {
+    payload: { token: string; envelope: string }
+    response: { sealed_at: number }
+  }
+  /**
+   * The owner confirms collection: sealed -> collected, and the node wipes its copy of the envelope. Every
+   * state change pushes {"command": "lockbox.changed", "data": {lockbox_id, state}} (no requestId) to every
+   * signed-in session of the owner, device sessions included.
+   */
+  'lockbox.purge': {
+    payload: { id: string }
+    response: { lockbox: WsModels['Lockbox'] }
+  }
+  /**
+   * Open or sealed -> revoked, wiping any envelope (the owner, or admin.lockbox.manage_all). Every state
+   * change pushes {"command": "lockbox.changed", "data": {lockbox_id, state}} (no requestId) to every
+   * signed-in session of the owner, device sessions included.
+   */
+  'lockbox.revoke': {
+    payload: { id: string }
+    response: { lockbox: WsModels['Lockbox'] }
   }
   /**
    * The contract this daemon was built from: contract_version, contract_hash (the whole document vh_usage
@@ -10987,6 +11105,15 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'health.findings.list',
   'health.subscribe',
   'health.unsubscribe',
+  'lockbox.collect',
+  'lockbox.create',
+  'lockbox.delete',
+  'lockbox.get',
+  'lockbox.list',
+  'lockbox.public.open',
+  'lockbox.public.submit',
+  'lockbox.purge',
+  'lockbox.revoke',
   'meta.contract.get',
   'meta.hello',
   'mirror.accept',

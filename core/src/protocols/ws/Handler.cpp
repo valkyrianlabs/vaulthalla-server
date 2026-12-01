@@ -39,6 +39,8 @@
 #include "protocols/ws/handler/share/Preview.hpp"
 #include "protocols/ws/handler/share/Sessions.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
+#include "protocols/ws/handler/lockbox/Lockboxes.hpp"
+#include "protocols/ws/handler/lockbox/Public.hpp"
 #include "log/Registry.hpp"
 
 using namespace vh::protocols::ws;
@@ -67,6 +69,7 @@ void Handler::registerAllHandlers(const std::shared_ptr<Router>& r) {
     registerShareDownloadHandlers(r);
     registerSharePreviewHandlers(r);
     registerShareUploadHandlers(r);
+    registerLockboxHandlers(r);
     registerDeviceHandlers(r);
     registerPeerHandlers(r);
     registerVaultKeyHandlers(r);
@@ -585,4 +588,18 @@ void Handler::registerShareUploadHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("share.upload.start", &handler::share::Upload::start);
     r->registerPayload("share.upload.finish", &handler::share::Upload::finish);
     r->registerPayload("share.upload.cancel", &handler::share::Upload::cancel);
+}
+
+void Handler::registerLockboxHandlers(const std::shared_ptr<Router>& r) {
+    // Management: signed-in console and device sessions (Router::classifyCommand; never share, never MCP).
+    r->registerPayload("lockbox.create", &handler::lockbox::Lockboxes::create);
+    r->registerPayload("lockbox.list", &handler::lockbox::Lockboxes::list);
+    r->registerPayload("lockbox.get", &handler::lockbox::Lockboxes::get);
+    r->registerPayload("lockbox.collect", &handler::lockbox::Lockboxes::collect);
+    r->registerPayload("lockbox.purge", &handler::lockbox::Lockboxes::purge);
+    r->registerPayload("lockbox.revoke", &handler::lockbox::Lockboxes::revoke);
+    r->registerPayload("lockbox.delete", &handler::lockbox::Lockboxes::remove);
+    // The lockbox page: a /ws/lockbox session only.
+    r->registerPayload("lockbox.public.open", &handler::lockbox::Public::open);
+    r->registerPayload("lockbox.public.submit", &handler::lockbox::Public::submit);
 }

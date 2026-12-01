@@ -25,6 +25,7 @@ struct PermissionResolverEnumPack<std::shared_ptr<role::Admin>> {
             permission::admin::UpstreamPermissions,
             permission::admin::CloudPermissions,
             permission::admin::MirrorPermissions,
+            permission::admin::LockboxPermissions,
             permission::admin::roles::RolesPermissions
         >;
     };

@@ -42,6 +42,7 @@ TEST(ContractModels, Upstream) { runSuite(test::contract_models::checkUpstreamMo
 TEST(ContractModels, Devices) { runSuite(test::contract_models::checkDeviceModels); }
 TEST(ContractModels, VaultKeys) { runSuite(test::contract_models::checkVaultKeyModels); }
 TEST(ContractModels, Health) { runSuite(test::contract_models::checkHealthModels); }
+TEST(ContractModels, Lockbox) { runSuite(test::contract_models::checkLockboxModels); }
 
 TEST(ContractModels, EveryDeclaredModelIsCheckedAgainstItsSerializer) {
     Checker c;
@@ -51,7 +52,7 @@ TEST(ContractModels, EveryDeclaredModelIsCheckedAgainstItsSerializer) {
                              test::contract_models::checkS3GatewayModels, test::contract_models::checkAdminModels,
                              test::contract_models::checkRecoveryModels, test::contract_models::checkUpstreamModels,
                              test::contract_models::checkDeviceModels, test::contract_models::checkVaultKeyModels,
-                             test::contract_models::checkHealthModels})
+                             test::contract_models::checkHealthModels, test::contract_models::checkLockboxModels})
         suite(c);
     std::vector<std::string> unchecked;
     for (const auto& m : contract::ws::models())

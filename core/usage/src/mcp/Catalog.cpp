@@ -127,6 +127,13 @@ const std::vector<Exclusion>& exclusions() {
     return list;
 }
 
+const std::vector<Exclusion>& familyExclusions() {
+    static const std::vector<Exclusion> list{
+        {{"lockbox"}, "credential requests and their sealed answers are never handled by agents (design/core/lockbox.md)"},
+    };
+    return list;
+}
+
 // Types that Catalog::Impl holds or captures in lambdas (an internal-linkage one is -Wsubobject-linkage on GCC).
 namespace detail {
 
@@ -367,6 +374,8 @@ std::vector<std::string> canonicalPath(const CommandUsage& node) {
 }
 
 const Exclusion* excludedBy(const std::vector<std::string>& path) {
+    for (const auto& ex : familyExclusions())
+        if (!path.empty() && path.front() == ex.path.front()) return &ex;
     for (const auto& ex : exclusions())
         if (path.size() >= ex.path.size() && std::equal(ex.path.begin(), ex.path.end(), path.begin())) return &ex;
     return nullptr;
@@ -681,6 +690,10 @@ struct Catalog::Impl {
     void buildTyped() {
         for (auto& op : contract::operations()) {
             if (!op.cli) continue;
+            if (std::ranges::any_of(familyExclusions(), [&op](const Exclusion& ex) {
+                    return op.id.starts_with(ex.path.front() + ".");
+                }))
+                continue;
             UsagePtr node;
             try {
                 node = usage.resolve(op.cli->usage_path);

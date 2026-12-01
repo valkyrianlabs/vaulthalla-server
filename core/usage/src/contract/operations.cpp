@@ -4,7 +4,10 @@
 
 #include "Contract.hpp"
 
+#include <string>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace vh::contract {
 
@@ -381,6 +384,79 @@ std::vector<OperationSpec> operations() {
         .effect = {.kind = "delete", .entity = "share"},
         .ws = WsBinding{.command = "share.link.revoke", .field_to_json = {{"share", "/id"}}},
         .refusals = opsRefusalMap(),
+    });
+
+    // ---- lockbox (design/core/lockbox.md; lockbox::Manager) -------------------------------------------------
+    // ws only, on purpose: no CLI binding, so no MCP tool can ever be derived from these (the whole lockbox.* family
+    // is kept from agents).
+
+    const auto lockboxRefusalMap = [] {
+        auto m = opsRefusalMap();
+        m.erase("conflict");  // Manager's state refusals carry their own codes (lockbox_closed, lockbox_not_sealed, ...)
+        return m;
+    };
+    const auto lockboxRef = [] { return opRef("lockbox", "lockbox", {"id"}); };
+    out.push_back({
+        .id = "lockbox.create",
+        .description = "Create a lockbox (a one-time sealed credential request) with this session as its opener.",
+        .fields = {opField("template", "string"),
+                   FieldSpec{.name = "opener", .type = "string",
+                             .description = "The opener object {kind, key_sha256, wrap?} (lockbox.create's payload)."},
+                   opOptional(opField("expires_in_seconds", "uint"))},
+        .requires_any = {"admin.lockbox.use"},
+        .effect = {.kind = "create", .entity = "lockbox"},
+        .ws = WsBinding{.command = "lockbox.create",
+                        .field_to_json = {{"template", "/template"}, {"opener", "/opener"},
+                                          {"expires_in_seconds", "/expires_in_seconds"}},
+                        .id_pointer = "/lockbox/id"},
+        .refusals = lockboxRefusalMap(),
+    });
+    out.push_back({
+        .id = "lockbox.list",
+        .description = "List lockboxes (own, or everyone's with manage_all), metadata only.",
+        .fields = {opOptional(opField("scope", "enum", gen::oneOf({"own", "all"})))},
+        .requires_any = {"admin.lockbox.use", "admin.lockbox.manage_all"},
+        .effect = {.kind = "read", .entity = "lockbox"},
+        .ws = WsBinding{.command = "lockbox.list", .field_to_json = {{"scope", "/scope"}}},
+        .refusals = lockboxRefusalMap(),
+    });
+    for (const auto& [id, description, kind, needs] :
+         std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>>>{
+             {"lockbox.get", "One lockbox with its template.", "read", {"admin.lockbox.use", "admin.lockbox.manage_all"}},
+             {"lockbox.collect", "Fetch a sealed lockbox's envelope for its opener to decrypt locally.", "read",
+              {"admin.lockbox.use"}},
+             {"lockbox.purge", "Confirm collection: sealed -> collected, wiping the envelope.", "update",
+              {"admin.lockbox.use"}},
+             {"lockbox.revoke", "Revoke an open or sealed lockbox, wiping any envelope.", "update",
+              {"admin.lockbox.use", "admin.lockbox.manage_all"}},
+             {"lockbox.delete", "Delete a lockbox in a terminal state.", "delete",
+              {"admin.lockbox.use", "admin.lockbox.manage_all"}}}) {
+        out.push_back({
+            .id = id,
+            .description = description,
+            .fields = {lockboxRef()},
+            .requires_any = needs,
+            .effect = {.kind = kind, .entity = "lockbox"},
+            .ws = WsBinding{.command = id, .field_to_json = {{"lockbox", "/id"}}},
+            .refusals = lockboxRefusalMap(),
+        });
+    }
+    out.push_back({
+        .id = "lockbox.public.open",
+        .description = "Open a lockbox link on the lockbox page's socket (/ws/lockbox).",
+        .fields = {opRef("token", "lockbox", {"public_token"})},
+        .effect = {.kind = "read", .entity = "lockbox"},
+        .ws = WsBinding{.command = "lockbox.public.open", .field_to_json = {{"token", "/token"}}},
+        .refusals = lockboxRefusalMap(),
+    });
+    out.push_back({
+        .id = "lockbox.public.submit",
+        .description = "Seal the answer to a lockbox link (one time) on the lockbox page's socket (/ws/lockbox).",
+        .fields = {opRef("token", "lockbox", {"public_token"}), opField("envelope", "bytes")},
+        .effect = {.kind = "update", .entity = "lockbox"},
+        .ws = WsBinding{.command = "lockbox.public.submit",
+                        .field_to_json = {{"token", "/token"}, {"envelope", "/envelope"}}},
+        .refusals = lockboxRefusalMap(),
     });
 
     // ---- file recovery (ops::recovery; .claude/context/recovery.md) ------------------------------------------

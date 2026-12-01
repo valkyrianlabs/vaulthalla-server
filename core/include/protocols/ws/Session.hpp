@@ -22,6 +22,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <fstream>
 
 struct UploadContext {
@@ -49,8 +50,10 @@ using json          = nlohmann::json;
 // paired device acting as its user (no tokens; authorized at the TLS handshake), a DevicePairing one a connection
 // whose key is not a live device and may only pair. Peer (design/peers/link.md) is either end of a link between two
 // servers: the accepting end on the device listener (a linked server's key), the dialling end on the connection this
-// server opened. It has no user and runs only the peer wire set (Router::classifyCommand).
-enum class SessionMode { Unauthenticated, Human, SharePending, Share, Device, DevicePairing, Peer };
+// server opened. It has no user and runs only the peer wire set (Router::classifyCommand). LockboxPublic is a socket
+// opened on the /ws/lockbox handshake target (design/core/lockbox.md "Commands"): no cookie, no token, no user, and it
+// runs lockbox.public.open and lockbox.public.submit only, for as long as it lives.
+enum class SessionMode { Unauthenticated, Human, SharePending, Share, Device, DevicePairing, Peer, LockboxPublic };
 
 // The peer link's view of one Peer session (peer::LinkService sets it before the first frame can arrive).
 struct PeerHooks {
@@ -77,6 +80,9 @@ public:
     // Who is on the other end for rate limiting: the forwarded client behind the local proxy, else the peer.
     // ipAddress stays the TCP peer (refresh tokens are bound to it).
     std::string clientAddress;
+    // What to record as this client's address (audit rows, share sessions, lockbox submitters): the same address the
+    // rate limiter trusts (clientAddress), else the TCP peer. Never the proxy's loopback when a forwarded one exists.
+    [[nodiscard]] std::string recordedClientAddress() const { return clientAddress.empty() ? ipAddress : clientAddress; }
     const std::chrono::system_clock::time_point connectionOpenedAt = std::chrono::system_clock::now();
 
     explicit Session(const std::shared_ptr<Router>& router);
@@ -102,6 +108,12 @@ public:
                                                                   std::function<void()> onClose);
     // Tests: a Peer session with no websocket (the router's classification of a linked server's session).
     [[nodiscard]] static std::shared_ptr<Session> peerForTesting(std::shared_ptr<const ::vh::peer::Principal> principal);
+    // Tests: a LockboxPublic session with no websocket, as the /ws/lockbox handshake leaves one (`clientAddress` is the
+    // forwarded client, `ipAddress` the proxy).
+    [[nodiscard]] static std::shared_ptr<Session> lockboxPublicForTesting(std::string clientAddress,
+                                                                         std::string ipAddress = "127.0.0.1");
+    // The /ws/lockbox handshake target, exactly (a query string allowed, nothing else under it).
+    [[nodiscard]] static bool isLockboxHandshakeTarget(std::string_view target);
     void send(json message);
     // Tests: answers go to `sink` instead of the socket (a session without one, e.g. a device principal, then sees what
     // the router would have sent it).
@@ -110,6 +122,9 @@ public:
     void pushEvent(const json& event);
     // Frames queued and not yet written (answers and events); readable off the strand, for push backpressure.
     [[nodiscard]] std::size_t queuedFrames() const noexcept { return queuedFrames_.load(std::memory_order_acquire); }
+    // Whether frames can reach a socket: false for a device-listener HTTP principal and the test sessions, which have
+    // no websocket (pushEvent would have nowhere to go).
+    [[nodiscard]] bool hasWebsocket() const noexcept { return static_cast<bool>(stream_); }
     void close();
     // Closes once the reply to the command being handled has gone out (a device unpairing itself gets its answer).
     void closeAfterReply();
@@ -136,6 +151,7 @@ public:
     [[nodiscard]] bool isSharePending() const noexcept { return mode() == SessionMode::SharePending; }
     [[nodiscard]] bool isShareMode() const noexcept { return mode() == SessionMode::Share; }
     [[nodiscard]] bool isShareSession() const noexcept { return isSharePending() || isShareMode(); }
+    [[nodiscard]] bool isLockboxPublic() const noexcept { return mode() == SessionMode::LockboxPublic; }
     [[nodiscard]] bool isDeviceSession() const noexcept { return mode() == SessionMode::Device; }
     [[nodiscard]] bool isDevicePairing() const noexcept { return mode() == SessionMode::DevicePairing; }
     // Either of the device listener's modes.

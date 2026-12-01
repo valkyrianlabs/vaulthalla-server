@@ -107,6 +107,12 @@ std::vector<Capability> capabilities() {
         {.name = "ws.envelope.optional_payload",
          .since = "1.16.0",
          .description = "A request frame without `payload` reads as {} (daemons before 1.16 refused it)."},
+        {.name = "lockbox.v1",
+         .since = "1.30.0",
+         .description = "Lockbox, one-time sealed credential requests (design/core/lockbox.md): lockbox.create, "
+                        ".list, .get, .collect, .purge, .revoke and .delete in signed-in console and device sessions, "
+                        "the lockbox.changed push, and the /ws/lockbox socket for the public /lockbox page "
+                        "(lockbox.public.open and .submit only). Clients show the feature only when it is present."},
     };
     std::ranges::sort(out, {}, &Capability::name);
     if (const auto dup = std::ranges::adjacent_find(out, {}, &Capability::name); dup != out.end())

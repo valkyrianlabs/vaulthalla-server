@@ -28,6 +28,7 @@
 #include "seed/include/seed_db.hpp"
 #include "ops/BackupGrants.hpp"
 #include "connector/Grants.hpp"
+#include "lockbox/Manager.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "rbac/Mirrored.hpp"
 #include "mirror/access/Access.hpp"
@@ -188,6 +189,15 @@ void initDeps() {
         (void)vh::connector::reconcile();
     } catch (const std::exception& e) {
         vh::log::Registry::vaulthalla()->warn("[!] Connector grant check failed: {}", e.what());
+    }
+    // Lockbox (design/core/lockbox.md): sealed envelopes live in memory only, so every lockbox sealed before this start
+    // lost its envelope with the last process. Marked before any session can ask for one; a failure is not fatal
+    // (each such row is settled to lost when it is next touched).
+    try {
+        if (const auto lost = vh::lockbox::Manager().markSealedAsLostAtStartup(); lost > 0)
+            vh::log::Registry::vaulthalla()->info("[*] {} sealed lockbox(es) lost their envelope with the restart", lost);
+    } catch (const std::exception& e) {
+        vh::log::Registry::vaulthalla()->warn("[!] Marking sealed lockboxes lost failed: {}", e.what());
     }
     // One publication hook per process: key-backup grants (#362) and connector grants end with their user's rights.
     vh::identities::Manager::setPublishedHook([](const std::vector<uint32_t>& userIds, const bool everyone) {

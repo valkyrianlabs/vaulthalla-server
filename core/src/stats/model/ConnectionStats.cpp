@@ -47,6 +47,7 @@ std::string sessionModeName(const protocols::ws::SessionMode mode) {
         case SessionMode::Device: return "device";
         case SessionMode::DevicePairing: return "device_pairing";
         case SessionMode::Peer: return "peer";
+        case SessionMode::LockboxPublic: return "lockbox_public";
         case SessionMode::Unauthenticated: return "unauthenticated";
     }
     return "unauthenticated";

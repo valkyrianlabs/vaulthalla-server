@@ -156,7 +156,7 @@ void requireShareMode(const std::shared_ptr<Session>& session) {
 ) {
     auto principal = manager.resolvePrincipal(
         session->shareSessionToken(),
-        session->ipAddress.empty() ? std::nullopt : std::make_optional(session->ipAddress),
+        session->recordedClientAddress().empty() ? std::nullopt : std::make_optional(session->recordedClientAddress()),
         session->userAgent.empty() ? std::nullopt : std::make_optional(session->userAgent)
     );
     session->setSharePrincipal(principal, session->shareSessionToken());

@@ -4,6 +4,7 @@
 #include "config/Config.hpp"
 #include "protocols/ws/Server.hpp"
 #include "protocols/ws/Session.hpp"
+#include "protocols/ws/handler/lockbox/Hooks.hpp"
 #include "protocols/http/Server.hpp"
 #include "protocols/http/Session.hpp"
 #include "protocols/http/upload/Coordinator.hpp"
@@ -44,6 +45,9 @@ void ProtocolService::runLoop() {
     initThreatIntelligence();
     try {
         if (sodium_init() < 0) throw std::runtime_error("libsodium initialization failed");
+        // Lockbox's push and audit hooks, and (once per process) the sealed rows the last process left: before any
+        // listener can take a submit.
+        ws::handler::lockbox::Hooks::install();
         initProtocols();
 
         while (!shouldStop()) lazySleep(std::chrono::seconds(1));

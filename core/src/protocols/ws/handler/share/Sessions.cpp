@@ -135,7 +135,7 @@ void attachReadyPrincipal(
 ) {
     auto principal = manager.resolvePrincipal(
         sessionToken,
-        optionalClientText(session->ipAddress),
+        optionalClientText(session->recordedClientAddress()),
         optionalClientText(session->userAgent)
     );
     session->setSharePrincipal(std::move(principal), sessionToken);
@@ -172,7 +172,7 @@ json Sessions::open(const json& payload, const std::shared_ptr<Session>& session
 
     auto result = mgr->openPublicSession(
         publicToken,
-        detail::optionalClientText(session->ipAddress),
+        detail::optionalClientText(session->recordedClientAddress()),
         detail::optionalClientText(session->userAgent)
     );
 
@@ -208,7 +208,7 @@ json Sessions::startEmailChallenge(const json& payload, const std::shared_ptr<Se
         .public_token = publicToken,
         .session_token = sessionToken,
         .email = detail::requiredString(body, "email"),
-        .ip_address = detail::optionalClientText(session->ipAddress),
+        .ip_address = detail::optionalClientText(session->recordedClientAddress()),
         .user_agent = detail::optionalClientText(session->userAgent)
     });
 

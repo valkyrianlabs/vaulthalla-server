@@ -8,7 +8,9 @@
 
 namespace vh::share {
 
-enum class TokenKind { PublicShare, ShareSession };
+// Lockbox (design/core/lockbox.md "Link and token") reuses this machinery and the same sealed pepper under its own
+// prefix (vhl_) and hash domain, so a token of one kind never verifies as another.
+enum class TokenKind { PublicShare, ShareSession, Lockbox };
 
 struct ParsedToken {
     TokenKind kind{};

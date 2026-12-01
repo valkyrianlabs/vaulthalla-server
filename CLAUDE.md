@@ -42,6 +42,8 @@ Filesystem change journal (migration 115 `fs_change_log`, `fs.changes.list`, ws 
 `.claude/context/change-journal.md`.
 Health findings (classes, acknowledged and silenced state, `health.*`, `vh health`, migration 172):
 `.claude/context/health-findings.md`.
+Lockbox (one-time sealed credential requests; envelope held in memory only, migration 175; #511):
+`.claude/context/lockbox.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for

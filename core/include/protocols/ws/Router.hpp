@@ -60,6 +60,11 @@ class Router {
     [[nodiscard]] static bool isShareUploadCommand(std::string_view command);
     [[nodiscard]] static bool isShareModeCommand(std::string_view command);
     [[nodiscard]] static bool isAuthenticatedShareManagementCommand(std::string_view command);
+    // design/core/lockbox.md: lockbox.public.open and lockbox.public.submit, all a /ws/lockbox (LockboxPublic) session
+    // may run, and never run by any other session.
+    [[nodiscard]] static bool isLockboxPublicCommand(std::string_view command);
+    // The whole lockbox.* family: kept from every agent surface (scoped devices here, the MCP catalog in core/usage).
+    [[nodiscard]] static bool isLockboxCommand(std::string_view command);
     // device.pair.*: a device's side of pairing (pairing-only connections; a paired device may ask too).
     [[nodiscard]] static bool isDevicePairCommand(std::string_view command);
     // Commands only a paired device's own session may run (device.identity.rotate, device.server.identity).
@@ -75,7 +80,7 @@ class Router {
     [[nodiscard]] static bool isRelayedReadCommand(std::string_view command);
     // Scoped devices (design/core/mcp-remote-signin.md): what one never runs whatever its scope: pairing
     // (device.pair*), approvals (device.approval.*), key-backup grants, key export and import, remote connectors,
-    // linked servers (peer.*) and scope changes. device.revoke of another device is refused by ops::devices (it needs
+    // linked servers (peer.*), lockboxes (lockbox.*) and scope changes. device.revoke of another device is refused by ops::devices (it needs
     // the payload).
     [[nodiscard]] static bool isScopedDeviceForbidden(std::string_view command);
     // Whether a scoped device whose scope is `scope` may run `command` (its effect within the scope, and not forbidden).
