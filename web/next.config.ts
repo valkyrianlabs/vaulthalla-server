@@ -28,9 +28,14 @@ const nextConfig: NextConfig = {
           // Share pages carry their token in the path: never leak it through Referer.
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
         ],
+      },
+      // Every page but the public Lockbox page, whose strict per-request policy (it includes frame-ancestors 'none')
+      // comes from middleware.ts and must be the route's only CSP source.
+      {
+        source: '/:path((?!lockbox$).*)',
+        headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
       },
     ]
   },

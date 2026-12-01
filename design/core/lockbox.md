@@ -64,7 +64,8 @@ All integers big-endian.
   1024, 4096, 16384, 65536. The smallest bucket that fits is used.
 
 Payload JSON: `{"v":1,"fields":{"<field id>":"<value>"},"extra":[{"label":"…","value":"…"}],"note":"…"}`.
-`extra` (at most 16) is present only when the template allows it; `note` only when allowed.
+`extra` (at most 16) is present only when the template allows it; `note` only when allowed. A field
+the client left empty is omitted, as are an empty `extra` and `note`.
 
 The node validates structure only: total length, magic, version, suite, reserved, lockbox id, template
 hash, and that `n` is a bucket size. It never decrypts.
@@ -89,8 +90,9 @@ copied to a column for listings.
 
 ## Link and token
 
-Token `vhl_<uuid>_<secret>`, generated and hashed exactly like share tokens (`share::Token`), under
-its own domain `vh/lockbox-token/v1`. The plaintext token is returned once, by `lockbox.create`.
+Token `vhl_<uuid>_<secret>` (a hyphenated UUID and 32 random bytes as 52 lowercase Crockford base32
+characters), generated and hashed exactly like share tokens (`share::Token`), under its own domain
+`vh/lockbox-token/v1`. The plaintext token is returned once, by `lockbox.create`.
 The creator builds the link: `<origin>/lockbox#<token>.<base64url of the 65-byte recipient key>`.
 
 ## Openers
@@ -123,7 +125,7 @@ may run, and no other session may run them):
 | Command | Payload | Result |
 | --- | --- | --- |
 | `lockbox.public.open` | `token` | `lockbox_id`, `template`, `state`, `expires_at`. A valid token for a closed lockbox returns its state without the template; an unknown token is `not_found`. |
-| `lockbox.public.submit` | `token`, `envelope` (base64) | `sealed_at` |
+| `lockbox.public.submit` | `token`, `envelope` (standard base64) | `sealed_at`. Refused with `conflict` when the lockbox is not open, `not_found` for an unknown token, `invalid` for a malformed envelope. |
 
 Management (signed-in console or device session; never share, never MCP):
 

@@ -42,6 +42,12 @@ import type {
 } from '@/models/recovery'
 import type { GroupRecord, UserRecord } from '@/features/access/types'
 import type { Device } from '@/models/device'
+import type {
+  LockboxPublicOpenPayload,
+  LockboxPublicOpenResponse,
+  LockboxPublicSubmitPayload,
+  LockboxPublicSubmitResponse,
+} from '@/models/lockbox'
 import type { ProviderName } from '@/features/credentials/types'
 import { Permission } from '@/models/role'
 import type { WsContract } from '@/util/generated/wsContract'
@@ -905,6 +911,11 @@ export interface WebSocketCommandMap {
   // Public/share session commands
 
   'share.session.open': { payload: { public_token: string }; response: ShareSessionOpenResponse }
+
+  // Lockbox public page (design/core/lockbox.md): the only commands a `/ws/lockbox` session may run. Hand-typed until the
+  // server's contract carries them (models/lockbox.ts).
+  'lockbox.public.open': { payload: LockboxPublicOpenPayload; response: LockboxPublicOpenResponse }
+  'lockbox.public.submit': { payload: LockboxPublicSubmitPayload; response: LockboxPublicSubmitResponse }
 
   'share.email.challenge.start': {
     payload: { email: string; public_token?: string; session_token?: string }
