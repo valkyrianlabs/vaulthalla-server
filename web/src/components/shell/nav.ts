@@ -9,6 +9,7 @@ import {
   GaugeHighIcon,
   KeySkeletonIcon,
   LinkIcon,
+  LockIcon,
   PeopleGroupIcon,
   SackDollarIcon,
   ServerIcon,
@@ -29,7 +30,7 @@ export interface NavItem {
   shownWhen?: NavSignal
 }
 
-export type NavSignal = 'syncConflicts' | 'cloudStorage'
+export type NavSignal = 'syncConflicts' | 'cloudStorage' | 'lockbox'
 
 export interface NavSection {
   label?: string
@@ -42,6 +43,15 @@ export const NAV: NavSection[] = [
     items: [
       { label: 'Files', href: '/files', icon: FolderIcon, keywords: 'browse upload download fs' },
       { label: 'Shares', href: '/shares', icon: ShareNodesIcon, keywords: 'links public' },
+      // Shown with the server's lockbox.v1 capability; admin.lockbox.use sends and opens, manage_all oversees.
+      {
+        label: 'Lockboxes',
+        href: '/lockboxes',
+        icon: LockIcon,
+        requires: { anyOf: ['admin.lockbox.use', 'admin.lockbox.manage_all'] },
+        shownWhen: 'lockbox',
+        keywords: 'lockbox credentials password request client one-time sealed secret',
+      },
       {
         label: 'Vaults',
         href: '/vaults',

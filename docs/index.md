@@ -76,6 +76,10 @@ Cache, sync or mirror strategies, dry-runs, S3 Inventory imports and conflict re
 Public and email-validated share links with expiry, limits and upload policies.
 :::
 
+:::card[Lockbox]{href="/lockbox" linkScope="title"}
+Ask someone for passwords or keys through a one-time link, sealed in their browser so only you can open it.
+:::
+
 :::card[S3 Gateway]{href="/s3-gateway" linkScope="title"}
 Vaults as S3 buckets for the AWS CLI, rclone, MinIO mc, SDKs and backup tools.
 :::

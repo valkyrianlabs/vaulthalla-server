@@ -7,6 +7,7 @@
     "/files/[[...slug]]": 232,
     "/share": 220,
     "/lockbox": 180,
+    "/lockboxes": 230,
     "/sync-conflicts": 220,
     "/account": 242,
     "/users/[name]": 242
