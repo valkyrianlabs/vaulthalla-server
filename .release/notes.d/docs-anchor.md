@@ -1,1 +1,0 @@
-No change to the server. The 1.29.0 documentation did not publish to vaulthalla.io because one link on the troubleshooting page pointed at a heading the site names differently; this release fixes the link so the reorganised docs and the new mirroring guide go live.

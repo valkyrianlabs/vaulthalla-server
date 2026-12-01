@@ -1,5 +1,12 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.29.1 -->
+## 1.29.1 — Documentation publish fix
+
+_Released 2026-11-30_
+
+No change to the server. The 1.29.0 documentation did not publish to vaulthalla.io because one link on the troubleshooting page pointed at a heading the site names differently; this release fixes the link so the reorganised docs and the new mirroring guide go live.
+
 <!-- vl-release:entry version=1.29.0 -->
 ## 1.29.0 — Replaceable approval keys, pairing for another account and a mirroring guide
 

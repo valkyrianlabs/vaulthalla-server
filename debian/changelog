@@ -1,3 +1,10 @@
+vaulthalla (1.29.1-1) unstable; urgency=high
+
+  * fix(docs): troubleshooting page anchor that failed the strict publish check
+    for 1.29.0.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Mon, 30 Nov 2026 23:53:05 +0000
+
 vaulthalla (1.29.0-1) unstable; urgency=high
 
   * Add device.approval.key.replace: a paired device replaces its approval key
