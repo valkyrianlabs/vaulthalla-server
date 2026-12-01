@@ -68,7 +68,7 @@ Payload JSON: `{"v":1,"fields":{"<field id>":"<value>"},"extra":[{"label":"…",
 the client left empty is omitted, as are an empty `extra` and `note`.
 
 The node validates structure only: total length, magic, version, suite, reserved, lockbox id, template
-hash, and that `n` is a bucket size. It never decrypts.
+hash, that the ephemeral key starts with `0x04`, and that `n` is a bucket size. It never decrypts.
 
 Test vectors: `design/core/lockbox-vectors.json`, shared by the web, core and Desktop tests.
 
@@ -102,7 +102,8 @@ The creator builds the link: `<origin>/lockbox#<token>.<base64url of the 65-byte
 | `device` | In the creating Desktop's Secure Enclave. | Only a device session of that device, as the owner. |
 | `console` | Wrapped in the browser by the owner's passkey (WebAuthn PRF) or a passphrase (PBKDF2-SHA-256); the node stores the wrapped blob `opener_wrap` (opaque string, ≤ 4 KiB). | Only a signed-in console session of the owner. |
 
-The node records `opener_kind`, `opener_device_id` (device), `opener_wrap` (console) and
+The node records `opener_kind`, `opener_device_id` (the paired device's row id, so rotating the
+device's certificate does not strand a lockbox), `opener_wrap` (console; printable ASCII) and
 `opener_key_sha256` (SHA-256 of the 65-byte recipient key). Whoever creates a lockbox is its opener.
 
 ## Lifecycle on the node
@@ -125,7 +126,7 @@ may run, and no other session may run them):
 | Command | Payload | Result |
 | --- | --- | --- |
 | `lockbox.public.open` | `token` | `lockbox_id`, `template`, `state`, `expires_at`. A valid token for a closed lockbox returns its state without the template; an unknown token is `not_found`. |
-| `lockbox.public.submit` | `token`, `envelope` (standard base64) | `sealed_at`. Refused with `conflict` when the lockbox is not open, `not_found` for an unknown token, `invalid` for a malformed envelope. |
+| `lockbox.public.submit` | `token`, `envelope` (standard base64) | `sealed_at`. Refused with `lockbox_closed` when the lockbox is not open, not-found for an unknown token, `lockbox_envelope_invalid` for a malformed envelope, `lockbox_disabled` when the feature is off. |
 
 Management (signed-in console or device session; never share, never MCP):
 
@@ -133,7 +134,7 @@ Management (signed-in console or device session; never share, never MCP):
 | --- | --- |
 | `lockbox.create` | `template`, `opener {kind, key_sha256, wrap?}`, `expires_in_seconds` → `lockbox`, `public_token`, `public_url_path` (`/lockbox#<token>`). A device session may only create `device`; a console session only `console`. |
 | `lockbox.list` | Own lockboxes; `scope: "all"` needs `manage_all`. Metadata only. |
-| `lockbox.get` | One lockbox, with `template`; `opener_wrap` only for the owner. |
+| `lockbox.get` | One lockbox, with `template`; `opener_wrap` only for the owner. `manage_all` may read another user's template, never its wrap. |
 | `lockbox.collect` | Owner and matching opener only. Returns `envelope`. Does not wipe. |
 | `lockbox.purge` | `sealed → collected`; wipes. |
 | `lockbox.revoke` | `open` or `sealed` → `revoked`; wipes. |
@@ -152,8 +153,10 @@ Capability `lockbox.v1` (append-only list). Clients show the feature only when i
 `admin::LockboxPermissions`, modelled on `admin::MirrorPermissions`: `use` (create and manage your
 own) and `manage_all` (list, revoke and delete anyone's; never collect). Super admins hold both.
 
-Config `lockbox.*`: `enabled` (true), `default_expiry_days` (7), `max_expiry_days` (30),
-`sealed_retention_days` (7), `max_active_per_user` (100).
+Config `lockbox.*`: `enabled` (true), `default_expiry_days` (7), `max_expiry_days` (30, range 1–365),
+`sealed_retention_days` (7, range 1–90), `max_active_per_user` (100, range 1–10000). Turning `enabled`
+off refuses `lockbox.create` and both public commands; owners can still collect, purge, revoke and
+delete what already exists.
 
 ## Audit
 
