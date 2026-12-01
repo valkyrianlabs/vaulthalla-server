@@ -30,7 +30,8 @@ unsigned int Admin::insert(const AdminRolePtr& role) {
                 role->stats.toBitString(),
                 role->upstream.toBitString(),
                 role->cloud.toBitString(),
-                role->mirror.toBitString()
+                role->mirror.toBitString(),
+                role->lockbox.toBitString()
             }
         ).one_row_ref()["id"].as<unsigned int>();
     });
@@ -58,7 +59,8 @@ unsigned int Admin::upsert(const AdminRolePtr& role) {
                     role->stats.toBitString(),
                     role->upstream.toBitString(),
                     role->cloud.toBitString(),
-                    role->mirror.toBitString()
+                    role->mirror.toBitString(),
+                    role->lockbox.toBitString()
                 }
             );
 
@@ -81,7 +83,8 @@ unsigned int Admin::upsert(const AdminRolePtr& role) {
                 role->stats.toBitString(),
                 role->upstream.toBitString(),
                 role->cloud.toBitString(),
-                role->mirror.toBitString()
+                role->mirror.toBitString(),
+                role->lockbox.toBitString()
             }
         );
 

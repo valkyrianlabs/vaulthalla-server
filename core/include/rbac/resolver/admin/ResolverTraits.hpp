@@ -72,6 +72,12 @@ namespace vh::rbac::resolver {
     };
 
     template <>
+    struct AdminResolverTraits<permission::admin::LockboxPermissions> {
+        static constexpr auto domain = Domain::Global;
+        static const auto& direct(const role::Admin& role) { return role.lockbox; }
+    };
+
+    template <>
     struct AdminResolverTraits<permission::admin::UpstreamPermissions> {
         static constexpr auto domain = Domain::Global;
         static const auto& direct(const role::Admin& role) { return role.upstream; }

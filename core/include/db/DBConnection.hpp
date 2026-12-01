@@ -97,6 +97,9 @@ class Connection {
     void initPreparedShareVaultRoles() const;
     void initPreparedShareStats() const;
 
+    // Lockbox (design/core/lockbox.md)
+    void initPreparedLockbox() const;
+
     // Stats
     void initPreparedDbStats() const;
     void initPreparedOperationStats() const;

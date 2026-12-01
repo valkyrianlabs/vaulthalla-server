@@ -71,7 +71,8 @@ constexpr auto kAdminRoles = R"SQL(
         ar.stats_permissions::bigint      AS stats_permissions,
         ar.upstream_permissions::bigint   AS upstream_permissions,
         ar.cloud_permissions::bigint      AS cloud_permissions,
-        ar.mirror_permissions::bigint     AS mirror_permissions
+        ar.mirror_permissions::bigint     AS mirror_permissions,
+        ar.lockbox_permissions::bigint    AS lockbox_permissions
     FROM admin_role_assignments ara
     INNER JOIN admin_role ar ON ar.id = ara.role_id
     WHERE ara.user_id = ANY($1::INTEGER[])

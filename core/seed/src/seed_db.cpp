@@ -302,7 +302,8 @@ void vh::seed::initRoles() {
                 role.stats.toBitString(),
                 role.upstream.toBitString(),
                 role.cloud.toBitString(),
-                role.mirror.toBitString()
+                role.mirror.toBitString(),
+                role.lockbox.toBitString()
             }
         );
 

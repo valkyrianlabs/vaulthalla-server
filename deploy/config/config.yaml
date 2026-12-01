@@ -214,6 +214,15 @@ sharing:
   enable_anonymous: true       # Links anyone with the URL can open
   enable_email_validated: true # Links that require the recipient to verify an invited email address
 
+# Lockbox: one-time links that ask an outside person for credentials. Their browser seals what they type to a key only
+# you hold; the server keeps the sealed result in memory until you collect it, and can never read it.
+lockbox:
+  enabled: true                # Creating lockboxes and the public page (existing ones stay manageable when off)
+  default_expiry_days: 7       # How long a new link stays open unless its creator says otherwise
+  max_expiry_days: 30          # The longest a link may stay open (1-365)
+  sealed_retention_days: 7     # How long a sealed result is held in memory waiting to be collected (1-90)
+  max_active_per_user: 100     # Open and sealed lockboxes one user may have at once
+
 
 # === 🗃️ VAULTS: DEFAULTS, DELETION & RETENTION ===
 # Defaults for new vaults: a vault created without an explicit setting gets these; existing vaults keep theirs.

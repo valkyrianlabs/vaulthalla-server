@@ -297,6 +297,23 @@ struct SharingConfig {
     bool enable_email_validated = true;  // @fact config:sharing.enable_email_validated
 };
 
+// lockbox.* (design/core/lockbox.md "Permissions and settings"), read by lockbox::ManagerOptions::fromConfig.
+// enabled gates creating lockboxes and the public page (open, submit); existing ones can still be listed, collected,
+// purged, revoked and deleted. Expiry is per lockbox (lockbox.create's expires_in_seconds, default default_expiry_days,
+// at most max_expiry_days); a sealed envelope is held in memory at most sealed_retention_days. max_active_per_user
+// caps a user's open and sealed lockboxes. Ranges: max_expiry_days 1-365, default_expiry_days 1-max_expiry_days,
+// sealed_retention_days 1-90, max_active_per_user 1-10000.
+struct LockboxConfig {
+    bool enabled = true;  // @fact config:lockbox.enabled
+    unsigned int default_expiry_days = 7;  // @fact config:lockbox.default_expiry_days
+    unsigned int max_expiry_days = 30;  // @fact config:lockbox.max_expiry_days
+    unsigned int sealed_retention_days = 7;  // @fact config:lockbox.sealed_retention_days
+    unsigned int max_active_per_user = 100;  // @fact config:lockbox.max_active_per_user
+};
+
+// Throws std::invalid_argument naming the first range a LockboxConfig breaks.
+void validateLockbox(const LockboxConfig& c);
+
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
@@ -565,6 +582,7 @@ struct Config {
     ServicesConfig services;
     StatsSnapshotsConfig stats_snapshots;
     SharingConfig sharing;
+    LockboxConfig lockbox;
     VaultsConfig vaults;
     EmailConfig email;
     OperatorEmailsConfig operator_emails;

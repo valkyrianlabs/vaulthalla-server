@@ -148,6 +148,14 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (auto node = root["services"]) YAML::convert<ServicesConfig>::decode(node, cfg.services);
         if (auto node = root["stats_snapshots"]) YAML::convert<StatsSnapshotsConfig>::decode(node, cfg.stats_snapshots);
         if (auto node = root["sharing"]) YAML::convert<SharingConfig>::decode(node, cfg.sharing);
+        if (auto node = root["lockbox"]) {
+            YAML::convert<LockboxConfig>::decode(node, cfg.lockbox);
+            try {
+                validateLockbox(cfg.lockbox);
+            } catch (const std::invalid_argument& e) {
+                throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+            }
+        }
         if (auto node = root["vaults"]) YAML::convert<VaultsConfig>::decode(node, cfg.vaults);
         if (auto node = root["email"]) YAML::convert<EmailConfig>::decode(node, cfg.email);
         if (auto node = root["operator_emails"]) YAML::convert<OperatorEmailsConfig>::decode(node, cfg.operator_emails);
@@ -252,6 +260,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("services", services);
         put("stats_snapshots", stats_snapshots);
         put("sharing", sharing);
+        put("lockbox", lockbox);
         put("vaults", vaults);
         put("email", email);
         put("operator_emails", operator_emails);
@@ -1285,6 +1294,17 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     void from_json(const nlohmann::json &j, DevConfig &c) {
         c.enabled = j.value("enabled", false);
+    }
+
+    void validateLockbox(const LockboxConfig &c) {
+        const auto need = [](const bool ok, const char* rule) {
+            if (!ok) throw std::invalid_argument(std::string("lockbox: ") + rule);
+        };
+        need(c.max_expiry_days >= 1 && c.max_expiry_days <= 365, "max_expiry_days must be 1 to 365");
+        need(c.default_expiry_days >= 1 && c.default_expiry_days <= c.max_expiry_days,
+             "default_expiry_days must be 1 to max_expiry_days");
+        need(c.sealed_retention_days >= 1 && c.sealed_retention_days <= 90, "sealed_retention_days must be 1 to 90");
+        need(c.max_active_per_user >= 1 && c.max_active_per_user <= 10000, "max_active_per_user must be 1 to 10000");
     }
 
     void validateTransfer(const TransferConfig &c) {

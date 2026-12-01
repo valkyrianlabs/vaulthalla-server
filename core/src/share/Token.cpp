@@ -24,6 +24,7 @@ namespace vh::share {
 namespace {
 constexpr std::string_view kPublicDomain = "vh/share-token/public/v1";
 constexpr std::string_view kSessionDomain = "vh/share-token/session/v1";
+constexpr std::string_view kLockboxDomain = "vh/lockbox-token/v1";
 constexpr size_t kSecretBytes = 32;
 constexpr size_t kHashBytes = crypto_generichash_BYTES;
 
@@ -129,6 +130,7 @@ std::string prefix_for(const TokenKind kind) {
     switch (kind) {
         case TokenKind::PublicShare: return "vhs";
         case TokenKind::ShareSession: return "vhss";
+        case TokenKind::Lockbox: return "vhl";
     }
     throw std::invalid_argument("Invalid share token kind");
 }
@@ -137,6 +139,7 @@ std::string_view domain_for(const TokenKind kind) {
     switch (kind) {
         case TokenKind::PublicShare: return kPublicDomain;
         case TokenKind::ShareSession: return kSessionDomain;
+        case TokenKind::Lockbox: return kLockboxDomain;
     }
     throw std::invalid_argument("Invalid share token kind");
 }
@@ -155,6 +158,7 @@ std::string to_string(const TokenKind kind) {
     switch (kind) {
         case TokenKind::PublicShare: return "public_share";
         case TokenKind::ShareSession: return "share_session";
+        case TokenKind::Lockbox: return "lockbox";
     }
     throw std::invalid_argument("Invalid share token kind");
 }
@@ -187,6 +191,7 @@ ParsedToken Token::parse(const std::string_view raw) {
     TokenKind kind;
     if (prefix == "vhs") kind = TokenKind::PublicShare;
     else if (prefix == "vhss") kind = TokenKind::ShareSession;
+    else if (prefix == "vhl") kind = TokenKind::Lockbox;
     else throw std::invalid_argument("Malformed share token prefix");
 
     return {kind, std::string(lookup), std::string(secret)};

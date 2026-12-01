@@ -24,6 +24,7 @@ namespace vh::rbac::permission::admin {
     struct Upstream;
     struct Cloud;
     struct Mirror;
+    struct Lockbox;
     struct Vaults;
     struct VaultGlobals;
 
@@ -178,6 +179,7 @@ namespace vh::identities {
         [[nodiscard]] rbac::permission::admin::Upstream upstreamPerms() const;
         [[nodiscard]] rbac::permission::admin::Cloud cloudPerms() const;
         [[nodiscard]] rbac::permission::admin::Mirror mirrorPerms() const;
+        [[nodiscard]] rbac::permission::admin::Lockbox lockboxPerms() const;
 
         // Replaces a detached object's state (tests). Throws for a canonical object: those change only through
         // identities::Manager.

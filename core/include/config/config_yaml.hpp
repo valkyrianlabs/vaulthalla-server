@@ -727,6 +727,29 @@ struct convert<SharingConfig> {
 };
 
 template<>
+struct convert<LockboxConfig> {
+    static Node encode(const LockboxConfig& rhs) {
+        Node node;
+        node["enabled"] = rhs.enabled;
+        node["default_expiry_days"] = rhs.default_expiry_days;
+        node["max_expiry_days"] = rhs.max_expiry_days;
+        node["sealed_retention_days"] = rhs.sealed_retention_days;
+        node["max_active_per_user"] = rhs.max_active_per_user;
+        return node;
+    }
+
+    static bool decode(const Node& node, LockboxConfig& rhs) {
+        if (!node.IsMap()) return false;
+        rhs.enabled = node["enabled"].as<bool>(true);
+        rhs.default_expiry_days = node["default_expiry_days"].as<unsigned int>(7);
+        rhs.max_expiry_days = node["max_expiry_days"].as<unsigned int>(30);
+        rhs.sealed_retention_days = node["sealed_retention_days"].as<unsigned int>(7);
+        rhs.max_active_per_user = node["max_active_per_user"].as<unsigned int>(100);
+        return true;
+    }
+};
+
+template<>
 struct convert<VaultsS3Config> {
     static Node encode(const VaultsS3Config& rhs) {
         Node node;

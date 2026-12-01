@@ -36,6 +36,8 @@ namespace vh::rbac::role {
               try_get<uint64_t>(row, "cloud_permissions").value_or(0))),
           mirror(static_cast<typename decltype(mirror)::Mask>(
               try_get<uint64_t>(row, "mirror_permissions").value_or(0))),
+          lockbox(static_cast<typename decltype(lockbox)::Mask>(
+              try_get<uint64_t>(row, "lockbox_permissions").value_or(0))),
           vGlobals(globalVaultRoles) {
         if (const auto id = try_get<uint32_t>(row, "user_id")) user_id = *id;
     }
@@ -61,7 +63,9 @@ namespace vh::rbac::role {
           cloud(static_cast<typename decltype(cloud)::Mask>(
               try_get<uint64_t>(row, "cloud_permissions").value_or(0))),
           mirror(static_cast<typename decltype(mirror)::Mask>(
-              try_get<uint64_t>(row, "mirror_permissions").value_or(0))) {
+              try_get<uint64_t>(row, "mirror_permissions").value_or(0))),
+          lockbox(static_cast<typename decltype(lockbox)::Mask>(
+              try_get<uint64_t>(row, "lockbox_permissions").value_or(0))) {
         if (const auto id = try_get<uint32_t>(row, "user_id")) user_id = *id;
     }
 
@@ -126,6 +130,7 @@ namespace vh::rbac::role {
         auto upstreamFlags = upstream.getFlags();
         auto cloudFlags = cloud.getFlags();
         auto mirrorFlags = mirror.getFlags();
+        auto lockboxFlags = lockbox.getFlags();
 
         std::vector<std::string> flags;
         flags.reserve(
@@ -139,7 +144,8 @@ namespace vh::rbac::role {
             statsFlags.size() +
             upstreamFlags.size() +
             cloudFlags.size() +
-            mirrorFlags.size()
+            mirrorFlags.size() +
+            lockboxFlags.size()
         );
 
         auto append = [&](auto &src) { std::move(src.begin(), src.end(), std::back_inserter(flags)); };
@@ -155,6 +161,7 @@ namespace vh::rbac::role {
         append(upstreamFlags);
         append(cloudFlags);
         append(mirrorFlags);
+        append(lockboxFlags);
 
         return flags;
     }
@@ -171,6 +178,7 @@ namespace vh::rbac::role {
         auto upstreamPerms = upstream.exportPermissions();
         auto cloudPerms = cloud.exportPermissions();
         auto mirrorPerms = mirror.exportPermissions();
+        auto lockboxPerms = lockbox.exportPermissions();
 
         std::vector<permission::Permission> perms;
         perms.reserve(
@@ -184,7 +192,8 @@ namespace vh::rbac::role {
             statsPerms.size() +
             upstreamPerms.size() +
             cloudPerms.size() +
-            mirrorPerms.size()
+            mirrorPerms.size() +
+            lockboxPerms.size()
         );
 
         auto appendMoved = [&](auto &exportResult) {
@@ -203,6 +212,7 @@ namespace vh::rbac::role {
         appendMoved(upstreamPerms);
         appendMoved(cloudPerms);
         appendMoved(mirrorPerms);
+        appendMoved(lockboxPerms);
 
         return perms;
     }
@@ -212,7 +222,7 @@ namespace vh::rbac::role {
                .toFlagsString() + " " +
                roles.toFlagsString() + " " + keys.toFlagsString() + " " + s3Gateway.toFlagsString() + " " +
                stats.toFlagsString() + " " + upstream.toFlagsString() + " " + cloud.toFlagsString() + " " +
-               mirror.toFlagsString();
+               mirror.toFlagsString() + " " + lockbox.toFlagsString();
     }
 
     std::optional<Admin> Admin::builtin(const std::string_view name, const uint32_t userId) {
@@ -261,7 +271,8 @@ namespace vh::rbac::role {
                 << stats.toString(i)
                 << upstream.toString(i)
                 << cloud.toString(i)
-                << mirror.toString(i);
+                << mirror.toString(i)
+                << lockbox.toString(i);
         return oss.str();
     }
 
@@ -289,6 +300,7 @@ Admin Admin::None(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::None(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::NoneIfBound(userId)
     );
 }
@@ -309,6 +321,7 @@ Admin Admin::Auditor(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::ViewOnly(),
         permission::admin::Cloud::ViewOnly(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::ReaderIfBound(userId)
     );
 }
@@ -329,6 +342,7 @@ Admin Admin::Support(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::None(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::ReaderIfBound(userId)
     );
 }
@@ -349,6 +363,7 @@ Admin Admin::IdentityAdmin(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::None(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::ManagerIfBound(userId)
     );
 }
@@ -369,6 +384,7 @@ Admin Admin::SecurityAdmin(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::Guardian(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::ManagerIfBound(userId)
     );
 }
@@ -389,6 +405,7 @@ Admin Admin::PlatformOperator(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::Operator(),
         permission::admin::Cloud::ViewOnly(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::PowerUserIfBound(userId)
     );
 }
@@ -409,6 +426,7 @@ Admin Admin::VaultAdmin(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::ViewOnly(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::PowerUserIfBound(userId)
     );
 }
@@ -429,6 +447,7 @@ Admin Admin::OrgAdmin(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::Operator(),
         permission::admin::Cloud::ViewOnly(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::FullIfBound(userId)
     );
 }
@@ -449,6 +468,7 @@ Admin Admin::SuperAdmin(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::Full(),
         permission::admin::Cloud::Full(),
         permission::admin::Mirror::Full(),
+        permission::admin::Lockbox::Full(),
         permission::admin::VaultGlobals::FullIfBound(userId)
     );
 }
@@ -469,6 +489,7 @@ Admin Admin::KeyCustodian(const std::optional<uint32_t> userId) {
         permission::admin::Upstream::None(),
         permission::admin::Cloud::None(),
         permission::admin::Mirror::None(),
+        permission::admin::Lockbox::None(),
         permission::admin::VaultGlobals::ReaderIfBound(userId)
     );
 }
