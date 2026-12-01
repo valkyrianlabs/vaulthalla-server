@@ -1,4 +1,3 @@
-# Lockbox: one-time sealed credential requests
 <!--
 vl-release staged release notes: the user-facing story of the NEXT release.
 Maintained continuously while working; `vlr prepare` promotes it into the release notes
