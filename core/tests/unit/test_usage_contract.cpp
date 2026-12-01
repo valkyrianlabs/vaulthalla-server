@@ -403,6 +403,14 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"export_vault_mismatch", {"vault.recover"}}, {"recovery_material_mismatch", {"vault.recover"}},
         {"no_key_material", {"vault.recover"}}, {"vault_unknown", {"vault.recover"}},
         {"protocol_unsupported", {"meta.hello"}},
+        // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).
+        {"lockbox_disabled", {"lockbox.create", "lockbox.public.open", "lockbox.public.submit"}},
+        {"lockbox_template_invalid", {"lockbox.create"}}, {"lockbox_opener_invalid", {"lockbox.create"}},
+        {"lockbox_expiry_invalid", {"lockbox.create"}}, {"lockbox_limit_reached", {"lockbox.create"}},
+        {"lockbox_envelope_invalid", {"lockbox.public.submit"}},
+        {"lockbox_closed", {"lockbox.public.submit", "lockbox.revoke"}},
+        {"lockbox_not_sealed", {"lockbox.collect", "lockbox.purge"}}, {"lockbox_lost", {"lockbox.collect"}},
+        {"lockbox_not_terminal", {"lockbox.delete"}},
         // Spec 06 §7: a bucket that can't hold an encrypting (opaque_v1) vault, and a probe without a verdict.
         {"bucket_capability_insufficient", {"storage.vault.add", "storage.vault.update", "vault.remote.attach"}},
         {"bucket_probe_failed", {"vault.storage.probe", "vault.remote.attach"}},

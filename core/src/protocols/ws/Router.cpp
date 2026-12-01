@@ -232,6 +232,16 @@ bool Router::isAuthenticatedShareManagementCommand(const std::string_view comman
     return containsCommand(commands, command);
 }
 
+bool Router::isLockboxPublicCommand(const std::string_view command) {
+    constexpr std::array commands{
+        std::string_view{"lockbox.public.open"},
+        std::string_view{"lockbox.public.submit"}
+    };
+    return containsCommand(commands, command);
+}
+
+bool Router::isLockboxCommand(const std::string_view command) { return command.starts_with("lockbox."); }
+
 bool Router::isDevicePairCommand(const std::string_view command) {
     constexpr std::array commands{
         std::string_view{"device.pair.request"},
@@ -340,6 +350,8 @@ bool Router::isScopedDeviceForbidden(const std::string_view command) {
     for (const std::string_view prefix : {"device.pair", "device.approval.", "device.backup.grant.", "connector.", "peer.",
                                           "mirror.", "health.finding."})
         if (command.starts_with(prefix)) return true;
+    // Credential requests and their sealed answers are never an agent's (design/core/lockbox.md, property 7).
+    if (isLockboxCommand(command)) return true;
     constexpr std::array exact{std::string_view{"vault.keys.export"}, std::string_view{"vault.keys.export.confirm"},
                                std::string_view{"vault.keys.import"}, std::string_view{"device.scope.set"}};
     return containsCommand(exact, command);
@@ -358,6 +370,11 @@ model::Response Router::unknownCommand(std::string&& command, json&& msg) {
 }
 
 Router::CommandAuthDecision Router::classifyCommand(const std::string_view command, const Session& session) {
+    // design/core/lockbox.md: the /ws/lockbox socket runs its two commands and nothing else, and no other session
+    // (signed in, share, device, peer or anonymous /ws) ever runs them.
+    if (session.isLockboxPublic())
+        return isLockboxPublicCommand(command) ? CommandAuthDecision::Allow : CommandAuthDecision::Deny;
+    if (isLockboxPublicCommand(command)) return CommandAuthDecision::Deny;
     // design/peers/link.md: a linked server, either end of the link. The peer wire set and the protocol handshake,
     // nothing else, whatever it is ever granted (fail closed: a command added later is refused here until it is added
     // to isPeerWireCommand on purpose). A pairing connection this server dialled runs nothing it is sent.
@@ -507,10 +524,12 @@ void Router::routeMessage(json&& msg, const SessionPtr& session) {
 
         const auto rateLimit = shareRateLimit().check(command, msg, *session);
         if (!rateLimit.allowed) {
-            // The limiter covers auth.login as well as share traffic: say "share" only for share traffic.
+            // The limiter covers auth.login and the lockbox page as well as share traffic: say "share" only for share
+            // traffic.
             const bool shareTraffic = command.starts_with("share.") || session->isShareMode();
+            const bool lockboxTraffic = session->isLockboxPublic();
             logRefusal(fmt::format("{} '{}' for client {}",
-                                   shareTraffic ? "Share rate limited" : "Rate limited",
+                                   shareTraffic ? "Share rate limited" : lockboxTraffic ? "Lockbox rate limited" : "Rate limited",
                                    command, refusalClient(*session)),
                        fmt::format(" (retry in {}s)", rateLimit.retry_after.count()), "");
             Response::ERROR(std::move(command), std::move(msg),

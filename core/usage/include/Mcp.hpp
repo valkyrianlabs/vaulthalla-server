@@ -33,6 +33,10 @@ struct Exclusion {
     std::string_view reason{};
 };
 const std::vector<Exclusion>& exclusions();
+// Whole command families agents never reach, whether or not they have a CLI yet: by the first word of a usage path and
+// by operation id ("<family>." never becomes a typed tool). lockbox: one-time sealed credential requests
+// (design/core/lockbox.md, property 7: the whole lockbox.* family is excluded from every MCP surface).
+const std::vector<Exclusion>& familyExclusions();
 
 // The effect ceiling: how far a principal may act through MCP, whatever its user may do (a connector grant's scope;
 // later, a scoped device's). Read = read-effect commands only; Write = read and write; Destructive = everything the

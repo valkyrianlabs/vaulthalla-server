@@ -43,11 +43,12 @@ namespace asio       = boost::asio;
 
 constexpr std::size_t kWebSocketReadBufferMaxBytes = 1024u * 1024u;
 
-bool isShareHandshakeTarget(const std::string_view target) {
-    constexpr std::string_view sharePath{"/ws/share"};
-    return target == sharePath ||
-           (target.starts_with(sharePath) && target.size() > sharePath.size() && target[sharePath.size()] == '?');
+// `path` exactly, or `path?<query>`: never a longer path that merely starts with it.
+bool isHandshakeTarget(const std::string_view target, const std::string_view path) {
+    return target == path || (target.starts_with(path) && target.size() > path.size() && target[path.size()] == '?');
 }
+
+bool isShareHandshakeTarget(const std::string_view target) { return isHandshakeTarget(target, "/ws/share"); }
 } // namespace
 
 using vh::identities::User;
@@ -352,6 +353,18 @@ void Session::attachPeer(std::shared_ptr<TlsTransport> transport, std::shared_pt
     });
 }
 
+bool Session::isLockboxHandshakeTarget(const std::string_view target) { return isHandshakeTarget(target, "/ws/lockbox"); }
+
+std::shared_ptr<Session> Session::lockboxPublicForTesting(std::string clientAddress, std::string ipAddress) {
+    auto session = std::make_shared<Session>(std::make_shared<Router>());
+    session->ipAddress = std::move(ipAddress);
+    session->clientAddress = std::move(clientAddress);
+    session->userAgent = "lockbox-test";
+    session->mode_.store(SessionMode::LockboxPublic, std::memory_order_release);
+    session->handshakeComplete_.store(true, std::memory_order_release);
+    return session;
+}
+
 std::shared_ptr<Session> Session::peerForTesting(std::shared_ptr<const ::vh::peer::Principal> principal) {
     auto session = std::make_shared<Session>(std::make_shared<Router>());
     session->peerPrincipal_ = std::move(principal);
@@ -401,7 +414,22 @@ void Session::hydrateFromRequest(const RequestType& req) {
         std::string_view{req["X-Real-IP"].data(), req["X-Real-IP"].size()},
         std::string_view{req["X-Forwarded-For"].data(), req["X-Forwarded-For"].size()});
     userAgent = getUserAgent();
-    shareHandshake_ = isShareHandshakeTarget(std::string_view{req.target().data(), req.target().size()});
+    const std::string_view target{req.target().data(), req.target().size()};
+
+    // design/core/lockbox.md: the anonymous lockbox page's socket. No cookie is read or set and no session is
+    // rehydrated: it is LockboxPublic from the first frame and the router lets it run its two commands only.
+    if (isLockboxHandshakeTarget(target)) {
+        mode_.store(SessionMode::LockboxPublic, std::memory_order_release);
+        log::Registry::ws()->debug("[ws::Session] Lockbox public socket from {}", clientAddress);
+        if (stream_ && stream_->plain) {
+            stream_->plain->set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
+            stream_->plain->set_option(websocket::stream_base::decorator(
+                [](websocket::response_type& res) { res.set(beast_http::field::server, "Vaulthalla"); }));
+        }
+        return;
+    }
+
+    shareHandshake_ = isShareHandshakeTarget(target);
     externallyHttps_ = cookie_policy::isExternallyHttps(
         ipAddress,
         std::string_view{req["X-Forwarded-Proto"].data(), req["X-Forwarded-Proto"].size()},

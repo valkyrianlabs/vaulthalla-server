@@ -110,7 +110,7 @@ void requireShareMode(const std::shared_ptr<vh::protocols::ws::Session>& session
 ) {
     auto principal = manager.resolvePrincipal(
         session->shareSessionToken(),
-        optionalClientText(session->ipAddress),
+        optionalClientText(session->recordedClientAddress()),
         optionalClientText(session->userAgent)
     );
     session->setSharePrincipal(principal, session->shareSessionToken());

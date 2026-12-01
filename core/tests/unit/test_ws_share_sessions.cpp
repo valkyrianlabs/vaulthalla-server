@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -132,6 +133,32 @@ TEST_F(WsShareSessionsTest, ValidPublicTokenOpensReadyShareSession) {
     EXPECT_EQ(created.link->id, session->sharePrincipal()->share_id);
     EXPECT_EQ(nullptr, session->user);
     expectNoSecretFields(response);
+}
+
+// Behind nginx every socket's TCP peer is 127.0.0.1: the share session and its audit rows record the forwarded client
+// (Session::clientAddress, what the rate limiter keys on), never the proxy.
+TEST_F(WsShareSessionsTest, SessionsAndAuditRowsRecordTheForwardedClientNotTheProxy) {
+    const auto created = create();
+    auto session = publicSession();
+    session->ipAddress = "127.0.0.1";
+    session->clientAddress = "203.0.113.7";
+
+    (void)Sessions::open({{"public_token", created.public_token}}, session);
+
+    ASSERT_EQ(store->sessions.size(), 1u);
+    EXPECT_EQ(store->sessions.begin()->second->ip_address, "203.0.113.7");
+    ASSERT_FALSE(store->audits.empty());
+    for (const auto& event : store->audits) {
+        if (!event->ip_address) continue;
+        EXPECT_EQ(*event->ip_address, "203.0.113.7") << event->event_type;
+    }
+    EXPECT_TRUE(std::ranges::any_of(store->audits, [](const auto& e) { return e->ip_address == "203.0.113.7"; }));
+
+    // A direct connection (no proxy, no forwarded header) still records its peer.
+    auto direct = publicSession();
+    direct->ipAddress = "198.51.100.4";
+    direct->clientAddress.clear();
+    EXPECT_EQ(direct->recordedClientAddress(), "198.51.100.4");
 }
 
 TEST_F(WsShareSessionsTest, OpenResponseIncludesEffectivePreviewWhenScopedRoleAllowsIt) {

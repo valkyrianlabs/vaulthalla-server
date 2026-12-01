@@ -42,12 +42,6 @@ import type {
 } from '@/models/recovery'
 import type { GroupRecord, UserRecord } from '@/features/access/types'
 import type { Device } from '@/models/device'
-import type {
-  LockboxPublicOpenPayload,
-  LockboxPublicOpenResponse,
-  LockboxPublicSubmitPayload,
-  LockboxPublicSubmitResponse,
-} from '@/models/lockbox'
 import type { ProviderName } from '@/features/credentials/types'
 import { Permission } from '@/models/role'
 import type { WsContract } from '@/util/generated/wsContract'
@@ -912,10 +906,24 @@ export interface WebSocketCommandMap {
 
   'share.session.open': { payload: { public_token: string }; response: ShareSessionOpenResponse }
 
-  // Lockbox public page (design/core/lockbox.md): the only commands a `/ws/lockbox` session may run. Hand-typed until the
-  // server's contract carries them (models/lockbox.ts).
-  'lockbox.public.open': { payload: LockboxPublicOpenPayload; response: LockboxPublicOpenResponse }
-  'lockbox.public.submit': { payload: LockboxPublicSubmitPayload; response: LockboxPublicSubmitResponse }
+  // Lockbox (design/core/lockbox.md). The public pair is all a `/ws/lockbox` session may run (features/lockbox); the
+  // management commands run in console and device sessions.
+  'lockbox.public.open': WsContract['lockbox.public.open']
+  'lockbox.public.submit': WsContract['lockbox.public.submit']
+
+  'lockbox.create': WsContract['lockbox.create']
+
+  'lockbox.list': WsContract['lockbox.list']
+
+  'lockbox.get': WsContract['lockbox.get']
+
+  'lockbox.collect': WsContract['lockbox.collect']
+
+  'lockbox.purge': WsContract['lockbox.purge']
+
+  'lockbox.revoke': WsContract['lockbox.revoke']
+
+  'lockbox.delete': WsContract['lockbox.delete']
 
   'share.email.challenge.start': {
     payload: { email: string; public_token?: string; session_token?: string }

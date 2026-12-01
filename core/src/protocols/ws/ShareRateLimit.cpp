@@ -1,5 +1,6 @@
 #include "protocols/ws/ShareRateLimit.hpp"
 
+#include "lockbox/Token.hpp"
 #include "protocols/ws/Session.hpp"
 #include "share/Principal.hpp"
 #include "share/Token.hpp"
@@ -27,6 +28,11 @@ constexpr RateLimitPolicy kLoginSustainedPolicy{.max_attempts = 30, .window = st
         return RateLimitPolicy{.max_attempts = 30, .window = 1min};
     if (command == "share.session.open")
         return RateLimitPolicy{.max_attempts = 12, .window = 5min};
+    // design/core/lockbox.md "Commands": per client address and token lookup id.
+    if (command == "lockbox.public.open")
+        return RateLimitPolicy{.max_attempts = 20, .window = 5min};
+    if (command == "lockbox.public.submit")
+        return RateLimitPolicy{.max_attempts = 6, .window = 15min};
     if (command == "share.email.challenge.start")
         return RateLimitPolicy{.max_attempts = 5, .window = 15min};
     if (command == "share.email.challenge.confirm")
@@ -75,6 +81,15 @@ constexpr RateLimitPolicy kLoginSustainedPolicy{.max_attempts = 30, .window = st
     }
 }
 
+// A lockbox token's lookup id (vhl_<uuid>_<secret>); anything else is one shared "malformed" (or "none") bucket per
+// address, so garbage can't mint a fresh key per request.
+[[nodiscard]] std::string lockboxLookupKey(const nlohmann::json& payload) {
+    const auto raw = optionalString(payload, "token");
+    if (raw.empty()) return "token:none";
+    const auto parsed = vh::lockbox::parseToken(raw);
+    return parsed ? "lookup:" + parsed->lookup_id : "token:malformed";
+}
+
 [[nodiscard]] std::string clientIp(const Session& session) {
     // #125: behind nginx every peer is 127.0.0.1, so key on the forwarded client the session resolved.
     if (!session.clientAddress.empty()) return session.clientAddress;
@@ -110,6 +125,9 @@ constexpr RateLimitPolicy kLoginSustainedPolicy{.max_attempts = 30, .window = st
     if (command == "share.session.open") {
         return fmt::format("{}|ip:{}|{}", command, ip, tokenLookupKey(payload, "public_token", TokenKind::PublicShare));
     }
+
+    if (command == "lockbox.public.open" || command == "lockbox.public.submit")
+        return fmt::format("{}|ip:{}|{}", command, ip, lockboxLookupKey(payload));
 
     if (command == "share.email.challenge.start") {
         return fmt::format("{}|ip:{}|{}", command, ip, shareSessionComponent(session, payload));

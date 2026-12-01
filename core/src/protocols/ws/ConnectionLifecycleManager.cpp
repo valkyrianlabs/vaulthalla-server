@@ -61,6 +61,10 @@ ConnectionLifecycleManager::SweepVerdict ConnectionLifecycleManager::verdict(
     // A link between two servers (design/peers/link.md): no token either; the link service ends it (unlink,
     // three missed pings).
     if (session.isPeerSession()) return SweepVerdict::Keep;
+    // The lockbox page's socket (design/core/lockbox.md) has no refresh token by design: it lives as long as any
+    // unauthenticated socket, and the page opens a fresh one when it is closed.
+    if (session.isLockboxPublic())
+        return expired ? SweepVerdict::UnauthenticatedTimeout : SweepVerdict::Keep;
     if (!session.user && !session.isShareSession() && expired) return SweepVerdict::UnauthenticatedTimeout;
 
     const auto refreshToken = session.tokens
