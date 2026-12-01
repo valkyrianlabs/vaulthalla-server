@@ -144,7 +144,7 @@ test('a rate-limited submit keeps what was typed; a closed one says so', async (
   let opens = 0
   await script(page, frame => {
     if (frame.command === 'lockbox.public.open') return openAnswer(++opens === 1 ? 'open' : 'sealed')
-    return ++submits === 1 ? { error: 'Rate limit exceeded. Try again in 30s.' } : { error: 'Lockbox is not open', code: 'conflict' }
+    return ++submits === 1 ? { error: 'Rate limit exceeded. Try again in 30s.' } : { error: 'This lockbox is sealed', code: 'lockbox_closed' }
   })
   await page.goto(`/lockbox${key.hash}`)
   await page.getByLabel('Username').fill('admin')
