@@ -103,15 +103,22 @@ The creator builds the link: `<origin>/lockbox#<token>.<base64url of the 65-byte
 | `console` | Wrapped in the browser by the owner's passkey (WebAuthn PRF) or a passphrase (PBKDF2-SHA-256); the node stores the wrapped blob `opener_wrap` (opaque string, ≤ 4 KiB). | Only a signed-in console session of the owner. |
 
 Console wrap (`opener_wrap`, a JSON string the node never interprets). The browser generates the P-256 key
-pair, exports the private key as PKCS#8 and encrypts it with AES-256-GCM (random 12-byte IV, AAD = the
-65-byte recipient key) under a wrapping key from one of:
+pair, exports the private key as PKCS#8 and encrypts it with AES-256-GCM under a wrapping key. The wrap
+carries `key_sha256` (SHA-256 of the 65-byte recipient key) and `template_sha256`, and the AAD is
+`key_sha256 ‖ template_sha256`. The recipient key itself is never in the wrap: the node must not learn
+the key a lockbox is sealed to, or it could seal a forged answer to it. The opener derives the public
+key from the unwrapped private key and checks it against `key_sha256`. Opening compares the envelope
+against the template hash the creator authenticated, not against whatever template the node serves
+later. Two kinds:
 
-- `{"v":1,"kind":"passkey-prf","credential_id":…,"salt":…,"iv":…,"wrapped":…}`: HKDF-SHA-256 over the
-  passkey's WebAuthn PRF output for `salt` (32 random bytes), info `vh/lockbox/wrap/v1`. Needs user
-  verification. The assertion is used only for its PRF output and is never sent to the node.
-- `{"v":1,"kind":"passphrase","kdf":"pbkdf2-sha256","iterations":600000,"salt":…,"iv":…,"wrapped":…}`:
-  for passkeys without PRF and accounts without a passkey. At least 12 characters; the console offers
-  a generated one. A node that keeps the wrap can guess passphrases offline, so this is the weaker form.
+- `{"v":1,"kind":"passkey-prf","key_sha256":…,"template_sha256":…,"salt":…,"iv":…,"wrapped":…}`: the
+  passkey's WebAuthn PRF output for `salt` (32 random bytes), through HKDF-SHA-256 (empty salt, info
+  `vh/lockbox/wrap/v1`). Needs user verification. Credentials are discoverable and the assertion is
+  used only for its PRF output; it is never sent to the node.
+- `{"v":1,"kind":"passphrase","kdf":"pbkdf2-sha256","iterations":600000,"key_sha256":…,
+  "template_sha256":…,"salt":…,"iv":…,"wrapped":…}`: for passkeys without PRF and accounts without a
+  passkey. NFC-normalised, at least 12 characters; the console offers a generated one. A node that
+  keeps the wrap can guess passphrases offline, so this is the weaker form.
 
 Binary values are unpadded base64url.
 
