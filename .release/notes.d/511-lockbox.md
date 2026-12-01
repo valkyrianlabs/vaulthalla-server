@@ -1,6 +1,6 @@
 ## Lockbox
 
-The server side of Lockbox, a way to request credentials from someone outside your server, is in place. A lockbox is a
+Lockbox is a way to request credentials from someone outside your server. A lockbox is a
 one-time link to a page that asks for the named fields you chose. The person's browser seals what they type to a key
 only you hold, the link closes, and the server keeps the sealed answer in memory until you collect it. The server never
 sees the values and never writes the sealed answer to disk, so a restart before you collect means sending a new lockbox.
