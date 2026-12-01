@@ -99,7 +99,7 @@
   cost page's alert list (`useNotifications`, limit 50, optional acknowledged rows) is separate.
 - **Features:** `src/features/<area>/*`; route files in `src/app/**/page.tsx` are thin and render a feature
   component. Areas: `files` (FileBrowser over an `FsSource` adapter — vault or share — with capability-driven UI,
-  URL-addressed paths, virtualized list/grid, transfer manager), `shares`, `share` (anonymous recipient page),
+  URL-addressed paths, virtualized list/grid, transfer manager), `shares`, `share` (anonymous recipient page), `lockbox` (anonymous sealed-request page, `.claude/context/lockbox.md`),
   `health`, `vaults`, `access`, `account`, `credentials`, `cost`, `gateway`, `notifications`, `settings`, `auth`,
   `syncConflicts`, `recovery`, `devices`, `peers`, `mirrors`.
 
