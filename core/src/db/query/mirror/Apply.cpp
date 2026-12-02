@@ -349,6 +349,17 @@ std::vector<std::string> ApplyRows::applyVault(pqxx::work& txn, const uint32_t v
     txn.exec("UPDATE vault SET description = COALESCE($2, description), quota = COALESCE($3, quota), "
              "  owner_id = COALESCE($4, owner_id) WHERE id = $1",
              pqxx::params{vaultId, description, quota, owner});
+    // The core's identity checks (migration 178): a mirrored copy enforces what its core does.
+    if (const auto id = doc.find("identity"); id != doc.end() && id->is_object()) {
+        const auto flag = [&](const char* key) -> std::optional<bool> {
+            const auto f = id->find(key);
+            return f != id->end() && f->is_boolean() ? std::optional<bool>(f->get<bool>()) : std::nullopt;
+        };
+        txn.exec("UPDATE vault SET require_identity_check = COALESCE($2, require_identity_check), "
+                 "  identity_allow_s3 = COALESCE($3, identity_allow_s3), "
+                 "  identity_allow_shares = COALESCE($4, identity_allow_shares) WHERE id = $1",
+                 pqxx::params{vaultId, flag("required"), flag("allow_s3"), flag("allow_shares")});
+    }
     if (doc.contains("owner") && !owner) notes.push_back("owner: the core's owner has no account here");
     txn.exec("UPDATE mirror_vault SET vault_state = $2::jsonb, updated_at = CURRENT_TIMESTAMP WHERE vault_id = $1",
              pqxx::params{vaultId, doc.dump()});

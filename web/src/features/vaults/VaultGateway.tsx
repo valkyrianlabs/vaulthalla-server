@@ -11,6 +11,7 @@ import { EmptyState, QueryState } from '@/components/ui/State'
 import { ArrowUpRightFromSquareIcon, BucketIcon } from '@/components/ui/icons'
 import { formatDate, titleCase } from '@/lib/format'
 import { useCurrentVault } from '@/features/vaults/VaultShell'
+import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 
 interface Binding {
   bucket_name: string
@@ -31,6 +32,10 @@ export const VaultGateway = () => {
     select: d => ((d.buckets ?? []) as unknown as Binding[]).filter(b => Number(b.vault_id) === vault.id),
   })
   const status = useWs('s3.gateway.status', null, { enabled: canView, retry: false })
+  // The server's warning when a bound vault needs an identity check (design/core/identity-gates.md): shown here when
+  // this vault is the protected one and a bucket reaches it.
+  const warnings = useWs('s3.gateway.buckets.list', null, { enabled: canView, retry: false, select: d => d.warnings ?? [] })
+  const shownWarnings = vault.identity_check?.required && buckets.data?.length ? warnings.data : null
   const running = status.data?.status?.running
 
   const manage = (
@@ -58,6 +63,7 @@ export const VaultGateway = () => {
         </p>
         {manage}
       </div>
+      <IdentityWarnings warnings={shownWarnings} />
       <QueryState query={buckets}>
         {rows =>
           rows.length ? (

@@ -4,7 +4,15 @@
 
 #include "model_suites.hpp"
 
+#include "auth/identity/Gate.hpp"
+#include "auth/model/RefreshToken.hpp"
+#include "auth/model/TokenPair.hpp"
+#include "auth/stepup/StepUp.hpp"
+#include "identities/User.hpp"
 #include "mirror/versions/Versions.hpp"
+#include "ops/VaultIdentity.hpp"
+#include "protocols/ws/Router.hpp"
+#include "protocols/ws/Session.hpp"
 #include "ops/Mirrors.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/ws/handler/vault/Vaults.hpp"
@@ -146,6 +154,32 @@ void checkVaultModels(Checker& c) {
             "Vault", "storage.vault.get of an opaque_v1 vault whose apply stopped");
     c.check(Vaults::detailsJson({.vault = local, .sync = nullptr, .owner_name = "", .remote = "none"}), "Vault",
             "storage.vault.get of a local vault");
+
+    // A protected vault as a verified web session sees it (design/core/identity-gates.md), and vault.identity.set's
+    // answer with what it cut off.
+    {
+        auto prot = localVault();
+        prot->require_identity_check = true;
+        prot->identity_allow_s3 = true;
+        auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+        identities::UserState state;
+        state.name = "contract-identity";
+        session->user = identities::User::detached(4242, std::move(state));
+        session->tokens->refreshToken = std::make_shared<auth::model::RefreshToken>();
+        session->tokens->refreshToken->jti = "contract-models-identity";
+        auth::identity::grant(session, "test");
+        {
+            const auth::stepup::Scope scope(session);
+            c.check(json(*prot), "Vault", "protected vault, verified session");
+            c.check(ops::vault_identity::toJson({.vault = prot, .changed = true,
+                                                 .s3_credentials = {{.id = 3, .name = "backup", .access_key = "VHAK1",
+                                                                     .principal_user_id = 4242}},
+                                                 .share_links = {{.id = "l1", .name = "for alice"}, {.id = "l2", .name = std::nullopt}},
+                                                 .warnings = auth::identity::s3Warnings(*prot)}),
+                    "VaultIdentityAnswer", "vault.identity.set that cut off a credential and two links");
+        }
+        auth::identity::resetForTesting();
+    }
 
     // AccessibleVault (ops::vaults::toJson): an owned local vault reached several ways, an S3 vault reachable only
     // for management, and a super admin's row.

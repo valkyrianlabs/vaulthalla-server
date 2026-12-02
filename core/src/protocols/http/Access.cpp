@@ -1,5 +1,7 @@
 #include "protocols/http/Access.hpp"
 
+#include "auth/identity/Gate.hpp"
+
 #include "auth/session/Manager.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
@@ -326,6 +328,7 @@ Caller authenticate(const Request& req, const Params& params) {
         if (!*device || !(*device)->user || (*device)->closing() || !(*device)->user->authorizing())
             throw Unauthorized("Unauthorized: this device session has ended");
         caller.session = *device;
+        auth::identity::HttpLane::attach(caller.session);
         return caller;
     }
     try {
@@ -340,6 +343,7 @@ Caller authenticate(const Request& req, const Params& params) {
     } else if (!caller.session->user) {
         throw Unauthorized("Unauthorized: requires a user session");
     }
+    auth::identity::HttpLane::attach(caller.session);
     return caller;
 }
 

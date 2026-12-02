@@ -45,7 +45,10 @@ std::vector<WsEffect> effectTable() {
         {"auth.security.status", "read"},
         {"auth.sessions.list", "read"},
         {"auth.sessions.revoke", "destructive"},
+        {"auth.identity.lock", "write"},
+        {"auth.identity.status", "read"},
         {"auth.stepup.begin", "write"},
+        {"auth.stepup.cancel", "write"},
         {"auth.stepup.finish", "write"},
         {"auth.user.change_password", "write"},
         {"auth.user.delete", "destructive"},
@@ -418,6 +421,8 @@ std::vector<WsEffect> effectTable() {
         {"vault.remote.attach", "write"},
         {"vault.remote.detach", "destructive"},
         {"vault.remote.status", "read"},
+        {"vault.identity.set", "write"},
+        {"vault.identity.status", "read"},
         {"vault.storage.probe", "write"},
     };
 }

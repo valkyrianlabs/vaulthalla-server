@@ -22,6 +22,7 @@
 #include "platform/Durable.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/AccessHooks.hpp"
+#include "protocols/http/handler/Common.hpp"
 #include "protocols/http/upload/CreateClaim.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
@@ -128,6 +129,7 @@ struct HttpError final : std::runtime_error {
 }
 
 [[nodiscard]] Response errorFor(const request& req, const std::exception& e) {
+    if (auto refusal = handler::identityRefusal(req, e)) return std::move(*refusal);
     if (const auto* h = dynamic_cast<const HttpError*>(&e))
         return errorJson(req, h->st, h->code, h->what(), h->extra, h->etag, h->retryAfter);
     if (dynamic_cast<const access::Unauthorized*>(&e)) return errorJson(req, status::unauthorized, "unauthorized", e.what());

@@ -34,11 +34,15 @@ namespace vh::protocols::ws::core {
         } catch (const ops::NeedsConfirmation &e) {
             return {e.what(), nlohmann::json{{"code", e.code}}};
         } catch (const ops::StepUpRequired &e) {
-            return {e.what(), nlohmann::json{{"code", e.code},
-                                             {"family", e.family},
-                                             {"target", e.target ? nlohmann::json(*e.target) : nlohmann::json(nullptr)},
-                                             {"methods", e.methods},
-                                             {"max_age_seconds", e.max_age_seconds}}};
+            nlohmann::json data{{"code", e.code},
+                                {"family", e.family},
+                                {"target", e.target ? nlohmann::json(*e.target) : nlohmann::json(nullptr)},
+                                {"methods", e.methods},
+                                {"max_age_seconds", e.max_age_seconds}};
+            if (e.vault_id) data["vault_id"] = *e.vault_id;
+            return {e.what(), std::move(data)};
+        } catch (const ops::IdentityCheckPaused &e) {
+            return {e.what(), nlohmann::json{{"code", e.code}, {"retry_after_seconds", e.retry_after_seconds}}};
         } catch (const ops::RecoveryCooldown &e) {
             return {e.what(), nlohmann::json{{"code", e.code}, {"family", e.family},
                                              {"cooldown_until", e.cooldown_until}}};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -59,6 +60,8 @@ struct StepUpRequired : Refused {
     std::optional<std::string> target;
     std::vector<std::string> methods;
     long long max_age_seconds{};
+    // Family identity (auth/identity/Gate.hpp): the protected vault that asked (ws data.vault_id).
+    std::optional<uint32_t> vault_id{};
     StepUpRequired(std::string family_, std::optional<std::string> target_, std::vector<std::string> methods_,
                    const long long maxAgeSeconds, const std::string& text)
         : Refused("step_up_required", text), family(std::move(family_)), target(std::move(target_)),
@@ -74,6 +77,15 @@ struct RecoveryCooldown : Refused {
     long long cooldown_until{};
     RecoveryCooldown(std::string family_, const long long until, const std::string& text)
         : Refused("recovery_cooldown", text), family(std::move(family_)), cooldown_until(until) {}
+};
+
+// Identity checks are paused for this sign-in (auth/identity/Gate.hpp): five wrong answers within 15 minutes. Nothing
+// is signed out; the check can be tried again after retry_after_seconds. ws: ERROR {code: "identity_check_paused",
+// retry_after_seconds}.
+struct IdentityCheckPaused : Refused {
+    long long retry_after_seconds{};
+    IdentityCheckPaused(const long long retryAfter, const std::string& text)
+        : Refused("identity_check_paused", text), retry_after_seconds(retryAfter) {}
 };
 
 // The operation needs a person's explicit acceptance first (e.g. an encryption waiver over existing bucket data).

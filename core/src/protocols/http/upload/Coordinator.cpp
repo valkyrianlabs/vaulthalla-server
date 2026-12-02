@@ -1,4 +1,5 @@
 #include "protocols/http/upload/Coordinator.hpp"
+#include "auth/identity/Gate.hpp"
 
 #include "auth/session/Manager.hpp"
 #include "crypto/util/hash.hpp"
@@ -249,6 +250,7 @@ void enforceHumanWritePermission(
 ) {
     if (!session || !session->user) throw std::runtime_error("Upload requires a user session");
     if (!engine || !engine->vault) throw std::runtime_error("Upload storage engine is unavailable");
+    vh::auth::identity::HttpLane::attach(session);  // the vault identity check asks whose request this is
 
     const auto fusePath = engine->vaultPathToFusePath(vaultPath);
     if (!vh::rbac::resolver::Vault::has<vh::rbac::permission::vault::FilesystemAction>({

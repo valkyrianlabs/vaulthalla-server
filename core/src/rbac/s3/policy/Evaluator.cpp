@@ -16,7 +16,10 @@ using FsAction = permission::vault::FilesystemAction;
 bool principalHas(const S3PolicyRequest& request, const FsAction action) {
     if (!request.principal) return false;
     // Not on a vault held here as another server's copy: there the resolver answers from its core's grant alone.
-    if (request.principal->isSuperAdmin() && !vh::rbac::mirrored::find(request.vault_id))
+    // A super admin is not exempt from a vault's identity check (design/core/identity-gates.md): while one may apply,
+    // the resolver answers (true for a super admin, then the check).
+    if (request.principal->isSuperAdmin() && !vh::rbac::mirrored::find(request.vault_id) &&
+        !vh::auth::identity::mayApply())
         return true;
     return resolver::Vault::has<FsAction>({
         .user = request.principal,

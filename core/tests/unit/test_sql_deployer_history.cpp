@@ -1974,6 +1974,54 @@ TEST_F(SqlDeployerHistoryDb, ApprovalKeyReplaceMigration174IsAdditiveAndIdempote
     });
 }
 
+// 178 (identity checks on vaults): on a 177-era database with a vault, the file adds the three flags off, leaves the
+// vault as it was, carries them in the mirror's vault document and the vault trigger's column list, and a second run
+// changes nothing.
+TEST_F(SqlDeployerHistoryDb, VaultIdentityCheckMigration178IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "178_vault_identity_check.sql";
+        // 160's vault trigger, as a 177-era database has it, then the columns gone.
+        txn.exec("DROP TRIGGER IF EXISTS vh_mirror_track ON vault");
+        for (const auto* column : {"require_identity_check", "identity_allow_s3", "identity_allow_shares"})
+            txn.exec(std::string("ALTER TABLE vault DROP COLUMN IF EXISTS ") + column);
+        txn.exec("CREATE TRIGGER vh_mirror_track AFTER UPDATE ON vault FOR EACH ROW WHEN ((OLD.name, OLD.description, "
+                 "OLD.quota, OLD.owner_id, OLD.deleted_at) IS DISTINCT FROM (NEW.name, NEW.description, NEW.quota, "
+                 "NEW.owner_id, NEW.deleted_at)) EXECUTE FUNCTION vh_mirror_track_vault()");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_178_owner', 'x') "
+                                    "RETURNING id").one_field_ref().as<int>();
+        const auto vault = txn.exec("INSERT INTO vault (type, name, owner_id, mount_point, uid) VALUES ('local', "
+                                    "'claude_test_178_vault', $1, '0123456789ABCDEFGHJKMNPQRSTVWX178', "
+                                    "gen_random_uuid()) RETURNING id",
+                                    pqxx::params{owner}).one_field_ref().as<int>();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 178 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        const auto row = txn.exec("SELECT require_identity_check, identity_allow_s3, identity_allow_shares FROM vault "
+                                  "WHERE id = $1", pqxx::params{vault}).one_row();
+        EXPECT_FALSE(row[0].as<bool>()) << "off: no existing vault changes";
+        EXPECT_FALSE(row[1].as<bool>());
+        EXPECT_FALSE(row[2].as<bool>());
+        txn.exec("UPDATE vault SET require_identity_check = TRUE WHERE id = $1", pqxx::params{vault});
+        EXPECT_EQ(txn.exec("SELECT vh_mirror_vault_state($1) -> 'identity' ->> 'required'", pqxx::params{vault})
+                      .one_field_ref().as<std::string>(),
+                  "true") << "the mirror's vault document carries the flags";
+        EXPECT_NE(txn.exec("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'vault'::regclass AND "
+                           "tgname = 'vh_mirror_track'").one_field_ref().as<std::string>().find("require_identity_check"),
+                  std::string::npos) << "a change to them is logged for the mirror";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_TRUE(txn.exec("SELECT require_identity_check FROM vault WHERE id = $1", pqxx::params{vault})
+                        .one_field_ref().as<bool>()) << "a second run keeps what is set";
+    });
+}
+
 // 177 (a device registering its own first approval key): on a 176-era database with a device and its approval key, the
 // file widens registered_via by 'device_self', keeps the key as it was, still refuses anything else, and a second run
 // leaves exactly one CHECK.

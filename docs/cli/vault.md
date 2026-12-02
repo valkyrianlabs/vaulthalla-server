@@ -51,6 +51,7 @@ Replicated vaults (`vh vault join`, `vh vault leave`, `vh vault replica remove`)
 | `sync` | `<vault>` | `s` |  | Manage vault synchronization settings and operations. |
 | `recovery` |  |  |  | File recovery settings of a vault: local snapshots, local versioning and provider versioning (AWS S3, Backblaze B2) with its cost disclosure. |
 | `read-grant` |  | `read-grants` |  | Vault read grants: read-only S3 gateway and upstream credentials for a vault, handed to a backup orchestrator only as an OpenPGP message encrypted to a pinned recipient. |
+| `identity` |  |  |  | The vault's identity check: a person proves again who they are before its contents open. |
 
 ## `vh vault list`
 
@@ -928,3 +929,43 @@ vh vault read-grant revoke <grant>
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+## `vh vault identity`
+
+An optional identity check on one vault: before its contents open, the signed-in person proves again who they are (a
+passkey or password in the web console, the paired Mac's approval key in Vaulthalla Desktop). Off by default. Agents
+(MCP, scoped devices) can never pass it, and the node's FUSE mount hides a protected vault. See
+[Multi-factor sign-in](../admin/mfa.md) for the model and the node-wide switch.
+
+::docs-table[vh vault identity]{#vh-vault-identity-commands kind="commands" from="cli:vault identity" complete omit="join, leave, replica"}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `status` | `<vault>` | `info` | read | Show whether the vault's contents need an identity check (its own setting, or auth.identity_check.all_vaults for every vault), and whether the S3 gateway and share links may still reach it. |
+| `set` | `<vault>` |  | write | Turn the vault's identity check on or off. |
+
+### `vh vault identity status`
+
+::usage[vh vault identity status <vault> [--owner <id|name>] [--json]]
+
+::docs-table[vh vault identity status]{kind="options" from="cli:vault identity status" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name) |
+| `--json` | `-j` | `flag` |  | Output in JSON format |
+
+### `vh vault identity set`
+
+Turning the check on needs nothing more. Turning it off, or letting the S3 gateway or share links reach a protected
+vault, needs an identity-verified session, so do that in the web console or Vaulthalla Desktop. The S3 gateway and
+share links bypass the identity check and are not recommended for protected vaults.
+
+::usage[vh vault identity set <vault> [--required on|off] [--allow-s3 on|off] [--allow-shares on|off] [--owner <id|name>] [--json]]
+
+::docs-table[vh vault identity set]{kind="options" from="cli:vault identity set" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--required` |  | `on\|off` |  | The identity check: on or off |
+| `--allow-s3` |  | `on\|off` |  | Let the S3 gateway reach the protected vault: on or off |
+| `--allow-shares` |  | `on\|off` |  | Let share links be made for and used on the protected vault: on or off |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name) |
+| `--json` | `-j` | `flag` |  | Output in JSON format |

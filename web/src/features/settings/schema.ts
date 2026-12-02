@@ -209,7 +209,8 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'auth',
     label: 'Security',
-    description: 'Sign-in session lifetimes, multi-factor sign-in (MFA) and the passkey (WebAuthn) relying party.',
+    description:
+      'Sign-in session lifetimes, multi-factor sign-in (MFA), identity checks before protected vaults open, and the passkey (WebAuthn) relying party.',
     fields: [
       { key: 'access_token_expiry_minutes', label: 'Access token lifetime', type: int('minutes', 1) },
       { key: 'refresh_token_expiry_days', label: 'Refresh token lifetime', type: int('days', 1) },
@@ -259,6 +260,28 @@ export const SECTIONS: SectionDef[] = [
             label: 'Confirmation lasts',
             hint: 'How long confirming a sensitive change (step-up) covers similar changes in that tab.',
             type: int('seconds', 60, 900),
+          },
+        ],
+      },
+      {
+        // auth.identity_check.* (core IdentityCheckConfig; design/core/identity-gates.md). Off by default. A vault opts in
+        // under its own Settings › Identity check; this protects every vault. Turning it off needs an identity check.
+        key: 'identity_check',
+        label: 'Identity checks before protected vaults open',
+        fields: [
+          {
+            key: 'all_vaults',
+            label: 'Require an identity check for every vault',
+            hint: 'People confirm it’s them (a passkey, or their password and code) before any vault’s files open; agents can’t open them. One vault at a time: its Settings › Identity check.',
+            type: bool,
+            changeWarning:
+              'The S3 gateway and share links stop reaching vaults that don’t allow them. Turning this off asks you to confirm it’s you.',
+          },
+          {
+            key: 'idle_seconds',
+            label: 'Protected vaults lock after',
+            hint: 'Idle time after the last use of a protected vault before it asks again. Locking or signing out ends it at once.',
+            type: int('seconds', 60, 86400),
           },
         ],
       },

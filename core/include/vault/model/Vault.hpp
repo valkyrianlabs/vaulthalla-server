@@ -31,6 +31,11 @@ struct Vault {
     std::filesystem::path mount_point;
     bool allow_fs_write{false};
     bool is_active{true};
+    // Identity checks (migration 178; auth/identity/Gate.hpp): the contents open only to a session that passed an
+    // identity check on this node (never an agent); the S3 gateway and share links reach it only when allowed.
+    bool require_identity_check{false};
+    bool identity_allow_s3{false};
+    bool identity_allow_shares{false};
     std::time_t created_at{};
 
     Vault() = default;

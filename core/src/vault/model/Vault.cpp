@@ -5,6 +5,7 @@
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/Table.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "auth/identity/Gate.hpp"
 
 #include <nlohmann/json.hpp>
 #include <pqxx/row>
@@ -161,7 +162,12 @@ Vault::Vault(pqxx::row_ref row)
       mount_point(std::filesystem::path(row["mount_point"].as<std::string>())),
       allow_fs_write(row["allow_fs_write"].as<bool>()),
       is_active(row["is_active"].as<bool>()),
-      created_at(parsePostgresTimestamp(row["created_at"].c_str())) {}
+      require_identity_check(try_get<bool>(row, "require_identity_check").value_or(false)),
+      identity_allow_s3(try_get<bool>(row, "identity_allow_s3").value_or(false)),
+      identity_allow_shares(try_get<bool>(row, "identity_allow_shares").value_or(false)),
+      created_at(parsePostgresTimestamp(row["created_at"].c_str())) {
+    if (require_identity_check) vh::auth::identity::noteProtectedVault();
+}
 
 void vh::vault::model::to_json(nlohmann::json& j, const Vault& v) {
     j = {
@@ -180,7 +186,9 @@ void vh::vault::model::to_json(nlohmann::json& j, const Vault& v) {
         {"created_at", timestampToString(v.created_at)},
         // The vault's uid (26 base32 symbols), as recovery kits, the bucket's layout hint and managed storage name it:
         // an identifier, not a secret, and it gives no access.
-        {"vault_uid", v.uid ? nlohmann::json(vl::keykit::toBase32(*v.uid)) : nlohmann::json(nullptr)}
+        {"vault_uid", v.uid ? nlohmann::json(vl::keykit::toBase32(*v.uid)) : nlohmann::json(nullptr)},
+        // Whether its contents need an identity check, and the calling session's state (auth/identity/Gate.hpp).
+        {"identity_check", vh::auth::identity::describe(v)}
     };
 }
 

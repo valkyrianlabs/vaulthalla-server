@@ -403,6 +403,11 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"export_vault_mismatch", {"vault.recover"}}, {"recovery_material_mismatch", {"vault.recover"}},
         {"no_key_material", {"vault.recover"}}, {"vault_unknown", {"vault.recover"}},
         {"protocol_unsupported", {"meta.hello"}},
+        // design/core/identity-gates.md: identity checks (auth::identity, ops::vault_identity, share::Manager).
+        {"identity_check_paused", {"auth.stepup.begin", "auth.stepup.finish", "device.approval.challenge",
+                                   "device.approval.request", "device.approval.submit", "vault.identity.set"}},
+        {"identity_check_required_person", {"vault.identity.set"}},
+        {"identity_check_shares_not_allowed", {"share.link.create"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).
         {"lockbox_disabled", {"lockbox.create", "lockbox.public.open", "lockbox.public.submit"}},
         {"lockbox_template_invalid", {"lockbox.create"}}, {"lockbox_opener_invalid", {"lockbox.create"}},

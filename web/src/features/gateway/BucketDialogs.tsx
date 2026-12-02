@@ -13,6 +13,7 @@ import { useCredentialList } from '@/features/credentials/useCredentials'
 import { BUCKET_MODES, bucketNameProblem } from '@/features/gateway/model'
 import { refreshBuckets, useVaultOptions } from '@/features/gateway/queries'
 import { CheckRow } from '@/features/gateway/CheckRow'
+import { IdentityWarnings, S3_IDENTITY_WARNING } from '@/features/vaults/identity/IdentityWarnings'
 import { UPSTREAM_ENCRYPTION_NEW } from '@/features/vaults/encryptionCopy'
 import type { S3GatewayBucketBindMode } from '@/models/s3Gateway'
 
@@ -130,6 +131,7 @@ const BindDialog = ({ onClose }: { onClose: () => void }) => {
             ))}
           </Select>
         </Field>
+        {vault?.protected ? <IdentityWarnings warnings={[S3_IDENTITY_WARNING]} /> : null}
         <CheckRow
           id="gw-bind-exclusive"
           label="Gateway only"

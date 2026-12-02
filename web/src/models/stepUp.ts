@@ -13,6 +13,7 @@ export type StepUpFamily =
   | 'settings'
   | 'data.destroy'
   | 'connector.trust'
+  | 'identity'
 
 export type StepUpMethod = 'webauthn' | 'password_totp' | 'password'
 
@@ -21,6 +22,10 @@ export interface StepUpRequest {
   target: string | null
   methods: StepUpMethod[] // empty: nothing this session can answer with (a device, an agent, or no factor for it)
   max_age_seconds: number
+  // Family identity (design/core/identity-gates.md): the protected vault being opened, and, when wrong answers paused
+  // the check (identity_check_paused), how long until it can be tried again.
+  vault_id: number | null
+  paused_for: number | null
 }
 
 const FAMILIES: readonly StepUpFamily[] = [
@@ -32,13 +37,18 @@ const FAMILIES: readonly StepUpFamily[] = [
   'settings',
   'data.destroy',
   'connector.trust',
+  'identity',
 ]
 const METHODS: readonly StepUpMethod[] = ['webauthn', 'password_totp', 'password']
 
 // The refusal's data, when it is a step-up refusal (a narrow guard: refusal data is not in the generated contract).
+// identity_check_paused (five wrong identity answers) reads as an identity request that can't be answered yet.
 export const readStepUp = (code: string | undefined, data: unknown): StepUpRequest | null => {
-  if (code !== 'step_up_required' || !data || typeof data !== 'object') return null
+  if ((code !== 'step_up_required' && code !== 'identity_check_paused') || !data || typeof data !== 'object') return null
   const r = data as Record<string, unknown>
+  const positive = (value: unknown) => (typeof value === 'number' && value > 0 ? value : null)
+  if (code === 'identity_check_paused')
+    return { family: 'identity', target: null, methods: [], max_age_seconds: 600, vault_id: positive(r.vault_id), paused_for: positive(r.retry_after_seconds) ?? 900 }
   if (!FAMILIES.includes(r.family as StepUpFamily)) return null
   const methods = Array.isArray(r.methods) ? r.methods.filter((m): m is StepUpMethod => METHODS.includes(m as StepUpMethod)) : []
   return {
@@ -46,6 +56,8 @@ export const readStepUp = (code: string | undefined, data: unknown): StepUpReque
     target: typeof r.target === 'string' ? r.target : null,
     methods,
     max_age_seconds: typeof r.max_age_seconds === 'number' ? r.max_age_seconds : 300,
+    vault_id: r.family === 'identity' ? positive(r.vault_id) : null,
+    paused_for: null,
   }
 }
 
@@ -59,6 +71,18 @@ export const STEP_UP_ACTION: Readonly<Record<StepUpFamily, string>> = {
   settings: 'Change server settings',
   'data.destroy': 'Permanently remove data',
   'connector.trust': 'Let an app connect to this server remotely',
+  identity: 'Open a protected vault',
+}
+
+// The commands whose identity refusal changes a gate rather than opening a vault's contents: dismissing their check
+// stays on the page.
+const IDENTITY_CHANGES = new Set(['vault.identity.set', 'settings.update'])
+export const identityOpensVault = (command: string | undefined): boolean => !command || !IDENTITY_CHANGES.has(command)
+
+// "try again in 12 minutes" for a paused identity check.
+export const identityPausedText = (seconds: number): string => {
+  const minutes = Math.max(1, Math.ceil(seconds / 60))
+  return `Too many failed identity checks. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}. You are still signed in.`
 }
 
 // The dialog's sentence for one request. Linking two servers asks for the device.trust family too (bound to the
@@ -67,8 +91,9 @@ export const STEP_UP_ACTION: Readonly<Record<StepUpFamily, string>> = {
 // (data.destroy, mirror.cancel:<vault>); taking over as a vault's core may leave the old core's last changes behind
 // (data.destroy, mirror.takeover:<vault>); relinking decides which server's data is the vault's truth (keys,
 // mirror.relink:<vault>).
-export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>): string => {
+export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, command?: string): string => {
   const target = request.target ?? ''
+  if (request.family === 'identity' && !identityOpensVault(command)) return 'Change a protected vault’s identity check'
   if (request.family === 'device.trust' && target.startsWith('peer.')) return 'Link this server with another server'
   if (request.family === 'keys' && target.startsWith('mirror.add:')) return 'Give a linked server this vault’s keys'
   if (request.family === 'keys' && target.startsWith('mirror.relink:')) return 'Relink a vault with a linked server'
@@ -83,6 +108,10 @@ export const isTargetBound = (family: StepUpFamily): boolean =>
 
 export const stepUpWindowText = (request: StepUpRequest): string => {
   if (isTargetBound(request.family)) return 'This confirms this one change.'
+  if (request.family === 'identity') {
+    const minutes = Math.max(1, Math.round(request.max_age_seconds / 60))
+    return `Protected vaults stay open while you use them, and ask again after ${minutes} minute${minutes === 1 ? '' : 's'} idle.`
+  }
   const minutes = Math.max(1, Math.round(request.max_age_seconds / 60))
   return `Similar changes in the next ${minutes} minute${minutes === 1 ? '' : 's'} won’t ask again.`
 }

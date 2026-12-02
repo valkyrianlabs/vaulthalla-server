@@ -253,7 +253,15 @@ std::vector<WsModel> adminSettingsModels() {
          integer("pool_size").desc("Pooled connections, read at startup; kept within 4..256.")}));
     out.push_back(model("AuthConfig", "auth.* (Config.cpp to_json(AuthConfig)); the JWT secret is never part of it.",
         {uinteger("access_token_expiry_minutes"), uinteger("refresh_token_expiry_days"),
-         object("webauthn", "WebAuthnConfig").opt(), object("mfa", "MfaConfig").opt()}));
+         object("webauthn", "WebAuthnConfig").opt(), object("mfa", "MfaConfig").opt(),
+         object("identity_check", "IdentityCheckConfig").opt()}));
+    out.push_back(model("IdentityCheckConfig",
+        "auth.identity_check.* (Config.cpp to_json(AuthConfig); design/core/identity-gates.md): identity checks before "
+        "protected vaults open. Turning all_vaults off needs the caller's session to be identity verified.",
+        {uinteger("idle_seconds").min(60).max(86400).opt().desc(
+             "How long one identity check lasts on a session without using a protected vault (sliding)."),
+         boolean("all_vaults").opt().desc("Every vault's contents need an identity check, not only the vaults that "
+                                          "ask for one (vault.identity.set).")}));
     out.push_back(model("MfaConfig",
         "auth.mfa.* (Config.cpp to_json(MfaConfig), #359, #360): multi-factor authentication settings. Changing policy, "
         "the admin flags or auth.webauthn.rp_id is audited (auth.mfa.policy.change); weakening them is mailed to "

@@ -144,6 +144,13 @@ auth:
     admin_device_bound_only: false
     recovery_cooldown_hours: 24
     step_up_ttl_seconds: 300
+  # Identity checks: a protected vault opens only after the person proves again who they are (a passkey, password and
+  # authenticator code, or the paired Mac's approval key). Agents (MCP, scoped devices) never open one. Vaults opt in
+  # one by one (vh vault identity set <vault> --required on); all_vaults protects every vault.
+  #   idle_seconds: how long one check lasts without using a protected vault (60..86400).
+  identity_check:
+    idle_seconds: 600
+    all_vaults: false
 
 
 # === 🔃 SYNC SETTINGS ===

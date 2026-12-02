@@ -1,3 +1,5 @@
+import type { WsModels } from '@/util/generated/wsContract'
+
 export type VaultType = 'local' | 's3'
 export type S3BudgetPreset = 'conservative' | 'balanced' | 'bulk' | 'unlimited' | 'custom'
 export type RemoteSyncStrategy = 'cache' | 'sync' | 'mirror'
@@ -40,6 +42,8 @@ interface IVault {
   owner: string
   is_active: boolean
   created_at: string
+  // design/core/identity-gates.md: whether the vault's contents need an identity check, and this session's state.
+  identity_check?: WsModels['VaultIdentityCheck']
 }
 
 interface ILocalDisk extends IVault {
@@ -71,6 +75,7 @@ export class Vault implements IVault {
   owner: string = ''
   is_active: boolean = true
   created_at: string = new Date().toISOString()
+  identity_check?: WsModels['VaultIdentityCheck']
 
   constructor(data?: Partial<IVault>) {
     if (data) Object.assign(this, data)

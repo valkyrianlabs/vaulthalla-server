@@ -4,6 +4,7 @@
 #include "ops/BackupGrants.hpp"
 
 #include "audit/Trail.hpp"
+#include "auth/identity/Gate.hpp"
 #include "auth/mfa/Passkeys.hpp"
 #include "auth/mfa/Policy.hpp"
 #include "auth/mfa/Recovery.hpp"
@@ -286,8 +287,9 @@ Challenge challenge(const std::shared_ptr<protocols::ws::Session>& session, cons
         stepup::requireNoCooldown(caller.user->id, family);
     if (!stepup::deviceApprovalMaySatisfy(family))
         throw ops::Refused("console_approval_required",
-                           "A device's approval key can approve only keys and device.trust; ask for a console "
-                           "approval (device.approval.request) instead");
+                           "A device's approval key can approve only keys, device.trust and identity; ask for a "
+                           "console approval (device.approval.request) instead");
+    if (family == stepup::Family::Identity) identity::requireNotPaused(session);
     const auto bound = approvalTarget(family, target).value_or(std::string{});
     if (!liveApprovalKey(caller.row_id))
         throw ops::Refused("approval_key_unavailable", "This device has no approval key registered here");
@@ -333,7 +335,23 @@ Submitted submit(const std::shared_ptr<protocols::ws::Session>& session, const s
     if (signature.empty() || signature.size() > 80 ||
         !device::crypto::verifyEcdsaP256Sha256(key->public_key_spki, payload, signature)) {
         failed("bad_signature", audit::Outcome::Failure);
+        // design/core/identity-gates.md: a wrong identity answer counts toward the pause (and never signs out).
+        if (taken->family == stepup::Family::Identity)
+            if (const auto f = identity::fail(session, stepup::kDeviceApprovalMethod); f.paused_for)
+                throw ops::IdentityCheckPaused(f.paused_for->count(),
+                                               "Too many failed identity checks: try again in 15 minutes");
         throw ops::Invalid("The approval signature does not verify under this device's approval key");
+    }
+    if (taken->family == stepup::Family::Identity) {
+        // Not a Grant: the device's sign-in is identity verified (every protected vault, its HTTP lanes too).
+        identity::grant(session, stepup::kDeviceApprovalMethod);
+        audit::record({.action = "device.approval.submit", .actor_id = caller.user->id, .actor = caller.user->name(),
+                       .details = {{"family", familyName}, {"target", taken->target}, {"device", caller.row_id},
+                                   {"method", std::string(stepup::kDeviceApprovalMethod)}}},
+                      "[auth::approval] " + caller.user->name() +
+                          " passed an identity check with the device's approval key");
+        return {.family = taken->family, .target = taken->target,
+                .expires_at = ApprovalClock::now() + identity::idle()};
     }
 
     // #360: a cooldown that started after the challenge holds the grant back too (the same #362 exception).
@@ -448,6 +466,7 @@ Approval request(const std::shared_ptr<protocols::ws::Session>& session, const s
                  const std::optional<std::string>& target, const std::string& summary) {
     const auto caller = approvalDeviceCaller(session);
     stepup::requireNoCooldown(caller.user->id, family);  // #360 (D4)
+    if (family == stepup::Family::Identity) identity::requireNotPaused(session);
     const auto bound = approvalTarget(family, target);
     const auto text = device::normalizeDisplayText(summary, kMaxSummaryCodePoints);
     if (!text)
@@ -506,10 +525,14 @@ Approval status(const std::shared_ptr<protocols::ws::Session>& session, const st
         throw ops::NotFound("no such approval request on this session (it may have expired)");
     auto& a = it->second;
     if (a.state == State::Approved && !a.granted) {
-        // The grant goes to the session that asked, once, with the same binding rules as a web session's.
-        session->stepUp().addGrant({.user_id = a.user_id, .refresh_jti = {}, .family = a.family, .target = a.target,
-                                    .method = std::string(stepup::kConsoleApprovalMethod),
-                                    .expires_at = now + stepup::ttl()});
+        // The grant goes to the session that asked, once, with the same binding rules as a web session's; an
+        // identity approval verifies the device's sign-in instead (design/core/identity-gates.md).
+        if (a.family == stepup::Family::Identity)
+            identity::grant(session, stepup::kConsoleApprovalMethod);
+        else
+            session->stepUp().addGrant({.user_id = a.user_id, .refresh_jti = {}, .family = a.family,
+                                        .target = a.target, .method = std::string(stepup::kConsoleApprovalMethod),
+                                        .expires_at = now + stepup::ttl()});
         a.granted = true;
     }
     return a;

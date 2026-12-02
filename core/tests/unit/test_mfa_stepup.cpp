@@ -37,7 +37,7 @@ TEST(StepUpFamilies, NamesTargetsAndWhatMaySatisfyThem) {
         EXPECT_EQ(parseFamily(name), f) << name;
     }
     EXPECT_EQ(names, (std::set<std::string>{"keys", "device.trust", "account.credentials", "identity.admin", "secrets",
-                                             "settings", "data.destroy", "connector.trust"}));
+                                             "settings", "data.destroy", "connector.trust", "identity"}));
     EXPECT_FALSE(parseFamily("everything"));
     for (const auto f : {Family::Keys, Family::DeviceTrust, Family::DataDestroy, Family::ConnectorTrust}) {
         EXPECT_TRUE(targetBound(f)) << to_string(f);
@@ -55,6 +55,11 @@ TEST(StepUpFamilies, NamesTargetsAndWhatMaySatisfyThem) {
     EXPECT_TRUE(deviceApprovalMaySatisfy(Family::DeviceTrust));
     EXPECT_FALSE(deviceApprovalMaySatisfy(Family::DataDestroy));
     EXPECT_FALSE(deviceApprovalMaySatisfy(Family::ConnectorTrust)) << "a connector is a person's console decision";
+    // design/core/identity-gates.md: family-wide, the password alone for an account without MFA (D3), and the paired
+    // device's approval key may answer it.
+    EXPECT_FALSE(targetBound(Family::Identity));
+    EXPECT_TRUE(passwordMaySatisfy(Family::Identity));
+    EXPECT_TRUE(deviceApprovalMaySatisfy(Family::Identity));
 }
 
 TEST(StepUpGrants, AGrantServesOnlyItsBindingFamilyTargetAndWindow) {

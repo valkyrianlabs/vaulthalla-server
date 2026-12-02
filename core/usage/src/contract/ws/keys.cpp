@@ -213,6 +213,42 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .client_timeout = std::chrono::milliseconds(60'000),
     });
 
+    // design/core/identity-gates.md: a vault's identity check (ops/VaultIdentity.hpp).
+    out.push_back({
+        .command = "vault.identity.status",
+        .description = "Whether the vault's contents need an identity check and whether the S3 gateway and share links "
+                       "may still reach it. While the vault is not protected, cut_off lists what turning the check on (with "
+                       "its current allowances) would cut off. The vault's admin View permission.",
+        .payload = {vaultId()},
+        .response = modelFields("VaultIdentityAnswer"),
+        .refusal_codes = {"denied", "invalid", "not_found", "unauthorized"},
+        .response_model = "VaultIdentityAnswer",
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "vault.identity.set",
+        .description = "Turn the vault's identity check on or off and say whether the S3 gateway and share links may "
+                       "still reach it while it is protected (all default off). While protected, listing, reading or "
+                       "writing its contents answers step_up_required {family: identity, vault_id} until the session "
+                       "passed an identity check; agents get identity_check_required_person; FUSE hides it. The vault's "
+                       "admin Edit permission. Turning it on needs nothing more; turning it off, or allowing the S3 "
+                       "gateway or share links on a protected vault, needs this session to be identity verified "
+                       "(step_up_required identity otherwise). The answer lists the gateway credentials and share links "
+                       "the change cut off, and warnings when S3 or share links are allowed on the protected vault. "
+                       "read_only on a vault held as another server's copy (the core's setting, carried by the "
+                       "mirror).",
+        .payload = {vaultId(), boolean("required").opt().nullable(), boolean("allow_s3").opt().nullable(),
+                    boolean("allow_shares").opt().nullable()},
+        .response = modelFields("VaultIdentityAnswer"),
+        // step_up_required {family: identity} comes from the vault identity check (capability auth.identity_check),
+        // not a step-up annotation: it is not declared here, as on every command that reaches a vault's contents.
+        .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "identity_check_paused",
+                          "identity_check_required_person"},
+        .response_model = "VaultIdentityAnswer",
+        .client_timeout = kDefaultTimeout,
+    });
+
     {
         const auto remoteRefusals = [](std::vector<std::string> extra) {
             auto codes = opsRefusals();

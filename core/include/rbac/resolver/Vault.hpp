@@ -23,6 +23,8 @@
 #include "fs/model/Path.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/Mirrored.hpp"
+#include "auth/identity/Gate.hpp"
+#include "rbac/permission/vault/Filesystem.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -233,13 +235,23 @@ namespace vh::rbac::resolver {
             return true;
         }
 
-    public:
+        // design/core/identity-gates.md: after RBAC granted a filesystem action, the vault's identity check
+        // (auth::identity::admit, the one decision) for the caller in context. Nothing to look at while no vault is
+        // protected and the node-wide switch is off.
         template<typename EnumT>
-        static bool has(vault::Context<EnumT> &&ctx) {
-            if (!ctx.isValid()) return false;
-            // A deactivated or deleted account (a tombstone still held somewhere) authorizes nothing.
-            if (!ctx.user->authorizing()) return false;
+        static bool identityAdmits(const vault::Context<EnumT> &ctx) {
+            if constexpr (!std::is_same_v<EnumT, permission::vault::FilesystemAction>) return true;
+            else {
+                if (!vh::auth::identity::mayApply()) return true;
+                const auto engine = resolveEngine(ctx.vault_id, ctx.path, ctx.entry);
+                // No engine: the RBAC answer above already had none to decide on; nothing more to gate.
+                if (!engine || !engine->vault) return true;
+                return vh::auth::identity::admit(*engine->vault);
+            }
+        }
 
+        template<typename EnumT>
+        static bool hasByRbac(vault::Context<EnumT> &ctx) {
             // While no vault is held as another server's copy (every server that mirrors nothing) this costs one
             // atomic load and everything below is as it always was. Otherwise the vault is resolved first, super
             // admins included, so that a mirrored one answers from its grant alone.
@@ -278,9 +290,27 @@ namespace vh::rbac::resolver {
             return checkPermissions(ctx.user, resolved, ctx);
         }
 
+    public:
+        template<typename EnumT>
+        static bool has(vault::Context<EnumT> &&ctx) {
+            if (!ctx.isValid()) return false;
+            // A deactivated or deleted account (a tombstone still held somewhere) authorizes nothing.
+            if (!ctx.user->authorizing()) return false;
+            if (!hasByRbac(ctx)) return false;
+            return identityAdmits(ctx);
+        }
+
         template<typename EnumT>
         static bool has(const vault::Context<EnumT> &ctx) {
             return has(vault::Context<EnumT>{ctx});
+        }
+
+        // What RBAC alone grants, before the vault's identity check. Only for saying what a caller could reach once
+        // checked (the accessible-vault list shows a protected vault with its lock state); never an access decision.
+        template<typename EnumT>
+        static bool grantsBeforeIdentityCheck(vault::Context<EnumT> ctx) {
+            if (!ctx.isValid() || !ctx.user->authorizing()) return false;
+            return hasByRbac(ctx);
         }
 
         template<typename... ContextTs>

@@ -1,4 +1,5 @@
 #include "protocols/http/Session.hpp"
+#include "auth/identity/Gate.hpp"
 #include "platform/Durable.hpp"
 #include "protocols/device/Scope.hpp"
 #include "device/ScopeAudit.hpp"
@@ -424,6 +425,9 @@ model::preview::Response Session::route(request&& req) {
 bool Session::serve(HeaderParser& parser) {
     log::Registry::http()->debug("[Session] Request headers: {}", parser.get().target());
 
+    // design/core/identity-gates.md: whose request this is, for the vault identity check (access::authenticate attaches
+    // the session it resolves).
+    const auth::identity::HttpLane identityLane;
     // The device listener: only its lanes, only for a paired device, always as that device's user.
     std::optional<access::DevicePrincipalScope> principalScope;
     std::optional<log::AuditOrigin> origin;

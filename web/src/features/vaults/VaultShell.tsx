@@ -24,6 +24,7 @@ import { formatDate, titleCase } from '@/lib/format'
 import { useCredentials, useUserNames, useVault, useVaultId } from '@/features/vaults/hooks'
 import { providerLabel, type VaultDetail } from '@/features/vaults/model'
 import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 const VaultContext = createContext<VaultDetail | null>(null)
 
@@ -144,6 +145,7 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
               <Badge tone="neutral">Active</Badge>
             )}
             <Badge tone="accent">{providerLabel(vault, credentials.data)}</Badge>
+            <IdentityLockState check={vault.identity_check} />
             {vault.type === 's3' && vault.bucket ? (
               <Badge className="font-mono">{vault.bucket}</Badge>
             ) : null}

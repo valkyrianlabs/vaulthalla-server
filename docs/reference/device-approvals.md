@@ -28,13 +28,19 @@ paired device's session answers `step_up_required` with `methods` saying how thi
 ::docs-table[Approval methods]{kind="generic"}
 | Method | What it is | Families |
 | --- | --- | --- |
-| `device_approval` | A signature by the device's **approval key** over a server challenge | `keys`, `device.trust` (the key-backup grant commands are `device.trust`) |
+| `device_approval` | A signature by the device's **approval key** over a server challenge | `keys`, `device.trust` (the key-backup grant commands are `device.trust`), `identity` |
 | `console_approval` | A person approves the device's request in the web console **with a passkey** | any family |
 
 Either way the approval becomes a grant on **the device session that asked**, never on another session, for the
 family and (for `keys`, `device.trust` and `data.destroy`) the exact target the refusal named. A target-bound grant is
 spent by one use; every grant ends after `auth.mfa.step_up_ttl_seconds` (300 by default) or with the session. The
 device then sends the refused request again.
+
+The `identity` family is different: it answers a protected vault's identity check
+([Multi-Factor Sign-In](/admin/mfa#identity-checks-on-vaults)). The approval leaves no grant; it marks the device's
+whole sign-in identity verified (every protected vault, every session and HTTP lane of the device) until it goes unused
+for `auth.identity_check.idle_seconds` or Desktop calls `auth.identity.lock`. Its challenge takes no target. Five wrong
+answers within 15 minutes pause identity checks for 15 minutes (`identity_check_paused`); nothing is signed out.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::

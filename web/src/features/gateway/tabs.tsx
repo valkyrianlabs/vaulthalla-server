@@ -25,6 +25,7 @@ import {
 } from '@/features/gateway/model'
 import {
   refreshBuckets,
+  useBucketWarnings,
   useBuckets,
   useGatewayBudgetStatus,
   useGatewayCredentials,
@@ -35,6 +36,7 @@ import {
 } from '@/features/gateway/queries'
 import type { BucketDialogKind } from '@/features/gateway/BucketDialogs'
 import { CopyField } from '@/features/gateway/CopyField'
+import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 
 // ---- buckets ----------------------------------------------------------------------------------------------------
 
@@ -57,6 +59,7 @@ const unbind = async (b: BucketBinding) => {
 export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) => void }) => {
   const can = useGatewayPerms()
   const buckets = useBuckets()
+  const bucketWarnings = useBucketWarnings()
   const vaults = useVaultOptions()
   const columns: Column<BucketBinding>[] = [
     {
@@ -140,6 +143,7 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
         : null
       }>
       <div data-testid="s3-gateway-section-bucket-bindings-routing">
+        <IdentityWarnings warnings={bucketWarnings.data} className="mb-3" />
         <QueryState query={buckets}>
           {rows =>
             rows.length === 0 ?

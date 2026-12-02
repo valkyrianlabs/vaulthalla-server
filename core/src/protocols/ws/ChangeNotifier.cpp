@@ -1,11 +1,14 @@
 #include "protocols/ws/ChangeNotifier.hpp"
 
+#include "auth/identity/Gate.hpp"
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/FsChanges.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "vault/model/Vault.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -22,6 +25,24 @@ nlohmann::json changedEvent(const uint32_t vaultId, const uint64_t revision, con
     nlohmann::json data = {{"vault_id", vaultId}, {"revision", revision}};
     if (!subscribed) data["subscribed"] = false;
     return {{"command", "fs.changed"}, {"data", std::move(data)}};
+}
+
+// RBAC alone decides who follows a vault (subscribe, revalidate); a protected vault's identity check is applied per
+// push (notifierMayPush), so a session that verifies later gets that vault's pushes without subscribing again.
+bool notifierCanFollow(const std::shared_ptr<identities::User>& user, const uint32_t vaultId) {
+    const auth::identity::FollowScope following;
+    return ops::fs_changes::canFollow(user, vaultId);
+}
+
+// design/core/identity-gates.md: a protected vault's changes go only to a session verified for it at the moment of
+// the push (identity verified, not locked, not idle past auth.identity_check.idle_seconds); the others get nothing
+// and catch up with fs.changes.list once verified.
+bool notifierMayPush(const std::shared_ptr<Session>& session, const uint32_t vaultId) {
+    if (!auth::identity::mayApply()) return true;
+    const auto& storage = runtime::Deps::get().storageManager;
+    const auto engine = storage ? storage->getEngine(vaultId) : nullptr;
+    if (!engine || !engine->vault) return true;  // a vault that is gone: revalidation drops it
+    return auth::identity::pushesTo(session, *engine->vault);
 }
 
 std::vector<uint32_t> keysOf(const std::map<uint32_t, bool>& vaults) {
@@ -49,7 +70,7 @@ ChangeNotifier::SubscribeResult ChangeNotifier::subscribe(const std::shared_ptr<
     for (const auto vaultId : std::set(vaultIds.begin(), vaultIds.end())) {
         const auto& storage = runtime::Deps::get().storageManager;
         if (!storage || !storage->getEngine(vaultId)) out.refused.push_back({.vault_id = vaultId, .code = "not_found"});
-        else if (!ops::fs_changes::canFollow(user, vaultId)) out.refused.push_back({.vault_id = vaultId, .code = "denied"});
+        else if (!notifierCanFollow(user, vaultId)) out.refused.push_back({.vault_id = vaultId, .code = "denied"});
         else accepted.push_back(vaultId);
     }
 
@@ -156,7 +177,7 @@ void ChangeNotifier::revalidate(const bool all) {
                 continue;
             }
             v->second = false;
-            if (ops::fs_changes::canFollow(session->user, v->first)) {
+            if (notifierCanFollow(session->user, v->first)) {
                 ++v;
                 continue;
             }
@@ -183,7 +204,8 @@ void ChangeNotifier::flush() {
             else d = sub.dropped.erase(d);
         }
         for (auto p = sub.pending.begin(); !full && p != sub.pending.end();) {
-            if (!deliver(session, changedEvent(p->first, p->second, true))) full = true;
+            if (!notifierMayPush(session, p->first)) p = sub.pending.erase(p);  // withheld, not held: nothing owed
+            else if (!deliver(session, changedEvent(p->first, p->second, true))) full = true;
             else p = sub.pending.erase(p);
         }
         if (sub.vaults.empty() && sub.dropped.empty()) it = subscriptions_.erase(it);

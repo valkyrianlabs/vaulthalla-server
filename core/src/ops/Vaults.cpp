@@ -9,6 +9,7 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "ops/VaultRemote.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "auth/identity/Gate.hpp"
 
 #include "ops/Users.hpp"
 
@@ -821,10 +822,12 @@ std::vector<AccessibleVault> listAccessible(const Actor& actor) {
 
         // The enforcing resolvers, against the live engine (a vault without one, e.g. its key is unavailable on this
         // host, grants nothing on any surface).
+        bool granted = false;  // browse before the vault's identity check: it is listed either way, with its lock state
         if (const auto engine = storage->getEngine(vault->id)) {
-            entry.browse = rbac::resolver::Vault::has<FsAction>(
+            granted = rbac::resolver::Vault::grantsBeforeIdentityCheck<FsAction>(
                 {.user = actor, .permission = FsAction::List, .vault_id = vault->id,
                  .path = engine->vaultPathToFusePath("/")});
+            entry.browse = granted && (!auth::identity::mayApply() || auth::identity::admit(*engine->vault));
             entry.manage = canOnVault(actor, VaultPerm::View, vault->id);
         }
 
@@ -844,7 +847,7 @@ std::vector<AccessibleVault> listAccessible(const Actor& actor) {
             if (group) entry.via.push_back(AccessVia::GroupRole);
             // The admin role grants here: its vault permissions (manage), or its global vault filesystem policy, the
             // evaluator's last stage, which decides browse only when no vault role (own or group) applies.
-            if (!superAdmin && (entry.manage || (entry.browse && !direct && !group)))
+            if (!superAdmin && (entry.manage || (granted && !direct && !group)))
                 entry.via.push_back(AccessVia::AdminPolicy);
             if (superAdmin) entry.via.push_back(AccessVia::SuperAdmin);
         }
@@ -881,6 +884,7 @@ nlohmann::json toJson(const AccessibleVault& entry) {
         {"manage", entry.manage},
         {"via", std::move(via)},
         {"vault_uid", v.uid ? nlohmann::json(vl::keykit::toBase32(*v.uid)) : nlohmann::json(nullptr)},
+        {"identity_check", auth::identity::describe(v)},
     };
 }
 

@@ -1,4 +1,5 @@
 #include "share/Manager.hpp"
+#include "auth/identity/Gate.hpp"
 #include "ops/Error.hpp"
 #include "rbac/PolicyEpoch.hpp"
 
@@ -35,6 +36,20 @@
 namespace vh::share {
 namespace {
 using FilesystemAction = rbac::permission::vault::FilesystemAction;
+
+// design/core/identity-gates.md: a share link can't ask a person, so a protected vault is reachable through one only
+// when it allows share links (the gate's one decision, as the share surface).
+[[nodiscard]] bool shareIdentityAdmits(const uint32_t vaultId) {
+    const auto& storage = runtime::Deps::get().storageManager;
+    const auto engine = storage ? storage->getEngine(vaultId) : nullptr;
+    if (!engine || !engine->vault) return true;
+    const auth::identity::SurfaceScope surface(auth::identity::Surface::Share);
+    return auth::identity::admit(*engine->vault);
+}
+
+constexpr const char* kShareIdentityCode = "identity_check_shares_not_allowed";
+constexpr const char* kShareIdentityText =
+    "This vault needs an identity check and doesn't allow share links (vault.identity.set allow_shares)";
 
 constexpr std::string_view kSessionOpen = "share.session.open";
 constexpr std::string_view kChallengeCreated = "share.email.challenge.created";
@@ -801,6 +816,7 @@ CreateLinkResult Manager::createLink(const rbac::Actor& actor, CreateLinkRequest
     try {
         policy::requireEnabled(link->access_mode);
         if (link->requiresEmail()) requireCodeDelivery();
+        if (!shareIdentityAdmits(link->vault_id)) throw ops::Refused(kShareIdentityCode, kShareIdentityText);
         requireAllowed(authorizer_->canCreateLink(actor, *link), "create");
         const auto token = Token::generate(TokenKind::PublicShare);
         link->token_lookup_id = token.lookup_id;
@@ -1110,6 +1126,7 @@ std::shared_ptr<Principal> Manager::resolvePrincipal(
         auto link = requirePtr(store_->getLink(session->share_id), "Share link not found");
         attachLink(*audit, *link);
         policy::requireEnabled(link->access_mode);
+        if (!shareIdentityAdmits(link->vault_id)) throw ops::Refused(kShareIdentityCode, kShareIdentityText);
         auto principal = PrincipalResolver::resolve(*link, *session, now(options_));
         attachScopedVaultRole(*store_, *link, *session, *principal);
         store_->touchSession(session->id);
@@ -1141,6 +1158,10 @@ ScopeDecision Manager::authorize(
             .target_type = targetType
         });
         audit->target_path = decision.normalized_path;
+        if (decision.allowed && !shareIdentityAdmits(vaultId.value_or(principal.vault_id))) {
+            decision.allowed = false;
+            decision.reason = kShareIdentityCode;
+        }
         if (!decision.allowed) {
             setDenied(*audit, "share_scope_denied", decision.reason);
             store_->appendAuditEvent(audit);

@@ -1125,7 +1125,10 @@ targets name the action and object: `vault.keys.export:<id>|all`, `vault.keys.im
 `storage.vault.remove:<id>[:now][:upstream]`, `recovery.point.delete:<id>`, `vault.recovery.suspend:<id>`,
 `upstream.bucket.{cleanup,unprotect,lifecycle.set}:<bucket row>`, `connector.enable:<origin>`, `connector.policy:…`,
 `connector.client.add:<digest>`), and `account.credentials`, `identity.admin`,
-`secrets`, `settings` (family-wide). The command → family table is `contract::stepUpTable()`
+`secrets`, `settings` (family-wide). `identity` (design/core/identity-gates.md) is the odd one: no `require()` and no
+Grant; `auth::identity::admit` (called by `rbac::resolver::Vault::has<FilesystemAction>` after RBAC) gates protected
+vaults, and a passed check marks the whole sign-in verified (refresh jti / device row) for
+`auth.identity_check.idle_seconds`; wrong answers pause it instead of revoking. The command → family table is `contract::stepUpTable()`
 (`core/usage/src/contract/ws/stepup.cpp`), exported as `step_up` on annotated commands and as `WS_CONTRACT_STEP_UP`.
 Who asks is a thread-local `stepup::Scope`: the ws router sets it per routed command (Web, or Device on the device
 listener), the CLI server Host (exempt: peer credentials, design 5.6) or Agent (`vh mcp` agent: true), `/mcp` Agent;

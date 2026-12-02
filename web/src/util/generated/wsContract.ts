@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '142f334b0c311d53e62f7fcdad8e8eb0510971ee78d2fa226d5b5ccc50091f09'
+export const WS_CONTRACT_HASH = 'b2822132647578c0e004b9526154d7a4fd9ccd756973bf15a47b5136cec573b8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '86b453c0bd4763f1ec11edc30e900ba4dad3e9f0fc21d9e7757ce6cf5e52ed5b'
+export const WS_MODELS_HASH = 'a864a3feecff2843893c7a64002e8c95b25a35a5c8826dd6df0eb13b70ae210f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -17,6 +17,7 @@ export const WS_PROTOCOL_MIN = 1
 
 // The capabilities a daemon built from this book answers in meta.hello.
 export const WS_CAPABILITIES: readonly string[] = [
+  'auth.identity_check',
   'auth.step_up',
   'cloud.account_key',
   'cloud.relay',
@@ -88,6 +89,7 @@ export interface WsModels {
     manage: boolean
     via: ('owner' | 'vault_role' | 'group_role' | 'admin_policy' | 'super_admin')[]
     vault_uid: string | null
+    identity_check: WsModels['VaultIdentityCheck']
   }
   /**
    * An admin role (rbac::role::to_json(Admin), core/src/rbac/role/Admin.cpp): its identity, every admin
@@ -186,6 +188,7 @@ export interface WsModels {
     refresh_token_expiry_days: number
     webauthn?: WsModels['WebAuthnConfig']
     mfa?: WsModels['MfaConfig']
+    identity_check?: WsModels['IdentityCheckConfig']
   }
   /**
    * One of the caller's signed-in web sessions (a refresh token row, every tab of one browser shares it;
@@ -894,6 +897,11 @@ export interface WsModels {
    * http_preview_server.* (Config.cpp to_json(HttpPreviewConfig)).
    */
   'HttpPreviewServerConfig': { enabled: boolean; host: string; port: number; max_connections: number; max_preview_size_bytes: number }
+  /**
+   * auth.identity_check.* (Config.cpp to_json(AuthConfig); design/core/identity-gates.md): identity checks
+   * before protected vaults open. Turning all_vaults off needs the caller's session to be identity verified.
+   */
+  'IdentityCheckConfig': { idle_seconds?: number; all_vaults?: boolean }
   /**
    * A paired device's key-backup grant (#362, migration 130; MFA design note section 6.4):
    * ops::backup_grants::toJson, core/src/ops/BackupGrants.cpp.
@@ -2878,6 +2886,7 @@ export interface WsModels {
     is_active: boolean
     created_at: string
     vault_uid: string | null
+    identity_check: WsModels['VaultIdentityCheck']
     api_key_id?: number
     bucket?: string
     storage_tier_id?: string | null
@@ -2972,6 +2981,42 @@ export interface WsModels {
     attempts: number
     last_error: string | null
   }
+  /**
+   * vault.identity.set and vault.identity.status (ops::vault_identity::toJson,
+   * core/src/ops/VaultIdentity.cpp).
+   */
+  'VaultIdentityAnswer': {
+    vault_id: number
+    identity_check: WsModels['VaultIdentityCheck']
+    changed: boolean
+    cut_off: {
+      s3_credentials: WsModels['VaultIdentityCutOffCredential'][]
+      share_links: WsModels['VaultIdentityCutOffLink'][]
+    }
+    warnings?: string[]
+  }
+  /**
+   * Whether the vault's contents need an identity check (design/core/identity-gates.md;
+   * auth::identity::describe, core/src/auth/identity/Gate.cpp), and the calling session's state. Listing,
+   * reading or writing a protected vault's contents without it answers step_up_required {family: identity,
+   * vault_id}; an agent gets identity_check_required_person, the local CLI identity_check_required_console.
+   */
+  'VaultIdentityCheck': {
+    required: boolean
+    by: 'vault' | 'node' | null
+    allow_s3: boolean
+    allow_shares: boolean
+    verified: boolean
+    expires_in: number | null
+  }
+  /**
+   * An S3 gateway credential a change cut off.
+   */
+  'VaultIdentityCutOffCredential': { id: number; name: string; access_key: string; principal_user_id: number }
+  /**
+   * A share link a change cut off.
+   */
+  'VaultIdentityCutOffLink': { id: string; name: string | null }
   /**
    * This node's Ed25519 signature over one key version (vault/KeyAttestation.hpp): "vh-key-attest-v1" ‖
    * node_id ‖ UInt64BE(vault_id) ‖ UInt32BE(version) ‖ key_check (16 bytes). `vh vault keys import` restores
@@ -3876,7 +3921,7 @@ export interface WsContract {
       approval: {
         approval_id: string
         state: 'pending' | 'approved' | 'denied' | 'expired'
-        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
         target: string | null
         summary: string
         device: { id: number; device_id: string; name: string }
@@ -3903,7 +3948,7 @@ export interface WsContract {
       approval: {
         approval_id: string
         state: 'pending' | 'approved' | 'denied' | 'expired'
-        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
         target: string | null
         summary: string
         device: { id: number; device_id: string; name: string }
@@ -3925,13 +3970,40 @@ export interface WsContract {
       approvals: {
         approval_id: string
         state: 'pending' | 'approved' | 'denied' | 'expired'
-        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
         target: string | null
         summary: string
         device: { id: number; device_id: string; name: string }
         created_at: number
         expires_at: number
       }[]
+    }
+  }
+  /**
+   * End this sign-in's identity check now (Vaulthalla Desktop calls it when the Mac locks): every protected
+   * vault needs a new check. Audited auth.identity.lock. Nothing is signed out.
+   */
+  'auth.identity.lock': {
+    payload: null
+    response: { locked: boolean; was_verified: boolean }
+  }
+  /**
+   * This session's identity check on this node: whether its sign-in is verified (every protected vault opens)
+   * and for how long without use, whether checks are paused after wrong answers, and what it can answer one
+   * with (web: webauthn, password_totp, password; a paired device: device_approval with
+   * device.approval.challenge {family: identity}, console_approval with device.approval.request). Agents and
+   * share sessions can never be verified (can_verify false).
+   */
+  'auth.identity.status': {
+    payload: null
+    response: {
+      verified: boolean
+      expires_in: number | null
+      idle_seconds: number
+      all_vaults: boolean
+      paused_for: number | null
+      can_verify: boolean
+      methods: string[]
     }
   }
   /**
@@ -4094,7 +4166,7 @@ export interface WsContract {
       cooldown_until: number | null
       recovery_restricted: boolean
       step_up: {
-        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+        family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
         target: string | null
         expires_at: number
       }[]
@@ -4306,16 +4378,19 @@ export interface WsContract {
    * no factor, never for a target-bound family: keys, device.trust, data.destroy, connector.trust) and a
    * ceremony id valid for 120 s. A new begin replaces the open ceremony. step_up_unavailable: the account has
    * nothing that can confirm this family (add a passkey or an authenticator app). Web sessions only: a paired
-   * device is denied.
+   * device is denied. Family identity (design/core/identity-gates.md) answers a protected vault's
+   * step_up_required: pass the refusal's vault_id; while five wrong answers paused it, identity_check_paused
+   * {retry_after_seconds}.
    */
   'auth.stepup.begin': {
     payload: {
-      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
       target?: string | null
+      vault_id?: number | null
     }
     response: {
       stepup_id: string
-      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
       target: string | null
       methods: string[]
       webauthn?: {
@@ -4332,12 +4407,28 @@ export interface WsContract {
     }
   }
   /**
+   * Say the person dismissed a step-up prompt: drops this session's open ceremony of the family and records
+   * it (identity: auth.identity.cancel, with the vault id when given; others: auth.stepup.cancel). Never
+   * signs anything out. Web and device sessions.
+   */
+  'auth.stepup.cancel': {
+    payload: {
+      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
+      vault_id?: number | null
+    }
+    response: { cancelled: boolean }
+  }
+  /**
    * Answer the ceremony: {method: webauthn, credential} (a UV assertion over its challenge), {method:
    * password_totp, password, code} or {method: password, password}. On success this session holds a grant for
    * the family (and target): family grants last max_age_seconds, target-bound ones are spent by one use. Then
    * resend the refused request. step_up_failed {attempts_remaining}: the answer didn't hold; the fifth
    * failure within 15 minutes signs this session out. not_found: the ceremony expired or was used (begin
-   * again). Recovery codes, refresh tokens and Desktop mTLS never satisfy a step-up.
+   * again). Recovery codes, refresh tokens and Desktop mTLS never satisfy a step-up. Family identity: no
+   * grant is kept; the whole sign-in (its sockets and HTTP lanes) is identity verified on this node for
+   * auth.identity_check.idle_seconds after its last use of a protected vault; a wrong answer never signs out,
+   * the fifth within 15 minutes pauses identity checks for this sign-in for 15 minutes (identity_check_paused
+   * {retry_after_seconds}).
    */
   'auth.stepup.finish': {
     payload: {
@@ -4355,7 +4446,7 @@ export interface WsContract {
       code?: string
     }
     response: {
-      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
       target: string | null
       expires_at: number
       uses: number | null
@@ -4891,20 +4982,22 @@ export interface WsContract {
   }
   /**
    * Start approving a step-up with this device's approval key: name the family and the target the
-   * step_up_required refusal named. Only keys and device.trust (console_approval_required otherwise: use
-   * device.approval.request); approval_key_unavailable without a live approval key. Answers a challenge
-   * (single use, 120 s, bound to this session, the family and the target) and payload_b64, the exact bytes to
-   * sign: "vh-device-approval-v1" 0x00 node_id 0x00 server_spki_sha256[32] approving_device_spki_sha256[32]
-   * challenge[32] family 0x00 target 0x00 UInt64BE(expires_at). The device checks them against what it knows
-   * before asking for Touch ID. At most 4 open per session (a new one replaces the oldest).
+   * step_up_required refusal named. Only keys, device.trust and identity (console_approval_required
+   * otherwise: use device.approval.request; identity takes no target, and its answer verifies this device's
+   * sign-in for every protected vault, design/core/identity-gates.md); approval_key_unavailable without a
+   * live approval key. Answers a challenge (single use, 120 s, bound to this session, the family and the
+   * target) and payload_b64, the exact bytes to sign: "vh-device-approval-v1" 0x00 node_id 0x00
+   * server_spki_sha256[32] approving_device_spki_sha256[32] challenge[32] family 0x00 target 0x00
+   * UInt64BE(expires_at). The device checks them against what it knows before asking for Touch ID. At most 4
+   * open per session (a new one replaces the oldest).
    */
   'device.approval.challenge': {
-    payload: { family: 'keys' | 'device.trust'; target: string }
+    payload: { family: 'keys' | 'device.trust' | 'identity'; target?: string }
     response: {
       challenge_id: string
       challenge: string
       payload_b64: string
-      family: 'keys' | 'device.trust'
+      family: 'keys' | 'device.trust' | 'identity'
       target: string
       expires_at: number
     }
@@ -4954,7 +5047,7 @@ export interface WsContract {
    */
   'device.approval.request': {
     payload: {
-      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust'
+      family: 'keys' | 'device.trust' | 'account.credentials' | 'identity.admin' | 'secrets' | 'settings' | 'data.destroy' | 'connector.trust' | 'identity'
       target?: string | null
       summary: string
     }
@@ -4997,7 +5090,7 @@ export interface WsContract {
    */
   'device.approval.submit': {
     payload: { challenge_id: string; signature_b64: string }
-    response: { family: 'keys' | 'device.trust'; target: string; expires_at: number }
+    response: { family: 'keys' | 'device.trust' | 'identity'; target: string; expires_at: number }
   }
   /**
    * Confirm a live grant: a migrated one becomes approved, a suspended one exports again. device.trust
@@ -8857,7 +8950,7 @@ export interface WsContract {
       mode?: 'local' | 'remote_cache' | 'remote_proxy'
       api_exclusive?: boolean
     }
-    response: { bound: boolean }
+    response: { bound: boolean; warnings?: string[] }
   }
   /**
    * Create a local vault and bind it as a bucket (bucket name defaults to the vault's slug).
@@ -8896,7 +8989,7 @@ export interface WsContract {
    */
   's3.gateway.buckets.list': {
     payload: null
-    response: { buckets: WsModels['S3GatewayBucket'][] }
+    response: { buckets: WsModels['S3GatewayBucket'][]; warnings?: string[] }
   }
   /**
    * Remove a bucket binding (the vault stays).
@@ -9145,7 +9238,11 @@ export interface WsContract {
       role?: string
       enabled?: boolean
     }
-    response: { assignment: WsModels['S3GatewayRoleAssignment']; role: WsModels['S3GatewayRoleAssignment'] }
+    response: {
+      assignment: WsModels['S3GatewayRoleAssignment']
+      role: WsModels['S3GatewayRoleAssignment']
+      warnings?: string[]
+    }
   }
   /**
    * A credential's per-vault role assignments the caller may see.
@@ -9163,6 +9260,7 @@ export interface WsContract {
       credential: WsModels['S3GatewayCredential']
       roles: WsModels['S3GatewayRoleAssignment'][]
       assignments: WsModels['S3GatewayRoleAssignment'][]
+      warnings?: string[]
     }
   }
   /**
@@ -9313,7 +9411,11 @@ export interface WsContract {
       owner_id?: number | null
       enabled?: boolean
     }
-    response: { credential: WsModels['S3GatewayCredential']; selected_vault: WsModels['S3GatewaySelectedVault'] }
+    response: {
+      credential: WsModels['S3GatewayCredential']
+      selected_vault: WsModels['S3GatewaySelectedVault']
+      warnings?: string[]
+    }
   }
   /**
    * The vaults selected for a credential.
@@ -9331,6 +9433,7 @@ export interface WsContract {
       credential: WsModels['S3GatewayCredential']
       selected_vaults: WsModels['S3GatewaySelectedVault'][]
       vaults: WsModels['S3GatewaySelectedVault'][]
+      warnings?: string[]
     }
   }
   /**
@@ -9373,6 +9476,7 @@ export interface WsContract {
       credential: WsModels['S3GatewayCredential']
       selected_vaults: WsModels['S3GatewaySelectedVault'][]
       vaults: WsModels['S3GatewaySelectedVault'][]
+      warnings?: string[]
     }
   }
   /**
@@ -9672,7 +9776,7 @@ export interface WsContract {
         }
       }[] | null
     }
-    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string }
+    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string; warnings?: string[] }
   }
   /**
    * One share link the caller may manage (no token material).
@@ -9695,7 +9799,7 @@ export interface WsContract {
       offset?: number | null
       direction?: 'asc' | 'desc' | null
     }
-    response: { shares: WsModels['ShareLink'][] }
+    response: { shares: WsModels['ShareLink'][]; warnings?: string[] }
   }
   /**
    * Revoke a share link; its sessions end on their next request.
@@ -10462,6 +10566,48 @@ export interface WsContract {
     response: { events: WsModels['UpstreamEventStatus'][] }
   }
   /**
+   * Turn the vault's identity check on or off and say whether the S3 gateway and share links may still reach
+   * it while it is protected (all default off). While protected, listing, reading or writing its contents
+   * answers step_up_required {family: identity, vault_id} until the session passed an identity check; agents
+   * get identity_check_required_person; FUSE hides it. The vault's admin Edit permission. Turning it on needs
+   * nothing more; turning it off, or allowing the S3 gateway or share links on a protected vault, needs this
+   * session to be identity verified (step_up_required identity otherwise). The answer lists the gateway
+   * credentials and share links the change cut off, and warnings when S3 or share links are allowed on the
+   * protected vault. read_only on a vault held as another server's copy (the core's setting, carried by the
+   * mirror).
+   */
+  'vault.identity.set': {
+    payload: { vault_id: number; required?: boolean | null; allow_s3?: boolean | null; allow_shares?: boolean | null }
+    response: {
+      vault_id: number
+      identity_check: WsModels['VaultIdentityCheck']
+      changed: boolean
+      cut_off: {
+        s3_credentials: WsModels['VaultIdentityCutOffCredential'][]
+        share_links: WsModels['VaultIdentityCutOffLink'][]
+      }
+      warnings?: string[]
+    }
+  }
+  /**
+   * Whether the vault's contents need an identity check and whether the S3 gateway and share links may still
+   * reach it. While the vault is not protected, cut_off lists what turning the check on (with its current
+   * allowances) would cut off. The vault's admin View permission.
+   */
+  'vault.identity.status': {
+    payload: { vault_id: number }
+    response: {
+      vault_id: number
+      identity_check: WsModels['VaultIdentityCheck']
+      changed: boolean
+      cut_off: {
+        s3_credentials: WsModels['VaultIdentityCutOffCredential'][]
+        share_links: WsModels['VaultIdentityCutOffLink'][]
+      }
+      warnings?: string[]
+    }
+  }
+  /**
    * The vault's keys in `vh vault keys export`'s JSON shape plus every needed version with its key_check.
    * Paired devices only: any other session is refused with export_requires_device (D4). Needs the
    * encryption-key Export permission. Not recorded as exported: confirm with vault.keys.export.confirm once
@@ -11005,6 +11151,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'auth.approval.approve',
   'auth.approval.deny',
   'auth.approval.list',
+  'auth.identity.lock',
+  'auth.identity.status',
   'auth.isAuthenticated',
   'auth.login',
   'auth.logout',
@@ -11030,6 +11178,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'auth.sessions.list',
   'auth.sessions.revoke',
   'auth.stepup.begin',
+  'auth.stepup.cancel',
   'auth.stepup.finish',
   'auth.user.change_password',
   'auth.user.delete',
@@ -11383,6 +11532,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'upstream.events.enable',
   'upstream.events.repair',
   'upstream.events.status',
+  'vault.identity.set',
+  'vault.identity.status',
   'vault.keys.export',
   'vault.keys.export.confirm',
   'vault.keys.import',

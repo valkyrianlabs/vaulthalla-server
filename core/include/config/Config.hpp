@@ -211,11 +211,24 @@ inline constexpr std::array<std::string_view, 3> kMfaPolicies{"optional", "admin
 // Throws std::invalid_argument naming the first rule a MfaConfig breaks.
 void validateMfa(const MfaConfig& c);
 
+// auth.identity_check.* (design/core/identity-gates.md; auth/identity/Gate.hpp):
+//   idle_seconds  how long a session stays identity verified on this node without using a protected vault (sliding),
+//                 60..86400
+//   all_vaults    every vault's contents need an identity check, not only the vaults that ask for one
+// config.yaml and settings.update refuse other values; turning all_vaults off needs a verified session.
+struct IdentityCheckConfig {
+    unsigned int idle_seconds = 600;  // @fact config:auth.identity_check.idle_seconds
+    bool all_vaults = false;  // @fact config:auth.identity_check.all_vaults
+};
+
+void validateIdentityCheck(const IdentityCheckConfig& c);
+
 struct AuthConfig {
     unsigned int access_token_expiry_minutes = 60;  // @fact config:auth.access_token_expiry_minutes
     unsigned int refresh_token_expiry_days = 7;  // @fact config:auth.refresh_token_expiry_days
     WebAuthnConfig webauthn;
     MfaConfig mfa;
+    IdentityCheckConfig identity_check;
 };
 
 // validateWebAuthn and validateMfa, plus what they need of each other: holding admins to passkeys needs passkeys

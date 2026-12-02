@@ -1,6 +1,8 @@
 // Plain shapes of what the daemon sends for vaults (the legacy classes in models/vaults.ts are never instantiated by
 // the query layer, so nothing here relies on their methods or defaults).
 
+import type { WsModels } from '@/util/generated/wsContract'
+
 export type VaultType = 'local' | 's3'
 export type SyncStrategy = 'cache' | 'sync' | 'mirror'
 export type ConflictPolicy = 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
@@ -29,6 +31,9 @@ export interface SyncPolicy {
   last_success_at?: string | null
 }
 
+// Whether the vault's contents need an identity check (design/core/identity-gates.md), and this session's state.
+export type VaultIdentityCheck = WsModels['VaultIdentityCheck']
+
 // storage.vault.list rows. The list carries owner_id only (no owner name): see ownerName().
 export interface VaultRow {
   id: number
@@ -48,6 +53,7 @@ export interface VaultRow {
   bucket?: string
   storage_tier_id?: string | null
   encrypt_upstream?: boolean
+  identity_check?: VaultIdentityCheck
 }
 
 // storage.vault.get adds the owner's name and, for S3 vaults, the sync policy.

@@ -1,4 +1,8 @@
 #include "share/TargetResolver.hpp"
+#include "auth/identity/Gate.hpp"
+#include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
 #include "ops/Error.hpp"
 
 #include "db/query/fs/Directory.hpp"
@@ -144,6 +148,14 @@ ScopeDecision authorizeScope(const Principal& principal, const uint32_t vaultId,
     });
     if (!scopeDecision.allowed)
         throw ops::Denied("Share filesystem scope denied: " + scopeDecision.reason);
+    // design/core/identity-gates.md: a protected vault answers a share link only when it allows share links (also
+    // checked when the share session started; this holds an open session to a vault protected since).
+    if (const auto& storage = runtime::Deps::get().storageManager)
+        if (const auto engine = storage->getEngine(vaultId); engine && engine->vault) {
+            const auth::identity::SurfaceScope surface(auth::identity::Surface::Share);
+            if (!auth::identity::admit(*engine->vault))
+                throw ops::Denied("Share link refused: this vault needs an identity check and doesn't allow share links");
+        }
 
     if (principal.grant.target_type == TargetType::File &&
         scopeDecision.normalized_path != Scope::normalizeVaultPath(principal.root_path)) {

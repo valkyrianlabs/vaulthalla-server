@@ -62,6 +62,14 @@
   `STEP_UP_ACTION`), runs `auth.stepup.begin` and `auth.stepup.finish` (passkey; password + authenticator code; or the
   password alone where the server offers it), and the client resends the original request once. Cancel rethrows the
   refusal. Within a family grant's window the server doesn't ask again. `mfa.spec.ts` covers a role change.
+- **Identity checks (design/core/identity-gates.md):** family `identity` rides the same dialog with the refusal's
+  `vault_id`; one answer covers every queued identity refusal (`lib/stepUp.ts`), `identity_check_paused` shows the wait,
+  and dismissing (Cancel, close, navigating away) sends `auth.stepup.cancel` and, when it was opening a vault, goes
+  back with a quiet notice (never a sign-out). `WsClient` asks once more when a resend is refused for identity
+  (settings.update turning `all_vaults` off). HTTP lanes ask first (`features/vaults/identity/ensure.ts`: downloads,
+  uploads, previews). Lock state + "Lock now" (`IdentityLock.tsx`) in the vault list, vault header and files toolbar;
+  vault Settings › Identity check (`IdentityCheckPanel.tsx`); server `warnings` via `IdentityWarnings.tsx` on the
+  gateway buckets/credential sheet/vault Gateway tab and share dialog/lists. Nothing renders for unprotected vaults.
 - **Server data:** TanStack Query over ws (`src/lib/query.ts`: `useWs`, `useWsMutation`, `invalidate`, `fetchWs`).
   Polling = `refetchInterval` (deduped, ref-counted, paused in hidden tabs). No Zustand stores for server data;
   Zustand only for client state (transfers, UI prefs, confirm/palette state).

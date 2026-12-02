@@ -1504,6 +1504,58 @@ static std::shared_ptr<CommandUsage> read_grant(const std::weak_ptr<CommandUsage
     return cmd;
 }
 
+// design/core/identity-gates.md: a vault's identity check.
+static std::shared_ptr<CommandUsage> identity_status(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"status", "info"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "Show whether the vault's contents need an identity check (its own setting, or "
+                       "auth.identity_check.all_vaults for every vault), and whether the S3 gateway and share links may "
+                       "still reach it.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault identity status finance", "The identity check of vault 'finance'."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> identity_set(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"set"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description =
+        "Turn the vault's identity check on or off. While it is on, the vault's contents open only to a person who "
+        "proved again who they are (a passkey, password and authenticator code, or the paired Mac's approval key) "
+        "within auth.identity_check.idle_seconds; agents (MCP, scoped devices) never open it, FUSE hides it, and the "
+        "S3 gateway and share links reach it only when allowed. The vault stays listed with its lock state. Turning it "
+        "off, or allowing the S3 gateway or share links, needs an identity-checked session in the web console or the "
+        "desktop app; the local vh CLI may. The answer lists the gateway credentials and share links a change cuts off.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner,
+                     Optional::ManyToOne("required", "The identity check: on or off", {"required"}, "on|off")
+                         .withGen("on|off", contract::gen::oneOf({"on", "off"})),
+                     Optional::ManyToOne("allow_s3", "Let the S3 gateway reach the protected vault: on or off",
+                                         {"allow-s3"}, "on|off")
+                         .withGen("on|off", contract::gen::oneOf({"on", "off"})),
+                     Optional::ManyToOne("allow_shares", "Let share links be made for and used on the protected vault: "
+                                         "on or off", {"allow-shares"}, "on|off")
+                         .withGen("on|off", contract::gen::oneOf({"on", "off"}))};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault identity set finance --required on", "Ask for an identity check before vault 'finance' "
+                                                                      "opens."},
+                     {"vh vault identity set finance --allow-s3 on", "Let the S3 gateway reach it anyway (warned)."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> vault_identity(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"identity"};
+    cmd->description = "The vault's identity check: a person proves again who they are before its contents open.";
+    cmd->examples = {{"vh vault identity set finance --required on", "Protect vault 'finance'."}};
+    cmd->subcommands = {identity_status(cmd->weak_from_this()), identity_set(cmd->weak_from_this())};
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"vault", "v"};
@@ -1532,6 +1584,7 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
     const auto syncCmd = sync(cmd->weak_from_this()); // executable (manual sync) + has subcommands
     const auto recoveryCmd = recovery_book::vaultRecovery(cmd->weak_from_this());
     const auto readGrantCmd = read_grant(cmd->weak_from_this());
+    const auto identityCmd = vault_identity(cmd->weak_from_this());
 
     // ---- helpers to pluck children by alias from a parent we just built ----
     auto findChild = [](const std::shared_ptr<CommandUsage>& parentCmd, std::string_view alias)
@@ -1689,7 +1742,8 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
         remoteCmd,
         syncCmd,
         recoveryCmd,
-        readGrantCmd
+        readGrantCmd,
+        identityCmd
     };
 
     return cmd;

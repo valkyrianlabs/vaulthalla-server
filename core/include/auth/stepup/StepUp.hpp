@@ -64,15 +64,20 @@ enum class Family : uint8_t {
     Secrets,
     Settings,
     DataDestroy,
-    ConnectorTrust
+    ConnectorTrust,
+    // design/core/identity-gates.md: a person proving again who they are before a protected vault opens. Not single
+    // use and not target-bound: one check makes the whole sign-in identity verified on this node for
+    // auth.identity_check.idle_seconds (auth/identity/Gate.hpp keeps that state, never a Grant). A wrong answer never
+    // revokes the session: five within kFailureWindow pause the check for that sign-in instead.
+    Identity
 };
 
-inline constexpr std::array<Family, 8> kFamilies{Family::Keys,          Family::DeviceTrust, Family::AccountCredentials,
+inline constexpr std::array<Family, 9> kFamilies{Family::Keys,          Family::DeviceTrust, Family::AccountCredentials,
                                                  Family::IdentityAdmin, Family::Secrets,     Family::Settings,
-                                                 Family::DataDestroy,   Family::ConnectorTrust};
+                                                 Family::DataDestroy,   Family::ConnectorTrust, Family::Identity};
 
 // "keys", "device.trust", "account.credentials", "identity.admin", "secrets", "settings", "data.destroy",
-// "connector.trust".
+// "connector.trust", "identity".
 [[nodiscard]] std::string_view to_string(Family family) noexcept;
 [[nodiscard]] std::optional<Family> parseFamily(std::string_view name) noexcept;
 
@@ -82,7 +87,7 @@ inline constexpr std::array<Family, 8> kFamilies{Family::Keys,          Family::
 // an account that need not have MFA and has no usable factor.
 [[nodiscard]] bool passwordMaySatisfy(Family family) noexcept;
 // D6 (#361's extension point): a registered Secure Enclave approval key may satisfy only keys and device.trust (the
-// key-backup grant commands are device.trust).
+// key-backup grant commands are device.trust), and identity (design/core/identity-gates.md).
 [[nodiscard]] bool deviceApprovalMaySatisfy(Family family) noexcept;
 // The families a full-access paired device's own session satisfies by itself, with no approval: secrets (S3 gateway
 // keys and provider credentials). The device already proves who it is with its pinned mTLS key, the account is the
@@ -119,6 +124,9 @@ inline constexpr std::size_t kMaxTargetLength = 256;
 
 enum class Channel : uint8_t { Web, Device, Host, Agent };
 [[nodiscard]] std::string_view to_string(Channel channel) noexcept;
+
+// Who a ws session is as a caller: Web, Device, or Agent (a scoped device, a linked server's session).
+[[nodiscard]] Channel channelOf(const std::shared_ptr<protocols::ws::Session>& session);
 
 class Scope {
 public:
@@ -220,6 +228,7 @@ struct Ceremony {
     uint32_t user_id{};
     Family family{Family::Settings};
     std::optional<std::string> target{};
+    std::optional<uint32_t> vault_id{};  // identity: the protected vault that asked, when the client named it
     std::vector<std::string> methods{};
     std::chrono::steady_clock::time_point expires{};
 };
@@ -239,6 +248,8 @@ public:
     void setCeremony(Ceremony ceremony);
     // The open ceremony with this id (removed: a ceremony is finished once), unless expired.
     [[nodiscard]] std::optional<Ceremony> takeCeremony(std::string_view id);
+    // auth.stepup.cancel: drops the open ceremony of `family`; returns it when there was one.
+    std::optional<Ceremony> dropCeremony(Family family);
 
     // A failed ceremony now; returns the failures within kFailureWindow, this one included.
     int recordFailure(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
@@ -257,13 +268,22 @@ private:
 // ---- the ceremony (protocols/ws/handler/StepUp.cpp) ---------------------------------------------------------------------
 
 // auth.stepup.begin: {stepup_id, family, target, methods, webauthn?: {publicKey}, expires_at}. Web sessions only;
-// ops::Refused("step_up_unavailable") when the account has nothing that can satisfy `family`.
+// ops::Refused("step_up_unavailable") when the account has nothing that can satisfy `family`. For identity, `vaultId`
+// names the protected vault that asked (audited), and a paused check refuses (ops::IdentityCheckPaused).
 [[nodiscard]] nlohmann::json begin(const std::shared_ptr<protocols::ws::Session>& session, Family family,
-                                   const std::optional<std::string>& target);
+                                   const std::optional<std::string>& target,
+                                   std::optional<uint32_t> vaultId = std::nullopt);
+
+// auth.stepup.cancel: the client dismissed the prompt for `family`. Drops the open ceremony; audited
+// auth.identity.cancel (identity, with the vault id when named) or auth.stepup.cancel. Never signs anything out.
+// Web and device sessions.
+void cancel(const std::shared_ptr<protocols::ws::Session>& session, Family family, std::optional<uint32_t> vaultId);
 
 // auth.stepup.finish: verifies the answer to the ceremony `stepup_id` ({method: webauthn, credential},
 // {method: password_totp, password, code} or D3's {method: password, password}) and, when it holds, makes the grant.
-// A wrong answer is recorded; the fifth within kFailureWindow revokes the session (its refresh row, every socket on it).
+// A wrong answer is recorded; the fifth within kFailureWindow revokes the session (its refresh row, every socket on it),
+// except for identity, where it pauses the check for the sign-in (ops::IdentityCheckPaused) and revokes nothing. An
+// identity answer that holds makes the sign-in identity verified (auth/identity/Gate.hpp) and no Grant is kept.
 // ops::NotFound when the ceremony expired or was used; ops::Invalid for a method it didn't offer.
 struct Finished {
     std::optional<Grant> grant{};  // set when the answer held
