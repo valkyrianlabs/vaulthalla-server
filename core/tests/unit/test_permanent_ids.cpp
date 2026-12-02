@@ -18,10 +18,12 @@
 #include "auth/mfa/SignIn.hpp"
 #include "auth/session/Assurance.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "device/Crypto.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/Symlink.hpp"
 #include "db/query/identities/Loader.hpp"
+#include "db/query/peer/Peer.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/recovery/Snapshot.hpp"
@@ -31,9 +33,11 @@
 #include "identities/Group.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
+#include "ops/Error.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
+#include "protocols/ws/handler/Auth.hpp"
 #include "rbac/Actor.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/role/Admin.hpp"
@@ -52,6 +56,7 @@
 #include <pqxx/pqxx>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -88,12 +93,26 @@ uint32_t nextHomeId() {
 
 // A remote account as the link's principal stream will make it (nothing creates one yet): no password, its home
 // server's node id and its id there.
-uint32_t insertRemoteUser(const std::string& name, const std::optional<std::string>& email = std::nullopt) {
+uint32_t insertRemoteUser(const std::string& name, const std::optional<std::string>& email = std::nullopt,
+                          const std::string& homeNode = kPeerNode) {
     return db::Transactions::exec("test_permanent_ids::insertRemoteUser", [&](pqxx::work& txn) {
         return txn.exec("INSERT INTO users (name, email, password_hash, remote, home_node, home_id) "
                         "VALUES ($1, $2, '', TRUE, $3, $4) RETURNING id",
-                        pqxx::params{name, email, kPeerNode, nextHomeId()}).one_field_ref().as<uint32_t>();
+                        pqxx::params{name, email, homeNode, nextHomeId()}).one_field_ref().as<uint32_t>();
     });
+}
+
+// A linked server (the `peer` row a pairing writes) with that node id and display name.
+peer::Record insertPeer(const std::string& nodeId, const std::string& name) {
+    const auto spki = device::crypto::sha256(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(nodeId.data()), nodeId.size()));
+    return db::query::peer::Peers::insert({.node_id = nodeId, .name = name, .spki_sha256 = device::crypto::toHex(spki)});
+}
+
+// Rows identity_change_log holds for the account (what makes the daemon reload it).
+int identityChanges(const uint32_t userId) {
+    return std::stoi(sqlText("SELECT count(*)::text FROM identity_change_log WHERE entity = 'user' AND entity_id = $1",
+                             pqxx::params{userId}).value_or("0"));
 }
 
 uint32_t insertRemoteGroup(const std::string& name) {
@@ -168,6 +187,42 @@ TEST(RemoteAccounts, ARemoteGroupsVaultRolesTakeNoEffect) {
     const auto view = identities::User::detached(9103, s)->authz();
     ASSERT_EQ(view.groups.size(), 1u);
     EXPECT_FALSE(view.groups.front()->remote);
+}
+
+// User JSON says whether an account is another server's person and which server (#3@<node> and two "admin" rows were
+// indistinguishable in clients): remote is always sent, the home fields are null on a local account.
+TEST(RemoteAccounts, UserJsonSaysWhoseAccountItIs) {
+    identities::UserState local;
+    local.name = "admin";
+    local.roles.admin = std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin());
+    const auto mine = identities::User::detached(9104, local);
+
+    identities::UserState other;
+    other.name = "admin";
+    other.remote = true;
+    other.homeNode = kPeerNode;
+    other.homeId = 3;
+    other.homeNodeName = "vps";
+    const auto theirs = identities::User::detached(9105, other);
+
+    const auto rows = identities::to_list_json({mine, theirs});
+    ASSERT_EQ(rows.size(), 2u);
+    for (const auto& j : {rows[0], json(*mine), protocols::ws::handler::Auth::sessionUser(*mine)}) {
+        EXPECT_EQ(j.at("remote"), false) << j.dump();
+        EXPECT_TRUE(j.at("home_node").is_null());
+        EXPECT_TRUE(j.at("home_id").is_null());
+        EXPECT_TRUE(j.at("home_node_name").is_null());
+    }
+    EXPECT_EQ(rows[1].at("remote"), true);
+    EXPECT_EQ(rows[1].at("home_node"), kPeerNode);
+    EXPECT_EQ(rows[1].at("home_id"), 3);
+    EXPECT_EQ(rows[1].at("home_node_name"), "vps");
+    EXPECT_TRUE(rows[1].at("admin_role").is_null()) << "a remote account holds no admin role here";
+
+    other.homeNodeName.reset();
+    const auto unknown = identities::to_list_json({identities::User::detached(9106, other)});
+    EXPECT_TRUE(unknown[0].at("home_node_name").is_null()) << "a home server this server has no row for";
+    EXPECT_EQ(unknown[0].at("home_node"), kPeerNode);
 }
 
 // ------------------------------------------------------------------------------------------------ DB-backed
@@ -486,6 +541,98 @@ TEST_F(PermanentIdsDb, TheControlSocketNeverMapsToARemoteAccount) {
     ASSERT_TRUE(root);
     EXPECT_FALSE(root->remote()) << "the name root finds the local root";
     EXPECT_FALSE(root->homeId());
+}
+
+// The home server's name comes from this server's linked-server row (live first, else the latest), and a link, rename
+// or unlink of that server makes the daemon reload its remote accounts (migration 176).
+TEST_F(PermanentIdsDb, ARemoteAccountCarriesItsHomeServersName) {
+    const auto node = "node-home-" + tag();
+    const auto remoteId = insertRemoteUser("t_remote_" + tag(), std::nullopt, node);
+    auto remote = identities::manager().user(remoteId);
+    ASSERT_TRUE(remote);
+    EXPECT_FALSE(remote->homeNodeName()) << "no linked server with that node id yet";
+    EXPECT_TRUE(identities::to_list_json({remote})[0].at("home_node_name").is_null());
+
+    const auto before = identityChanges(remoteId);
+    const auto peer = insertPeer(node, "vps-" + tag());
+    EXPECT_GT(identityChanges(remoteId), before) << "linking its home server reloads the account";
+    identities::manager().refresh({.users = {remoteId}});
+    EXPECT_EQ(identities::manager().user(remoteId)->homeNodeName(), peer.name);
+    const auto row = identities::to_list_json({identities::manager().user(remoteId)})[0];
+    EXPECT_EQ(row.at("remote"), true);
+    EXPECT_EQ(row.at("home_node"), node);
+    EXPECT_EQ(row.at("home_node_name"), peer.name);
+
+    const auto renamed = "vps-renamed-" + tag();
+    const auto afterLink = identityChanges(remoteId);
+    ASSERT_TRUE(db::query::peer::Peers::rename(peer.id, renamed));
+    EXPECT_GT(identityChanges(remoteId), afterLink) << "a rename reloads it";
+    identities::manager().refresh({.users = {remoteId}});
+    EXPECT_EQ(identities::manager().user(remoteId)->homeNodeName(), renamed);
+
+    const auto afterRename = identityChanges(remoteId);
+    db::query::peer::Peers::touch(peer.id);
+    EXPECT_EQ(identityChanges(remoteId), afterRename) << "a write that changes no name logs nothing";
+    ASSERT_TRUE(db::query::peer::Peers::revoke(peer.id));
+    identities::manager().refresh({.users = {remoteId}});
+    EXPECT_EQ(identities::manager().user(remoteId)->homeNodeName(), renamed) << "an unlinked server keeps its last name";
+
+    // A local account never carries one, and auth.user.get refuses a remote account cleanly (a User always carries an
+    // admin role; the list shows it instead).
+    EXPECT_FALSE(superUser->homeNodeName());
+    auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+    session->user = superUser;
+    const auto refused = call([&] { return protocols::ws::handler::Auth::getUser(json{{"id", remoteId}}, session); });
+    EXPECT_FALSE(refused.ok);
+    EXPECT_EQ(refused.code, "invalid") << refused.message;
+    EXPECT_NE(refused.message.find(renamed), std::string::npos) << refused.message;
+    const auto own = call([&] { return protocols::ws::handler::Auth::getUser(json{{"id", superUser->id}}, session); });
+    ASSERT_TRUE(own.ok) << own.message;
+    EXPECT_EQ(own.data.at("user").at("remote"), false);
+}
+
+// A vault created on this server is owned by an account of this server (Cooper, 2026-12-02): create, recover-into and
+// every owner change refuse a remote account, in ops (ops::vaults::requireLocalOwner).
+TEST_F(PermanentIdsDb, AVaultOnThisServerIsOwnedByAnAccountOfThisServer) {
+    const auto node = "node-owner-" + tag();
+    const auto peer = insertPeer(node, "vps-" + tag());
+    const auto remoteName = "t_remote_owner_" + tag();
+    const auto remoteId = insertRemoteUser(remoteName, std::nullopt, node);
+    identities::manager().refresh({.users = {remoteId}});
+
+    const auto expectRefused = [&](const std::function<void()>& fn, const std::string& what) {
+        try {
+            fn();
+            ADD_FAILURE() << what << ": accepted a remote account as the owner";
+        } catch (const ops::Invalid& e) {
+            const std::string msg = e.what();
+            EXPECT_NE(msg.find("a vault on this server is owned by an account on this server"), std::string::npos)
+                << what << ": " << msg;
+            EXPECT_NE(msg.find(remoteName + " belongs to linked server '" + peer.name + "'"), std::string::npos)
+                << what << ": " << msg;
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << what << ": refused for another reason: " << e.what();
+        }
+    };
+
+    const auto name = "t_remote_owned_" + tag();
+    expectRefused([&] { (void)ops::vaults::create(superUser, {.name = name, .type = vault::model::VaultType::Local,
+                                                              .owner_id = remoteId}); },
+                  "vault create");
+    EXPECT_FALSE(sqlText("SELECT id::text FROM vault WHERE name = $1", pqxx::params{name})) << "no vault was made";
+    expectRefused([&] { ops::vaults::requireCanRecoverInto(superUser, remoteId, 1, "some-bucket", name); },
+                  "recover into a new vault");
+    expectRefused([&] { ops::vaults::requireTransferable(superUser, vaultId, remoteId); }, "transfer check");
+    expectRefused([&] { (void)ops::vaults::update(superUser, {.id = vaultId, .owner_id = remoteId}); },
+                  "vault update --owner");
+    EXPECT_EQ(sqlText("SELECT owner_id::text FROM vault WHERE id = $1", pqxx::params{vaultId}),
+              std::to_string(superUser->id)) << "the owner did not change";
+
+    // A local owner still works.
+    const auto local = newUser("unprivileged");
+    const auto made = ops::vaults::create(superUser, {.name = name, .type = vault::model::VaultType::Local,
+                                                      .owner_id = local->id});
+    EXPECT_EQ(made->owner_id, local->id);
 }
 
 }

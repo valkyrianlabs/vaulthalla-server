@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '8edd0cda73a2bfadbf32b6561fdcbe85e0051a5fbc33af33091270833eb77c4e'
+export const WS_CONTRACT_HASH = 'dc37283d98d06b91f10f2e2ffc4aade3d9e50b52bff317dca08d3ad948ab344e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '07a98e92310428fae07dc4990e19083af7dd0e1b99470b87a24eb667321b0864'
+export const WS_MODELS_HASH = '86b453c0bd4763f1ec11edc30e900ba4dad3e9f0fc21d9e7757ce6cf5e52ed5b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2054,6 +2054,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['SessionAdminRole']
     vault_roles: WsModels['SessionVaultRole'][] | object
   }
@@ -2819,6 +2823,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['AdminRole']
     vault_roles: WsModels['VaultRole'][] | object
   }
@@ -2841,6 +2849,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['RoleSummary'] | null
     vault_roles: WsModels['RoleSummary'][]
   }
@@ -4365,7 +4377,8 @@ export interface WsContract {
     response: { user_id: number }
   }
   /**
-   * One user with its full roles and permissions.
+   * One user with its full roles and permissions. A remote account (another server's person) is refused as
+   * invalid: it holds no roles here, and auth.users.list shows it.
    */
   'auth.user.get': {
     payload: { id: number }
