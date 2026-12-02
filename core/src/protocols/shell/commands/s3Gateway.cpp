@@ -11,6 +11,7 @@
 #include "identities/User.hpp"
 #include "ops/Config.hpp"
 #include "ops/S3Gateway.hpp"
+#include "auth/identity/Gate.hpp"
 #include "protocols/s3/GatewayService.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/Table.hpp"
@@ -686,6 +687,21 @@ std::string renderCredentialRoleAssignments(const db::query::s3::GatewayCredenti
     return out.str();
 }
 
+// design/core/identity-gates.md: gateway access configured or listed for a vault that needs an identity check.
+std::vector<std::string> s3CliIdentityWarnings(const std::vector<uint32_t>& vaultIds) {
+    std::vector<std::string> out;
+    for (const auto id : vaultIds)
+        for (auto& w : ::vh::auth::identity::s3Warnings(id))
+            if (std::ranges::find(out, w) == out.end()) out.push_back(std::move(w));
+    return out;
+}
+
+std::string s3CliWarningLines(const std::vector<std::string>& warnings) {
+    std::string out;
+    for (const auto& w : warnings) out += "warning: " + w + "\n";
+    return out;
+}
+
 CommandResult handleCredsRoleList(const CommandCall& call) {
     if (call.positionals.empty()) return usage(call.constructFullArgs());
     const auto ref = credentialRef(call.positionals[0]);
@@ -709,9 +725,15 @@ CommandResult handleCredsRoleList(const CommandCall& call) {
                 {"updated_at", assignment.updated_at}
             });
         }
-        return ok(nlohmann::json{{"credential_id", credential.id}, {"roles", rows}}.dump(4) + "\n");
+        nlohmann::json answer{{"credential_id", credential.id}, {"roles", rows}};
+        std::vector<uint32_t> ids;
+        for (const auto& a : assignments) ids.push_back(a.vault_id);
+        ::vh::auth::identity::addWarnings(answer, s3CliIdentityWarnings(ids));
+        return ok(answer.dump(4) + "\n");
     }
-    return ok(renderCredentialRoleAssignments(credential, assignments));
+    std::vector<uint32_t> ids;
+    for (const auto& a : assignments) ids.push_back(a.vault_id);
+    return ok(renderCredentialRoleAssignments(credential, assignments) + s3CliWarningLines(s3CliIdentityWarnings(ids)));
 }
 
 uint32_t requiredVaultOption(const CommandCall& call, const std::string& errPrefix) {
@@ -730,18 +752,21 @@ CommandResult handleCredsRoleAssign(const CommandCall& call) {
 
     const auto credential = gw::getCredential(call.user, credentialRef(call.positionals[0]));
     const auto assignment = gw::assignRole(call.user, credential.id, vaultId, role.ptr->id);
+    const auto warnings = s3CliIdentityWarnings({vaultId});
     if (hasFlag(call, "json")) {
-        return ok(nlohmann::json{
+        nlohmann::json answer{
             {"id", assignment.id},
             {"credential_id", credential.id},
             {"vault_id", vaultId},
             {"vault_role_id", role.ptr->id},
             {"role", {{"id", role.ptr->id}, {"name", role.ptr->name}}},
             {"vault", {{"id", vaultId}, {"name", vaultName(vaultId)}}}
-        }.dump(4) + "\n");
+        };
+        ::vh::auth::identity::addWarnings(answer, warnings);
+        return ok(answer.dump(4) + "\n");
     }
     return ok("Assigned role '" + role.ptr->name + "' to S3 gateway credential '" + credential.name +
-              "' for vault '" + vaultName(vaultId) + "'.\n");
+              "' for vault '" + vaultName(vaultId) + "'.\n" + s3CliWarningLines(warnings));
 }
 
 CommandResult handleCredsRoleRevoke(const CommandCall& call) {
@@ -859,11 +884,14 @@ CommandResult handleBucketList(const CommandCall& call) {
     std::ostringstream out;
     out << "s3 gateway buckets\n";
     if (buckets.empty()) out << "none\n";
+    std::vector<uint32_t> ids;
     for (const auto& bucket : buckets) {
         out << "- " << bucket.bucket_name << " vault=" << bucket.vault_id
             << " mode=" << bucket.mode
             << " api_exclusive=" << yesNo(bucket.api_exclusive) << "\n";
+        ids.push_back(bucket.vault_id);
     }
+    out << s3CliWarningLines(s3CliIdentityWarnings(ids));
     return ok(out.str());
 }
 
@@ -875,7 +903,8 @@ CommandResult handleBucketBind(const CommandCall& call) {
         .mode = optVal(call, "mode"),
         .api_exclusive = hasFlag(call, "api-exclusive")
     });
-    return ok("Bound bucket " + bucket.bucket_name + " to vault " + std::to_string(bucket.vault_id) + ".\n");
+    return ok("Bound bucket " + bucket.bucket_name + " to vault " + std::to_string(bucket.vault_id) + ".\n" +
+              s3CliWarningLines(s3CliIdentityWarnings({bucket.vault_id})));
 }
 
 CommandResult handleBucketUnbind(const CommandCall& call) {
