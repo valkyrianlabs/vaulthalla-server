@@ -74,6 +74,16 @@ export const useUpstreamProfiles = (enabled = true) =>
 export const useBuckets = (enabled = true) =>
   useWs('s3.gateway.buckets.list', null, { enabled, select: data => (data.buckets ?? []).map(toBucket) })
 
+// The server's identity-check warnings on the same cached reads (design/core/identity-gates.md).
+export const useBucketWarnings = (enabled = true) =>
+  useWs('s3.gateway.buckets.list', null, { enabled, select: data => data.warnings ?? [] })
+
+export const useSelectedVaultWarnings = (credentialId: number, enabled: boolean) =>
+  useWs('s3.gateway.credentials.selectedVaults.list', { credential_id: credentialId }, { enabled, select: data => data.warnings ?? [] })
+
+export const useRoleAssignmentWarnings = (credentialId: number, enabled: boolean) =>
+  useWs('s3.gateway.credentials.roles.list', { credential_id: credentialId }, { enabled, select: data => data.warnings ?? [] })
+
 export const useGatewayPolicies = (enabled = true) =>
   useWs(
     's3.gateway.budget.policy.list',
@@ -136,7 +146,13 @@ export const useVaultOptions = () => {
   const q = useWs('storage.vault.list', null, { retry: false, staleTime: 60_000 })
   return useMemo(
     () => ({
-      list: (q.data?.vaults ?? []).map(v => ({ id: v.id, name: v.name, type: String(v.type) })),
+      list: (q.data?.vaults ?? []).map(v => ({
+        id: v.id,
+        name: v.name,
+        type: String(v.type),
+        // Needs an identity check (design/core/identity-gates.md), which the S3 gateway bypasses.
+        protected: Boolean(v.identity_check?.required),
+      })),
       name: (id: number | null | undefined) => {
         if (!id) return null
         return q.data?.vaults.find(v => v.id === id)?.name ?? `Vault ${id}`

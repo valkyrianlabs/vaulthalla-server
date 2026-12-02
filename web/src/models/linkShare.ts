@@ -127,12 +127,18 @@ export interface ShareLinkTokenResponse {
   public_url_path: string
 }
 
+// share.link.create: warnings when the vault needs an identity check, which share links bypass
+// (design/core/identity-gates.md).
+export type ShareLinkCreateResponse = ShareLinkTokenResponse & { warnings?: string[] }
+
 export interface ShareLinkResponse {
   share: ShareLink
 }
 
 export interface ShareLinkListResponse {
   shares: ShareLink[]
+  // Listed by vault_id, for a vault that needs an identity check (design/core/identity-gates.md).
+  warnings?: string[]
 }
 
 export interface ShareSessionOpenResponse {

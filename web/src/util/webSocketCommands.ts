@@ -72,6 +72,7 @@ import {
   ShareEmailChallengeConfirmResponse,
   ShareEmailChallengeStartResponse,
   ShareLinkCreatePayload,
+  ShareLinkCreateResponse,
   ShareLinkListResponse,
   ShareLinkResponse,
   ShareLinkTokenResponse,
@@ -258,6 +259,11 @@ export interface WebSocketCommandMap {
   // Step-up (#359): a command that answered step_up_required is confirmed here, then resent (lib/stepUp.ts).
   'auth.stepup.begin': WsContract['auth.stepup.begin']
   'auth.stepup.finish': WsContract['auth.stepup.finish']
+  // A dismissed step-up prompt (audited; never signs anything out). Identity checks (design/core/identity-gates.md):
+  // this sign-in's verified state for protected vaults, and ending it now ("Lock now").
+  'auth.stepup.cancel': WsContract['auth.stepup.cancel']
+  'auth.identity.status': WsContract['auth.identity.status']
+  'auth.identity.lock': WsContract['auth.identity.lock']
   // Device approvals (#361): a paired device's request for a person's approval (pushed as auth.approval.pending),
   // answered with a passkey only (approve without credential first returns the WebAuthn request options).
   'auth.approval.list': WsContract['auth.approval.list']
@@ -687,17 +693,18 @@ export interface WebSocketCommandMap {
 
   's3.gateway.credentials.selectedVaults.list': {
     payload: { credential_id?: number; access_key?: string; name?: string; credential_name?: string }
-    response: { credential: S3GatewayCredential; selected_vaults: S3GatewayCredentialSelectedVault[]; vaults?: S3GatewayCredentialSelectedVault[] }
+    // warnings: a selected vault needs an identity check (design/core/identity-gates.md).
+    response: { credential: S3GatewayCredential; selected_vaults: S3GatewayCredentialSelectedVault[]; vaults?: S3GatewayCredentialSelectedVault[]; warnings?: string[] }
   }
 
   's3.gateway.credentials.selectedVaults.replace': {
     payload: Omit<S3GatewayCredentialSelectedVaultPayload, 'vault_id' | 'vault_name' | 'vault' | 'enabled'>
-    response: { credential: S3GatewayCredential; selected_vaults: S3GatewayCredentialSelectedVault[]; vaults?: S3GatewayCredentialSelectedVault[] }
+    response: { credential: S3GatewayCredential; selected_vaults: S3GatewayCredentialSelectedVault[]; vaults?: S3GatewayCredentialSelectedVault[]; warnings?: string[] }
   }
 
   's3.gateway.credentials.selectedVaults.add': {
     payload: Omit<S3GatewayCredentialSelectedVaultPayload, 'vault_ids' | 'selected_vault_ids'>
-    response: { credential: S3GatewayCredential; selected_vault: S3GatewayCredentialSelectedVault }
+    response: { credential: S3GatewayCredential; selected_vault: S3GatewayCredentialSelectedVault; warnings?: string[] }
   }
 
   's3.gateway.credentials.selectedVaults.remove': {
@@ -722,12 +729,13 @@ export interface WebSocketCommandMap {
 
   's3.gateway.credentials.roles.list': {
     payload: { credential_id?: number; access_key?: string; name?: string; credential_name?: string }
-    response: { credential: S3GatewayCredential; roles: S3GatewayCredentialVaultRoleAssignment[]; assignments?: S3GatewayCredentialVaultRoleAssignment[] }
+    // warnings: an assigned vault needs an identity check (design/core/identity-gates.md).
+    response: { credential: S3GatewayCredential; roles: S3GatewayCredentialVaultRoleAssignment[]; assignments?: S3GatewayCredentialVaultRoleAssignment[]; warnings?: string[] }
   }
 
   's3.gateway.credentials.roles.assign': {
     payload: S3GatewayCredentialVaultRoleAssignmentPayload
-    response: { assignment: S3GatewayCredentialVaultRoleAssignment; role?: S3GatewayCredentialVaultRoleAssignment }
+    response: { assignment: S3GatewayCredentialVaultRoleAssignment; role?: S3GatewayCredentialVaultRoleAssignment; warnings?: string[] }
   }
 
   's3.gateway.credentials.roles.revoke': {
@@ -756,9 +764,10 @@ export interface WebSocketCommandMap {
     response: { removed: boolean; credential: S3GatewayCredential; vault?: { id: number; name: string } | null }
   }
 
-  's3.gateway.buckets.list': { payload: null; response: { buckets: S3GatewayBucketBinding[] } }
+  // warnings: a bound vault needs an identity check, which the S3 gateway bypasses (design/core/identity-gates.md).
+  's3.gateway.buckets.list': { payload: null; response: { buckets: S3GatewayBucketBinding[]; warnings?: string[] } }
 
-  's3.gateway.buckets.bind': { payload: S3GatewayBucketBindPayload; response: { bound: boolean } }
+  's3.gateway.buckets.bind': { payload: S3GatewayBucketBindPayload; response: { bound: boolean; warnings?: string[] } }
 
   's3.gateway.buckets.unbind': { payload: { bucket_name: string }; response: { unbound: boolean } }
 
@@ -887,7 +896,7 @@ export interface WebSocketCommandMap {
 
   // Share management commands
 
-  'share.link.create': { payload: ShareLinkCreatePayload; response: ShareLinkTokenResponse }
+  'share.link.create': { payload: ShareLinkCreatePayload; response: ShareLinkCreateResponse }
 
   'share.link.get': { payload: { id: string }; response: ShareLinkResponse }
 
@@ -1175,6 +1184,9 @@ export interface WebSocketCommandMap {
   // import answer only a paired device's session (data.code export_requires_device / import_requires_device anywhere
   // else): the console never sends or receives key material, so vault keys never pass through the browser. Typed here
   // because every command is.
+  // A vault's identity check and its S3 gateway / share link allowances (features/vaults/identity).
+  'vault.identity.status': WsContract['vault.identity.status']
+  'vault.identity.set': WsContract['vault.identity.set']
   'vault.keys.status': WsContract['vault.keys.status']
   'vault.keys.export': WsContract['vault.keys.export']
   'vault.keys.export.confirm': WsContract['vault.keys.export.confirm']

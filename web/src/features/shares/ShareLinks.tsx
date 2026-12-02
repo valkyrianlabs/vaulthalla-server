@@ -15,6 +15,7 @@ import { formatDate, formatInt, formatRelative } from '@/lib/format'
 import { describeOps, publicUrl, shareState, shareStateTone } from '@/features/shares/shareMeta'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
+import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 
 // The one-time URL, shown right after create or rotate (the server never returns it again).
 export const OneTimeUrl = ({ url, onDismiss }: { url: string; onDismiss?: () => void }) => {
@@ -160,6 +161,7 @@ export const ShareLinkList = ({
   return (
     <div className="space-y-3">
       <SharingNotice />
+      <IdentityWarnings warnings={query.data?.warnings} />
       {url ? <OneTimeUrl url={url} onDismiss={() => setUrl(null)} /> : null}
       <QueryState query={query}>
         {data => {

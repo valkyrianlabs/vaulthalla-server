@@ -8,6 +8,7 @@ import { formatBytes } from '@/lib/format'
 import { normalizePath, parentOf } from '@/features/files/paths'
 import type { EntryRef, FsSource } from '@/features/files/source'
 import { RESUME_STORAGE_KEY } from '@/features/files/upload/resumeStore'
+import { ensureVaultIdentity } from '@/features/vaults/identity/ensure'
 
 export interface PickedFile {
   file: File
@@ -281,6 +282,9 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
 
   const run = async () => {
     patch(id, { status: 'running' })
+    // A protected vault's HTTP lanes need this sign-in identity verified (design/core/identity-gates.md): ask first.
+    if (source.mode === 'auth' && source.vaultId && !(await ensureVaultIdentity(source.vaultId, 'upload')))
+      throw new DOMException('Cancelled', 'AbortError')
     if (await uploadResumably()) return
     for (const chunk of chunkFiles(files)) {
       const prepared = chunk.map((item, index) => {
@@ -343,6 +347,9 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
 // browser's own download manager, which the server streams to. Files and folder ZIPs have no size cap, and both
 // answer HEAD with their exact length (a folder's is computed from its listing, without reading any file).
 export const startDownload = async (source: FsSource, target: EntryRef, label: string, isDir: boolean) => {
+  // A protected vault's HTTP lanes need this sign-in identity verified (design/core/identity-gates.md): ask first; a
+  // dismissed check starts nothing (the dialog has said so).
+  if (source.mode === 'auth' && source.vaultId && !(await ensureVaultIdentity(source.vaultId, 'download').catch(() => false))) return
   const id = randomId()
   const url = source.downloadUrl(target)
   addTask({

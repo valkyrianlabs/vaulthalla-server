@@ -133,13 +133,22 @@ export class WsClient {
   }
 
   async send<C extends Command>(command: C, payload: Payload<C>, options: SendOptions = {}): Promise<Response<C>> {
-    try {
-      return await this.sendAuthorized(command, payload, options)
-    } catch (error) {
-      // #359: the operation refused before its mutation, so resending after a step-up runs it exactly once.
-      if (!(error instanceof WsError) || error.code !== 'step_up_required' || !this.options.onStepUp) throw error
-      if (!(await this.options.onStepUp(command, error))) throw error
-      return this.sendAuthorized(command, payload, options)
+    // #359: the operation refused before its mutation, so resending after a step-up runs it exactly once. Weakening an
+    // identity check may need two confirmations (settings.update: settings, then the identity check of
+    // design/core/identity-gates.md), so a resend refused for the identity family asks once more. identity_check_paused
+    // goes to the dialog too, which says how long to wait (it never resolves true).
+    let first: unknown
+    for (let prompts = 0; ; prompts++) {
+      try {
+        return await this.sendAuthorized(command, payload, options)
+      } catch (error) {
+        const prompted = error instanceof WsError && (error.code === 'step_up_required' || error.code === 'identity_check_paused')
+        const family = error instanceof WsError ? error.data?.family : undefined
+        const again = prompts === 1 && first !== 'identity' && family === 'identity'
+        if (!prompted || !this.options.onStepUp || (prompts > 0 && !again)) throw error
+        if (prompts === 0) first = family
+        if (!(await this.options.onStepUp(command, error))) throw error
+      }
     }
   }
 

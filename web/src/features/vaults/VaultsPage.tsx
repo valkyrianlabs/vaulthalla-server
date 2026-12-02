@@ -15,6 +15,7 @@ import { titleCase } from '@/lib/format'
 import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { providerLabel, vaultTypeLabel, type VaultRow } from '@/features/vaults/model'
 import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 // Pending and purged-with-key deletions (#162); only for accounts that may delete vaults.
 const DeletedVaults = dynamic(() => import('@/features/vaults/DeletedVaults'), { ssr: false })
@@ -43,7 +44,10 @@ export const VaultsPage = () => {
         <span className="flex min-w-0 items-center gap-3">
           <VaultGlyph type={v.type} />
           <span className="min-w-0">
-            <span className="block truncate">{v.name}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{v.name}</span>
+              <IdentityLockState check={v.identity_check} lockAction={false} />
+            </span>
             {v.description ? <span className="block max-w-[12rem] truncate text-xs font-normal text-fg-subtle sm:max-w-[28rem]">{v.description}</span> : null}
           </span>
         </span>
@@ -125,7 +129,13 @@ export const VaultsPage = () => {
                   .some(text => String(text).toLowerCase().includes(q))
               }
               filterPlaceholder="Filter vaults…"
-              toolbar={<span className="text-xs text-fg-subtle tabular">{rows.length === 1 ? '1 vault' : `${rows.length} vaults`}</span>}
+              toolbar={
+                <span className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs text-fg-subtle tabular">{rows.length === 1 ? '1 vault' : `${rows.length} vaults`}</span>
+                  {/* One identity check opens every protected vault of this sign-in: one lock state and "Lock now" for all. */}
+                  <IdentityLockState check={rows.find(v => v.identity_check?.required)?.identity_check} />
+                </span>
+              }
             />
           ) : (
             <div className="panel">

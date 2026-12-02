@@ -51,8 +51,9 @@ export const api = new WsClient({
   token: () => useSession.getState().token ?? '',
   onToken: token => useSession.setState({ token }),
   onUnauthorized: () => refreshSession(),
-  // #359: a sensitive command refused with step_up_required: the Step-up dialog, then one resend.
-  onStepUp: (_command, error) => requestStepUp(error),
+  // #359: a sensitive command refused with step_up_required (or a protected vault's identity check): the Step-up
+  // dialog, then one resend.
+  onStepUp: (command, error) => requestStepUp(error, command),
   // The contract hash needs a session (no build fingerprinting before login): checked once signed in, and again on
   // every reconnect of a signed-in page.
   onOpen: () => {

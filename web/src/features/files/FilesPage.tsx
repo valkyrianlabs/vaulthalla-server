@@ -11,6 +11,8 @@ import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from 
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
+import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
+import type { VaultIdentityCheck } from '@/features/vaults/model'
 import dynamic from 'next/dynamic'
 
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
@@ -112,6 +114,10 @@ export function FilesPage() {
     />
   )
 
+  // A protected vault's lock state and "Lock now" (design/core/identity-gates.md); nothing for any other vault.
+  const identityCheck = (vault as { identity_check?: VaultIdentityCheck }).identity_check
+  const lockState = identityCheck?.required ? <IdentityLockState check={identityCheck} /> : null
+
   return (
     <>
       <h1 className="sr-only">Files in {vault.name}</h1>
@@ -120,6 +126,7 @@ export function FilesPage() {
         path={path}
         onNavigate={next => router.push(filesHref(vault.id, next))}
         leading={list.length > 1 ? switcher : null}
+        status={lockState}
         onShare={canShare ? setShareTarget : undefined}
         onRecoveryHistory={setHistoryTarget}
       />

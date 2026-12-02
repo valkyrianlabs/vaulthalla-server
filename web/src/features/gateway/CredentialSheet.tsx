@@ -30,7 +30,9 @@ import {
   useGatewayLedger,
   useGatewayPerms,
   useGatewayPolicies,
+  useRoleAssignmentWarnings,
   useRoleAssignments,
+  useSelectedVaultWarnings,
   useSelectedVaults,
   useUpstreamProfiles,
   useVaultOptions,
@@ -38,6 +40,7 @@ import {
   useVaultRoleOptions,
 } from '@/features/gateway/queries'
 import { CheckRow } from '@/features/gateway/CheckRow'
+import { IdentityWarnings, S3_IDENTITY_WARNING } from '@/features/vaults/identity/IdentityWarnings'
 import { revokeCredential } from '@/features/gateway/CredentialsTab'
 
 const run = async (work: () => Promise<unknown>, after: () => Promise<unknown>, failure: string) => {
@@ -228,6 +231,8 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
   const selected = useSelectedVaults(id, scope === 'vault_allowlist')
   const defaultOverrides = useDefaultOverrides(id, policyScope)
   const assignments = useRoleAssignments(id, policyScope)
+  const selectedWarnings = useSelectedVaultWarnings(id, scope === 'vault_allowlist')
+  const assignmentWarnings = useRoleAssignmentWarnings(id, policyScope)
   const roles = useVaultRoleOptions()
   const vaults = useVaultOptions()
   const permissions = useFsPermissionOptions(policyScope)
@@ -405,6 +410,7 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
               title="Selected vaults"
               testId="s3-gateway-selected-vaults-panel"
               hint="The key can reach only these vaults.">
+              <IdentityWarnings warnings={selectedWarnings.data} />
               {selected.isPending ?
                 <Skeleton className="h-9" />
               : (selected.data ?? []).length === 0 ?
@@ -475,6 +481,9 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
                   Add
                 </Button>
               </div>
+              {vaults.list.find(v => String(v.id) === addVault)?.protected ?
+                <IdentityWarnings warnings={[S3_IDENTITY_WARNING]} />
+              : null}
             </Block>
           : null}
 
@@ -585,6 +594,9 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
                 Assign
               </Button>
             </div>
+            {vaults.list.find(v => String(v.id) === assignVault)?.protected ?
+              <IdentityWarnings warnings={[S3_IDENTITY_WARNING]} />
+            : <IdentityWarnings warnings={assignmentWarnings.data} />}
           </Block>
 
           <Block title="Per-vault path overrides">

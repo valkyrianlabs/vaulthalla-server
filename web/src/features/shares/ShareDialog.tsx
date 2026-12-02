@@ -14,6 +14,7 @@ import { DownloadIcon, EyeIcon, UploadIcon, XmarkIcon, PlusIcon } from '@/compon
 import type { Entry } from '@/features/files/entries'
 import { PRESETS, presetOperations, publicUrl, type SharePreset } from '@/features/shares/shareMeta'
 import { OneTimeUrl, ShareLinkList, SharingNotice } from '@/features/shares/ShareLinks'
+import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 import { useSharingPolicy } from '@/features/shares/policy'
 
 const PRESET_ICONS = { access: EyeIcon, download: DownloadIcon, upload: UploadIcon }
@@ -36,6 +37,10 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [tab, setTab] = useState('new')
+  const [warnings, setWarnings] = useState<string[]>([])
+  // The vault's links (the Existing links tab reads the same): their warnings say when the vault needs an identity
+  // check that links bypass (design/core/identity-gates.md), before a link is made.
+  const vaultWarnings = useWs('share.link.list', { vault_id: vaultId, limit: 500 }, { enabled: Boolean(target), select: d => d.warnings ?? [] })
 
   const roles = useWs('roles.vault.list', null, { enabled: Boolean(target), staleTime: 5 * 60_000 })
   const templates = useMemo(() => roles.data?.roles ?? [], [roles.data])
@@ -58,6 +63,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
     setRoleId(null)
     setRecipients([])
     setUrl(null)
+    setWarnings([])
     setError(null)
     setTab('new')
   }, [target])
@@ -88,6 +94,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
           access === 'email_validated' ? recipients.map(r => ({ email: r.email, role_assignment: { vault_role_id: r.roleId } })) : [],
       })
       setUrl(publicUrl(res.public_url_path))
+      setWarnings(res.warnings ?? [])
       await invalidate('share.link.list')
     } catch (err) {
       setError(err)
@@ -124,6 +131,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
                 </div>
               ) : url ? (
                 <div className="space-y-4">
+                  <IdentityWarnings warnings={warnings} />
                   <OneTimeUrl url={url} />
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" onClick={() => setUrl(null)}>
@@ -136,6 +144,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
                 </div>
               ) : (
                 <form onSubmit={create} className="space-y-5">
+                  <IdentityWarnings warnings={vaultWarnings.data} />
                   <fieldset>
                     <legend className="mb-2 text-[13px] font-medium text-fg-muted">What can people do?</legend>
                     <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">

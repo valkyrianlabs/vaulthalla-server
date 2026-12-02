@@ -13,6 +13,7 @@ import type { FsSource } from '@/features/files/source'
 import { Notice, Stage } from '@/features/files/preview/Frame'
 import { planOf } from '@/features/files/preview/plan'
 import { rendererFor, wideRenderer } from '@/features/files/preview/registry'
+import { useVaultIdentityReady } from '@/features/vaults/identity/ensure'
 
 // Keys typed into an editor, a media element's controls or a 3D canvas belong to that element, not to file navigation.
 const ownsKeys = (target: EventTarget | null) =>
@@ -83,6 +84,9 @@ export const PreviewSheet = ({
     return () => window.removeEventListener('keydown', onKey)
   }, [entry, files, index, select])
 
+  // A protected vault's previews load over HTTP: the identity check runs first (design/core/identity-gates.md).
+  const identityReady = useVaultIdentityReady(source.mode === 'auth' ? source.vaultId : null, entry?.key ?? '')
+
   if (!entry) return null
   const plan = planOf(entry)
   const Renderer = rendererFor(plan.renderer)
@@ -131,6 +135,8 @@ export const PreviewSheet = ({
                 : 'This access doesn’t include previews.'
               }
             />
+          : !identityReady ?
+            <Notice icon={LockIcon} title="Confirm it’s you to open this file" description="This vault needs an identity check before its files open." />
           : <Renderer key={entry.key} source={source} entry={entry} plan={plan} onDownload={download} setDirty={setDirty} />}
         </div>
 

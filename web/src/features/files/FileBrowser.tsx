@@ -69,6 +69,8 @@ export interface FileBrowserProps {
   onNavigate: (path: string) => void
   // Rendered left of the breadcrumbs (e.g. the vault switcher).
   leading?: React.ReactNode
+  // Beside the path (a protected vault's lock state).
+  status?: React.ReactNode
   onShare?: (target: Entry) => void
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
   onRecoveryHistory?: (target: Entry) => void
@@ -81,7 +83,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, onShare, onRecoveryHistory, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onRecoveryHistory, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -498,6 +500,7 @@ export function FileBrowser({ source, path, onNavigate, leading, onShare, onReco
               <Spinner className="ml-2 size-3.5" />
             : null}
           </nav>
+          {status}
           <div className="flex items-center gap-1.5">
             <div className="relative hidden sm:block">
               <MagnifyingGlassIcon
