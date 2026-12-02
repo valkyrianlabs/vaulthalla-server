@@ -14,6 +14,7 @@
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
+#include "ops/Vaults.hpp"
 #include "rbac/permission/admin/Mirror.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -40,7 +41,7 @@ std::shared_ptr<identities::User> ownerOf(const Actor& actor, const std::optiona
     else if (leaveDigits(*ref)) user = vh::identities::manager().user(static_cast<uint32_t>(std::strtoul(ref->c_str(), nullptr, 10)));
     else user = vh::identities::manager().userByName(*ref);
     if (!user) throw NotFound("no account '" + ref.value_or("") + "' on this server");
-    if (user->remote()) throw Invalid("the new owner must be a sign-in account of this server, not another server's person");
+    vh::ops::vaults::requireLocalOwner(*user);
     if (!user->isActive()) throw Invalid("account '" + user->name() + "' is deactivated: choose an active account");
     return user;
 }

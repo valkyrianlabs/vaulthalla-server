@@ -55,7 +55,13 @@ std::vector<WsField> identityUserBase() {
             identityTimestamp("deactivated_at").nullable(),
             uinteger("linux_uid").opt().desc("Present when the account is bound to a Linux uid."),
             uinteger("created_by").opt(),
-            uinteger("updated_by").opt()};
+            uinteger("updated_by").opt(),
+            boolean("remote").desc("Another server's person (a remote account, design/peers/identity.md): kept for "
+                                   "attribution on mirrored vaults, never signs in here."),
+            str("home_node").nullable().desc("A remote account's home server (its node id); null on a local account."),
+            uinteger("home_id").nullable().desc("A remote account's id on its home server; null on a local account."),
+            str("home_node_name").nullable().desc("The home server's name as this server knows it (its linked "
+                                                  "server); null on a local account or an unknown server.")};
 }
 
 }

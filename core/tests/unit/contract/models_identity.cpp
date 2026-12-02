@@ -115,6 +115,21 @@ void checkIdentityModels(Checker& c) {
     const auto carol = identities::User::detached(9, std::move(noAdmin));
     for (const auto& row : identities::to_list_json({alice, bob, carol})) c.check(row, "UserSummary", "user list row");
 
+    // A remote account (another server's person): no admin role, its home server named, and one whose home server
+    // this server has no row for (home_node_name null).
+    identities::UserState remote;
+    remote.name = "admin";
+    remote.meta.created_at = kT0;
+    remote.meta.updated_at = kT0;
+    remote.remote = true;
+    remote.homeNode = "8d0f6c1e-5a3b-4c2d-9e1f-0a1b2c3d4e5f";
+    remote.homeId = 3;
+    remote.homeNodeName = "vps";
+    const auto dave = identities::User::detached(10, remote);
+    remote.homeNodeName.reset();
+    const auto erin = identities::User::detached(11, std::move(remote));
+    for (const auto& row : identities::to_list_json({dave, erin})) c.check(row, "UserSummary", "remote account list row");
+
     // AuthSession (auth.sessions.list): a password sign-in, and a two-factor one that is not the current session.
     c.check(json(ops::sessions::Info{.id = std::string(32, 'a'), .current = true, .aal = 1, .amr = {"pwd"},
                                      .auth_time = kT0, .last_activity_at = kT0 + 90, .ip_address = "203.0.113.7",
