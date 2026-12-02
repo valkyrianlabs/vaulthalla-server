@@ -202,7 +202,7 @@ every signature needs Touch ID or the Mac password. The node stores only its pub
 
 - It is registered with the pairing request, or later (once) for a device that was paired without one. A paired
   Mac with full access, connected directly, registers its first key itself, with no console approval: it is already
-  trusted by its device key. A Mac with limited access, or one connected through Vaulthalla Cloud, can't.
+  trusted by its device key. A Mac with limited access, or one that reaches the node through a relay rather than directly, can't.
 - It approves only vault-key operations and approving another device. Anything else needs a passkey in the console.
 - The node can't check that the key really asks for Touch ID; it trusts the key because it came with an approved
   pairing or from the paired Mac itself, it can't be exported, and each signature covers one action and one target.
