@@ -162,6 +162,30 @@ public:
     // becomes `orphaned`; the last recorded grant and the pending-contents rows stay (rbac::mirrored resolves an
     // orphaned copy like a mirror). False when the vault has no `mirror` row here.
     static bool orphan(uint32_t vaultId);
+
+    // ---- the owner once this server is the vault's core (take over, a planned switch; Cooper, 2026-12-02: a vault whose
+    // core is this server is owned by an account of this server; design/peers/identity.md "A mirrored vault's owner")
+
+    // Who owns the vault when this server becomes its core: `owner` when given (a local, active account; the person's
+    // operation resolved it, ops::mirrors::homeOwner), else the current owner when it is a local, active account, else
+    // `person` (the one acting, when a local, active account), else the built-in protected admin (nobody acts: a switch
+    // the other server decided). Read in the caller's transaction
+    // under the vault row's lock; nothing is written. ops::Invalid for a given owner that is a remote or deactivated
+    // account; ops::Conflict when the owner it would get already owns another vault of this vault's name: a sentence
+    // naming both vaults, "rename vault <other>" and then `proceed` (", then switch again").
+    struct HomeOwner {
+        std::optional<uint32_t> previous{};
+        uint32_t owner{};
+        [[nodiscard]] bool changed() const { return previous != owner; }
+    };
+    [[nodiscard]] static HomeOwner homeOwner(pqxx::work& txn, uint32_t vaultId, std::optional<uint32_t> owner,
+                                             std::optional<uint32_t> person, const std::string& proceed);
+    // The same in its own (read-only) transaction: a check before the act (a switch's prepare).
+    [[nodiscard]] static HomeOwner homeOwner(uint32_t vaultId, std::optional<uint32_t> owner,
+                                             std::optional<uint32_t> person, const std::string& proceed);
+    // Writes it when it changed, once the row is the core's: the change is logged like any change of the vault's
+    // settings (as `actorId` when a person acts), so the other server shows this owner too, as a remote account there.
+    static void setHomeOwner(pqxx::work& txn, uint32_t vaultId, const HomeOwner& home, std::optional<uint32_t> actorId);
 };
 
 }

@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'dc37283d98d06b91f10f2e2ffc4aade3d9e50b52bff317dca08d3ad948ab344e'
+export const WS_CONTRACT_HASH = 'e350a356b5636e245840d2cafc8306007849c614b42ca5070bdf5aaf67a3c24e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '86b453c0bd4763f1ec11edc30e900ba4dad3e9f0fc21d9e7757ce6cf5e52ed5b'
@@ -7375,11 +7375,14 @@ export interface WsContract {
    * its tree as the old core last confirmed it as the fork base (kept for the old core's return); changes
    * made here and still pending become ordinary changes, held ones stay listed. Refused while the core
    * answers (mirror_core_reachable: use mirror.switch). Also the way out of a planned switch whose core never
-   * came back. `confirm` is the vault's name, typed. Super admins, or holders of admin.mirror.takeover (Take
-   * over as core); the data.destroy step-up in the console; audited mirror.takeover.
+   * came back. `confirm` is the vault's name, typed. In the same transaction the vault becomes owned by an
+   * account of this server: `owner`, else its owner when that is an active account here already, else the
+   * caller (conflict, nothing changed, when that account owns a vault of the same name). Super admins, or
+   * holders of admin.mirror.takeover (Take over as core); the data.destroy step-up in the console; audited
+   * mirror.takeover.
    */
   'mirror.takeover': {
-    payload: { vault_id: number; confirm: string }
+    payload: { vault_id: number; confirm: string; owner?: string | null }
     response: {
       id: number
       vault_id: number
@@ -7398,6 +7401,8 @@ export interface WsContract {
       detail: object
       warning: string
       fork_base_matches: boolean
+      owner_id: number
+      previous_owner: number | null
     }
   }
   /**

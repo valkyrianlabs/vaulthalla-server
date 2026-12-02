@@ -100,6 +100,8 @@ and then the other server is the core. The command prints which role the old cor
   link dropping, either server stopping), the switch is abandoned, nothing changes, and the command says why.
 - The server that hands over the role keeps the vault only through the role the new core gives it. With none, the
   switch is refused, so its people do not lose the vault, unless you add `--accept-no-access`.
+- The new core keeps the vault's owner if it is an active account there; otherwise its built-in `admin` account owns
+  the vault. If that account already owns a vault of the same name, the switch is abandoned and says so.
 - Vaults with a cloud remote can't be switched.
 - If the other server never comes back during a switch, `vh mirror info` says so: take over on the mirror, or detach.
 
@@ -116,6 +118,10 @@ A super admin may, or an account whose admin role has **Take over as core** (`ad
 
 - Changes made on the copy that were still waiting for the core become ordinary changes; changes the old core had
   refused stay listed as held changes. Files whose contents never arrived stay listed, marked missing.
+- The vault is owned by an account of this server from then on: the one you name with `--owner`, else its owner if
+  that is an active account here already, else you. If that account already owns a vault of the same name, the take
+  over is refused and nothing changes: name another owner or rename the other vault. When the old core follows again,
+  it shows this owner as an account of this server.
 - It warns that the old core may hold changes this server never received.
 - It is refused while the old core still answers: use `vh mirror switch` then.
 - It is refused for a copy whose first copy has not finished, or that is `diverged`.

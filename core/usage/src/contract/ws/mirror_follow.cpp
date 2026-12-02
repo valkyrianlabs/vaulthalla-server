@@ -196,7 +196,7 @@ std::vector<WsCommandUsage> mirrorFollowCommands() {
             auto r = mfRefusals();
             for (const auto* c : {"peer_revoked", "mirror_not_live", "mirror_first_copy", "mirror_term_mismatch",
                                   "mirror_switch_ended", "mirror_pending_changes", "mirror_contents_missing",
-                                  "mirror_ahead", "mirror_digest_mismatch"})
+                                  "mirror_ahead", "mirror_digest_mismatch", "mirror_owner_name_taken"})
                 r.emplace_back(c);
             return r;
         }(),

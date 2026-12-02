@@ -48,6 +48,15 @@ std::shared_ptr<identities::User> ownerOf(const Actor& actor, const std::optiona
 
 }
 
+std::shared_ptr<identities::User> homeOwner(const Actor& actor, const uint32_t currentOwnerId,
+                                            const std::optional<std::string>& named, const bool keepCurrent) {
+    if ((!named || named->empty()) && keepCurrent)
+        if (const auto current = vh::identities::manager().user(currentOwnerId);
+            current && !current->remote() && current->isActive())
+            return current;
+    return ops_mirror_leave_detail::ownerOf(actor, named);
+}
+
 bool mayDetach(const Actor& actor) {
     try {
         requireDetacher(actor, "detach mirrored vaults");
@@ -81,12 +90,8 @@ vh::mirror::leave::Detached detach(const Actor& actor, const DetachRequest& requ
         throw Invalid("type the vault's name exactly to detach it");
     // A core row (a take over left it; the vault was this server's) keeps its owner when none is named and the owner is
     // an active person here; a copy's owner is the core's person, so the person detaching it is the default.
-    auto owner = ownerOf(actor, request.owner);
-    if (!request.owner || request.owner->empty())
-        if (const auto row = vh::db::query::mirror::MirrorVaults::get(request.vault_id); row && row->role == "core")
-            if (const auto current = vh::identities::manager().user(vault->owner_id);
-                current && !current->remote() && current->isActive())
-                owner = current;
+    const auto row = vh::db::query::mirror::MirrorVaults::get(request.vault_id);
+    const auto owner = homeOwner(actor, vault->owner_id, request.owner, row && row->role == "core");
     return vh::mirror::leave::detach(request.vault_id, owner->id, actor->id, actor->name());
 }
 

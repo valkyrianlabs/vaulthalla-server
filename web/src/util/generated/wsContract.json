@@ -54953,7 +54953,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.takeover",
       "confirmations": [],
-      "description": "On a mirror whose core is gone or cannot be reached: take over as the vault's core. This server records the next term with itself as the core, the last change it applied from the old core as the fork point and its tree as the old core last confirmed it as the fork base (kept for the old core's return); changes made here and still pending become ordinary changes, held ones stay listed. Refused while the core answers (mirror_core_reachable: use mirror.switch). Also the way out of a planned switch whose core never came back. `confirm` is the vault's name, typed. Super admins, or holders of admin.mirror.takeover (Take over as core); the data.destroy step-up in the console; audited mirror.takeover.",
+      "description": "On a mirror whose core is gone or cannot be reached: take over as the vault's core. This server records the next term with itself as the core, the last change it applied from the old core as the fork point and its tree as the old core last confirmed it as the fork base (kept for the old core's return); changes made here and still pending become ordinary changes, held ones stay listed. Refused while the core answers (mirror_core_reachable: use mirror.switch). Also the way out of a planned switch whose core never came back. `confirm` is the vault's name, typed. In the same transaction the vault becomes owned by an account of this server: `owner`, else its owner when that is an active account here already, else the caller (conflict, nothing changed, when that account owns a vault of the same name). Super admins, or holders of admin.mirror.takeover (Take over as core); the data.destroy step-up in the console; audited mirror.takeover.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -54989,6 +54989,23 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "The owner here: a sign-in account here, by number or name.",
+          "generator": {
+            "attrs": [
+              "name"
+            ],
+            "entity": "user",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "owner",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -55207,6 +55224,24 @@
           "required": true,
           "types": [
             "boolean"
+          ]
+        },
+        {
+          "description": "The vault's owner here now: an account of this server.",
+          "minimum": 0,
+          "name": "owner_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its owner before (the old core's person, a remote account here, when it changed).",
+          "name": "previous_owner",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
           ]
         }
       ],
@@ -62091,7 +62126,8 @@
         "mirror_pending_changes",
         "mirror_contents_missing",
         "mirror_ahead",
-        "mirror_digest_mismatch"
+        "mirror_digest_mismatch",
+        "mirror_owner_name_taken"
       ],
       "refusal_kinds": [
         "denied",
@@ -62106,7 +62142,8 @@
         "mirror_pending_changes",
         "mirror_contents_missing",
         "mirror_ahead",
-        "mirror_digest_mismatch"
+        "mirror_digest_mismatch",
+        "mirror_owner_name_taken"
       ],
       "response": [
         {
@@ -84626,5 +84663,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "dc37283d98d06b91f10f2e2ffc4aade3d9e50b52bff317dca08d3ad948ab344e"
+  "ws_hash": "e350a356b5636e245840d2cafc8306007849c614b42ca5070bdf5aaf67a3c24e"
 }

@@ -18,6 +18,7 @@
 #include "../helpers/mirror_pair.hpp"
 
 #include "../helpers/identities.hpp"
+#include "db/query/mirror/Log.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/stepup/StepUp.hpp"
@@ -345,6 +346,9 @@ protected:
         vh::mirror::access::linkChanged(mirrorPeer, false);
         on(s, false, [&] { return tk::take(s.mirrorId, s.mirror->vault->name, superUser->id, "admin", down); });
         on(s, true, [&] { return tk::take(s.coreId, s.core->vault->name, superUser->id, "admin", down); });
+        // Each take over's owner change is its new term's first change: numbered, as the daemon's sequencer would.
+        (void)on(s, false, [&] { return mq::Log::sequence(s.mirrorId); });
+        (void)on(s, true, [&] { return mq::Log::sequence(s.coreId); });
         vh::mirror::access::linkChanged(corePeer, true);
         vh::mirror::access::linkChanged(mirrorPeer, true);
         wire.drop.clear();
@@ -576,7 +580,51 @@ TEST_F(MirrorRelinkDbTest, AForkedPairRelinksInEitherDirection) {
             EXPECT_FALSE(on(s, side, [&] { return mq::Rejoins::openOf(id); }));
         }
         EXPECT_GT(rowOf(s, keepCoreSide).term, 3u) << "a term above any either used";
+        // The mirror shows the owner its core gave the vault (each take over gave it an account of its own server): that
+        // account, a remote account on the mirror.
+        const auto mirrored = ownerFacts(keepCoreSide ? s.mirrorId : s.coreId);
+        const auto home = ":true:" + (keepCoreSide ? coreNode : ownNode) + ":" + std::to_string(superUser->id);
+        EXPECT_TRUE(mirrored.ends_with(home)) << mirrored << " (expected ..." << home << ")";
     }
+}
+
+// A take over gives the vault an owner of the new core's own (Cooper, 2026-12-02). The old core, told, follows the new
+// core, and the owner travels as the new term's first change: it shows the new core's account as the owner, a remote
+// account there (its own person no longer owns it), with no stream of its own for it.
+TEST_F(MirrorRelinkDbTest, TheOldCoreShowsTheNewCoresOwnerAsARemoteAccountOnceItFollows) {
+    auto s = pair();
+    RelinkWire wire(s);
+    const auto name = "mrl_owner_" + msTag();
+    const auto alice = test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
+                                                    name + "@vaulthalla.test");
+    EXPECT_NE(ownerFacts(s.mirrorId).find(":true:" + coreNode + ":"), std::string::npos)
+        << "the copy shows the core's person, a remote account";
+    EXPECT_EQ(ownerFacts(s.coreId), std::to_string(superUser->id) + ":false::");
+
+    Down down;
+    vh::mirror::access::linkChanged(corePeer, false);
+    vh::mirror::access::linkChanged(mirrorPeer, false);
+    const auto answer = on(s, false, [&] {
+        return tk::take(s.mirrorId, s.mirror->vault->name, superUser->id, "admin", down, alice->id);
+    });
+    vh::mirror::access::linkChanged(corePeer, true);
+    vh::mirror::access::linkChanged(mirrorPeer, true);
+    EXPECT_EQ(answer.value("owner_id", 0u), alice->id);
+    EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(alice->id) + ":false::");
+
+    // Told (it stops), decided (nothing past the fork point: it follows), told again (the take over settles).
+    (void)on(s, false, [&] { return tk::tick(wire); });
+    (void)on(s, true, [&] { return tk::tick(wire); });
+    (void)on(s, false, [&] { return tk::tick(wire); });
+    ASSERT_EQ(rowOf(s, true).role, "mirror");
+    (void)on(s, false, [&] { return mq::Log::sequence(s.mirrorId); });   // the new core's sequencer pass
+    follow(s, true, wire);
+    const auto old = rowOf(s, true);
+    EXPECT_EQ(old.state, "live") << old.stop_detail.dump();
+    EXPECT_GE(old.position(), (mq::Position{2, 1})) << "it applied the new core's first change";
+    EXPECT_EQ(ownerFacts(s.coreId).substr(ownerFacts(s.coreId).find(':')),
+              ":true:" + ownNode + ":" + std::to_string(alice->id))
+        << "the new core's owner, as a remote account on the old core";
 }
 
 // ---- the step-through ------------------------------------------------------------------------------------------------------

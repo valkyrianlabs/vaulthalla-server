@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 // Take over: a mirror promotes itself to its vault's core while the core is gone or cannot be reached (design/
@@ -26,12 +27,16 @@
 // the same next term, nothing committed by the old core since): it is answered as switched and the take over settles.
 namespace vh::mirror::takeover {
 
-// Takes over `vaultId` (held here as a mirror). `confirmName` must be the vault's name exactly. The answer: {vault_id,
-// term, fork: {term, seq, digest, entries}, fork_base_matches, pending_made_local, held, contents_missing, warning}.
+// Takes over `vaultId` (held here as a mirror). `confirmName` must be the vault's name exactly. The vault's owner
+// becomes an account of this server in the same transaction (Cooper, 2026-12-02): `owner` (the person's operation
+// resolved it: ops::mirrors::homeOwner), or without one the current owner when it is a local, active account, else the
+// person taking over (`actorId`); audited with the take over. The answer: {vault_id, term, fork: {term, seq, digest, entries},
+// fork_base_matches, pending_made_local, held, contents_missing, owner_id, previous_owner, warning}.
 // ops::Refused: mirror_not_mirror, mirror_orphaned, mirror_first_copy, mirror_diverged, mirror_core_reachable,
-// mirror_name_mismatch.
+// mirror_name_mismatch; ops::Conflict when the new owner already owns a vault of this name (nothing changed).
 [[nodiscard]] nlohmann::json take(uint32_t vaultId, const std::string& confirmName, uint32_t actorId,
-                                  const std::string& actorName, vh::mirror::follow::Transport& transport);
+                                  const std::string& actorName, vh::mirror::follow::Transport& transport,
+                                  std::optional<uint32_t> owner = std::nullopt);
 
 // The old core decided `switched` on a switch this server took over from, and tells it now: true when the take over is
 // the switch's outcome (the same fork point and digest, the same next term, nothing pending was made local), which then

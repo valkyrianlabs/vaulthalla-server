@@ -235,12 +235,13 @@ for what each state means and the way out.
 
 ## `vh mirror takeover`
 
-::usage[vh mirror takeover <vault> --confirm <name> [--json]]
+::usage[vh mirror takeover <vault> --confirm <name> [--owner <user>] [--json]]
 
 ::docs-table[vh mirror takeover]{kind="options" from="cli:mirror takeover" complete}
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--confirm` |  | `name` |  | yes | The vault's name, typed exactly. |
+| `--owner` |  | `user` |  | no | The owner here: a sign-in account here (default: its owner when that is an active account here, else you). |
 | `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh mirror relink`

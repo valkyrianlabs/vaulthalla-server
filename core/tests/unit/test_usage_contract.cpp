@@ -525,6 +525,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"mirror_term_mismatch", {"peer.mirror.switch.prepare"}},
             {"mirror_switch_ended", {"peer.mirror.switch.prepare"}}, {"mirror_ahead", {"peer.mirror.switch.prepare"}},
             {"mirror_digest_mismatch", {"peer.mirror.switch.prepare"}},
+            // The new core's owner (an account of that server) already owns a vault of the name.
+            {"mirror_owner_name_taken", {"peer.mirror.switch.prepare"}},
             {"mirror_not_prepared", {"peer.mirror.switch.commit"}},
             {"mirror_term_stale", {"peer.mirror.promoted"}},
             // Take over (wave 5 piece B, mirror::takeover).
