@@ -83,6 +83,7 @@ std::string_view to_string(const Family family) noexcept {
         case Family::Settings: return "settings";
         case Family::DataDestroy: return "data.destroy";
         case Family::ConnectorTrust: return "connector.trust";
+        case Family::Identity: return "identity";
     }
     return "?";
 }
@@ -101,7 +102,7 @@ bool targetBound(const Family family) noexcept {
 bool passwordMaySatisfy(const Family family) noexcept { return !targetBound(family); }
 
 bool deviceApprovalMaySatisfy(const Family family) noexcept {
-    return family == Family::Keys || family == Family::DeviceTrust;
+    return family == Family::Keys || family == Family::DeviceTrust || family == Family::Identity;
 }
 
 bool deviceSessionSatisfies(const Family family) noexcept { return family == Family::Secrets; }
@@ -144,7 +145,6 @@ std::string_view to_string(const Channel channel) noexcept {
 // ---- Scope -----------------------------------------------------------------------------------------------------------
 
 // Scoped devices: a device with limited access steps up like an agent: never (it can neither answer nor satisfy one).
-namespace stepup_scope_detail {
 Channel channelOf(const std::shared_ptr<protocols::ws::Session>& session) {
     // A linked server's session runs only the peer wire set, and never steps up (design/peers/link.md).
     if (session && session->isPeerSession()) return Channel::Agent;
@@ -152,10 +152,9 @@ Channel channelOf(const std::shared_ptr<protocols::ws::Session>& session) {
     if (const auto& peer = session->devicePeer(); peer && peer->scoped()) return Channel::Agent;
     return Channel::Device;
 }
-}
 
 Scope::Scope(std::shared_ptr<protocols::ws::Session> session)
-    : channel_(stepup_scope_detail::channelOf(session)),
+    : channel_(channelOf(session)),
       session_(std::move(session)),
       previous_(std::exchange(tlsStepUpScope, this)) {}
 
@@ -238,6 +237,8 @@ void refuse(const Family family, const std::optional<std::string>& target, std::
 }
 
 void require(const Family family, const std::optional<std::string>& target) {
+    // Nothing asks for the identity family here: protected vaults are decided by auth::identity::admit
+    // (auth/identity/Gate.hpp), which keeps a session state rather than a Grant.
     auto* scope = Scope::current();
     if (!scope) return;  // no request: the daemon's own callers and tests (see the header)
     const auto bound = stepUpBoundTarget(family, target);
@@ -373,6 +374,14 @@ std::optional<Ceremony> SessionState::takeCeremony(const std::string_view id) {
     auto out = std::move(*ceremony_);
     ceremony_.reset();
     if (std::chrono::steady_clock::now() >= out.expires) return std::nullopt;
+    return out;
+}
+
+std::optional<Ceremony> SessionState::dropCeremony(const Family family) {
+    std::lock_guard lock(mutex_);
+    if (!ceremony_ || ceremony_->family != family) return std::nullopt;
+    auto out = std::move(*ceremony_);
+    ceremony_.reset();
     return out;
 }
 

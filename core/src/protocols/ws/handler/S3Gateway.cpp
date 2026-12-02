@@ -10,6 +10,7 @@
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
 #include "ops/Error.hpp"
+#include "auth/identity/Gate.hpp"
 #include "ops/S3Gateway.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/permission/Override.hpp"
@@ -303,6 +304,12 @@ json defaultOverrideJson(
 
 json bucketJson(const db::query::s3::BucketBinding& bucket) { return S3GatewayJson::bucket(bucket); }
 
+// design/core/identity-gates.md: gateway access configured or listed for a protected vault gets the warning.
+template<typename Rows>
+void s3IdentityWarn(json& answer, const Rows& rows) {
+    for (const auto& row : rows) auth::identity::addWarnings(answer, auth::identity::s3Warnings(row.vault_id));
+}
+
 // ------------------------------------------------------------------------------------------------- payload
 
 // s3.gateway.* never reads a bare `id`: it used to mean a credential, a role override or a permission depending
@@ -557,16 +564,22 @@ json S3Gateway::credentialsDefaultRoleClear(const json& payload, const std::shar
 json S3Gateway::credentialsSelectedVaultsList(const json& payload, const std::shared_ptr<Session>& session) {
     refuseBareId(payload, kCredentialField);
     const auto credential = credentialFromPayload(session, payload);
-    const auto rows = selectedVaultsJson(gw::listSelectedVaults(gwActor(session), credential.id));
-    return {{"credential", credentialJson(credential)}, {"selected_vaults", rows}, {"vaults", rows}};
+    const auto selected = gw::listSelectedVaults(gwActor(session), credential.id);
+    const auto rows = selectedVaultsJson(selected);
+    json out{{"credential", credentialJson(credential)}, {"selected_vaults", rows}, {"vaults", rows}};
+    s3IdentityWarn(out, selected);
+    return out;
 }
 
 json S3Gateway::credentialsSelectedVaultsReplace(const json& payload, const std::shared_ptr<Session>& session) {
     refuseBareId(payload, kCredentialField);
     const auto credential = credentialFromPayload(session, payload);
-    const auto rows = selectedVaultsJson(
-        gw::replaceSelectedVaults(gwActor(session), credential.id, selectedVaultIdsFromPayload(payload)));
-    return {{"credential", credentialJson(credential)}, {"selected_vaults", rows}, {"vaults", rows}};
+    const auto selected =
+        gw::replaceSelectedVaults(gwActor(session), credential.id, selectedVaultIdsFromPayload(payload));
+    const auto rows = selectedVaultsJson(selected);
+    json out{{"credential", credentialJson(credential)}, {"selected_vaults", rows}, {"vaults", rows}};
+    s3IdentityWarn(out, selected);
+    return out;
 }
 
 json S3Gateway::credentialsSelectedVaultsAdd(const json& payload, const std::shared_ptr<Session>& session) {
@@ -574,7 +587,9 @@ json S3Gateway::credentialsSelectedVaultsAdd(const json& payload, const std::sha
     const auto credential = credentialFromPayload(session, payload);
     const auto selected = gw::addSelectedVault(gwActor(session), credential.id, vaultIdFromPayload(session, payload),
                                                payload.value("enabled", true));
-    return {{"credential", credentialJson(credential)}, {"selected_vault", selectedVaultJson(selected)}};
+    json out{{"credential", credentialJson(credential)}, {"selected_vault", selectedVaultJson(selected)}};
+    auth::identity::addWarnings(out, auth::identity::s3Warnings(selected.vault_id));
+    return out;
 }
 
 json S3Gateway::credentialsSelectedVaultsRemove(const json& payload, const std::shared_ptr<Session>& session) {
@@ -616,9 +631,11 @@ json S3Gateway::credentialsRolesList(const json& payload, const std::shared_ptr<
     refuseBareId(payload, kCredentialField);
     const auto credential = credentialFromPayload(session, payload);
     json rows = json::array();
-    for (const auto& assignment : gw::listRoleAssignments(gwActor(session), credential.id))
-        rows.push_back(assignmentJson(assignment));
-    return {{"credential", credentialJson(credential)}, {"roles", rows}, {"assignments", rows}};
+    const auto assignments = gw::listRoleAssignments(gwActor(session), credential.id);
+    for (const auto& assignment : assignments) rows.push_back(assignmentJson(assignment));
+    json out{{"credential", credentialJson(credential)}, {"roles", rows}, {"assignments", rows}};
+    s3IdentityWarn(out, assignments);
+    return out;
 }
 
 json S3Gateway::credentialsRolesAssign(const json& payload, const std::shared_ptr<Session>& session) {
@@ -626,8 +643,10 @@ json S3Gateway::credentialsRolesAssign(const json& payload, const std::shared_pt
     const auto credential = credentialFromPayload(session, payload);
     const auto assignment = gw::assignRole(gwActor(session), credential.id, vaultIdFromPayload(session, payload),
                                            vaultRoleIdFromPayload(payload), payload.value("enabled", true));
-    const auto out = assignmentJson(assignment);
-    return {{"assignment", out}, {"role", out}};
+    const auto row = assignmentJson(assignment);
+    json out{{"assignment", row}, {"role", row}};
+    auth::identity::addWarnings(out, auth::identity::s3Warnings(assignment.vault_id));
+    return out;
 }
 
 json S3Gateway::credentialsRolesRevoke(const json& payload, const std::shared_ptr<Session>& session) {
@@ -667,18 +686,24 @@ json S3Gateway::credentialsRoleOverridesRemove(const json& payload, const std::s
 
 json S3Gateway::bucketsList(const json&, const std::shared_ptr<Session>& session) {
     json rows = json::array();
-    for (const auto& bucket : gw::listBuckets(gwActor(session))) rows.push_back(bucketJson(bucket));
-    return {{"buckets", rows}};
+    const auto buckets = gw::listBuckets(gwActor(session));
+    for (const auto& bucket : buckets) rows.push_back(bucketJson(bucket));
+    json out{{"buckets", rows}};
+    s3IdentityWarn(out, buckets);
+    return out;
 }
 
 json S3Gateway::bucketsBind(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto vaultId = vaultIdFromPayload(session, payload);
     (void)gw::bindBucket(gwActor(session), {
-        .vault_id = vaultIdFromPayload(session, payload),
+        .vault_id = vaultId,
         .bucket_name = optionalString(payload, "bucket_name"),
         .mode = optionalString(payload, "mode"),
         .api_exclusive = payload.value("api_exclusive", false)
     });
-    return {{"bound", true}};
+    json out{{"bound", true}};
+    auth::identity::addWarnings(out, auth::identity::s3Warnings(vaultId));
+    return out;
 }
 
 json S3Gateway::bucketsUnbind(const json& payload, const std::shared_ptr<Session>& session) {

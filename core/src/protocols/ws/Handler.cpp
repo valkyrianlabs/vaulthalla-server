@@ -115,6 +115,10 @@ void Handler::registerAuthHandlers(const std::shared_ptr<Router>& r) {
     // #359: step-up
     r->registerPayload("auth.stepup.begin", &handler::StepUp::begin);
     r->registerPayload("auth.stepup.finish", &handler::StepUp::finish);
+    r->registerPayload("auth.stepup.cancel", &handler::StepUp::cancel);
+    // design/core/identity-gates.md: identity checks (handler/StepUp.hpp).
+    r->registerSessionOnlyHandler("auth.identity.status", &handler::Identity::status);
+    r->registerSessionOnlyHandler("auth.identity.lock", &handler::Identity::lock);
     // #361: a person approving a paired device's request in the console (web sessions only).
     r->registerSessionOnlyHandler("auth.approval.list", &handler::Approvals::list);
     r->registerPayload("auth.approval.approve", &handler::Approvals::approve);
@@ -271,6 +275,8 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("vault.layout.cleanup", &handler::VaultKeys::layoutCleanup);
     // Spec 06 §7: what the vault's bucket supports for writes that must never overwrite (probed now, recorded).
     r->registerPayload("vault.storage.probe", &handler::VaultKeys::storageProbe);
+    r->registerPayload("vault.identity.status", &handler::Identity::vaultStatus);
+    r->registerPayload("vault.identity.set", &handler::Identity::vaultSet);
     // design/storage/attach-remote.md: a local vault becomes an S3/R2 vault in place and back (attach, detach,
     // status, abort).
     r->registerPayload("vault.remote.attach", &handler::VaultKeys::remoteAttach);

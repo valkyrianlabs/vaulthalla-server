@@ -113,7 +113,7 @@ constexpr const char* kMfaPendingShape =
 // #359: the step-up families (auth/stepup/StepUp.hpp).
 const std::vector<std::string> kStepUpFamilies{"keys",           "device.trust", "account.credentials",
                                                "identity.admin", "secrets",      "settings",
-                                               "data.destroy",   "connector.trust"};
+                                               "data.destroy",   "connector.trust", "identity"};
 
 // A device's approval request (auth::approval::toJson), as the console and the device see it (#361).
 std::vector<WsField> authApprovalFields() {
@@ -484,16 +484,23 @@ std::vector<WsCommandUsage> authCommands() {
                        "account that need not have MFA and has no factor, never for a target-bound family: keys, "
                        "device.trust, data.destroy, connector.trust) and a ceremony id valid for 120 s. A new begin replaces the open ceremony. "
                        "step_up_unavailable: the account has nothing that can confirm this family (add a passkey or "
-                       "an authenticator app). Web sessions only: a paired device is denied.",
+                       "an authenticator app). Web sessions only: a paired device is denied. Family identity "
+                       "(design/core/identity-gates.md) answers a protected vault's step_up_required: pass the "
+                       "refusal's vault_id; while five wrong answers paused it, identity_check_paused "
+                       "{retry_after_seconds}.",
         .payload = {str("family").oneOf(kStepUpFamilies),
                     str("target").opt().nullable().desc(
-                        "The refusal's target (keys, device.trust, data.destroy, connector.trust); ignored for the others.")},
+                        "The refusal's target (keys, device.trust, data.destroy, connector.trust); ignored for the others."),
+                    uinteger("vault_id").opt().nullable().desc(
+                        "identity: the protected vault the refusal named (audited with the answer).")},
         .response = {str("stepup_id"), str("family").oneOf(kStepUpFamilies), str("target").nullable(),
                      strArray("methods").desc("webauthn, password_totp, password: in this order of preference."),
                      object("webauthn", "", {mfaRequestOptions()}).opt().desc("Present when webauthn is offered."),
                      integer("expires_at").desc("Unix seconds: finish before this."),
-                     uinteger("max_age_seconds").desc("How long the grant will last (auth.mfa.step_up_ttl_seconds).")},
-        .refusal_codes = {"denied", "invalid", "unauthorized", "rate_limited", "step_up_unavailable"},
+                     uinteger("max_age_seconds").desc("How long the grant will last (auth.mfa.step_up_ttl_seconds; "
+                                                      "identity: auth.identity_check.idle_seconds without use).")},
+        .refusal_codes = {"denied", "invalid", "unauthorized", "rate_limited", "step_up_unavailable",
+                          "identity_check_paused"},
         .client_timeout = kDefaultTimeout,
     });
 
@@ -505,7 +512,11 @@ std::vector<WsCommandUsage> authCommands() {
                        "target-bound ones are spent by one use. Then resend the refused request. step_up_failed "
                        "{attempts_remaining}: the answer didn't hold; the fifth failure within 15 minutes signs this "
                        "session out. not_found: the ceremony expired or was used (begin again). Recovery codes, "
-                       "refresh tokens and Desktop mTLS never satisfy a step-up.",
+                       "refresh tokens and Desktop mTLS never satisfy a step-up. Family identity: no grant is kept; "
+                       "the whole sign-in (its sockets and HTTP lanes) is identity verified on this node for "
+                       "auth.identity_check.idle_seconds after its last use of a protected vault; a wrong answer "
+                       "never signs out, the fifth within 15 minutes pauses identity checks for this sign-in for 15 "
+                       "minutes (identity_check_paused {retry_after_seconds}).",
         .payload = {str("stepup_id").gen(gen::pattern("{*}{*}{*}{*}{*}{*}{*}{*}")),
                     str("method").oneOf({"webauthn", "password_totp", "password"}),
                     mfaCredential(false).opt().desc("method webauthn: AuthenticationResponseJSON."),
@@ -516,8 +527,53 @@ std::vector<WsCommandUsage> authCommands() {
                      integer("expires_at").desc("Unix seconds."),
                      uinteger("uses").nullable().desc("1 for a target-bound grant; null: any number until it "
                                                       "expires.")},
-        .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "error", "step_up_failed"},
+        .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "error", "step_up_failed",
+                          "identity_check_paused"},
         .client_timeout = 20s,
+    });
+
+    out.push_back({
+        .command = "auth.stepup.cancel",
+        .description = "Say the person dismissed a step-up prompt: drops this session's open ceremony of the family "
+                       "and records it (identity: auth.identity.cancel, with the vault id when given; others: "
+                       "auth.stepup.cancel). Never signs anything out. Web and device sessions.",
+        .payload = {str("family").oneOf(kStepUpFamilies),
+                    uinteger("vault_id").opt().nullable().desc("identity: the protected vault the prompt was for.")},
+        .response = {boolean("cancelled")},
+        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // ---- design/core/identity-gates.md: identity checks before protected vaults open (auth/identity/Gate.hpp)
+
+    out.push_back({
+        .command = "auth.identity.status",
+        .description = "This session's identity check on this node: whether its sign-in is verified (every protected "
+                       "vault opens) and for how long without use, whether checks are paused after wrong answers, and "
+                       "what it can answer one with (web: webauthn, password_totp, password; a paired device: "
+                       "device_approval with device.approval.challenge {family: identity}, console_approval with "
+                       "device.approval.request). Agents and share sessions can never be verified (can_verify false).",
+        .input = "none",
+        .response = {boolean("verified"),
+                     uinteger("expires_in").nullable().desc("Seconds left without using a protected vault (sliding)."),
+                     uinteger("idle_seconds").desc("auth.identity_check.idle_seconds."),
+                     boolean("all_vaults").desc("auth.identity_check.all_vaults: every vault is protected."),
+                     uinteger("paused_for").nullable().desc("Seconds until checks may be tried again after five wrong "
+                                                            "answers; null when not paused."),
+                     boolean("can_verify").desc("A person's web or paired-device session (not an agent's)."),
+                     strArray("methods")},
+        .refusal_codes = opsRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "auth.identity.lock",
+        .description = "End this sign-in's identity check now (Vaulthalla Desktop calls it when the Mac locks): every "
+                       "protected vault needs a new check. Audited auth.identity.lock. Nothing is signed out.",
+        .input = "none",
+        .response = {boolean("locked"), boolean("was_verified")},
+        .refusal_codes = opsRefusals(),
+        .client_timeout = kDefaultTimeout,
     });
 
     // ---- #361: approving a paired device's request (auth/approval/Approvals.hpp, MFA design note 6.3)

@@ -790,9 +790,16 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"access_token_expiry_minutes", c.access_token_expiry_minutes},
             {"refresh_token_expiry_days", c.refresh_token_expiry_days},
             {"webauthn", c.webauthn},
-            {"mfa", c.mfa}
+            {"mfa", c.mfa},
+            {"identity_check", {{"idle_seconds", c.identity_check.idle_seconds},
+                                {"all_vaults", c.identity_check.all_vaults}}}
             // Do not serialize jwt_secret
         };
+    }
+
+    void validateIdentityCheck(const IdentityCheckConfig &c) {
+        if (c.idle_seconds < 60 || c.idle_seconds > 86400)
+            throw std::invalid_argument("auth.identity_check.idle_seconds must be between 60 and 86400");
     }
 
     void from_json(const nlohmann::json &j, AuthConfig &c) {
@@ -802,6 +809,23 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (j.contains("webauthn")) j.at("webauthn").get_to(c.webauthn);
         c.mfa = MfaConfig{};
         if (j.contains("mfa")) j.at("mfa").get_to(c.mfa);
+        // A key left out keeps its default (older clients' settings updates leave the gates as they are).
+        c.identity_check = IdentityCheckConfig{};
+        if (const auto it = j.find("identity_check"); it != j.end() && !it->is_null()) {
+            if (!it->is_object()) throw std::invalid_argument("auth.identity_check must be an object");
+            if (const auto idle = it->find("idle_seconds"); idle != it->end() && !idle->is_null()) {
+                if (!idle->is_number_integer())
+                    throw std::invalid_argument("auth.identity_check.idle_seconds must be a whole number of seconds");
+                const auto n = idle->get<long long>();
+                if (n < 60 || n > 86400)
+                    throw std::invalid_argument("auth.identity_check.idle_seconds must be between 60 and 86400");
+                c.identity_check.idle_seconds = static_cast<unsigned int>(n);
+            }
+            if (const auto all = it->find("all_vaults"); all != it->end() && !all->is_null()) {
+                if (!all->is_boolean()) throw std::invalid_argument("auth.identity_check.all_vaults must be true or false");
+                c.identity_check.all_vaults = all->get<bool>();
+            }
+        }
         validateAuth(c);
     }
 
@@ -863,6 +887,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void validateAuth(const AuthConfig &c) {
         validateWebAuthn(c.webauthn);
         validateMfa(c.mfa);
+        validateIdentityCheck(c.identity_check);
         if ((c.mfa.admin_webauthn_only || c.mfa.admin_device_bound_only) && c.webauthn.rp_id.empty())
             throw std::invalid_argument("auth.mfa.admin_webauthn_only and admin_device_bound_only need passkeys: set "
                                         "auth.webauthn.rp_id and origins first, or no admin could sign in");

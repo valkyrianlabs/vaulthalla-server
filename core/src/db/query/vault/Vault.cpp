@@ -231,6 +231,15 @@ void Vault::removeVault(const unsigned int vaultId) {
     });
 }
 
+void Vault::setIdentityCheck(const unsigned int vaultId, const bool required, const bool allowS3, const bool allowShares) {
+    Transactions::exec("Vault::setIdentityCheck", [&](pqxx::work& txn) {
+        txn.exec("UPDATE vault SET require_identity_check = $2, identity_allow_s3 = $3, identity_allow_shares = $4 "
+                 "WHERE id = $1 AND deleted_at IS NULL",
+                 pqxx::params{vaultId, required, allowS3, allowShares});
+        txn.commit();
+    });
+}
+
 Vault::VaultPtr Vault::getVault(unsigned int vaultID) {
     return Transactions::exec("Vault::getVault",
                               [vaultID](pqxx::work& txn) -> VaultPtr {

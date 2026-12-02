@@ -490,6 +490,10 @@ struct convert<AuthConfig> {
         mfa["recovery_cooldown_hours"] = rhs.mfa.recovery_cooldown_hours;
         mfa["step_up_ttl_seconds"] = rhs.mfa.step_up_ttl_seconds;
         node["mfa"] = mfa;
+        Node identity;
+        identity["idle_seconds"] = rhs.identity_check.idle_seconds;
+        identity["all_vaults"] = rhs.identity_check.all_vaults;
+        node["identity_check"] = identity;
         return node;
     }
 
@@ -529,6 +533,13 @@ struct convert<AuthConfig> {
                                                   : d.recovery_cooldown_hours;
             rhs.mfa.step_up_ttl_seconds = m["step_up_ttl_seconds"] ? m["step_up_ttl_seconds"].as<unsigned int>()
                                                                    : d.step_up_ttl_seconds;
+        }
+        // auth.identity_check (design/core/identity-gates.md): validated by loadConfig (validateAuth). Absent: off.
+        if (const auto i = node["identity_check"]) {
+            if (!i.IsMap()) throw std::invalid_argument("auth.identity_check must be a map (idle_seconds, all_vaults)");
+            const IdentityCheckConfig d;
+            rhs.identity_check.idle_seconds = i["idle_seconds"] ? i["idle_seconds"].as<unsigned int>() : d.idle_seconds;
+            rhs.identity_check.all_vaults = i["all_vaults"] ? i["all_vaults"].as<bool>() : d.all_vaults;
         }
         return true;
     }

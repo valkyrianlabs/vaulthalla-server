@@ -6,6 +6,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,11 @@ namespace vh::protocols::http::handler {
 [[nodiscard]] model::preview::Response errorFor(const request& req, const std::exception& e);
 [[nodiscard]] model::preview::Response jsonError(const request& req, status code, std::string_view errorCode,
                                                  std::string_view message);
+
+// design/core/identity-gates.md: an identity check's refusal (ops::StepUpRequired family identity, ops::IdentityCheckPaused,
+// the agent's and the host's ops::Refused) as the HTTP lanes answer it: 403 (429 with Retry-After while paused) with
+// the ws refusal's data in the JSON body ({error, code, family, methods, vault_id, ...}). nullopt for anything else.
+[[nodiscard]] std::optional<model::preview::Response> identityRefusal(const request& req, const std::exception& e);
 
 [[nodiscard]] std::string httpDate(std::time_t t);
 // RFC 9110 If-None-Match: "*" or a list; weak comparison.

@@ -37,6 +37,7 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("created_at"),
          str("vault_uid").nullable().desc("The vault's uid (26 base32 symbols), as recovery kits and managed storage "
                                           "name it: an identifier, not a secret."),
+         object("identity_check", "VaultIdentityCheck"),
          uinteger("api_key_id").opt().desc("S3 vaults."),
          str("bucket").opt().desc("S3 vaults."),
          str("storage_tier_id").opt().nullable().desc("S3 vaults."),
@@ -135,7 +136,43 @@ std::vector<WsModel> vaultModels() {
              .desc("Every path by which the caller reaches the vault, in this order; never empty. admin_policy: the "
                    "admin role's vault permissions grant manage, or its global vault filesystem policy grants browse "
                    "where no vault role applies."),
-         str("vault_uid").nullable().desc("The vault's uid (26 base32 symbols): an identifier, not a secret.")}));
+         str("vault_uid").nullable().desc("The vault's uid (26 base32 symbols): an identifier, not a secret."),
+         object("identity_check", "VaultIdentityCheck").desc(
+             "A protected vault is listed whatever its lock state; browse is false until the session passed the "
+             "identity check (and for agents always).")}));
+
+    out.push_back(model("VaultIdentityCheck",
+        "Whether the vault's contents need an identity check (design/core/identity-gates.md; auth::identity::describe, "
+        "core/src/auth/identity/Gate.cpp), and the calling session's state. Listing, reading or writing a protected "
+        "vault's contents without it answers step_up_required {family: identity, vault_id}; an agent gets "
+        "identity_check_required_person, the local CLI identity_check_required_console.",
+        {boolean("required").desc("The contents need an identity check (by the vault's setting or the node-wide one)."),
+         str("by").nullable().oneOf({"vault", "node"}).desc(
+             "vault: vault.identity.set; node: auth.identity_check.all_vaults; null: not protected."),
+         boolean("allow_s3").desc("The S3 gateway may still reach it while protected."),
+         boolean("allow_shares").desc("Share links may still be made for and used on it while protected."),
+         boolean("verified").desc("The calling session is identity verified on this node (false for anyone who can't "
+                                  "be: agents, the local CLI)."),
+         uinteger("expires_in").nullable().desc("Seconds the calling session's check lasts without use (sliding); "
+                                               "null when not verified.")}));
+
+    out.push_back(model("VaultIdentityAnswer",
+        "vault.identity.set and vault.identity.status (ops::vault_identity::toJson, core/src/ops/VaultIdentity.cpp).",
+        {uinteger("vault_id"),
+         object("identity_check", "VaultIdentityCheck"),
+         boolean("changed").desc("set: the change was applied (false: it was already so); status: false."),
+         object("cut_off", "", {objectArray("s3_credentials", "VaultIdentityCutOffCredential").desc(
+                                    "Enabled S3 gateway credentials that reached the vault through a bucket bound to "
+                                    "it and no longer do."),
+                                objectArray("share_links", "VaultIdentityCutOffLink").desc(
+                                    "Live share links on the vault that no longer work.")}),
+         strArray("warnings").opt().desc("Present when S3 or share links are allowed on the protected vault: they "
+                                         "bypass the identity check.")}));
+    out.push_back(model("VaultIdentityCutOffCredential", "An S3 gateway credential a change cut off.",
+        {uinteger("id"), str("name"), str("access_key").desc("The access key id (never the secret)."),
+         uinteger("principal_user_id")}));
+    out.push_back(model("VaultIdentityCutOffLink", "A share link a change cut off.",
+        {str("id"), str("name").nullable()}));
 
     out.push_back(model("RemoteSyncPolicy",
         "An S3 vault's sync policy (sync::model::to_json(RemotePolicy), core/src/sync/model/RemotePolicy.cpp, over "

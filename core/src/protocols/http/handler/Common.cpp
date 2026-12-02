@@ -47,7 +47,37 @@ model::preview::Response jsonError(const request& req, const status code, const 
     return res;
 }
 
+std::optional<model::preview::Response> identityRefusal(const request& req, const std::exception& e) {
+    nlohmann::json body;
+    auto code = status::forbidden;
+    std::optional<std::string> retryAfter;
+    if (const auto* up = dynamic_cast<const vh::ops::StepUpRequired*>(&e); up && up->family == "identity") {
+        body = {{"code", up->code}, {"family", up->family}, {"target", nullptr}, {"methods", up->methods},
+                {"max_age_seconds", up->max_age_seconds}};
+        if (up->vault_id) body["vault_id"] = *up->vault_id;
+    } else if (const auto* paused = dynamic_cast<const vh::ops::IdentityCheckPaused*>(&e)) {
+        body = {{"code", paused->code}, {"retry_after_seconds", paused->retry_after_seconds}};
+        code = status::too_many_requests;
+        retryAfter = std::to_string(paused->retry_after_seconds);
+    } else if (const auto* refused = dynamic_cast<const vh::ops::Refused*>(&e);
+               refused && refused->code.starts_with("identity_check_")) {
+        body = {{"code", refused->code}};
+    } else {
+        return std::nullopt;
+    }
+    body["error"] = e.what();
+    string_response res{code, req.version()};
+    res.set(field::content_type, "application/json");
+    res.set(field::cache_control, "no-store");
+    if (retryAfter) res.set(field::retry_after, *retryAfter);
+    res.body() = body.dump();
+    res.prepare_payload();
+    res.keep_alive(req.keep_alive());
+    return res;
+}
+
 model::preview::Response errorFor(const request& req, const std::exception& e) {
+    if (auto refusal = identityRefusal(req, e)) return std::move(*refusal);
     if (dynamic_cast<const access::Unauthorized*>(&e)) return jsonError(req, status::unauthorized, "unauthorized", e.what());
     if (dynamic_cast<const access::Forbidden*>(&e)) return jsonError(req, status::forbidden, "denied", e.what());
     if (dynamic_cast<const access::NotFound*>(&e)) return jsonError(req, status::not_found, "not_found", "Not found");

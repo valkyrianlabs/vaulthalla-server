@@ -1,6 +1,7 @@
 #include "db/query/mirror/Relink.hpp"
 
 #include "db/Transactions.hpp"
+#include "db/query/mirror/Log.hpp"
 #include "ops/Error.hpp"
 
 #include <pqxx/pqxx>

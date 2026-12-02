@@ -170,6 +170,13 @@ WsField s3gwVault() {
 
 std::vector<std::string> s3gwRefusals() { return opsRefusals(); }
 
+// design/core/identity-gates.md: gateway access configured or listed for a vault that needs an identity check.
+WsField s3gwIdentityWarnings() {
+    return strArray("warnings").opt().desc(
+        "A vault that needs an identity check (design/core/identity-gates.md): \"The S3 gateway bypasses the identity "
+        "check and is not recommended for protected vaults.\"");
+}
+
 WsCommandUsage s3gwCommand(std::string name, std::string description, std::vector<WsField> payload,
                            std::vector<WsField> response, std::vector<std::string> untyped = {},
                            const std::chrono::milliseconds timeout = kDefaultTimeout) {
@@ -331,7 +338,8 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
     {
         const std::vector<WsField> selectedResponse{
             s3gwCredential(), objectArray("selected_vaults", "S3GatewaySelectedVault"),
-            objectArray("vaults", "S3GatewaySelectedVault").desc("The same rows as selected_vaults (legacy).")};
+            objectArray("vaults", "S3GatewaySelectedVault").desc("The same rows as selected_vaults (legacy)."),
+            s3gwIdentityWarnings()};
         out.push_back(s3gwCommand(
             "s3.gateway.credentials.selectedVaults.list", "The vaults selected for a credential.",
             s3gwCredentialRef(), selectedResponse));
@@ -344,7 +352,7 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
     out.push_back(s3gwCommand(
         "s3.gateway.credentials.selectedVaults.add", "Select one more vault for a vault-allowlist credential.",
         s3gwWith(s3gwWith(s3gwCredentialRef(), s3gwVaultRef()), {boolean("enabled").opt().desc("Defaults to true.")}),
-        {s3gwCredential(), object("selected_vault", "S3GatewaySelectedVault")}));
+        {s3gwCredential(), object("selected_vault", "S3GatewaySelectedVault"), s3gwIdentityWarnings()}));
 
     out.push_back(s3gwCommand(
         "s3.gateway.credentials.selectedVaults.remove",
@@ -375,13 +383,15 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
     // ---- per-vault roles ----
     {
         const std::vector<WsField> assignment{object("assignment", "S3GatewayRoleAssignment"),
-                                              object("role", "S3GatewayRoleAssignment").desc("Same as assignment (legacy).")};
+                                              object("role", "S3GatewayRoleAssignment").desc("Same as assignment (legacy)."),
+                                              s3gwIdentityWarnings()};
         out.push_back(s3gwCommand(
             "s3.gateway.credentials.roles.list",
             "A credential's per-vault role assignments the caller may see.",
             s3gwCredentialRef(),
             {s3gwCredential(), objectArray("roles", "S3GatewayRoleAssignment"),
-             objectArray("assignments", "S3GatewayRoleAssignment").desc("The same rows as roles (legacy).")}));
+             objectArray("assignments", "S3GatewayRoleAssignment").desc("The same rows as roles (legacy)."),
+             s3gwIdentityWarnings()}));
         out.push_back(s3gwCommand(
             "s3.gateway.credentials.roles.assign",
             "Assign a vault role to a credential on a vault (not for user-access credentials; the role may not "
@@ -418,7 +428,7 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
     // ---- buckets ----
     {
         auto list = s3gwCommand("s3.gateway.buckets.list", "Bucket bindings the caller may manage.", {},
-                                {objectArray("buckets", "S3GatewayBucket")});
+                                {objectArray("buckets", "S3GatewayBucket"), s3gwIdentityWarnings()});
         list.input = "none";
         out.push_back(std::move(list));
     }
@@ -430,7 +440,7 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
         s3gwWith(s3gwVaultRef(),
                  {str("bucket_name").opt(), str("mode").opt().oneOf({"local", "remote_cache", "remote_proxy"}),
                   boolean("api_exclusive").opt()}),
-        {boolean("bound")}));
+        {boolean("bound"), s3gwIdentityWarnings()}));
 
     out.push_back(s3gwCommand(
         "s3.gateway.buckets.unbind", "Remove a bucket binding (the vault stays).",

@@ -113,6 +113,15 @@ std::vector<Capability> capabilities() {
                         ".list, .get, .collect, .purge, .revoke and .delete in signed-in console and device sessions, "
                         "the lockbox.changed push, and the /ws/lockbox socket for the public /lockbox page "
                         "(lockbox.public.open and .submit only). Clients show the feature only when it is present."},
+        {.name = "auth.identity_check",
+         .since = "1.31.0",
+         .description = "Identity checks before protected vaults open (design/core/identity-gates.md): a vault's "
+                        "contents may answer step_up_required {family: identity, vault_id}; a web session answers with "
+                        "auth.stepup.begin/finish family identity, a paired device with device.approval.challenge or "
+                        ".request family identity, and the whole sign-in is verified for "
+                        "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
+                        "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
+                        "(identity_check_required_person)."},
     };
     std::ranges::sort(out, {}, &Capability::name);
     if (const auto dup = std::ranges::adjacent_find(out, {}, &Capability::name); dup != out.end())

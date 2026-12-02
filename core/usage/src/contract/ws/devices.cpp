@@ -309,22 +309,25 @@ std::vector<WsCommandUsage> deviceCommands() {
     out.push_back({
         .command = "device.approval.challenge",
         .description = "Start approving a step-up with this device's approval key: name the family and the target "
-                       "the step_up_required refusal named. Only keys and device.trust (console_approval_required "
-                       "otherwise: use device.approval.request); approval_key_unavailable without a live approval "
+                       "the step_up_required refusal named. Only keys, device.trust and identity "
+                       "(console_approval_required otherwise: use device.approval.request; identity takes no target, "
+                       "and its answer verifies this device's sign-in for every protected vault, "
+                       "design/core/identity-gates.md); approval_key_unavailable without a live approval "
                        "key. Answers a challenge (single use, 120 s, bound to this session, the family and the target) "
                        "and payload_b64, the exact bytes to sign: \"vh-device-approval-v1\" 0x00 node_id 0x00 "
                        "server_spki_sha256[32] approving_device_spki_sha256[32] challenge[32] family 0x00 target 0x00 "
                        "UInt64BE(expires_at). The device checks them against what it knows before asking for Touch ID. "
                        "At most 4 open per session (a new one replaces the oldest).",
         .auth = "device",
-        .payload = {str("family").oneOf({"keys", "device.trust"}),
-                    str("target").gen(gen::pattern("vault.keys.import:{9}"))
-                        .desc("The refusal's target (at most 256 printable ASCII characters).")},
+        .payload = {str("family").oneOf({"keys", "device.trust", "identity"}),
+                    str("target").opt().gen(gen::pattern("vault.keys.import:{9}"))
+                        .desc("The refusal's target (at most 256 printable ASCII characters); keys and device.trust "
+                              "need it, identity takes none.")},
         .response = {str("challenge_id"), hex64("challenge"), str("payload_b64").desc("Standard base64."),
-                     str("family").oneOf({"keys", "device.trust"}), str("target"),
+                     str("family").oneOf({"keys", "device.trust", "identity"}), str("target"),
                      uinteger("expires_at").desc("Unix seconds (also in the payload).")},
         .refusal_codes = {"invalid", "unauthorized", "device_unknown", "rate_limited", "console_approval_required",
-                          "approval_key_unavailable", "recovery_cooldown"},
+                          "approval_key_unavailable", "recovery_cooldown", "identity_check_paused"},
         .client_timeout = kDefaultTimeout,
     });
 
@@ -339,10 +342,10 @@ std::vector<WsCommandUsage> deviceCommands() {
         .auth = "device",
         .payload = {str("challenge_id").gen(gen::pattern("{*}{*}{*}{*}{*}{*}{*}{*}")),
                     str("signature_b64").gen(gen::pattern("{A}{a}{9}{a}")).desc("DER Ecdsa-Sig-Value, standard base64.")},
-        .response = {str("family").oneOf({"keys", "device.trust"}), str("target"),
-                     integer("expires_at").desc("Unix seconds: the grant's end.")},
+        .response = {str("family").oneOf({"keys", "device.trust", "identity"}), str("target"),
+                     integer("expires_at").desc("Unix seconds: the grant's end (identity: the check's, without use).")},
         .refusal_codes = {"invalid", "not_found", "unauthorized", "device_unknown", "approval_key_unavailable",
-                          "recovery_cooldown"},
+                          "recovery_cooldown", "identity_check_paused"},
         .client_timeout = kDefaultTimeout,
     });
 
@@ -355,11 +358,12 @@ std::vector<WsCommandUsage> deviceCommands() {
                        "10 per hour per device (rate_limited). Poll device.approval.status on this same session.",
         .auth = "device",
         .payload = {str("family").oneOf({"keys", "device.trust", "account.credentials", "identity.admin", "secrets",
-                                         "settings", "data.destroy", "connector.trust"}),
+                                         "settings", "data.destroy", "connector.trust", "identity"}),
                     str("target").opt().nullable().desc("The refusal's target (keys, device.trust, data.destroy)."),
                     str("summary").gen(gen::pattern("Export key {a}{a}{a}"))},
         .response = deviceApprovalFields(),
-        .refusal_codes = {"invalid", "unauthorized", "device_unknown", "rate_limited", "recovery_cooldown"},
+        .refusal_codes = {"invalid", "unauthorized", "device_unknown", "rate_limited", "recovery_cooldown",
+                          "identity_check_paused"},
         .client_timeout = kDefaultTimeout,
     });
 

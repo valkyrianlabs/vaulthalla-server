@@ -24,6 +24,8 @@ public:
     static unsigned int upsertVault(const VaultPtr& vault,
                                  const PolicyPtr& sync = nullptr);
     static void removeVault(unsigned int vaultId);
+    // Identity checks (migration 178): the vault's three flags, as given.
+    static void setIdentityCheck(unsigned int vaultId, bool required, bool allowS3, bool allowShares);
     static VaultPtr getVault(unsigned int vaultID);
     static VaultPtr getVault(const std::string& name, unsigned int ownerId);
     // One page (100 rows unless params.limit says otherwise): list surfaces only.

@@ -1,4 +1,5 @@
 #include "auth/session/Manager.hpp"
+#include "auth/identity/Gate.hpp"
 #include "auth/session/Assurance.hpp"
 #include "auth/session/Idle.hpp"
 #include "rbac/PolicyEpoch.hpp"
@@ -584,6 +585,8 @@ void Manager::invalidate(const std::shared_ptr<Session>& session) {
         session->tokens->invalidate();
     // #359: logout, idle sign-out, revocation and the MFA policy all end here, and the step-up grants with them.
     session->stepUp().clear();
+    // design/core/identity-gates.md: and the sign-in's identity check (its HTTP lanes included).
+    auth::identity::forget(session);
 
     {
         std::lock_guard lock(sessionMutex_);

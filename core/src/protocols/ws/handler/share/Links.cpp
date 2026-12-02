@@ -1,6 +1,7 @@
 #include "protocols/ws/handler/share/Links.hpp"
 #include "protocols/ws/handler/RequestErrors.hpp"
 #include "ops/Error.hpp"
+#include "auth/identity/Gate.hpp"
 
 #include "db/encoding/timestamp.hpp"
 #include "db/model/ListQueryParams.hpp"
@@ -333,11 +334,14 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = parseRecipientAssignments(body, "recipient_role_assignments")
     });
-    return {
+    json out{
         {"share", safeLinkJson(*result.link)},
         {"public_token", result.public_token},
         {"public_url_path", result.public_url_path}
     };
+    // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
+    auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
+    return out;
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -358,7 +362,10 @@ json Links::list(const json& payload, const std::shared_ptr<Session>& session) t
     auto mgr = manager();
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
-        return {{"shares", safeLinksJson(mgr->listLinksForVault(actor, body.at("vault_id").get<uint32_t>(), params))}};
+        const auto vaultId = body.at("vault_id").get<uint32_t>();
+        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params))}};
+        auth::identity::addWarnings(out, auth::identity::shareWarnings(vaultId));
+        return out;
     }
     return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params))}};
 } catch (...) {
@@ -404,11 +411,14 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
     const auto actor = actorFromSession(session);
     auto mgr = manager();
     auto result = mgr->rotateLinkToken(actor, requiredString(body, "id"));
-    return {
+    json out{
         {"share", safeLinkJson(*result.link)},
         {"public_token", result.public_token},
         {"public_url_path", result.public_url_path}
     };
+    // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
+    auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
+    return out;
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

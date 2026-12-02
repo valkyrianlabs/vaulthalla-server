@@ -106,8 +106,15 @@ std::vector<WsCommandUsage> shareCommands() {
         .command = "share.link.create",
         .description = "Create a share link on a file or directory. The public token is returned once.",
         .payload = std::move(createPayload),
-        .response = {shareLinkObject(), str("public_token"), str("public_url_path")},
-        .refusal_codes = opsRefusals(),
+        .response = {shareLinkObject(), str("public_token"), str("public_url_path"),
+                     strArray("warnings").opt().desc(
+                         "A vault that needs an identity check and allows share links (design/core/identity-gates.md): "
+                         "\"Share links bypass the identity check and are not recommended for protected vaults.\"")},
+        .refusal_codes = [] {
+            auto codes = opsRefusals();
+            codes.emplace_back("identity_check_shares_not_allowed");  // a protected vault that doesn't allow them
+            return codes;
+        }(),
         .operation = "shares.create",
         .client_timeout = kDefaultTimeout,
     });
@@ -132,7 +139,10 @@ std::vector<WsCommandUsage> shareCommands() {
                     uinteger("page").opt().nullable(),
                     uinteger("offset").opt().nullable(),
                     str("direction").opt().nullable().oneOf({"asc", "desc"}).desc("Case-insensitive.")},
-        .response = {objectArray("shares", "ShareLink")},
+        .response = {objectArray("shares", "ShareLink"),
+                     strArray("warnings").opt().desc(
+                         "vault_id names a vault that needs an identity check (design/core/identity-gates.md): \"Share "
+                         "links bypass the identity check and are not recommended for protected vaults.\"")},
         .refusal_codes = shareLinkRefusals(),
         .client_timeout = kDefaultTimeout,
     });

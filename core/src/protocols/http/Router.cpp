@@ -271,6 +271,7 @@ Response Router::handleUpload(request&& req) {
     } catch (const vh::ops::ReadOnly& e) {
         return handler::errorFor(req, e);   // 503 read_only with the reason and Retry-After (the mirror gate)
     } catch (const std::exception& e) {
+        if (auto refusal = handler::identityRefusal(req, e)) return std::move(*refusal);  // identity checks
         return makeErrorResponse(req, e.what(), downloadErrorStatus(e));
     }
 }

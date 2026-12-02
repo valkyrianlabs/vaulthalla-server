@@ -3,6 +3,7 @@
 #include "auth/mfa/Policy.hpp"
 #include "auth/session/Assurance.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "auth/identity/Gate.hpp"
 #include "notifications/AccountSecurity.hpp"
 
 #include "config/Registry.hpp"
@@ -195,7 +196,11 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     validateSettings(settings);
     auth::stepup::require(auth::stepup::Family::Settings);
     const auto before = vh::config::Registry::get().auth;
-    auto out = commit(Config(settings));
+    Config next(settings);
+    // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
+    if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
+        auth::identity::requireVerifiedForChange(std::nullopt);
+    auto out = commit(std::move(next));
     recordMfaPolicyChange(actor, before, out.auth);
     return out;
 }

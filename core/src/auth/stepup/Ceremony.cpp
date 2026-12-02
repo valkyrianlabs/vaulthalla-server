@@ -3,6 +3,7 @@
 #include "auth/stepup/StepUp.hpp"
 
 #include "audit/Trail.hpp"
+#include "auth/identity/Gate.hpp"
 #include "auth/mfa/Factors.hpp"
 #include "auth/mfa/Keys.hpp"
 #include "auth/mfa/Passkeys.hpp"
@@ -87,13 +88,30 @@ bool stepUpFactorCounts(const identities::User& user, const Family family, const
 
 }
 
+void cancel(const std::shared_ptr<protocols::ws::Session>& session, const Family family,
+            const std::optional<uint32_t> vaultId) {
+    if (!session || session->isShareSession() || !session->user) throw ops::Denied("Sign in first");
+    const auto dropped = session->stepUp().dropCeremony(family);
+    if (family == Family::Identity) {
+        identity::cancel(session, vaultId ? vaultId : dropped ? dropped->vault_id : std::nullopt);
+        return;
+    }
+    audit::record({.action = "auth.stepup.cancel", .outcome = audit::Outcome::Info, .actor_id = session->user->id,
+                   .actor = session->user->name(),
+                   .details = {{"family", std::string(to_string(family))},
+                               {"target", stepUpTarget(dropped ? dropped->target : std::nullopt)}}},
+                  "[auth::stepup] " + session->user->name() + " dismissed a " + std::string(to_string(family)) +
+                      " step-up");
+}
+
 std::string challengeScope(const Family family, const std::optional<std::string>& target) {
     return "stepup\x1f" + std::string(to_string(family)) + "\x1f" + (targetBound(family) ? target.value_or("") : "");
 }
 
 nlohmann::json begin(const std::shared_ptr<protocols::ws::Session>& session, const Family family,
-                     const std::optional<std::string>& target) {
+                     const std::optional<std::string>& target, const std::optional<uint32_t> vaultId) {
     const auto caller = stepUpWebCaller(session);
+    if (family == Family::Identity) identity::requireNotPaused(session);
     std::optional<std::string> bound;
     if (targetBound(family)) {
         if (!target || target->empty() || target->size() > kMaxTargetLength || !stepUpPrintable(*target))
@@ -112,6 +130,7 @@ nlohmann::json begin(const std::shared_ptr<protocols::ws::Session>& session, con
                       .user_id = caller.user->id,
                       .family = family,
                       .target = bound,
+                      .vault_id = family == Family::Identity ? vaultId : std::nullopt,
                       .methods = ways,
                       .expires = std::chrono::steady_clock::now() + kCeremonyTtl};
     nlohmann::json out{{"stepup_id", ceremony.id},
@@ -119,7 +138,7 @@ nlohmann::json begin(const std::shared_ptr<protocols::ws::Session>& session, con
                        {"target", stepUpTarget(bound)},
                        {"methods", ways},
                        {"expires_at", stepUpUnix(std::chrono::system_clock::now() + kCeremonyTtl)},
-                       {"max_age_seconds", ttl().count()}};
+                       {"max_age_seconds", family == Family::Identity ? identity::idle().count() : ttl().count()}};
     if (std::ranges::find(ways, "webauthn") != ways.end()) {
         const auto credentials = mfa::policy::allowedPasskeys(*caller.user, stepUpExcludeRecovery(caller.user->id, family));
         out["webauthn"] = {{"publicKey", mfa::passkeys::stepUpOptions(session->uuid, caller.user->id, credentials,
@@ -142,7 +161,9 @@ Finished finish(const std::shared_ptr<protocols::ws::Session>& session, const nl
     if (std::ranges::find(ceremony->methods, method) == ceremony->methods.end())
         throw ops::Invalid("That method can't confirm this change");
     const auto familyName = std::string(to_string(ceremony->family));
+    const bool identityCheck = ceremony->family == Family::Identity;
     requireNoCooldown(caller.user->id, ceremony->family);
+    if (identityCheck) identity::requireNotPaused(session);
 
     bool ok = false;
     std::optional<uint32_t> factorId;
@@ -177,6 +198,23 @@ Finished finish(const std::shared_ptr<protocols::ws::Session>& session, const nl
         }
     } catch (const mfa::keys::Unavailable&) {
         throw std::runtime_error("Authenticator codes can't be checked on this server right now. Use a passkey.");
+    }
+
+    if (!ok && identityCheck) {
+        // design/core/identity-gates.md: a wrong answer never signs anyone out; the fifth pauses the check instead.
+        const auto failed = identity::fail(session, method, ceremony->vault_id);
+        if (failed.paused_for)
+            throw ops::IdentityCheckPaused(failed.paused_for->count(),
+                                           "Too many failed identity checks: try again in 15 minutes. You are still "
+                                           "signed in.");
+        return {.grant = std::nullopt, .attempts_remaining = failed.attempts_remaining};
+    }
+    if (ok && identityCheck) {
+        identity::grant(session, method, ceremony->vault_id);
+        return {.grant = Grant{.user_id = caller.user->id, .refresh_jti = caller.jti, .family = Family::Identity,
+                               .target = std::nullopt, .method = method,
+                               .expires_at = std::chrono::system_clock::now() + identity::idle()},
+                .attempts_remaining = identity::kMaxFailures};
     }
 
     if (!ok) {

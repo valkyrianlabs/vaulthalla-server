@@ -17,6 +17,19 @@ using json = nlohmann::json;
 struct StepUp {
     static json begin(const json& payload, const std::shared_ptr<Session>& session);
     static json finish(const json& payload, const std::shared_ptr<Session>& session);
+    // auth.stepup.cancel {family, vault_id?}: the client dismissed the prompt (audited; never signs anything out).
+    static json cancel(const json& payload, const std::shared_ptr<Session>& session);
+};
+
+// design/core/identity-gates.md (auth/identity/Gate.hpp): the session's identity check, and a vault's.
+//   auth.identity.status  {verified, expires_in, idle_seconds, all_vaults, paused_for, methods}
+//   auth.identity.lock    ends the sign-in's verified state (the Mac app calls it when it locks)
+//   vault.identity.status / vault.identity.set  (ops/VaultIdentity.hpp)
+struct Identity {
+    static json status(const std::shared_ptr<Session>& session);
+    static json lock(const std::shared_ptr<Session>& session);
+    static json vaultStatus(const json& payload, const std::shared_ptr<Session>& session);
+    static json vaultSet(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

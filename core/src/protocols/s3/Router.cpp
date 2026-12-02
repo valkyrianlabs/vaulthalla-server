@@ -1,4 +1,5 @@
 #include "protocols/s3/Router.hpp"
+#include "auth/identity/Gate.hpp"
 
 #include "config/Registry.hpp"
 #include "crypto/ScratchFile.hpp"
@@ -1041,6 +1042,8 @@ Router::Response Router::route(Request&& request) const {
 }
 
 Router::Response Router::route(Request&& request, BodyPayload payload) const {
+    // design/core/identity-gates.md: the gateway can't ask a person; a protected vault answers only when it allows it.
+    const auth::identity::SurfaceScope identitySurface(auth::identity::Surface::S3);
     const auto rid = requestId();
     try {
         // An aws-chunked body arrives still encoded. Unsigned framing is decoded first, so that a body hash in

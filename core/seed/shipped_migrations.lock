@@ -129,3 +129,4 @@ current    7badd88bb051afde917801c1bd6faeea96b90364a7c3afa4b5ae067f3e6021c0  174
 current    cd11cd20521c1ac54f36dc0b673d5432cb1fd406096c2b429dab0fca302a3e9f  175_lockbox.sql  unreleased
 current    f60ec87bfd5ef6ab2d34f5e2e38b80d3b796a5d06fb9ba2754186acbb0b706b5  176_identity_peer_names.sql  unreleased
 current    79a6bbac001de9fcf6dff90c6a0467982fcc855d5f930fea14f89bb9ba4ec0b9  177_device_approval_key_self.sql  unreleased
+current    badcaef772365b5427ece01021f5c001bb8269ec807048a3a0fc954d61035551  178_vault_identity_check.sql  unreleased
