@@ -165,6 +165,12 @@ Result status(const Actor& actor, const unsigned int vaultId) {
     Result out;
     out.vault = vault;
     out.warnings = vaultIdentityWarnings(*vault);
+    // Not protected yet: what turning the check on (with the current allowances) would cut off, so a console can
+    // say so before the switch is flipped.
+    if (!vaultIdentityProtected(vault->require_identity_check)) {
+        if (!vault->identity_allow_s3) out.s3_credentials = vaultIdentityCredentials(*vault);
+        if (!vault->identity_allow_shares) out.share_links = vaultIdentityLinks(*vault);
+    }
     return out;
 }
 

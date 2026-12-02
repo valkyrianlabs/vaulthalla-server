@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '4bc2fb72cd703334e074023effba61d6c70319551806865d6d79bfb1ce0f02ec'
+export const WS_CONTRACT_HASH = '3a7dc2d068e4d36e5b8933513290c2a8cb39969e94e2ec5e5915eb5beee673fd'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'a864a3feecff2843893c7a64002e8c95b25a35a5c8826dd6df0eb13b70ae210f'
@@ -10578,7 +10578,8 @@ export interface WsContract {
   }
   /**
    * Whether the vault's contents need an identity check and whether the S3 gateway and share links may still
-   * reach it. The vault's admin View permission.
+   * reach it. While the vault is not protected, cut_off lists what turning the check on (with its current
+   * allowances) would cut off. The vault's admin View permission.
    */
   'vault.identity.status': {
     payload: { vault_id: number }

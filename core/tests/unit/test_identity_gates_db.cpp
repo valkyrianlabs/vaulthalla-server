@@ -356,6 +356,11 @@ TEST_F(IdentityGatesDb, WeakeningAGateNeedsAVerifiedSession) {
     const auto set = [&](const ops::vault_identity::Change& c) {
         return run(s, [&] { return ops::vault_identity::toJson(ops::vault_identity::set(user, c)); });
     };
+    // Before the switch: what turning it on would cut off (nothing reaches this new vault yet; the lookup runs).
+    const auto preview = run(s, [&] { return ops::vault_identity::toJson(ops::vault_identity::status(user, vaultId)); });
+    ASSERT_TRUE(preview.ok) << preview.code << " " << preview.message;
+    EXPECT_TRUE(preview.data.at("cut_off").at("s3_credentials").is_array());
+    EXPECT_TRUE(preview.data.at("cut_off").at("share_links").is_array());
     const auto on = set({.vault_id = vaultId, .required = true});
     ASSERT_TRUE(on.ok) << "turning a gate on needs nothing more: " << on.code << " " << on.message;
     EXPECT_TRUE(on.data.at("changed"));

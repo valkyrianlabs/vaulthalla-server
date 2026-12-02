@@ -217,7 +217,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
     out.push_back({
         .command = "vault.identity.status",
         .description = "Whether the vault's contents need an identity check and whether the S3 gateway and share links "
-                       "may still reach it. The vault's admin View permission.",
+                       "may still reach it. While the vault is not protected, cut_off lists what turning the check on (with "
+                       "its current allowances) would cut off. The vault's admin View permission.",
         .payload = {vaultId()},
         .response = modelFields("VaultIdentityAnswer"),
         .refusal_codes = {"denied", "invalid", "not_found", "unauthorized"},
