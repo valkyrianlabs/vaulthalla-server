@@ -200,6 +200,10 @@ version's design.
   (`MirrorVaults::homeOwner`; detach resolves the same way, `ops::mirrors::homeOwner`). A name that owner holds
   already refuses before anything changes (a switch is abandoned at its prepare). The change is the new term's first
   logged change, so the old core, once it follows, shows that account as the owner, a remote account there.
+  A relink that makes this server the core does the same in the transaction that prepares the core (the person
+  relinking acts there; on the server that approved, its approver), checked before either server changes anything
+  (`mirror_owner_name_taken`); the core's first copy carries the owner to the mirror. Detach refuses a name the new
+  owner holds already, before anything changes.
 - **Access list.** `vault_role_assignments` and `vault_permission_overrides` for a mirrored vault are shared vault
   state, identical on both servers. An access-list entry travels as the person plus the role that person has on the
   core, by name and with its actual permissions; the mirror stores what it was told for that vault and never matches

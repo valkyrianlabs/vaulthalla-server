@@ -12,7 +12,9 @@
 // diverged, expired, orphaned), with pending changes, held changes and missing contents, ending as a writable local vault
 // whose missing list is exact and whose missing files never read as anything; invariant 10; the core told once it is
 // reachable, and a notice dropped by an unlink; the core ending its side and both ends refusing the same uid again; who
-// may (a super admin, a granted admin, never a plain user, an agent, a scoped or a relayed device).
+// may (a super admin, a granted admin, never a plain user, an agent, a scoped or a relayed device); a new owner who
+// holds the vault's name already refuses the detach with nothing changed (a held copy, and a forked core row whose remote
+// owner the person detaching replaces).
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
@@ -678,6 +680,99 @@ TEST_F(MirrorLeaveDbTest, OnlyASuperAdminOrAHolderOfTheDetachPermissionDetachesN
               1);
     // Not a held copy any more: nothing to detach.
     EXPECT_EQ(refusalCode([&] { (void)ops::mirrors::detach(superUser, {.vault_id = h.vaultId}); }), "mirror_not_held");
+}
+
+// ============================================================================================ the owner's vault names
+
+// A vault name stays one vault's per owner (vault: UNIQUE (name, owner_id)): a detach whose owner already owns a vault
+// of the copy's name is refused before anything changes, with a sentence naming both vaults and the ways on, for a held
+// copy (the owner named) and for a core row the other server's take over left (Cooper, 2026-12-02: its remote owner
+// replaced by the person detaching). Then, the name freed, it detaches.
+TEST_F(MirrorLeaveDbTest, ADetachIntoANameTheNewOwnerHoldsIsRefusedWithNothingChanged) {
+    const auto person = [](const std::string& tag) {
+        const auto name = "ml_" + tag + "_" + mlTag();
+        return test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
+                                            name + "@vaulthalla.test");
+    };
+    const auto refusedAsTaken = [](const std::function<void()>& f, const uint32_t vaultId, const std::string& vaultName,
+                                   const std::string& owner, const uint32_t other) {
+        try {
+            f();
+            ADD_FAILURE() << "detached into a name its new owner holds";
+        } catch (const ops::Conflict& e) {
+            const std::string msg = e.what();
+            const auto o = std::to_string(other);
+            EXPECT_NE(msg.find("vault " + std::to_string(vaultId) + " ('" + vaultName + "')"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("'" + owner + "', who already owns vault " + o), std::string::npos) << msg;
+            EXPECT_NE(msg.find("rename vault " + o + " or name another owner (--owner <account>), then detach again"),
+                      std::string::npos)
+                << msg;
+        }
+    };
+    const auto ownerOf = [](const uint32_t vaultId) {
+        return scalar("SELECT owner_id FROM vault WHERE id = " + std::to_string(vaultId));
+    };
+    const auto rename = [](const uint32_t vaultId) {
+        sql("UPDATE vault SET name = name || '_other' WHERE id = " + std::to_string(vaultId));
+    };
+
+    {
+        // A held copy, its new owner named.
+        const auto h = heldCopy("live");
+        const auto carol = person("carol");
+        const auto clash = ops::vaults::create(superUser, {.name = h.vaultName, .type = vault::model::VaultType::Local,
+                                                           .owner_id = carol->id})
+                               ->id;
+        const auto v = std::to_string(h.vaultId);
+        const auto owner = ownerOf(h.vaultId);
+        const auto pending = count("SELECT count(*) FROM mirror_pending WHERE vault_id = " + v);
+        const auto held = mq::Pending::heldChanges(h.vaultId).size();
+        refusedAsTaken([&] { (void)ops::mirrors::detach(superUser, {.vault_id = h.vaultId, .owner = carol->name()}); },
+                       h.vaultId, h.vaultName, carol->name(), clash);
+        EXPECT_EQ(mirrorRowOf(h.vaultId).role, "mirror") << "still a held copy";
+        EXPECT_EQ(ownerOf(h.vaultId), owner);
+        EXPECT_EQ(count("SELECT count(*) FROM mirror_pending WHERE vault_id = " + v), pending);
+        EXPECT_EQ(mq::Pending::heldChanges(h.vaultId).size(), held);
+        EXPECT_EQ(count("SELECT count(*) FROM mirror_content_pending WHERE state = 'missing' AND vault_id = " + v), 0)
+            << "no contents marked missing";
+        EXPECT_FALSE(mq::MirrorDetach::forVault(h.vaultId)) << "no detach recorded";
+        EXPECT_EQ(scalar("SELECT state FROM mirror_offer WHERE offer_uid = '" + h.offerUid + "'"), "started");
+
+        rename(clash);
+        const auto d = ops::mirrors::detach(superUser, {.vault_id = h.vaultId, .owner = carol->name()});
+        EXPECT_EQ(d.owner_id, carol->id);
+        EXPECT_FALSE(mq::MirrorVaults::get(h.vaultId));
+    }
+    {
+        // A core row the other server's take over left (forked), owned by a remote account: the person detaching it
+        // would own it.
+        const auto mirror = newPeer("mirror");
+        const auto c = coreMirrored(mirror);
+        const auto name = scalar("SELECT name FROM vault WHERE id = " + std::to_string(c.vaultId));
+        // The other server's person, a remote account here (as a mirrored vault document makes one).
+        const auto remoteId = static_cast<uint32_t>(std::stoul(
+            scalar("INSERT INTO users (name, password_hash, remote, home_node, home_id) VALUES ('ml_remote_" + mlTag() +
+                   "', '', TRUE, '" + mirror.node_id + "', 9) RETURNING id")));
+        identities::manager().refresh({.users = {remoteId}});
+        sql("UPDATE vault SET owner_id = " + std::to_string(remoteId) + " WHERE id = " + std::to_string(c.vaultId));
+        sql("UPDATE mirror_vault SET state = 'forked' WHERE vault_id = " + std::to_string(c.vaultId));
+        const auto clash = ops::vaults::create(superUser, {.name = name, .type = vault::model::VaultType::Local,
+                                                           .owner_id = superUser->id})
+                               ->id;
+        refusedAsTaken([&] { (void)ops::mirrors::detach(superUser, {.vault_id = c.vaultId}); }, c.vaultId, name,
+                       superUser->name(), clash);
+        const auto row = mirrorRowOf(c.vaultId);
+        EXPECT_EQ(row.role, "core");
+        EXPECT_EQ(row.state, "forked");
+        EXPECT_EQ(ownerOf(c.vaultId), std::to_string(remoteId)) << "its owner unchanged";
+        EXPECT_FALSE(mq::MirrorDetach::forVault(c.vaultId)) << "no detach recorded";
+        EXPECT_EQ(scalar("SELECT state FROM mirror_offer WHERE id = " + std::to_string(c.offerId)), "started");
+
+        rename(clash);
+        const auto d = ops::mirrors::detach(superUser, {.vault_id = c.vaultId});
+        EXPECT_EQ(d.owner_id, superUser->id);
+        EXPECT_FALSE(mq::MirrorVaults::get(c.vaultId));
+    }
 }
 
 // ================================================================================== deleting a mirrored vault in one step

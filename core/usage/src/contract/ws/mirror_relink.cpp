@@ -264,7 +264,8 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
                                      "mirror_relink_running", "mirror_relink_no_vault", "mirror_relink_unrelated",
                                      "mirror_relink_no_person", "mirror_relink_refused", "mirror_core_unreachable",
                                      "peer_not_linked", "peer_link_down", "mirror_relink_asked",
-                                     "mirror_relink_not_accepted", "mirror_relink_not_approved"});
+                                     "mirror_relink_not_accepted", "mirror_relink_not_approved",
+                                     "mirror_owner_name_taken"});
     for (const auto& c : mrBlockerCodes()) applyRefusals.push_back(c);
     out.push_back({
         .command = "mirror.relink.apply",
@@ -276,7 +277,11 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
                        "bytes, a conflict copy, or in the core's trash. The detach, take over and rejoin records it "
                        "resolves settle. Refused when either tree changed since it was compared (mirror_relink_stale), "
                        "and while either server has pending changes, a switch, a start or a copy running, or is "
-                       "deleting the vault. `confirm` is the vault's name, typed. Nothing changes before the other "
+                       "deleting the vault. The server that becomes the core gives the vault an owner of its own (its "
+                       "owner when that is an active account there, else the person relinking there: the caller here, "
+                       "the approver on the other server); refused (mirror_owner_name_taken) before anything changes "
+                       "when that account owns a vault of the same name. `confirm` is the vault's name, typed. Nothing "
+                       "changes before the other "
                        "server's super admin approved the outcome: the first call proposes it (relink phase proposed, "
                        "awaiting the other server's approval) and it is carried out once approved (this server's "
                        "follower, or this command again); with keep, each step waits as mirror.relink.compare does. "
@@ -333,11 +338,15 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
                        "the core, the mode, and what this vault gains and loses (entries replaced or removed here, kept "
                        "as held changes or conflict copies). The other server then carries it out; this server prepares "
                        "only that plan (the same hash and counts, its tree unchanged): a changed plan or tree voids the "
-                       "approval. `confirm` is the vault's name, typed. Super admins, people only; the keys step-up in "
-                       "the console; audited on both servers.",
+                       "approval. When this server becomes the core, its owner is an account of this server (its owner "
+                       "when that is an active account here, else the approver): refused (mirror_owner_name_taken), "
+                       "nothing changed, when that account owns a vault of the same name. `confirm` is the vault's "
+                       "name, typed. Super admins, people only; the keys step-up in the console; audited on both "
+                       "servers.",
         .payload = {vaultId(), str("confirm").gen(gen::ref("vault", {"name"})).desc("The vault's name, typed exactly.")},
         .response = mrRequestFields(),
-        .refusal_codes = mrRefusals({"mirror_relink_no_request", "mirror_relink_stale", "mirror_name_mismatch"}),
+        .refusal_codes = mrRefusals({"mirror_relink_no_request", "mirror_relink_stale", "mirror_name_mismatch",
+                                     "mirror_owner_name_taken"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -381,7 +390,9 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
                        "to approve: which server becomes the core and the mode (seen from this server), what each "
                        "server gains and loses, both digests and the plan's hash. The same outcome again keeps an "
                        "approval; another one voids it. withdraw: the proposal (and an approval) is void. Refused when "
-                       "this server's tree changed since it was compared.",
+                       "this server's tree changed since it was compared, and (the approved outcome asked again before "
+                       "it is carried out) when this server becomes the core and its new owner holds a vault of the "
+                       "same name (mirror_owner_name_taken).",
         .auth = "peer",
         .payload = {str("vault_uid").gen(gen::ref("mirror.relink", {"vault_uid"})),
                     str("relink_uid").gen(gen::ref("mirror.relink", {"relink_uid"})),
@@ -396,7 +407,7 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
                         .gen(gen::ref("mirror.relink", {"proposal"})),
                     boolean("withdraw").opt(), str("why").opt()},
         .response = mrAnswerFields(),
-        .refusal_codes = mrWireRefusals({"mirror_relink_not_accepted", "mirror_relink_stale"}),
+        .refusal_codes = mrWireRefusals({"mirror_relink_not_accepted", "mirror_relink_stale", "mirror_owner_name_taken"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -487,7 +498,8 @@ std::vector<WsCommandUsage> mirrorRelinkCommands() {
         .response = {boolean("prepared"), uinteger("part"), str("phase").opt()},
         .refusal_codes = [] {
             auto r = mrWireRefusals({"mirror_relink_stale", "mirror_relink_running", "mirror_relink_no_person",
-                                     "mirror_relink_not_accepted", "mirror_relink_not_approved"});
+                                     "mirror_relink_not_accepted", "mirror_relink_not_approved",
+                                     "mirror_owner_name_taken"});
             for (const auto& c : mrBlockerCodes()) r.push_back(c);
             return r;
         }(),

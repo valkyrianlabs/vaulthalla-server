@@ -13,7 +13,9 @@
 // step-through plan mixing all three choices (the future mirror's versions brought onto the core as its changes, a
 // conflict copy, the core's version kept) ending equal with nothing lost, carried out by the follower's pass once
 // approved; the invalidated plan; the refusals (a live mirror pair, keys that differ, a wrong name, no relationship);
-// who may ask, accept and approve (super admins, people only) and the console's keys step-up on both servers.
+// who may ask, accept and approve (super admins, people only) and the console's keys step-up on both servers; the new
+// core's owner (an orphaned copy's remote owner replaced by the person relinking, or the approver there; a name that
+// owner holds already refuses before either server changes anything, from either side).
 
 #include "../helpers/mirror_pair.hpp"
 
@@ -392,10 +394,11 @@ protected:
 
     // The relink, started on `here` (true: the fixture's core server) keeping `keep`'s tree: each step waits for the
     // other server's super admin, and the person here runs it again once they answered.
-    static json overrideFrom(Scenario& s, const bool here, const std::string& keep, RelinkWire& wire) {
+    static json overrideFrom(Scenario& s, const bool here, const std::string& keep, RelinkWire& wire,
+                             const rl::Who& who = admin()) {
         const auto run = [&] {
             return on(s, here, [&] {
-                return rl::override(vaultOf(s, here), here ? mirrorPeer : corePeer, keep, nameOf(s, here), admin(), wire);
+                return rl::override(vaultOf(s, here), here ? mirrorPeer : corePeer, keep, nameOf(s, here), who, wire);
             });
         };
         const auto otherBefore = treeDigest(s, !here);
@@ -551,10 +554,162 @@ TEST_F(MirrorRelinkDbTest, AnOrphanedCopyRelinksInEitherDirection) {
         (void)overrideFrom(s, true, "theirs", wire);
         follow(s, true, wire);
         expectRelinked(s, false);
+        EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(superUser->id) + ":false::")
+            << "the copy, now the core, is owned by the super admin who approved the relink there, not the old core's "
+               "person";
         EXPECT_TRUE(uidAt(s, true, "/docs/after-the-end.txt").empty());
         EXPECT_TRUE(std::ranges::any_of(heldOn(s, true), [&](const mq::HeldChange& h) {
             return h.entry_uid.value_or("") == uid;
         })) << "the old core's later file is kept as a held change";
+    }
+}
+
+// ---- the owner (Cooper, 2026-12-02: a vault whose core is this server is owned by an account of this server) -----------
+
+// An orphaned copy is still owned by the old core's person, a remote account here. Relinked as the core, it is given to
+// the person relinking, in the transaction that prepares the core, audited with the relink; the old core, now its
+// mirror, shows that account as the owner, a remote account there.
+TEST_F(MirrorRelinkDbTest, AnOrphanedCopyRelinkedAsTheCoreIsOwnedByThePersonRelinking) {
+    auto s = pair();
+    RelinkWire wire(s);
+    orphanCopy(s);
+    const auto before = ownerFacts(s.mirrorId);
+    ASSERT_NE(before.find(":true:" + coreNode + ":"), std::string::npos) << before << ": the core's person, remote here";
+    const auto previous = before.substr(0, before.find(':'));
+    const auto name = "mrl_relinker_" + msTag();
+    const auto relinker = test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
+                                                       name + "@vaulthalla.test");
+    const rl::Who who{.id = relinker->id, .name = relinker->name()};
+
+    const auto st = overrideFrom(s, false, "this", wire, who);
+    EXPECT_EQ(st.at("relink").value("role", ""), "core");
+    EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(relinker->id) + ":false::") << "the person relinking owns it";
+    follow(s, true, wire);
+    expectRelinked(s, false);
+    EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(relinker->id) + ":false::");
+    const auto mirrored = ownerFacts(s.coreId);
+    EXPECT_TRUE(mirrored.ends_with(":true:" + ownNode + ":" + std::to_string(relinker->id)))
+        << mirrored << ": the new core's account, a remote account on its mirror";
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(one<int>("SELECT count(*)::int FROM audit_event WHERE action = 'mirror.relink' AND vault_id = " +
+                       std::to_string(s.mirrorId) + " AND details::jsonb->'owner'->>'owner' = '" +
+                       std::to_string(relinker->id) + "' AND details::jsonb->'owner'->>'previous_owner' = '" + previous +
+                       "'"),
+              1);
+}
+
+// A name the new core's owner holds already refuses the relink before either server changes anything, from either
+// side: on the server applying it (it would be the core: the person applying owns it), when the other server's super
+// admin approves it (that server would be the core: the approver owns it), and when the approved outcome is asked
+// again before it is carried out (a name taken since). Then, the name freed, it goes ahead.
+TEST_F(MirrorRelinkDbTest, ANameTheNewCoresOwnerHoldsRefusesTheRelinkWithNothingChangedOnEitherServer) {
+    const auto clashOn = [](Scenario& s, const uint32_t owner) {
+        return on(s, false, [&] {
+            return ops::vaults::create(superUser, {.name = nameOf(s, false), .type = vault::model::VaultType::Local,
+                                                   .owner_id = owner})
+                ->id;
+        });
+    };
+    const auto rename = [](const uint32_t vaultId, const std::string& to) {
+        sql("UPDATE vault SET name = '" + to + "' WHERE id = " + std::to_string(vaultId));
+    };
+    struct Before {
+        mq::MirrorVault copy;
+        std::string owner;
+        vh::mirror::Digest copyTree, oldCoreTree;
+        std::size_t copyHeld{}, oldCoreHeld{};
+    };
+    const auto snapshot = [](Scenario& s) {
+        return Before{.copy = rowOf(s, false), .owner = ownerFacts(s.mirrorId), .copyTree = treeDigest(s, false),
+                      .oldCoreTree = treeDigest(s, true), .copyHeld = heldOn(s, false).size(),
+                      .oldCoreHeld = heldOn(s, true).size()};
+    };
+    const auto unchanged = [](Scenario& s, const Before& b) {
+        const auto copy = rowOf(s, false);
+        EXPECT_EQ(copy.role, "orphaned") << "still the orphaned copy";
+        EXPECT_EQ(copy.term, b.copy.term);
+        EXPECT_EQ(copy.position(), b.copy.position());
+        EXPECT_EQ(ownerFacts(s.mirrorId), b.owner) << "its owner unchanged";
+        EXPECT_FALSE(rowOf(s, true).vault_id) << "nothing started on the old core";
+        EXPECT_EQ(treeDigest(s, false), b.copyTree);
+        EXPECT_EQ(treeDigest(s, true), b.oldCoreTree);
+        EXPECT_EQ(heldOn(s, false).size(), b.copyHeld);
+        EXPECT_EQ(heldOn(s, true).size(), b.oldCoreHeld);
+    };
+    const auto expectTaken = [](const std::function<void()>& f, const uint32_t vaultId, const std::string& vaultName,
+                                const std::string& owner, const uint32_t other) {
+        try {
+            f();
+            ADD_FAILURE() << "relinked into a name its new owner holds";
+        } catch (const ops::Refused& e) {
+            EXPECT_EQ(e.code, "mirror_owner_name_taken") << e.what();
+            const std::string msg = e.what();
+            EXPECT_NE(msg.find("vault " + std::to_string(vaultId) + " ('" + vaultName + "')"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("'" + owner + "', who already owns vault " + std::to_string(other)), std::string::npos)
+                << msg;
+            EXPECT_NE(msg.find("rename vault " + std::to_string(other) + ", then relink again"), std::string::npos) << msg;
+        }
+    };
+
+    {
+        // The copy applies the relink keeping its own tree: it becomes the core, owned by the person applying it.
+        auto s = pair();
+        RelinkWire wire(s);
+        orphanCopy(s);
+        const auto name = "mrl_bob_" + msTag();
+        const auto bob = test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
+                                                      name + "@vaulthalla.test");
+        const rl::Who who{.id = bob->id, .name = bob->name()};
+        const auto clash = clashOn(s, bob->id);
+        const auto before = snapshot(s);
+        expectTaken([&] { (void)overrideFrom(s, false, "this", wire, who); }, s.mirrorId, nameOf(s, false), bob->name(),
+                    clash);
+        unchanged(s, before);
+        EXPECT_EQ(phaseOf(s, true), "accepted") << "nothing was proposed to the other server";
+
+        rename(clash, nameOf(s, false) + "_other");
+        (void)overrideFrom(s, false, "this", wire, who);
+        follow(s, true, wire);
+        expectRelinked(s, false);
+        EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(bob->id) + ":false::");
+    }
+    {
+        // The old core applies it keeping the copy's tree: the copy becomes the core, owned by its approver.
+        auto s = pair();
+        RelinkWire wire(s);
+        orphanCopy(s);
+        const auto clash = clashOn(s, superUser->id);
+        const auto before = snapshot(s);
+        const auto run = [&] {
+            return on(s, true, [&] {
+                return rl::override(s.coreId, mirrorPeer, "theirs", nameOf(s, true), admin(), wire);
+            });
+        };
+        auto st = run();
+        if (st.at("relink").value("phase", "") == "requested") {
+            (void)acceptOn(s, false, wire);
+            st = run();
+        }
+        EXPECT_EQ(st.at("relink").value("phase", ""), "proposed");
+        EXPECT_EQ(phaseOf(s, false), "proposed");
+        unchanged(s, before);
+        expectTaken([&] { (void)approveOn(s, false, wire); }, s.mirrorId, nameOf(s, false), superUser->name(), clash);
+        EXPECT_EQ(phaseOf(s, false), "proposed") << "not approved";
+
+        // Approved once the name is free; taken again before it is carried out: refused when asked again, before the
+        // old core prepares anything.
+        rename(clash, nameOf(s, false) + "_other");
+        (void)approveOn(s, false, wire);
+        EXPECT_EQ(phaseOf(s, false), "approved");
+        rename(clash, nameOf(s, false));
+        expectTaken([&] { (void)run(); }, s.mirrorId, nameOf(s, false), superUser->name(), clash);
+        unchanged(s, before);
+
+        rename(clash, nameOf(s, false) + "_other");
+        (void)run();
+        follow(s, true, wire);
+        expectRelinked(s, false);
+        EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(superUser->id) + ":false::");
     }
 }
 

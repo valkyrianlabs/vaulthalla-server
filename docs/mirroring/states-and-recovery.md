@@ -121,7 +121,9 @@ A super admin may, or an account whose admin role has **Take over as core** (`ad
 - The vault is owned by an account of this server from then on: the one you name with `--owner`, else its owner if
   that is an active account here already, else you. If that account already owns a vault of the same name, the take
   over is refused and nothing changes: name another owner or rename the other vault. When the old core follows again,
-  it shows this owner as an account of this server.
+  it shows this owner as an account of this server. A [relink](/mirroring/relink) that makes this server the core
+  gives the vault an owner here the same way (the person relinking), and is refused before anything changes on a name
+  that account already holds.
 - It warns that the old core may hold changes this server never received.
 - It is refused while the old core still answers: use `vh mirror switch` then.
 - It is refused for a copy whose first copy has not finished, or that is `diverged`.
@@ -187,6 +189,9 @@ yet confirmed (they become ordinary changes), and every file whose contents neve
 ```bash
 vh mirror detach <vault> --owner <user>     # default owner: you
 ```
+
+If that account already owns a vault of the same name, the detach is refused and nothing changes: name another owner
+or rename the other vault.
 
 ### Re-key it
 
