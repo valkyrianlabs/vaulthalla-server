@@ -129,6 +129,11 @@ void checkIdentityModels(Checker& c) {
     remote.homeNodeName.reset();
     const auto erin = identities::User::detached(11, std::move(remote));
     for (const auto& row : identities::to_list_json({dave, erin})) c.check(row, "UserSummary", "remote account list row");
+    // User and SessionUser are always local accounts: a remote one cannot sign in, and auth.user.get refuses it.
+    for (const auto* model : {"User", "SessionUser"})
+        for (const auto* field : {"home_node", "home_id", "home_node_name"})
+            c.allowUnseen(std::string(model) + "." + field,
+                          "always null: a remote account is never a session user, and auth.user.get refuses one");
 
     // AuthSession (auth.sessions.list): a password sign-in, and a two-factor one that is not the current session.
     c.check(json(ops::sessions::Info{.id = std::string(32, 'a'), .current = true, .aal = 1, .amr = {"pwd"},
