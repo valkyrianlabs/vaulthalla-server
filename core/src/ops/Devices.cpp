@@ -488,13 +488,18 @@ void registerApprovalKey(const Actor& actor, const vh::device::Peer& peer, const
     if (db::query::device::ApprovalKeys::forDevice(row->id))
         throw Conflict("this device already has an approval key (a device registers one once)");
     const auto keyHex = vh::device::crypto::toHex(key.spkiSha256);
-    // A person approves it in the web console (design 6.2): a device.trust grant for exactly this device and key.
-    auth::stepup::require(auth::stepup::Family::DeviceTrust,
-                          "device.approval.key.register:" + std::to_string(row->id) + ":" + keyHex);
-    (void)db::query::device::ApprovalKeys::registerKey(row->id, key.spkiDer, keyHex, "console_approval");
+    // The device's first key (Cooper, 2026-12-02): a full-access device connected directly registers it itself, since
+    // the paired Mac is already trusted by its pinned mTLS key; anything else needs a person's device.trust approval
+    // in the web console (design 6.2) for exactly this device and key.
+    const auto target = "device.approval.key.register:" + std::to_string(row->id) + ":" + keyHex;
+    bool self = false;
+    if (!peer.scoped() && !peer.readOnly()) self = auth::stepup::requireForFirstApprovalKey(target);
+    else auth::stepup::require(auth::stepup::Family::DeviceTrust, target);
+    const std::string via = self ? "device_self" : "console_approval";
+    (void)db::query::device::ApprovalKeys::registerKey(row->id, key.spkiDer, keyHex, via);
     vh::audit::record({.action = "device.approval.key.register", .actor_id = actor->id, .actor = actor->name(),
-                   .details = {{"device", row->id}, {"via", "console_approval"}, {"key", keyHex.substr(0, 16)}}},
-                  "[ops::devices] device " + shortId(row->spki_sha256) + " registered an approval key");
+                   .details = {{"device", row->id}, {"via", via}, {"key", keyHex.substr(0, 16)}}},
+                  "[ops::devices] device " + shortId(row->spki_sha256) + " registered an approval key (" + via + ")");
 }
 
 ServerIdentityInfo serverIdentity(const vh::device::Peer& peer) {

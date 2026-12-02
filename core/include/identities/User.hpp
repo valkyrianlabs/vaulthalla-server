@@ -85,6 +85,10 @@ namespace vh::identities {
         std::optional<std::string> homeNode{std::nullopt};
         std::optional<uint32_t> homeId{std::nullopt};
         bool remote = false;
+        // The home server's display name as this server knows it (its peer row: the live one, else the latest), for
+        // display only; nullopt on a local account or a home server this server has no row for (migration 176 keeps
+        // it fresh).
+        std::optional<std::string> homeNodeName{std::nullopt};
 
         RoleAssignments roles{};
         std::vector<std::shared_ptr<Group>> groups{};          // canonical groups (live state, see Group)
@@ -152,6 +156,7 @@ namespace vh::identities {
         [[nodiscard]] bool deleted() const;
         [[nodiscard]] std::optional<std::string> homeNode() const;
         [[nodiscard]] std::optional<uint32_t> homeId() const;
+        [[nodiscard]] std::optional<std::string> homeNodeName() const;
         [[nodiscard]] bool remote() const;
 
         // Authorization: false / deny-all unless the account is authorizing.

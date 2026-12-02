@@ -253,7 +253,8 @@ std::vector<WsCommandUsage> authCommands() {
 
     out.push_back({
         .command = "auth.user.get",
-        .description = "One user with its full roles and permissions.",
+        .description = "One user with its full roles and permissions. A remote account (another server's person) "
+                       "is refused as invalid: it holds no roles here, and auth.users.list shows it.",
         .payload = {authUserId()},
         .response = {authUserObject()},
         .refusal_codes = opsRefusals(),

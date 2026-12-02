@@ -1974,6 +1974,62 @@ TEST_F(SqlDeployerHistoryDb, ApprovalKeyReplaceMigration174IsAdditiveAndIdempote
     });
 }
 
+// 177 (a device registering its own first approval key): on a 176-era database with a device and its approval key, the
+// file widens registered_via by 'device_self', keeps the key as it was, still refuses anything else, and a second run
+// leaves exactly one CHECK.
+TEST_F(SqlDeployerHistoryDb, ApprovalKeySelfMigration177IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "177_device_approval_key_self.sql";
+        // 174's CHECK, as an upgraded database has it.
+        txn.exec("ALTER TABLE device_approval_keys DROP CONSTRAINT IF EXISTS device_approval_keys_registered_via_check");
+        txn.exec("ALTER TABLE device_approval_keys ADD CONSTRAINT device_approval_keys_registered_via_check CHECK "
+                 "(registered_via IN ('pairing', 'console_approval', 'replacement'))");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_177_owner', 'x') "
+                                    "RETURNING id").one_field_ref().as<int>();
+        const auto device = txn.exec("INSERT INTO devices (user_id, name, platform, spki_sha256) VALUES ($1, 'Mac', "
+                                     "'macOS', repeat('d', 64)) RETURNING id",
+                                     pqxx::params{owner}).one_field_ref().as<int>();
+        const std::string spki = "decode(repeat('30', 91), 'hex')";
+        txn.exec("INSERT INTO device_approval_keys (device_id, public_key_spki, spki_sha256, registered_via) VALUES ($1, " +
+                     spki + ", repeat('e', 64), 'console_approval')",
+                 pqxx::params{device});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 177 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_EQ(txn.exec("SELECT registered_via FROM device_approval_keys WHERE device_id = $1", pqxx::params{device})
+                      .one_field_ref().as<std::string>(),
+                  "console_approval") << "the existing key is untouched";
+
+        const auto refused = [&](const std::string& sql) {
+            pqxx::subtransaction sub(txn, "check");
+            try {
+                sub.exec(sql, pqxx::params{device});
+                sub.commit();  // kept: the next check sees it
+            } catch (const pqxx::sql_error&) {
+                return true;
+            }
+            return false;
+        };
+        EXPECT_FALSE(refused("UPDATE device_approval_keys SET registered_via = 'device_self' WHERE device_id = $1"));
+        EXPECT_FALSE(refused("UPDATE device_approval_keys SET registered_via = 'replacement' WHERE device_id = $1"));
+        EXPECT_TRUE(refused("UPDATE device_approval_keys SET registered_via = 'client_flag' WHERE device_id = $1"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conrelid = 'device_approval_keys'::regclass AND "
+                           "contype = 'c' AND pg_get_constraintdef(oid) LIKE '%registered_via%'")
+                      .one_field_ref().as<int>(),
+                  1)
+            << "one CHECK, widened once";
+    });
+}
+
 // 129 (#360, MFA recovery effects on paired devices): on a 128-era database devices has no key_backup_revoked_* columns.
 // The file adds them, nullable, keeps every row as it was (an existing device's grant is not revoked), refuses an
 // unknown reason, and re-running it changes nothing.

@@ -7,7 +7,8 @@
 //     key), a reused challenge, another session's, a revoked key, and families outside D6;
 //   - console approvals: a passkey with user verification only (TOTP and passwords refused, an account without a
 //     passkey refused), the push, the grant on the asking session only, deny, the rate limits;
-//   - an approval key registered later through a console approval, once;
+//   - an approval key registered later by the full-access device itself, once (scoped, relayed and console sessions
+//     can't);
 //   - an approval key replaced by a signature of the current one (device.approval.key.replace), the old one retired;
 //   - the audit events;
 //   - table-driven over the contract: every command a paired device may run that has no step_up annotation never
@@ -539,43 +540,78 @@ TEST_F(DeviceApprovalsDb, ConsoleApprovalRequestsAreRateLimitedPerDevice) {
     EXPECT_EQ(ask().code, "rate_limited") << "at most 10 an hour";
 }
 
-// An already-paired Desktop registers its approval key once, approved by a person in the console.
-TEST_F(DeviceApprovalsDb, AnApprovalKeyIsRegisteredLaterThroughAConsoleApproval) {
+// An already-paired, full-access Desktop connected directly registers its first approval key itself (Cooper,
+// 2026-12-02: the paired Mac is already trusted by its pinned mTLS key), once, outside a recovery cooldown, audited.
+// A scoped device, a relayed one and a console session keep the old rule: the router refuses them the command, and the
+// operation itself still asks a person (or refuses), registering nothing.
+TEST_F(DeviceApprovalsDb, AFullAccessDirectDeviceRegistersItsFirstApprovalKeyItself) {
     const auto owner = newUser("unprivileged");
-    tw::Authenticator passkey;
-    enrollPasskey(owner, passkey);
-    const auto web = console(owner);
     const auto paired = pairedDevice(owner);
     const auto& d = paired.session;
     const ApprovalKey key, second;
-
-    const auto registerIt = [&](const ApprovalKey& k) {
-        return run(d, [&] { return h::Approvals::keyRegister(json{{"public_key_spki_b64", k.spkiB64()}}, d); });
+    const auto registerOn = [&](const SessionPtr& s, const ApprovalKey& k) {
+        return run(s, [&] { return h::Approvals::keyRegister(json{{"public_key_spki_b64", k.spkiB64()}}, s); });
     };
-    const auto refused = registerIt(key);
-    ASSERT_EQ(refused.code, "step_up_required") << refused.message;
-    EXPECT_EQ(refused.data.at("family"), "device.trust");
-    EXPECT_EQ(refused.data.at("target"),
-              "device.approval.key.register:" + std::to_string(paired.row.id) + ":" + key.spkiHex());
-    EXPECT_EQ(refused.data.at("methods"), json::array({"console_approval"})) << "no key yet to approve with";
+    const auto keyOf = [](const Paired& p) { return db::query::device::ApprovalKeys::forDevice(p.row.id); };
 
-    const auto asked = run(d, [&] {
-        return h::Approvals::request(json{{"family", "device.trust"}, {"target", refused.data.at("target")},
-                                          {"summary", "Register this Mac's approval key"}}, d);
-    });
-    ASSERT_TRUE(asked.ok) << asked.message;
-    const auto id = asked.data.at("approval_id").get<std::string>();
-    ASSERT_TRUE(consoleApprove(web, passkey, id).ok);
-    EXPECT_EQ(registerIt(key).code, "step_up_required") << "the grant is collected by status first";
-    ASSERT_TRUE(run(d, [&] { return h::Approvals::status(json{{"approval_id", id}}, d); }).ok);
-    EXPECT_EQ(registerIt(second).code, "step_up_required") << "the approval names exactly one key";
-    // ... which didn't spend it: the target differs.
-    const auto registered = registerIt(key);
+    // During the account's recovery cooldown: refused, nothing registered.
+    {
+        const auto recovering = newUser("unprivileged");
+        const auto mac = pairedDevice(recovering);
+        (void)mfa::startRecoveryCooldown(recovering->id);
+        EXPECT_EQ(registerOn(mac.session, key).code, "recovery_cooldown");
+        EXPECT_FALSE(keyOf(mac));
+    }
+
+    // A scoped device is an agent: the router refuses the command, and the operation asks for an approval it can't
+    // give (no methods).
+    const auto scoped = pairedDevice(owner);
+    ASSERT_TRUE(db::query::device::Devices::setScope(scoped.row.id, "read"));
+    scoped.peer->scope = "read";
+    const auto agent = reconnect(scoped, owner);
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.approval.key.register", *agent),
+              protocols::ws::Router::CommandAuthDecision::DenyScope);
+    const auto agentAnswer = registerOn(agent, key);
+    ASSERT_EQ(agentAnswer.code, "step_up_required") << agentAnswer.message;
+    EXPECT_TRUE(agentAnswer.data.value("methods", json::array()).empty()) << "an agent can't approve";
+    EXPECT_FALSE(keyOf(scoped));
+
+    // A device reached through the relay: read-only at the router, and only a person's console approval would do.
+    const auto relayed = pairedDevice(owner);
+    relayed.peer->relayed = true;
+    EXPECT_EQ(protocols::ws::Router::classifyCommand("device.approval.key.register", *relayed.session),
+              protocols::ws::Router::CommandAuthDecision::DenyReadOnly);
+    const auto relayedAnswer = registerOn(relayed.session, key);
+    ASSERT_EQ(relayedAnswer.code, "step_up_required") << relayedAnswer.message;
+    EXPECT_EQ(relayedAnswer.data.at("family"), "device.trust");
+    EXPECT_EQ(relayedAnswer.data.at("target"),
+              "device.approval.key.register:" + std::to_string(relayed.row.id) + ":" + key.spkiHex());
+    EXPECT_EQ(relayedAnswer.data.at("methods"), json::array({"console_approval"})) << "no key yet to approve with";
+    EXPECT_FALSE(keyOf(relayed));
+
+    // A console session is no device.
+    const auto web = console(owner);
+    EXPECT_EQ(registerOn(web, key).code, "device_unknown");
+
+    // The full-access device connected directly: registered at once, recorded as the device's own, audited.
+    const auto before = auditActions(owner->id, "%").size();
+    const auto registered = registerOn(d, key);
     ASSERT_TRUE(registered.ok) << registered.code << " " << registered.message;
-    const auto row = db::query::device::ApprovalKeys::forDevice(paired.row.id);
+    const auto row = keyOf(paired);
     ASSERT_TRUE(row);
-    EXPECT_EQ(row->registered_via, "console_approval");
-    EXPECT_EQ(registerIt(second).code, "conflict") << "once per device";
+    EXPECT_EQ(row->spki_sha256, key.spkiHex());
+    EXPECT_EQ(row->registered_via, "device_self");
+    const auto audited = auditActions(owner->id, "%");
+    ASSERT_GE(audited.size(), before);
+    const std::vector<std::string> fresh(audited.begin() + static_cast<std::ptrdiff_t>(before), audited.end());
+    EXPECT_EQ(fresh, (std::vector<std::string>{"auth.stepup.grant/success", "device.approval.key.register/success"}));
+
+    // Once: a second key (or the same) is a replacement, signed by this one, never a second registration.
+    EXPECT_EQ(registerOn(d, second).code, "conflict");
+    EXPECT_EQ(registerOn(d, key).code, "conflict");
+    EXPECT_EQ(keyOf(paired)->spki_sha256, key.spkiHex());
+    // Another device can't take a key this node knows.
+    EXPECT_EQ(registerOn(pairedDevice(owner).session, key).code, "conflict");
 
     // And now it approves with it.
     ASSERT_TRUE(approveWithKey(d, key, "keys", "vault.keys.import:1").ok);

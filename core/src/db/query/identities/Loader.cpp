@@ -48,7 +48,10 @@ void sortUnique(std::vector<uint32_t>& v) {
 
 constexpr auto kUserColumns =
     "SELECT id, linux_uid, name, email, created_at, last_login, last_modified_by, updated_at, is_active, "
-    "protected, system_only, password_changed_at, home_node, home_id, remote FROM users";
+    "protected, system_only, password_changed_at, home_node, home_id, remote, "
+    // A remote account's home server by the name this server knows it under: the live peer row, else the latest.
+    "CASE WHEN remote THEN (SELECT p.name FROM peer p WHERE p.node_id = users.home_node "
+    "ORDER BY p.revoked_at IS NULL DESC, p.linked_at DESC, p.id DESC LIMIT 1) END AS home_node_name FROM users";
 
 constexpr auto kAdminRoles = R"SQL(
     SELECT

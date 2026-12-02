@@ -160,6 +160,7 @@ namespace vh::identities {
     bool User::deleted() const { return state()->deleted; }
     std::optional<std::string> User::homeNode() const { return state()->homeNode; }
     std::optional<uint32_t> User::homeId() const { return state()->homeId; }
+    std::optional<std::string> User::homeNodeName() const { return state()->homeNodeName; }
     bool User::remote() const { return state()->remote; }
 
     bool User::isSuperAdmin() const {
@@ -237,6 +238,7 @@ namespace vh::identities {
         s.homeNode = try_as_optional_string(row, "home_node");
         s.homeId = try_as_optional<uint32_t>(row, "home_id");
         s.remote = try_as_optional<bool>(row, "remote").value_or(false);
+        if (s.remote) s.homeNodeName = try_as_optional_string(row, "home_node_name");
         return s;
     }
 
@@ -250,7 +252,12 @@ namespace vh::identities {
                 {"system_only", s.systemOnly},
                 {"created_at", timestampToString(s.meta.created_at)},
                 {"updated_at", timestampToString(s.meta.updated_at)},
-                {"is_active", s.meta.is_active}
+                {"is_active", s.meta.is_active},
+                // Another server's person (a remote account: attribution only, never signs in here) and which server.
+                {"remote", s.remote},
+                {"home_node", s.homeNode ? nlohmann::json(*s.homeNode) : nlohmann::json(nullptr)},
+                {"home_id", s.homeId ? nlohmann::json(*s.homeId) : nlohmann::json(nullptr)},
+                {"home_node_name", s.homeNodeName ? nlohmann::json(*s.homeNodeName) : nlohmann::json(nullptr)}
             };
 
             j["last_login"] = s.meta.last_login

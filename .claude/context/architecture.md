@@ -1157,8 +1157,10 @@ satisfy, revocation, regression list).
 91-byte P-256 SPKI, `spki_sha256` UNIQUE, `registered_via` pairing|console_approval, `revoked_at` set by
 `Devices::revoke|revokeAll`; once per device, `db::query::device::ApprovalKeys`). Registered by `device.pair.request
 approval_key` (validated `crypto::p256KeyFromSpki`, never the connection's key or a known one; inserted with the device
-row in `Devices::insert`'s transaction) or `device.approval.key.register` (`ops::devices::registerApprovalKey`:
-device.trust target `device.approval.key.register:<row>:<spki hex>`, so only a console approval satisfies it).
+row in `Devices::insert`'s transaction) or `device.approval.key.register` (`ops::devices::registerApprovalKey`: a full-access direct device's own session
+registers its first key with no approval, `stepup::requireForFirstApprovalKey`, registered_via `device_self` (migration
+177), cooldown still applies, audited `auth.stepup.grant` method `device_session`; any other caller needs device.trust
+target `device.approval.key.register:<row>:<spki hex>`, i.e. a console approval).
 `device.approval.key.replace` (`auth::approval::replaceKey`): two calls; a challenge in the same store
 (`OpenChallenge::key_replace`, never spendable by `submit`), payload family `approval_key.replace`, target
 `device.approval.key.replace:<row>:<old hex>:<new hex>`, verified with the live key, then

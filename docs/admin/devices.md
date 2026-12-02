@@ -200,11 +200,12 @@ A **device approval key** is a second key a paired Mac keeps, separate from the 
 one has to work unattended). Vaulthalla Desktop creates it in the Mac's Secure Enclave, where it can't be exported and
 every signature needs Touch ID or the Mac password. The node stores only its public half, one per device.
 
-- It is registered with the pairing request, or later (once) for a device that was paired without one. A person
-  approves a later registration in the web console.
+- It is registered with the pairing request, or later (once) for a device that was paired without one. A paired
+  Mac with full access, connected directly, registers its first key itself, with no console approval: it is already
+  trusted by its device key. A Mac with limited access, or one that reaches the node through a relay rather than directly, can't.
 - It approves only vault-key operations and approving another device. Anything else needs a passkey in the console.
-- The node can't check that the key really asks for Touch ID; it trusts the key because a person registered it through
-  an approved action, it can't be exported, and each signature covers one action and one target.
+- The node can't check that the key really asks for Touch ID; it trusts the key because it came with an approved
+  pairing or from the paired Mac itself, it can't be exported, and each signature covers one action and one target.
 - Revoking the device revokes its approval key.
 
 ### Replace the approval key
@@ -231,7 +232,8 @@ confirm or turn off a grant.
 
 - Every Mac that was paired before grants existed kept backing up: it got a *migrated* grant over exactly the vaults
   its account could export at upgrade time. Confirm it or turn it off. A Mac paired later asks once, when you turn
-  backup on, and a new vault is added deliberately, never automatically.
+  backup on, and a new vault is added deliberately, never automatically. Each of these is one Touch ID (or Apple
+  Watch, or Mac password) prompt on the Mac, however many vaults it adds, with no trip to the web console.
 - More than 60 vault key exports in an hour pauses the grant and notifies you; confirm it to resume.
 - A grant ends when the Mac is unpaired, the account is deactivated, deleted or loses the export permission, its MFA is
   reset, someone signs in with a recovery code, or the Mac hasn't connected for 90 days. After a recovery-code

@@ -111,9 +111,12 @@ Device setScope(const Actor& actor, const Ref& device, const std::string& scope,
                                          const std::vector<uint8_t>& signature);
 
 // device.approval.key.register (#361, MFA design note 6.2): an already-paired device registers its approval key once,
-// on its own session, approved by a person in the web console (device.approval.request: a device.trust grant for the
-// target "device.approval.key.register:<device row>:<key SPKI SHA-256 hex>"; nothing else can satisfy it, since the
-// device has no approval key yet). ops::Conflict when the device has (or had) one or the key is known here.
+// on its own session. A full-access device connected directly does it with no approval (Cooper, 2026-12-02;
+// stepup::requireForFirstApprovalKey: registered_via device_self, the recovery cooldown still applies); any other
+// caller needs a person's console approval (device.approval.request: a device.trust grant for the target
+// "device.approval.key.register:<device row>:<key SPKI SHA-256 hex>", registered_via console_approval).
+// ops::Conflict when the device has (or had) one or the key is known here: a second key is a replacement
+// (device.approval.key.replace), signed by the current one.
 void registerApprovalKey(const Actor& actor, const vh::device::Peer& peer, const std::vector<uint8_t>& spkiDer);
 
 struct ServerIdentityInfo {

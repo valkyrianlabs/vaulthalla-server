@@ -239,9 +239,10 @@ keys of the vaults it names with no prompt; any other export from the Mac needs 
 [Device Approvals](/reference/device-approvals) for the protocol. Every approval, refusal and grant change is in the
 audit trail (`device.approval.`, `auth.approval.`, `keys.backup.`).
 
-The server can't verify that the approval key really asks for Touch ID. It trusts the key because a person registered
-it through an approved action, it can't be exported, and every signature is bound to one action; so an approval key
-approves only `keys` and `device.trust`.
+The server can't verify that the approval key really asks for Touch ID. It trusts the key because it came with an
+approved pairing or from the paired Mac itself (a full-access Mac connected directly registers its own first key), it
+can't be exported, and every signature is bound to one action; so an approval key approves only `keys` and
+`device.trust`.
 
 Creating, rotating or deleting S3 gateway keys (and other `secrets` operations) from a full-access paired device such
 as Vaulthalla Desktop needs no approval at all: the paired device's key is the proof, and the account's permissions

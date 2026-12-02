@@ -127,3 +127,5 @@ current    12d1da57c7d0caadaf58f9bee6e5b31f475a21529e4231b91295459a102cba9b  172
 current    0ddcf1c0c3e78f4cf3a8bc5b5912a803c85b4a8af9acd8d5c7b4d077a831c0e6  173_mirror_folder_time.sql  unreleased
 current    7badd88bb051afde917801c1bd6faeea96b90364a7c3afa4b5ae067f3e6021c0  174_device_approval_key_replace.sql  unreleased
 current    cd11cd20521c1ac54f36dc0b673d5432cb1fd406096c2b429dab0fca302a3e9f  175_lockbox.sql  unreleased
+current    f60ec87bfd5ef6ab2d34f5e2e38b80d3b796a5d06fb9ba2754186acbb0b706b5  176_identity_peer_names.sql  unreleased
+current    79a6bbac001de9fcf6dff90c6a0467982fcc855d5f930fea14f89bb9ba4ec0b9  177_device_approval_key_self.sql  unreleased

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'afedc0b242706b9167978cc4c2d70bcc9d380dc44e7134ee121f75955957fd13'
+export const WS_CONTRACT_HASH = 'dc37283d98d06b91f10f2e2ffc4aade3d9e50b52bff317dca08d3ad948ab344e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '07a98e92310428fae07dc4990e19083af7dd0e1b99470b87a24eb667321b0864'
+export const WS_MODELS_HASH = '86b453c0bd4763f1ec11edc30e900ba4dad3e9f0fc21d9e7757ce6cf5e52ed5b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2054,6 +2054,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['SessionAdminRole']
     vault_roles: WsModels['SessionVaultRole'][] | object
   }
@@ -2819,6 +2823,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['AdminRole']
     vault_roles: WsModels['VaultRole'][] | object
   }
@@ -2841,6 +2849,10 @@ export interface WsModels {
     linux_uid?: number
     created_by?: number
     updated_by?: number
+    remote: boolean
+    home_node: string | null
+    home_id: number | null
+    home_node_name: string | null
     admin_role: WsModels['RoleSummary'] | null
     vault_roles: WsModels['RoleSummary'][]
   }
@@ -4365,7 +4377,8 @@ export interface WsContract {
     response: { user_id: number }
   }
   /**
-   * One user with its full roles and permissions.
+   * One user with its full roles and permissions. A remote account (another server's person) is refused as
+   * invalid: it holds no roles here, and auth.users.list shows it.
    */
   'auth.user.get': {
     payload: { id: number }
@@ -4898,10 +4911,9 @@ export interface WsContract {
   }
   /**
    * Register this already-paired device's approval key (once per device): a P-256 SubjectPublicKeyInfo, 91
-   * bytes of DER, standard base64, not the connection's key. A person approves it in the web console: it
-   * answers step_up_required (device.trust, target device.approval.key.register:<device row>:<key SPKI
-   * SHA-256>) until a console approval (device.approval.request) for exactly that target. conflict: the
-   * device has (or had) a key, or the key is known here.
+   * bytes of DER, standard base64, not the connection's key. A full-access device connected directly
+   * registers its first key with no approval (outside a recovery cooldown). conflict: the device has (or had)
+   * a key (a new one is device.approval.key.replace), or the key is known here.
    */
   'device.approval.key.register': {
     payload: { public_key_spki_b64: string }

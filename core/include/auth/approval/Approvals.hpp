@@ -26,8 +26,8 @@
 //
 // 1. The approval key (device.approval.challenge / .submit). A second P-256 key per device, kept by Vaulthalla Desktop
 //    in the Secure Enclave behind user presence, registered with the pairing request (device.pair.request
-//    approval_key) or later through a console approval (device.approval.key.register). The server issues a challenge
-//    (32 random bytes, single use, 120 s, bound to this device session, the family and the target) and verifies an
+//    approval_key) or later, once, by the full-access device itself (device.approval.key.register). The server
+//    issues a challenge (32 random bytes, single use, 120 s, bound to this device session, the family and the target) and verifies an
 //    ECDSA P-256/SHA-256 signature by the device's live approval key over device::crypto::approvalMessage (node id,
 //    server key, the device's own key, the challenge, family, target, expiry). The server can't verify that the
 //    key's access control really asks for Touch ID, so it is accepted only for keys and device.trust (the key-backup

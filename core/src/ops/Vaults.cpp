@@ -314,8 +314,10 @@ PolicyPtr currentPolicy(const unsigned int vaultId) {
 void requireCanRecoverInto(const Actor& actor, const unsigned int ownerId, const unsigned int apiKeyId,
                            const std::string& bucket, const std::optional<std::string>& name) {
     requireActor(actor);
-    if (!vh::identities::manager().user(ownerId)) throw NotFound("owner not found: " + std::to_string(ownerId));
+    const auto owner = vh::identities::manager().user(ownerId);
+    if (!owner) throw NotFound("owner not found: " + std::to_string(ownerId));
     if (!canCreateFor(actor, ownerId)) throw Denied("you do not have permission to create vaults for this owner");
+    requireLocalOwner(*owner);
     if (name && name->empty()) throw Invalid("vault name is required");
     if (name && db::query::vault::Vault::vaultExists(*name, ownerId))
         throw Conflict("a vault named '" + *name + "' already exists for this owner; choose another name (--into)");
@@ -332,8 +334,10 @@ void requireCanRecoverInto(const Actor& actor, const unsigned int ownerId, const
 VaultPtr create(const Actor& actor, const Create& req) {
     requireActor(actor);
     const auto ownerId = req.owner_id.value_or(actor->id);
-    if (!vh::identities::manager().user(ownerId)) throw NotFound("owner not found: " + std::to_string(ownerId));
+    const auto owner = vh::identities::manager().user(ownerId);
+    if (!owner) throw NotFound("owner not found: " + std::to_string(ownerId));
     if (!canCreateFor(actor, ownerId)) throw Denied("you do not have permission to create vaults for this owner");
+    requireLocalOwner(*owner);
     if (req.name.empty()) throw Invalid("vault name is required");
     if (db::query::vault::Vault::vaultExists(req.name, ownerId)) {
         // The name of a deleted vault stays reserved until its purge (#162).
@@ -543,11 +547,22 @@ void requireTransferable(const Actor& actor, const unsigned int vaultId, const u
         !(actorState->authorizing() && actorState->roles.admin && ops::users::isAdminIdentity(*actorState->roles.admin)))
         throw Denied("only administrators can transfer vault ownership");
     if (!canOnVault(actor, VaultPerm::Edit, vaultId)) throw Denied("you do not have permission to edit vault " + vault->name);
-    if (!vh::identities::manager().user(newOwnerId)) throw NotFound("owner not found: " + std::to_string(newOwnerId));
+    const auto newOwner = vh::identities::manager().user(newOwnerId);
+    if (!newOwner) throw NotFound("owner not found: " + std::to_string(newOwnerId));
     // Handing a vault to someone is creating one for them.
     if (!canCreateFor(actor, newOwnerId)) throw Denied("you do not have permission to give vaults to that owner");
+    requireLocalOwner(*newOwner);
     if (newOwnerId != vault->owner_id && db::query::vault::Vault::vaultExists(vault->name, newOwnerId))
         throw Conflict("the new owner already has a vault named '" + vault->name + "'");
+}
+
+void requireLocalOwner(const identities::User& owner) {
+    if (!owner.remote()) return;
+    const auto server = owner.homeNodeName() ? "linked server '" + *owner.homeNodeName() + "'"
+                        : owner.homeNode()   ? "server " + *owner.homeNode()
+                                             : std::string("another server");
+    throw Invalid("a vault on this server is owned by an account on this server: " + owner.name() + " belongs to " +
+                  server);
 }
 
 void requireRemovable(const Actor& actor, const unsigned int vaultId) {

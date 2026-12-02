@@ -156,7 +156,14 @@ json Auth::changePassword(const json &payload, const std::shared_ptr<Session> &s
 }
 
 json Auth::getUser(const json &payload, const std::shared_ptr<Session> &session) {
-    return {{"user", *ops::users::get(requireSessionUser(session), payload.at("id").get<unsigned int>())}};
+    const auto user = ops::users::get(requireSessionUser(session), payload.at("id").get<unsigned int>());
+    // A remote account holds no admin role here, which a User always carries: auth.users.list shows it (with its home
+    // server) instead of failing to serialise it.
+    if (user->remote())
+        throw vh::ops::Invalid("user " + std::to_string(user->id) + " is a remote account (another server's person, of " +
+                               user->homeNodeName().value_or(user->homeNode().value_or("another server")) +
+                               "): it holds no roles here; auth.users.list shows it");
+    return {{"user", *user}};
 }
 
 // The console reports real user input (#319). The router has already validated the session (an idle one is refused

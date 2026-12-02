@@ -50,9 +50,12 @@ It is registered in one of two ways:
 - **With the pairing request:** `device.pair.request` carries `approval_key`, the key's SubjectPublicKeyInfo (91 bytes
   of DER: id-ecPublicKey, prime256v1, an uncompressed point) in standard base64. The request shows
   `approval_key_present`, and approving the pairing registers the key with the device.
-- **Later, once, for a device paired without one:** `device.approval.key.register {public_key_spki_b64}`. A person
-  approves it in the web console: the command answers `step_up_required` (`device.trust`, target
-  `device.approval.key.register:<device row>:<key SPKI SHA-256>`) until a console approval for exactly that target.
+- **Later, once, for a device paired without one:** `device.approval.key.register {public_key_spki_b64}`. A
+  full-access device connected directly registers its own first key with no approval: it is already trusted by its
+  paired device key. The key is recorded as registered by the device (registered_via `device_self`) and audited
+  (`device.approval.key.register` with `via: device_self`, and `auth.stepup.grant` with `method: device_session`).
+  It waits for the end of a recovery cooldown (`recovery_cooldown`) like any `device.trust` action. A scoped device
+  or one connected through the relay can't register a key (`device_scope`, `relay_read_only`).
 
 An approval key is never the device's mTLS key and never a key this node already knows (or knew: a revoked or
 replaced key stays known for good). Revoking the device revokes its approval key.
@@ -81,8 +84,8 @@ connected through the relay. A replaced key counts as registered at its replacem
 [recovery exception](#key-backup-grants).
 
 The server can't verify that the key really asks for Touch ID: macOS gives it no attestation of that. The key is
-trusted because a person registered it through an approved action, it can't be exported, and every signature is
-bound to one action. That is weaker than a passkey's user-verification flag, so an approval key approves only `keys`
+trusted because it came with an approved pairing or from the paired device itself, it can't be exported, and every
+signature is bound to one action. That is weaker than a passkey's user-verification flag, so an approval key approves only `keys`
 and `device.trust` (decision D6).
 
 ## Challenge and signature
