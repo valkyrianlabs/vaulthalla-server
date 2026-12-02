@@ -38,7 +38,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"device.scope.set", "device.trust", kTarget, "when it widens the scope"},
         {"cloud.relay.enable", "device.trust", kTarget, "when the relay is off"},
         {"device.approval.key.register", "device.trust", kTarget,
-         "always: a person approves it in the web console (device.approval.request)"},
+         "never on a full-access device connected directly (it registers its own first key); any other device needs "
+         "a console approval (device.approval.request)"},
         {"device.backup.grant.create", "device.trust", kTarget,
          "always (during a recovery cooldown: only the device's approval key, D4)"},
         {"device.backup.grant.extend", "device.trust", kTarget, ""},

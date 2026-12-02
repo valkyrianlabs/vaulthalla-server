@@ -180,6 +180,13 @@ void require(Family family, const std::optional<std::string>& target = std::null
 // the relay are refused (require()).
 void requireForServerLink(const std::string& target);
 
+// device.approval.key.register (Cooper, 2026-12-02): a paired device registering its FIRST approval key (the caller
+// has checked it has none). A full-access, directly connected device's own session is trusted to do it on RBAC alone,
+// as for requireForServerLink: no approval, the recovery cooldown still applies, audited auth.stepup.grant method
+// device_session; returns true. Any other caller gets require(device.trust, target) and false when it passes (a scoped
+// device or one reached through the relay never gets here through the router, which refuses them the command).
+[[nodiscard]] bool requireForFirstApprovalKey(const std::string& target);
+
 // What `user` can answer a step-up of `family` with on a web session: "webauthn" (a usable passkey and passkeys
 // configured), "password_totp" (a confirmed authenticator app), "password" (D3). Empty when nothing can (an account
 // with no factor asked for keys, device.trust or data.destroy). Factors the account's policy rule refuses

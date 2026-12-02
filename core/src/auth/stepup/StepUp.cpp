@@ -183,23 +183,37 @@ Covered::~Covered() {
 
 // ---- the check -------------------------------------------------------------------------------------------------------
 
-void requireForServerLink(const std::string& target) {
+namespace {
+
+// A full-access, directly connected paired device's own session (not scoped, not reached through the relay, not inside
+// an outer operation's approval) confirming a device.trust operation on RBAC alone, the recovery cooldown still
+// holding it back. Audited auth.stepup.grant, method device_session. false when the caller in scope is anything else.
+bool stepUpDeviceSessionTrust(const std::string& target, const std::string& what) {
     auto* scope = Scope::current();
-    if (scope && scope->channel() == Channel::Device && !scope->covered()) {
-        const auto& session = scope->session();
-        const auto& peer = session ? session->devicePeer() : nullptr;
-        if (session && session->user && peer && !peer->readOnly() && !peer->scoped()) {
-            const auto bound = stepUpBoundTarget(Family::DeviceTrust, target);
-            requireNoCooldown(session->user->id, Family::DeviceTrust);
-            audit::record({.action = "auth.stepup.grant", .actor_id = session->user->id, .actor = session->user->name(),
-                           .details = {{"family", "device.trust"}, {"target", stepUpTargetJson(bound)},
-                                       {"channel", "device"}, {"method", "device_session"}}},
-                          "[auth::stepup] a paired device's session confirmed linking a server");
-            scope->markSatisfied(Family::DeviceTrust, bound);
-            return;
-        }
-    }
+    if (!scope || scope->channel() != Channel::Device || scope->covered()) return false;
+    const auto& session = scope->session();
+    const auto& peer = session ? session->devicePeer() : nullptr;
+    if (!session || !session->user || !peer || peer->readOnly() || peer->scoped()) return false;
+    const auto bound = stepUpBoundTarget(Family::DeviceTrust, target);
+    requireNoCooldown(session->user->id, Family::DeviceTrust);
+    audit::record({.action = "auth.stepup.grant", .actor_id = session->user->id, .actor = session->user->name(),
+                   .details = {{"family", "device.trust"}, {"target", stepUpTargetJson(bound)},
+                               {"channel", "device"}, {"method", "device_session"}}},
+                  "[auth::stepup] a paired device's session confirmed " + what);
+    scope->markSatisfied(Family::DeviceTrust, bound);
+    return true;
+}
+
+}
+
+void requireForServerLink(const std::string& target) {
+    if (!stepUpDeviceSessionTrust(target, "linking a server")) require(Family::DeviceTrust, target);
+}
+
+bool requireForFirstApprovalKey(const std::string& target) {
+    if (stepUpDeviceSessionTrust(target, "registering its first approval key")) return true;
     require(Family::DeviceTrust, target);
+    return false;
 }
 
 std::vector<std::string> methods(const identities::User& user, const Family family) {
@@ -249,9 +263,9 @@ void require(const Family family, const std::optional<std::string>& target) {
             const auto& session = scope->session();
             const auto userId = session && session->user ? std::optional<uint32_t>(session->user->id) : std::nullopt;
             // A full-access paired device is trusted for secrets by its mTLS identity (deviceSessionSatisfies): RBAC is
-            // the only check left, the recovery cooldown included (it holds back sessions a recovery-code sign-in could
-            // have made, and pairing a new device is itself a cooldown family). Not a device reached through the relay,
-            // which is read-only.
+            // the only check, with no approval and no recovery cooldown (Cooper, 2026-11-23; docs/reference/
+            // device-approvals.md), so this returns before stepUpCooldownGate. Scoped devices are Channel::Agent and
+            // never get here; a device reached through the relay is read-only and takes the approval path below.
             if (userId && deviceSessionSatisfies(family) && session->devicePeer() && !session->devicePeer()->readOnly()) {
                 audit::record({.action = "auth.stepup.grant", .actor_id = userId, .actor = session->user->name(),
                                .details = {{"family", familyName}, {"target", stepUpTargetJson(bound)},

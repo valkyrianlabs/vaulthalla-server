@@ -6,6 +6,7 @@
 //   - a grant-scoped export needs no step-up, from a reconnect too; anything outside it gets the keys step-up bound to
 //     its target, and a person's approval of that one export works;
 //   - create, extend and confirm need a device.trust approval for their exact target; revoke needs none;
+//   - a Mac without an approval key registers its own, and one approval of one extend covers every vault it names;
 //   - the cap: the 61st export in an hour suspends the grant and notifies; confirming lifts it;
 //   - every revocation trigger: device revoked, user deactivated, deleted or without Export, recovery and MFA reset,
 //     a device idle for 90 days;
@@ -43,6 +44,7 @@
 #include <paths.h>
 #include <pqxx/pqxx>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -424,6 +426,50 @@ TEST_F(KeyBackupGrantsDb, CreateExtendAndConfirmNeedADeviceTrustApprovalAndRevok
               }).code,
               "not_found")
         << "only the caller's own devices";
+}
+
+// Cooper, 2026-12-02: approving key backup is one Touch ID on the Mac, never a console trip. A Mac paired without an
+// approval key, its migrated grant naming 2 vaults of 6 (as on a real node), registers its key itself, adds the other
+// 4 with ONE approval of one extend, and then backs up every vault with no prompt.
+TEST_F(KeyBackupGrantsDb, AFullAccessMacSelfRegistersItsKeyAndOneApprovalExtendsBackupToEveryVault) {
+    const auto mac = pairedDevice(superUser);
+    const auto s = mac.session;
+    std::vector<uint32_t> vaults;
+    for (int i = 0; i < 6; ++i) vaults.push_back(static_cast<uint32_t>(newVault()->vault->id));
+    const auto g = Grants::create({.device_id = mac.row.id, .user_id = superUser->id, .origin = "migrated",
+                                   .vault_ids = {vaults[0], vaults[1]}});
+    const std::vector<uint32_t> added(vaults.begin() + 2, vaults.end());
+    for (const auto v : added) EXPECT_EQ(exportVia(s, v).code, "step_up_required") << "outside the migrated grant";
+
+    // 1. The key, registered by the Mac itself: no step-up.
+    const ApprovalKey key;
+    const auto registered = run(s, [&] { return h::Approvals::keyRegister(json{{"public_key_spki_b64", key.spkiB64()}}, s); });
+    ASSERT_TRUE(registered.ok) << registered.code << " " << registered.message;
+    EXPECT_EQ(db::query::device::ApprovalKeys::forDevice(mac.row.id)->registered_via, "device_self");
+
+    // 2. One extend naming the 4 vaults: one device.trust refusal for exactly that set, one approval by the key.
+    const auto extendIt = [&] {
+        return h::Devices::backupGrantExtend(json{{"grant_id", g.id}, {"vault_ids", added}}, s);
+    };
+    const auto refused = run(s, extendIt);
+    ASSERT_EQ(refused.code, "step_up_required") << refused.message;
+    EXPECT_EQ(refused.data.at("family"), "device.trust");
+    EXPECT_EQ(refused.data.at("target"), bg::extendTarget(g.id, added));
+    EXPECT_EQ(refused.data.at("methods"), json::array({"device_approval", "console_approval"}));
+    ASSERT_TRUE(approveWithKey(s, key, "device.trust", refused.data.at("target")).ok);
+    const auto extended = run(s, extendIt);
+    ASSERT_TRUE(extended.ok) << extended.code << " " << extended.message;
+    EXPECT_EQ(extended.data.at("grant").at("vault_ids"), json(vaults));
+    EXPECT_EQ(extended.data.at("grant").at("active"), true);
+
+    // 3. Every vault's key exported with no prompt, each under the grant.
+    const auto head = auditHead();
+    for (const auto v : vaults) {
+        const auto exported = exportVia(s, v);
+        EXPECT_TRUE(exported.ok) << "vault " << v << ": " << exported.code << " " << exported.message;
+    }
+    const auto trail = auditFor(g.id, head);
+    EXPECT_EQ(std::ranges::count(trail, std::string("keys.backup.export")), static_cast<std::ptrdiff_t>(vaults.size()));
 }
 
 // The cap (a stolen Mac sweeping keys): 60 vault exports an hour, then the grant is suspended, the user notified, and

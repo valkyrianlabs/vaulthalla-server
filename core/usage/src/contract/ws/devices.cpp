@@ -379,11 +379,10 @@ std::vector<WsCommandUsage> deviceCommands() {
     out.push_back({
         .command = "device.approval.key.register",
         .description = "Register this already-paired device's approval key (once per device): a P-256 "
-                       "SubjectPublicKeyInfo, 91 bytes of DER, standard base64, not the connection's key. A person "
-                       "approves it in the web console: it answers step_up_required (device.trust, target "
-                       "device.approval.key.register:<device row>:<key SPKI SHA-256>) until a console approval "
-                       "(device.approval.request) for exactly that target. conflict: the device has (or had) a key, "
-                       "or the key is known here.",
+                       "SubjectPublicKeyInfo, 91 bytes of DER, standard base64, not the connection's key. A "
+                       "full-access device connected directly registers its first key with no approval (outside a "
+                       "recovery cooldown). conflict: the device has (or had) a key (a new one is "
+                       "device.approval.key.replace), or the key is known here.",
         .auth = "device",
         .payload = {str("public_key_spki_b64").gen(gen::pattern("{A}{a}{9}{a}"))},
         .response = {boolean("registered")},

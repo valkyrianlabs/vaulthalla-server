@@ -119,6 +119,30 @@ TEST(StepUpScope, TheHostIsExemptAgentsAreRefusedAndNoScopeIsTheDaemonsOwn) {
     EXPECT_FALSE(ops::backup_grants::covering({1})) << "only a paired device's export is inside its backup grant";
 }
 
+// device.approval.key.register (Cooper, 2026-12-02): only a full-access, directly connected device's own session
+// registers its first approval key without a step-up (DB-backed: test_device_approvals_db.cpp). Everything else keeps
+// require(): the host never asks (and it isn't the device's own), an agent is refused, an outer approval covers it, no
+// scope is the daemon's own; none of them counts as the device's own registration.
+TEST(StepUpScope, OnlyAFullAccessDeviceSessionRegistersItsFirstApprovalKeyItself) {
+    const std::string target = "device.approval.key.register:1:" + std::string(64, 'a');
+    EXPECT_FALSE(requireForFirstApprovalKey(target)) << "no request";
+    {
+        const Scope host(Channel::Host);
+        EXPECT_FALSE(requireForFirstApprovalKey(target));
+    }
+    const Scope agent(Channel::Agent);
+    try {
+        (void)requireForFirstApprovalKey(target);
+        ADD_FAILURE() << "an agent registered an approval key";
+    } catch (const ops::StepUpRequired& e) {
+        EXPECT_EQ(e.family, "device.trust");
+        EXPECT_EQ(e.target, std::optional<std::string>(target));
+        EXPECT_TRUE(e.methods.empty());
+    }
+    const Covered covered;
+    EXPECT_FALSE(requireForFirstApprovalKey(target)) << "covered, but not the device's own";
+}
+
 TEST(StepUpScope, ACoveredOperationNeedsNoSecondStepUp) {
     const Scope agent(Channel::Agent);
     {

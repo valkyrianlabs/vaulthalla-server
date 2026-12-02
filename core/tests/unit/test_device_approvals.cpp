@@ -306,7 +306,8 @@ TEST(DeviceApprovalContract, TheCommandsAreBookedWhereTheyRun) {
         EXPECT_EQ(book.at(cmd).auth, "human") << cmd;
     }
     EXPECT_EQ(book.at("device.approval.key.register").step_up, "device.trust")
-        << "registering an approval key is a person's device.trust approval";
+        << "registering an approval key is device.trust: a person's approval, except a full-access direct device's "
+           "own first key";
     const auto& challengeFamilies =
         std::ranges::find(book.at("device.approval.challenge").payload, "family", &contract::WsField::name)->enum_values;
     for (const auto f : stepup::kFamilies)

@@ -407,8 +407,9 @@ families in section 5.4.
   Created with `SecAccessControlCreateWithFlags(kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .privateKeyUsage |
   .userPresence)`, so every signature needs Touch ID or the Mac password.
 - Registered **at pairing**: the pairing request carries `approval_key` (SPKI DER, base64), shown with the request and
-  approved with it (a `docs/pairing.md` change in vaulthalla-desktop). Already-paired devices register it once
-  through a console approval (section 6.3).
+  approved with it (a `docs/pairing.md` change in vaulthalla-desktop). An already-paired, full-access device
+  connected directly registers it once itself, with no approval (Cooper, 2026-12-02: the paired device is already
+  trusted by its mTLS key; registered_via `device_self`, the recovery cooldown still applies).
 - **What the server verifies:** an ECDSA P-256/SHA-256 signature by the registered key over
 
   ```
@@ -419,8 +420,8 @@ families in section 5.4.
   with a server challenge (`device.approval.challenge`) that is single use, expires in 120 s and is bound to the
   device session, family and target.
 - **What it doesn't verify:** that the key's access control really requires user presence. macOS gives the server no
-  attestation of that. The key is trusted because a human registered it through a step-up-protected action, it's
-  non-exportable, and every signature is bound to one action. That's weaker than a WebAuthn UV flag, so an approval
+  attestation of that. The key is trusted because it came with an approved pairing or from the already-paired
+  device itself, it's non-exportable, and every signature is bound to one action. That's weaker than a WebAuthn UV flag, so an approval
   key is accepted only for `device.trust`, `keys` and the key-backup grant (decision D6). Every other privileged
   family needs console WebAuthn: a console approval (section 6.3) or doing the action in the console.
 - **Never human presence:** a routine mTLS connection, a Desktop reporting that the OS checked a biometric, or any
@@ -970,7 +971,7 @@ server answers `mfa_required` with a generic error and fails closed. No protocol
 | `device.approval.challenge` | device | `{family, target}` | `{challenge_id, challenge, payload_b64, expires_at}` |
 | `device.approval.submit` | device | `{challenge_id, signature_b64}` | `{family, target, expires_at}` |
 | `device.approval.request` / `.status` | device | `{family, target, summary}` / `{approval_id}` | `{approval_id, state, expires_at}` |
-| `device.approval.key.register` | device + console approval | `{public_key_spki_b64}` | `{}` |
+| `device.approval.key.register` | device (full-access, direct: none; else console approval) | `{public_key_spki_b64}` | `{}` |
 | `device.backup.grant.list` | human, device | none | `{grants: [{id, device_id, origin, vault_ids, created_at, confirmed_at, last_used_at, suspended_at}]}` |
 | `device.backup.grant.create` / `.extend` / `.confirm` / `.revoke` | device or human + `device.trust` (revoke: none) | `{vault_ids}` / `{grant_id, vault_ids}` / `{grant_id}` / `{grant_id}` | `{grant}` |
 
