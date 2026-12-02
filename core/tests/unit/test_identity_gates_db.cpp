@@ -4,12 +4,16 @@
 // identity with the vault id) and opens after one check, on the sockets and HTTP lanes of the same sign-in; idle
 // expiry and lock; the node-wide switch; agents and the host CLI refused with their own codes; FUSE (no person to ask)
 // closed; the S3 gateway and share links only when allowed; weakening a gate needs a verified session; wrong answers
-// pause instead of revoking; super admins are not exempt.
+// pause instead of revoking; super admins are not exempt; change-journal pushes go only to a session verified at the
+// moment of the push; share links through share::Manager only when the vault allows them.
 #include "../helpers/db_suite.hpp"
+#include "../helpers/share_fakes.hpp"
 #include "../helpers/web_session.hpp"
 #include "auth/identity/Gate.hpp"
 #include "config/Registry.hpp"
+#include "db/query/fs/ChangeLog.hpp"
 #include "device/ServerIdentity.hpp"
+#include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "ops/Config.hpp"
 #include "ops/Error.hpp"
@@ -17,10 +21,12 @@
 #include "ops/VaultIdentity.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/ws/ChangeNotifier.hpp"
 #include "protocols/ws/handler/StepUp.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
+#include "share/Manager.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/model/Vault.hpp"
@@ -31,6 +37,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vh::auth::identity::test_identity_gates_db {
 
@@ -397,6 +404,142 @@ TEST_F(IdentityGatesDb, WrongAnswersPauseTheCheckAndNeverRevokeTheSession) {
     const auto cancelled = run(s, [&] { return h::StepUp::cancel(json{{"family", "identity"}, {"vault_id", vaultId}}, s); });
     EXPECT_TRUE(cancelled.ok);
     EXPECT_TRUE(rowLive(jti));
+}
+
+
+TEST_F(IdentityGatesDb, ChangePushesGoOnlyToASessionVerifiedAtThePush) {
+    const auto user = newUser("super_admin");
+    const auto vaultId = vaultFor(user);
+    const auto open = vaultFor(user);
+    protect(vaultId);
+    const auto s = signedIn(user);
+
+    protocols::ws::ChangeNotifier notifier;
+    std::vector<json> events;
+    notifier.setDeliveryForTesting([&](const SessionPtr& to, const json& event) {
+        if (to == s) events.push_back(event);
+        return true;
+    });
+    (void)db::query::fs::ChangeLog::sequence();  // what earlier tests left pending
+    const auto write = [&](const uint32_t id, const std::string& path) {
+        const auto engine = engineOf(id);
+        ASSERT_TRUE(vh::fs::Filesystem::createFile({.path = path, .fuse_path = engine->vaultPathToFusePath(path),
+                                                    .buffer = std::vector<uint8_t>{'x'}, .engine = engine,
+                                                    .user = superUser, .overwrite = true}));
+    };
+    const auto pushedFor = [&](const uint32_t id) {
+        notifier.tick();
+        const bool any = std::ranges::any_of(events, [&](const json& e) {
+            return e.at("data").at("vault_id") == id && !e.at("data").contains("subscribed");
+        });
+        events.clear();
+        return any;
+    };
+
+    // RBAC decides who follows: an unverified session subscribes to a protected vault, and keeps it.
+    const auto subscribed = run(s, [&] {
+        const auto r = notifier.subscribe(s, {vaultId, open});
+        return json{{"vault_ids", r.vault_ids}, {"refused", r.refused.size()}};
+    });
+    ASSERT_TRUE(subscribed.ok) << subscribed.code;
+    EXPECT_EQ(subscribed.data.at("vault_ids"), json::array({vaultId, open}));
+    EXPECT_EQ(subscribed.data.at("refused"), 0);
+
+    write(vaultId, "/a.txt");
+    write(open, "/a.txt");
+    notifier.tick();
+    EXPECT_TRUE(std::ranges::none_of(events, [&](const json& e) { return e.at("data").at("vault_id") == vaultId; }))
+        << "unverified: nothing about the protected vault";
+    EXPECT_TRUE(std::ranges::any_of(events, [&](const json& e) { return e.at("data").at("vault_id") == open; }))
+        << "an unprotected vault pushes as before";
+    events.clear();
+    notifier.revalidateAll();
+    EXPECT_EQ(notifier.subscriptions(*s), (std::vector<uint32_t>{vaultId, open})) << "still subscribed";
+
+    ASSERT_TRUE(verifyWithPassword(s).ok);
+    write(vaultId, "/b.txt");
+    EXPECT_TRUE(pushedFor(vaultId)) << "verified at the push";
+    EXPECT_GT(identity::status(s).expires_in->count(), 0);
+
+    const auto second = signedIn(user);  // another sign-in of the same account isn't verified
+    std::vector<json> secondEvents;
+    notifier.setDeliveryForTesting([&](const SessionPtr& to, const json& event) {
+        (to == s ? events : secondEvents).push_back(event);
+        return true;
+    });
+    (void)run(second, [&] { return json{{"n", notifier.subscribe(second, {vaultId}).vault_ids.size()}}; });
+    write(vaultId, "/c.txt");
+    EXPECT_TRUE(pushedFor(vaultId));
+    EXPECT_TRUE(secondEvents.empty());
+
+    // Lock and idle expiry end the pushes; the subscription stays for the next check.
+    ASSERT_TRUE(lock(s));
+    write(vaultId, "/d.txt");
+    EXPECT_FALSE(pushedFor(vaultId)) << "locked";
+    ASSERT_TRUE(verifyWithPassword(s).ok);
+    advanceClockForTesting(idle() - std::chrono::seconds(5));
+    write(vaultId, "/e.txt");
+    EXPECT_TRUE(pushedFor(vaultId));
+    advanceClockForTesting(std::chrono::seconds(10));
+    write(vaultId, "/f.txt");
+    EXPECT_FALSE(pushedFor(vaultId)) << "a push doesn't slide the idle window, and it lapsed";
+    EXPECT_FALSE(identity::status(s).verified);
+    EXPECT_EQ(notifier.subscriptions(*s), (std::vector<uint32_t>{vaultId, open}));
+    ASSERT_TRUE(verifyWithPassword(s).ok);
+    write(vaultId, "/g.txt");
+    EXPECT_TRUE(pushedFor(vaultId)) << "verified again: pushes resume without subscribing again";
+}
+
+TEST_F(IdentityGatesDb, ShareLinksThroughTheShareManagerOnlyWhenTheVaultAllowsThem) {
+    using namespace vh::share;
+    namespace shares = vh::test::shares;
+    const auto user = newUser("super_admin");
+    const auto vaultId = vaultFor(user);
+    protect(vaultId);
+
+    Token::setPepperForTesting(std::vector<uint8_t>(32, 0x61));
+    const auto store = std::make_shared<shares::FakeStore>();
+    const auto manager = std::make_shared<vh::share::Manager>(store, std::make_shared<shares::FakeAuthorizer>(),
+                                                   vh::share::ManagerOptions{.session_ttl_seconds = 600,
+                                                                  .clock = [] { return shares::kNow; }});
+    auto link = shares::makeLink(bit(Operation::Metadata) | bit(Operation::List) | bit(Operation::Download));
+    link.vault_id = vaultId;
+    const auto request = [&] { return shares::linkRequest(link, rbac::role::Vault::Reader().name); };
+    const auto refusedCode = [](const auto& fn) {
+        try {
+            fn();
+        } catch (const ops::Refused& e) {
+            return e.code;
+        }
+        return std::string("none");
+    };
+
+    // Not allowed: a link can't be made.
+    EXPECT_EQ(refusedCode([&] { (void)manager->createLink(rbac::Actor::human(user), request()); }),
+              "identity_check_shares_not_allowed");
+
+    // Allowed: made, opened and used.
+    protect(vaultId, /*allowS3=*/false, /*allowShares=*/true);
+    const auto created = manager->createLink(rbac::Actor::human(user), request());
+    ASSERT_TRUE(created.link);
+    const auto opened = manager->openPublicSession(created.public_token);
+    ASSERT_TRUE(opened.ready());
+    const auto principal = manager->resolvePrincipal(opened.session_token);
+    ASSERT_TRUE(principal);
+    EXPECT_TRUE(manager->authorize(*principal, Operation::Download, "/reports/a.pdf", TargetType::File).allowed);
+
+    // Allowance withdrawn (tightening needs no check): the live link stops at its next use.
+    protect(vaultId, /*allowS3=*/false, /*allowShares=*/false);
+    const auto denied = manager->authorize(*principal, Operation::Download, "/reports/a.pdf", TargetType::File);
+    EXPECT_FALSE(denied.allowed);
+    EXPECT_EQ(denied.reason, "identity_check_shares_not_allowed");
+    EXPECT_EQ(refusedCode([&] { (void)manager->resolvePrincipal(opened.session_token); }),
+              "identity_check_shares_not_allowed");
+
+    // Gate off: shares as before.
+    (void)ops::vault_identity::set(superUser, {.vault_id = vaultId, .required = false});
+    EXPECT_TRUE(manager->authorize(*principal, Operation::Download, "/reports/a.pdf", TargetType::File).allowed);
+    Token::clearPepperForTesting();
 }
 
 }

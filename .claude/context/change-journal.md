@@ -89,6 +89,11 @@ replication log ignores it, the journal still records it for the mirror's own cl
 - Visibility: a vault with news is re-checked before its event goes out, and every subscription every 30 s; one the
   user can no longer follow (role or override removed, vault deleted, signed out) is dropped with a last event
   carrying `"subscribed": false`.
+- Identity checks (design/core/identity-gates.md): RBAC alone decides who follows (`canFollow` asked under
+  `auth::identity::FollowScope`), so a locked session still subscribes to a protected vault and keeps it. Each push is
+  decided by `auth::identity::pushesTo`: a protected vault's event goes only to a session whose sign-in is identity
+  verified at that moment (a push doesn't slide the idle window); for anyone else it is withheld, not held, and the
+  client catches up with `fs.changes.list` after verifying. Proof: `IdentityGatesDb.ChangePushesGoOnlyToASession...`.
 - Backpressure: per session and vault one pending revision (the newest wins), and events wait while the session has
   64 or more frames queued (`Session::queuedFrames()`, counted from `send`/`pushEvent` to the write completing). So a
   slow consumer costs at most one entry per subscribed vault. `Session::pushEvent` never carries the access token an

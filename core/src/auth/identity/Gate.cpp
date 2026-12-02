@@ -37,6 +37,7 @@ std::atomic<int64_t> gateClockOffsetSeconds{0};
 
 thread_local const Surface* tlsGateSurface = nullptr;
 thread_local HttpLane* tlsGateHttpLane = nullptr;
+thread_local bool tlsGateFollowing = false;
 
 GateClock::time_point gateNow() {
     return GateClock::now() + std::chrono::seconds(gateClockOffsetSeconds.load(std::memory_order_relaxed));
@@ -188,6 +189,10 @@ void HttpLane::attach(std::shared_ptr<protocols::ws::Session> session) {
 }
 
 const HttpLane* HttpLane::current() noexcept { return tlsGateHttpLane; }
+
+FollowScope::FollowScope() noexcept : previous_(std::exchange(tlsGateFollowing, true)) {}
+
+FollowScope::~FollowScope() { tlsGateFollowing = previous_; }
 
 // ---- the verified state -----------------------------------------------------------------------------------------------
 
@@ -351,6 +356,7 @@ void requireVerifiedForChange(const std::optional<uint32_t> vaultId) {
 
 bool admit(const vault::model::Vault& vault) {
     if (!requiredBy(vault)) return true;
+    if (tlsGateFollowing) return true;  // the change notifier's RBAC question; pushesTo decides each push
     const auto caller = gateCurrentCaller();
     const bool quiet = rbac::resolver::vault::QuietFilesystemDenials::engaged();
     switch (caller.kind) {
@@ -378,6 +384,18 @@ bool admit(const vault::model::Vault& vault) {
         }
     }
     return false;
+}
+
+bool pushesTo(const std::shared_ptr<protocols::ws::Session>& session, const vault::model::Vault& vault) {
+    if (!requiredBy(vault)) return true;
+    const auto caller = gateFromSession(session);
+    if (caller.kind == GateKind::Internal) return true;
+    if (caller.kind != GateKind::Person) return false;
+    const auto key = signInKey(caller.session);
+    if (!key) return false;
+    auto& store = gateStore();
+    std::scoped_lock lock(store.mutex);
+    return gateVerifiedLocked(store, *key, caller.session->user->id, gateNow(), false);
 }
 
 // ---- answers ------------------------------------------------------------------------------------------------------------

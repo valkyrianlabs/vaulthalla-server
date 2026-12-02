@@ -79,6 +79,8 @@ Mirror, sync, recovery and other daemon-internal paths do not ask the gate.
 
 ## Known limits
 
-- Change-journal pushes run without a caller, so a protected vault's changes are not pushed, even to a verified
-  session; clients catch up with `fs.changes.list`.
+- Change-journal pushes (`protocols/ws/ChangeNotifier`) run without a caller: RBAC alone decides who follows a vault
+  (`FollowScope`), and `pushesTo` decides each push. A protected vault's changes go only to sessions verified at that
+  moment (a push doesn't slide the idle window); the others get nothing and catch up with `fs.changes.list` after
+  verifying.
 - The verified state is per node and in memory: a restart asks again.

@@ -21,7 +21,8 @@
 // the event carries no changes and promises nothing but "ask again".
 //  - Who: a signed-in web or paired device session, for vaults its user can follow (ops::fs_changes::canFollow: List
 //    on the vault root). A vault the user can no longer follow (a role or override removed, the vault deleted) is
-//    dropped with one last event carrying "subscribed": false.
+//    dropped with one last event carrying "subscribed": false. A vault behind an identity check (auth/identity/Gate.hpp)
+//    is followed on RBAC alone, and each of its events goes out only to a session identity verified at that moment.
 //  - When: while any session is subscribed, the service sequences the journal every kPollInterval (a cheap read when
 //    nothing is pending) and turns what was numbered into events, so out-of-band writes are pushed too.
 //  - Backpressure: events are coalesced per session and vault (the newest revision wins) and held while the session

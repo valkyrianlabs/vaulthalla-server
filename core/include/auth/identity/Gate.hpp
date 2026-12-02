@@ -106,12 +106,31 @@ private:
     HttpLane* previous_;
 };
 
+// The change journal's push (protocols/ws/ChangeNotifier) runs on its own thread, with no request in context. Who may
+// follow a vault is RBAC's answer, asked under a FollowScope (admit stays out of it: the notifier applies the gate
+// itself); whether a push goes out is pushesTo's answer, asked for every push.
+class FollowScope {
+public:
+    FollowScope() noexcept;
+    ~FollowScope();
+    FollowScope(const FollowScope&) = delete;
+    FollowScope& operator=(const FollowScope&) = delete;
+
+private:
+    bool previous_;
+};
+
 // ---- the decision ---------------------------------------------------------------------------------------------------------
 
 // True when the caller in context may reach `vault`'s contents now (see the namespace comment); false for a quiet
 // refusal; throws ops::StepUpRequired, ops::IdentityCheckPaused or ops::Refused otherwise. A verified use slides the
-// idle window.
+// idle window. True under a FollowScope.
 [[nodiscard]] bool admit(const vault::model::Vault& vault);
+
+// Whether a change-journal push about `vault` may go to `session` now: always for a vault no gate protects; for a
+// protected one, to a person's session only while its sign-in is identity verified (a push is not a use and doesn't
+// slide the idle window), to a linked server's session as admit; never to anyone else (agents, share sessions).
+[[nodiscard]] bool pushesTo(const std::shared_ptr<protocols::ws::Session>& session, const vault::model::Vault& vault);
 
 // ---- the verified state -----------------------------------------------------------------------------------------------
 
