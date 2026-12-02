@@ -1159,7 +1159,7 @@ satisfy, revocation, regression list).
 approval_key` (validated `crypto::p256KeyFromSpki`, never the connection's key or a known one; inserted with the device
 row in `Devices::insert`'s transaction) or `device.approval.key.register` (`ops::devices::registerApprovalKey`: a full-access direct device's own session
 registers its first key with no approval, `stepup::requireForFirstApprovalKey`, registered_via `device_self` (migration
-176), cooldown still applies, audited `auth.stepup.grant` method `device_session`; any other caller needs device.trust
+177), cooldown still applies, audited `auth.stepup.grant` method `device_session`; any other caller needs device.trust
 target `device.approval.key.register:<row>:<spki hex>`, i.e. a console approval).
 `device.approval.key.replace` (`auth::approval::replaceKey`): two calls; a challenge in the same store
 (`OpenChallenge::key_replace`, never spendable by `submit`), payload family `approval_key.replace`, target
