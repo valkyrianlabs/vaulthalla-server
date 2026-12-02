@@ -161,8 +161,11 @@ void requireTakeover(const Actor& actor, const std::string& what);
 
 // Take over as the vault's core (wave 5 piece B; mirror::takeover::take): this server holds the vault as a mirror and
 // its core is gone or does not answer. requireTakeover, the vault's name typed (`confirmName`), and the data-destroy
-// step-up in the console (target mirror.takeover:<vault>). Audited mirror.takeover.
-[[nodiscard]] nlohmann::json takeover(const Actor& actor, uint32_t vaultId, const std::string& confirmName);
+// step-up in the console (target mirror.takeover:<vault>). Audited mirror.takeover. The vault's owner becomes an
+// account of this server (homeOwner, as detach: `owner` when named, else the current owner when it is a local, active
+// account, else the person taking over); Conflict, nothing changed, when that account owns a vault of the name already.
+[[nodiscard]] nlohmann::json takeover(const Actor& actor, uint32_t vaultId, const std::string& confirmName,
+                                      const std::optional<std::string>& owner = std::nullopt);
 
 // Relink (design/peers/mirror.md "As built: relink"; mirror::relink): a vault both servers hold since a mirror between
 // them ended (detached, orphaned, rejoining, forked) is compared, planned and mirrored again. Super admins of this

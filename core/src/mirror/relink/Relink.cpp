@@ -613,6 +613,33 @@ std::shared_ptr<vh::identities::User> relinkUser(const Who& w) {
     return u;
 }
 
+// ---- the owner once this server is the core ----------------------------------------------------------------------------
+
+// The person acting for this server (`by` names one of its accounts), else none.
+std::optional<uint32_t> relinkActing(const json& by) {
+    if (by.value("node", std::string{}) == relinkOwnNode() && by.contains("id") && by["id"].is_number_unsigned())
+        return by["id"].get<uint32_t>();
+    return std::nullopt;
+}
+
+// A server that becomes the vault's core gives it an owner of its own (Cooper, 2026-12-02: a vault whose core is this
+// server is owned by an account of this server): MirrorVaults::homeOwner with the person acting. Checked before either
+// server changes anything (the relink is refused with nothing changed) and again in the transaction that prepares the
+// core: a name that owner holds already refuses with mirror_owner_name_taken.
+template <class F>
+auto relinkOwnerChecked(F&& f) {
+    try {
+        return f();
+    } catch (const vh::ops::Conflict& e) {
+        throw vh::ops::Refused("mirror_owner_name_taken", e.what());
+    }
+}
+
+void relinkRequireOwnerName(const uint32_t vaultId, const std::optional<uint32_t> person) {
+    (void)relinkOwnerChecked(
+        [&] { return mq::MirrorVaults::homeOwner(vaultId, std::nullopt, person, mq::Relinks::kOwnerProceed); });
+}
+
 // ---- preparing each side ---------------------------------------------------------------------------------------------
 
 // Who may use the vault here and what its gate says follow its rows (rbac::mirrored, mirror::access).
@@ -621,11 +648,13 @@ void relinkRepublish() {
     vh::mirror::access::reload();
 }
 
-// The future core: its records end, its versions the plan replaces are kept as held changes, and it starts the pair.
+// The future core: its records end, its versions the plan replaces are kept as held changes, the vault's owner becomes
+// an account of this server, and it starts the pair.
 void relinkPrepareCore(const mq::Relink& r, const uint32_t peerId, const uint64_t term, const json& by) {
     const auto vaultId = r.vault_id;
     const auto entries = mq::Relinks::entries(r.id);
     const auto actor = relinkAccount(by);
+    const auto person = relinkActing(by);
     std::vector<std::pair<std::string, std::optional<FileHere>>> files;
     for (const auto& e : entries)
         if (relinkResolve(e, r) == "mirror" && relinkLive(e.this_state) && relinkIsFile(e.this_state))
@@ -633,7 +662,12 @@ void relinkPrepareCore(const mq::Relink& r, const uint32_t peerId, const uint64_
     {
         std::scoped_lock step(vh::mirror::start::stepMutex());
         std::scoped_lock local(vh::mirror::submit::vaultMutex(vaultId));
-        vh::db::Transactions::exec("mirror::relink prepare core", [&](pqxx::work& txn) {
+        const auto home = vh::db::Transactions::exec("mirror::relink prepare core", [&](pqxx::work& txn) {
+            // Its owner from here on (checked before either server prepared; a name taken since refuses here, before
+            // anything is written).
+            const auto owner = relinkOwnerChecked([&] {
+                return mq::MirrorVaults::homeOwner(txn, vaultId, std::nullopt, person, mq::Relinks::kOwnerProceed);
+            });
             mq::Relinks::release(txn, vaultId, r.id, false);
             for (const auto& e : entries) {
                 if (relinkResolve(e, r) != "mirror" || !relinkLive(e.this_state)) continue;
@@ -653,7 +687,14 @@ void relinkPrepareCore(const mq::Relink& r, const uint32_t peerId, const uint64_
                                "where this server held the entry before a relink took the other server's place for it",
                                {});
             }
+            // The owner, before the pair starts: the core's first copy carries it to the mirror (a remote account there).
+            mq::MirrorVaults::setHomeOwner(txn, vaultId, owner, person);
+            return owner;
         });
+        // Kept with the relink for its audit (mirror.relink on this server).
+        auto summary = r.summary;
+        summary["owner"] = {{"owner", home.owner}, {"previous_owner", home.previous ? json(*home.previous) : json(nullptr)}};
+        mq::Relinks::setSummary(r.id, summary);
     }
     relinkRepublish();
     (void)mq::MirrorVaults::startCore(vaultId, peerId, term);
@@ -1310,6 +1351,9 @@ json relinkApplyOpen(const uint32_t vaultId, const Who& who, vh::mirror::follow:
         throw goStale("the vault changed " + where + " since it was compared: the plan no longer describes it; compare "
                       "again");
     }
+    // This server becomes the core: owned by an account of its own (the person relinking, unless its owner is a local,
+    // active account already). A name that account holds already refuses now, before anything is proposed or changed.
+    if (r->core == "this") relinkRequireOwnerName(vaultId, who.id);
     const json by = relinkPersonJson(who);
 
     // The outcome goes to the other server's super admin; it is carried out once approved there.
@@ -1389,7 +1433,8 @@ json relinkApplyOpen(const uint32_t vaultId, const Who& who, vh::mirror::follow:
     }
     r = mq::Relinks::get(r->id);
     relinkAudit("mirror.relink", *r, by, {{"core", coreHere ? "this" : "theirs"}, {"entries", r->summary.value("counts", json::object()).value("total", 0)},
-                                          {"approved_by", r->approved_by.value_or("")}},
+                                          {"approved_by", r->approved_by.value_or("")},
+                                          {"owner", coreHere ? r->summary.value("owner", json(nullptr)) : json(nullptr)}},
                 fmt::format("[mirror] {} relinked vault {} with linked server {} (relink {}, approved there by {}): {} is "
                             "its core in term {}, the other its mirror; what the mirror held that differs is kept as held "
                             "changes",
@@ -1734,6 +1779,9 @@ json approve(const uint32_t vaultId, const std::string& confirm, const Who& who,
         relinkTell(transport, r, "peer.mirror.relink.answer", {{"answer", "voided"}, {"why", why}});
         throw vh::ops::Refused("mirror_relink_stale", why);
     }
+    // This server becomes the core: owned by an account of its own, the person approving acting for it (it prepares as
+    // them). A name that account holds already refuses the approval; nothing changes on either server.
+    if (p.value("core", std::string{}) == "this") relinkRequireOwnerName(vaultId, who.id);
     const auto hash = p.value("plan_hash", std::string{});
     if (!mq::Relinks::approve(r.id, who.name, hash))
         throw vh::ops::Conflict("the outcome changed while it was being approved: look at it again");
@@ -1925,10 +1973,19 @@ json servePropose(const uint32_t callerPeerId, const json& payload) {
         throw vh::ops::Refused("mirror_relink_stale", "the vault changed on this server since it was compared: compare "
                                                       "again");
     }
-    // The same outcome again (its apply asks before it goes): an approval of it stands.
+    // The same outcome again (its apply asks before it goes): an approval of it stands. When this server becomes the
+    // core, a name its new owner (the approver acting for it) holds since the approval refuses here, before the other
+    // server prepares anything.
     if ((r.phase == "approved" || r.phase == "proposed") && r.proposal.is_object() &&
-        r.proposal.value("plan_hash", std::string{}) == hash)
+        r.proposal.value("plan_hash", std::string{}) == hash) {
+        if (r.phase == "approved" && core == "this") {
+            const auto approver = r.summary.contains("approver") ? r.summary["approver"] : json::object();
+            relinkRequireOwnerName(vaultId, approver.contains("id") && approver["id"].is_number_unsigned()
+                                                ? std::optional<uint32_t>(approver["id"].get<uint32_t>())
+                                                : std::nullopt);
+        }
         return relinkAnswerOf(r);
+    }
     if (!mq::Relinks::propose(r.id, {"accepted", "proposed", "approved"}, proposal))
         throw vh::ops::Conflict("the relink changed while the outcome was proposed");
     mq::Relinks::setPlan(r.id, core, std::nullopt, true);
@@ -2107,7 +2164,9 @@ json servePrepare(const uint32_t callerPeerId, const json& payload) {
         throw;
     }
     r = mq::Relinks::get(r->id);
-    relinkAudit("mirror.relink", *r, by, {{"core", role == "core" ? "this" : "theirs"}, {"from", peer.name}},
+    relinkAudit("mirror.relink", *r, by, {{"core", role == "core" ? "this" : "theirs"}, {"from", peer.name},
+                                          {"owner", role == "core" ? r->summary.value("owner", json(nullptr))
+                                                                   : json(nullptr)}},
                 fmt::format("[mirror] linked server {} relinked vault {} (relink {}, approved here by {}): this server "
                             "becomes its {} in term {}",
                             peer.id, vaultId, relinkUid, r->approved_by.value_or("a super admin"), role, term));

@@ -102,7 +102,8 @@ std::vector<WsCommandUsage> mirrorLeaveCommands() {
                        "record goes (no gate, no backstop), pending changes become ordinary local changes, held "
                        "changes stay listed, files whose contents never arrived stay marked missing, the linked "
                        "server's role goes. Nothing is deleted on either server; no bucket is touched. The vault keeps "
-                       "the original's uid and keys until the re-key pass. No step-up; the console asks for the "
+                       "the original's uid and keys until the re-key pass. Refused (conflict), nothing changed, when "
+                       "the new owner already owns a vault of the same name. No step-up; the console asks for the "
                        "vault's name (confirm_name). Super admins, or holders of admin.mirror.detach; audited "
                        "mirror.detach.",
         .payload = {vaultId(),

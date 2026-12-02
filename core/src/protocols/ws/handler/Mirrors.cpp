@@ -168,8 +168,16 @@ json Mirrors::switchRole(const json& payload, const std::shared_ptr<Session>& se
 json Mirrors::takeover(const json& payload, const std::shared_ptr<Session>& session) {
     if (!payload.is_object() || !payload.contains("confirm") || !payload.at("confirm").is_string())
         throw ops::Invalid("confirm is the vault's name, typed");
+    // The owner, as mirror.detach names it: an account here by name, or its number.
+    std::optional<std::string> owner;
+    if (payload.contains("owner") && !payload.at("owner").is_null()) {
+        const auto& v = payload.at("owner");
+        if (v.is_string()) owner = v.get<std::string>();
+        else if (v.is_number_integer() && v.get<int64_t>() >= 1) owner = std::to_string(v.get<int64_t>());
+        else throw ops::Invalid("owner must be a string");
+    }
     return mirrors::takeover(mirrorActorOf(session), mirrorRequiredId(payload, "vault_id"),
-                             payload.at("confirm").get<std::string>());
+                             payload.at("confirm").get<std::string>(), owner);
 }
 
 json Mirrors::relinkCompare(const json& payload, const std::shared_ptr<Session>& session) {

@@ -55,7 +55,7 @@ std::optional<Takeover> takeoverOne(pqxx::work& txn, const std::string& where, c
 }
 
 Takeovers::Taken Takeovers::take(const uint32_t vaultId, const std::optional<uint32_t> byId, const std::string& byName,
-                                 const uint32_t contentsMissing) {
+                                 const uint32_t contentsMissing, const std::optional<uint32_t> owner) {
     auto out = Transactions::exec("mirror::Takeovers::take", [&](pqxx::work& txn) {
         Taken taken;
         const auto mv = MirrorVaults::get(txn, vaultId, true);
@@ -69,6 +69,10 @@ Takeovers::Taken Takeovers::take(const uint32_t vaultId, const std::optional<uin
                                                       "resync) while the core answers, or detach it");
         if (mv->state == "starting") throw vh::ops::Conflict("the vault's mirror is starting; try again");
         const pqxx::params v{vaultId};
+        // Its home is this server from here on, so its owner is an account of this server (a name taken refuses here,
+        // before anything is written).
+        taken.owner = MirrorVaults::homeOwner(txn, vaultId, owner, byId,
+                                              " or name another owner (--owner <account>), then take over again");
 
         // A switch still open here (prepared or preparing) ends: the core that prepared it is not coming back.
         txn.exec("UPDATE mirror_switch SET phase = 'abandoned', reason = 'mirror_taken_over', "
@@ -158,6 +162,8 @@ Takeovers::Taken Takeovers::take(const uint32_t vaultId, const std::optional<uin
                  "WHERE id = (SELECT o.id FROM mirror_offer o JOIN vault vv ON vv.uid = o.vault_uid "
                  "            WHERE vv.id = $1 AND o.state = 'started' ORDER BY o.id DESC LIMIT 1)",
                  v);
+        // The owner, now that the row is the core's: the new term's first change, so the old core shows it too.
+        MirrorVaults::setHomeOwner(txn, vaultId, taken.owner, byId);
         taken.takeover = *takeoverOne(txn, "WHERE id = $1", pqxx::params{id});
         return taken;
     });

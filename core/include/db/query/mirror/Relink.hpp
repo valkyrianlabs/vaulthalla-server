@@ -232,6 +232,9 @@ public:
     // base goes. Files whose contents never arrived here wait to be fetched again (missing -> waiting) when this
     // server becomes the mirror.
     static void release(pqxx::work& txn, uint32_t vaultId, uint64_t relinkId, bool becomingMirror);
+    // What a person does about a name the relink's new core owner holds already (MirrorVaults::homeOwner's `proceed`;
+    // the server that becomes the core gives the vault an owner of its own, mirror::relink).
+    static constexpr const char* kOwnerProceed = ", then relink again";
 };
 
 }

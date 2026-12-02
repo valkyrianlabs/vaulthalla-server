@@ -480,6 +480,15 @@ std::string Switches::becomeCore(const uint64_t id) {
                       pqxx::params{sw->vault_id})
                  .empty())
             return "changes made here are pending";
+        // Its home is this server from here on, so its owner is an account of this server; no person acts here (the
+        // core decided): the current owner when it is a local, active account, else the built-in admin. Checked at
+        // prepare (a name taken refuses there); a name taken since refuses here, before anything is written.
+        MirrorVaults::HomeOwner home;
+        try {
+            home = MirrorVaults::homeOwner(txn, sw->vault_id, std::nullopt, std::nullopt, kOwnerProceed);
+        } catch (const vh::ops::Error& e) {
+            return e.what();
+        }
         // The core in term + 1: live, its log from (term + 1, 1), the baseline position (term + 1, 0) at the digest
         // both servers hold (what the new mirror's first acknowledgement is compared with), nothing acknowledged yet,
         // the grant gone (a core holds none).
@@ -495,10 +504,15 @@ std::string Switches::becomeCore(const uint64_t id) {
                  pqxx::params{sw->vault_id});
         for (const auto* table : {"vault_replication_log", "mirror_baseline", "mirror_submission"})
             txn.exec(std::string("DELETE FROM ") + table + " WHERE vault_id = $1", pqxx::params{sw->vault_id});
+        // The owner it gets, kept with the switch for its audit.
         txn.exec("UPDATE mirror_switch SET phase = 'switched', ended_at = CURRENT_TIMESTAMP, "
+                 "  detail = COALESCE(detail, '{}'::jsonb) || jsonb_build_object('owner', $2::integer, "
+                 "    'previous_owner', $3::integer), "
                  "  updated_at = CURRENT_TIMESTAMP WHERE id = $1",
-                 pqxx::params{static_cast<int64_t>(id)});
+                 pqxx::params{static_cast<int64_t>(id), home.owner, home.previous});
         switchFlipOffer(txn, sw->vault_id);
+        // The owner, now that the row is the core's: the new term's first change, so the old core shows it too.
+        MirrorVaults::setHomeOwner(txn, sw->vault_id, home, std::nullopt);
         return {};
     });
     if (why.empty()) switchRepublish(true);

@@ -414,6 +414,13 @@ json servePrepare(const uint32_t callerPeerId, const json& payload) {
                                            now->last_seq, term, seq));
     if (now->digest != digest)
         refuse("mirror_digest_mismatch", "the mirror's digest at the core's last change is not the core's");
+    // As its core this server gives the vault an owner of its own (mq::Switches::becomeCore): a name that owner holds
+    // already abandons the switch now, while nothing has moved.
+    try {
+        (void)mq::MirrorVaults::homeOwner(vaultId, std::nullopt, std::nullopt, mq::Switches::kOwnerProceed);
+    } catch (const vh::ops::Error& e) {
+        refuse("mirror_owner_name_taken", e.what());
+    }
     (void)mq::Switches::markPrepared(sw.id);
     vh::log::Registry::sync()->info("[MirrorSwitch] Vault {}: prepared to take the core role at ({}, {}); waiting for "
                                     "linked server {}'s decision",
@@ -463,11 +470,18 @@ json serveCommit(const uint32_t callerPeerId, const json& payload) {
     const auto now = mq::MirrorVaults::get(mv->vault_id);
     const auto term = now ? now->term : sw->term + 1;
     const auto peerRole = switchPeerRole(callerPeerId, mv->vault_id);
-    mq::Switches::noteDetail(sw->id, {{"peer_role", peerRole}, {"new_term", term}});
+    // The owner it gave the vault (an account of this server now; becomeCore kept it with the switch).
+    const auto decided = mq::Switches::get(sw->id);
+    const auto owner = decided ? decided->detail.value("owner", json(nullptr)) : json(nullptr);
+    const auto previousOwner = decided ? decided->detail.value("previous_owner", json(nullptr)) : json(nullptr);
+    mq::Switches::noteDetail(sw->id, {{"peer_role", peerRole}, {"new_term", term}, {"owner", owner},
+                                      {"previous_owner", previousOwner}});
     switchAudit(mq::Switches::get(sw->id).value_or(*sw), "switched",
-                fmt::format("[mirror] vault {}: this server is its core now (term {}); linked server {} is its mirror",
-                            mv->vault_id, term, callerPeerId),
-                {{"peer_role", switchRoleName(peerRole)}, {"peer_access", accessWord(peerRole)}});
+                fmt::format("[mirror] vault {}: this server is its core now (term {}, owner {}); linked server {} is its "
+                            "mirror",
+                            mv->vault_id, term, owner.dump(), callerPeerId),
+                {{"peer_role", switchRoleName(peerRole)}, {"peer_access", accessWord(peerRole)}, {"owner", owner},
+                 {"previous_owner", previousOwner}});
     // The grant goes to the new mirror, and the old core's role here is the ceiling of what it may submit.
     vh::mirror::start::Service::instance()->wake();
     return {{"outcome", "switched"}, {"term", term}, {"peer_role", peerRole}};

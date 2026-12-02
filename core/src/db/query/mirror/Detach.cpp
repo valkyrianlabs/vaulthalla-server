@@ -111,6 +111,9 @@ DetachOutcome MirrorDetach::detach(const DetachInput& in) {
         if (vault.empty()) throw vh::ops::NotFound("no vault with ID " + std::to_string(in.vault_id));
         const auto vaultUid = vault[0][0].as<std::string>();
         out.previous_owner = vault[0][1].as<uint32_t>();
+        // The owner it gets is an account of this server (ops::mirrors resolved it); a name that account holds already
+        // refuses here, before anything is written (vault: UNIQUE (name, owner_id)).
+        (void)MirrorVaults::homeOwner(txn, in.vault_id, in.owner_id, in.actor_id, kOwnerProceed);
 
         // Contents that never arrived: the entry stays, its row says so for good (an open fails, the list is exact).
         out.missing = txn.exec("UPDATE mirror_content_pending p SET state = 'missing', "
@@ -132,10 +135,8 @@ DetachOutcome MirrorDetach::detach(const DetachInput& in) {
             out.dropped.push_back(pendingId);
         }
 
-        // The linked server's role on the vault goes with the row (its grant) and any assignment naming it; the owner
-        // is a person of this server now.
+        // The linked server's role on the vault goes with the row (its grant) and any assignment naming it.
         txn.exec("DELETE FROM vault_role_assignments WHERE vault_id = $1 AND subject_type = 'peer'", pqxx::params{in.vault_id});
-        txn.exec("UPDATE vault SET owner_id = $2 WHERE id = $1", pqxx::params{in.vault_id, in.owner_id});
 
         // The mirror's offer of the vault ends: told to the core when it is next reachable (unless the link is gone).
         // A core row's offer (a take over or a switch turned it) ends on the mirror's side too: this server leaves the
@@ -163,6 +164,10 @@ DetachOutcome MirrorDetach::detach(const DetachInput& in) {
         endSwitchesIn(txn, in.vault_id, "mirror_detached");
         // The row and what hangs off it (log, entry hashes, baseline, submissions, the rest of pending and dirty).
         (void)MirrorVaults::remove(txn, in.vault_id);
+        // The owner is a person of this server now: written once the vault is this server's alone (a core row the other
+        // server's take over left, rejoining or forked, takes no change of the vault's settings; a live one would log
+        // it into the log that just went).
+        txn.exec("UPDATE vault SET owner_id = $2 WHERE id = $1", pqxx::params{in.vault_id, in.owner_id});
         return out;
     });
 }

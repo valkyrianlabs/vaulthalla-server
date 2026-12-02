@@ -12,7 +12,12 @@
 // whose core never came back (from prepared), and the old core's later decision: switched (the two agree: settled, the
 // old core follows) or abandoned; an unlink ending a switch's telling on both sides; a detach on either side of a take
 // over (it settles, nothing is told again); a take over while the core deletes the vault; who may (super admins and holders of
-// admin.mirror.takeover, people only), and the console's step-up.
+// admin.mirror.takeover, people only), and the console's step-up. The owner (Cooper, 2026-12-02: a vault whose core is this
+// server is owned by an account of this server): the copy's remote owner replaced by the person taking over, in the
+// new term's first logged change, audited; a named local owner used, a named remote one refused; a local, active owner
+// kept; a name the new owner holds already refuses with nothing changed. The old core showing that owner is
+// test_mirror_relink_db.cpp's (its wire serves both directions live); the no-person case is the planned switch's
+// (test_mirror_switch_db.cpp).
 
 #include "../helpers/mirror_pair.hpp"
 
@@ -24,6 +29,7 @@
 #include "db/query/mirror/Takeover.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "device/Peer.hpp"
+#include "identities/Manager.hpp"
 #include "db/query/mirror/Rejoin.hpp"
 #include "db/query/mirror/Detach.hpp"
 #include "db/query/peer/Peer.hpp"
@@ -189,6 +195,23 @@ protected:
 
     static mq::MirrorVault coreRow(Scenario& s) {
         return onCore(s, [&] { return mq::MirrorVaults::get(s.coreId).value_or(mq::MirrorVault{}); });
+    }
+
+    // A person whose admin role holds only "Take over as core" (admin.mirror.takeover).
+    static std::shared_ptr<identities::User> takeoverHolder(const std::string& tag) {
+        auto role = std::make_shared<rbac::role::Admin>(rbac::role::Admin::None());
+        role->name = "mto_" + tag + "_" + msTag();
+        role->description = "mirror permission " + tag;
+        role->mirror.grant(rbac::permission::admin::MirrorPermissions::Takeover);
+        (void)db::query::rbac::role::Admin::insert(role);
+        return test::identities::createUser(role->name, db::query::rbac::role::Admin::get(role->name),
+                                            role->name + "@vaulthalla.test");
+    }
+
+    static std::shared_ptr<identities::User> plainUser(const std::string& tag) {
+        const auto name = "mto_" + tag + "_" + msTag();
+        return test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
+                                            name + "@vaulthalla.test");
     }
 
     static Scenario settledPair(const bool contents = true) {
@@ -517,6 +540,120 @@ TEST_F(MirrorTakeoverDbTest, TheConsoleStepsUpBoundToTheVaultBeforeTakingOver) {
     // this process, so it is taken over).
     const auto answer = ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s));
     EXPECT_EQ(answer.value("term", uint64_t{0}), 2u);
+    EXPECT_EQ(mirrorRow(s).role, "core");
+    vh::mirror::access::linkChanged(corePeer, true);
+}
+
+// ---- the owner (Cooper, 2026-12-02) ---------------------------------------------------------------------------------------
+
+// The copy is owned by the core's person, a remote account here (the first copy applied the core's vault document). The
+// take over gives it to the person taking over, in the same transaction, as the new term's first logged change (so the
+// old core, once it follows, shows that owner too), audited with the take over.
+TEST_F(MirrorTakeoverDbTest, ACopysRemoteOwnerIsReplacedByThePersonTakingOverInTheNewTermsFirstChange) {
+    auto s = settledPair();
+    const auto before = ownerFacts(s.mirrorId);
+    ASSERT_EQ(before.find(":true:" + coreNode + ":"), before.find(':')) << before << ": the core's person, remote here";
+    const auto previous = static_cast<uint32_t>(std::stoul(before.substr(0, before.find(':'))));
+    const auto taker = takeoverHolder("owner");
+    vh::mirror::access::linkChanged(corePeer, false);
+
+    const auto answer = ops::mirrors::takeover(taker, s.mirrorId, vaultName(s));
+    EXPECT_EQ(answer.value("owner_id", 0u), taker->id);
+    EXPECT_EQ(answer.value("previous_owner", 0u), previous);
+    EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(taker->id) + ":false::");
+    EXPECT_EQ(mirrorRow(s).role, "core");
+
+    // Logged as the core's own change in term 2, seq 1, naming this server's account.
+    (void)mq::Log::sequence(s.mirrorId);
+    const auto v = std::to_string(s.mirrorId);
+    EXPECT_EQ(one<std::string>("SELECT term || ':' || seq || ':' || (state->'owner'->>'node') || ':' || "
+                               "(state->'owner'->>'id') FROM vault_replication_log WHERE vault_id = " + v +
+                               " AND op = 'vault' ORDER BY seq LIMIT 1"),
+              "2:1:" + ownNode + ":" + std::to_string(taker->id));
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(one<int>("SELECT count(*)::int FROM audit_event WHERE action = 'mirror.takeover' AND vault_id = " + v +
+                       " AND details::jsonb->>'owner' = '" + std::to_string(taker->id) + "' "
+                       "AND details::jsonb->>'previous_owner' = '" + std::to_string(previous) + "'"),
+              1);
+    vh::mirror::access::linkChanged(corePeer, true);
+}
+
+TEST_F(MirrorTakeoverDbTest, ANamedLocalOwnerIsUsedARemoteOneIsRefusedAndALocalActiveOwnerIsKept) {
+    {
+        auto s = settledPair();
+        vh::mirror::access::linkChanged(corePeer, false);
+        const auto before = ownerFacts(s.mirrorId);
+        const auto remoteId = static_cast<uint32_t>(std::stoul(before.substr(0, before.find(':'))));
+        identities::manager().refresh({.users = {remoteId}});
+        // The remote owner named: refused, nothing changed.
+        try {
+            (void)ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s), std::to_string(remoteId));
+            ADD_FAILURE() << "a remote account was made the owner";
+        } catch (const ops::Invalid& e) {
+            EXPECT_NE(std::string(e.what()).find("a vault on this server is owned by an account on this server"),
+                      std::string::npos)
+                << e.what();
+        }
+        EXPECT_EQ(mirrorRow(s).role, "mirror") << "nothing changed";
+        EXPECT_EQ(ownerFacts(s.mirrorId), before);
+        EXPECT_FALSE(mq::Takeovers::latestOf(s.mirrorId));
+
+        // A local account named: it owns the vault.
+        const auto alice = plainUser("alice");
+        const auto answer = ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s), alice->name());
+        EXPECT_EQ(answer.value("owner_id", 0u), alice->id);
+        EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(alice->id) + ":false::");
+        vh::mirror::access::linkChanged(corePeer, true);
+    }
+    {
+        // Owned by an active account of this server already: kept, nothing logged for it.
+        auto s = settledPair();
+        const auto keeper = plainUser("keeper");
+        sql("UPDATE vault SET owner_id = " + std::to_string(keeper->id) + " WHERE id = " + std::to_string(s.mirrorId));
+        vh::mirror::access::linkChanged(corePeer, false);
+        const auto answer = ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s));
+        EXPECT_EQ(answer.value("owner_id", 0u), keeper->id) << "not the person taking over";
+        EXPECT_EQ(answer.value("previous_owner", 0u), keeper->id);
+        EXPECT_EQ(ownerFacts(s.mirrorId), std::to_string(keeper->id) + ":false::");
+        (void)mq::Log::sequence(s.mirrorId);
+        EXPECT_EQ(one<int>("SELECT count(*)::int FROM vault_replication_log WHERE op = 'vault' AND vault_id = " +
+                           std::to_string(s.mirrorId)),
+                  0);
+        vh::mirror::access::linkChanged(corePeer, true);
+    }
+}
+
+// Names stay one vault's per owner: an owner who holds a vault of the copy's name already refuses the take over before
+// anything changes, with a sentence naming both vaults and the way on.
+TEST_F(MirrorTakeoverDbTest, ANameTheNewOwnerHoldsAlreadyRefusesTheTakeOverWithNothingChanged) {
+    auto s = settledPair();
+    const auto bob = plainUser("bob");
+    const auto clash = ops::vaults::create(superUser, {.name = vaultName(s), .type = vault::model::VaultType::Local,
+                                                       .owner_id = bob->id});
+    const auto before = mirrorRow(s);
+    const auto owner = ownerFacts(s.mirrorId);
+    vh::mirror::access::linkChanged(corePeer, false);
+    try {
+        (void)ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s), bob->name());
+        ADD_FAILURE() << "taken over into a name its new owner holds";
+    } catch (const ops::Conflict& e) {
+        const std::string msg = e.what();
+        const auto other = std::to_string(clash->id);
+        EXPECT_NE(msg.find("vault " + std::to_string(s.mirrorId) + " ('" + vaultName(s) + "')"), std::string::npos) << msg;
+        EXPECT_NE(msg.find("'" + bob->name() + "', who already owns vault " + other), std::string::npos) << msg;
+        EXPECT_NE(msg.find("rename vault " + other + " or name another owner"), std::string::npos) << msg;
+    }
+    const auto after = mirrorRow(s);
+    EXPECT_EQ(after.role, "mirror");
+    EXPECT_EQ(after.term, before.term);
+    EXPECT_EQ(after.position(), before.position());
+    EXPECT_EQ(ownerFacts(s.mirrorId), owner);
+    EXPECT_FALSE(mq::Takeovers::latestOf(s.mirrorId)) << "no take over recorded";
+    EXPECT_NE(vh::mirror::access::state(s.mirrorId), vh::mirror::access::State::NotMirrored) << "still a copy";
+
+    // Another owner: it goes ahead.
+    const auto answer = ops::mirrors::takeover(superUser, s.mirrorId, vaultName(s));
+    EXPECT_EQ(answer.value("owner_id", 0u), superUser->id);
     EXPECT_EQ(mirrorRow(s).role, "core");
     vh::mirror::access::linkChanged(corePeer, true);
 }

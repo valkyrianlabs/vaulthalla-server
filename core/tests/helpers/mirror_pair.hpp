@@ -90,6 +90,9 @@ protected:
     // The derived fixture's SetUpTestSuite calls this with its suite's database name.
     static void setUpPair(const char* suite) {
         if (!setUpDbSuite(suite)) return;
+        // The protected principals as the daemon leaves them at every start (main.cpp): a server that becomes a vault's
+        // core with nobody acting gives it to its protected `admin` (MirrorVaults::homeOwner).
+        vh::seed::reconcileSystemPrincipals();
         // This server's peer wrap key, made before any linked server pins it (as the first pairing does): a suite
         // that delivers keys over the link wraps them to it.
         (void)vh::peer::keys::wrapPublicKey();
@@ -130,6 +133,13 @@ protected:
     template <class T>
     static T one(const std::string& statement) {
         return db::Transactions::exec("ms one", [&](pqxx::work& txn) { return txn.exec(statement).one_field().as<T>(); });
+    }
+
+    // The vault's owner as "<id>:<remote>:<home node>:<home id>" (home node and id empty for a local account).
+    static std::string ownerFacts(const uint32_t vaultId) {
+        return one<std::string>("SELECT u.id::text || ':' || u.remote::text || ':' || COALESCE(u.home_node, '') || ':' || "
+                                "COALESCE(u.home_id::text, '') FROM vault v JOIN users u ON u.id = v.owner_id "
+                                "WHERE v.id = " + std::to_string(vaultId));
     }
 
     static EnginePtr localVault(const std::string& prefix) {

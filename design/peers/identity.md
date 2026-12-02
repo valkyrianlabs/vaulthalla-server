@@ -194,6 +194,16 @@ version's design.
 
 - **Owner.** One owner, the vault's owner on its core, named by `(home_node, home_id)`. `vault.owner_id` on the
   mirror points at the local row for it, a remote account if the person has no account there.
+  On the core it is always a local account (Cooper, 2026-12-02). A server that becomes the core (take over, planned
+  switch) gives the vault one in the same transaction: the account named in the take over, else the current owner if
+  it is local and active, else the person taking over, else (a switch the other server decided) the built-in `admin`
+  (`MirrorVaults::homeOwner`; detach resolves the same way, `ops::mirrors::homeOwner`). A name that owner holds
+  already refuses before anything changes (a switch is abandoned at its prepare). The change is the new term's first
+  logged change, so the old core, once it follows, shows that account as the owner, a remote account there.
+  A relink that makes this server the core does the same in the transaction that prepares the core (the person
+  relinking acts there; on the server that approved, its approver), checked before either server changes anything
+  (`mirror_owner_name_taken`); the core's first copy carries the owner to the mirror. Detach refuses a name the new
+  owner holds already, before anything changes.
 - **Access list.** `vault_role_assignments` and `vault_permission_overrides` for a mirrored vault are shared vault
   state, identical on both servers. An access-list entry travels as the person plus the role that person has on the
   core, by name and with its actual permissions; the mirror stores what it was told for that vault and never matches

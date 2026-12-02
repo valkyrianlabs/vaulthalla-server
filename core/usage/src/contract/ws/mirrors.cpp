@@ -407,10 +407,15 @@ std::vector<WsCommandUsage> mirrorCommands() {
                        "old core's return); changes made here and still pending become ordinary changes, held ones stay "
                        "listed. Refused while the core answers (mirror_core_reachable: use mirror.switch). Also the way "
                        "out of a planned switch whose core never came back. `confirm` is the vault's name, typed. "
-                       "Super admins, or holders of admin.mirror.takeover (Take over as core); the data.destroy "
-                       "step-up in the console; audited mirror.takeover.",
+                       "In the same transaction the vault becomes owned by an account of this server: `owner`, else "
+                       "its owner when that is an active account here already, else the caller (conflict, nothing "
+                       "changed, when that account owns a vault of the same name). Super admins, or holders of "
+                       "admin.mirror.takeover (Take over as core); the data.destroy step-up in the console; audited "
+                       "mirror.takeover.",
         .payload = {mcVaultIdField(),
-                    str("confirm").gen(gen::ref("vault", {"name"})).desc("The vault's name, typed exactly.")},
+                    str("confirm").gen(gen::ref("vault", {"name"})).desc("The vault's name, typed exactly."),
+                    str("owner").opt().nullable().gen(gen::ref("user", {"name"}))
+                        .desc("The owner here: a sign-in account here, by number or name.")},
         .response = {uinteger("id"), uinteger("vault_id"), uinteger("peer_id").desc("The old core."),
                      uinteger("from_term"), uinteger("term").desc("This server's term as the core."),
                      object("fork", "", {uinteger("term"), uinteger("seq"), str("digest"), integer("entries")})
@@ -421,7 +426,10 @@ std::vector<WsCommandUsage> mirrorCommands() {
                      object("by", "", {integer("id").nullable(), str("name")}), uinteger("created_at"),
                      integer("settled_at").nullable(), str("settled_how").nullable(),
                      object("detail").desc("The fork base's own digest and whether it is the fork point's."),
-                     str("warning"), boolean("fork_base_matches")},
+                     str("warning"), boolean("fork_base_matches"),
+                     uinteger("owner_id").desc("The vault's owner here now: an account of this server."),
+                     integer("previous_owner").nullable().desc("Its owner before (the old core's person, a remote "
+                                                               "account here, when it changed).")},
         .refusal_codes = mcMirrorRefusals({"mirror_not_mirror", "mirror_orphaned", "mirror_first_copy", "mirror_diverged",
                                            "mirror_core_reachable", "mirror_name_mismatch"}),
         .client_timeout = kDefaultTimeout,

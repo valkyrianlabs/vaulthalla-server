@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'dc37283d98d06b91f10f2e2ffc4aade3d9e50b52bff317dca08d3ad948ab344e'
+export const WS_CONTRACT_HASH = '142f334b0c311d53e62f7fcdad8e8eb0510971ee78d2fa226d5b5ccc50091f09'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '86b453c0bd4763f1ec11edc30e900ba4dad3e9f0fc21d9e7757ce6cf5e52ed5b'
@@ -6032,9 +6032,10 @@ export interface WsContract {
    * core, which is told when it is reachable. One transaction: the mirror record goes (no gate, no backstop),
    * pending changes become ordinary local changes, held changes stay listed, files whose contents never
    * arrived stay marked missing, the linked server's role goes. Nothing is deleted on either server; no
-   * bucket is touched. The vault keeps the original's uid and keys until the re-key pass. No step-up; the
-   * console asks for the vault's name (confirm_name). Super admins, or holders of admin.mirror.detach;
-   * audited mirror.detach.
+   * bucket is touched. The vault keeps the original's uid and keys until the re-key pass. Refused (conflict),
+   * nothing changed, when the new owner already owns a vault of the same name. No step-up; the console asks
+   * for the vault's name (confirm_name). Super admins, or holders of admin.mirror.detach; audited
+   * mirror.detach.
    */
   'mirror.detach': {
     payload: { vault_id: number; owner?: string | null; confirm_name?: string | null }
@@ -6645,7 +6646,10 @@ export interface WsContract {
    * Nothing is dropped: what leaves a tree is a held change with its bytes, a conflict copy, or in the core's
    * trash. The detach, take over and rejoin records it resolves settle. Refused when either tree changed
    * since it was compared (mirror_relink_stale), and while either server has pending changes, a switch, a
-   * start or a copy running, or is deleting the vault. `confirm` is the vault's name, typed. Nothing changes
+   * start or a copy running, or is deleting the vault. The server that becomes the core gives the vault an
+   * owner of its own (its owner when that is an active account there, else the person relinking there: the
+   * caller here, the approver on the other server); refused (mirror_owner_name_taken) before anything changes
+   * when that account owns a vault of the same name. `confirm` is the vault's name, typed. Nothing changes
    * before the other server's super admin approved the outcome: the first call proposes it (relink phase
    * proposed, awaiting the other server's approval) and it is carried out once approved (this server's
    * follower, or this command again); with keep, each step waits as mirror.relink.compare does. Answers
@@ -6773,8 +6777,11 @@ export interface WsContract {
    * Approves the outcome a linked server proposed for its relink of the vault: which server becomes the core,
    * the mode, and what this vault gains and loses (entries replaced or removed here, kept as held changes or
    * conflict copies). The other server then carries it out; this server prepares only that plan (the same
-   * hash and counts, its tree unchanged): a changed plan or tree voids the approval. `confirm` is the vault's
-   * name, typed. Super admins, people only; the keys step-up in the console; audited on both servers.
+   * hash and counts, its tree unchanged): a changed plan or tree voids the approval. When this server becomes
+   * the core, its owner is an account of this server (its owner when that is an active account here, else the
+   * approver): refused (mirror_owner_name_taken), nothing changed, when that account owns a vault of the same
+   * name. `confirm` is the vault's name, typed. Super admins, people only; the keys step-up in the console;
+   * audited on both servers.
    */
   'mirror.relink.approve': {
     payload: { vault_id: number; confirm: string }
@@ -7375,11 +7382,14 @@ export interface WsContract {
    * its tree as the old core last confirmed it as the fork base (kept for the old core's return); changes
    * made here and still pending become ordinary changes, held ones stay listed. Refused while the core
    * answers (mirror_core_reachable: use mirror.switch). Also the way out of a planned switch whose core never
-   * came back. `confirm` is the vault's name, typed. Super admins, or holders of admin.mirror.takeover (Take
-   * over as core); the data.destroy step-up in the console; audited mirror.takeover.
+   * came back. `confirm` is the vault's name, typed. In the same transaction the vault becomes owned by an
+   * account of this server: `owner`, else its owner when that is an active account here already, else the
+   * caller (conflict, nothing changed, when that account owns a vault of the same name). Super admins, or
+   * holders of admin.mirror.takeover (Take over as core); the data.destroy step-up in the console; audited
+   * mirror.takeover.
    */
   'mirror.takeover': {
-    payload: { vault_id: number; confirm: string }
+    payload: { vault_id: number; confirm: string; owner?: string | null }
     response: {
       id: number
       vault_id: number
@@ -7398,6 +7408,8 @@ export interface WsContract {
       detail: object
       warning: string
       fork_base_matches: boolean
+      owner_id: number
+      previous_owner: number | null
     }
   }
   /**
@@ -7940,7 +7952,8 @@ export interface WsContract {
    * approve: which server becomes the core and the mode (seen from this server), what each server gains and
    * loses, both digests and the plan's hash. The same outcome again keeps an approval; another one voids it.
    * withdraw: the proposal (and an approval) is void. Refused when this server's tree changed since it was
-   * compared.
+   * compared, and (the approved outcome asked again before it is carried out) when this server becomes the
+   * core and its new owner holds a vault of the same name (mirror_owner_name_taken).
    */
   'peer.mirror.relink.propose': {
     payload: {
