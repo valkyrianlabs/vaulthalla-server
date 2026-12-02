@@ -171,9 +171,11 @@ code from your authenticator app. The changes are grouped into *families*:
 An identity check asks a person to prove again who they are before a protected vault's files open. It hardens
 vaults that hold sensitive data and keeps AI agents out of them. It is off by default.
 
-- **Protect one vault:** `vh vault identity set finance --required on` (or `vault.identity.set` in the console's API).
-  **Protect every vault:** set `auth.identity_check.all_vaults: true` under `auth` in `config.yaml` or in
-  **Settings**. Super admins are asked too.
+- **Protect one vault:** in the web console, open the vault, then **Settings › Identity check** and turn on
+  **Require an identity check to open this vault** (the confirmation lists the gateway keys and share links it will
+  cut off). From the shell: `vh vault identity set finance --required on`.
+  **Protect every vault:** **Settings › Security › Identity checks before protected vaults open** (with the idle
+  period), or `auth.identity_check.all_vaults: true` under `auth` in `config.yaml`. Super admins are asked too.
 - **Answering it:** in the web console, the same dialog as a step-up (a passkey, your password with an authenticator
   code, or your password alone when the account has no second factor and doesn't need one). On a paired Mac, Touch ID
   with its approval key, or an approval in the web console. One check opens every protected vault for that sign-in
@@ -181,12 +183,17 @@ vaults that hold sensitive data and keeps AI agents out of them. It is off by de
   by default, 60 to 86400), the Mac locks, or you sign out.
 - **Wrong answers** never sign you out: after five within 15 minutes, identity checks pause for 15 minutes.
   Dismissing the dialog is recorded too. Everything is in the audit trail (`auth.identity.*`, `vault.identity.set`).
+- **Locked and unlocked:** the vault list, the vault's header and the file browser show **Locked**, or **Unlocked**
+  with the time left; **Lock now** ends the check for every protected vault of that sign-in. Cancelling the dialog
+  (or going back) leaves you signed in and returns to the previous page.
 - **Who can't open a protected vault:** agents (`/mcp`, `vh mcp`, scoped devices) get
   `identity_check_required_person`; the local `vh fs` commands say to use the web console or the desktop app; the
   FUSE mount hides the vault. The vault still appears in vault lists, with its lock state.
 - **S3 gateway and share links** can't ask a person, so they are refused on a protected vault unless you allow them
-  (`--allow-s3 on`, `--allow-shares on`). Wherever they are configured or listed for a protected vault you'll see the
-  warning that they bypass the identity check.
+  (**Allow the S3 gateway** and **Allow share links** under the vault's **Settings › Identity check**, or
+  `--allow-s3 on`, `--allow-shares on`). Wherever they are configured or listed for a protected vault (the S3 gateway
+  page, the vault's **Gateway** and **Shares** tabs, the share dialog) you'll see the warning that they bypass the
+  identity check.
 - **Turning a check off** (or allowing S3 or share links, or turning `all_vaults` off) needs a session that just passed
   an identity check; the local `vh` CLI may do it. The answer lists the gateway credentials and share links a change
   cut off.

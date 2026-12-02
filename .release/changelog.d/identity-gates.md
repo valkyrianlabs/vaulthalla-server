@@ -7,3 +7,9 @@
 - New ws commands auth.identity.status, auth.identity.lock, auth.stepup.cancel, vault.identity.status,
   vault.identity.set; vaults carry identity_check; the device approval key may answer identity; vh vault identity
   status|set. Wrong identity answers pause checks (identity_check_paused) instead of revoking the session.
+- Change-journal pushes for a protected vault go only to sessions identity verified at the moment of the push (they
+  stop on lock or idle expiry); vault.identity.status lists what turning the check on would cut off.
+- Web console: the identity check in place when a protected vault opens (cancel returns to the previous page and
+  keeps the session), lock state and Lock now in vault lists and headers, a vault Identity check settings section, the
+  node-wide switch and idle period under Settings > Security, and the server's bypass warnings on S3 gateway and
+  share-link screens.
