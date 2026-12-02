@@ -1980,8 +1980,13 @@ TEST_F(SqlDeployerHistoryDb, ApprovalKeyReplaceMigration174IsAdditiveAndIdempote
 TEST_F(SqlDeployerHistoryDb, VaultIdentityCheckMigration178IsAdditiveAndIdempotent) {
     inRolledBackTxn([](pqxx::work& txn) {
         const std::string file = "178_vault_identity_check.sql";
+        // 160's vault trigger, as a 177-era database has it, then the columns gone.
+        txn.exec("DROP TRIGGER IF EXISTS vh_mirror_track ON vault");
         for (const auto* column : {"require_identity_check", "identity_allow_s3", "identity_allow_shares"})
             txn.exec(std::string("ALTER TABLE vault DROP COLUMN IF EXISTS ") + column);
+        txn.exec("CREATE TRIGGER vh_mirror_track AFTER UPDATE ON vault FOR EACH ROW WHEN ((OLD.name, OLD.description, "
+                 "OLD.quota, OLD.owner_id, OLD.deleted_at) IS DISTINCT FROM (NEW.name, NEW.description, NEW.quota, "
+                 "NEW.owner_id, NEW.deleted_at)) EXECUTE FUNCTION vh_mirror_track_vault()");
         txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
         const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_178_owner', 'x') "
                                     "RETURNING id").one_field_ref().as<int>();
