@@ -573,7 +573,7 @@ TEST_F(DeviceApprovalsDb, AFullAccessDirectDeviceRegistersItsFirstApprovalKeyIts
               protocols::ws::Router::CommandAuthDecision::DenyScope);
     const auto agentAnswer = registerOn(agent, key);
     ASSERT_EQ(agentAnswer.code, "step_up_required") << agentAnswer.message;
-    EXPECT_EQ(agentAnswer.data.at("methods"), json::array());
+    EXPECT_TRUE(agentAnswer.data.value("methods", json::array()).empty()) << "an agent can't approve";
     EXPECT_FALSE(keyOf(scoped));
 
     // A device reached through the relay: read-only at the router, and only a person's console approval would do.

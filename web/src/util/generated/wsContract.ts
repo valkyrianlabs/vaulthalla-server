@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'afedc0b242706b9167978cc4c2d70bcc9d380dc44e7134ee121f75955957fd13'
+export const WS_CONTRACT_HASH = '8edd0cda73a2bfadbf32b6561fdcbe85e0051a5fbc33af33091270833eb77c4e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '07a98e92310428fae07dc4990e19083af7dd0e1b99470b87a24eb667321b0864'
@@ -4898,10 +4898,9 @@ export interface WsContract {
   }
   /**
    * Register this already-paired device's approval key (once per device): a P-256 SubjectPublicKeyInfo, 91
-   * bytes of DER, standard base64, not the connection's key. A person approves it in the web console: it
-   * answers step_up_required (device.trust, target device.approval.key.register:<device row>:<key SPKI
-   * SHA-256>) until a console approval (device.approval.request) for exactly that target. conflict: the
-   * device has (or had) a key, or the key is known here.
+   * bytes of DER, standard base64, not the connection's key. A full-access device connected directly
+   * registers its first key with no approval (outside a recovery cooldown). conflict: the device has (or had)
+   * a key (a new one is device.approval.key.replace), or the key is known here.
    */
   'device.approval.key.register': {
     payload: { public_key_spki_b64: string }
