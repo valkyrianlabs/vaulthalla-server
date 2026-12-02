@@ -11,7 +11,9 @@
 // up under the freeze; every interruption point (the prepare lost before it arrived, its answer lost, the mirror
 // prepared and the core's deadline passing, the decision taken and not told, the new core's answer lost, a stop of
 // either side between steps), each ending switched or with nothing changed on both, and never both accepting changes
-// as core (invariant 12); refusals (pending changes, contents not yet here, submissions queued on the core, a switch
+// as core (invariant 12); the new core's owner, no person acting there (Cooper, 2026-12-02: a vault whose core is this
+// server is owned by an account of this server): the copy's remote owner replaced by the built-in admin, audited, and a
+// name that admin holds already abandoning the switch at the prepare with nothing changed; refusals (pending changes, contents not yet here, submissions queued on the core, a switch
 // running, an orphaned copy, a vault with a remote, the link down) and a switch granted once the pending change
 // confirmed; the wire's not_found for another server; who may switch.
 
@@ -327,6 +329,51 @@ TEST_F(MirrorSwitchDbTest, ASwitchSwapsTheRolesInTheNextTermWithBothReadOnlyWhil
     EXPECT_TRUE(audit::Trail::instance()->flushNow());
     EXPECT_GE(one<int>("SELECT count(*)::int FROM audit_event WHERE action = 'mirror.switch' AND vault_id = " +
                        std::to_string(s.mirrorId)),
+              1);
+}
+
+// The new core's owner: no person acts on it (the core decided), so the copy's remote owner gives way to this server's
+// built-in protected admin, written as the new term's first change and audited with the switch. A name that admin holds
+// already is found at the prepare: the switch is abandoned there and nothing changes on either server.
+TEST_F(MirrorSwitchDbTest, TheNewCoreIsOwnedByItsBuiltInAdminAndANameTakenAbandonsTheSwitchAtThePrepare) {
+    auto s = settledPair();
+    Wire follow(s);
+    SwitchWire wire(s, follow);
+    const auto at = mirrorRow(s).position();
+    const auto digest = mirrorRow(s).digest;
+    const auto before = ownerFacts(s.mirrorId);
+    ASSERT_NE(before.find(":true:" + coreNode + ":"), std::string::npos) << before << ": the core's person, remote here";
+    const auto admin = one<std::string>("SELECT id::text FROM users WHERE name = 'admin' AND protected AND NOT remote");
+    ASSERT_EQ(admin, std::to_string(superUser->id));
+
+    const auto clash = ops::vaults::create(superUser, {.name = s.mirror->vault->name,
+                                                       .type = vault::model::VaultType::Local,
+                                                       .owner_id = superUser->id});
+    const auto refused = beginOnCore(s, wire);
+    drive(s, refused.id, wire);
+    const auto ended = onCore(s, [&] { return mq::Switches::get(refused.id); });
+    EXPECT_EQ(ended->phase, "abandoned");
+    EXPECT_EQ(ended->reason.value_or(""), "mirror_owner_name_taken");
+    EXPECT_NE(ended->detail.dump().find("already owns vault " + std::to_string(clash->id)), std::string::npos)
+        << ended->detail.dump();
+    expectNothingChanged(s, at, digest, "a name the new owner holds");
+    EXPECT_EQ(ownerFacts(s.mirrorId), before);
+
+    // Renamed: the switch goes through, the built-in admin owns the vault on its new core.
+    sql("UPDATE vault SET name = name || '-renamed' WHERE id = " + std::to_string(clash->id));
+    const auto begun = beginOnCore(s, wire);
+    drive(s, begun.id, wire);
+    expectSwitched(s, digest, "switched");
+    EXPECT_EQ(ownerFacts(s.mirrorId), admin + ":false::");
+    (void)mq::Log::sequence(s.mirrorId);
+    EXPECT_EQ(one<std::string>("SELECT term || ':' || seq || ':' || (state->'owner'->>'id') FROM vault_replication_log "
+                               "WHERE op = 'vault' AND vault_id = " + std::to_string(s.mirrorId) + " ORDER BY seq LIMIT 1"),
+              "2:1:" + admin);
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(one<int>("SELECT count(*)::int FROM audit_event WHERE action = 'mirror.switch' AND vault_id = " +
+                       std::to_string(s.mirrorId) + " AND details::jsonb->>'outcome' = 'switched' "
+                       "AND details::jsonb->>'owner' = '" + admin + "' "
+                       "AND details::jsonb->>'previous_owner' = '" + before.substr(0, before.find(':')) + "'"),
               1);
 }
 

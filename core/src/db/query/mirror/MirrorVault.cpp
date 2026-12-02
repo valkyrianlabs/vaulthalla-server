@@ -509,4 +509,69 @@ bool MirrorVaults::orphan(const uint32_t vaultId) {
     }));
 }
 
+MirrorVaults::HomeOwner MirrorVaults::homeOwner(pqxx::work& txn, const uint32_t vaultId,
+                                                const std::optional<uint32_t> owner,
+                                                const std::optional<uint32_t> person, const std::string& proceed) {
+    const auto v = txn.exec("SELECT v.name, v.owner_id, "
+                            "  (u.id IS NOT NULL AND NOT u.remote AND COALESCE(u.is_active, TRUE)) AS local_active "
+                            "FROM vault v LEFT JOIN users u ON u.id = v.owner_id WHERE v.id = $1 FOR UPDATE OF v",
+                            pqxx::params{vaultId});
+    if (v.empty()) throw ops::NotFound("no vault with ID " + std::to_string(vaultId));
+    const auto name = v[0]["name"].as<std::string>();
+    HomeOwner out;
+    if (!v[0]["owner_id"].is_null()) out.previous = v[0]["owner_id"].as<uint32_t>();
+    if (owner) {
+        const auto u = txn.exec("SELECT name, remote, COALESCE(is_active, TRUE) AS active FROM users WHERE id = $1",
+                                pqxx::params{*owner});
+        if (u.empty()) throw ops::NotFound("no account " + std::to_string(*owner) + " on this server");
+        if (u[0]["remote"].as<bool>())
+            throw ops::Invalid("a vault on this server is owned by an account on this server: " +
+                               u[0]["name"].as<std::string>() + " belongs to another server");
+        if (!u[0]["active"].as<bool>())
+            throw ops::Invalid("account '" + u[0]["name"].as<std::string>() + "' is deactivated: choose an active account");
+        out.owner = *owner;
+    } else if (v[0]["local_active"].as<bool>()) {
+        out.owner = *out.previous;
+    } else if (const auto p = person ? txn.exec("SELECT id FROM users WHERE id = $1 AND NOT remote "
+                                                "AND COALESCE(is_active, TRUE)",
+                                                pqxx::params{*person})
+                                     : pqxx::result{};
+               !p.empty()) {
+        out.owner = p[0][0].as<uint32_t>();
+    } else {
+        // No person acts: the server's own built-in admin (protected, never remote or system-only; seed_db).
+        const auto admin = txn.exec("SELECT id FROM users WHERE name = 'admin' AND protected AND NOT system_only "
+                                    "AND NOT remote");
+        if (admin.empty())
+            throw ops::Conflict("vault " + std::to_string(vaultId) + " ('" + name + "') needs an owner of this server "
+                                "and this server has no built-in admin account");
+        out.owner = admin[0][0].as<uint32_t>();
+    }
+    if (!out.changed()) return out;
+    // A name stays one vault's per owner (ops::vaults: create, update, transfer), deleted vaults' names included.
+    const auto clash = txn.exec("SELECT v.id, u.name FROM vault v JOIN users u ON u.id = v.owner_id "
+                                "WHERE v.name = $1 AND v.owner_id = $2 AND v.id <> $3 ORDER BY v.id LIMIT 1",
+                                pqxx::params{name, out.owner, vaultId});
+    if (!clash.empty())
+        throw ops::Conflict("vault " + std::to_string(vaultId) + " ('" + name + "') would be owned here by '" +
+                            clash[0][1].as<std::string>() + "', who already owns vault " +
+                            std::to_string(clash[0][0].as<uint32_t>()) + " of the same name: rename vault " +
+                            std::to_string(clash[0][0].as<uint32_t>()) + proceed);
+    return out;
+}
+
+MirrorVaults::HomeOwner MirrorVaults::homeOwner(const uint32_t vaultId, const std::optional<uint32_t> owner,
+                                                const std::optional<uint32_t> person, const std::string& proceed) {
+    return Transactions::exec("mirror::MirrorVaults::homeOwner",
+                              [&](pqxx::work& txn) { return homeOwner(txn, vaultId, owner, person, proceed); });
+}
+
+void MirrorVaults::setHomeOwner(pqxx::work& txn, const uint32_t vaultId, const HomeOwner& home,
+                                const std::optional<uint32_t> actorId) {
+    if (!home.changed()) return;
+    if (actorId) txn.exec("SELECT set_config('vh.actor', $1, true)", pqxx::params{std::to_string(*actorId)});
+    txn.exec("UPDATE vault SET owner_id = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+             pqxx::params{vaultId, home.owner});
+}
+
 }

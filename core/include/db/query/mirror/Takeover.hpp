@@ -53,13 +53,19 @@ public:
     // (their rows and dirty entries go; held changes stay); the entry hashes and the digest are taken again from the
     // tables (the tree as it is now, the person's changes in it); the row becomes the vault's `core` in term + 1, live,
     // its log from (term + 1, 1), its baseline position (term + 1, 0) at that digest, the grant gone; the start's offer
-    // changes side. Returns the record and the pending rows' ids (their sealed bytes are dropped after the commit).
+    // changes side. The vault's owner becomes an account of this server (MirrorVaults::homeOwner with `owner` and the
+    // person `byId`: a name
+    // the new owner holds already refuses before anything is written, ops::Conflict), written once the row is the
+    // core's, so it is the new term's first logged change. Returns the record, the owner (before and after) and the
+    // pending rows' ids (their sealed bytes are dropped after the commit).
     struct Taken {
         Takeover takeover{};
         std::vector<uint64_t> pending_ids{};
         bool fork_base_matches{false};   // the fork base's digest is the fork point's
+        MirrorVaults::HomeOwner owner{};
     };
-    static Taken take(uint32_t vaultId, std::optional<uint32_t> byId, const std::string& byName, uint32_t contentsMissing);
+    static Taken take(uint32_t vaultId, std::optional<uint32_t> byId, const std::string& byName, uint32_t contentsMissing,
+                      std::optional<uint32_t> owner);
 
     [[nodiscard]] static std::optional<Takeover> get(uint64_t id);
     // The vault's take over not yet settled, and its newest whatever it is.

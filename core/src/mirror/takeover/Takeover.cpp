@@ -28,7 +28,7 @@ namespace mq = vh::db::query::mirror;
 using json = nlohmann::json;
 
 json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t actorId, const std::string& actorName,
-          vh::mirror::follow::Transport& transport) {
+          vh::mirror::follow::Transport& transport, const std::optional<uint32_t> owner) {
     const auto mv = mq::MirrorVaults::get(vaultId);
     if (!mv) throw vh::ops::NotFound("vault " + std::to_string(vaultId) + " is not mirrored");
     if (mv->role == "core") throw vh::ops::Refused("mirror_not_mirror", "this server is the vault's core already");
@@ -61,7 +61,7 @@ json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t
     {
         // No change made here is half recorded, and no group from the core is half applied, while it is promoted.
         std::scoped_lock local(vh::mirror::submit::vaultMutex(vaultId));
-        taken = mq::Takeovers::take(vaultId, actorId, actorName, static_cast<uint32_t>(missing));
+        taken = mq::Takeovers::take(vaultId, actorId, actorName, static_cast<uint32_t>(missing), owner);
     }
     // The pending changes' sealed bytes: the files hold them now (ordinary local changes).
     for (const auto id : taken.pending_ids)
@@ -82,11 +82,17 @@ json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t
                                {"contents_missing", t.contents_missing}, {"fork_base_matches", taken.fork_base_matches},
                                {"was", mv->state}, {"core_deleting", coreDeleting},
                                {"core_deletion", coreDeleting && mv->stop_detail.is_object() ? mv->stop_detail
-                                                                                              : json(nullptr)}}},
+                                                                                              : json(nullptr)},
+                               {"owner", taken.owner.owner},
+                               {"previous_owner", taken.owner.previous ? json(*taken.owner.previous) : json(nullptr)}}},
                   fmt::format("[mirror] {} took over as the core of vault {} in term {} (its core was linked server {}; "
-                              "fork point ({}, {})): {}",
+                              "fork point ({}, {}); owner {}{}): {}",
                               actorName.empty() ? std::string("someone") : actorName, vaultId, t.term, t.peer_id,
-                              t.from_term, t.fork_seq, warning),
+                              t.from_term, t.fork_seq, taken.owner.owner,
+                              taken.owner.changed() && taken.owner.previous
+                                  ? fmt::format(", was {}", *taken.owner.previous)
+                                  : std::string(),
+                              warning),
                   spdlog::level::warn);
     if (!taken.fork_base_matches)
         vh::log::Registry::sync()->warn("[MirrorTakeover] Vault {}: the fork base's digest is not the fork point's "
@@ -96,6 +102,8 @@ json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t
     auto out = toJson(t);
     out["warning"] = warning;
     out["fork_base_matches"] = taken.fork_base_matches;
+    out["owner_id"] = taken.owner.owner;
+    out["previous_owner"] = taken.owner.previous ? json(*taken.owner.previous) : json(nullptr);
     return out;
 }
 

@@ -641,12 +641,15 @@ void requireTakeover(const Actor& actor, const std::string& what) {
                                          what));
 }
 
-nlohmann::json takeover(const Actor& actor, const uint32_t vaultId, const std::string& confirmName) {
+nlohmann::json takeover(const Actor& actor, const uint32_t vaultId, const std::string& confirmName,
+                        const std::optional<std::string>& owner) {
     requireTakeover(actor, "take over as a mirrored vault's core");
-    (void)ops_mirrors_detail::liveVault(vaultId);
+    const auto vault = ops_mirrors_detail::liveVault(vaultId);
+    // Its home is this server from here on: owned by an account of this server, resolved as detach resolves it.
+    const auto home = homeOwner(actor, vault->owner_id, owner, true);
     auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.takeover:" + std::to_string(vaultId));
     return vh::mirror::takeover::take(vaultId, confirmName, actor->id, actor->name(),
-                                      *vh::mirror::follow::linkTransport());
+                                      *vh::mirror::follow::linkTransport(), home->id);
 }
 
 // ---- held changes ------------------------------------------------------------------------------------------------------

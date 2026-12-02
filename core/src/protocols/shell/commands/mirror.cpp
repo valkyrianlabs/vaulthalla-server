@@ -589,16 +589,17 @@ CommandResult handleTakeover(const CommandCall& call) {
     const auto confirm = optVal(call, "confirm");
     if (!confirm || confirm->empty()) return invalid("mirror takeover: type the vault's name with --confirm <name>");
     return runMirrorOp(
-        "mirror takeover", [&] { return mirrors::takeover(call.user, static_cast<uint32_t>(*vault), *confirm); },
+        "mirror takeover",
+        [&] { return mirrors::takeover(call.user, static_cast<uint32_t>(*vault), *confirm, optVal(call, "owner")); },
         [&](const nlohmann::json& r) {
             if (json) return mirrorPretty(r);
             const auto fork = r.value("fork", nlohmann::json::object());
-            return fmt::format("This server is vault {}'s core now (term {}; fork point ({}, {})). {} pending change(s) "
-                               "became ordinary changes here, {} held change(s) stay listed, {} file(s) whose contents "
-                               "never arrived. Warning: {}.\n",
+            return fmt::format("This server is vault {}'s core now (term {}; fork point ({}, {})), owned here by "
+                               "account {}. {} pending change(s) became ordinary changes here, {} held change(s) stay "
+                               "listed, {} file(s) whose contents never arrived. Warning: {}.\n",
                                *vault, r.value("term", uint64_t{0}), fork.value("term", uint64_t{0}),
-                               fork.value("seq", uint64_t{0}), r.value("pending_made_local", 0u), r.value("held", 0u),
-                               r.value("contents_missing", 0u), r.value("warning", std::string{}));
+                               fork.value("seq", uint64_t{0}), r.value("owner_id", 0u), r.value("pending_made_local", 0u),
+                               r.value("held", 0u), r.value("contents_missing", 0u), r.value("warning", std::string{}));
         });
 }
 

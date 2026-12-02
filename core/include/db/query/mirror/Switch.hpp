@@ -134,8 +134,13 @@ public:
     // The decision `switched` on the mirror, in one transaction under the row's lock: only while the row is this
     // switch's switching mirror at the position prepared. The row becomes the vault's `core` in term + 1 (live, its log
     // starting at (term + 1, 1), its baseline position (term + 1, 0) with its digest, the grant gone), the start's offer
-    // changes side; the switch is `switched`. "" or the reason it could not.
+    // changes side; the switch is `switched`. The vault's owner becomes an account of this server (MirrorVaults::homeOwner
+    // without a person: the current owner when it is a local, active account, else the built-in admin), written once
+    // the row is the core's so it is the new term's first logged change; a name that owner holds already is a reason
+    // it could not, before anything is written. "" or the reason it could not.
     static std::string becomeCore(uint64_t id);
+    // What a person does about a name the switch's new owner holds already (MirrorVaults::homeOwner's `proceed`).
+    static constexpr const char* kOwnerProceed = ", then switch again";
     // The decision `abandoned` on the mirror (or a switch this server can't go on with): a row still switching for it
     // goes live again; the switch is `abandoned`. False when it had ended already.
     static bool abandonMirror(uint64_t id, const std::string& reason, const nlohmann::json& detail = nlohmann::json::object());

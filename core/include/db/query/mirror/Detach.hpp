@@ -87,9 +87,13 @@ public:
     // says, the owner is set, the mirror's offer of the vault ends `detached` (to be told when `tell_core`), and the
     // detach is recorded (side mirror). A core row (detachable) is taken the same way: its open take over and rejoin
     // settle `ended` and the fork base goes with the row (MirrorVaults::remove), its offer ends `detached` on the
-    // mirror's side so the other server is told. ops::Conflict when the vault is not held here (or no longer). Republishes
-    // nothing: the caller does (rbac::mirrored, mirror::access) once it returns.
+    // mirror's side so the other server is told. ops::Conflict when the vault is not held here (or no longer), and when
+    // the owner already owns another vault of this vault's name (MirrorVaults::homeOwner's sentence naming both, with
+    // kOwnerProceed), before anything is written. Republishes nothing: the caller does (rbac::mirrored, mirror::access)
+    // once it returns.
     static DetachOutcome detach(const DetachInput& in);
+    // What a person does about a name the detach's owner holds already (MirrorVaults::homeOwner's `proceed`).
+    static constexpr const char* kOwnerProceed = " or name another owner (--owner <account>), then detach again";
 
     // The core was told its mirror detached the vault (peer.mirror.detached): recorded once per vault and peer.
     static DetachRecord recordCore(uint32_t vaultId, uint32_t peerId, Position fork, uint64_t missing);

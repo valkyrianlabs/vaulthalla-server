@@ -22,6 +22,13 @@
 // of missing files are shown only to such a person.
 namespace vh::ops::mirrors {
 
+// The account that owns a vault once this server is its home (detach, take over; Cooper, 2026-12-02: a vault whose
+// home is this server is owned by an account of this server): `named` when given (a sign-in account here, by number or
+// name; never a remote or deactivated account: Invalid, NotFound), else the current owner when `keepCurrent` and it is
+// a local, active account, else the person acting.
+[[nodiscard]] std::shared_ptr<identities::User> homeOwner(const Actor& actor, uint32_t currentOwnerId,
+                                                          const std::optional<std::string>& named, bool keepCurrent);
+
 // Throws Refused/Denied unless `actor` may detach mirrored vaults here.
 void requireDetacher(const Actor& actor, const std::string& what);
 // Whether `actor` may (no throw; agents and scoped sessions answer false).

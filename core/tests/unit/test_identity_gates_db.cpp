@@ -33,8 +33,10 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <paths.h>
 
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -49,8 +51,22 @@ class IdentityGatesDb : public vh::test::db::Suite {
 protected:
     AuthRuntime auth_{{.level = mfa::policy::Level::Optional}};
 
-    static void SetUpTestSuite() { (void)setUpDbSuite("identity_gates"); }
-    static void TearDownTestSuite() { tearDownDbSuite(); }
+    static void SetUpTestSuite() {
+        if (!setUpDbSuite("identity_gates")) return;
+        // Settings writes (ops::config::saveSettings) go to a private copy, never the tree's config.yaml: a real save
+        // rewrote deploy/config/config.yaml in the source tree and broke the tests that read the shipped file.
+        previousConfigPath = paths::configPath;
+        if (std::filesystem::exists(previousConfigPath))
+            std::filesystem::copy_file(previousConfigPath, root / "config.yaml",
+                                       std::filesystem::copy_options::overwrite_existing);
+        paths::configPath = root / "config.yaml";
+    }
+    static void TearDownTestSuite() {
+        if (skipTests) return;
+        paths::configPath = previousConfigPath;
+        tearDownDbSuite();
+    }
+    inline static std::filesystem::path previousConfigPath;
 
     std::shared_ptr<const vh::device::ServerIdentity> previousIdentity_;
 

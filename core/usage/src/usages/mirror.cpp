@@ -291,11 +291,19 @@ std::shared_ptr<CommandUsage> takeover(const std::weak_ptr<CommandUsage>& parent
                        "ordinary changes, held ones stay listed. The old core may hold changes this server never "
                        "received; when it returns, vh mirror relink brings the two back together. Refused while the core answers (use vh mirror "
                        "switch). Also the way out of a planned switch whose core never came back. Type the vault's name "
-                       "with --confirm. Super admins, or holders of admin.mirror.takeover (Take over as core); audited.";
+                       "with --confirm. The vault is owned by an account of this server from then on: --owner, or "
+                       "its owner if that is an active account here already, or you (refused, changing nothing, when "
+                       "that account owns a vault of the same name). Super admins, or holders of admin.mirror.takeover "
+                       "(Take over as core); audited.";
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("confirm", "The vault's name, typed exactly", "confirm", "name")};
+    cmd->optional = {Optional::ManyToOne("owner", "The owner here: a sign-in account here (default: its owner when that "
+                                                  "is an active account here, else you)",
+                                         {"owner"}, "user")};
     cmd->optional_flags = {jsonFlag};
-    cmd->examples = {{"vh mirror takeover 4 --confirm photos", "Make this server vault 4's core while its core is gone."}};
+    cmd->examples = {{"vh mirror takeover 4 --confirm photos", "Make this server vault 4's core while its core is gone."},
+                     {"vh mirror takeover 4 --confirm photos --owner alice",
+                      "Take over vault 4; alice owns it here."}};
     return cmd;
 }
 
