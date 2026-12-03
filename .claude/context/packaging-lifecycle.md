@@ -121,7 +121,8 @@ raw-`echo "[${PKG}]` guard in `test_maintainer_script_safety`.
   substitutes it inside comments too).
 - Units: upgrade → running core stopped, `try-restart` swtpm, `confirm_swtpm_serving_after_restart` (sockets, else
   AppArmor override + one start, else degraded), core started again, `try-restart` web; stopped units stay stopped
-  (+ start core if TPM just recovered). fresh/reinstall →
+  (+ start core if TPM just recovered). `/var/lib/vaulthalla/core_restart_pending` exists while the core is held
+  stopped, so a re-run after a configure that ended in between starts it. fresh/reinstall →
   explicit `enable` (no presets), bounded starts; core started only with a TPM backend and a DB credential (sealed or
   seed), and its ActiveState is reported 3s later.
 - nginx: `VH_SKIP_NGINX_CONFIG`/marker skip; **upgrades never create or re-enable the site** (only proceed when the

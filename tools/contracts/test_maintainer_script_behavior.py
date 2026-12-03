@@ -577,9 +577,11 @@ class PostinstUpgradeRestartBehaviorTests(unittest.TestCase):
         self.assertNotIn("--system stop vaulthalla.service", out)
         self.assertIn("try-restart vaulthalla-web.service", out)
 
-    def _upgrade_with_swtpm(self, sockets_ready: bool) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    def _upgrade_with_swtpm(self, sockets_ready: bool,
+                            core_state: str = "active") -> tuple[subprocess.CompletedProcess[str], list[str]]:
         for unit in ("vaulthalla.service", "vaulthalla-web.service", "vaulthalla-swtpm.service"):
             (self.h.log / f"unit-state.{unit}").write_text("active\n", encoding="utf-8")
+        (self.h.log / "unit-state.vaulthalla.service").write_text(core_state + "\n", encoding="utf-8")
         body = f"""
         POSTINST_ACTION=configure
         INSTALL_MODE=upgrade
@@ -607,6 +609,33 @@ class PostinstUpgradeRestartBehaviorTests(unittest.TestCase):
             "--system try-restart vaulthalla-web.service",
         ])
         self.assertIn("DEGRADED=\n", result.stdout + "\n")
+        self.assertFalse((self.h.state / "core_restart_pending").exists())
+
+    def test_a_configure_that_ends_while_the_daemon_is_stopped_starts_it_on_the_rerun(self) -> None:
+        for unit in ("vaulthalla.service", "vaulthalla-web.service", "vaulthalla-swtpm.service"):
+            (self.h.log / f"unit-state.{unit}").write_text("active\n", encoding="utf-8")
+        marker = self.h.state / "core_restart_pending"
+        # The first run ends right after the swtpm restart, with the daemon stopped (as a killed configure would).
+        first = self.h.run("""
+        POSTINST_ACTION=configure
+        INSTALL_MODE=upgrade
+        systemd_running() { return 0; }
+        core_start_blocker() { :; }
+        transition_unit_bounded() {
+            echo "--system $1 $2" >> "$VH_TEST_LOG/systemctl.argv"
+            [ "$1 $2" != "try-restart vaulthalla-swtpm.service" ] || exit 137
+        }
+        configure_systemd_units
+        """)
+        self.assertEqual(first.returncode, 137, first.stderr)
+        self.assertNotIn("--system start vaulthalla.service", self.h.read_log("systemctl.argv"))
+        self.assertTrue(marker.exists())
+
+        (self.h.log / "systemctl.argv").unlink()
+        result, transitions = self._upgrade_with_swtpm(sockets_ready=True, core_state="inactive")
+        self.assertIn("--system start vaulthalla.service", transitions)
+        self.assertIn("DEGRADED=\n", result.stdout + "\n")
+        self.assertFalse(marker.exists())
 
     def test_swtpm_not_serving_its_sockets_after_the_restart_is_reported(self) -> None:
         result, transitions = self._upgrade_with_swtpm(sockets_ready=False)

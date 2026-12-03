@@ -1790,6 +1790,12 @@ configure_systemd_units() {
                 failed_before="${failed_before} ${unit}"
             fi
         done
+        # Present while this function holds the daemon stopped: a configure run that ended between the stop and the
+        # start below (a dropped session, a killed apt) left it, so the re-run starts the daemon it had stopped.
+        core_restart_marker="${STATE_DIR}/core_restart_pending"
+        if [ -f "$core_restart_marker" ]; then
+            CORE_EXPECTED_UP="1"
+        fi
         swtpm_was_running="0"
         case "$(unit_active_state "$SWTPM_SYSTEMD_UNIT")" in
             active|activating|reloading)
@@ -1800,6 +1806,7 @@ configure_systemd_units() {
         # sockets, so it never runs against a TPM endpoint that is gone or not there yet (the drop-in and the swtpm
         # unit change together). Units that were stopped stay stopped.
         if [ "$CORE_EXPECTED_UP" = "1" ]; then
+            : > "$core_restart_marker" 2>/dev/null || true
             transition_unit_bounded stop "$CORE_SYSTEMD_UNIT"
         fi
         transition_unit_bounded try-restart "$SWTPM_SYSTEMD_UNIT"
@@ -1810,6 +1817,7 @@ configure_systemd_units() {
         if [ "$CORE_EXPECTED_UP" = "1" ]; then
             transition_unit_bounded start "$CORE_SYSTEMD_UNIT"
         fi
+        rm -f "$core_restart_marker"
         transition_unit_bounded try-restart "$WEB_SYSTEMD_UNIT"
         SERVICE_STATUS="restarted active units"
         # try-restart leaves a stopped unit alone, which is right for an operator's 'systemctl stop'
