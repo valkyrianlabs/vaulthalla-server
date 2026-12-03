@@ -7,6 +7,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json_fwd.hpp>
@@ -81,11 +82,15 @@ struct Issued {
     Grant grant{};
     std::string ciphertext{};                // the ASCII-armored OpenPGP message (the only copy of the secrets)
     // One per recipient key that encrypts with a classical (not post-quantum) algorithm: the grant is protected only
-    // by that algorithm. Never a reason to refuse.
+    // by that algorithm; one when the gateway endpoint written into the grant is plain http:// to a host that is not
+    // loopback. Never a reason to refuse.
     std::vector<std::string> warnings{};
 };
 
 [[nodiscard]] Issued issue(const Actor& actor, const IssueRequest& request);
+// The warning for a grant naming `endpoint` as its gateway: set when it is plain http:// to a host that is not loopback
+// (recipients would reach the gateway without TLS).
+[[nodiscard]] std::optional<std::string> plaintextGatewayWarning(std::string_view endpoint);
 // Grants of one vault, or of every vault the actor may manage grants of.
 [[nodiscard]] std::vector<Grant> list(const Actor& actor, std::optional<uint32_t> vaultId, bool includeRevoked = false);
 [[nodiscard]] Grant get(const Actor& actor, const std::string& grantId);

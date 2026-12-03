@@ -126,6 +126,9 @@ vaults:
 
 Set `gateway_endpoint` to the HTTPS name clients reach the gateway by (the `--s3-domain` of `vh setup nginx`). Left
 empty, grants name the direct listener, `http://<s3_gateway.host>:<s3_gateway.port>`.
+When the endpoint a grant names is plain `http://` to a host that is not loopback, `issue` warns on standard error
+(in `warnings` with `--json`) and in the daemon log that recipients would reach the gateway without TLS. The grant is
+issued either way.
 
 ## The grant document
 
