@@ -80,6 +80,9 @@ struct IssueRequest {
 struct Issued {
     Grant grant{};
     std::string ciphertext{};                // the ASCII-armored OpenPGP message (the only copy of the secrets)
+    // One per recipient key that encrypts with a classical (not post-quantum) algorithm: the grant is protected only
+    // by that algorithm. Never a reason to refuse.
+    std::vector<std::string> warnings{};
 };
 
 [[nodiscard]] Issued issue(const Actor& actor, const IssueRequest& request);

@@ -78,6 +78,10 @@ vh vault keys export archive \
 
 If you omit `--recipient`, Vaulthalla warns and writes unencrypted JSON to the output file or stdout.
 
+With `--recipient`, the command also prints (and logs) a warning when the recipient's encryption key uses a classical
+algorithm, such as `cv25519` or RSA, that is not a post-quantum one: the export is then protected only by that key's
+algorithm. The export is written either way.
+
 Vaulthalla records every export of a vault's current key version. Deleting a vault whose key was never exported warns you, and deleting an S3 vault that keeps encrypted objects in its bucket asks you to accept that the data cannot be decrypted without the key. A key rotation makes earlier exports stale: export again.
 
 ### Every Key Version A Vault Still Needs
@@ -136,7 +140,8 @@ vh secret export db-password --recipient <gpg-fingerprint> --output db-password.
 vh secret export jwt-secret --recipient <gpg-fingerprint> --output jwt-secret.json.gpg
 ```
 
-When `--recipient` is used, provide `--output` so the encrypted result lands in a file.
+When `--recipient` is used, provide `--output` so the encrypted result lands in a file. The same warning as for
+`vh vault keys export` is printed when the recipient's encryption key is not a post-quantum one.
 
 ## Recovery Recipients
 

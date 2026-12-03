@@ -77,6 +77,9 @@ public:
         return r.out;
     }
 
+    // The keyring's home directory (what GNUPGHOME would name).
+    [[nodiscard]] const std::filesystem::path& home() const { return home_.path(); }
+
     // The plaintext, or nullopt when none of this keyring's secret keys opens the message.
     [[nodiscard]] std::optional<std::string> decrypt(const std::string& message) const {
         const auto r = run(base({"--pinentry-mode", "loopback", "--passphrase", "", "--decrypt"}), message);

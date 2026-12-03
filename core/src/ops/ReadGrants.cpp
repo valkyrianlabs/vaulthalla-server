@@ -474,8 +474,11 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
         std::vector<std::string> keys;
         for (const auto& r : recipients) keys.push_back(r.public_key);
         std::string ciphertext;
+        std::vector<std::string> warnings;
         try {
-            ciphertext = pgp::encrypt(plaintext, keys);
+            auto encrypted = pgp::encryptWithWarnings(plaintext, keys);
+            ciphertext = std::move(encrypted.message);
+            warnings = std::move(encrypted.warnings);
         } catch (const pgp::BadKey& e) {
             throw Refused("recipient_unusable", e.what());
         } catch (const pgp::Unavailable& e) {
@@ -488,7 +491,9 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
         grant.ciphertext = ciphertext;
         audited("vault.read_grant.issue", actor, grant,
                 "issued a read grant for vault " + std::to_string(vault->id) + (grant.gateway_only ? " (gateway only)" : ""));
-        return {.grant = std::move(grant), .ciphertext = std::move(ciphertext)};
+        for (const auto& w : warnings)
+            log::Registry::vaulthalla()->warn("[read-grants] read grant {} for vault {}: {}", grant.grant_id, vault->id, w);
+        return {.grant = std::move(grant), .ciphertext = std::move(ciphertext), .warnings = std::move(warnings)};
     } catch (...) {
         wipe(plaintext);
         const bool clean = rollBack();

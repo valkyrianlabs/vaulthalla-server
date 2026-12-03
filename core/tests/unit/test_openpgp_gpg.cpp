@@ -135,4 +135,66 @@ TEST_F(OpenPgpGpg, NothingIsLeftRunningOrOnDisk) {
     EXPECT_TRUE(slow.timed_out);
 }
 
+
+// Recipients with a classical encryption key get a plain warning; an export is never refused for it.
+TEST(OpenPgpAlgorithms, PostQuantumNamesAreRecognizedAndClassicalOnesWarned) {
+    for (const auto* pq : {"ky768_cv25519", "ky1024_cv448", "KY768_CV25519", "algorithm-8", "algorithm-35", "algorithm-36"})
+        EXPECT_TRUE(pgp::postQuantum(pq)) << pq;
+    for (const auto* classical : {"cv25519", "cv448", "rsa4096", "elg2048", "nistp256", "brainpoolP256r1", "algorithm-18", ""})
+        EXPECT_FALSE(pgp::postQuantum(classical)) << classical;
+
+    pgp::KeyInfo key;
+    key.fingerprint = "A6A1752984DFB0DB38DD235D2096C49D7A8F000A";
+    EXPECT_FALSE(pgp::classicalWarning(key).has_value()) << "no encryption key: nothing would be encrypted to it";
+    key.encryption_algorithms = {"ky768_cv25519"};
+    EXPECT_FALSE(pgp::classicalWarning(key).has_value());
+    key.encryption_algorithms = {"ky768_cv25519", "cv25519", "cv25519"};
+    const auto w = pgp::classicalWarning(key);
+    ASSERT_TRUE(w.has_value()) << "a classical subkey may be the one used";
+    EXPECT_NE(w->find("A6A1752984DFB0DB38DD235D2096C49D7A8F000A"), std::string::npos) << *w;
+    EXPECT_NE(w->find("encrypts with cv25519,"), std::string::npos) << "named once: " << *w;
+    EXPECT_NE(w->find("protected only by that key's algorithm"), std::string::npos) << *w;
+}
+
+TEST(OpenPgpAlgorithms, AListingNamesEachEncryptionSubkeysAlgorithm) {
+    // gpg --with-colons for an ed25519 key with an ML-KEM composite subkey (GnuPG 2.5) and an RSA key, by hand.
+    const std::string colons =
+        "pub:u:255:22:1111111111111111:1700000000:::u:::cESC:::::ed25519:::0:\n"
+        "fpr:::::::::A6A1752984DFB0DB38DD235D2096C49D7A8F000A:\n"
+        "uid:u::::1700000000::HASH::PQ test <pq@example.test>::::::::::0:\n"
+        "sub:u:768:8:2222222222222222:1700000000::::::e:::::ky768_cv25519::\n"
+        "fpr:::::::::B6A1752984DFB0DB38DD235D2096C49D7A8F000B:\n"
+        "pub:u:3072:1:3333333333333333:1700000000:::u:::escESC::::::::0:\n"
+        "fpr:::::::::C6A1752984DFB0DB38DD235D2096C49D7A8F000C:\n"
+        "sub:u:3072:1:4444444444444444:1700000000::::::e::::::::\n"
+        "fpr:::::::::D6A1752984DFB0DB38DD235D2096C49D7A8F000D:\n";
+    const auto listing = pgp::parseListing(colons);
+    EXPECT_FALSE(listing.secret);
+    ASSERT_EQ(listing.keys.size(), 2u);
+    EXPECT_EQ(listing.keys[0].encryption_algorithms, std::vector<std::string>{"ky768_cv25519"});
+    EXPECT_FALSE(pgp::classicalWarning(listing.keys[0]).has_value());
+    EXPECT_EQ(listing.keys[1].encryption_algorithms, (std::vector<std::string>{"rsa3072", "rsa3072"}));
+    EXPECT_TRUE(pgp::classicalWarning(listing.keys[1]).has_value());
+}
+
+TEST_F(OpenPgpGpg, AClassicalRecipientIsWarnedAboutAndStillEncryptedTo) {
+    const auto encrypted = pgp::encryptWithWarnings("secret", {keys->publicKey(sentinel)});
+    EXPECT_TRUE(encrypted.message.starts_with("-----BEGIN PGP MESSAGE-----")) << "never refused";
+    ASSERT_EQ(encrypted.warnings.size(), 1u);
+    EXPECT_NE(encrypted.warnings[0].find(sentinel), std::string::npos);
+    EXPECT_NE(encrypted.warnings[0].find("cv25519"), std::string::npos);
+
+    // The keyring gpg uses for `vh secret export --recipient` / `vh vault keys export --recipient`: GNUPGHOME.
+    const char* before = std::getenv("GNUPGHOME");
+    const std::optional<std::string> saved = before ? std::optional<std::string>(before) : std::nullopt;
+    ::setenv("GNUPGHOME", keys->home().c_str(), 1);
+    const auto byName = pgp::classicalWarnings("sentinel@example.test");
+    const auto unknown = pgp::classicalWarnings("nobody@example.test");
+    if (saved) ::setenv("GNUPGHOME", saved->c_str(), 1);
+    else ::unsetenv("GNUPGHOME");
+    ASSERT_EQ(byName.size(), 1u);
+    EXPECT_NE(byName[0].find(sentinel), std::string::npos);
+    EXPECT_TRUE(unknown.empty()) << "no key, no warning (gpg itself refuses such an export)";
+}
+
 }

@@ -321,19 +321,10 @@ TempHome::~TempHome() {
 
 // ---------------------------------------------------------------------------------------------------- keys
 
-KeyInfo inspect(const std::string& armored) {
-    if (armored.empty()) throw BadKey("no OpenPGP public key was given");
-    if (armored.size() > 1024 * 1024) throw BadKey("the OpenPGP key is larger than 1 MiB");
-    const auto exe = requireExecutable();
-    const TempHome home;
-    auto args = baseArgs(home.path());
-    for (const char* a : {"--with-colons", "--with-fingerprint", "--with-subkey-fingerprint", "--show-keys"})
-        args.emplace_back(a);
-    const auto r = run(exe, args, armored);
-    if (r.timed_out) throw BadKey("gpg did not answer in time while reading the key");
-
-    std::vector<KeyInfo> keys;
-    bool secret = false;
+Listing parseListing(const std::string& colons) {
+    Listing out;
+    auto& keys = out.keys;
+    auto& secret = out.secret;
     enum class Last { None, Primary, Sub } last = Last::None;
     struct Sub {
         std::string validity, caps, fpr, algorithm;
@@ -360,7 +351,7 @@ KeyInfo inspect(const std::string& armored) {
         subs.clear();
     };
 
-    std::istringstream lines(r.out);
+    std::istringstream lines(colons);
     std::string line;
     while (std::getline(lines, line)) {
         const auto f = split(line, ':');
@@ -393,6 +384,70 @@ KeyInfo inspect(const std::string& armored) {
     }
     finish();
 
+    return out;
+}
+
+bool postQuantum(const std::string_view algorithm) {
+    std::string a;
+    for (const char c : algorithm) a += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // GnuPG names its ML-KEM composites by their parts ("ky768_cv25519", "ky1024_cv448"); a listing without a curve
+    // field shows the bare algorithm id: GnuPG's 8, or 35/36 (ML-KEM-768+X25519, ML-KEM-1024+X448).
+    for (const char* part : {"ky768", "ky1024", "kyber", "mlkem", "ml-kem"})
+        if (a.find(part) != std::string::npos) return true;
+    return a == "algorithm-8" || a == "algorithm-35" || a == "algorithm-36";
+}
+
+std::optional<std::string> classicalWarning(const KeyInfo& key) {
+    std::vector<std::string> classical;
+    for (const auto& alg : key.encryption_algorithms)
+        if (!postQuantum(alg) && std::ranges::find(classical, alg) == classical.end()) classical.push_back(alg);
+    if (classical.empty()) return std::nullopt;
+    std::string names;
+    for (const auto& c : classical) names += (names.empty() ? "" : ", ") + c;
+    return "warning: OpenPGP key " + (key.fingerprint.empty() ? std::string("(unknown)") : key.fingerprint) +
+           " encrypts with " + names + ", which is not a post-quantum algorithm; this export is protected only by "
+           "that key's algorithm";
+}
+
+std::vector<std::string> classicalWarnings(const std::string& recipient) {
+    std::vector<std::string> out;
+    const auto exe = executable();
+    if (!exe) return out;
+    // The keyring gpg itself uses here: GNUPGHOME, else ~/.gnupg (run() passes no environment of ours).
+    std::optional<std::string> home;
+    if (const char* g = std::getenv("GNUPGHOME"); g && *g) home = g;
+    else if (const char* h = std::getenv("HOME"); h && *h) home = std::string(h) + "/.gnupg";
+    if (!home) return out;
+    const std::vector<std::string> args{"--homedir", *home, "--batch", "--no-tty", "--no-autostart", "--quiet",
+                                        "--no-auto-key-locate", "--no-auto-key-retrieve", "--with-colons",
+                                        "--with-fingerprint", "--with-subkey-fingerprint", "--list-keys", "--",
+                                        recipient};
+    try {
+        const auto r = run(*exe, args, {}, std::chrono::seconds(10));
+        if (r.timed_out || r.exit_code != 0) return out;
+        for (const auto& k : parseListing(r.out).keys)
+            if (const auto w = classicalWarning(k)) out.push_back(*w);
+    } catch (const std::exception&) {
+        // Only a warning is at stake: the export itself already succeeded or failed on its own.
+    }
+    return out;
+}
+
+KeyInfo inspect(const std::string& armored) {
+    if (armored.empty()) throw BadKey("no OpenPGP public key was given");
+    if (armored.size() > 1024 * 1024) throw BadKey("the OpenPGP key is larger than 1 MiB");
+    const auto exe = requireExecutable();
+    const TempHome home;
+    auto args = baseArgs(home.path());
+    for (const char* a : {"--with-colons", "--with-fingerprint", "--with-subkey-fingerprint", "--show-keys"})
+        args.emplace_back(a);
+    const auto r = run(exe, args, armored);
+    if (r.timed_out) throw BadKey("gpg did not answer in time while reading the key");
+
+    const auto listing = parseListing(r.out);
+    const bool secret = listing.secret;
+    auto keys = listing.keys;
+
     if (secret) throw BadKey("this is a secret key: give the recipient's public key only (gpg --export --armor <fingerprint>)");
     if (keys.empty())
         throw BadKey("no OpenPGP public key found" + (r.err.empty() ? std::string{} : " (" + gpgMessage(r.err) + ")"));
@@ -408,8 +463,17 @@ void requireEncryptable(const KeyInfo& key) {
 }
 
 std::string encrypt(const std::string_view plaintext, const std::vector<std::string>& armoredKeys) {
+    return encryptWithWarnings(plaintext, armoredKeys).message;
+}
+
+Encrypted encryptWithWarnings(const std::string_view plaintext, const std::vector<std::string>& armoredKeys) {
     if (armoredKeys.empty()) throw BadKey("an OpenPGP message needs at least one recipient");
-    for (const auto& k : armoredKeys) requireEncryptable(inspect(k));
+    Encrypted out;
+    for (const auto& k : armoredKeys) {
+        const auto info = inspect(k);
+        requireEncryptable(info);
+        if (auto w = classicalWarning(info)) out.warnings.push_back(std::move(*w));
+    }
 
     const auto exe = requireExecutable();
     const TempHome home;
@@ -431,7 +495,8 @@ std::string encrypt(const std::string_view plaintext, const std::vector<std::str
     if (r.timed_out) throw BadKey("gpg did not finish encrypting in time");
     if (r.exit_code != 0 || !r.out.starts_with("-----BEGIN PGP MESSAGE-----"))
         throw BadKey("gpg could not encrypt to the recipient keys: " + gpgMessage(r.err));
-    return r.out;
+    out.message = r.out;
+    return out;
 }
 
 }

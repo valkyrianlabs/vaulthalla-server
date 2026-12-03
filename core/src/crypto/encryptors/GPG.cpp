@@ -1,4 +1,6 @@
 #include "crypto/encryptors/GPG.hpp"
+#include "crypto/openpgp/Gpg.hpp"
+#include "log/Registry.hpp"
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -8,7 +10,7 @@
 using namespace vh::crypto::encryptors;
 using json = nlohmann::json;
 
-void GPG::encryptToFile(const json& payload,
+std::vector<std::string> GPG::encryptToFile(const json& payload,
                                  const std::string& recipient,
                                  const std::string& outputPath,
                                  const bool armor) {
@@ -63,4 +65,8 @@ void GPG::encryptToFile(const json& payload,
     waitpid(pid, &status, 0);
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw std::runtime_error(fmt::format("GPG encryption failed with status {}", WEXITSTATUS(status)));
+
+    auto warnings = vh::crypto::openpgp::classicalWarnings(recipient);
+    for (const auto& w : warnings) vh::log::Registry::crypto()->warn("[GPG] Encrypted export to {}: {}", recipient, w);
+    return warnings;
 }
