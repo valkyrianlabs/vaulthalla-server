@@ -952,7 +952,8 @@ The account recovery key (`design/cloud/key-manager.md`, "As built"; migration 1
 `follow`, `verifyPolicy`, `compareToFloor`), stores each generation in `cloud_account_key` (pending, pinned,
 superseded, refused) with an HMAC under the KeyProvider slot `cloud_account_pin` (`cloud/AccountPin`; the policy floor
 lives in the pinned row), pins only after a super admin's `vh cloud key confirm` (CLI, or ws `cloud.key.confirm` from
-a paired device with the keys step-up), follows signed rotations itself, and keeps covered vaults' account-managed
+a paired device with the keys step-up), and again for every newer generation (a signed rotation is verified and
+stored `refused` with `link = rotation`, a replacement with `link = replacement`; nothing follows automatically), and keeps covered vaults' account-managed
 grants (`vault_recovery_grant.account_key_generation`, `.account_policy_sequence`) equal to the accepted policy.
 `vault::envelopes::put` wraps to such grants only while the MAC-verified pin agrees. `cloud::StorageService`
 (`CloudStorageService`, which replaced `CloudKeyService`) runs the check daily while linked. Tests: `AccountKey*`,

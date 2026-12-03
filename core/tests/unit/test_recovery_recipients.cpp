@@ -1363,20 +1363,40 @@ TEST_F(AccountKeyPin, ALinkAgainToTheSameAccountFollowsItsOldPinAndForgetStartsO
     EXPECT_EQ(check().state, "pending") << "forgotten: a person confirms again";
 }
 
-TEST_F(AccountKeyRotation, FollowsASignedRotationAndRefusesARollbackOrAnotherChain) {
+TEST_F(AccountKeyRotation, ASignedRotationWaitsForAPersonAndRefusesARollbackOrAnotherChain) {
     pinFirst();
     const auto engine = coveredVault();
     history.rotate();
     serve();
     auto s = check();
-    EXPECT_EQ(s.state, "pinned");
+    // Verified and recorded as a rotation, but nothing moves until a person confirms it.
+    EXPECT_EQ(s.state, "change_pending");
     ASSERT_TRUE(s.pinned);
-    EXPECT_EQ(s.pinned->generation, 2u);
-    EXPECT_EQ(s.pinned->confirmed_by, "chain:1");
-    EXPECT_EQ(s.pinned->link, "rotation");
+    EXPECT_EQ(s.pinned->generation, 1u);
+    ASSERT_TRUE(s.waiting);
+    EXPECT_EQ(s.waiting->generation, 2u);
+    EXPECT_EQ(s.waiting->state, "refused");
+    EXPECT_EQ(s.waiting->link, "rotation");
+    EXPECT_TRUE(s.next_step && s.next_step->find("rotated (signed by the pinned key)") != std::string::npos)
+        << s.next_step.value_or("");
+    ASSERT_TRUE(ops::cloud_keys::health());
+    EXPECT_EQ(ops::cloud_keys::health()->code, "cloud_account_key_change_pending");
+    EXPECT_NE(ops::cloud_keys::health()->detail.find("rotated, signed by the pinned key"), std::string::npos);
+    EXPECT_EQ(ops::cloud_keys::pinnedKey()->generation, 1u);
+    EXPECT_TRUE(unwrappable(engine, history.seed(2)).empty()) << "nothing is wrapped to an unconfirmed rotation";
+    EXPECT_EQ(check().waiting->generation, 2u) << "a second check keeps the one waiting row";
+    EXPECT_EQ(db::query::cloud::AccountKeys::list(history.publicId).size(), 2u);
 
-    // The vault's grant moved: the new key opens every version, the old grant is revoked without asking for a vault
-    // key rotation (a routine rotation of the account key).
+    // The confirmation does what an automatic rotation did: the vault's grant moved, the new key opens every version,
+    // and the old grant is revoked without asking for a vault key rotation (a routine rotation of the account key).
+    const auto c = ops::cloud_keys::confirm(superUser, history.fingerprint(2), Channel::Cli);
+    EXPECT_EQ(c.generation.link, "rotation");
+    EXPECT_EQ(c.vaults, std::vector<unsigned int>{engine->vault->id});
+    s = ops::cloud_keys::status(superUser);
+    EXPECT_EQ(s.state, "pinned");
+    EXPECT_EQ(s.pinned->generation, 2u);
+    EXPECT_EQ(s.pinned->confirmed_by, "user:" + std::to_string(superUser->id) + " via cli");
+    EXPECT_FALSE(ops::cloud_keys::health().has_value());
     EXPECT_EQ(unwrappable(engine, history.seed(2)), unwrappable(engine, history.seed(1)));
     std::optional<uint32_t> generation;
     for (const auto& g : active(engine))
@@ -1402,6 +1422,35 @@ TEST_F(AccountKeyRotation, FollowsASignedRotationAndRefusesARollbackOrAnotherCha
     EXPECT_EQ(ops::cloud_keys::pinnedKey()->generation, 2u);
 }
 
+TEST_F(AccountKeyRotation, AChainNotSignedAllTheWayFromThePinIsAReplacementAndACompromiseRaisesRotationNeeded) {
+    pinFirst();
+    const auto engine = coveredVault();
+    // Generation 2 isn't signed by the pin; generation 3 is signed by 2: from the pin, 3 is a replacement.
+    history.replace();
+    history.rotate();
+    serve();
+    auto s = check();
+    EXPECT_EQ(s.state, "change_pending");
+    ASSERT_TRUE(s.waiting);
+    EXPECT_EQ(s.waiting->generation, 3u);
+    EXPECT_EQ(s.waiting->link, "replacement");
+    (void)ops::cloud_keys::confirm(superUser, history.fingerprint(3), Channel::Cli);
+    EXPECT_EQ(ops::cloud_keys::pinnedKey()->generation, 3u);
+    EXPECT_FALSE(vault::envelopes::material(engine->vault->id).rotation_needed);
+
+    // A signed rotation for a compromise: confirmed like any rotation, and the old grant's revocation asks for a vault
+    // key rotation, as the automatic rotation did.
+    history.rotate(account::Reason::Compromise);
+    serve();
+    s = check();
+    ASSERT_TRUE(s.waiting);
+    EXPECT_EQ(s.waiting->link, "rotation");
+    EXPECT_EQ(s.waiting->reason, "compromise");
+    (void)ops::cloud_keys::confirm(superUser, history.fingerprint(4), Channel::Cli);
+    EXPECT_EQ(ops::cloud_keys::pinnedKey()->generation, 4u);
+    EXPECT_TRUE(vault::envelopes::material(engine->vault->id).rotation_needed);
+}
+
 TEST_F(AccountKeyRotation, AReplacementWaitsForAPersonAndOneDressedAsARotationIsRefused) {
     pinFirst();
     const auto engine = coveredVault();
@@ -1425,6 +1474,7 @@ TEST_F(AccountKeyRotation, AReplacementWaitsForAPersonAndOneDressedAsARotationIs
     EXPECT_EQ(s.state, "change_pending");
     ASSERT_TRUE(s.waiting);
     EXPECT_EQ(s.waiting->state, "refused");
+    EXPECT_EQ(s.waiting->link, "replacement");
     EXPECT_EQ(s.pinned->generation, 1u);
     EXPECT_EQ(ops::cloud_keys::health()->code, "cloud_account_key_change_pending");
     rotate(engine);

@@ -107,12 +107,15 @@ std::vector<WsModel> vaultKeyModels() {
          str("fingerprint").desc("Eight groups of four lowercase hex digits, computed here from the key statement."),
          str("state").oneOf({"pending", "pinned", "superseded", "refused"}).desc(
              "pending: verified, waiting for a super admin's confirmation; pinned: what this server wraps to; "
-             "superseded: a pin a later generation replaced; refused: a replacement waiting for a confirmation."),
-         str("link").oneOf({"initial", "rotation", "replacement"}).desc("How it follows the generation before it, as "
-                                                                        "the signatures show."),
+             "superseded: a pin a later generation replaced; refused: a newer generation (rotation or replacement) "
+             "waiting for a confirmation."),
+         str("link").oneOf({"initial", "rotation", "replacement"}).desc(
+             "How it follows the generation before it, as the signatures show. On a refused generation: rotation when "
+             "every generation from the pinned one to it is signed by the one before, replacement otherwise."),
          str("reason").oneOf({"initial", "routine", "compromise", "unknown"}).desc("The statement's signed reason."),
          str("x25519_public").desc("base64url (32 bytes): the recovery recipient key."),
-         str("confirmed_by").nullable().desc("user:<id> via cli|device, or chain:<previous generation>."),
+         str("confirmed_by").nullable().desc("user:<id> via cli|device, or chain:<previous generation> (a pin reached "
+                                             "through a signed rotation before rotations needed a confirmation)."),
          vaultKeyTime("confirmed_at").nullable()}));
 
     out.push_back(model("CloudKeyStatus",
@@ -121,8 +124,9 @@ std::vector<WsModel> vaultKeyModels() {
         {str("state").oneOf({"unlinked", "unchecked", "none", "pending", "pinned", "change_pending", "tampered"}),
          str("account_public_id").nullable().desc("The account's public id (UUID text) the key statements name."),
          object("pinned", "CloudKeyGeneration").nullable(),
-         object("waiting", "CloudKeyGeneration").nullable().desc("The first key or a replacement, waiting for a "
-                                                                 "fingerprint confirmation."),
+         object("waiting", "CloudKeyGeneration").nullable().desc("The first key, or a rotation or replacement (its "
+                                                                 "link says which), waiting for a fingerprint "
+                                                                 "confirmation."),
          objectArray("generations", "CloudKeyGeneration"),
          object("policy", "",
                 {uinteger("sequence"), uinteger("generation"), str("sha256").desc("64 lowercase hex digits."),

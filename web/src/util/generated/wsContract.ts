@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'b2822132647578c0e004b9526154d7a4fd9ccd756973bf15a47b5136cec573b8'
+export const WS_CONTRACT_HASH = 'a221c79b50dd499d5054481ba36dd469a5701da9c4da72185e305e6808e06295'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'a864a3feecff2843893c7a64002e8c95b25a35a5c8826dd6df0eb13b70ae210f'
+export const WS_MODELS_HASH = 'c4fc2144bf2cc188dbac731ae7ec3c3133d863faeaa39a6ea147ae63adadc326'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -4504,10 +4504,10 @@ export interface WsContract {
     response: { users: WsModels['UserSummary'][] }
   }
   /**
-   * Pin the waiting account recovery key: the first one after linking, or a replacement. The fingerprint must
-   * be the waiting generation's (a device derives it from the key it holds); a mismatch pins nothing
-   * (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a
-   * keys step-up.
+   * Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The
+   * fingerprint must be the waiting generation's (a device derives it from the key it holds); a mismatch pins
+   * nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise),
+   * with a keys step-up.
    */
   'cloud.key.confirm': {
     payload: { fingerprint: string }
@@ -4515,8 +4515,8 @@ export interface WsContract {
   }
   /**
    * Ask for a check of the account recovery key and recovery policy now. The check runs in the background
-   * (this answers at once, with the status as it stands); a signed rotation is followed, anything else waits
-   * for a confirmation. Super admins.
+   * (this answers at once, with the status as it stands); a newer generation, a signed rotation included,
+   * waits for a confirmation. Super admins.
    */
   'cloud.key.refresh': {
     payload: Record<string, never>

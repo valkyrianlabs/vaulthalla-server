@@ -14,9 +14,9 @@
 
 // The linked account's recovery key on this server (design/cloud/key-manager.md, work items 2, 3 and 6; the cloud's
 // docs/design/key-manager.md): fetching the key statement chain and the account's signed recovery policy
-// (GET /v1/keys/account), verifying both with vl-keykit, pinning the key once a super admin confirms its fingerprint
-// (the only confirmation a server asks for), following signed rotations from the pin, refusing a rollback, a chain that
-// doesn't reach the pin and an unsigned replacement until a person confirms it, and keeping each covered vault's
+// (GET /v1/keys/account), verifying both with vl-keykit, pinning the key once a super admin confirms its fingerprint,
+// and again for every newer generation (a rotation signed by the pin, whose chain is verified, as much as an unsigned
+// replacement), refusing a rollback and a chain that doesn't reach the pin, and keeping each covered vault's
 // account-managed recovery grants equal to the accepted policy.
 //
 // Nothing here runs unless the server is linked, and nothing sends a vault key, the account key's private half (the
@@ -61,11 +61,11 @@ struct VaultCoverage {
 
 struct Status {
     // unlinked | unchecked (linked, no key fetched yet) | none (the account has no key yet) | pending (waiting for
-    // the first confirmation) | pinned | change_pending (a replacement waits for a confirmation) | tampered
+    // the first confirmation) | pinned | change_pending (a rotation or replacement waits for a confirmation) | tampered
     std::string state{"unlinked"};
     std::optional<std::string> account_public_id;
     std::optional<Generation> pinned;
-    std::optional<Generation> waiting;  // the pending first key or a refused replacement
+    std::optional<Generation> waiting;  // the pending first key, or a refused rotation or replacement (its link says which)
     std::vector<Generation> generations;
     std::optional<Policy> policy;  // the accepted policy (the floor)
     std::vector<VaultCoverage> vaults;
