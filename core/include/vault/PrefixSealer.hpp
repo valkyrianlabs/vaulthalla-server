@@ -65,7 +65,8 @@ public:
     [[nodiscard]] static std::unique_ptr<PrefixSealer> begin(const Params& params);
     // The sealing on the descriptor, resumed at `durable` plaintext bytes (a multiple of the chunk size, or the whole
     // size): the header and those chunks are authenticated (storage::IntegrityError otherwise). With durable == 0 an
-    // empty descriptor is a fresh start; anything on it is a tail().
+    // empty descriptor is a fresh start under a new salt (generation(), which the caller records); anything on it is a
+    // tail().
     [[nodiscard]] static std::unique_ptr<PrefixSealer> resume(const Params& params, uint64_t durable);
 
     ~PrefixSealer();

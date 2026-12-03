@@ -910,7 +910,15 @@ void resalt(const SessionPtr& s, const uint32_t ordinal, Cursor& c, const uint64
     if (st.st_nlink > 1) throw storage::IntegrityError("The sealed spool file is linked elsewhere");
     c->vhf1 = vh::vault::content::PrefixSealer::resume(
         {.fd = c->fd.fd, .binding = binding, .key = key.key, .plaintextSize = size}, durable);
-    if (c->vhf1->tail()) resalt(s, ordinal, *c, durable);
+    if (c->vhf1->tail()) {
+        resalt(s, ordinal, *c, durable);
+    } else if (c->vhf1->generation() != generation) {
+        // A fresh start drew its own salt: record it before any chunk is sealed under it.
+        syncFd(c->fd.fd, "flushing a fresh sealing");
+        q::Resumable::setSealing(s->id, s->files[ordinal].id, c->vhf1->generation(), 0);
+        std::scoped_lock lock(s->m);
+        s->files[ordinal].iv = c->vhf1->generation();
+    }
     c->fed = c->vhf1->fed();
     crypto_generichash_init(&c->hash, nullptr, 0, crypto_generichash_BYTES);
     if (c->fed > 0) {

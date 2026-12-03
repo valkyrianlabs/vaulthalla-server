@@ -497,16 +497,40 @@ TEST_F(Vhf1ResumableTest, Vhf1ResumableDivergentBytesRestartWithANewSalt) {
 TEST_F(Vhf1ResumableTest, Vhf1ResumableAnEmptySpoolStartsFreshAndAnUnrecordedOneMovesToANewSalt) {
     const auto plaintext = randomBytes(kChunk + 1, 15);
     const auto path = dir_.path() / "spool";
-    const auto generation = freshGeneration();
+    std::string generation = freshGeneration();
     {
         Fd fd(::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600));
         auto fresh = content::PrefixSealer::resume(params(fd.fd, plaintext.size(), generation), 0);
         EXPECT_FALSE(fresh->tail());
+        generation = fresh->generation();  // what the caller records
         ASSERT_EQ(fresh->feed(0, std::span(plaintext).first(kChunk)), content::PrefixSealer::Fed::Ok);
     }
     Fd fd(::open(path.c_str(), O_RDWR));
     auto resumed = content::PrefixSealer::resume(params(fd.fd, plaintext.size(), generation), 0);
     EXPECT_TRUE(resumed->tail()) << "something sealed under the salt was never recorded";
+}
+
+TEST_F(Vhf1ResumableTest, Vhf1ResumableAnEmptySpoolNeverReusesTheRecordedSalt) {
+    const auto plaintext = randomBytes(kChunk + 9, 16);
+    auto changed = plaintext;
+    changed[3] ^= 0xFF;
+    const auto generation = freshGeneration();
+    {
+        // Chunk 0 sealed under the recorded salt, then the spool is lost before any durable prefix was recorded.
+        Fd fd(::open((dir_.path() / "lost").c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600));
+        auto sealer = content::PrefixSealer::begin(params(fd.fd, plaintext.size(), generation));
+        ASSERT_EQ(sealer->feed(0, std::span(plaintext).first(kChunk)), content::PrefixSealer::Fed::Ok);
+        ASSERT_EQ(sealer->sealed(), kChunk);
+    }
+    const auto path = dir_.path() / "spool";
+    Fd fd(::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600));
+    auto fresh = content::PrefixSealer::resume(params(fd.fd, changed.size(), generation), 0);
+    EXPECT_FALSE(fresh->tail());
+    EXPECT_NE(fresh->generation(), generation) << "chunk 0 is never sealed twice under one salt";
+    ASSERT_EQ(fresh->feed(0, changed), content::PrefixSealer::Fed::Ok);
+    ASSERT_TRUE(fresh->complete());
+    EXPECT_EQ(open(path, fresh->generation()), changed);
+    EXPECT_THROW((void)open(path, generation), storage::IntegrityError);
 }
 
 // ---- Vhf1Sidecar (rotation crash recovery) ----------------------------------------------------------------------

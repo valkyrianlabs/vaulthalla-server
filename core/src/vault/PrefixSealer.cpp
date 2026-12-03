@@ -205,7 +205,10 @@ std::unique_ptr<PrefixSealer> PrefixSealer::resume(const Params& params, const u
     const auto onDisk = prefix_detail::fdSize(params.fd);
     if (durable == 0) {
         if (onDisk == 0) {
+            // An empty spool says nothing about what the recorded salt already sealed (a spool lost or replaced after
+            // a crash): start under a fresh salt, as a tail or a divergence does.
             auto fresh = params;
+            fresh.binding.generation = generationOf(vl::vaultfmt::vhf1::freshSalt());
             if (!fresh.binding.objectUid) fresh.binding.objectUid = crypto::id::newObjectUid();
             return begin(fresh);
         }
