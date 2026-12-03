@@ -103,6 +103,15 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
     different bytes refused (Apthalla answers 409), every upload read back. None of the macOS jobs gate the APT
     release. `macos.yml`'s manual `publish_test` / `upload_check` inputs rehearse the same path.
   - `github-release` (`contents: write`): `vlr github-release` creates/updates the release with the assets.
+  - `sign` (signed `SHA256SUMS`, vl-release >= 0.8.0, `vlr help signing`): runs only when `release.toml` has
+    `[signing]` (`release-check` output `signing`, from `vlr status --json` `channels.signing`), after
+    `release-artifacts`, on GitHub-hosted `ubuntu-24.04` in the environment `release` (deployable from `v*` tags only;
+    secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). It runs
+    vl-release from a checkout pinned to the v0.8.0 commit with `/usr/bin/python3` + `python3-cryptography`, and uploads
+    `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). `github-release` needs `sign` (success or
+    skipped), downloads the signature into `release/` when signing is on, and `vlr github-release` refuses to publish
+    unless it verifies with a key pinned in `release.toml`. The macOS `.pkg` is outside `SHA256SUMS`. Until the
+    `[signing]` block is added, `sign` is skipped and the release behaves as before.
   - `finalize` (`contents: write`): `vlr finalize` commits the promoted `debian/changelog` + `RELEASE_NOTES.md` and the
     cleared `_NEXT` files onto `main` (a no-op if `main` already records the version). `main` has the ruleset
     "Core-Maintainer Only - Push Main" (pull request required; bypass: org admins and the repo admin role; checked
