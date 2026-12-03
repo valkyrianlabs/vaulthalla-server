@@ -97,6 +97,10 @@ compatible (`/bin/bash -n`); `itest_abspath` in `bin/tests/lib/itest.sh` replace
 PCR 7 policy (#351): `TpmPcr7Test*:PcrDrillTest*` in `test_tpm_sealer.cpp` run on a private swtpm (PCR 7 extended through
 `PrivateSwtpm::extendPcr7`, a recovery boot is `reboot()`); they skip without swtpm or where `sealingUnusable()` (the CI
 container's TPM can't unseal what it seals), so run them on the dev box. DB-free gate/health tests: `SealingPolicy*`.
+`PrivateSwtpm` serves Unix sockets under the temp dir like the managed unit (`/tmp/**` is inside the stock swtpm
+AppArmor profile; elsewhere it denies the bind). `TpmSealerTest.OnTheManagedSwtpm*` declares it the managed swtpm
+(`sealer::setManagedTctiForTesting`) and checks TPM2_Clear off / platform hierarchy disabled, also across a reboot;
+`KeyProviderPermissionsTest*` covers the start-time 0700/0600 tightening (no TPM).
 
 MFA (#354-#360): `--gtest_filter='MfaSignInDb*:StepUpDb*:MfaPolicyDb*'` (DB-backed; TOTP/recovery tests inject test MFA
 keys with `auth::mfa::keys::setForTesting` where sealing can't round-trip); DB-free `Mfa*:StepUp*:MfaBackoff*`; key import (#398, db-only, simulated host via `Manager::createForTesting`) `MfaKeyImportDb*`. Tier B
@@ -350,7 +354,9 @@ bash tools/dev/verify.sh harness                                   # unit + self
   RBAC (oracle; shrinks to one op). `vhh regress` keeps all of them (`regressions/*.jsonl`, `*.scenario.json`).
 - Restore drill (#371): `vhh/drill.py` + `vhh/fake_s3.py` (stdlib only; runs with system python3 too:
   `sudo PYTHONPATH=tools/harness python3 -m vhh.drill recover --build build`). Three private instances, each with its
-  own database, state directory and swtpm (`Instance(own_tpm=True)`: a swtpm on two adjacent loopback ports,
+  own database, state directory and swtpm (`Instance(own_tpm=True)`: a swtpm on two adjacent loopback ports (TCP
+  on purpose: the run directory is outside the stock swtpm AppArmor profile's paths, and the product's managed swtpm
+  is on Unix sockets),
   `VH_TPM_TCTI`), driven as the sudo user (the instance's super admin; root is a system-only principal). The fake S3
   logs every request (`content_downloads` = GETs of `o/` beyond 120 bytes) and has a `/__vhh/` side channel
   (snapshot/restore, delete, purge, raw put/get, versioning) for the negative drills. API keys reach the daemons as

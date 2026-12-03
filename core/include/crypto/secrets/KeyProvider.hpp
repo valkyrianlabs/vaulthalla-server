@@ -63,6 +63,11 @@ public:
     // The names of every sealed secret on this host (the `.sealed_<name>.blob` directories of the state directory),
     // ascending.
     [[nodiscard]] static std::vector<std::string> sealedNames();
+    // Removes group and other permissions from every sealed secret's directory and the regular files in it (0700 /
+    // 0600 from the 0755 / 0644 earlier releases wrote); never follows a symlink and never opens a blob. Idempotent;
+    // the daemon runs it at start, before anything is unsealed. Returns how many paths it changed; failures are
+    // logged, never thrown.
+    static std::size_t restrictSealedAccess() noexcept;
     // Tests only: report this posture ("hardware", ...) instead of the real one; nullptr restores it.
     static void setPostureForTesting(const char* posture) noexcept;
 
