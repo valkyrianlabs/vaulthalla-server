@@ -574,7 +574,140 @@ class PostinstUpgradeRestartBehaviorTests(unittest.TestCase):
     def test_operator_stopped_core_unit_stays_stopped(self) -> None:
         out = self._upgrade("inactive")
         self.assertNotIn("--system start vaulthalla.service", out)
-        self.assertIn("try-restart vaulthalla.service", out)
+        self.assertNotIn("--system stop vaulthalla.service", out)
+        self.assertIn("try-restart vaulthalla-web.service", out)
+
+    def _upgrade_with_swtpm(self, sockets_ready: bool) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        for unit in ("vaulthalla.service", "vaulthalla-web.service", "vaulthalla-swtpm.service"):
+            (self.h.log / f"unit-state.{unit}").write_text("active\n", encoding="utf-8")
+        body = f"""
+        POSTINST_ACTION=configure
+        INSTALL_MODE=upgrade
+        systemd_running() {{ return 0; }}
+        core_start_blocker() {{ :; }}
+        swtpm_sockets_ready() {{ echo "--system (sockets checked)" >> "$VH_TEST_LOG/systemctl.argv"; {"return 0" if sockets_ready else "return 1"}; }}
+        configure_swtpm_apparmor_override_if_possible() {{ return 1; }}
+        configure_systemd_units
+        echo "STATUS=$SERVICE_STATUS"
+        echo "DEGRADED=$DEGRADED_REASONS"
+        """
+        result = self.h.run(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        transitions = [line for line in self.h.read_log("systemctl.argv").splitlines()
+                       if line.startswith("--system ") and " -p " not in line and "daemon-reload" not in line]
+        return result, transitions
+
+    def test_running_daemon_stops_before_the_swtpm_restarts_and_starts_once_it_serves_its_sockets(self) -> None:
+        result, transitions = self._upgrade_with_swtpm(sockets_ready=True)
+        self.assertEqual(transitions, [
+            "--system stop vaulthalla.service",
+            "--system try-restart vaulthalla-swtpm.service",
+            "--system (sockets checked)",
+            "--system start vaulthalla.service",
+            "--system try-restart vaulthalla-web.service",
+        ])
+        self.assertIn("DEGRADED=\n", result.stdout + "\n")
+
+    def test_swtpm_not_serving_its_sockets_after_the_restart_is_reported(self) -> None:
+        result, transitions = self._upgrade_with_swtpm(sockets_ready=False)
+        self.assertIn("--system start vaulthalla.service", transitions)
+        self.assertIn("not serving /run/vaulthalla-swtpm/swtpm.sock", result.stdout)
+        self.assertIn("journalctl -u vaulthalla-swtpm.service", result.stderr)
+
+
+class PostinstSwtpmTctiOverrideTests(unittest.TestCase):
+    """The drop-in pointing vaulthalla.service at the managed swtpm: written when missing, the TCP value earlier
+    releases wrote moved to the Unix socket, any other TCTI left to the operator. Idempotent."""
+
+    NEW = "[Service]\nEnvironment=TSS2_TCTI=swtpm:path=/run/vaulthalla-swtpm/swtpm.sock\n"
+    LEGACY = "[Service]\nEnvironment=TSS2_TCTI=swtpm:host=127.0.0.1,port=2321\n"
+
+    def setUp(self) -> None:
+        self.h = _Harness("postinst")
+        self.addCleanup(self.h.cleanup)
+        self.dropins = self.h.tmp / "vaulthalla.service.d"
+        self.dropin = self.dropins / "tpm-backend.conf"
+        self.etc = self.h.tmp / "etc"
+        self.etc.mkdir()
+
+    def _configure(self) -> subprocess.CompletedProcess[str]:
+        body = f"""
+        TPM_BACKEND_OVERRIDE_DIR="{self.dropins}"
+        TPM_BACKEND_OVERRIDE_FILE="{self.dropin}"
+        CONFIG_DIR="{self.etc}"
+        VH_PACKAGE_VERBOSE=1
+        configure_swtpm_tcti_override
+        warn_about_legacy_tcti_elsewhere
+        echo "DEGRADED=$DEGRADED_REASONS"
+        """
+        result = self.h.run(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([p.name for p in self.dropins.iterdir() if p.name.startswith(".")], [], "no temp files left")
+        return result
+
+    def _seed(self, text: str) -> None:
+        self.dropins.mkdir(exist_ok=True)
+        self.dropin.write_text(text, encoding="utf-8")
+
+    def test_missing_dropin_is_written_with_the_socket(self) -> None:
+        self._configure()
+        self.assertEqual(self.dropin.read_text(encoding="utf-8"), self.NEW)
+        self.assertEqual(stat.S_IMODE(self.dropin.stat().st_mode), 0o644)
+
+    def test_the_value_earlier_releases_wrote_is_moved_to_the_socket_once(self) -> None:
+        self._seed(self.LEGACY)
+        self._configure()
+        self.assertEqual(self.dropin.read_text(encoding="utf-8"), self.NEW)
+        before = self.dropin.stat()
+        self._configure()
+        self.assertEqual(self.dropin.read_text(encoding="utf-8"), self.NEW)
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (self.dropin.stat().st_ino, self.dropin.stat().st_mtime_ns),
+                         "an up-to-date drop-in is not rewritten")
+
+    def test_only_the_tcti_assignment_changes_in_an_edited_dropin(self) -> None:
+        self._seed("# kept\n[Service]\nEnvironment=\"TSS2_TCTI=swtpm:host=127.0.0.1,port=2321\" OTHER=1\nNice=5\n")
+        self._configure()
+        self.assertEqual(self.dropin.read_text(encoding="utf-8"),
+                         "# kept\n[Service]\nEnvironment=\"TSS2_TCTI=swtpm:path=/run/vaulthalla-swtpm/swtpm.sock\" OTHER=1\n"
+                         "Nice=5\n")
+
+    def test_an_operator_tcti_is_left_alone(self) -> None:
+        for value in ("device:/dev/tpmrm0", "swtpm:host=127.0.0.1,port=2421", "swtpm:host=127.0.0.1,port=23210"):
+            with self.subTest(value=value):
+                text = f"[Service]\nEnvironment=TSS2_TCTI={value}\n"
+                self._seed(text)
+                result = self._configure()
+                self.assertEqual(self.dropin.read_text(encoding="utf-8"), text)
+                self.assertIn(f"keeping the operator's TSS2_TCTI={value}", result.stdout)
+                self.assertIn("DEGRADED=\n", result.stdout + "\n")
+
+    def test_the_old_endpoint_elsewhere_is_reported_and_not_edited(self) -> None:
+        self._seed(self.NEW)
+        other = self.dropins / "override.conf"
+        other.write_text("[Service]\nEnvironment=VH_TPM_TCTI=swtpm:host=localhost,port=2321\n", encoding="utf-8")
+        env = self.etc / "vaulthalla.env"
+        env.write_text("TSS2_TCTI=swtpm:host=127.0.0.1,port=2321\n", encoding="utf-8")
+        result = self._configure()
+        self.assertIn(f"{other} sets a TPM TCTI on port 2321", result.stderr)
+        self.assertIn(f"{env} sets a TPM TCTI on port 2321", result.stderr)
+        self.assertIn("VH_TPM_TCTI=swtpm:host=localhost,port=2321", other.read_text(encoding="utf-8"))
+
+    def test_apparmor_local_override_gets_the_state_and_socket_rules_once(self) -> None:
+        local = self.h.tmp / "local-usr.bin.swtpm"
+        body = f"""
+        resolve_swtpm_apparmor_local_override() {{ APPARMOR_SWTPM_LOCAL_OVERRIDE="{local}"; }}
+        append_swtpm_apparmor_rules
+        echo "FIRST=$APPARMOR_OVERRIDE_CHANGED"
+        append_swtpm_apparmor_rules
+        echo "SECOND=$APPARMOR_OVERRIDE_CHANGED"
+        """
+        result = self.h.run(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FIRST=1", result.stdout)
+        self.assertIn("SECOND=0", result.stdout)
+        rules = local.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(rules.count("/run/vaulthalla-swtpm/** rwk,"), 1)
+        self.assertEqual(rules.count("/var/lib/swtpm/vaulthalla/** rwk,"), 1)
 
 
 class PostinstOutputPolicyTests(unittest.TestCase):

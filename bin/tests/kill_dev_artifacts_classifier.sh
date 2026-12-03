@@ -58,7 +58,7 @@ assert_allowed \
 assert_allowed \
   "managed swtpm" \
   "/usr/bin/swtpm" \
-  "/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=tcp,port=2321" \
+  "/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=unixio,path=/run/vaulthalla-swtpm/swtpm.sock,mode=0600" \
   "swtpm" \
   "0::/user.slice/user-1000.slice/session-2.scope"
 
@@ -302,7 +302,7 @@ fi
   assert_refused "production web cgroup" /usr/bin/node "/usr/bin/node /usr/share/vaulthalla-web/server.js" node \
     "0::/system.slice/vaulthalla-web.service"
   assert_refused "production swtpm" /usr/bin/swtpm \
-    "/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=tcp,port=2321" swtpm \
+    "/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=unixio,path=/run/vaulthalla-swtpm/swtpm.sock,mode=0600" swtpm \
     "0::/system.slice/vaulthalla-swtpm.service"
   assert_refused "production fusermount" /usr/bin/fusermount3 "/usr/bin/fusermount3 -uz /mnt/vaulthalla" fusermount3 \
     "$user_scope"

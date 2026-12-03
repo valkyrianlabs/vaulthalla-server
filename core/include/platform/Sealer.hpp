@@ -12,7 +12,8 @@
 // Seals small secrets (the master keys, the DB password) to this machine. crypto::secrets::KeyProvider decides
 // what to seal and when; a backend only stores and recovers bytes. Each secret lives in its own directory
 // (<state>/.sealed_<name>.blob/).
-//   Linux: TPM2 (hardware /dev/tpmrm0, else swtpm), files <name>.priv + <name>.pub.
+//   Linux: TPM2 (hardware /dev/tpmrm0, else the managed swtpm on /run/vaulthalla-swtpm/swtpm.sock), files <name>.priv
+//          + <name>.pub, owner-only (0600 in a 0700 directory; KeyProvider::restrictSealedAccess tightens older ones).
 //   macOS: "secure-enclave" (default): a non-permanent Secure Enclave key per secret, file <name>.se. Bound to this
 //          Mac and to the daemon's launchd context, so only the daemon running under launchd seals or unseals; an
 //          installer or CLI hands secrets to the daemon instead (see platform/darwin/SealerBackends.hpp).
@@ -79,5 +80,10 @@ void recover(const std::filesystem::path& dir, const std::string& name);
 // Tests only: called at each stage of reseal() (see TpmSealer.cpp for the names); a throw there simulates a crash.
 using ResealHook = void (*)(std::string_view stage);
 void setResealHookForTesting(ResealHook hook) noexcept;
+
+// Tests only (Linux): treat this TCTI as the managed swtpm's (swtpm:path=/run/vaulthalla-swtpm/swtpm.sock), whose TPM
+// gets TPM2_Clear turned off and its platform hierarchy disabled before each operation. The string must outlive its
+// use; nullptr restores the real one. A no-op on macOS.
+void setManagedTctiForTesting(const char* tcti) noexcept;
 
 }

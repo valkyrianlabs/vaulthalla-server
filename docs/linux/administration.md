@@ -32,7 +32,7 @@ journalctl -fu vaulthalla-web.service
 | --- | --- |
 | `vaulthalla.service` | The daemon. Owns `/run/vaulthalla/cli.sock` and re-creates it within about a second if it disappears. It stops retrying after 10 failed starts within 10 minutes; after fixing the cause, run `sudo systemctl reset-failed vaulthalla` (the `vh setup` commands do this for you). |
 | `vaulthalla-web.service` | The web console on `127.0.0.1:36968`. |
-| `vaulthalla-swtpm.service` | The software TPM on hosts without a hardware TPM; its state is in `/var/lib/swtpm/vaulthalla`. |
+| `vaulthalla-swtpm.service` | The software TPM on hosts without a hardware TPM; its state is in `/var/lib/swtpm/vaulthalla`, and it serves the daemon on the Unix socket `/run/vaulthalla-swtpm/swtpm.sock` (no network port). |
 
 Releases up to 1.6.6 also shipped `vaulthalla-cli.socket` and `vaulthalla-cli.service`. Upgrades stop and remove them, because the socket unit could hold the socket path and make `vh` hang. If either still shows as active, run `sudo systemctl disable --now vaulthalla-cli.socket vaulthalla-cli.service`, then `sudo systemctl restart vaulthalla`.
 

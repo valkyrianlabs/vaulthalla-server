@@ -68,7 +68,7 @@ At startup on Linux, Vaulthalla uses TPM configuration in this order:
 
 1. Explicit TCTI overrides such as `VH_TPM_TCTI`, `TSS2_TCTI`, or `TPM2TOOLS_TCTI`.
 2. Hardware TPM devices such as `/dev/tpmrm0` or `/dev/tpm0`.
-3. The local `swtpm` service on the managed localhost ports.
+3. The managed `swtpm` service's Unix socket, `/run/vaulthalla-swtpm/swtpm.sock`.
 
 If no usable TPM path exists, encryption initialization fails and the service cannot safely run.
 
@@ -81,6 +81,10 @@ When `swtpm` is used, its state is stored under:
 ```
 
 That state is sensitive. Back it up only into protected operator backup storage. Restoring it to a different host changes your trust and recovery model.
+
+`vaulthalla-swtpm.service` listens on no network port. It serves the TPM on two Unix sockets, `/run/vaulthalla-swtpm/swtpm.sock` and the control channel `swtpm.sock.ctrl`, both `0600` in a `0700` directory owned by the `vaulthalla` account; the package points `vaulthalla.service` at them with `TSS2_TCTI=swtpm:path=/run/vaulthalla-swtpm/swtpm.sock` in `/etc/systemd/system/vaulthalla.service.d/tpm-backend.conf`. Vaulthalla uses only the TPM's owner hierarchy: when the daemon starts using the managed `swtpm`, it turns `TPM2_Clear` off and disables the platform hierarchy until the software TPM next restarts. It never does this to a hardware TPM.
+
+The sealed key blobs under `/var/lib/vaulthalla/.sealed_*.blob/` are `0600` files in `0700` directories; the daemon tightens blobs written by earlier releases when it starts, without rewriting them.
 
 ## Per-Vault Keys
 
