@@ -64,9 +64,11 @@ static CommandResult handle_key_encrypt_and_response(const CommandCall& call,
 
         try {
             writePrivateFile(*outputOpt, ""); // pre-create 0600 so gpg's output never exists with a looser mode
-            crypto::encryptors::GPG::encryptToFile(output, *recipientOpt, *outputOpt);
+            const auto warnings = crypto::encryptors::GPG::encryptToFile(output, *recipientOpt, *outputOpt);
             restrictToOwner(*outputOpt);
-            return ok("Vault key successfully encrypted and saved to " + *outputOpt);
+            std::string text = "Vault key successfully encrypted and saved to " + *outputOpt;
+            for (const auto& w : warnings) text += "\n" + w;
+            return ok(text);
         } catch (const std::exception& e) {
             return invalid("vault keys export: failed to encrypt vault key: " + std::string(e.what()));
         }

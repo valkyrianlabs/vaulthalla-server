@@ -17,6 +17,7 @@
 #include "log/Registry.hpp"
 #include "ops/Config.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/device/Tls.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Manager.hpp"
 
@@ -360,11 +361,10 @@ PairStatus pairStatus(const vh::device::Peer& peer, const std::string& requestId
 
 std::vector<Device> list(const Actor& actor, const bool all) {
     requireUser(actor);
-    if (all) {
-        requireSuperAdmin(actor, "list every user's devices");
-        return Devices::listAll();
-    }
-    return Devices::listForUser(actor->id);
+    if (all) requireSuperAdmin(actor, "list every user's devices");
+    auto out = all ? Devices::listAll() : Devices::listForUser(actor->id);
+    for (auto& d : out) d.tls_group = protocols::device::tls::deviceGroup(d.id);
+    return out;
 }
 
 Device get(const Actor& actor, const Ref& device) {

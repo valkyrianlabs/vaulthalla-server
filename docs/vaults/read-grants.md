@@ -104,6 +104,10 @@ anyone but the recipient. Without `--json`, `issue` prints the armored message a
 piped straight to `gpg --decrypt` on the recipient's machine; with `--json` the message is in `ciphertext`. A
 service account on the same host calls it through the local CLI socket like any other account.
 
+When a recipient's encryption key uses a classical algorithm (such as `cv25519` or RSA) and not a post-quantum one,
+`issue` adds a warning on standard error (in `warnings` with `--json`) and in the daemon log: the grant is protected
+only by that key's algorithm. The grant is issued either way.
+
 A vault holds at most `vaults.read_grants.max_per_vault` grants that are not revoked (default 4), so a loop can't mint
 provider keys without bound.
 
@@ -122,6 +126,9 @@ vaults:
 
 Set `gateway_endpoint` to the HTTPS name clients reach the gateway by (the `--s3-domain` of `vh setup nginx`). Left
 empty, grants name the direct listener, `http://<s3_gateway.host>:<s3_gateway.port>`.
+When the endpoint a grant names is plain `http://` to a host that is not loopback, `issue` warns on standard error
+(in `warnings` with `--json`) and in the daemon log that recipients would reach the gateway without TLS. The grant is
+issued either way.
 
 ## The grant document
 

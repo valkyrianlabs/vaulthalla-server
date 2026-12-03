@@ -32,6 +32,9 @@ class DisallowedPhraseTests(unittest.TestCase):
         "An unbreakable vault.": "superlative",
         "Unhackable by design.": "superlative",
         "Bank-level security for your files.": "superlative",
+        "Quantum-safe encryption for every vault.": "quantum",
+        "Vaulthalla is quantum proof.": "quantum",
+        "Post-quantum TLS between your servers.": "quantum",
         "Vaulthalla is zero-knowledge storage.": "zero-knowledge",
         "Zero knowledge: we never see your data.": "zero-knowledge",
         "Server vaults are end-to-end encrypted.": "end-to-end",
@@ -103,6 +106,7 @@ class AllowedWordingTests(unittest.TestCase):
         "Vaulthalla doesn't make an operator HIPAA compliant.",
         "Designed to support the technical safeguards in HIPAA; see the audit trail page.",
         "Never leave encrypted storage permanently inaccessible.",
+        "The recipient's key is not a post-quantum one, so the export is protected only by that key's algorithm.",
         # Same words, no encryption claim.
         "Anonymous share links are disabled.",
         "A metadata-free object over an encrypted file is treated as foreign.",

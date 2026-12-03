@@ -345,7 +345,9 @@ Normative protocol: `docs/pairing.md` in `valkyrianlabs/vaulthalla-desktop` (its
 - **Listener** (`protocols/device/`): runtime service `DeviceServer` (after ProtocolService) with its own io_context
   (4 threads + work guard). Boost.Asio `ssl::stream`, TLS 1.3 only, no tickets/session cache, client certificate
   required with a verify callback that accepts any chain (dates, EKU, self-signature unchecked: TLS 1.3
-  CertificateVerify proves possession), client sigalgs `ECDSA+SHA256`. After the handshake the leaf must be EC
+  CertificateVerify proves possession), client sigalgs `ECDSA+SHA256`, key exchange groups from `protocols/device/Tls`
+  (`X25519MLKEM768` first where the runtime OpenSSL has it, probed once; untouched on OpenSSL 3.0; the negotiated group
+  per connection: `tls_group` in `device.list` (in memory, by device row) and in each link's `peer.list` health). After the handshake the leaf must be EC
   P-256; its SPKI SHA-256 (DER exactly as in the certificate) is authorized **once, at handshake time**
   (`device::authorize`): a live `devices` row (current or previous key) → Device session as that row's user (the
   canonical `identities::Manager` object); anything else (unknown, revoked, owner gone) → pairing-only. A handshake
@@ -952,7 +954,8 @@ The account recovery key (`design/cloud/key-manager.md`, "As built"; migration 1
 `follow`, `verifyPolicy`, `compareToFloor`), stores each generation in `cloud_account_key` (pending, pinned,
 superseded, refused) with an HMAC under the KeyProvider slot `cloud_account_pin` (`cloud/AccountPin`; the policy floor
 lives in the pinned row), pins only after a super admin's `vh cloud key confirm` (CLI, or ws `cloud.key.confirm` from
-a paired device with the keys step-up), follows signed rotations itself, and keeps covered vaults' account-managed
+a paired device with the keys step-up), and again for every newer generation (a signed rotation is verified and
+stored `refused` with `link = rotation`, a replacement with `link = replacement`; nothing follows automatically), and keeps covered vaults' account-managed
 grants (`vault_recovery_grant.account_key_generation`, `.account_policy_sequence`) equal to the accepted policy.
 `vault::envelopes::put` wraps to such grants only while the MAC-verified pin agrees. `cloud::StorageService`
 (`CloudStorageService`, which replaced `CloudKeyService`) runs the check daily while linked. Tests: `AccountKey*`,

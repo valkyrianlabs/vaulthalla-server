@@ -103,9 +103,11 @@ static CommandResult handle_secret_encrypt_and_response(const CommandCall& call,
 
         try {
             writePrivateFile(*outputOpt, ""); // pre-create 0600 so gpg's output never exists with a looser mode
-            vh::crypto::encryptors::GPG::encryptToFile(output, *recipientOpt, *outputOpt);
+            const auto warnings = vh::crypto::encryptors::GPG::encryptToFile(output, *recipientOpt, *outputOpt);
             restrictToOwner(*outputOpt);
-            return ok("Secret successfully encrypted and saved to " + *outputOpt);
+            std::string text = "Secret successfully encrypted and saved to " + *outputOpt;
+            for (const auto& w : warnings) text += "\n" + w;
+            return ok(text);
         } catch (const std::exception& e) {
             return invalid("secrets export: failed to encrypt secret: " + std::string(e.what()));
         }

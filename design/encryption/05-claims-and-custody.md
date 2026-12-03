@@ -243,7 +243,8 @@ Use these sentences (or tighter ones). Anything else that implies more needs a r
 | A vault in Tier C (once it exists) | exactly which keys or shares Valkyrian Labs holds, what they permit, and whether VL can decrypt on its own | "operator-blind", "zero-knowledge" or "only you can decrypt" when VL can recover plaintext |
 | Compliance | "Designed to support the technical safeguards in <framework>; see <doc>." | "HIPAA compliant", "certified" (compliance is a property of the customer's organization and agreements, not of software) |
 
-Never: "military-grade", "unbreakable", "unhackable", "bank-level".
+Never: "military-grade", "unbreakable", "unhackable", "bank-level", "quantum-safe", "quantum-proof", "post-quantum"
+(a negated factual statement, such as a key that is not a post-quantum one, is not a claim).
 
 **Open questions for the maintainer (§6; not changed above).**
 

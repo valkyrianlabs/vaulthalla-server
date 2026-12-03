@@ -5,8 +5,6 @@
 #include <tss2/tss2_esys.h>
 #include <tss2/tss2_rc.h>
 #include <tss2/tss2_tctildr.h>
-#include <arpa/inet.h>
-#include <sys/socket.h>
 #include <unistd.h>
 #include <algorithm>
 #include <chrono>
@@ -150,21 +148,20 @@ namespace vh::platform::sealer {
         return std::filesystem::is_character_file(p, ec);
     }
 
-    static bool local_port_open(const char *ip, const uint16_t port) {
-        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd < 0) return false;
+    // The managed software TPM (vaulthalla-swtpm.service) serves TPM commands on this Unix socket, in a 0700 runtime
+    // directory of the daemon's account; the swtpm TCTI finds its control channel beside it, at <socket>.ctrl.
+    constexpr const char *kManagedSwtpmSocket = "/run/vaulthalla-swtpm/swtpm.sock";
+    constexpr const char *kManagedSwtpmTcti = "swtpm:path=/run/vaulthalla-swtpm/swtpm.sock";
 
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(port);
-        if (::inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
-            ::close(fd);
-            return false;
-        }
+    static std::atomic<const char *> &managed_tcti_for_testing() {
+        static std::atomic<const char *> tcti{nullptr};
+        return tcti;
+    }
 
-        const bool connected = (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
-        ::close(fd);
-        return connected;
+    // Whether a TCTI reaches the managed swtpm: what the package's drop-in sets, and what auto-detection picks.
+    static bool is_managed_swtpm(const std::string &tcti) {
+        const char *forced = managed_tcti_for_testing().load();
+        return tcti == (forced ? forced : kManagedSwtpmTcti);
     }
 
     static std::optional<std::string> env_override(const char *name) {
@@ -189,12 +186,14 @@ namespace vh::platform::sealer {
         if (device_tpm_exists("/dev/tpm0")) {
             return {"device:/dev/tpm0", "hardware", "auto-hardware"};
         }
-        if (local_port_open("127.0.0.1", 2321)) {
-            return {"swtpm:host=127.0.0.1,port=2321", "swtpm", "auto-swtpm"};
+        std::error_code ec;
+        if (std::filesystem::is_socket(kManagedSwtpmSocket, ec)) {
+            return {kManagedSwtpmTcti, "swtpm", "auto-swtpm"};
         }
 
         throw std::runtime_error(
-            "No TPM backend available: no /dev/tpmrm0 or /dev/tpm0, and managed swtpm is not reachable on 127.0.0.1:2321.");
+            "No TPM backend available: no /dev/tpmrm0 or /dev/tpm0, and the managed swtpm socket "s +
+            kManagedSwtpmSocket + " does not exist (is vaulthalla-swtpm.service running?).");
     }
 
     static void ensure_tpm_started(ESYS_CONTEXT *ctx) {
@@ -211,6 +210,66 @@ namespace vh::platform::sealer {
             return;
         }
         throw std::runtime_error("Esys_Startup failed " + describe_rc(rc));
+    }
+
+    // TPMA_PERMANENT and TPMA_STARTUP_CLEAR: two consecutive TPM properties, read in one command.
+    static std::optional<std::pair<TPMA_PERMANENT, TPMA_STARTUP_CLEAR>> read_hierarchy_attributes(ESYS_CONTEXT *ctx) {
+        TPMI_YES_NO more = TPM2_NO;
+        TPMS_CAPABILITY_DATA *data = nullptr;
+        const TSS2_RC rc = Esys_GetCapability(ctx, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE, TPM2_CAP_TPM_PROPERTIES,
+                                              TPM2_PT_PERMANENT, 2, &more, &data);
+        if (rc != TSS2_RC_SUCCESS || !data) {
+            log::Registry::crypto()->warn("[TPMKeyProvider] reading the managed swtpm's hierarchy state failed {}",
+                                          describe_rc(rc));
+            if (data) Esys_Free(data);
+            return std::nullopt;
+        }
+        std::optional<TPMA_PERMANENT> permanent;
+        std::optional<TPMA_STARTUP_CLEAR> startupClear;
+        const auto &props = data->data.tpmProperties;
+        for (UINT32 i = 0; i < props.count && i < TPM2_MAX_TPM_PROPERTIES; ++i) {
+            if (props.tpmProperty[i].property == TPM2_PT_PERMANENT) permanent = props.tpmProperty[i].value;
+            if (props.tpmProperty[i].property == TPM2_PT_STARTUP_CLEAR) startupClear = props.tpmProperty[i].value;
+        }
+        Esys_Free(data);
+        if (!permanent || !startupClear) return std::nullopt;
+        return std::pair{*permanent, *startupClear};
+    }
+
+    // The managed swtpm only, never a hardware TPM (whose platform hierarchy belongs to the firmware) or any other
+    // TCTI. The daemon uses nothing but the owner hierarchy (the storage primary, the objects under it, PCR policy
+    // sessions), so it turns TPM2_Clear off (TPMA_PERMANENT.disableClear, kept in the TPM's state) and disables the
+    // platform hierarchy until the next TPM reset (phEnable, back on whenever swtpm restarts). Runs before every seal
+    // and unseal, so a restarted swtpm is handled by the next operation; it acts only when something is on, and a
+    // failure is logged without failing the operation.
+    static void restrict_managed_swtpm(ESYS_CONTEXT *ctx) {
+        const auto attributes = read_hierarchy_attributes(ctx);
+        if (!attributes) return;
+        const bool clearDisabled = (attributes->first & TPMA_PERMANENT_DISABLECLEAR) != 0;
+        const bool platformEnabled = (attributes->second & TPMA_STARTUP_CLEAR_PHENABLE) != 0;
+        if (!platformEnabled) {
+            if (!clearDisabled)
+                log::Registry::crypto()->warn(
+                    "[TPMKeyProvider] TPM2_Clear is still enabled on the managed swtpm and its platform hierarchy is "
+                    "already disabled; TPM2_Clear is turned off after the next restart of vaulthalla-swtpm.service");
+            return;
+        }
+        if (!clearDisabled) {
+            const TSS2_RC rc = Esys_ClearControl(ctx, ESYS_TR_RH_PLATFORM, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE,
+                                                 TPM2_YES);
+            if (rc != TSS2_RC_SUCCESS)
+                log::Registry::crypto()->warn("[TPMKeyProvider] turning TPM2_Clear off on the managed swtpm failed {}",
+                                              describe_rc(rc));
+        }
+        const TSS2_RC rc = Esys_HierarchyControl(ctx, ESYS_TR_RH_PLATFORM, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE,
+                                                 ESYS_TR_RH_PLATFORM, TPM2_NO);
+        if (rc != TSS2_RC_SUCCESS) {
+            log::Registry::crypto()->warn(
+                "[TPMKeyProvider] disabling the managed swtpm's platform hierarchy failed {}", describe_rc(rc));
+            return;
+        }
+        log::Registry::crypto()->info("[TPMKeyProvider] managed swtpm: TPM2_Clear is off and the platform hierarchy is "
+                                      "disabled until the next TPM reset");
     }
 
     static EsysRuntime init_esys() {
@@ -246,6 +305,7 @@ namespace vh::platform::sealer {
         }
 
         ensure_tpm_started(runtime.esys);
+        if (is_managed_swtpm(runtime.tctiConfig)) restrict_managed_swtpm(runtime.esys);
         return runtime;
     }
 
@@ -259,10 +319,16 @@ namespace vh::platform::sealer {
         return {std::istreambuf_iterator<char>(f), {}};
     }
 
+    // A blob file: owner-only (0600), in an owner-only (0700) directory made so before the file is written.
     static void dump(const std::filesystem::path &p, const std::vector<uint8_t> &buf) {
-        std::filesystem::create_directories(p.parent_path());
-        std::ofstream f(p, std::ios::binary);
-        f.write(reinterpret_cast<const char *>(buf.data()), static_cast<long>(buf.size()));
+        namespace fs = std::filesystem;
+        fs::create_directories(p.parent_path());
+        fs::permissions(p.parent_path(), fs::perms::owner_all, fs::perm_options::replace);
+        {
+            std::ofstream f(p, std::ios::binary);
+            f.write(reinterpret_cast<const char *>(buf.data()), static_cast<long>(buf.size()));
+        }
+        fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
     }
 
     static ESYS_TR create_primary(ESYS_CONTEXT *ctx) {
@@ -647,6 +713,8 @@ namespace vh::platform::sealer {
     }
 
     void setResealHookForTesting(const ResealHook hook) noexcept { reseal_hook().store(hook); }
+
+    void setManagedTctiForTesting(const char *tcti) noexcept { managed_tcti_for_testing().store(tcti); }
 
     static bool wiped_equal(std::vector<uint8_t> &a, std::vector<uint8_t> &b) {
         const bool same = a.size() == b.size() && (a.empty() || sodium_memcmp(a.data(), b.data(), a.size()) == 0);

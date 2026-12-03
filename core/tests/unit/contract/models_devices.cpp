@@ -26,6 +26,7 @@ device::Device rotatedRevokedDevice() {
     d.created_at = 1760000000;
     d.last_seen_at = 1760000600;
     d.last_ip = "10.0.0.42";
+    d.tls_group = "X25519MLKEM768";
     d.revoked_at = 1760001200;
     d.paired_via = "relay";
     return d;

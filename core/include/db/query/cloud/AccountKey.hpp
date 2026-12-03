@@ -21,9 +21,13 @@ struct AccountKeyRow {
     std::string statement;
     std::array<uint8_t, 64> signature{};
     std::optional<std::array<uint8_t, 64>> previous_signature;
-    std::string link;   // initial | rotation | replacement
-    std::string state;  // pending | pinned | superseded | refused
-    std::optional<std::string> confirmed_by;  // user:<id> via cli|device, or chain:<previous generation>
+    // initial | rotation | replacement. On a refused row (waiting for a confirmation) it says how the row reaches the
+    // pin: rotation when every generation from the pin to it is signed by the one before.
+    std::string link;
+    std::string state;  // pending | pinned | superseded | refused (a newer generation waiting for a confirmation)
+    // user:<id> via cli|device; chain:<previous generation> on a pin reached through a signed rotation before
+    // rotations needed a confirmation too.
+    std::optional<std::string> confirmed_by;
     std::optional<std::time_t> confirmed_at;
     // The policy floor (on the pinned row): the highest accepted recovery policy, or sequence 0.
     uint32_t policy_sequence{};

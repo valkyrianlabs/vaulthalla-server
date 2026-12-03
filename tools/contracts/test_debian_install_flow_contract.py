@@ -105,8 +105,10 @@ class DebianInstallFlowContractTests(unittest.TestCase):
 
         required_upgrade_fragments = (
             "Systemd: upgrade detected; restarting active Vaulthalla units only",
+            'transition_unit_bounded stop "$CORE_SYSTEMD_UNIT"',
             'transition_unit_bounded try-restart "$SWTPM_SYSTEMD_UNIT"',
-            'transition_unit_bounded try-restart "$CORE_SYSTEMD_UNIT"',
+            "confirm_swtpm_serving_after_restart",
+            'transition_unit_bounded start "$CORE_SYSTEMD_UNIT"',
             'transition_unit_bounded try-restart "$WEB_SYSTEMD_UNIT"',
         )
         for fragment in required_upgrade_fragments:
@@ -115,14 +117,9 @@ class DebianInstallFlowContractTests(unittest.TestCase):
         self.assertNotIn("enable --now", upgrade_body)
         self.assertNotIn("enable ", upgrade_body)
         self.assertNotIn("daemon-reexec", body)
-        self.assertLess(
-            body.index('transition_unit_bounded try-restart "$SWTPM_SYSTEMD_UNIT"'),
-            body.index('transition_unit_bounded try-restart "$CORE_SYSTEMD_UNIT"'),
-        )
-        self.assertLess(
-            body.index('transition_unit_bounded try-restart "$CORE_SYSTEMD_UNIT"'),
-            body.index('transition_unit_bounded try-restart "$WEB_SYSTEMD_UNIT"'),
-        )
+        # A running daemon stops before the software TPM restarts and starts once it serves its sockets again.
+        order = [upgrade_body.index(f) for f in required_upgrade_fragments[1:]]
+        self.assertEqual(order, sorted(order))
 
     def test_postinst_swtpm_backend_does_not_start_disabled_unit_on_upgrade(self) -> None:
         postinst = (self._repo_root() / "debian" / "postinst").read_text(encoding="utf-8")

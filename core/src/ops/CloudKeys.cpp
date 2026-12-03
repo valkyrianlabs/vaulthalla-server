@@ -197,7 +197,7 @@ std::string accountKeyLabel(const uint32_t generation) {
 }
 
 // The account key's grant moves to the pinned generation on every vault holding one of an earlier generation of the
-// same account (a signed rotation, or a confirmed replacement): the new grant is added and wrapped to, and the old one
+// same account (a confirmed rotation or replacement): the new grant is added and wrapped to, and the old one
 // revoked once the new one has every version the old one had. Re-run by every check until it converges.
 std::vector<unsigned int> regrant(const ::vh::cloud::pin::Checked& checked, const AccountKeyRow& pinned) {
     std::set<std::string> earlierKeys;
@@ -207,6 +207,7 @@ std::vector<unsigned int> regrant(const ::vh::cloud::pin::Checked& checked, cons
     if (earlierKeys.empty()) return moved;
     const auto pinnedHex = hexOf(pinned.x25519_public);
     const auto reason = reasonOf(pinned);
+    // A pin reached through a signed rotation before rotations needed a confirmation carries `chain:<n-1>`.
     const bool fromChain = pinned.confirmed_by && pinned.confirmed_by->starts_with("chain:");
     for (const auto& g : Grants::accountManaged()) {
         if (!g.account_key_generation || !earlierKeys.contains(hexOf(g.public_key))) continue;
@@ -466,37 +467,35 @@ void process(const nlohmann::json& body, const std::string& publicId) {
                                   : "the chain's generation " + std::to_string(pinned->generation) +
                                         " isn't the pinned key");
         }
-        if (f.accepted > pinned->generation) {
-            AccountKeyRow previous = *pinned;
-            for (uint32_t g = pinned->generation + 1; g <= f.accepted; ++g) {
-                auto next = rowOf(verified[g - 1], chain[g - 1], "pinned", now);
-                next.confirmed_by = "chain:" + std::to_string(g - 1);
-                next.confirmed_at = now;
-                copyFloor(next, previous);
-                previous.state = "superseded";
-                writes.push_back(previous);
-                audit("cloud.key.chain", ::vh::audit::Outcome::Success, nullptr,
-                      {{"generation", g}, {"fingerprint", next.fingerprint}, {"reason", reasonOf(next)}},
-                      fmt::format("the account recovery key rotated to generation {} ({}), signed by generation {}", g,
-                                  next.fingerprint, g - 1));
-                previous = std::move(next);
-            }
-            writes.push_back(previous);
-        }
-        if (f.needsConfirmation()) {
-            if (!(waiting && waiting->generation == newest.statement.generation && waiting->fingerprint == newestFp)) {
-                writes.push_back(rowOf(newest, chain.back(), "refused", now));
+        // Every newer generation waits for a person, a signed rotation included (its chain still verifies above):
+        // nothing is pinned without a confirmation. The waiting row's link says how it reaches the pin: `rotation`
+        // when every generation from the pin to it is signed by the one before, `replacement` otherwise.
+        const bool changed = f.newest > pinned->generation;
+        const bool chained = f.accepted == f.newest;
+        if (changed &&
+            !(waiting && waiting->generation == newest.statement.generation && waiting->fingerprint == newestFp)) {
+            auto w = rowOf(newest, chain.back(), "refused", now);
+            w.link = std::string(account::linkName(chained ? account::Link::Rotation : account::Link::Replacement));
+            writes.push_back(std::move(w));
+            if (chained)
+                audit("cloud.key.change_refused", ::vh::audit::Outcome::Denied, nullptr,
+                      {{"reason", "rotation"}, {"generation", newest.statement.generation}, {"fingerprint", newestFp},
+                       {"signed_by", pinned->generation}},
+                      fmt::format("generation {} ({}) rotates the account recovery key, signed by the pinned generation "
+                                  "{}; this server keeps wrapping to generation {} until a super admin confirms the new "
+                                  "fingerprint", newest.statement.generation, newestFp, pinned->generation,
+                                  pinned->generation));
+            else
                 audit("cloud.key.change_refused", ::vh::audit::Outcome::Denied, nullptr,
                       {{"reason", "replacement"}, {"generation", newest.statement.generation},
                        {"fingerprint", newestFp}},
                       fmt::format("generation {} ({}) replaces the account recovery key without the pinned key's "
                                   "signature; this server keeps wrapping to generation {} until a super admin confirms "
-                                  "the new fingerprint", newest.statement.generation, newestFp, f.accepted));
-            }
+                                  "the new fingerprint", newest.statement.generation, newestFp, pinned->generation));
         }
         for (const auto& r : checked.rows)
             if ((r.state == "pending" || r.state == "refused") &&
-                (!f.needsConfirmation() || r.generation != newest.statement.generation))
+                (!changed || r.generation != newest.statement.generation))
                 drop.push_back(r.generation);
     } else if (!(waiting && waiting->state == "pending" && waiting->generation == newest.statement.generation &&
                  waiting->fingerprint == newestFp)) {
@@ -600,9 +599,11 @@ Status build() {
     } else if (s.pinned && s.waiting) {
         s.state = "change_pending";
         s.issue = "cloud_account_key_change_pending";
-        s.next_step = "the account recovery key was replaced: compare generation " +
-                      std::to_string(s.waiting->generation) + "'s fingerprint with the one Vaulthalla Desktop or your "
-                      "account page shows, then `vh cloud key confirm <fingerprint>`";
+        s.next_step = std::string(s.waiting->link == "rotation"
+                                      ? "the account recovery key was rotated (signed by the pinned key)"
+                                      : "the account recovery key was replaced (not signed by the pinned key)") +
+                      ": compare generation " + std::to_string(s.waiting->generation) + "'s fingerprint with the one "
+                      "Vaulthalla Desktop or your account page shows, then `vh cloud key confirm <fingerprint>`";
     } else if (s.pinned) {
         s.state = "pinned";
         if (s.offline_copy == "none")
@@ -738,7 +739,7 @@ Confirmed confirm(const Actor& actor, const std::string& input, const Channel ch
     AccountKeys::put(writes, drop);
     audit("cloud.key.confirm", ::vh::audit::Outcome::Success, &actor,
           {{"generation", next.generation}, {"fingerprint", next.fingerprint}, {"channel", channelName(channel)},
-           {"replacement", old != nullptr}},
+           {"replacement", old != nullptr}, {"link", next.link}},
           fmt::format("{} confirmed the account recovery key generation {} ({}) through the {}; it is pinned",
                       actor->name(), next.generation, next.fingerprint, channelName(channel)));
     Confirmed out{.generation = generationOf(next), .replacement = old != nullptr, .vaults = {}};
@@ -812,7 +813,10 @@ std::optional<HealthIssue> health() {
     for (const auto& r : all.rows)
         if (r.state == "refused" && pinnedAccounts.contains(r.account_public_id))
             return HealthIssue{.code = "cloud_account_key_change_pending",
-                               .detail = "the account recovery key was replaced (generation " +
+                               .detail = std::string(r.link == "rotation"
+                                                         ? "the account recovery key was rotated, signed by the "
+                                                           "pinned key (generation "
+                                                         : "the account recovery key was replaced (generation ") +
                                          std::to_string(r.generation) + "); this server keeps wrapping to its pin until "
                                          "a super admin confirms the new fingerprint (`vh cloud key confirm`)"};
     return std::nullopt;

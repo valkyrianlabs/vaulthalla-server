@@ -58,6 +58,12 @@ NGINX_DEFAULT_SITE_ENABLED="/etc/nginx/sites-enabled/default"
 NGINX_DEFAULT_DISABLED_MARKER="${STATE_DIR}/nginx_default_site_disabled"
 SWTPM_BASE_DIR="/var/lib/swtpm"
 SWTPM_STATE_DIR="${SWTPM_BASE_DIR}/vaulthalla"
+# vaulthalla-swtpm.service's RuntimeDirectory: the TPM command socket and its control channel (<socket>.ctrl).
+SWTPM_RUNTIME_DIR="/run/vaulthalla-swtpm"
+SWTPM_SOCKET="${SWTPM_RUNTIME_DIR}/swtpm.sock"
+SWTPM_TCTI="swtpm:path=${SWTPM_SOCKET}"
+# What earlier releases wrote into the drop-in (swtpm on TCP); an upgrade moves exactly this value to SWTPM_TCTI.
+LEGACY_SWTPM_TCTI="swtpm:host=127.0.0.1,port=2321"
 TPM_BACKEND_OVERRIDE_DIR="/etc/systemd/system/vaulthalla.service.d"
 TPM_BACKEND_OVERRIDE_FILE="${TPM_BACKEND_OVERRIDE_DIR}/tpm-backend.conf"
 APPARMOR_SWTPM_PROFILE=""
@@ -502,13 +508,11 @@ has_hardware_tpm() {
     [ -c /dev/tpmrm0 ] || [ -c /dev/tpm0 ]
 }
 
-swtpm_listening_locally() {
-    if ! has_command ss; then
-        return 0
-    fi
+swtpm_sockets_ready() {
+    # The unit's ExecStartPost already waits for both sockets; this is the package's own bounded check.
     attempts=0
     while [ "$attempts" -lt 5 ]; do
-        if ss -H -ltn '( sport = :2321 )' 2>/dev/null | grep -q '127.0.0.1:2321'; then
+        if [ -S "$SWTPM_SOCKET" ] && [ -S "${SWTPM_SOCKET}.ctrl" ]; then
             return 0
         fi
         attempts=$((attempts + 1))
@@ -521,13 +525,59 @@ clear_tpm_backend_override() {
     rm -f "$TPM_BACKEND_OVERRIDE_FILE"
 }
 
-write_swtpm_tcti_override() {
+swtpm_tcti_override_value() {
+    # The last TSS2_TCTI the drop-in assigns (empty when it assigns none).
+    sed -n 's/^[[:space:]]*Environment=.*TSS2_TCTI=\([^"[:space:]]*\).*/\1/p' "$TPM_BACKEND_OVERRIDE_FILE" 2>/dev/null | tail -n 1
+}
+
+configure_swtpm_tcti_override() {
+    # The drop-in that points vaulthalla.service at the managed swtpm. Written when missing; the TCP value earlier
+    # releases wrote is moved to the Unix socket (only that assignment changes); any other TSS2_TCTI is the
+    # operator's and stays. Idempotent: a drop-in that already has the socket is not rewritten.
     install -d -m 0755 "$TPM_BACKEND_OVERRIDE_DIR"
-    cat > "$TPM_BACKEND_OVERRIDE_FILE" <<EOF
-[Service]
-Environment=TSS2_TCTI=swtpm:host=127.0.0.1,port=2321
-EOF
-    chmod 0644 "$TPM_BACKEND_OVERRIDE_FILE"
+    if [ ! -e "$TPM_BACKEND_OVERRIDE_FILE" ] && [ ! -L "$TPM_BACKEND_OVERRIDE_FILE" ]; then
+        override_tmp="$(mktemp "${TPM_BACKEND_OVERRIDE_DIR}/.tpm-backend.conf.XXXXXX")"
+        printf '[Service]\nEnvironment=TSS2_TCTI=%s\n' "$SWTPM_TCTI" > "$override_tmp"
+        chmod 0644 "$override_tmp"
+        mv -f "$override_tmp" "$TPM_BACKEND_OVERRIDE_FILE"
+        detail "TPM backend: wrote ${TPM_BACKEND_OVERRIDE_FILE} (TSS2_TCTI=${SWTPM_TCTI})."
+        return 0
+    fi
+
+    current_tcti="$(swtpm_tcti_override_value)"
+    if [ "$current_tcti" = "$LEGACY_SWTPM_TCTI" ] && [ ! -L "$TPM_BACKEND_OVERRIDE_FILE" ]; then
+        override_tmp="$(mktemp "${TPM_BACKEND_OVERRIDE_DIR}/.tpm-backend.conf.XXXXXX")"
+        legacy_re="$(printf '%s' "$LEGACY_SWTPM_TCTI" | sed 's/[.]/\\./g')"
+        if sed "s|TSS2_TCTI=${legacy_re}\\([\"[:space:]]\\)|TSS2_TCTI=${SWTPM_TCTI}\\1|g; s|TSS2_TCTI=${legacy_re}\$|TSS2_TCTI=${SWTPM_TCTI}|" \
+                "$TPM_BACKEND_OVERRIDE_FILE" > "$override_tmp" \
+            && chmod 0644 "$override_tmp" \
+            && mv -f "$override_tmp" "$TPM_BACKEND_OVERRIDE_FILE"; then
+            detail "TPM backend: moved TSS2_TCTI in ${TPM_BACKEND_OVERRIDE_FILE} from ${LEGACY_SWTPM_TCTI} to ${SWTPM_TCTI}."
+        else
+            rm -f "$override_tmp"
+            warn_nonfatal "could not update ${TPM_BACKEND_OVERRIDE_FILE}; set TSS2_TCTI=${SWTPM_TCTI} in it."
+            mark_degraded "TPM backend drop-in still points at ${LEGACY_SWTPM_TCTI}"
+        fi
+        return 0
+    fi
+
+    if [ "$current_tcti" = "$LEGACY_SWTPM_TCTI" ]; then
+        warn_nonfatal "${TPM_BACKEND_OVERRIDE_FILE} (a symlink, left as it is) sets TSS2_TCTI=${LEGACY_SWTPM_TCTI}, which the managed software TPM no longer serves; set it to ${SWTPM_TCTI}."
+        mark_degraded "TPM backend drop-in still points at ${LEGACY_SWTPM_TCTI}"
+    elif [ -n "$current_tcti" ] && [ "$current_tcti" != "$SWTPM_TCTI" ]; then
+        detail "TPM backend: keeping the operator's TSS2_TCTI=${current_tcti} in ${TPM_BACKEND_OVERRIDE_FILE}."
+    fi
+}
+
+warn_about_legacy_tcti_elsewhere() {
+    # Other places an operator may have copied the old TCP endpoint into; reported, never edited.
+    for tcti_source in "$TPM_BACKEND_OVERRIDE_DIR"/*.conf "${CONFIG_DIR}/vaulthalla.env"; do
+        [ "$tcti_source" != "$TPM_BACKEND_OVERRIDE_FILE" ] || continue
+        [ -f "$tcti_source" ] || continue
+        if grep -Eq 'TCTI=[^#]*(127\.0\.0\.1|localhost),port=2321' "$tcti_source" 2>/dev/null; then
+            warn_nonfatal "${tcti_source} sets a TPM TCTI on port 2321, which the managed software TPM no longer serves; use ${SWTPM_TCTI}."
+        fi
+    done
 }
 
 find_swtpm_apparmor_profile() {
@@ -574,6 +624,57 @@ append_unique_line() {
     APPARMOR_OVERRIDE_CHANGED="1"
 }
 
+append_swtpm_apparmor_rules() {
+    # The stock swtpm profile (Ubuntu: usr.bin.swtpm, enforced) confines /usr/bin/swtpm to its own paths. Its local
+    # override gets the managed instance's state directory and its socket directory. Sets APPARMOR_OVERRIDE_CHANGED.
+    APPARMOR_OVERRIDE_CHANGED="0"
+    resolve_swtpm_apparmor_local_override "$APPARMOR_SWTPM_PROFILE"
+    install -d -m 0755 "$(dirname "$APPARMOR_SWTPM_LOCAL_OVERRIDE")"
+    if [ ! -f "$APPARMOR_SWTPM_LOCAL_OVERRIDE" ]; then
+        : > "$APPARMOR_SWTPM_LOCAL_OVERRIDE"
+        chmod 0644 "$APPARMOR_SWTPM_LOCAL_OVERRIDE"
+    fi
+
+    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "# Allow Vaulthalla-managed swtpm state."
+    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "${SWTPM_STATE_DIR}/ rw,"
+    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "${SWTPM_STATE_DIR}/** rwk,"
+    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "# Allow Vaulthalla-managed swtpm sockets."
+    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "${SWTPM_RUNTIME_DIR}/** rwk,"
+
+    if [ "$APPARMOR_OVERRIDE_CHANGED" = "1" ]; then
+        detail "Installed swtpm AppArmor local override at ${APPARMOR_SWTPM_LOCAL_OVERRIDE}."
+    else
+        detail "swtpm AppArmor local override already includes Vaulthalla state and socket rules."
+    fi
+}
+
+swtpm_apparmor_profile_loaded() {
+    [ -r /sys/kernel/security/apparmor/profiles ] \
+        && grep -Eq '^(swtpm|/usr/bin/swtpm) \(' /sys/kernel/security/apparmor/profiles 2>/dev/null
+}
+
+ensure_swtpm_apparmor_rules() {
+    # Before vaulthalla-swtpm.service (re)starts on its sockets: add the rules, and reload the profile when it is
+    # loaded and the rules are new (a profile that isn't loaded picks them up when it is). Never fatal.
+    if [ ! -d /sys/module/apparmor ] || ! find_swtpm_apparmor_profile; then
+        return 0
+    fi
+    append_swtpm_apparmor_rules
+    if [ "$APPARMOR_OVERRIDE_CHANGED" != "1" ] || ! swtpm_apparmor_profile_loaded; then
+        return 0
+    fi
+    if ! has_command apparmor_parser; then
+        warn_nonfatal "apparmor_parser is unavailable; cannot reload the swtpm AppArmor profile with the Vaulthalla socket rules."
+        return 0
+    fi
+    if run_bounded 60 apparmor_parser -r "$APPARMOR_SWTPM_PROFILE" >/dev/null 2>&1; then
+        detail "Reloaded AppArmor profile: ${APPARMOR_SWTPM_PROFILE}."
+    else
+        warn_nonfatal "Failed to reload AppArmor profile: ${APPARMOR_SWTPM_PROFILE}"
+    fi
+    return 0
+}
+
 configure_swtpm_apparmor_override_if_possible() {
     APPARMOR_OVERRIDE_CHANGED="0"
 
@@ -586,22 +687,7 @@ configure_swtpm_apparmor_override_if_possible() {
         detail "swtpm AppArmor profile not found; skipping local override."
         return 1
     fi
-    resolve_swtpm_apparmor_local_override "$APPARMOR_SWTPM_PROFILE"
-    install -d -m 0755 "$(dirname "$APPARMOR_SWTPM_LOCAL_OVERRIDE")"
-    if [ ! -f "$APPARMOR_SWTPM_LOCAL_OVERRIDE" ]; then
-        : > "$APPARMOR_SWTPM_LOCAL_OVERRIDE"
-        chmod 0644 "$APPARMOR_SWTPM_LOCAL_OVERRIDE"
-    fi
-
-    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "# Allow Vaulthalla-managed swtpm state."
-    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "${SWTPM_STATE_DIR}/ rw,"
-    append_unique_line "$APPARMOR_SWTPM_LOCAL_OVERRIDE" "${SWTPM_STATE_DIR}/** rwk,"
-
-    if [ "$APPARMOR_OVERRIDE_CHANGED" = "1" ]; then
-        detail "Installed swtpm AppArmor local override at ${APPARMOR_SWTPM_LOCAL_OVERRIDE}."
-    else
-        detail "swtpm AppArmor local override already includes Vaulthalla state rules."
-    fi
+    append_swtpm_apparmor_rules
 
     if ! has_command apparmor_parser; then
         warn_nonfatal "apparmor_parser is unavailable; cannot reload swtpm AppArmor profile."
@@ -624,10 +710,28 @@ start_and_validate_swtpm_service() {
     if ! run_systemctl_quiet --quiet is-active "$SWTPM_SYSTEMD_UNIT"; then
         return 1
     fi
-    if ! swtpm_listening_locally; then
+    if ! swtpm_sockets_ready; then
         return 1
     fi
     return 0
+}
+
+confirm_swtpm_serving_after_restart() {
+    # Upgrade restart of a running managed swtpm: it must be back on its sockets before the daemon starts. A first
+    # failure gets the AppArmor local override (with a profile reload) and one more start.
+    if [ "$(unit_active_state "$SWTPM_SYSTEMD_UNIT")" = "active" ] && swtpm_sockets_ready; then
+        return 0
+    fi
+    detail "${SWTPM_SYSTEMD_UNIT} is not serving ${SWTPM_SOCKET} after the restart; checking the AppArmor local override."
+    if configure_swtpm_apparmor_override_if_possible; then
+        transition_unit_bounded start "$SWTPM_SYSTEMD_UNIT"
+        if [ "$(unit_active_state "$SWTPM_SYSTEMD_UNIT")" = "active" ] && swtpm_sockets_ready; then
+            TPM_BACKEND_STATUS="swtpm (managed fallback active; AppArmor local override applied)"
+            return 0
+        fi
+    fi
+    warn_nonfatal "${SWTPM_SYSTEMD_UNIT} is not serving ${SWTPM_SOCKET}, so ${CORE_SYSTEMD_UNIT} cannot unseal its secrets. Check: journalctl -u ${SWTPM_SYSTEMD_UNIT}"
+    mark_degraded "${SWTPM_SYSTEMD_UNIT} not serving ${SWTPM_SOCKET} after the upgrade"
 }
 
 defer_tpm_backend() {
@@ -670,7 +774,9 @@ configure_tpm_backend_if_safe() {
 
     create_dir "$SWTPM_BASE_DIR" 755 root root
     create_dir "$SWTPM_STATE_DIR" 700 "$DB_USER" "$DB_USER"
-    write_swtpm_tcti_override
+    configure_swtpm_tcti_override
+    warn_about_legacy_tcti_elsewhere
+    ensure_swtpm_apparmor_rules
 
     if is_upgrade && [ "$tpm_was_deferred" = "0" ]; then
         TPM_BACKEND_STATUS="swtpm configured (upgrade; active unit restart handled separately)"
@@ -1684,9 +1790,34 @@ configure_systemd_units() {
                 failed_before="${failed_before} ${unit}"
             fi
         done
+        # Present while this function holds the daemon stopped: a configure run that ended between the stop and the
+        # start below (a dropped session, a killed apt) left it, so the re-run starts the daemon it had stopped.
+        core_restart_marker="${STATE_DIR}/core_restart_pending"
+        if [ -f "$core_restart_marker" ]; then
+            CORE_EXPECTED_UP="1"
+        fi
+        swtpm_was_running="0"
+        case "$(unit_active_state "$SWTPM_SYSTEMD_UNIT")" in
+            active|activating|reloading)
+                swtpm_was_running="1"
+                ;;
+        esac
+        # A running daemon stops before the software TPM restarts and starts again only once the TPM is back on its
+        # sockets, so it never runs against a TPM endpoint that is gone or not there yet (the drop-in and the swtpm
+        # unit change together). Units that were stopped stay stopped.
+        if [ "$CORE_EXPECTED_UP" = "1" ]; then
+            : > "$core_restart_marker" 2>/dev/null || true
+            transition_unit_bounded stop "$CORE_SYSTEMD_UNIT"
+        fi
         transition_unit_bounded try-restart "$SWTPM_SYSTEMD_UNIT"
-        # The core restart also re-creates cli.sock after retire_legacy_cli_units stopped the old socket.
-        transition_unit_bounded try-restart "$CORE_SYSTEMD_UNIT"
+        if [ "$swtpm_was_running" = "1" ]; then
+            confirm_swtpm_serving_after_restart
+        fi
+        # Starting the core also re-creates cli.sock after retire_legacy_cli_units stopped the old socket.
+        if [ "$CORE_EXPECTED_UP" = "1" ]; then
+            transition_unit_bounded start "$CORE_SYSTEMD_UNIT"
+        fi
+        rm -f "$core_restart_marker"
         transition_unit_bounded try-restart "$WEB_SYSTEMD_UNIT"
         SERVICE_STATUS="restarted active units"
         # try-restart leaves a stopped unit alone, which is right for an operator's 'systemctl stop'

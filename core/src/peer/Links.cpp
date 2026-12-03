@@ -17,6 +17,7 @@
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/PeerObject.hpp"
+#include "protocols/device/Tls.hpp"
 #include "protocols/ws/Client.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Handler.hpp"
@@ -185,6 +186,7 @@ struct LinkService::Connection {
     std::shared_ptr<Rpc> rpc;
     std::shared_ptr<const Principal> principal;
     std::string dialed_by;  // the node id that dialled it
+    std::optional<std::string> tls_group;  // the key exchange its TLS handshake negotiated
     std::time_t opened_wall{wallNow()};
     bool hello{false};
     bool closed{false};
@@ -207,6 +209,7 @@ json toJson(const Health& h) {
             {"peer_protocol", opt(h.peer_protocol)},
             {"peer_version", opt(h.peer_version)},
             {"protocol_compatible", opt(h.protocol_compatible)},
+            {"tls_group", opt(h.tls_group)},
             {"last_error", opt(h.last_error)},
             {"last_error_at", h.last_error_at ? json(static_cast<int64_t>(*h.last_error_at)) : json(nullptr)},
             {"next_attempt_at", h.next_attempt_at ? json(static_cast<int64_t>(*h.next_attempt_at)) : json(nullptr)}};
@@ -580,6 +583,7 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
     auto session = std::make_shared<protocols::ws::Session>(router);
     auto conn = track(session, principal, rpc);
     conn->dialed_by = protocols::device::endpoints::nodeId();
+    conn->tls_group = protocols::device::tls::negotiatedGroup(transport->ws.next_layer().native_handle());
     std::weak_ptr<Connection> weakConn = conn;
     protocols::ws::PeerHooks hooks;
     hooks.onResponse = [rpc](const json& frame) { return rpc->onResponse(frame); };
@@ -669,6 +673,7 @@ void LinkService::acceptInbound(std::shared_ptr<protocols::ws::TlsTransport> tra
     session->holdConnectionSlot(std::move(slot));
     auto conn = track(session, principal, rpc);
     conn->dialed_by = principal->node_id;
+    conn->tls_group = protocols::device::tls::negotiatedGroup(transport->ws.next_layer().native_handle());
     std::weak_ptr<Connection> weakConn = conn;
     protocols::ws::PeerHooks hooks;
     hooks.onResponse = [rpc](const json& frame) { return rpc->onResponse(frame); };
@@ -861,6 +866,7 @@ Health LinkService::health(const uint32_t peerId) const {
         h.peer_protocol = c.peer_protocol;
         h.peer_version = c.peer_version;
         h.protocol_compatible = c.peer_protocol == kPeerProtocol;
+        h.tls_group = c.tls_group;
     } else {
         h.next_attempt_at = st.next_attempt_wall;
     }

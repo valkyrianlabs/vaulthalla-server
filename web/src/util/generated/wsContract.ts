@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'b2822132647578c0e004b9526154d7a4fd9ccd756973bf15a47b5136cec573b8'
+export const WS_CONTRACT_HASH = '0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'a864a3feecff2843893c7a64002e8c95b25a35a5c8826dd6df0eb13b70ae210f'
+export const WS_MODELS_HASH = '188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -624,6 +624,7 @@ export interface WsModels {
     revoked: boolean
     paired_via: 'listener' | 'relay'
     scope: 'read' | 'write' | 'destructive'
+    tls_group: string | null
   }
   /**
    * device_server.advertise.* (Config.cpp to_json(DeviceAdvertiseConfig); docs/reference/transfer-protocol.md
@@ -4504,10 +4505,10 @@ export interface WsContract {
     response: { users: WsModels['UserSummary'][] }
   }
   /**
-   * Pin the waiting account recovery key: the first one after linking, or a replacement. The fingerprint must
-   * be the waiting generation's (a device derives it from the key it holds); a mismatch pins nothing
-   * (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a
-   * keys step-up.
+   * Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The
+   * fingerprint must be the waiting generation's (a device derives it from the key it holds); a mismatch pins
+   * nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise),
+   * with a keys step-up.
    */
   'cloud.key.confirm': {
     payload: { fingerprint: string }
@@ -4515,8 +4516,8 @@ export interface WsContract {
   }
   /**
    * Ask for a check of the account recovery key and recovery policy now. The check runs in the background
-   * (this answers at once, with the status as it stands); a signed rotation is followed, anything else waits
-   * for a confirmation. Super admins.
+   * (this answers at once, with the status as it stands); a newer generation, a signed rotation included,
+   * waits for a confirmation. Super admins.
    */
   'cloud.key.refresh': {
     payload: Record<string, never>
@@ -7578,6 +7579,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          tls_group: string | null
           last_error: string | null
           last_error_at: number | null
           next_attempt_at: number | null
@@ -7703,6 +7705,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          tls_group: string | null
           last_error: string | null
           last_error_at: number | null
           next_attempt_at: number | null

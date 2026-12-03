@@ -32,12 +32,15 @@ struct Device {
     // Scoped devices (migration 152): "read" | "write" | "destructive", the most the device may do within its user's
     // rights. "destructive" is no limit beyond the account's own (every pairing before scopes).
     std::string scope{"destructive"};
+    // The key exchange group of the device's latest connection since the server started (in memory, never stored;
+    // protocols::device::tls), filled by ops::devices::list.
+    std::optional<std::string> tls_group;
 
     [[nodiscard]] bool revoked() const noexcept { return revoked_at.has_value(); }
 };
 
 // {id, device_id, user_id, user_name, name, platform, app_version, previous_device_id, approved_by, created_at,
-//  last_seen_at, last_ip, revoked_at, revoked, paired_via, scope}: times are Unix seconds or null.
+//  last_seen_at, last_ip, revoked_at, revoked, paired_via, scope, tls_group}: times are Unix seconds or null.
 void to_json(nlohmann::json& j, const Device& d);
 
 // Device names (pairing requests, renames): 1-64 characters (UTF-8 code points), no control characters, trimmed.

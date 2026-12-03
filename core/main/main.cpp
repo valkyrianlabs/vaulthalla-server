@@ -36,6 +36,7 @@
 
 // Misc
 #include "config/Registry.hpp"
+#include "crypto/secrets/KeyProvider.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -278,6 +279,8 @@ void startVaulthalla() {
     // the package owns its modes.)
     if (const auto problem = vh::platform::state::restrictToService(vh::paths::getBackingPath()); !problem.empty())
         throw std::runtime_error("cannot make the state directory private: " + problem);
+    // Sealed secret blobs owner-only too (earlier releases wrote 0644 files in 0755 directories); contents untouched.
+    (void)vh::crypto::secrets::KeyProvider::restrictSealedAccess();
 
     // Reader policies (preview.media.*) and the derived-artifact negative-cache TTL.
     vh::preview::cache::applyConfig();

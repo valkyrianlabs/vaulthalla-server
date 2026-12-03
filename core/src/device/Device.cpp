@@ -28,6 +28,7 @@ void to_json(nlohmann::json& j, const Device& d) {
         {"revoked", d.revoked()},
         {"paired_via", d.paired_via},
         {"scope", d.scope},
+        {"tls_group", d.tls_group ? nlohmann::json(*d.tls_group) : nlohmann::json(nullptr)},
     };
 }
 

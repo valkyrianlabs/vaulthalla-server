@@ -1,6 +1,7 @@
 #include "crypto/secrets/KeyProvider.hpp"
 #include "platform/Sealer.hpp"
 #include "config/Registry.hpp"
+#include "log/Registry.hpp"
 
 #include <paths.h>
 #include <algorithm>
@@ -109,6 +110,43 @@ std::vector<std::string> KeyProvider::sealedNames() {
     }
     std::ranges::sort(out);
     return out;
+}
+
+std::size_t KeyProvider::restrictSealedAccess() noexcept {
+    namespace fs = std::filesystem;
+    constexpr auto shared = fs::perms::group_all | fs::perms::others_all;
+    std::size_t changed = 0;
+    try {
+        // Only what lstat says is a directory or a regular file: a symlink is never followed.
+        const auto restrict = [&](const fs::path& p, const fs::file_status st) {
+            if ((st.permissions() & shared) == fs::perms::none) return;
+            std::error_code ec;
+            fs::permissions(p, shared, fs::perm_options::remove, ec);
+            if (ec) log::Registry::crypto()->warn("[KeyProvider] could not restrict {}: {}", p.string(), ec.message());
+            else ++changed;
+        };
+        for (const auto& name : sealedNames()) {
+            const auto dir = resolveSealedDir(name);
+            std::error_code ec;
+            const auto dirStatus = fs::symlink_status(dir, ec);
+            if (ec || dirStatus.type() != fs::file_type::directory) continue;
+            restrict(dir, dirStatus);
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code fec;
+                const auto st = it->symlink_status(fec);
+                if (!fec && st.type() == fs::file_type::regular) restrict(it->path(), st);
+            }
+            if (ec) log::Registry::crypto()->warn("[KeyProvider] could not list {}: {}", dir.string(), ec.message());
+        }
+        if (changed)
+            log::Registry::crypto()->info("[KeyProvider] restricted {} sealed secret path(s) to the service account",
+                                          changed);
+    } catch (const std::exception& e) {
+        try {
+            log::Registry::crypto()->warn("[KeyProvider] restricting sealed secret permissions stopped: {}", e.what());
+        } catch (...) {}
+    }
+    return changed;
 }
 
 void KeyProvider::requirePosture() {

@@ -26,6 +26,7 @@
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/device/Tls.hpp"
 #include "protocols/ws/ConnectionLifecycleManager.hpp"
 #include "protocols/ws/Handler.hpp"
 #include "protocols/ws/Router.hpp"
@@ -330,6 +331,9 @@ TEST_F(DeviceListenerTest, PairingFlowEndToEnd) {
     ASSERT_TRUE(ok(list));
     ASSERT_EQ(list->at("data").at("devices").size(), 1u);
     EXPECT_EQ(list->at("data").at("devices").at(0).at("user_id"), owner->id);
+    // The key exchange of the device's latest connection (in memory): the hybrid group where OpenSSL offers it.
+    EXPECT_EQ(list->at("data").at("devices").at(0).at("tls_group"),
+              protocols::device::tls::hybridAvailable() ? "X25519MLKEM768" : "x25519");
     EXPECT_EQ(paired.call("auth.login", {{"name", owner->name()}, {"password", "x"}})->value("status", ""), "UNAUTHORIZED");
     EXPECT_EQ(paired.call("auth.refresh")->value("status", ""), "UNAUTHORIZED");
     EXPECT_EQ(code(paired.call("device.pair.request", {{"name", "Mac"}, {"platform", "macOS"},

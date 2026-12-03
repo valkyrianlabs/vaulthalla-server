@@ -155,8 +155,8 @@ struct VaultRemoteAccessHealth {
 };
 
 // The linked account's recovery key as this server pinned it (ops/CloudKeys.hpp): a stored row that fails its MAC
-// (cloud_account_key_tampered: nothing is wrapped to the account key) or a replacement waiting for a person's
-// confirmation (cloud_account_key_change_pending). Absent otherwise; either one degrades health.
+// (cloud_account_key_tampered: nothing is wrapped to the account key) or a newer generation (a rotation or a
+// replacement) waiting for a person's confirmation (cloud_account_key_change_pending). Absent otherwise; either one degrades health.
 struct CloudAccountKeyHealth {
     std::string issue;
     std::string detail;

@@ -82,6 +82,7 @@ CommandResult issue(const CommandCall& call) {
         if (json) {
             auto j = rg::toJson(r.grant);
             j["ciphertext"] = r.ciphertext;
+            j["warnings"] = r.warnings;
             return ok(j.dump(4));
         }
         // The message alone on stdout, so it can be piped to gpg --decrypt; the grant id on stderr.
@@ -89,6 +90,7 @@ CommandResult issue(const CommandCall& call) {
         out.stderr_text = fmt::format("Issued read grant {} for vault {}{}; encrypted to {}.\n", r.grant.grant_id,
                                       lookup.ptr->id, r.grant.gateway_only ? " (S3 gateway only)" : "",
                                       fmt::join(r.grant.recipients, ", "));
+        for (const auto& w : r.warnings) out.stderr_text += w + "\n";
         return out;
     } catch (const vh::ops::Error& e) {
         return refusal(ERR, e, json);

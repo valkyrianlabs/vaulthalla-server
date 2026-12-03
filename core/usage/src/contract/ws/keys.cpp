@@ -405,7 +405,7 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
     });
     out.push_back({
         .command = "cloud.key.confirm",
-        .description = "Pin the waiting account recovery key: the first one after linking, or a replacement. The "
+        .description = "Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The "
                        "fingerprint must be the waiting generation's (a device derives it from the key it holds); a "
                        "mismatch pins nothing (cloud_key_mismatch). Super admins; a paired device only "
                        "(cloud_key_requires_device otherwise), with a keys step-up.",
@@ -421,8 +421,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
     out.push_back({
         .command = "cloud.key.refresh",
         .description = "Ask for a check of the account recovery key and recovery policy now. The check runs in the "
-                       "background (this answers at once, with the status as it stands); a signed rotation is followed, "
-                       "anything else waits for a confirmation. Super admins.",
+                       "background (this answers at once, with the status as it stands); a newer generation, a signed "
+                       "rotation included, waits for a confirmation. Super admins.",
         .response = modelFields("CloudKeyStatus"),
         .refusal_codes = {"denied", "conflict", "unauthorized"},
         .response_model = "CloudKeyStatus",

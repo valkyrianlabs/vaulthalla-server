@@ -127,8 +127,8 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
     confirm->effect = CommandEffect::Write;
     confirm->aliases = {"confirm"};
     confirm->description = "Pin the waiting account recovery key after comparing its fingerprint with the one Vaulthalla "
-                           "Desktop or your account page shows: the first key after linking, or a replacement. A "
-                           "mismatch pins nothing. Super admins only.";
+                           "Desktop or your account page shows: the first key after linking, a rotation (signed by the "
+                           "pinned key) or a replacement. A mismatch pins nothing. Super admins only.";
     confirm->positionals = {Positional::Same("fingerprint", "The fingerprint you compared (eight groups of four hex "
                                                             "digits)")};
     confirm->optional_flags = {jsonFlag};
@@ -139,7 +139,7 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
     refresh->effect = CommandEffect::Write;
     refresh->aliases = {"refresh", "check"};
     refresh->description = "Fetch and verify the account recovery key and recovery policy now (the server also checks "
-                           "daily). Signed rotations are followed; anything else waits for a confirmation.";
+                           "daily). A newer key generation, a signed rotation included, waits for a confirmation.";
     refresh->optional_flags = {jsonFlag};
     refresh->examples = {{"vh cloud key refresh", "Check the account recovery key now."}};
 

@@ -35,6 +35,7 @@
 #include "peer/Pairing.hpp"
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/device/Tls.hpp"
 #include "protocols/ws/Client.hpp"
 #include "protocols/ws/ConnectionLifecycleManager.hpp"
 #include "protocols/ws/Handler.hpp"
@@ -308,6 +309,10 @@ TEST_F(PeerLinkDbTest, TwoServersPairByNumberMatchingAndTheLinkedKeyGetsAPeerSes
     EXPECT_EQ(health.dialed_by, "peer");
     EXPECT_EQ(health.peer_version, "1.27.0");
     EXPECT_EQ(health.protocol_compatible, true);
+    // The key exchange the link's TLS handshake negotiated (the client offers OpenSSL's defaults).
+    EXPECT_EQ(health.tls_group, std::optional<std::string>(protocols::device::tls::hybridAvailable() ? "X25519MLKEM768"
+                                                                                                      : "x25519"));
+    EXPECT_EQ(vh::peer::toJson(health).at("tls_group"), *health.tls_group);
     // A hello naming another node is refused.
     EXPECT_EQ(replyCode(client.call("peer.hello", helloFrom("someone-else"))), "invalid");
     // The sweeper leaves a link alone: the link service owns its liveness.

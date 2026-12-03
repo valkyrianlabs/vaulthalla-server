@@ -17,8 +17,8 @@ import sys
 
 PORT_OFFSET = 100
 # Every listener the daemon, the web console and swtpm bind (config.yaml and the units).
-PORTS = {36968: "web", 36969: "websocket", 36970: "http preview", 36972: "device listener", 39000: "s3 gateway",
-         2321: "swtpm", 2322: "swtpm ctrl"}
+# swtpm has none: it serves Unix sockets in its runtime directory, which is renamed like the other paths.
+PORTS = {36968: "web", 36969: "websocket", 36970: "http preview", 36972: "device listener", 39000: "s3 gateway"}
 
 
 def names(instance):
@@ -72,6 +72,8 @@ def render_systemd(text, instance, bindir, node, web_dir):
         (r"vaulthalla\.service", f"{n}.service"),
         (r"/mnt/vaulthalla\b", names(instance)["mount"]),
         (r"/var/lib/swtpm/vaulthalla\b", f"/var/lib/swtpm/{n}"),
+        (r"/run/vaulthalla-swtpm\b", f"/run/{n}-swtpm"),
+        (r"(?m)^RuntimeDirectory=vaulthalla-swtpm$", f"RuntimeDirectory={n}-swtpm"),
         (r"/var/lib/vaulthalla\b", f"/var/lib/{n}"),
         (r"/etc/vaulthalla\b", f"/etc/{n}"),
         (r"/usr/share/vaulthalla-web\b", web_dir),
@@ -79,13 +81,14 @@ def render_systemd(text, instance, bindir, node, web_dir):
         (r"@BINDIR@", bindir),
         (r"(?m)^(User|Group)=vaulthalla$", rf"\1={n}"),
         (r"(?m)^SyslogIdentifier=vaulthalla$", f"SyslogIdentifier={n}"),
-        (r"\b(36968|36969|36970|39000|2321|2322)\b", shift_port),
+        (r"\b(36968|36969|36970|39000)\b", shift_port),
     ]
     out = text
     for pattern, repl in subs:
         out = re.sub(pattern, repl, out)
     out = re.sub(r"(?m)^(Description=.*)$", rf"\1 ({instance} instance)", out, count=1)
     leftovers = re.findall(r"/mnt/vaulthalla(?![-\w])|/var/lib/vaulthalla(?![-\w])|/usr/share/vaulthalla-web(?![-\w])|"
+                           r"/run/vaulthalla-swtpm(?![-\w])|^RuntimeDirectory=vaulthalla-swtpm$|"
                            r"(?<![-\w])vaulthalla(?:-web|-swtpm)?\.service|^(?:User|Group)=vaulthalla$|"
                            r"\b(?:36968|36969|36970|39000|2321|2322)\b|@\w+@", out, flags=re.M)
     if leftovers:

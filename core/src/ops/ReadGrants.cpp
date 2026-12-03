@@ -33,6 +33,10 @@
 #include <cctype>
 #include <ctime>
 #include <set>
+#include <string_view>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 namespace vh::ops::read_grants {
 
@@ -190,6 +194,27 @@ void audited(const std::string& action, const Actor& actor, const Grant& g, cons
 }
 
 }  // namespace
+
+std::optional<std::string> plaintextGatewayWarning(const std::string_view endpoint) {
+    constexpr std::string_view scheme = "http://";
+    if (!endpoint.starts_with(scheme)) return std::nullopt;
+    auto authority = endpoint.substr(scheme.size());
+    authority = authority.substr(0, authority.find_first_of("/?#"));
+    if (const auto at = authority.rfind('@'); at != std::string_view::npos) authority = authority.substr(at + 1);
+    std::string host;
+    if (authority.starts_with('[')) {
+        host = authority.substr(1, authority.find(']') - 1);
+    } else {
+        host = authority.substr(0, authority.find(':'));
+    }
+    std::ranges::transform(host, host.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (host == "localhost" || host.ends_with(".localhost")) return std::nullopt;
+    if (in_addr v4{}; ::inet_pton(AF_INET, host.c_str(), &v4) == 1 && (ntohl(v4.s_addr) >> 24) == 127) return std::nullopt;
+    if (in6_addr v6{}; ::inet_pton(AF_INET6, host.c_str(), &v6) == 1 && IN6_IS_ADDR_LOOPBACK(&v6)) return std::nullopt;
+    return "the gateway endpoint in this grant is plain http:// to " + (host.empty() ? std::string("an empty host") : host) +
+           ", which is not loopback: recipients would reach the gateway without TLS (set "
+           "vaults.read_grants.gateway_endpoint to an https:// URL)";
+}
 
 // ------------------------------------------------------------------------------------------------- recipients
 
@@ -413,8 +438,9 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
         Query::recordGateway(grant.row_id, secret.credential.id, secret.credential.access_key, binding->bucket_name);
 
         const auto& cfg = ::vh::config::Registry::get();
+        const auto endpoint = gatewayEndpoint();
         nlohmann::json gateway = {
-            {"endpoint", gatewayEndpoint()},
+            {"endpoint", endpoint},
             {"region", "us-east-1"},
             {"bucket", binding->bucket_name},
             {"addressing_style", cfg.s3_gateway.allow_path_style ? "path" : "virtual"},
@@ -474,21 +500,27 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
         std::vector<std::string> keys;
         for (const auto& r : recipients) keys.push_back(r.public_key);
         std::string ciphertext;
+        std::vector<std::string> warnings;
         try {
-            ciphertext = pgp::encrypt(plaintext, keys);
+            auto encrypted = pgp::encryptWithWarnings(plaintext, keys);
+            ciphertext = std::move(encrypted.message);
+            warnings = std::move(encrypted.warnings);
         } catch (const pgp::BadKey& e) {
             throw Refused("recipient_unusable", e.what());
         } catch (const pgp::Unavailable& e) {
             throw Refused("openpgp_unavailable", e.what());
         }
         wipe(plaintext);
+        if (auto w = plaintextGatewayWarning(endpoint)) warnings.push_back(std::move(*w));
 
         Query::activate(grant.row_id, ciphertext);
         grant.state = "active";
         grant.ciphertext = ciphertext;
         audited("vault.read_grant.issue", actor, grant,
                 "issued a read grant for vault " + std::to_string(vault->id) + (grant.gateway_only ? " (gateway only)" : ""));
-        return {.grant = std::move(grant), .ciphertext = std::move(ciphertext)};
+        for (const auto& w : warnings)
+            log::Registry::vaulthalla()->warn("[read-grants] read grant {} for vault {}: {}", grant.grant_id, vault->id, w);
+        return {.grant = std::move(grant), .ciphertext = std::move(ciphertext), .warnings = std::move(warnings)};
     } catch (...) {
         wipe(plaintext);
         const bool clean = rollBack();

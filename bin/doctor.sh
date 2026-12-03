@@ -75,11 +75,11 @@ has_hardware_tpm() {
   [[ -c /dev/tpmrm0 || -c /dev/tpm0 ]]
 }
 
-swtpm_listening_locally() {
-  if ! command -v ss >/dev/null 2>&1; then
-    return 0
-  fi
-  ss -H -ltn '( sport = :2321 )' 2>/dev/null | grep -q '127.0.0.1:2321'
+SWTPM_SOCKET="/run/vaulthalla-swtpm/swtpm.sock"
+
+# The runtime directory is 0700 vaulthalla: without root, only sudo can see into it.
+swtpm_socket_present() {
+  [[ -S "$SWTPM_SOCKET" ]] || sudo -n test -S "$SWTPM_SOCKET" 2>/dev/null
 }
 
 echo "---- 📦 Binaries ----"
@@ -107,10 +107,10 @@ if has_hardware_tpm; then
   [[ -c /dev/tpm0 ]] && echo "  detected: /dev/tpm0"
 elif systemctl --quiet is-active vaulthalla-swtpm.service 2>/dev/null; then
   echo "TPM backend: swtpm"
-  if swtpm_listening_locally; then
-    echo "  listener: 127.0.0.1:2321"
+  if swtpm_socket_present; then
+    echo "  socket: $SWTPM_SOCKET"
   else
-    echo "  listener: not detected on 127.0.0.1:2321"
+    echo "  socket: $SWTPM_SOCKET missing (or not visible without sudo)"
   fi
 else
   echo "TPM backend: unavailable"

@@ -1,0 +1,1 @@
+- A resumable upload whose sealing restarts from an empty spool file seals under a new salt, never the recorded one.

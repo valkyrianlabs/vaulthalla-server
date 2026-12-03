@@ -65,6 +65,34 @@ void requireEncryptable(const KeyInfo& key);
 // plaintext.
 [[nodiscard]] std::string encrypt(std::string_view plaintext, const std::vector<std::string>& armoredKeys);
 
+// The same, with a classicalWarning for each recipient key that has one (never a reason to refuse).
+struct Encrypted {
+    std::string message;
+    std::vector<std::string> warnings;
+};
+[[nodiscard]] Encrypted encryptWithWarnings(std::string_view plaintext, const std::vector<std::string>& armoredKeys);
+
+// ---- recipient algorithms --------------------------------------------------------------------------------------
+
+// Whether an algorithm name as KeyInfo reports it is a post-quantum (ML-KEM composite) encryption algorithm:
+// GnuPG's "ky768_cv25519" / "ky1024_cv448", or a bare algorithm id 8, 35 or 36.
+[[nodiscard]] bool postQuantum(std::string_view algorithm);
+
+// A plain warning when any of `key`'s encryption keys uses a classical algorithm: what is encrypted to it is protected
+// only by that algorithm. nullopt when every encryption key is post-quantum, or when it has none.
+[[nodiscard]] std::optional<std::string> classicalWarning(const KeyInfo& key);
+
+// classicalWarning for each key `recipient` (a name, address or fingerprint, as gpg --recipient takes it) matches in
+// the keyring gpg uses here (GNUPGHOME, else ~/.gnupg). Empty when nothing can be listed. Never throws.
+[[nodiscard]] std::vector<std::string> classicalWarnings(const std::string& recipient);
+
+// A gpg --with-colons key listing, read: the keys it holds and whether any secret key material was listed.
+struct Listing {
+    std::vector<KeyInfo> keys;
+    bool secret{false};
+};
+[[nodiscard]] Listing parseListing(const std::string& colons);
+
 // ---- process plumbing, public for tests -------------------------------------------------------------------------
 
 struct RunResult {

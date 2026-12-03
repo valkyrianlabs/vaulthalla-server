@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[2]
 RENDER = REPO / "deploy" / "instance" / "render.py"
 KEYS = ("VH_NAME", "VH_PREFIX", "VH_BINDIR", "VH_DATADIR", "VH_CONFIG_PATH", "VH_STATE_DIR", "VH_LOG_DIR",
         "VH_RUNTIME_DIR", "VH_MOUNT_DIR", "VH_USER", "VH_GROUP", "VH_DB_NAME", "VH_DB_ROLE", "VH_WEB_PORT",
-        "VH_WEB_DIR", "VH_CLI_NAME", "VH_SWTPM_STATE_DIR", "VH_SWTPM_PORT", "VH_UNIT_CORE", "VH_UNIT_WEB",
+        "VH_WEB_DIR", "VH_CLI_NAME", "VH_SWTPM_STATE_DIR", "VH_SWTPM_SOCKET", "VH_UNIT_CORE", "VH_UNIT_WEB",
         "VH_UNIT_SWTPM", "VH_SUPPORT_DIR", "VH_ACCOUNT", "VH_LABEL_PREFIX", "VH_PG_PORT", "VH_PG_LABEL")
 
 
@@ -50,6 +50,7 @@ class Layout(unittest.TestCase):
         self.assertEqual((p["VH_UNIT_CORE"], p["VH_UNIT_WEB"], p["VH_UNIT_SWTPM"]),
                          ("vaulthalla.service", "vaulthalla-web.service", "vaulthalla-swtpm.service"))
         self.assertEqual(p["VH_SWTPM_STATE_DIR"], "/var/lib/swtpm/vaulthalla")
+        self.assertEqual(p["VH_SWTPM_SOCKET"], "/run/vaulthalla-swtpm/swtpm.sock")
         self.assertEqual(p["VH_WEB_DIR"], "/usr/share/vaulthalla-web")
         self.assertEqual(p["VH_CLI_NAME"], "vh")
 
@@ -78,6 +79,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(dev["VH_UNIT_CORE"], "vaulthalla-dev.service")
         self.assertEqual(dev["VH_WEB_PORT"], "37068")
         self.assertEqual(dev["VH_CLI_NAME"], "vh-dev")
+        self.assertEqual(dev["VH_SWTPM_SOCKET"], "/run/vaulthalla-dev-swtpm/swtpm.sock")
 
     def test_the_dev_instance_shares_nothing_with_production_on_macos(self) -> None:
         dev = layout("Darwin", "dev")
@@ -113,7 +115,13 @@ class Render(unittest.TestCase):
             self.assertNotRegex(unit, r"(?m)^(User|Group)=vaulthalla$")
             self.assertNotRegex(unit, r"\b(36968|36969|36970|2321|2322)\b")
             self.assertNotRegex(unit, r"(?<![-\w])vaulthalla(-web|-swtpm)?\.service")
+            self.assertNotRegex(unit, r"(?m)/run/vaulthalla-swtpm(?![-\w])|^RuntimeDirectory=vaulthalla-swtpm$")
             self.assertNotIn("@", unit.replace("@INPUT@", ""))
+        swtpm = self.render("systemd", REPO / "deploy" / "systemd" / "vaulthalla-swtpm.service.in", "--bindir",
+                            "/opt/vaulthalla-dev/bin", "--node", "/usr/bin/node", "--web-dir", "/x")
+        self.assertRegex(swtpm, r"(?m)^RuntimeDirectory=vaulthalla-dev-swtpm$")
+        self.assertIn("type=unixio,path=/run/vaulthalla-dev-swtpm/swtpm.sock,mode=0600", swtpm)
+        self.assertIn("type=unixio,path=/run/vaulthalla-dev-swtpm/swtpm.sock.ctrl,mode=0600", swtpm)
         core = self.render("systemd", REPO / "deploy" / "systemd" / "vaulthalla.service.in", "--bindir",
                            "/opt/vaulthalla-dev/bin", "--node", "/usr/bin/node", "--web-dir", "/x")
         self.assertIn("ExecStart=/opt/vaulthalla-dev/bin/vaulthalla-server", core)

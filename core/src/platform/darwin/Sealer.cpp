@@ -178,4 +178,6 @@ void recover(const std::filesystem::path&, const std::string&) {}
 
 void setResealHookForTesting(ResealHook) noexcept {}
 
+void setManagedTctiForTesting(const char*) noexcept {}
+
 }

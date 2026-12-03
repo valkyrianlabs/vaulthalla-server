@@ -120,7 +120,7 @@ production install on the same host and never touches it:
 |---|---|---|
 | Linux prefix | `/usr` | `/opt/vaulthalla-dev` |
 | Linux paths | `/etc`, `/var/lib`, `/var/log`, `/run` `…/vaulthalla`, `/mnt/vaulthalla` | `…/vaulthalla-dev`, `/mnt/vh_dev` |
-| Linux units | `vaulthalla.service`, `-web`, `-swtpm` | `vaulthalla-dev.service`, `-web`, `-swtpm` (swtpm on 2421) |
+| Linux units | `vaulthalla.service`, `-web`, `-swtpm` | `vaulthalla-dev.service`, `-web`, `-swtpm` (swtpm on `/run/vaulthalla-dev-swtpm/swtpm.sock`) |
 | macOS prefix | the package (`/usr/local`) | `/usr/local/vaulthalla-dev` |
 | macOS paths | `/Library/Application Support/Vaulthalla`, `/Library/Logs/Vaulthalla` | `…/Vaulthalla-dev` |
 | macOS daemons | `sh.vaulthalla.{server,web}` | `sh.vaulthalla.dev.{server,web,postgres}` |

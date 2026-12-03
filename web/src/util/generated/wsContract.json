@@ -1463,7 +1463,7 @@
           ]
         },
         {
-          "description": "pending: verified, waiting for a super admin's confirmation; pinned: what this server wraps to; superseded: a pin a later generation replaced; refused: a replacement waiting for a confirmation.",
+          "description": "pending: verified, waiting for a super admin's confirmation; pinned: what this server wraps to; superseded: a pin a later generation replaced; refused: a newer generation (rotation or replacement) waiting for a confirmation.",
           "enum": [
             "pending",
             "pinned",
@@ -1477,7 +1477,7 @@
           ]
         },
         {
-          "description": "How it follows the generation before it, as the signatures show.",
+          "description": "How it follows the generation before it, as the signatures show. On a refused generation: rotation when every generation from the pinned one to it is signed by the one before, replacement otherwise.",
           "enum": [
             "initial",
             "rotation",
@@ -1512,7 +1512,7 @@
           ]
         },
         {
-          "description": "user:<id> via cli|device, or chain:<previous generation>.",
+          "description": "user:<id> via cli|device, or chain:<previous generation> (a pin reached through a signed rotation before rotations needed a confirmation).",
           "name": "confirmed_by",
           "required": true,
           "types": [
@@ -1571,7 +1571,7 @@
           ]
         },
         {
-          "description": "The first key or a replacement, waiting for a fingerprint confirmation.",
+          "description": "The first key, or a rotation or replacement (its link says which), waiting for a fingerprint confirmation.",
           "model": "CloudKeyGeneration",
           "name": "waiting",
           "required": true,
@@ -4238,6 +4238,15 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "The key exchange group of the device's latest connection since the server started (X25519MLKEM768 where both ends offer it, else a classical one such as x25519); null when it hasn't connected since.",
+          "name": "tls_group",
+          "required": true,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -16588,7 +16597,7 @@
           ]
         },
         {
-          "description": "The linked account's recovery key as this server pinned it: a stored row that fails its integrity check (nothing is wrapped to the account key) or a replacement key waiting for a super admin's fingerprint confirmation. null otherwise. Either one makes the node at least degraded.",
+          "description": "The linked account's recovery key as this server pinned it: a stored row that fails its integrity check (nothing is wrapped to the account key) or a newer key (rotation or replacement) waiting for a super admin's fingerprint confirmation. null otherwise. Either one makes the node at least degraded.",
           "fields": [
             {
               "enum": [
@@ -25542,7 +25551,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "a864a3feecff2843893c7a64002e8c95b25a35a5c8826dd6df0eb13b70ae210f",
+  "models_hash": "188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41",
   "protocol": {
     "min": 1,
     "version": 1
@@ -30052,7 +30061,7 @@
       "client_timeout_ms": 15000,
       "command": "cloud.key.confirm",
       "confirmations": [],
-      "description": "Pin the waiting account recovery key: the first one after linking, or a replacement. The fingerprint must be the waiting generation's (a device derives it from the key it holds); a mismatch pins nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a keys step-up.",
+      "description": "Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The fingerprint must be the waiting generation's (a device derives it from the key it holds); a mismatch pins nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a keys step-up.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -30131,7 +30140,7 @@
       "client_timeout_ms": 15000,
       "command": "cloud.key.refresh",
       "confirmations": [],
-      "description": "Ask for a check of the account recovery key and recovery policy now. The check runs in the background (this answers at once, with the status as it stands); a signed rotation is followed, anything else waits for a confirmation. Super admins.",
+      "description": "Ask for a check of the account recovery key and recovery policy now. The check runs in the background (this answers at once, with the status as it stands); a newer generation, a signed rotation included, waits for a confirmation. Super admins.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -30182,7 +30191,7 @@
           ]
         },
         {
-          "description": "The first key or a replacement, waiting for a fingerprint confirmation.",
+          "description": "The first key, or a rotation or replacement (its link says which), waiting for a fingerprint confirmation.",
           "model": "CloudKeyGeneration",
           "name": "waiting",
           "required": true,
@@ -30453,7 +30462,7 @@
           ]
         },
         {
-          "description": "The first key or a replacement, waiting for a fingerprint confirmation.",
+          "description": "The first key, or a rotation or replacement (its link says which), waiting for a fingerprint confirmation.",
           "model": "CloudKeyGeneration",
           "name": "waiting",
           "required": true,
@@ -56282,6 +56291,15 @@
                   ]
                 },
                 {
+                  "description": "The key exchange group the connection's TLS handshake negotiated (X25519MLKEM768 where both servers' OpenSSL offers it, else a classical one such as x25519).",
+                  "name": "tls_group",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
                   "name": "last_error",
                   "required": true,
                   "types": [
@@ -57390,6 +57408,15 @@
                   "required": true,
                   "types": [
                     "boolean",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "The key exchange group the connection's TLS handshake negotiated (X25519MLKEM768 where both servers' OpenSSL offers it, else a classical one such as x25519).",
+                  "name": "tls_group",
+                  "required": true,
+                  "types": [
+                    "string",
                     "null"
                   ]
                 },
@@ -85466,5 +85493,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "b2822132647578c0e004b9526154d7a4fd9ccd756973bf15a47b5136cec573b8"
+  "ws_hash": "0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2"
 }

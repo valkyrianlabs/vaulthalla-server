@@ -23,9 +23,9 @@
 
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
+#include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -71,31 +71,17 @@ std::optional<fs::path> findOnPath(const std::string& name) {
     return std::nullopt;
 }
 
-bool loopbackPortFree(const uint16_t port) {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-    const bool ok = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    ::close(fd);
-    return ok;
-}
-
-// The swtpm TCTI always finds the control channel on the next port up, so both must be free.
-uint16_t freeLoopbackPortPair() {
-    for (uint16_t port = 41000 + static_cast<uint16_t>(::getpid() % 2000) * 2; port < 64000; port += 2)
-        if (loopbackPortFree(port) && loopbackPortFree(static_cast<uint16_t>(port + 1))) return port;
-    return 0;
-}
-
-bool portAccepts(const uint16_t port) {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-    const bool ok = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+bool socketAccepts(const fs::path& path) {
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    const auto s = path.string();
+    bool ok = false;
+    if (s.size() < sizeof(addr.sun_path)) {
+        std::memcpy(addr.sun_path, s.c_str(), s.size() + 1);
+        ok = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    }
     ::close(fd);
     return ok;
 }
@@ -108,21 +94,23 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 constexpr int kSendFlags = 0;
 #endif
 
-void shutdownViaControlChannel(const uint16_t ctrlPort) {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+void shutdownViaControlChannel(const fs::path& ctrl) {
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return;
     timeval timeout{.tv_sec = 2, .tv_usec = 0};
     (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(ctrlPort);
-    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        constexpr unsigned char cmdShutdown[4] = {0, 0, 0, 3};
-        if (::send(fd, cmdShutdown, sizeof(cmdShutdown), kSendFlags) == static_cast<ssize_t>(sizeof(cmdShutdown))) {
-            unsigned char result[4];
-            (void)::recv(fd, result, sizeof(result), 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    const auto s = ctrl.string();
+    if (s.size() < sizeof(addr.sun_path)) {
+        std::memcpy(addr.sun_path, s.c_str(), s.size() + 1);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+            constexpr unsigned char cmdShutdown[4] = {0, 0, 0, 3};
+            if (::send(fd, cmdShutdown, sizeof(cmdShutdown), kSendFlags) == static_cast<ssize_t>(sizeof(cmdShutdown))) {
+                unsigned char result[4];
+                (void)::recv(fd, result, sizeof(result), 0);
+            }
         }
     }
     ::close(fd);
@@ -140,8 +128,15 @@ bool reapWithin(const pid_t pid, const std::chrono::milliseconds deadline) {
     return false;
 }
 
-// A private swtpm the way vaulthalla-swtpm.service runs one (socket TCTI, no resource manager), on free loopback ports
-// with its own state directory, and VH_TPM_TCTI pointed at it for the test's lifetime.
+// The managed swtpm's hierarchy attributes, as a client reads them.
+struct Hierarchy {
+    bool platformEnabled{};
+    bool clearDisabled{};
+};
+
+// A private swtpm the way vaulthalla-swtpm.service runs one (socket TCTI on a 0600 Unix socket, the control channel at
+// <socket>.ctrl, no resource manager), with its own state directory, and VH_TPM_TCTI pointed at it for the test's
+// lifetime.
 class PrivateSwtpm {
 public:
     PrivateSwtpm() {
@@ -151,23 +146,27 @@ public:
         state_ = fs::temp_directory_path() / ("vh-test-swtpm-" + std::to_string(::getpid()));
         fs::remove_all(state_);
         fs::create_directories(state_);
-        port_ = freeLoopbackPortPair();
-        if (port_ == 0) return;
-        ctrlPort_ = static_cast<uint16_t>(port_ + 1);
+        fs::permissions(state_, fs::perms::owner_all, fs::perm_options::replace);
+        socket_ = state_ / "swtpm.sock";
+        ctrl_ = state_ / "swtpm.sock.ctrl";
+        tcti_ = "swtpm:path=" + socket_.string();
         if (!spawn()) return;
 
         if (const char* prev = std::getenv("VH_TPM_TCTI")) previousTcti_ = prev;
-        ::setenv("VH_TPM_TCTI", ("swtpm:host=127.0.0.1,port=" + std::to_string(port_)).c_str(), 1);
+        ::setenv("VH_TPM_TCTI", tcti_.c_str(), 1);
         ready_ = true;
     }
 
-    // Starts swtpm on this instance's ports and state directory; true once it accepts connections.
+    // Starts swtpm on this instance's sockets and state directory; true once both sockets accept connections.
     bool spawn() {
+        std::error_code ec;
+        fs::remove(socket_, ec);
+        fs::remove(ctrl_, ec);
         std::vector<std::string> args{
             findOnPath("swtpm")->string(), "socket", "--tpm2",
             "--tpmstate", "dir=" + state_.string(),
-            "--server", "type=tcp,port=" + std::to_string(port_) + ",bindaddr=127.0.0.1",
-            "--ctrl", "type=tcp,port=" + std::to_string(ctrlPort_) + ",bindaddr=127.0.0.1",
+            "--server", "type=unixio,path=" + socket_.string() + ",mode=0600",
+            "--ctrl", "type=unixio,path=" + ctrl_.string() + ",mode=0600",
             "--flags", "not-need-init,startup-clear"
         };
         std::vector<char*> argv;
@@ -178,15 +177,15 @@ public:
             return false;
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!portAccepts(port_) && std::chrono::steady_clock::now() < deadline)
+        while (!(socketAccepts(socket_) && socketAccepts(ctrl_)) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        return portAccepts(port_);
+        return socketAccepts(socket_) && socketAccepts(ctrl_);
     }
 
     // A reboot: swtpm exits and starts again on the same state (same seeds, so blobs still load), and every PCR is back
     // to its initial value (TPM2_Startup(CLEAR)).
     bool reboot() {
-        shutdownViaControlChannel(ctrlPort_);
+        shutdownViaControlChannel(ctrl_);
         if (!reapWithin(pid_, std::chrono::seconds(5))) {
             ::kill(pid_, SIGKILL);
             (void)reapWithin(pid_, std::chrono::seconds(2));
@@ -195,29 +194,83 @@ public:
         return spawn();
     }
 
-    // Extends PCR 7 (what a firmware, Secure Boot key or boot configuration change does to it).
-    [[nodiscard]] bool extendPcr7() const {
 #if defined(__linux__)
-        const auto tcti = "swtpm:host=127.0.0.1,port=" + std::to_string(port_);
+    // Runs fn on a fresh ESYS context on this TPM; false when the context can't be had.
+    template<class Fn>
+    bool withEsys(Fn&& fn) const {
         TSS2_TCTI_CONTEXT* ctx = nullptr;
         ESYS_CONTEXT* esys = nullptr;
         bool ok = false;
-        if (Tss2_TctiLdr_Initialize(tcti.c_str(), &ctx) == TSS2_RC_SUCCESS &&
+        if (Tss2_TctiLdr_Initialize(tcti_.c_str(), &ctx) == TSS2_RC_SUCCESS &&
             Esys_Initialize(&esys, ctx, nullptr) == TSS2_RC_SUCCESS) {
+            fn(esys);
+            ok = true;
+        }
+        if (esys) Esys_Finalize(&esys);
+        if (ctx) Tss2_TctiLdr_Finalize(&ctx);
+        return ok;
+    }
+#endif
+
+    // Extends PCR 7 (what a firmware, Secure Boot key or boot configuration change does to it).
+    [[nodiscard]] bool extendPcr7() const {
+#if defined(__linux__)
+        bool ok = false;
+        (void)withEsys([&](ESYS_CONTEXT* esys) {
             TPML_DIGEST_VALUES digests{};
             digests.count = 1;
             digests.digests[0].hashAlg = TPM2_ALG_SHA256;
             for (auto& b : digests.digests[0].digest.sha256) b = 0x5a;
             ok = Esys_PCR_Extend(esys, ESYS_TR_PCR7, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE, &digests) ==
                  TSS2_RC_SUCCESS;
-        }
-        if (esys) Esys_Finalize(&esys);
-        if (ctx) Tss2_TctiLdr_Finalize(&ctx);
+        });
         return ok;
 #else
         return false;
 #endif
     }
+
+    // phEnable and disableClear, read the way any client of this TPM can.
+    [[nodiscard]] std::optional<Hierarchy> hierarchy() const {
+#if defined(__linux__)
+        std::optional<Hierarchy> out;
+        (void)withEsys([&](ESYS_CONTEXT* esys) {
+            TPMI_YES_NO more = TPM2_NO;
+            TPMS_CAPABILITY_DATA* data = nullptr;
+            if (Esys_GetCapability(esys, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE, TPM2_CAP_TPM_PROPERTIES,
+                                   TPM2_PT_PERMANENT, 2, &more, &data) != TSS2_RC_SUCCESS || !data)
+                return;
+            Hierarchy h;
+            int seen = 0;
+            for (UINT32 i = 0; i < data->data.tpmProperties.count; ++i) {
+                const auto& prop = data->data.tpmProperties.tpmProperty[i];
+                if (prop.property == TPM2_PT_PERMANENT) {
+                    h.clearDisabled = (prop.value & TPMA_PERMANENT_DISABLECLEAR) != 0;
+                    ++seen;
+                } else if (prop.property == TPM2_PT_STARTUP_CLEAR) {
+                    h.platformEnabled = (prop.value & TPMA_STARTUP_CLEAR_PHENABLE) != 0;
+                    ++seen;
+                }
+            }
+            Esys_Free(data);
+            if (seen == 2) out = h;
+        });
+        return out;
+#else
+        return std::nullopt;
+#endif
+    }
+
+#if defined(__linux__)
+    // TPM2_Clear with the given hierarchy's (empty) authorization: the TPM's response code.
+    [[nodiscard]] TSS2_RC clear(const ESYS_TR auth) const {
+        TSS2_RC rc = TSS2_TCTI_RC_IO_ERROR;
+        (void)withEsys([&](ESYS_CONTEXT* esys) {
+            rc = Esys_Clear(esys, auth, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE);
+        });
+        return rc;
+    }
+#endif
 
     ~PrivateSwtpm() {
         if (ready_) {
@@ -226,7 +279,7 @@ public:
         }
         // Never block the suite on teardown: ask swtpm to exit, then signal it, and give up after a bounded wait.
         if (pid_ > 0) {
-            shutdownViaControlChannel(ctrlPort_);
+            shutdownViaControlChannel(ctrl_);
             if (!reapWithin(pid_, std::chrono::seconds(5))) {
                 ::kill(pid_, SIGKILL);
                 (void)reapWithin(pid_, std::chrono::seconds(2));
@@ -241,15 +294,22 @@ public:
 
     [[nodiscard]] bool ready() const { return ready_; }
     [[nodiscard]] const fs::path& stateDir() const { return state_; }
+    [[nodiscard]] const std::string& tcti() const { return tcti_; }
 
 private:
     fs::path state_;
+    fs::path socket_;
+    fs::path ctrl_;
+    std::string tcti_;
     pid_t pid_{-1};
-    uint16_t port_{};
-    uint16_t ctrlPort_{};
     bool ready_{};
     std::optional<std::string> previousTcti_;
 };
+
+mode_t modeOf(const fs::path& p) {
+    struct stat st{};
+    return ::lstat(p.c_str(), &st) == 0 ? (st.st_mode & 07777) : 0;
+}
 
 } // namespace tpm_sealer_test
 
@@ -315,6 +375,137 @@ TEST(TpmSealerTest, CorruptBlobFailsWithoutRetrying) {
     } catch (const std::runtime_error& e) {
         EXPECT_NE(std::string(e.what()).find("Esys_Load failed"), std::string::npos) << e.what();
     }
+}
+
+// Blob files are owner-only in an owner-only directory, also when a seal replaces a pair an earlier release wrote
+// world-readable.
+TEST(TpmSealerTest, SealedBlobsAreOwnerOnly) {
+    namespace fs = std::filesystem;
+    using tpm_sealer_test::modeOf;
+    if (vh::platform::sealer::backend() != "tpm2") GTEST_SKIP() << "not the TPM backend on this platform";
+    PrivateSwtpm tpm;
+    if (!tpm.ready()) GTEST_SKIP() << "swtpm is not installed or did not start";
+
+    const auto dir = tpm.stateDir() / "sealed";
+    fs::create_directories(dir);
+    fs::permissions(dir, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
+                             fs::perms::others_exec, fs::perm_options::replace);
+    for (const char* f : {"older.priv", "older.pub"}) {
+        std::ofstream(dir / f) << "an older blob";
+        fs::permissions(dir / f, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read |
+                                     fs::perms::others_read, fs::perm_options::replace);
+    }
+
+    vh::platform::sealer::seal(dir, "fresh", std::vector<uint8_t>{1, 2, 3});
+    vh::platform::sealer::seal(dir, "older", std::vector<uint8_t>{4, 5, 6});
+    EXPECT_EQ(modeOf(dir), 0700u);
+    for (const char* f : {"fresh.priv", "fresh.pub", "older.priv", "older.pub"}) EXPECT_EQ(modeOf(dir / f), 0600u) << f;
+}
+
+#if defined(__linux__)
+// The managed swtpm (and only it): TPM2_Clear is off and the platform hierarchy disabled once the daemon has used the
+// TPM, sealing and unsealing (owner hierarchy) still work, and after a TPM reset the next operation does it again.
+TEST(TpmSealerTest, OnTheManagedSwtpmClearIsOffAndThePlatformHierarchyDisabled) {
+    namespace sealer = vh::platform::sealer;
+    if (sealer::backend() != "tpm2") GTEST_SKIP() << "not the TPM backend on this platform";
+    PrivateSwtpm tpm;
+    if (!tpm.ready()) GTEST_SKIP() << "swtpm is not installed or did not start";
+    const auto dir = tpm.stateDir() / "sealed";
+    const std::vector<uint8_t> secret{'m', 'a', 'n', 'a', 'g', 'e', 'd'};
+
+    // Any other TCTI (a hardware TPM, an operator's own swtpm) is left as it is.
+    sealer::seal(dir, "other", secret);
+    const auto untouched = tpm.hierarchy();
+    ASSERT_TRUE(untouched);
+    EXPECT_TRUE(untouched->platformEnabled);
+    EXPECT_FALSE(untouched->clearDisabled);
+
+    sealer::setManagedTctiForTesting(tpm.tcti().c_str());
+    struct Restore {
+        ~Restore() { vh::platform::sealer::setManagedTctiForTesting(nullptr); }
+    } restore;
+
+    sealer::seal(dir, "managed", secret);
+    const auto locked = tpm.hierarchy();
+    ASSERT_TRUE(locked);
+    EXPECT_FALSE(locked->platformEnabled);
+    EXPECT_TRUE(locked->clearDisabled);
+    EXPECT_EQ(tpm.clear(ESYS_TR_RH_LOCKOUT) & 0xFFFFu, static_cast<TSS2_RC>(TPM2_RC_DISABLED));
+    EXPECT_NE(tpm.clear(ESYS_TR_RH_PLATFORM), static_cast<TSS2_RC>(TSS2_RC_SUCCESS));
+    EXPECT_EQ(sealer::unseal(dir, "managed"), secret);
+    EXPECT_EQ(sealer::unseal(dir, "other"), secret) << "the owner hierarchy's seed is unchanged";
+
+    // A TPM reset brings the platform hierarchy back; TPM2_Clear stays off (kept in the TPM's state) and the next
+    // operation disables the platform hierarchy again.
+    ASSERT_TRUE(tpm.reboot());
+    const auto reset = tpm.hierarchy();
+    ASSERT_TRUE(reset);
+    EXPECT_TRUE(reset->platformEnabled);
+    EXPECT_TRUE(reset->clearDisabled);
+    EXPECT_EQ(sealer::unseal(dir, "managed"), secret);
+    const auto relocked = tpm.hierarchy();
+    ASSERT_TRUE(relocked);
+    EXPECT_FALSE(relocked->platformEnabled);
+}
+#endif
+
+// Sealed secrets an earlier release left 0644 in 0755 directories are made owner-only at start, without opening a blob
+// or following a symlink; a second run changes nothing.
+TEST(KeyProviderPermissionsTest, RestrictSealedAccessTightensOnlySealedSecretPaths) {
+    namespace fs = std::filesystem;
+    using tpm_sealer_test::modeOf;
+    using vh::crypto::secrets::KeyProvider;
+    const auto root = fs::temp_directory_path() / ("vh-test-sealed-modes-" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root / "backing");
+    vh::paths::enableTestMode();
+    const auto oldBacking = vh::paths::backingPath;
+    vh::paths::backingPath = root / "backing";
+    struct Restore {
+        fs::path backing, root;
+        ~Restore() {
+            vh::paths::backingPath = backing;
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } restore{oldBacking, root};
+
+    const auto open = fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
+                      fs::perms::others_exec;
+    const auto readable =
+        fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read;
+    const auto blob = root / "backing" / ".sealed_slot.blob";
+    fs::create_directories(blob);
+    fs::permissions(blob, open, fs::perm_options::replace);
+    for (const char* f : {"slot.priv", "slot.pub"}) {
+        std::ofstream(blob / f) << "blob bytes " << f;
+        fs::permissions(blob / f, readable, fs::perm_options::replace);
+    }
+    // Neither a symlink inside a slot nor a symlinked slot is followed.
+    const auto outside = root / "outside";
+    std::ofstream(outside) << "not a blob";
+    fs::permissions(outside, readable, fs::perm_options::replace);
+    fs::create_symlink(outside, blob / "link");
+    const auto elsewhere = root / "elsewhere";
+    fs::create_directories(elsewhere);
+    fs::permissions(elsewhere, open, fs::perm_options::replace);
+    fs::create_directory_symlink(elsewhere, root / "backing" / ".sealed_linked.blob");
+    // Not a sealed secret's directory.
+    const auto other = root / "backing" / "vaults";
+    fs::create_directories(other);
+    fs::permissions(other, open, fs::perm_options::replace);
+
+    EXPECT_EQ(KeyProvider::restrictSealedAccess(), 3u);
+    EXPECT_EQ(modeOf(blob), 0700u);
+    EXPECT_EQ(modeOf(blob / "slot.priv"), 0600u);
+    EXPECT_EQ(modeOf(blob / "slot.pub"), 0600u);
+    EXPECT_EQ(modeOf(outside), 0644u);
+    EXPECT_EQ(modeOf(elsewhere), 0755u);
+    EXPECT_EQ(modeOf(other), 0755u);
+    std::ifstream priv(blob / "slot.priv");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(priv), {}), "blob bytes slot.priv");
+
+    EXPECT_EQ(KeyProvider::restrictSealedAccess(), 0u) << "idempotent";
 }
 
 // ---- the PCR 7 policy (#351) ---------------------------------------------------------------------------------------

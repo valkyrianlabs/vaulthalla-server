@@ -67,14 +67,18 @@ HMAC-SHA-256 over the account public id and every other column, under a 32-byte 
 checks the row's MAC first. The slot survives `vh cloud unlink`, so a server that links again to the same account
 compares against its old pin instead of asking again; `vh cloud key forget` (super admin, CLI) destroys it.
 
-**Rotation** (a generation signed by the pinned one). The service verifies the chain and accepts it with
-`confirmed_by = chain:<n>`, no person needed. For every vault holding the old generation's grant it adds one for the
-new key, wraps every retained version (`vault::envelopes::ensure`), and revokes the old grant once the new one covers
-every needed version; the old row becomes `superseded`. Old envelopes stay in the bucket, which is harmless while the
-old key is the customer's (open question 4).
+**Rotation** (a generation signed by the pinned one). The service verifies the chain, stores the new generation as
+`refused` with `link = rotation` (every generation from the pin to it signed by the one before), keeps wrapping to the
+pinned key, reports health `cloud_account_key_change_pending` and waits for `vh cloud key confirm` (or Desktop's
+`cloud.key.confirm` with the keys step-up), so CLI and Desktop can show "rotation, signed by the previous key" apart
+from a replacement. No setting follows rotations automatically. On confirmation, for every vault holding the old
+generation's grant it adds one for the new key, wraps every retained version (`vault::envelopes::ensure`), and revokes
+the old grant once the new one covers every needed version; the old row becomes `superseded`. Old envelopes stay in
+the bucket, which is harmless while the old key is the customer's (open question 4). Pins reached automatically before
+rotations needed a confirmation keep `confirmed_by = chain:<n>`.
 
 **Replacement** (a new generation not signed by the pinned one: the cloud's `POST /v1/keys/account/replace`). The
-server stores it as `refused`, keeps wrapping to the pinned key, reports health `cloud_account_key_change_pending`
+server stores it as `refused` with `link = replacement`, keeps wrapping to the pinned key, reports health `cloud_account_key_change_pending`
 and asks for a confirmation exactly like the first pin. Writes and rotations never wait for it.
 
 **The server refuses:** a statement for another account; a broken or reordered chain; a generation lower than or
@@ -266,8 +270,9 @@ managed vault exists). Nothing is blocked: running vaults keep running and synci
 hidden until launch (`tools/contracts/encryption_claims.py`).
 
 **Audit events:** `cloud.key.pending` (a verified generation stored; fingerprint), `cloud.key.confirm` (success or
-denied on mismatch; by whom, channel), `cloud.key.chain` (a signed rotation accepted), `cloud.key.change_refused` (an
-unsigned replacement seen), `cloud.key.forget`; `vault.recovery.recipient.add` and `.revoke` gain
+denied on mismatch; by whom, channel), `cloud.key.change_refused` (a newer generation seen that waits for a confirmation;
+`reason` `rotation` or `replacement`; `cloud.key.chain` was the automatic acceptance of a signed rotation, no longer
+emitted), `cloud.key.forget`; `vault.recovery.recipient.add` and `.revoke` gain
 `automatic: true` and `account_key_generation`; `cloud.recovery.enroll` gains `automatic: true` and the reason.
 **Health:** `cloud_account_key_unconfirmed` (only while managed storage is enabled),
 `cloud_account_key_change_pending`, `cloud_account_key_tampered`, `cloud_recovery_behind`,
@@ -357,8 +362,9 @@ each small to change:
    accepted until a person confirms again (fail closed). The floor's own bytes served again (also after a rotation,
    before the account signs the policy anew) are skipped silently; anything else that isn't newer is audited
    `cloud.policy.refused` (`rollback`, `conflict` or vl-keykit's error code) and changes nothing.
-5. **Following the pin.** A signed rotation is pinned as `chain:<n-1>`, the earlier pin `superseded`; a replacement is
-   stored `refused` (health `cloud_account_key_change_pending`) until `vh cloud key confirm`. In both cases every
+5. **Following the pin.** Every newer generation is stored `refused` (health `cloud_account_key_change_pending`) until
+   `vh cloud key confirm`: a signed rotation (its chain verified, `link = rotation`) as much as a replacement
+   (`link = replacement`). Confirming pins it and makes the earlier pin `superseded`; then every
    account-key grant of an earlier generation of the same account gets a grant for the new key, every retained
    version is wrapped to it, and the old grant is revoked once the new one has every version it had; a routine reason
    revokes as `account_key_rotation:<n>`, which doesn't raise `rotation_needed`, a `compromise` as

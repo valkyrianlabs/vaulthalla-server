@@ -64,7 +64,8 @@ keys::Channel keyChannel() { return AgentCallScope::active() ? keys::Channel::Ag
 
 std::string generationText(const keys::Generation& g) {
     std::string out = fmt::format("generation {}  {}  ({}", g.generation, g.fingerprint, g.state);
-    if (g.link != "initial") out += ", " + g.link;
+    if (g.link == "rotation") out += ", rotation signed by the previous key";
+    else if (g.link == "replacement") out += ", replacement not signed by the previous key";
     if (g.reason == "compromise") out += ", compromise";
     if (g.confirmed_by) out += ", confirmed by " + *g.confirmed_by;
     return out + ")";

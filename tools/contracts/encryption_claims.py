@@ -72,6 +72,12 @@ RULES: tuple[Rule, ...] = (
         'spec 05 §6: never "military-grade", "unbreakable", "unhackable" or "bank-level"',
     ),
     Rule(
+        "quantum",
+        _rx(r"\bquantum[- ](safe|proof)\b|\bpost[- ]quantum\b"),
+        'spec 05 §6: never "quantum-safe", "quantum-proof" or "post-quantum" as a product claim',
+        allow_in_sentence=(_rx(NEGATED),),
+    ),
+    Rule(
         "zero-knowledge",
         _rx(r"\bzero[- ]knowledge\b|\bzero[- ]access\b"),
         '"zero-knowledge" is allowed only for sealed vaults and only with the metadata sentence '

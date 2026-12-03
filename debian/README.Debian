@@ -124,11 +124,22 @@ During postinst, Vaulthalla selects a TPM backend deterministically:
 
 - if `/dev/tpmrm0` or `/dev/tpm0` exists, hardware TPM is used
 - if no hardware TPM exists, postinst provisions/starts managed `swtpm`
-  (`vaulthalla-swtpm.service`) and configures `TSS2_TCTI` for
-  `vaulthalla.service`
-- if managed `swtpm` fails initial startup and a swtpm AppArmor profile exists,
-  postinst applies a targeted local AppArmor override for Vaulthalla's swtpm
-  state path, reloads the profile, and retries startup
+  (`vaulthalla-swtpm.service`) and points `vaulthalla.service` at it with
+  `TSS2_TCTI=swtpm:path=/run/vaulthalla-swtpm/swtpm.sock` in
+  `/etc/systemd/system/vaulthalla.service.d/tpm-backend.conf`; the drop-in is
+  written when missing, the TCP value of earlier releases
+  (`swtpm:host=127.0.0.1,port=2321`) is moved to the socket on upgrade, and any
+  other `TSS2_TCTI` set there is left alone
+- `swtpm` listens on no network port: the TPM command socket and its control
+  channel (`swtpm.sock.ctrl`) are `0600` in the unit's `0700` runtime directory
+  `/run/vaulthalla-swtpm`, owned by `vaulthalla`
+- when a swtpm AppArmor profile exists, postinst adds Vaulthalla's swtpm state
+  and socket directories to its local override before the unit starts and
+  reloads a loaded profile; a unit that still fails to start gets the override
+  re-applied, the profile reloaded, and one more start
+- on upgrade, a running `vaulthalla.service` is stopped before
+  `vaulthalla-swtpm.service` restarts and started again once the software TPM
+  serves its sockets
 - if neither hardware TPM nor `swtpm` is available (for example
   `--no-install-recommends` on a VM), configure still succeeds: the TPM backend
   is reported as deferred, `vaulthalla.service` is enabled but not started, and
@@ -139,6 +150,8 @@ Managed `swtpm` state path:
 
 - `/var/lib/swtpm/vaulthalla` (owner `vaulthalla:vaulthalla`, mode `0700`)
   - Uses distro `swtpm` AppArmor-friendly state namespace under `/var/lib/swtpm`.
+- `/run/vaulthalla-swtpm/swtpm.sock` and `swtpm.sock.ctrl` (mode `0600`, in a
+  `0700` runtime directory owned by `vaulthalla`)
 
 Automatic DB behavior
 =====================
