@@ -62,6 +62,28 @@ PostgreSQL, Node and Caddy), sets up a hidden `_vaulthalla` service account and 
 the CLI administrator. It is signed by Valkyrian Labs LLC and notarized by Apple, so it also opens from Finder. Guide:
 [Install On macOS](https://vaulthalla.io/docs/server/macos/installation).
 
+### Verify a release
+
+Releases after v1.31.0 carry `SHA256SUMS` and `SHA256SUMS.minisig`, a [minisign](https://jedisct1.github.io/minisign/)
+signature made with the Valkyrian Labs release-signing key:
+
+```
+Key ID:      8AFA8F425EA5D71E
+Public key:  RWQe16VeQo/6ihg/DfxyUSrYnU+TU+s6ROD2ziso4gslzXkKksMWT9J+
+```
+
+The key is also published at <https://keys.valkyrianlabs.com/minisign/8AFA8F425EA5D71E.pub>. Take it from there or from this page,
+not from the release you are checking. In a directory with the downloads:
+
+```bash
+minisign -Vm SHA256SUMS -P 'RWQe16VeQo/6ihg/DfxyUSrYnU+TU+s6ROD2ziso4gslzXkKksMWT9J+'
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+`minisign` must print `Signature and comment signature verified` and a trusted comment that names `project:vaulthalla`
+and the release tag. `sha256sum` must report `OK` for every file you downloaded. The macOS `.pkg` is not listed in
+`SHA256SUMS`: it is signed by Valkyrian Labs LLC and notarized by Apple, and ships with its own `.sha256`.
+
 ## First Run
 
 1. Sign in to the web console as `admin` with the password generated for your install:

@@ -47,6 +47,11 @@ MACOS_JOBS = {"macos-package", "macos-publish"}
 # The macOS package's publication to Apthalla runs on the VPS runner (in the CI container, with the host's network to
 # reach Apthalla on its loopback); like the hosted macOS jobs it is off the APT critical path.
 MACOS_PATH = MACOS_JOBS | {"macos-publish-pkg"}
+# The signing job runs on an ephemeral GitHub-hosted runner in the environment `release`, the only holder of the
+# release-signing key (vlr help signing).
+SIGN_JOB = "sign"
+# vl-release v0.8.0 (vlr sign), the version release.toml requires at least.
+VL_RELEASE_COMMIT = "d0cff148c21df3733263f1be3e655cc79b08905c"
 
 
 class ReleaseWorkflowContractTests(unittest.TestCase):
@@ -99,7 +104,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_publication_order_and_finalize_last(self) -> None:
         self.assertEqual(_needs(self.jobs["publish-debian"]), {"release-check", "release-artifacts"})
-        self.assertIn("publish-debian", _needs(self.jobs["github-release"]))
+        self.assertEqual(_needs(self.jobs["github-release"]), {"release-check", "publish-debian", "sign"})
         self.assertEqual(_needs(self.jobs["finalize"]),
                          {"release-check", "publish-debian", "github-release", "macos-publish", "macos-publish-pkg"})
         for job in ("macos-publish", "macos-publish-pkg"):
@@ -119,7 +124,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_every_release_job_runs_on_the_vps_runner_in_the_ci_container(self) -> None:
         for name, job in self.jobs.items():
-            if name in MACOS_JOBS or name == "release-artifacts":
+            if name in MACOS_JOBS or name in {"release-artifacts", SIGN_JOB}:
                 continue
             with self.subTest(job=name):
                 self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
@@ -228,9 +233,53 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                     self.assertNotRegex(job, rf"(?m)^\s+(needs: |- ){macos}$")
 
     def test_every_checkout_honors_the_dispatch_ref(self) -> None:
-        checkouts = re.findall(r"uses: actions/checkout@v4\n        with:\n          ref: (.+)\n", self.workflow)
-        self.assertEqual(len(checkouts), self.workflow.count("uses: actions/checkout@v4"))
+        # Every checkout of this repository; the only other checkout is the signing job's pinned vl-release.
+        checkouts = re.findall(r"uses: actions/checkout@\S+(?: # \S+)?\n        with:\n          ref: (.+)\n", self.workflow)
+        self.assertEqual(len(checkouts), self.workflow.count("uses: actions/checkout@") - 1)
         self.assertTrue(all(ref == DISPATCH_REF for ref in checkouts))
+        self.assertEqual(self.workflow.count("repository: valkyrianlabs/vl-release"), 1)
+
+    def test_sign_job_alone_holds_the_signing_key_on_an_ephemeral_runner(self) -> None:
+        sign = self.jobs[SIGN_JOB]
+        self.assertIn("runs-on: ubuntu-24.04\n", sign)
+        self.assertIn("environment: release\n", sign)
+        self.assertRegex(sign, r"(?m)^    permissions:\n      contents: read\n")
+        self.assertEqual(_needs(sign), {"release-check", "release-artifacts"})
+        self.assertIn("needs.release-check.outputs.publish_required == 'true'", sign)
+        self.assertIn("needs.release-check.outputs.signing == 'true'", sign)
+        for name, job in self.jobs.items():
+            with self.subTest(job=name):
+                self.assertEqual("RELEASE_SIGNING_KEY" in job, name == SIGN_JOB)
+                self.assertEqual("environment: release" in job, name == SIGN_JOB)
+        # The key reaches the one vlr sign step, which runs vl-release pinned by commit, on the system Python.
+        step = re.search(r"(?ms)^      - name: Sign SHA256SUMS\n(.*?)(?=^      - |\Z)", sign).group(1)
+        self.assertIn("RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}", step)
+        self.assertIn("RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}", step)
+        self.assertIn("run: /usr/bin/python3 ../vl-release/bin/vlr sign\n", step)
+        self.assertEqual(sign.count("secrets."), 2)
+        self.assertIn(f"repository: valkyrianlabs/vl-release\n          ref: {VL_RELEASE_COMMIT} # v0.8.0\n", sign)
+        self.assertIn("apt-get -o DPkg::Lock::Timeout=300 install -y python3-cryptography", sign)
+        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}\n", sign)
+        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature\n", sign)
+        self.assertIn("path: src/release/SHA256SUMS.minisig\n          if-no-files-found: error", sign)
+        # Every action the signing job uses is pinned by commit.
+        for use in re.findall(r"uses: (\S+)", sign):
+            with self.subTest(uses=use):
+                self.assertRegex(use, r"@[0-9a-f]{40}$")
+
+    def test_github_release_publishes_only_a_verified_signature(self) -> None:
+        state = self.jobs["release-check"]
+        self.assertIn("signing: ${{ steps.state.outputs.signing }}", state)
+        self.assertIn("vlr status --json", state)
+        release = self.jobs["github-release"]
+        # Runs when sign succeeded or was skipped (no [signing]); vlr github-release refuses an unsigned release.
+        self.assertIn("(needs.sign.result == 'success' || needs.sign.result == 'skipped')", release)
+        self.assertIn("needs.publish-debian.result == 'success'", release)
+        download = release.index("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature")
+        self.assertLess(download, release.index("run: vlr github-release"))
+        self.assertIn("if: needs.release-check.outputs.signing == 'true'", release)
+        # vlr verifies Ed25519 through python3-cryptography, which the CI image installs for the system Python.
+        self.assertRegex(_read("ci/Containerfile"), r"(?m)^\s+.*\bpython3-cryptography\b")
 
     def test_composite_build_action_does_not_recheckout(self) -> None:
         # A nested checkout without `ref` reset the workspace to github.sha, ignoring the dispatch ref.
@@ -287,6 +336,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
 class ReleaseTomlContractTests(unittest.TestCase):
     config = tomllib.loads(_read("release.toml"))
+
+    def test_vl_release_supports_signed_checksums(self) -> None:
+        # vlr sign, vlr verify-signature, [signing] and the github-release signature gate arrived in vl-release 0.8.0.
+        self.assertEqual(self.config["tool"]["requires"], ">=0.8.0,<1")
 
     def test_every_version_file_is_managed(self) -> None:
         self.assertEqual(self.config["version"]["canonical"], "VERSION")

@@ -5,6 +5,8 @@ name: Release Pipeline
 # provides triggers, runners, credentials and job ordering. See .claude/context/release-pipeline.md.
 #
 # Transaction: check -> verify -> prepare + build + validate (artifact) -> publish APT -> GitHub release -> finalize.
+# With [signing] in release.toml, a `sign` job signs the artifact's SHA256SUMS (environment `release`:
+# RELEASE_SIGNING_KEY, RELEASE_SIGNING_KEY_PASSWORD) and the GitHub release publishes only a verified signature.
 # `vlr prepare` promotes .release/*_NEXT.md into debian/changelog + RELEASE_NOTES.md in each job's work tree only
 # (deterministic); `vlr finalize` commits that history to main only after every publication succeeded. A failed run
 # leaves the repository untouched and can be re-run ("Re-run failed jobs"); publication never replaces bytes.
@@ -58,6 +60,7 @@ jobs:
       version: ${{ steps.state.outputs.version }}
       tag: ${{ steps.state.outputs.tag }}
       publish_required: ${{ steps.state.outputs.publish_required }}
+      signing: ${{ steps.state.outputs.signing }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,10 +95,17 @@ jobs:
           fi
           vlr version check
           vlr status
+          # signing=true when release.toml has [signing]: `vlr status` then reports its scheme as channels.signing.
+          status_json="$(vlr status --json)"
+          signing=false
+          if jq -e '.channels.signing' <<<"$status_json" >/dev/null; then
+            signing=true
+          fi
           {
             echo "version=${version}"
             echo "tag=${tag}"
             echo "publish_required=${publish_required}"
+            echo "signing=${signing}"
           } >> "$GITHUB_OUTPUT"
 
   contracts-verify:
@@ -221,6 +231,72 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  # Signs SHA256SUMS into SHA256SUMS.minisig with the release-signing key (`vlr help signing`). The key and its password
+  # are secrets of the GitHub environment `release` (deployable from v* tags only); this is the only job that reads them.
+  # It runs on an ephemeral GitHub-hosted runner and runs nothing but vl-release, checked out at a pinned commit beside
+  # the work tree, on the release artifacts. Skipped unless release.toml has [signing]. The macOS package is not in
+  # SHA256SUMS and is not covered by the signature.
+  sign:
+    name: Sign SHA256SUMS
+    runs-on: ubuntu-24.04
+    needs:
+      - release-check
+      - release-artifacts
+    if: >-
+      needs.release-check.outputs.publish_required == 'true' &&
+      needs.release-check.outputs.signing == 'true'
+    environment: release
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+        working-directory: src
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+          fetch-depth: 0
+          path: src
+          persist-credentials: false
+
+      - name: Checkout vl-release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: valkyrianlabs/vl-release
+          ref: d0cff148c21df3733263f1be3e655cc79b08905c # v0.8.0
+          path: vl-release
+          persist-credentials: false
+
+      # vlr sign needs Python's cryptography (Ed25519); the Debian package is built for /usr/bin/python3.
+      - name: Install python3-cryptography
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=300 update -q
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y python3-cryptography
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
+          path: src/release/
+
+      # Signs only if SHA256SUMS matches the assets, and writes SHA256SUMS.minisig only after it verifies with a key
+      # pinned in release.toml. The key and its password reach this step alone.
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}
+        run: /usr/bin/python3 ../vl-release/bin/vlr sign
+
+      - name: Upload the signature
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature
+          path: src/release/SHA256SUMS.minisig
+          if-no-files-found: error
+
   publish-debian:
     name: Publish Debian package
     runs-on: [self-hosted, Linux, X64, vps-ci]
@@ -275,13 +351,16 @@ jobs:
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
+    # sign is skipped without [signing]; with it, vlr github-release refuses to publish unless the signature verifies.
     needs:
       - release-check
       - publish-debian
+      - sign
     if: >-
       !cancelled() &&
       needs.release-check.outputs.publish_required == 'true' &&
-      needs.publish-debian.result == 'success'
+      needs.publish-debian.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     permissions:
       contents: write
     timeout-minutes: 15
@@ -302,9 +381,19 @@ jobs:
           name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
 
+      - name: Download the signature
+        if: needs.release-check.outputs.signing == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature
+          path: release/
+
       - name: Verify artifacts
         run: vlr checksums --verify
 
+      # With [signing], nothing is published unless release/SHA256SUMS.minisig verifies with a key pinned in
+      # release.toml, for this project and tag. vlr runs on the image's /usr/bin/python3, which carries
+      # python3-cryptography (ci/Containerfile).
       - name: Create or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

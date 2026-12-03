@@ -28,6 +28,7 @@ this file says how it applies here.
   - `vaulthalla-preview-media`: architecture `amd64`; must ship `usr/lib/vaulthalla/helpers/vaulthalla-preview-media`, `usr/share/doc/vaulthalla-preview-media/copyright`; must never ship `usr/bin/*`, `etc/*`, `lib/systemd/*`, `usr/lib/systemd/*`, `usr/share/vaulthalla/*`, `usr/lib/vaulthalla/helpers/vaulthalla-preview-cad`
   - pre-build: `bash web/bin/build_release_payload.sh build/web-payload`
 - **APT**: https://apt.valkyrianlabs.com (suite `stable`, components main), published by release CI with `vlr publish-deb`
+- **Signed checksums**: `vlr sign` signs `SHA256SUMS` (minisign-ed25519) with the key in `RELEASE_SIGNING_KEY` (release CI's signing job only); `vlr github-release` refuses to publish unless the signature verifies with a trusted key (pinned: `8AFA8F425EA5D71E`). Never commit or log a private key; rotation: `vlr help signing`
 
 ## Before considering substantial work complete
 
