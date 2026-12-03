@@ -194,7 +194,13 @@ Check the core daemon logs for TPM/TCTI errors:
 journalctl -u vaulthalla.service
 ```
 
-If the host has no hardware TPM, make sure `swtpm` and `swtpm-tools` are installed and the managed service can write `/var/lib/swtpm/vaulthalla`.
+If the host has no hardware TPM, make sure `swtpm` and `swtpm-tools` are installed and the managed service can write `/var/lib/swtpm/vaulthalla`. A running software TPM has both of its sockets:
+
+```bash
+sudo ls -l /run/vaulthalla-swtpm/
+```
+
+`swtpm.sock` and `swtpm.sock.ctrl` should be listed, owned by `vaulthalla`. If `vaulthalla.service` logs that it can't reach the TPM, check that `TSS2_TCTI` in `/etc/systemd/system/vaulthalla.service.d/tpm-backend.conf` is `swtpm:path=/run/vaulthalla-swtpm/swtpm.sock`. On Ubuntu, AppArmor confines `swtpm`: the package adds the Vaulthalla state and socket directories to `/etc/apparmor.d/local/usr.bin.swtpm`, and a denial shows up in `journalctl -k | grep swtpm`.
 
 ## Crypto Initialization Fails
 

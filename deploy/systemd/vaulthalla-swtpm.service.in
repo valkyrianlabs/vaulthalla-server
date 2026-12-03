@@ -2,14 +2,20 @@
 Description=Vaulthalla managed software TPM
 ConditionPathExists=!/dev/tpmrm0
 ConditionPathExists=!/dev/tpm0
-After=network.target
 Before=vaulthalla.service
 
 [Service]
 Type=simple
 User=vaulthalla
 Group=vaulthalla
-ExecStart=/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init
+# TPM commands on a Unix socket and the control channel beside it (<socket>.ctrl, where the swtpm TCTI looks for it),
+# both 0600 in a 0700 runtime directory of the daemon's account. The daemon reaches it with
+# TSS2_TCTI=swtpm:path=/run/vaulthalla-swtpm/swtpm.sock (the package's vaulthalla.service.d/tpm-backend.conf).
+RuntimeDirectory=vaulthalla-swtpm
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/vaulthalla --server type=unixio,path=/run/vaulthalla-swtpm/swtpm.sock,mode=0600 --ctrl type=unixio,path=/run/vaulthalla-swtpm/swtpm.sock.ctrl,mode=0600 --flags not-need-init
+# Started means both sockets exist, so vaulthalla.service (ordered after this unit) finds them on its first unseal.
+ExecStartPost=/usr/bin/timeout 10 /bin/sh -c 'until [ -S /run/vaulthalla-swtpm/swtpm.sock ] && [ -S /run/vaulthalla-swtpm/swtpm.sock.ctrl ]; do sleep 0.1; done'
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
@@ -17,7 +23,7 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/swtpm/vaulthalla
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_UNIX
 
 [Install]
 WantedBy=multi-user.target

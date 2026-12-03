@@ -98,6 +98,13 @@ raw-`echo "[${PKG}]` guard in `test_maintainer_script_safety`.
 - TPM: hardware → disable swtpm. No backend (no HW TPM, no swtpm, or swtpm fails) → **deferred, not fatal**: marker
   written, core not started, remediation `apt install swtpm swtpm-tools && dpkg-reconfigure vaulthalla`; the next
   configure finishes provisioning and starts the core.
+- swtpm serves Unix sockets only (`/run/vaulthalla-swtpm/swtpm.sock` + `.ctrl`, the tpm2-tss swtpm TCTI's control
+  path convention; 0600 in the unit's 0700 RuntimeDirectory; `RestrictAddressFamilies=AF_UNIX`; ExecStartPost waits
+  for both). `configure_swtpm_tcti_override`: drop-in written when missing, the old managed TCP value
+  (`swtpm:host=127.0.0.1,port=2321`) rewritten in place (only that assignment), any other `TSS2_TCTI` left alone;
+  `warn_about_legacy_tcti_elsewhere` reports the old endpoint in other drop-ins or `vaulthalla.env`.
+  `ensure_swtpm_apparmor_rules` adds the state + socket dirs to the swtpm profile's local override before any
+  (re)start and reloads a loaded profile (the stock Ubuntu profile is enforced and denies the socket path otherwise).
 - DB bootstrap order: `VH_SKIP_DB_BOOTSTRAP` (persist marker) → persisted marker → remote `database.host` → sealed
   `/var/lib/vaulthalla/.sealed_psql.blob/psql.priv` present (normal upgrades stop here) → local PG checks → pending
   seed present (resume: converge role to seed password) → role/DB exist (**orphan**) → fresh.
@@ -112,7 +119,9 @@ raw-`echo "[${PKG}]` guard in `test_maintainer_script_safety`.
 - `#DEBHELPER#` sits after DB bootstrap; after it: disable swtpm on HW TPM hosts (dh enables every unit on first
   install), then `configure_systemd_units`, then nginx. The token must only appear as a standalone line (dh
   substitutes it inside comments too).
-- Units: upgrade → bounded `try-restart` of active units only (+ start core if TPM just recovered). fresh/reinstall →
+- Units: upgrade → running core stopped, `try-restart` swtpm, `confirm_swtpm_serving_after_restart` (sockets, else
+  AppArmor override + one start, else degraded), core started again, `try-restart` web; stopped units stay stopped
+  (+ start core if TPM just recovered). fresh/reinstall →
   explicit `enable` (no presets), bounded starts; core started only with a TPM backend and a DB credential (sealed or
   seed), and its ActiveState is reported 3s later.
 - nginx: `VH_SKIP_NGINX_CONFIG`/marker skip; **upgrades never create or re-enable the site** (only proceed when the

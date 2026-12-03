@@ -50,6 +50,14 @@ Backups are separate on purpose:
 | swtpm (software) | casual reads of the sealed blobs alone | anyone who can read both the swtpm state and the blobs, which includes disk theft and backups of the whole disk |
 | files (development) | nothing beyond file permissions | anyone who can read the files |
 
+The managed swtpm (`vaulthalla-swtpm.service`) serves the TPM only on Unix sockets,
+`/run/vaulthalla-swtpm/swtpm.sock` and its control channel `swtpm.sock.ctrl` (the tpm2-tss swtpm TCTI's convention),
+0600 in a 0700 runtime directory of the daemon's account, from a unit restricted to `AF_UNIX`. The daemon uses only the
+owner hierarchy; on the managed swtpm (and never on a hardware TPM) it turns `TPM2_Clear` off and disables the platform
+hierarchy before each seal or unseal whenever they are on, so a restarted swtpm is covered by the next operation. Sealed
+blobs are 0600 in 0700 directories; older ones are tightened at daemon start (`KeyProvider::restrictSealedAccess`),
+never rewritten.
+
 ## 4. Part 2: memory hygiene (`SecretKey` for masters)
 
 Status: implemented (#350). `SecretKey` is fixed at 32 bytes for vault keys, while the provider's slots include the DB

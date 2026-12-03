@@ -119,7 +119,7 @@ vh_instance_layout() {
       VH_RUNTIME_DIR="/run/$VH_NAME"
       if [ -z "$instance" ]; then VH_MOUNT_DIR=/mnt/vaulthalla; else VH_MOUNT_DIR="/mnt/vh_$instance"; fi
       VH_SWTPM_STATE_DIR="/var/lib/swtpm/$VH_NAME"
-      VH_SWTPM_PORT=$((2321 + VH_PORT_OFFSET))
+      VH_SWTPM_SOCKET="/run/$VH_NAME-swtpm/swtpm.sock"
       VH_UNIT_CORE="$VH_NAME.service"
       VH_UNIT_WEB="$VH_NAME-web.service"
       VH_UNIT_SWTPM="$VH_NAME-swtpm.service"

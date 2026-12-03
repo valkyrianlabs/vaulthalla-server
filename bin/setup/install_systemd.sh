@@ -70,11 +70,24 @@ has_hardware_tpm() {
   [[ -c /dev/tpmrm0 || -c /dev/tpm0 ]]
 }
 
-assert_swtpm_listening() {
-  if ! command -v ss >/dev/null 2>&1; then
-    return 0
+assert_swtpm_sockets() {
+  # The unit's ExecStartPost waits for both; the control channel is <socket>.ctrl (the swtpm TCTI's convention).
+  sudo test -S "$VH_SWTPM_SOCKET" && sudo test -S "$VH_SWTPM_SOCKET.ctrl"
+}
+
+allow_swtpm_sockets_in_apparmor() {
+  # The stock swtpm AppArmor profile (Ubuntu) confines /usr/bin/swtpm to its own paths: let it create this instance's
+  # sockets (the state directory under /var/lib/swtpm is already allowed), and reload the profile when it is loaded.
+  local profile="/etc/apparmor.d/usr.bin.swtpm" local_override="/etc/apparmor.d/local/usr.bin.swtpm" rule
+  rule="$(dirname "$VH_SWTPM_SOCKET")/** rwk,"
+  [[ -d /sys/module/apparmor && -f "$profile" ]] || return 0
+  sudo install -d -m 0755 "$(dirname "$local_override")"
+  if ! sudo grep -Fqx "$rule" "$local_override" 2>/dev/null; then
+    printf '# Allow Vaulthalla-managed swtpm sockets.\n%s\n' "$rule" | sudo tee -a "$local_override" >/dev/null
+    if sudo grep -Eq '^(swtpm|/usr/bin/swtpm) \(' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
+      sudo timeout 60 apparmor_parser -r "$profile" || echo "⚠️  Could not reload $profile; $VH_UNIT_SWTPM may fail to start."
+    fi
   fi
-  ss -H -ltn "( sport = :$VH_SWTPM_PORT )" 2>/dev/null | grep -q "127.0.0.1:$VH_SWTPM_PORT"
 }
 
 configure_tpm_backend() {
@@ -98,9 +111,10 @@ configure_tpm_backend() {
   sudo install -d -m 0755 "$SWTPM_BASE_DIR"
   sudo install -d -m 0700 -o "$VH_USER" -g "$VH_GROUP" "$SWTPM_STATE_DIR"
   sudo install -d -m 0755 "$(dirname "$TPM_BACKEND_DROPIN")"
-  printf '[Service]\nEnvironment=TSS2_TCTI=swtpm:host=127.0.0.1,port=%s\n' "$VH_SWTPM_PORT" \
+  printf '[Service]\nEnvironment=TSS2_TCTI=swtpm:path=%s\n' "$VH_SWTPM_SOCKET" \
     | sudo tee "$TPM_BACKEND_DROPIN" >/dev/null
   sudo chmod 0644 "$TPM_BACKEND_DROPIN"
+  allow_swtpm_sockets_in_apparmor
 }
 
 if [[ "$(vh_os)" != linux ]]; then
@@ -148,8 +162,8 @@ if [[ "$TPM_BACKEND_MODE" == "swtpm" ]]; then
     echo "   Inspect with: sudo journalctl -u $VH_UNIT_SWTPM"
     exit 1
   fi
-  if ! assert_swtpm_listening; then
-    echo "❗️ swtpm expected listener not detected on 127.0.0.1:$VH_SWTPM_PORT."
+  if ! assert_swtpm_sockets; then
+    echo "❗️ swtpm sockets not found at $VH_SWTPM_SOCKET(.ctrl)."
     echo "   Inspect with: sudo journalctl -u $VH_UNIT_SWTPM"
     exit 1
   fi

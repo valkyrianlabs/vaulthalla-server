@@ -76,6 +76,7 @@ Use `sudo vh setup nginx` and `sudo vh teardown nginx` instead of editing manage
 | `/dev/tpmrm0` | Preferred hardware TPM resource manager device. |
 | `/dev/tpm0` | Hardware TPM fallback device. |
 | `/var/lib/swtpm/vaulthalla` | Software TPM state. |
+| `/run/vaulthalla-swtpm/swtpm.sock` | Software TPM command socket (`0600`, in a `0700` directory of the `vaulthalla` account); the control channel is `swtpm.sock.ctrl` beside it. The software TPM opens no network port. |
 
 Sealed key blobs are stored in Vaulthalla state. Treat TPM and sealed key state as sensitive backup material.
 The device listener's key is one of them (`.sealed_device_tls.blob`); its public certificate sits beside it as
@@ -146,7 +147,6 @@ Everything that holds data belongs to the hidden `_vaulthalla` account.
 | Device listener (Vaulthalla Desktop; every interface after `vh device remote enable`) | `127.0.0.1:36972` | both |
 | Bundled PostgreSQL | `127.0.0.1:36971` | macOS |
 | Caddy | `:80`, `:443` (after `vh setup caddy`) | macOS |
-| Software TPM | `127.0.0.1:2321` and `127.0.0.1:2322` | Linux |
 
 These listeners are intended for local service wiring and the HTTPS proxy, not direct public exposure; the device
 listener is the exception once remote connections are on (mutual TLS with pinned keys, see
