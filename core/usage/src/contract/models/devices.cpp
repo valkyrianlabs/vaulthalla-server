@@ -41,7 +41,10 @@ std::vector<WsModel> deviceModels() {
              "relay, held to the read-only capability set (migration 144)."),
          str("scope").oneOf({"read", "write", "destructive"}).desc(
              "Scoped devices (migration 152): what the device may do at most, within its user's rights. destructive: "
-             "no limit beyond the account's own (every pairing before scopes).")}));
+             "no limit beyond the account's own (every pairing before scopes)."),
+         str("tls_group").nullable().desc(
+             "The key exchange group of the device's latest connection since the server started (X25519MLKEM768 where "
+             "both ends offer it, else a classical one such as x25519); null when it hasn't connected since.")}));
 
     out.push_back(model("CloudRelayStatus",
         "The cloud relay (design/cloud/relay.md): ops::cloud_relay::toJson(RelayStatus).",

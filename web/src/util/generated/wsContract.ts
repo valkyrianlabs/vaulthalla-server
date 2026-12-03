@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a221c79b50dd499d5054481ba36dd469a5701da9c4da72185e305e6808e06295'
+export const WS_CONTRACT_HASH = '0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'c4fc2144bf2cc188dbac731ae7ec3c3133d863faeaa39a6ea147ae63adadc326'
+export const WS_MODELS_HASH = '188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -624,6 +624,7 @@ export interface WsModels {
     revoked: boolean
     paired_via: 'listener' | 'relay'
     scope: 'read' | 'write' | 'destructive'
+    tls_group: string | null
   }
   /**
    * device_server.advertise.* (Config.cpp to_json(DeviceAdvertiseConfig); docs/reference/transfer-protocol.md
@@ -7578,6 +7579,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          tls_group: string | null
           last_error: string | null
           last_error_at: number | null
           next_attempt_at: number | null
@@ -7703,6 +7705,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          tls_group: string | null
           last_error: string | null
           last_error_at: number | null
           next_attempt_at: number | null

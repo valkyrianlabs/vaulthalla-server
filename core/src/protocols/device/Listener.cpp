@@ -13,6 +13,7 @@
 #include "protocols/http/Session.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
+#include "protocols/device/Tls.hpp"
 #include "protocols/ws/TlsTransport.hpp"
 #include "runtime/Deps.hpp"
 
@@ -123,6 +124,7 @@ private:
 
     void onHandshake(const beast::error_code& ec) {
         if (ec) return abort("TLS handshake failed: " + ec.message());
+        group_ = tls::negotiatedGroup(transport_->ws.next_layer().native_handle());
         if (relayed_) return sendChallenge();
         try {
             // A dual-stack socket reports IPv4 clients as ::ffff:a.b.c.d; everything downstream (last_ip, pairing
@@ -146,6 +148,7 @@ private:
             return abort("authorization failed");
         }
         if (authorization_.user) endpoints::noteDeviceHandshake(address_);
+        noteGroup();
         readRequest();
     }
 
@@ -189,7 +192,16 @@ private:
         if (relayed_->proven) std::exchange(relayed_->proven, nullptr)();
         log::Registry::ws()->debug("[DeviceServer] Relayed stream proved browser key {} ({})", authorization_.peer->shortId(),
                                    authorization_.user ? "paired" : "pairing only");
+        noteGroup();
         readRequest();
+    }
+
+    // The key exchange this connection negotiated: logged, and kept per paired device for device.list.
+    void noteGroup() {
+        const auto& peer = authorization_.peer;
+        log::Registry::ws()->debug("[DeviceServer] Connection from {}{}: key exchange {}", address_,
+                                   peer ? " (" + peer->shortId() + ")" : std::string(), group_.value_or("unknown"));
+        if (group_ && peer && peer->deviceRowId && authorization_.user) tls::noteDeviceGroup(*peer->deviceRowId, *group_);
     }
 
     static void fillNonce(std::array<uint8_t, cloud::relay::kNonceBytes>& out) {
@@ -292,6 +304,7 @@ private:
     std::shared_ptr<ssl::context> relayedTls_;
     std::optional<RelayedOrigin> relayed_;
     bool proven_ = false;
+    std::optional<std::string> group_;
     std::array<uint8_t, cloud::relay::kNonceBytes> nonce_{};
     std::array<uint8_t, cloud::relay::kExporterBytes> exporter_{};
     std::array<uint8_t, cloud::relay::kChallengeRecordBytes> challenge_{};
@@ -316,6 +329,7 @@ std::shared_ptr<ssl::context> makeServerContext(const vh::device::ServerIdentity
     if (SSL_CTX_set1_client_sigalgs_list(native, "ECDSA+SHA256") != 1)
         throw std::runtime_error("device listener: cannot set the client signature algorithms");
     SSL_CTX_set_verify(native, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, acceptAnyChain);
+    (void)tls::preferHybridGroups(native);
     return ctx;
 }
 
@@ -336,6 +350,7 @@ std::shared_ptr<ssl::context> makeClientContext(const vh::device::ServerIdentity
         throw std::runtime_error("server link: cannot set the signature algorithms");
     // No trust store: each connection's verify callback compares the key with its pin.
     SSL_CTX_set_verify(native, SSL_VERIFY_PEER, nullptr);
+    (void)tls::preferHybridGroups(native);
     return ctx;
 }
 
@@ -353,6 +368,7 @@ std::shared_ptr<ssl::context> makeRelayedServerContext(const vh::device::ServerI
         throw std::runtime_error("relayed streams: cannot load the server identity");
     // No certificate request: the browser proves its key inside the stream (cloud/RelayProtocol.hpp).
     SSL_CTX_set_verify(native, SSL_VERIFY_NONE, nullptr);
+    (void)tls::preferHybridGroups(native);
     return ctx;
 }
 

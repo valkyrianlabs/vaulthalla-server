@@ -4239,6 +4239,15 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The key exchange group of the device's latest connection since the server started (X25519MLKEM768 where both ends offer it, else a classical one such as x25519); null when it hasn't connected since.",
+          "name": "tls_group",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "name": "Device"
@@ -25542,7 +25551,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "c4fc2144bf2cc188dbac731ae7ec3c3133d863faeaa39a6ea147ae63adadc326",
+  "models_hash": "188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41",
   "protocol": {
     "min": 1,
     "version": 1
@@ -56282,6 +56291,15 @@
                   ]
                 },
                 {
+                  "description": "The key exchange group the connection's TLS handshake negotiated (X25519MLKEM768 where both servers' OpenSSL offers it, else a classical one such as x25519).",
+                  "name": "tls_group",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
                   "name": "last_error",
                   "required": true,
                   "types": [
@@ -57390,6 +57408,15 @@
                   "required": true,
                   "types": [
                     "boolean",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "The key exchange group the connection's TLS handshake negotiated (X25519MLKEM768 where both servers' OpenSSL offers it, else a classical one such as x25519).",
+                  "name": "tls_group",
+                  "required": true,
+                  "types": [
+                    "string",
                     "null"
                   ]
                 },
@@ -85466,5 +85493,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "a221c79b50dd499d5054481ba36dd469a5701da9c4da72185e305e6808e06295"
+  "ws_hash": "0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2"
 }

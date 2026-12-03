@@ -38,6 +38,10 @@ a browser cookie; each side pins the other's key instead.
 - It uses TLS 1.3 with a certificate on both sides. Both certificates are self-signed and both sides pin each
   other's key, so no certificate authority, nginx or Let's Encrypt is involved, and a renewed certificate for the
   same key changes nothing.
+- Where the server's OpenSSL offers the hybrid key exchange `X25519MLKEM768` (OpenSSL 3.5 and later), the listener
+  and links between servers prefer it and keep the classical groups after it; a client that doesn't offer it connects
+  as before. On OpenSSL 3.0 nothing changes. `vh device list --json` shows each device's negotiated group since the
+  daemon started (`tls_group`), and `vh peer list` each link's.
 - The daemon creates its key on first start and seals it like its other secrets (the TPM on Linux). The certificate
   lives next to them in the state directory (see [Runtime Paths](/reference/runtime-paths)).
 - **It listens on loopback only by default** (`127.0.0.1`, and `::1` where the host has IPv6), so only a Desktop on

@@ -52,6 +52,9 @@ std::vector<WsField> pcHealthFields() {
             str("address").nullable(), integer("rtt_ms").nullable().desc("The last peer.ping's round trip."),
             integer("peer_protocol").nullable(), str("peer_version").nullable(),
             boolean("protocol_compatible").nullable().desc("false: another major peer protocol (upgrade one)."),
+            str("tls_group").nullable().desc("The key exchange group the connection's TLS handshake negotiated "
+                                             "(X25519MLKEM768 where both servers' OpenSSL offers it, else a classical "
+                                             "one such as x25519)."),
             str("last_error").nullable(), integer("last_error_at").nullable(), integer("next_attempt_at").nullable()};
 }
 

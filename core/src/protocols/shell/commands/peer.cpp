@@ -64,8 +64,9 @@ std::string describeRequest(const vh::peer::PendingLink& r) {
 
 std::string healthText(const vh::peer::Health& h) {
     if (h.connected)
-        return fmt::format("connected since {} ({} dialled{}{})", clock(h.since.value_or(0)),
+        return fmt::format("connected since {} ({} dialled{}{}{})", clock(h.since.value_or(0)),
                            h.dialed_by == "peer" ? "it" : "this server", h.rtt_ms ? fmt::format(", {} ms", *h.rtt_ms) : "",
+                           h.tls_group ? ", key exchange " + *h.tls_group : std::string(),
                            h.protocol_compatible == false ? ", other protocol: upgrade one of them" : "");
     std::string out = "not connected";
     if (h.last_error) out += ": " + *h.last_error;

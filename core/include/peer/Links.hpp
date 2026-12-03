@@ -65,6 +65,7 @@ struct Health {
     std::optional<uint32_t> peer_protocol{};
     std::optional<std::string> peer_version{};
     std::optional<bool> protocol_compatible{};
+    std::optional<std::string> tls_group{};  // the key exchange the connection's TLS handshake negotiated
     std::optional<std::string> last_error{};
     std::optional<std::time_t> last_error_at{};
     std::optional<std::time_t> next_attempt_at{};

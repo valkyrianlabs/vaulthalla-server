@@ -345,7 +345,9 @@ Normative protocol: `docs/pairing.md` in `valkyrianlabs/vaulthalla-desktop` (its
 - **Listener** (`protocols/device/`): runtime service `DeviceServer` (after ProtocolService) with its own io_context
   (4 threads + work guard). Boost.Asio `ssl::stream`, TLS 1.3 only, no tickets/session cache, client certificate
   required with a verify callback that accepts any chain (dates, EKU, self-signature unchecked: TLS 1.3
-  CertificateVerify proves possession), client sigalgs `ECDSA+SHA256`. After the handshake the leaf must be EC
+  CertificateVerify proves possession), client sigalgs `ECDSA+SHA256`, key exchange groups from `protocols/device/Tls`
+  (`X25519MLKEM768` first where the runtime OpenSSL has it, probed once; untouched on OpenSSL 3.0; the negotiated group
+  per connection: `tls_group` in `device.list` (in memory, by device row) and in each link's `peer.list` health). After the handshake the leaf must be EC
   P-256; its SPKI SHA-256 (DER exactly as in the certificate) is authorized **once, at handshake time**
   (`device::authorize`): a live `devices` row (current or previous key) → Device session as that row's user (the
   canonical `identities::Manager` object); anything else (unknown, revoked, owner gone) → pairing-only. A handshake
