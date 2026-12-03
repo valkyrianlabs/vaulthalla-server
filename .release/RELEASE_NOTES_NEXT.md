@@ -1,4 +1,3 @@
-# Identity checks on vaults, local vault owners, one-prompt key backup
 <!--
 vl-release staged release notes: the user-facing story of the NEXT release.
 Maintained continuously while working; `vlr prepare` promotes it into the release notes

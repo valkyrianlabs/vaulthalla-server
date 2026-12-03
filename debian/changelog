@@ -1,3 +1,57 @@
+vaulthalla (1.31.0-1) unstable; urgency=high
+
+  * device.approval.key.register: a full-access, directly connected device
+    registers its first approval key with no console approval (registered_via
+    device_self, migration 177; audited, recovery cooldown applies).
+  * Identity checks on vaults (design/core/identity-gates.md):
+    vault.require_identity_check, identity_allow_s3 and identity_allow_shares
+    (migration 178, additive, all off; carried by the mirror's vault document)
+    and auth.identity_check.{idle_seconds, all_vaults}. One decision
+    (auth::identity::admit) after RBAC in the vault resolver: step_up_required
+    family identity for unverified web and device sessions (their HTTP lanes
+    share the sign-in's state), identity_check_required_person for agents,
+    identity_check_required_console for the host CLI, closed for FUSE, the S3
+    gateway and share links only when allowed.
+  * New ws commands auth.identity.status, auth.identity.lock,
+    auth.stepup.cancel, vault.identity.status, vault.identity.set; vaults carry
+    identity_check; the device approval key may answer identity; vh vault
+    identity status|set. Wrong identity answers pause checks
+    (identity_check_paused) instead of revoking the session.
+  * Change-journal pushes for a protected vault go only to sessions identity
+    verified at the moment of the push (they stop on lock or idle expiry);
+    vault.identity.status lists what turning the check on would cut off.
+  * Web console: the identity check in place when a protected vault opens
+    (cancel returns to the previous page and keeps the session), lock state and
+    Lock now in vault lists and headers, a vault Identity check settings
+    section, the node-wide switch and idle period under Settings > Security,
+    and the server's bypass warnings on S3 gateway and share-link screens.
+  * User JSON (`User`, `SessionUser`, `UserSummary`) gains `remote`,
+    `home_node`, `home_id` and `home_node_name`.
+  * Refuse a remote account as the owner of a new, recovered or transferred
+    vault (`ops::vaults::requireLocalOwner`).
+  * Add migration 176: trigger `vh_identity_track_peer` reloads remote accounts
+    when their linked server is linked, renamed or unlinked.
+  * Take over and the planned switch give the vault a local owner in the
+    transaction that makes this server its core (named account, else a local
+    active owner, else the person taking over, else the built-in admin); the
+    change is the new term's first logged change, so the old core shows it too.
+    Audited with mirror.takeover and mirror.switch.
+  * `vh mirror takeover --owner` and ws `mirror.takeover` `owner`; the answer
+    adds `owner_id` and `previous_owner`.
+  * A name the new owner already holds refuses the take over (conflict) or
+    abandons the switch at its prepare (`mirror_owner_name_taken`), before
+    anything changes.
+  * A relink gives the vault a local owner too, in the transaction that
+    prepares the new core (the person relinking there, unless its owner is a
+    local, active account); a name that account holds refuses the relink before
+    either server changes anything (`mirror_owner_name_taken` on
+    `mirror.relink.apply`, `mirror.relink.approve`,
+    `peer.mirror.relink.propose`, `peer.mirror.relink.prepare`), and a detach
+    whose new owner holds the vault's name is refused (conflict) with nothing
+    changed instead of failing on the database constraint.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Thu, 03 Dec 2026 00:15:07 +0000
+
 vaulthalla (1.30.0-1) unstable; urgency=high
 
   * Add Lockbox, one-time sealed credential requests: `lockbox.*` ws commands,

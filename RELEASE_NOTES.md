@@ -1,5 +1,46 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.31.0 -->
+## 1.31.0 — Identity checks on vaults, local vault owners, one-prompt key backup
+
+_Released 2026-12-03_
+
+#### Remote accounts in the user list, and vault owners
+
+- The user list (and every user answer over the websocket) now says whether an account is a remote account, another server's person kept for attribution on mirrored vaults, and which linked server it belongs to: `remote`, `home_node`, `home_id` and `home_node_name`. Two `admin` rows on a mirror are no longer indistinguishable.
+- A vault created on this server is owned by an account of this server: creating a vault, recovering a bucket into a new vault and transferring a vault refuse a remote account as the owner. Mirrored copies keep their home server's owner as before.
+
+#### A vault this server takes over is owned by an account of this server
+
+- `vh mirror takeover` (and the console's **Take over as core**) now gives the vault an owner on this server in the same step: the account named with the new `--owner`, else its owner if that is an active account here already, else you. Before, the vault kept the old core's person as its owner, an account that can never sign in here, until it was detached.
+- If that account already owns a vault of the same name, the take over is refused and nothing changes; name another owner or rename the other vault.
+- A planned switch does the same on the server that becomes the core: it keeps the owner if that is an active account there, otherwise its built-in `admin` owns the vault. A name `admin` already holds abandons the switch with the reason `mirror_owner_name_taken`.
+- When the old core follows again, it shows the new owner as an account of the new core.
+- A relink does the same on the server that becomes the core: an orphaned copy still owned by the other server's person is given to the person relinking (on the other server, the super admin who approved it). If that account already owns a vault of the same name, the relink is refused with `mirror_owner_name_taken` before either server changes anything; rename the other vault and relink again. `vh mirror detach` likewise refuses, changing nothing, when the new owner already owns a vault of the same name: name another owner with `--owner` or rename the other vault.
+- The websocket `mirror.takeover` command takes an optional `owner` and answers `owner_id` and `previous_owner`.
+
+### Paired devices
+
+- A paired Mac with full access, connected directly, registers its first approval key itself: no trip to the web
+  console. Approving a key backup is then one Touch ID, Apple Watch or Mac password prompt on the Mac, and one approval
+  adds every vault it names to the Mac's key-backup grant. A scoped Mac or one connected through Vaulthalla Cloud
+  can't register a key, a second key is still a replacement signed by the current one, and registration waits for the
+  end of a recovery cooldown. Migration 177 lets the record say the device registered its key (additive).
+
+### Identity checks on vaults
+
+- A vault can ask for an identity check before its files open: a person proves again who they are (a passkey, a
+  password with an authenticator code, or Touch ID on a paired Mac), and agents (MCP, scoped devices) can't open it at
+  all. Protect one vault in the web console under the vault's **Settings › Identity check** (or
+  `vh vault identity set <vault> --required on`), or every vault under **Settings › Security**
+  (`auth.identity_check.all_vaults`). Off by default: nothing changes until you turn it on.
+- One check opens every protected vault for that sign-in until it goes unused for `auth.identity_check.idle_seconds`
+  (10 minutes by default), you choose **Lock now** or the Mac locks. Vault lists and headers show which protected
+  vaults are locked. Cancelling the check never signs you out; wrong answers don't either, and five in 15 minutes
+  pause checks for 15 minutes.
+- The FUSE mount hides protected vaults; the S3 gateway and share links are refused on them unless allowed, with a
+  warning wherever they are configured. Turning a check off needs a session that just passed one.
+
 <!-- vl-release:entry version=1.30.0 -->
 ## 1.30.0 — Lockbox: one-time sealed credential requests
 
