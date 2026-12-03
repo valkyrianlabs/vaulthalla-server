@@ -212,8 +212,9 @@ Linking does not require `device_server.remote` on both servers, only that one o
   closed is intended.
 - **An emergency rotation** (`vh secret device-identity rotate --revoke-peers`) skips the announcement and drops every
   link. Use it when the identity key may be compromised.
-- The attestation and wrap keys rotate by the same announcement, carrying the new public keys under the same proof.
-  A new attestation key is added to the peer's pinned set; none is removed while a key version it signed is in use.
+- The attestation and wrap keys do not rotate yet: nothing announces them (see "As built", Rotation). When they get a
+  rotation path, it is the same announcement, carrying the new public keys under the same proof; a new attestation key
+  is then added to the peer's pinned set, and none is removed while a key version it signed is in use.
 
 ## Commands
 
