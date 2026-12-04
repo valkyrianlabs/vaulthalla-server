@@ -99,6 +99,15 @@ versions, cutting releases), `payload-markdown` + `payload-markdown-docs` (doc a
 - **Share overwrite goes through filesystem RBAC** (`FilesystemAction::Overwrite`), never a share-only shortcut.
 - **Stats never fake health.** Unknown values are `null`/`"not_available"`, and the backend owns severity.
 
+## Cryptographic sovereignty
+
+`DECLARATION_OF_SOVEREIGN_INTENT.md` (repository root) is binding; the quoted text and its summary are in `AGENTS.md`.
+The objective is cryptographic sovereignty, not compliance with an institutional profile: independently developed,
+publicly analysed, published constructions; as few dependencies on government-selected parameters and agency-designed
+primitives as practical; sound mathematics kept whoever standardized it; nothing inferred without evidence; forced
+dependencies recorded as exceptions; no silent downgrade. Read it before any work that touches cryptography, key
+custody or trust boundaries, and never change an existing algorithm or default on your own initiative.
+
 ## Compatibility policy (security first)
 
 Full text: `docs/contributors/compatibility-policy.md`. Binding for agents:

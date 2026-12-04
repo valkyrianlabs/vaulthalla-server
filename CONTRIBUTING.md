@@ -6,6 +6,7 @@ This is Linux-native infrastructure software, not a simple web app. Changes here
 
 Start here:
 
+- [Declaration of Sovereign Intent](DECLARATION_OF_SOVEREIGN_INTENT.md): where Vaulthalla stands on cryptography and security
 - [Contributor Guide](docs/contributors/README.md)
 - [Contribution Boundaries](docs/contributors/contribution-boundaries.md)
 - [Development Setup](docs/contributors/development-setup.md)
