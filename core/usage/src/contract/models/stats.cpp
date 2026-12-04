@@ -455,14 +455,15 @@ std::vector<WsModel> statsSystemModels() {
              .desc("S3 vaults whose remote access is none: no request reaches the bucket; files without a local copy "
                    "are unavailable. Any entry makes the node at least degraded."),
          object("cloud_account_key", "",
-                {str("issue").oneOf({"cloud_account_key_tampered", "cloud_account_key_change_pending"}),
+                {str("issue").oneOf({"cloud_account_key_tampered", "cloud_account_key_change_pending",
+                                     "cloud_recovery_policy_pending"}),
                  str("detail").desc("What it means and what to do.")})
              .opt()
              .nullable()
              .desc("The linked account's recovery key as this server pinned it: a stored row that fails its integrity "
-                   "check (nothing is wrapped to the account key) or a newer key (rotation or replacement) waiting for a "
-                   "super admin's fingerprint confirmation. null otherwise. Either one makes the node at least "
-                   "degraded."),
+                   "check (nothing is wrapped to the account key), a newer key (rotation or replacement) waiting for a "
+                   "super admin's fingerprint confirmation, or a newer recovery policy naming new recipients waiting "
+                   "for a confirmation. null otherwise. Any one makes the node at least degraded."),
          objectArray("cloud_storage", "",
                      {str("code").oneOf({"cloud_account_key_unconfirmed", "cloud_recovery_behind", "vault_cloud_moved",
                                          "vault_cloud_failed", "cloud_account_key_no_offline_copy",

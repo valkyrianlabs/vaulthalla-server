@@ -134,6 +134,22 @@ std::vector<WsModel> vaultKeyModels() {
                  objectArray("recipients", "", {str("recipient_id").desc("64 lowercase hex digits."), str("label")})})
              .nullable()
              .desc("The highest signed recovery policy this server accepted, or null."),
+         object("waiting_policy", "",
+                {uinteger("sequence"), uinteger("generation"), str("sha256").desc("64 lowercase hex digits."),
+                 str("issued_at"),
+                 objectArray("recipients", "", {str("recipient_id").desc("64 lowercase hex digits."), str("label")}),
+                 str("fingerprint").desc("The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: "
+                                         "what cloud.key.policy.confirm takes."),
+                 objectArray("added", "", {str("recipient_id").desc("64 lowercase hex digits."), str("label")})
+                     .desc("Recipients it names that the accepted policy doesn't: nothing is wrapped to them until it "
+                           "is confirmed."),
+                 objectArray("removed", "", {str("recipient_id").desc("64 lowercase hex digits."), str("label")})
+                     .desc("Recipients of the accepted policy it no longer names: already revoked."),
+                 str("source").desc("Where it came from: Vaulthalla Cloud, or a restored manifest root."),
+                 vaultKeyTime("stored_at")})
+             .nullable()
+             .desc("A newer signed recovery policy that names recipients the accepted one doesn't, waiting for a super "
+                   "admin's confirmation (cloud.key.policy.confirm), or null."),
          objectArray("vaults", "",
                      {vaultId(), str("vault_name"), uinteger("account_key_generation").nullable(),
                       uinteger("policy_grants"), uinteger("applied_sequence").nullable()})
@@ -142,7 +158,8 @@ std::vector<WsModel> vaultKeyModels() {
          vaultKeyTime("offline_copy_at").nullable(), vaultKeyTime("checked_at").nullable(),
          str("check").nullable().desc("The last check: ok, none, unreachable, refused, rejected or tampered."),
          str("check_detail").nullable(),
-         str("issue").nullable().desc("cloud_account_key_tampered or cloud_account_key_change_pending."),
+         str("issue").nullable().desc("cloud_account_key_tampered, cloud_account_key_change_pending or "
+                                      "cloud_recovery_policy_pending (the first that applies)."),
          str("next_step").nullable()}));
 
     out.push_back(model("CloudKeyConfirm",
@@ -150,6 +167,17 @@ std::vector<WsModel> vaultKeyModels() {
         {object("generation", "CloudKeyGeneration"),
          boolean("replacement").desc("It replaced an earlier pin."),
          intArray("vaults").desc("Vaults whose account-key grant moved to it.")}));
+
+    out.push_back(model("CloudKeyPolicyConfirm",
+        "A confirmed recovery policy: ops::cloud_keys::toJson(PolicyConfirmed).",
+        {object("policy", "",
+                {uinteger("sequence"), uinteger("generation"), str("sha256").desc("64 lowercase hex digits."),
+                 str("issued_at"),
+                 objectArray("recipients", "", {str("recipient_id").desc("64 lowercase hex digits."), str("label")})})
+             .desc("The policy now accepted (the floor)."),
+         str("fingerprint").desc("Its fingerprint, as confirmed."),
+         uinteger("added").desc("Grants added across the covered vaults."),
+         uinteger("revoked").desc("Grants revoked across the vaults.")}));
 
     out.push_back(model("CloudLinkStatus",
         "Whether this server is linked to an account, from the database only: ops::cloud::toJson(LinkStatus). Super "

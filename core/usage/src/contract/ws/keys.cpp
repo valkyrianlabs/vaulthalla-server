@@ -419,10 +419,27 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
+        .command = "cloud.key.policy.confirm",
+        .description = "Accept the account's waiting recovery policy: a newer signed policy that names recipients the "
+                       "accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to "
+                       "them. The fingerprint must be the one computed from the waiting policy's bytes; a mismatch "
+                       "accepts nothing (cloud_key_mismatch). Super admins; a paired device only "
+                       "(cloud_key_requires_device otherwise), with a keys step-up.",
+        .payload = {str("fingerprint")
+                        .gen(gen::constant("0000-0000-0000-0000-0000-0000-0000-0000"))
+                        .desc("Eight groups of four hex digits (upper case, spaces or no separators accepted).")},
+        .response = modelFields("CloudKeyPolicyConfirm"),
+        .refusal_codes = {"denied", "invalid", "conflict", "unauthorized", "cloud_key_requires_device",
+                          "cloud_key_mismatch", "cloud_account_key_tampered"},
+        .response_model = "CloudKeyPolicyConfirm",
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
         .command = "cloud.key.refresh",
         .description = "Ask for a check of the account recovery key and recovery policy now. The check runs in the "
                        "background (this answers at once, with the status as it stands); a newer generation, a signed "
-                       "rotation included, waits for a confirmation. Super admins.",
+                       "rotation included, waits for a confirmation, and so does a policy that names a new recipient. "
+                       "Super admins.",
         .response = modelFields("CloudKeyStatus"),
         .refusal_codes = {"denied", "conflict", "unauthorized"},
         .response_model = "CloudKeyStatus",

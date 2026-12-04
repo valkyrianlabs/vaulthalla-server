@@ -166,6 +166,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                                          "its bucket: test_recovery_recipients)"},
         {"cloud.key.confirm", "console: cloud_key_requires_device first; needs a linked server with a waiting key "
                               "(AccountKeyPin.ConfirmIsForSuperAdminsOnTheCliOrAPairedDevice)"},
+        {"cloud.key.policy.confirm", "console: cloud_key_requires_device first; needs a linked server with a waiting "
+                                     "policy (AccountPolicy.NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice)"},
         {"device.remote.enable", "writes the daemon's config file: refusal in AStolenBrowserSessionCantApprove..."},
         {"cloud.relay.enable", "needs a linked server: CloudRelayServiceTest.SwitchingItOnFromTheConsoleIsAStepUp"},
         {"connector.enable", "a super admin's origin-bound target: ConnectorOpsDb.SwitchingOnTakesAStepUpBoundToTheOrigin..."},

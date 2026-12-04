@@ -50,7 +50,7 @@ These commands are never available to agents:
 | Every `vh setup` and `vh teardown` command, including `vh setup set-super-admin-password` | Host setup and the super admin's password. |
 | `vh fs get`, `vh fs put` | File transfer through the CLI. |
 | `vh device pair`, `approve`, `deny`; `vh device remote enable` and `disable` | Pairing decisions and who may connect. |
-| `vh cloud link`, `unlink`; `vh cloud key confirm`, `forget` | Account link and key decisions. |
+| `vh cloud link`, `unlink`; `vh cloud key confirm`, `confirm-policy`, `forget` | Account link, key and recovery policy decisions. |
 | `vh secret master rotate`, `finalize`, `rollback`; `vh secret jwt rotate`; `vh secret device-identity rotate` | Master secret rotations. |
 | `vh vault remote attach`, `detach`, `access` | Where a vault's data is stored is your decision. Agents can read `vh vault remote status`. |
 

@@ -79,6 +79,13 @@ std::string keyStatusText(const keys::Status& s) {
     if (s.policy)
         out += fmt::format("Policy        sequence {} (generation {}), {} recipient(s)\n", s.policy->sequence,
                            s.policy->generation, s.policy->recipients.size());
+    if (const auto& w = s.waiting_policy) {
+        out += fmt::format("Policy wait   sequence {} (generation {}, from {}), fingerprint {}\n", w->policy.sequence,
+                           w->policy.generation, w->source, w->fingerprint);
+        for (const auto& r : w->added) out += fmt::format("  adds        {} ({})\n", r.label, r.recipient_id);
+        for (const auto& r : w->removed)
+            out += fmt::format("  drops       {} ({}): already revoked\n", r.label, r.recipient_id);
+    }
     out += "Offline copy  " + s.offline_copy + "\n";
     for (const auto& v : s.vaults)
         out += fmt::format("Vault {} {}: account key {}, {} policy recipient(s), policy applied {}\n", v.vault_id,
@@ -346,6 +353,18 @@ CommandResult handleKeyConfirm(const CommandCall& call) {
     });
 }
 
+CommandResult handleKeyConfirmPolicy(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"cloud", "key", "confirm-policy"}));
+    const bool json = hasFlag(call, "json");
+    return runOp("cloud key confirm-policy",
+                 [&] { return keys::confirmPolicy(call.user, call.positionals.at(0), keyChannel()); },
+                 [&](const keys::PolicyConfirmed& c) {
+        if (json) return jsonText(keys::toJson(c));
+        return fmt::format("Accepted: recovery policy {} ({}), {} recipient(s); {} grant(s) added, {} revoked.\n",
+                           c.policy.sequence, c.fingerprint, c.policy.recipients.size(), c.added, c.revoked);
+    });
+}
+
 CommandResult handleKeyRefresh(const CommandCall& call) {
     validatePositionals(call, resolveUsage({"cloud", "key", "refresh"}));
     const bool json = hasFlag(call, "json");
@@ -368,6 +387,7 @@ CommandResult handleKey(const CommandCall& call) {
     const auto is = [&](const char* name) { return isCommandMatch({"cloud", "key", name}, sub); };
     if (is("status")) return handleKeyStatus(subcall);
     if (is("confirm")) return handleKeyConfirm(subcall);
+    if (is("confirm-policy")) return handleKeyConfirmPolicy(subcall);
     if (is("refresh")) return handleKeyRefresh(subcall);
     if (is("forget")) return handleKeyForget(subcall);
     return invalid(call.constructFullArgs(), "Unknown cloud key subcommand: '" + std::string(sub) + "'");

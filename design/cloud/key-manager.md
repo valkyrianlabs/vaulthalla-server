@@ -137,8 +137,12 @@ Exact parse, canonical base64url, one Ed25519 signature over the whole.
 the named generation, the pin a person confirmed once when the server was linked; a `pending`, `refused` or
 `superseded` generation signs nothing. `public_id` must be this link's. `sequence` must be greater than the highest
 this server has accepted: the accepted sequence and the policy's hash are kept under the same MAC as the pin
-(`cloud_account_pin`), so a database writer, the cloud or another replica can't roll it back. No person is asked:
-the pin is the authorization.
+(`cloud_account_pin`), so a database writer, the cloud or another replica can't roll it back. A policy that only
+drops recipients, or changes nothing but its sequence, labels or signing generation, is accepted on its own: the pin
+is its authorization. **Pending the maintainer's decision** (a draft change; this paragraph replaces the earlier "No
+person is asked"): a policy that names a recipient the accepted policy doesn't waits for a super admin's confirmation
+on each server, as a newer key generation does (D4), because each such recipient becomes a new decryption path for
+every covered vault. See "As built" item 11.
 
 **Where it travels.** Both transports are untrusted. The cloud serves the newest policy beside the key statements
 (`GET /v1/keys/account`), read by the same background check. Each covered vault's manifest root carries the policy's
@@ -167,8 +171,9 @@ serves the policy; it can't forge one (no key) or roll one back (the sequence fl
 only delays it until the bucket's copy or a later fetch delivers it.
 
 **Depends on the pin.** A server without a confirmed pin accepts no policy. The one fingerprint confirmation per
-server at linking is decided (Cooper, 2026-11-14), and this policy is what makes it the only confirmation a server
-ever needs.
+server at linking was decided (Cooper, 2026-11-14), and this policy was meant to make it the only confirmation a server
+ever needs. D4 (1.32.0) added a confirmation for every newer key generation; item 11 below adds one for new policy
+recipients, pending the maintainer's decision.
 
 **Surfaces, audit, tests.** `vh cloud key status` / `cloud.key.status` gain the accepted sequence and each vault's
 applied sequence; changing the policy is a Desktop and portal action only (the cloud's `key-manager.md`). Audit:
@@ -385,7 +390,8 @@ each small to change:
    approvals on a device, none on the CLI). `forget` is refused while any vault holds an account-managed grant. ws
    `cloud.key.status`, `.confirm` (keys step-up; console `cloud_key_requires_device`), `.refresh`,
    `cloud.link.status`, behind the capability `cloud.account_key`; MCP excludes `cloud key confirm` and `forget`.
-   Health reports `cloud_account_key` (`tampered`, `change_pending`); the other health codes need managed storage.
+   Health reports `cloud_account_key` (`tampered`, `change_pending`, `cloud_recovery_policy_pending`); the other
+   health codes need managed storage. `vh cloud key confirm-policy` and ws `cloud.key.policy.confirm` (item 11).
 9. **Local vaults** (item 6) already kept their envelopes in the database (attach-remote, migration 138); what was
    added is enrollment: `vh cloud recovery enroll` reads a local vault's envelopes from its rows and checks each as it
    checks bucket objects.
@@ -399,3 +405,24 @@ each small to change:
     an ordinary customer grant, with a note). The check runs in `CloudStorageService`, which replaced
     `cloud::KeyService`. **Still not built:** the policy's bytes in the manifest root
     (`recovery_policy.account_policy`; the cloud stays the only transport) and the drill.
+11. **New policy recipients wait for a person** (draft, pending the maintainer's decision; migration 179). A verified
+    policy above the floor that names a recipient the floor's policy doesn't is stored in
+    `cloud_account_policy_waiting` (one row per account: bytes, signature, SHA-256, sequence, the pinned generation,
+    the source) and audited `cloud.policy.pending`; the floor doesn't move. Nothing is wrapped to its new recipients:
+    no grant is added for them, and the wrap guard (item 6) still follows the floor. The recipients it drops are
+    revoked at once (`account_policy:<its sequence>`), and a vault the account key covers meanwhile gets only the
+    floor's recipients it still lists. The row is untrusted: every read verifies its signature against the
+    MAC-checked pin and its sequence above the floor, and a row that no longer verifies (another generation pinned,
+    the floor reached it, the bytes changed) is ignored and dropped by the next check or confirmation. A newer policy
+    replaces the waiting one, an older one or another under its sequence is refused (`rollback`, `conflict`), and a
+    newer one that adds nobody over the floor is accepted on its own and drops the waiting one. A super admin confirms
+    it with `vh cloud key confirm-policy <fingerprint>` (the first 16 bytes of the policy's SHA-256, written like a key
+    fingerprint; `vh cloud key status` lists the recipients it adds and drops), or a paired device with ws
+    `cloud.key.policy.confirm` and the keys step-up bound to the sequence; the console is refused
+    `cloud_key_requires_device`, MCP excludes the command. The confirmation re-verifies it, moves the floor to it under
+    the MAC and applies it to every covered vault (`cloud.policy.confirm`, `cloud.policy.accepted` with
+    `confirmed_by`). Health reports `cloud_recovery_policy_pending` while one waits. A policy carried by a restored
+    manifest root waits the same way. Residual risk, as in item 3: while a mixed policy waits, the floor still lists
+    the recipients it drops, so a database writer who restores such a revoked grant (and deletes the waiting row)
+    gets it wrapped to again until the policy is confirmed; that recipient was accepted for the account before.
+    Policies accepted before this change stay accepted. Vaulthalla Desktop doesn't offer the confirmation yet.

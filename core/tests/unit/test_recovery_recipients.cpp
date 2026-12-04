@@ -1093,6 +1093,7 @@ protected:
             txn.exec("DELETE FROM vault_recovery_grant WHERE account_key_generation IS NOT NULL OR "
                      "account_policy_sequence IS NOT NULL");
             txn.exec("DELETE FROM cloud_account_policy_vault");
+            txn.exec("DELETE FROM cloud_account_policy_waiting");
         });
         for (const auto& row : db::query::cloud::RecoveryVaults::list())
             (void)db::query::cloud::RecoveryVaults::remove(row.vault_id);
@@ -1126,6 +1127,22 @@ protected:
     }
 
     ops::cloud_keys::Status check() { return ops::cloud_keys::check("test"); }
+
+    // Serves `policy`, checks, and confirms it as a super admin at the terminal would (it names new recipients).
+    void serveAndConfirm(const json& policy) {
+        serve(std::nullopt, policy);
+        const auto s = check();
+        ASSERT_TRUE(s.waiting_policy) << "a policy with new recipients waits";
+        ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, s.waiting_policy->fingerprint, Channel::Cli));
+    }
+
+    // The active grants the policy added on `engine`, by public key.
+    static std::set<std::vector<uint8_t>> policyGrantKeys(const EnginePtr& engine) {
+        std::set<std::vector<uint8_t>> out;
+        for (const auto& g : active(engine))
+            if (g.account_policy_sequence) out.insert(g.public_key);
+        return out;
+    }
 
     // Linked, the first generation fetched and confirmed.
     void pinFirst() {
@@ -1533,8 +1550,8 @@ TEST_F(AccountPolicy, CoveredVaultsGrantsEqualTheVerifiedPolicy) {
     write(bystander, "/b.txt", "y");
     const auto k1 = vl::keykit::RecoverySeed::generate(), k2 = vl::keykit::RecoverySeed::generate();
 
-    serve(std::nullopt, history.policy(1, {k1.x25519PublicKey()}));
-    auto s = check();
+    serveAndConfirm(history.policy(1, {k1.x25519PublicKey()}));
+    auto s = ops::cloud_keys::status(superUser);
     ASSERT_TRUE(s.policy);
     EXPECT_EQ(s.policy->sequence, 1u);
     EXPECT_EQ(unwrappable(engine, k1).size(), 1u) << "the policy's recipient gets every version";
@@ -1550,12 +1567,16 @@ TEST_F(AccountPolicy, CoveredVaultsGrantsEqualTheVerifiedPolicy) {
     EXPECT_EQ(code([&] { return rr::revoke(superUser, engine->vault->id, k1Grant, Channel::Cli); }),
               "recovery_policy_account_managed");
 
-    // Sequence 2 drops k1 and adds k2: k1's grant is revoked as a revocation is today, k2 is wrapped to.
+    // Sequence 2 drops k1 and adds k2: k1's grant is revoked at once, as a revocation is today; k2 is wrapped to once a
+    // person confirms the policy.
     serve(std::nullopt, history.policy(2, {k2.x25519PublicKey()}));
     (void)check();
     const auto k1Row = db::query::vault::RecoveryGrants::get(engine->vault->id, k1Grant);
     ASSERT_TRUE(k1Row);
     EXPECT_EQ(k1Row->revoked_by, "account_policy:2");
+    EXPECT_TRUE(unwrappable(engine, k2).empty()) << "a new recipient waits for the confirmation";
+    const auto waitingFp = ops::cloud_keys::status(superUser).waiting_policy->fingerprint;
+    ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, waitingFp, Channel::Cli));
     EXPECT_EQ(unwrappable(engine, k2).size(), 1u);
     bool accountKeyGrant = false;
     for (const auto& g : active(engine)) accountKeyGrant = accountKeyGrant || g.account_key_generation.has_value();
@@ -1567,8 +1588,7 @@ TEST_F(AccountPolicy, ARefusedPolicyChangesNothing) {
     pinFirst();
     const auto engine = coveredVault();
     const auto k1 = vl::keykit::RecoverySeed::generate(), k2 = vl::keykit::RecoverySeed::generate();
-    serve(std::nullopt, history.policy(2, {k1.x25519PublicKey()}));
-    (void)check();
+    serveAndConfirm(history.policy(2, {k1.x25519PublicKey()}));
     const auto before = active(engine).size();
     const auto floorOf = [&] { return ops::cloud_keys::status(superUser).policy->sha256; };
     const auto floor = floorOf();
@@ -1577,6 +1597,7 @@ TEST_F(AccountPolicy, ARefusedPolicyChangesNothing) {
         serve(std::nullopt, policy);
         (void)check();
         EXPECT_EQ(floorOf(), floor) << what;
+        EXPECT_FALSE(ops::cloud_keys::status(superUser).waiting_policy) << what << ": nothing waits either";
         EXPECT_EQ(active(engine).size(), before) << what;
         EXPECT_TRUE(unwrappable(engine, k2).empty()) << what;
     };
@@ -1594,6 +1615,237 @@ TEST_F(AccountPolicy, ARefusedPolicyChangesNothing) {
     // Another generation: one the server never pinned signs nothing.
     history.replace();
     refused(history.policy(3, {k2.x25519PublicKey()}, 2), "an unpinned generation");
+}
+
+// A policy that names a recipient the accepted one doesn't is a new decryption path for every covered vault: like a
+// newer account key, it waits for a super admin at the terminal or on a paired device, never the console or an agent.
+TEST_F(AccountPolicy, NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice) {
+    pinFirst();
+    const auto engine = coveredVault();
+    const auto k1 = vl::keykit::RecoverySeed::generate();
+    const auto policy = history.policy(1, {k1.x25519PublicKey()});
+    serve(std::nullopt, policy);
+    auto s = check();
+    EXPECT_EQ(s.state, "pinned");
+    EXPECT_FALSE(s.policy) << "nothing accepted yet";
+    ASSERT_TRUE(s.waiting_policy);
+    const auto& w = *s.waiting_policy;
+    EXPECT_EQ(w.policy.sequence, 1u);
+    EXPECT_EQ(w.source, "Vaulthalla Cloud");
+    ASSERT_EQ(w.added.size(), 1u);
+    EXPECT_EQ(w.added[0].label, "Recipient 1");
+    EXPECT_TRUE(w.removed.empty());
+    const auto text = policy["policy"].get<std::string>();
+    const auto hash = account::policyHash(text);
+    account::Fingerprint expected{};
+    std::copy_n(hash.begin(), expected.size(), expected.begin());
+    EXPECT_EQ(w.fingerprint, account::fingerprintText(expected)) << "the first 16 bytes of the policy's SHA-256";
+    EXPECT_EQ(s.issue, "cloud_recovery_policy_pending");
+    EXPECT_TRUE(s.next_step && s.next_step->find("confirm-policy " + w.fingerprint) != std::string::npos)
+        << s.next_step.value_or("");
+    ASSERT_TRUE(ops::cloud_keys::health());
+    EXPECT_EQ(ops::cloud_keys::health()->code, "cloud_recovery_policy_pending");
+    EXPECT_EQ(stats::model::SystemHealth::snapshot().cloudAccountKey->issue, "cloud_recovery_policy_pending");
+    EXPECT_TRUE(policyGrantKeys(engine).empty()) << "no grant for a recipient nobody confirmed";
+    EXPECT_TRUE(unwrappable(engine, k1).empty());
+    rotate(engine);
+    EXPECT_TRUE(unwrappable(engine, k1).empty()) << "nor at a rotation";
+    EXPECT_EQ(check().waiting_policy->policy.sequence, 1u) << "a second check keeps the one waiting policy";
+
+    // Who may confirm it, and where.
+    const auto fp = w.fingerprint;
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Console); }),
+              "cloud_key_requires_device");
+    EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm({{"fingerprint", fp}}, console(superUser)); }),
+              "cloud_key_requires_device");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Agent); }), "denied");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(nullptr, fp, Channel::Cli); }), "denied");
+    const auto created = ops::users::create(superUser, {.name = "ak_plain_" + tag(), .role = "unprivileged",
+                                                        .password = std::string("Recovery-Pass-123456")});
+    const auto plain = identities::manager().user(created.user->id);
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(plain, fp, Channel::Cli); }), "denied");
+    {
+        // A paired device needs a person's approval on its session (the keys step-up).
+        const auto session = device(superUser);
+        auth::stepup::Scope scope(session);
+        EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm({{"fingerprint", fp}}, session); }),
+                  "step_up_required");
+    }
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, "not a fingerprint", Channel::Cli); }),
+              "invalid");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, history.fingerprint(1), Channel::Cli); }),
+              "cloud_key_mismatch") << "the key's fingerprint isn't the policy's";
+    EXPECT_TRUE(ops::cloud_keys::status(superUser).waiting_policy) << "nothing accepted by any of these";
+    EXPECT_TRUE(unwrappable(engine, k1).empty());
+
+    // What a person types: upper case, spaces between the groups.
+    auto typed = fp;
+    std::ranges::replace(typed, '-', ' ');
+    std::ranges::transform(typed, typed.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    const auto c = ops::cloud_keys::confirmPolicy(superUser, typed, Channel::Cli);
+    EXPECT_EQ(c.policy.sequence, 1u);
+    EXPECT_EQ(c.fingerprint, fp);
+    EXPECT_EQ(c.added, 1u);
+    s = ops::cloud_keys::status(superUser);
+    ASSERT_TRUE(s.policy);
+    EXPECT_EQ(s.policy->sequence, 1u);
+    EXPECT_FALSE(s.waiting_policy);
+    EXPECT_FALSE(s.issue);
+    EXPECT_FALSE(ops::cloud_keys::health().has_value());
+    EXPECT_EQ(unwrappable(engine, k1).size(), 2u) << "every version the vault holds, now";
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Cli); }), "conflict")
+        << "nothing waits any more";
+    EXPECT_EQ(check().policy->sequence, 1u) << "the same policy served again changes nothing";
+}
+
+// Narrowing needs nobody: a policy that only drops recipients, or changes nothing but its sequence or signing
+// generation, is accepted on its own. Adding one back waits again.
+TEST_F(AccountPolicy, RemovalsAndUnchangedPoliciesApplyOnTheirOwn) {
+    pinFirst();
+    const auto engine = coveredVault();
+    const auto k1 = vl::keykit::RecoverySeed::generate(), k2 = vl::keykit::RecoverySeed::generate();
+    serveAndConfirm(history.policy(1, {k1.x25519PublicKey(), k2.x25519PublicKey()}));
+    EXPECT_EQ(policyGrantKeys(engine).size(), 2u);
+
+    // Sequence 2 drops k2.
+    serve(std::nullopt, history.policy(2, {k1.x25519PublicKey()}));
+    auto s = check();
+    ASSERT_TRUE(s.policy);
+    EXPECT_EQ(s.policy->sequence, 2u);
+    EXPECT_FALSE(s.waiting_policy);
+    EXPECT_FALSE(ops::cloud_keys::health().has_value());
+    EXPECT_EQ(policyGrantKeys(engine), (std::set<std::vector<uint8_t>>{k1.x25519PublicKey()}));
+    for (const auto& g : db::query::vault::RecoveryGrants::list(engine->vault->id)) {
+        if (g.public_key == k2.x25519PublicKey()) {
+            EXPECT_EQ(g.revoked_by, "account_policy:2");
+        }
+    }
+
+    // Sequence 3: the same recipients again.
+    serve(std::nullopt, history.policy(3, {k1.x25519PublicKey()}));
+    s = check();
+    EXPECT_EQ(s.policy->sequence, 3u);
+    EXPECT_FALSE(s.waiting_policy);
+
+    // The account key rotates; once the rotation is confirmed, the account signs the same recipients anew.
+    history.rotate();
+    serve();
+    (void)check();
+    (void)ops::cloud_keys::confirm(superUser, history.fingerprint(2), Channel::Cli);
+    serve(std::nullopt, history.policy(4, {k1.x25519PublicKey()}));
+    s = check();
+    EXPECT_EQ(s.policy->sequence, 4u);
+    EXPECT_EQ(s.policy->generation, 2u);
+    EXPECT_FALSE(s.waiting_policy);
+    EXPECT_EQ(unwrappable(engine, k1), unwrappable(engine, history.seed(2)));
+
+    // k2 back: a new recipient again, so it waits.
+    serve(std::nullopt, history.policy(5, {k1.x25519PublicKey(), k2.x25519PublicKey()}));
+    s = check();
+    EXPECT_EQ(s.policy->sequence, 4u);
+    ASSERT_TRUE(s.waiting_policy);
+    ASSERT_EQ(s.waiting_policy->added.size(), 1u);
+    EXPECT_EQ(policyGrantKeys(engine), (std::set<std::vector<uint8_t>>{k1.x25519PublicKey()}));
+}
+
+// A policy that drops one recipient and adds another: the drop applies now, the addition on confirmation. While it
+// waits, a newer policy replaces it, an older one is refused, and one that adds nothing over the accepted policy
+// supersedes it on its own.
+TEST_F(AccountPolicy, AMixedPolicyRevokesNowAndAddsOnlyOnConfirmation) {
+    pinFirst();
+    const auto engine = coveredVault();
+    const auto k1 = vl::keykit::RecoverySeed::generate(), k2 = vl::keykit::RecoverySeed::generate(),
+               k3 = vl::keykit::RecoverySeed::generate();
+    serveAndConfirm(history.policy(1, {k1.x25519PublicKey()}));
+
+    serve(std::nullopt, history.policy(2, {k2.x25519PublicKey()}));
+    auto s = check();
+    EXPECT_EQ(s.policy->sequence, 1u) << "the accepted policy stays until the confirmation";
+    ASSERT_TRUE(s.waiting_policy);
+    ASSERT_EQ(s.waiting_policy->removed.size(), 1u);
+    EXPECT_TRUE(policyGrantKeys(engine).empty()) << "k1 revoked now, k2 not added";
+    for (const auto& g : db::query::vault::RecoveryGrants::list(engine->vault->id)) {
+        if (g.public_key == k1.x25519PublicKey()) {
+            EXPECT_EQ(g.revoked_by, "account_policy:2");
+        }
+    }
+
+    // A vault the account key covers from now on gets neither: k1 is dropped, k2 unconfirmed.
+    const auto later = coveredVault(true);
+    EXPECT_TRUE(policyGrantKeys(later).empty());
+    EXPECT_TRUE(unwrappable(later, k1).empty());
+    EXPECT_TRUE(unwrappable(later, k2).empty());
+
+    // Sequence 3 replaces the waiting one; sequence 2 again is a rollback against it.
+    serve(std::nullopt, history.policy(3, {k2.x25519PublicKey(), k3.x25519PublicKey()}));
+    s = check();
+    EXPECT_EQ(s.waiting_policy->policy.sequence, 3u);
+    EXPECT_EQ(s.waiting_policy->added.size(), 2u);
+    const auto waitingFp = s.waiting_policy->fingerprint;
+    serve(std::nullopt, history.policy(2, {k2.x25519PublicKey()}));
+    s = check();
+    ASSERT_TRUE(s.waiting_policy);
+    EXPECT_EQ(s.waiting_policy->policy.sequence, 3u) << "an older policy than the waiting one is refused";
+
+    // Sequence 4 lists nobody: nothing new over the accepted policy, so it is accepted and the waiting one goes.
+    serve(std::nullopt, history.policy(4, {}));
+    s = check();
+    EXPECT_EQ(s.policy->sequence, 4u);
+    EXPECT_FALSE(s.waiting_policy);
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, waitingFp, Channel::Cli); }), "conflict");
+    EXPECT_TRUE(policyGrantKeys(engine).empty());
+    EXPECT_TRUE(unwrappable(engine, k2).empty());
+    EXPECT_TRUE(unwrappable(engine, k3).empty());
+}
+
+// The waiting row is untrusted: one that no longer verifies is ignored and dropped, and a grant planted for a recipient
+// only the waiting policy names is never wrapped to. A restored manifest root's policy waits like the cloud's.
+TEST_F(AccountPolicy, AWaitingPolicyIsCheckedAgainstThePinEveryTime) {
+    pinFirst();
+    const auto engine = coveredVault();
+    const auto k1 = vl::keykit::RecoverySeed::generate();
+    const auto policy = history.policy(1, {k1.x25519PublicKey()});
+    EXPECT_FALSE(ops::cloud_keys::offerPolicy(policy["policy"].get<std::string>(), policy["signature"].get<std::string>(),
+                                              "the restored manifest root"));
+    auto s = ops::cloud_keys::status(superUser);
+    ASSERT_TRUE(s.waiting_policy);
+    EXPECT_EQ(s.waiting_policy->source, "the restored manifest root");
+
+    // A grant planted in the database for k1, as if the policy had added it.
+    db::query::vault::RecoveryGrant g;
+    g.vault_id = engine->vault->id;
+    g.grant_id = vl::keykit::toBase32(crypto::id::newObjectUid());
+    std::string hexId;
+    for (const auto b : kev1::recipientId(k1.x25519PublicKey())) hexId += fmt::format("{:02x}", b);
+    g.recipient_id = hexId;
+    g.public_key = k1.x25519PublicKey();
+    g.account_policy_sequence = 1;
+    g.authorized_by = "planted";
+    ASSERT_TRUE(db::query::vault::RecoveryGrants::add(g));
+    rotate(engine);
+    EXPECT_TRUE(unwrappable(engine, k1).empty()) << "the wrap guard follows the accepted policy only";
+    (void)db::query::vault::RecoveryGrants::revoke(engine->vault->id, g.grant_id, "test");
+
+    // The stored bytes changed after the check: it no longer verifies, so nothing waits and nothing can be confirmed.
+    const auto fp = s.waiting_policy->fingerprint;
+    db::Transactions::exec("tamper", [&](pqxx::work& txn) {
+        txn.exec("UPDATE cloud_account_policy_waiting SET policy = policy || 'x'");
+    });
+    EXPECT_FALSE(ops::cloud_keys::status(superUser).waiting_policy);
+    EXPECT_FALSE(ops::cloud_keys::health().has_value());
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Cli); }), "conflict");
+    EXPECT_FALSE(db::query::cloud::PoliciesWaiting::get(history.publicId)) << "dropped";
+
+    // A policy the previous generation signed signs nothing once a rotation is confirmed: it is dropped.
+    serve(std::nullopt, policy);
+    ASSERT_TRUE(check().waiting_policy);
+    history.rotate();
+    serve();
+    (void)check();
+    (void)ops::cloud_keys::confirm(superUser, history.fingerprint(2), Channel::Cli);
+    EXPECT_FALSE(ops::cloud_keys::status(superUser).waiting_policy);
+    EXPECT_FALSE(db::query::cloud::PoliciesWaiting::get(history.publicId));
+    EXPECT_TRUE(unwrappable(engine, k1).empty());
 }
 
 TEST_F(LocalVaultEnvelopes, ALocalVaultEnrollsWithTheEnvelopesItsDatabaseHolds) {

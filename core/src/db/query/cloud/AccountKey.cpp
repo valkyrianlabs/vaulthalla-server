@@ -138,4 +138,48 @@ void PolicyVaults::applied(const uint32_t vaultId, const std::string& accountPub
     });
 }
 
+std::optional<PolicyWaitingRow> PoliciesWaiting::get(const std::string& accountPublicId) {
+    using namespace account_key_detail;
+    return Transactions::exec("cloud::PoliciesWaiting::get", [&](pqxx::work& txn) -> std::optional<PolicyWaitingRow> {
+        const auto res = txn.exec("SELECT account_public_id, generation, sequence, policy_sha256, policy, "
+                                  "policy_signature, source, EXTRACT(EPOCH FROM stored_at)::BIGINT "
+                                  "FROM cloud_account_policy_waiting WHERE account_public_id = $1",
+                                  pqxx::params{accountPublicId});
+        if (res.empty()) return std::nullopt;
+        const auto r = res[0];
+        return PolicyWaitingRow{.account_public_id = r[0].as<std::string>(), .generation = r[1].as<uint32_t>(),
+                                .sequence = r[2].as<uint32_t>(), .policy_sha256 = fixed<32>(r[3], "policy_sha256"),
+                                .policy = r[4].as<std::string>(),
+                                .policy_signature = fixed<64>(r[5], "policy_signature"),
+                                .source = r[6].as<std::string>(),
+                                .stored_at = static_cast<std::time_t>(r[7].as<int64_t>())};
+    });
+}
+
+void PoliciesWaiting::put(const PolicyWaitingRow& row) {
+    using namespace account_key_detail;
+    Transactions::exec("cloud::PoliciesWaiting::put", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO cloud_account_policy_waiting (account_public_id, generation, sequence, policy_sha256, "
+                 "policy, policy_signature, source) VALUES ($1, $2, $3, $4::bytea, $5, $6::bytea, $7) ON CONFLICT "
+                 "(account_public_id) DO UPDATE SET generation = EXCLUDED.generation, sequence = EXCLUDED.sequence, "
+                 "policy_sha256 = EXCLUDED.policy_sha256, policy = EXCLUDED.policy, "
+                 "policy_signature = EXCLUDED.policy_signature, source = EXCLUDED.source, "
+                 "stored_at = CURRENT_TIMESTAMP",
+                 pqxx::params{row.account_public_id, row.generation, row.sequence, hex(row.policy_sha256), row.policy,
+                              hex(row.policy_signature), row.source});
+    });
+}
+
+void PoliciesWaiting::remove(const std::string& accountPublicId) {
+    Transactions::exec("cloud::PoliciesWaiting::remove", [&](pqxx::work& txn) {
+        txn.exec("DELETE FROM cloud_account_policy_waiting WHERE account_public_id = $1",
+                 pqxx::params{accountPublicId});
+    });
+}
+
+void PoliciesWaiting::clear() {
+    Transactions::exec("cloud::PoliciesWaiting::clear",
+                       [&](pqxx::work& txn) { txn.exec("DELETE FROM cloud_account_policy_waiting"); });
+}
+
 }

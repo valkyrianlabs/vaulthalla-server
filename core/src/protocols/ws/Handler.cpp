@@ -286,6 +286,7 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     // design/cloud/key-manager.md: the linked account's recovery key (confirm: a paired device only).
     r->registerPayload("cloud.key.status", &handler::VaultKeys::cloudKeyStatus);
     r->registerPayload("cloud.key.confirm", &handler::VaultKeys::cloudKeyConfirm);
+    r->registerPayload("cloud.key.policy.confirm", &handler::VaultKeys::cloudKeyPolicyConfirm);
     r->registerPayload("cloud.key.refresh", &handler::VaultKeys::cloudKeyRefresh);
     r->registerPayload("cloud.link.status", &handler::VaultKeys::cloudLinkStatus);
     // design/cloud/managed-remotes.md: managed storage (intents only; the background service talks to the cloud).

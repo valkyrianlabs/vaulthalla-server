@@ -103,6 +103,8 @@ const std::vector<Exclusion>& exclusions() {
         {{"cloud", "recovery", "enroll"}, "where a vault's recovery records go is decided by a human (D4)"},
         {{"cloud", "recovery", "unenroll"}, "where a vault's recovery records go is decided by a human (D4)"},
         {{"cloud", "key", "confirm"}, "which recovery key every managed vault is wrapped to is decided by a human"},
+        {{"cloud", "key", "confirm-policy"}, "which recovery recipients every covered vault is wrapped to is decided by a "
+                                              "human"},
         {{"cloud", "key", "forget"}, "forgetting the account recovery key pin is decided by a human"},
         {{"cloud", "storage", "enable"}, "where a vault is stored is decided by a human"},
         {{"cloud", "storage", "disable"}, "where a vault is stored is decided by a human"},

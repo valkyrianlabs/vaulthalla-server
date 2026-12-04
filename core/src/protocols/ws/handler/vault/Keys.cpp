@@ -260,6 +260,14 @@ json VaultKeys::cloudKeyConfirm(const json& payload, const std::shared_ptr<Sessi
         ops::cloud_keys::confirm(actorOf(session), payload.at("fingerprint").get<std::string>(), channel));
 }
 
+json VaultKeys::cloudKeyPolicyConfirm(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto channel = channelOf(session);
+    if (!payload.contains("fingerprint") || !payload.at("fingerprint").is_string())
+        throw ops::Invalid("fingerprint is required (eight groups of four hex digits)");
+    return ops::cloud_keys::toJson(
+        ops::cloud_keys::confirmPolicy(actorOf(session), payload.at("fingerprint").get<std::string>(), channel));
+}
+
 json VaultKeys::cloudKeyRefresh(const json&, const std::shared_ptr<Session>& session) {
     const auto& actor = actorOf(session);
     if (!actor->isSuperAdmin()) throw ops::Denied("only a super admin can refresh the account recovery key");

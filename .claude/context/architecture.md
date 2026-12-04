@@ -957,7 +957,11 @@ superseded, refused) with an HMAC under the KeyProvider slot `cloud_account_pin`
 lives in the pinned row), pins only after a super admin's `vh cloud key confirm` (CLI, or ws `cloud.key.confirm` from
 a paired device with the keys step-up), and again for every newer generation (a signed rotation is verified and
 stored `refused` with `link = rotation`, a replacement with `link = replacement`; nothing follows automatically), and keeps covered vaults' account-managed
-grants (`vault_recovery_grant.account_key_generation`, `.account_policy_sequence`) equal to the accepted policy.
+grants (`vault_recovery_grant.account_key_generation`, `.account_policy_sequence`) equal to the accepted policy. A
+newer policy that names a recipient the accepted one doesn't waits in `cloud_account_policy_waiting` (migration 179;
+re-verified against the pin on every read) for `vh cloud key confirm-policy <fingerprint>` (or ws
+`cloud.key.policy.confirm` from a paired device with the keys step-up; health `cloud_recovery_policy_pending`); the
+recipients it drops are revoked at once, and a policy that adds nobody is accepted on its own.
 `vault::envelopes::put` wraps to such grants only while the MAC-verified pin agrees. `cloud::StorageService`
 (`CloudStorageService`, which replaced `CloudKeyService`) runs the check daily while linked. Tests: `AccountKey*`,
 `AccountPolicy`, `LocalVaultEnvelopes` in `test_recovery_recipients.cpp`.

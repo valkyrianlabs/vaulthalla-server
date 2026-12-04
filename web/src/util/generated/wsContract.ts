@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2'
+export const WS_CONTRACT_HASH = 'cdd53433acb8e1fd33f697b3a363afd0c4f58c24b4cdfb22e31ce17c9aca275e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41'
+export const WS_MODELS_HASH = 'a65fea11e5556e13162bb686700064419bf9af5e99e60acb36cac1a9eef0c0fc'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -243,6 +243,21 @@ export interface WsModels {
     confirmed_at: number | null
   }
   /**
+   * A confirmed recovery policy: ops::cloud_keys::toJson(PolicyConfirmed).
+   */
+  'CloudKeyPolicyConfirm': {
+    policy: {
+      sequence: number
+      generation: number
+      sha256: string
+      issued_at: string
+      recipients: { recipient_id: string; label: string }[]
+    }
+    fingerprint: string
+    added: number
+    revoked: number
+  }
+  /**
    * The linked account's recovery key on this server: ops::cloud_keys::toJson(Status). Read from the database
    * only; public values only.
    */
@@ -258,6 +273,18 @@ export interface WsModels {
       sha256: string
       issued_at: string
       recipients: { recipient_id: string; label: string }[]
+    } | null
+    waiting_policy: {
+      sequence: number
+      generation: number
+      sha256: string
+      issued_at: string
+      recipients: { recipient_id: string; label: string }[]
+      fingerprint: string
+      added: { recipient_id: string; label: string }[]
+      removed: { recipient_id: string; label: string }[]
+      source: string
+      stored_at: number
     } | null
     vaults: {
       vault_id: number
@@ -2534,7 +2561,10 @@ export interface WsModels {
     remote_detaches_unfinished?: number[]
     vault_remote_restricted?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
     vault_remote_unavailable?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
-    cloud_account_key?: { issue: 'cloud_account_key_tampered' | 'cloud_account_key_change_pending'; detail: string } | null
+    cloud_account_key?: {
+      issue: 'cloud_account_key_tampered' | 'cloud_account_key_change_pending' | 'cloud_recovery_policy_pending'
+      detail: string
+    } | null
     cloud_storage?: {
       code: 'cloud_account_key_unconfirmed' | 'cloud_recovery_behind' | 'vault_cloud_moved' | 'vault_cloud_failed' | 'cloud_account_key_no_offline_copy' | 'cloud_storage_ended_pending'
       severity: 'degraded' | 'info'
@@ -4515,9 +4545,31 @@ export interface WsContract {
     response: { generation: WsModels['CloudKeyGeneration']; replacement: boolean; vaults: number[] }
   }
   /**
+   * Accept the account's waiting recovery policy: a newer signed policy that names recipients the accepted
+   * one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to them. The
+   * fingerprint must be the one computed from the waiting policy's bytes; a mismatch accepts nothing
+   * (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a
+   * keys step-up.
+   */
+  'cloud.key.policy.confirm': {
+    payload: { fingerprint: string }
+    response: {
+      policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+      }
+      fingerprint: string
+      added: number
+      revoked: number
+    }
+  }
+  /**
    * Ask for a check of the account recovery key and recovery policy now. The check runs in the background
    * (this answers at once, with the status as it stands); a newer generation, a signed rotation included,
-   * waits for a confirmation. Super admins.
+   * waits for a confirmation, and so does a policy that names a new recipient. Super admins.
    */
   'cloud.key.refresh': {
     payload: Record<string, never>
@@ -4533,6 +4585,18 @@ export interface WsContract {
         sha256: string
         issued_at: string
         recipients: { recipient_id: string; label: string }[]
+      } | null
+      waiting_policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+        fingerprint: string
+        added: { recipient_id: string; label: string }[]
+        removed: { recipient_id: string; label: string }[]
+        source: string
+        stored_at: number
       } | null
       vaults: {
         vault_id: number
@@ -4569,6 +4633,18 @@ export interface WsContract {
         sha256: string
         issued_at: string
         recipients: { recipient_id: string; label: string }[]
+      } | null
+      waiting_policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+        fingerprint: string
+        added: { recipient_id: string; label: string }[]
+        removed: { recipient_id: string; label: string }[]
+        source: string
+        stored_at: number
       } | null
       vaults: {
         vault_id: number
@@ -11190,6 +11266,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'auth.user.update',
   'auth.users.list',
   'cloud.key.confirm',
+  'cloud.key.policy.confirm',
   'cloud.key.refresh',
   'cloud.key.status',
   'cloud.link.status',
@@ -11624,6 +11701,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'auth.user.delete': 'identity.admin',
   'auth.user.update': 'identity.admin',
   'cloud.key.confirm': 'keys',
+  'cloud.key.policy.confirm': 'keys',
   'cloud.relay.enable': 'device.trust',
   'connector.clients.add': 'connector.trust',
   'connector.enable': 'connector.trust',

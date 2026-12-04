@@ -1534,6 +1534,104 @@
       "name": "CloudKeyGeneration"
     },
     {
+      "description": "A confirmed recovery policy: ops::cloud_keys::toJson(PolicyConfirmed).",
+      "fields": [
+        {
+          "description": "The policy now accepted (the floor).",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "sequence",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits.",
+              "name": "sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "issued_at",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "recipients",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "policy",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Its fingerprint, as confirmed.",
+          "name": "fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Grants added across the covered vaults.",
+          "minimum": 0,
+          "name": "added",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Grants revoked across the vaults.",
+          "minimum": 0,
+          "name": "revoked",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "CloudKeyPolicyConfirm"
+    },
+    {
       "description": "The linked account's recovery key on this server: ops::cloud_keys::toJson(Status). Read from the database only; public values only.",
       "fields": [
         {
@@ -1657,6 +1755,150 @@
           ]
         },
         {
+          "description": "A newer signed recovery policy that names recipients the accepted one doesn't, waiting for a super admin's confirmation (cloud.key.policy.confirm), or null.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "sequence",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits.",
+              "name": "sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "issued_at",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "recipients",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "name": "fingerprint",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Recipients it names that the accepted policy doesn't: nothing is wrapped to them until it is confirmed.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "added",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Recipients of the accepted policy it no longer names: already revoked.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "removed",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Where it came from: Vaulthalla Cloud, or a restored manifest root.",
+              "name": "source",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "stored_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "waiting_policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "Vaults with account-managed recovery grants.",
           "fields": [
             {
@@ -1767,7 +2009,7 @@
           ]
         },
         {
-          "description": "cloud_account_key_tampered or cloud_account_key_change_pending.",
+          "description": "cloud_account_key_tampered, cloud_account_key_change_pending or cloud_recovery_policy_pending (the first that applies).",
           "name": "issue",
           "required": true,
           "types": [
@@ -16597,12 +16839,13 @@
           ]
         },
         {
-          "description": "The linked account's recovery key as this server pinned it: a stored row that fails its integrity check (nothing is wrapped to the account key) or a newer key (rotation or replacement) waiting for a super admin's fingerprint confirmation. null otherwise. Either one makes the node at least degraded.",
+          "description": "The linked account's recovery key as this server pinned it: a stored row that fails its integrity check (nothing is wrapped to the account key), a newer key (rotation or replacement) waiting for a super admin's fingerprint confirmation, or a newer recovery policy naming new recipients waiting for a confirmation. null otherwise. Any one makes the node at least degraded.",
           "fields": [
             {
               "enum": [
                 "cloud_account_key_tampered",
-                "cloud_account_key_change_pending"
+                "cloud_account_key_change_pending",
+                "cloud_recovery_policy_pending"
               ],
               "name": "issue",
               "required": true,
@@ -25551,7 +25794,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41",
+  "models_hash": "a65fea11e5556e13162bb686700064419bf9af5e99e60acb36cac1a9eef0c0fc",
   "protocol": {
     "min": 1,
     "version": 1
@@ -30138,9 +30381,155 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "cloud.key.policy.confirm",
+      "confirmations": [],
+      "description": "Accept the account's waiting recovery policy: a newer signed policy that names recipients the accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to them. The fingerprint must be the one computed from the waiting policy's bytes; a mismatch accepts nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a keys step-up.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Eight groups of four hex digits (upper case, spaces or no separators accepted).",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0000-0000-0000-0000-0000-0000-0000-0000"
+            ]
+          },
+          "name": "fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "conflict",
+        "unauthorized",
+        "cloud_key_requires_device",
+        "cloud_key_mismatch",
+        "cloud_account_key_tampered",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "conflict",
+        "unauthorized",
+        "cloud_key_requires_device",
+        "cloud_key_mismatch",
+        "cloud_account_key_tampered",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "description": "The policy now accepted (the floor).",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "sequence",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits.",
+              "name": "sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "issued_at",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "recipients",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "policy",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Its fingerprint, as confirmed.",
+          "name": "fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Grants added across the covered vaults.",
+          "minimum": 0,
+          "name": "added",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Grants revoked across the vaults.",
+          "minimum": 0,
+          "name": "revoked",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "response_model": "CloudKeyPolicyConfirm",
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "cloud.key.refresh",
       "confirmations": [],
-      "description": "Ask for a check of the account recovery key and recovery policy now. The check runs in the background (this answers at once, with the status as it stands); a newer generation, a signed rotation included, waits for a confirmation. Super admins.",
+      "description": "Ask for a check of the account recovery key and recovery policy now. The check runs in the background (this answers at once, with the status as it stands); a newer generation, a signed rotation included, waits for a confirmation, and so does a policy that names a new recipient. Super admins.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -30277,6 +30666,150 @@
           ]
         },
         {
+          "description": "A newer signed recovery policy that names recipients the accepted one doesn't, waiting for a super admin's confirmation (cloud.key.policy.confirm), or null.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "sequence",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits.",
+              "name": "sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "issued_at",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "recipients",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "name": "fingerprint",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Recipients it names that the accepted policy doesn't: nothing is wrapped to them until it is confirmed.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "added",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Recipients of the accepted policy it no longer names: already revoked.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "removed",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Where it came from: Vaulthalla Cloud, or a restored manifest root.",
+              "name": "source",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "stored_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "waiting_policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "Vaults with account-managed recovery grants.",
           "fields": [
             {
@@ -30387,7 +30920,7 @@
           ]
         },
         {
-          "description": "cloud_account_key_tampered or cloud_account_key_change_pending.",
+          "description": "cloud_account_key_tampered, cloud_account_key_change_pending or cloud_recovery_policy_pending (the first that applies).",
           "name": "issue",
           "required": true,
           "types": [
@@ -30548,6 +31081,150 @@
           ]
         },
         {
+          "description": "A newer signed recovery policy that names recipients the accepted one doesn't, waiting for a super admin's confirmation (cloud.key.policy.confirm), or null.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "sequence",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits.",
+              "name": "sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "issued_at",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "recipients",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "name": "fingerprint",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Recipients it names that the accepted policy doesn't: nothing is wrapped to them until it is confirmed.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "added",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Recipients of the accepted policy it no longer names: already revoked.",
+              "fields": [
+                {
+                  "description": "64 lowercase hex digits.",
+                  "name": "recipient_id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "label",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "removed",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Where it came from: Vaulthalla Cloud, or a restored manifest root.",
+              "name": "source",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "stored_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "waiting_policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "Vaults with account-managed recovery grants.",
           "fields": [
             {
@@ -30658,7 +31335,7 @@
           ]
         },
         {
-          "description": "cloud_account_key_tampered or cloud_account_key_change_pending.",
+          "description": "cloud_account_key_tampered, cloud_account_key_change_pending or cloud_recovery_policy_pending (the first that applies).",
           "name": "issue",
           "required": true,
           "types": [
@@ -85493,5 +86170,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2"
+  "ws_hash": "cdd53433acb8e1fd33f697b3a363afd0c4f58c24b4cdfb22e31ce17c9aca275e"
 }
