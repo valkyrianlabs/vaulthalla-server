@@ -28,8 +28,9 @@ with the web tests and Vaulthalla Desktop (`VHLockbox`).
 - Only the owner on the matching opener collects: a `device` lockbox from that device's session, a `console` one from a
   console session. `manage_all` lists, reads templates, revokes and deletes; it never collects.
 - The recipient key travels only in the link fragment. The page must seal to that key, never to anything the node sends.
-- `/lockbox` keeps its strict per-request CSP as the route's only CSP from Next.js (`next.config.ts` skips it), is
-  rendered per request for the nonce, and has no `type="password"` inputs.
+- `/lockbox` keeps its strict per-request CSP (`default-src 'none'`) as the route's only CSP from Next.js; every other
+  page gets the console policy (`src/lib/csp.ts`) from the same middleware, and `next.config.ts` sends a CSP only for
+  the paths the middleware skips. It is rendered per request for the nonce, and has no `type="password"` inputs.
 
 ## Proof
 

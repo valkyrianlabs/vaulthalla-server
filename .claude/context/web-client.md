@@ -452,6 +452,18 @@ wasm + wrapper emitted to `/_next/static/media` via `new URL(..., import.meta.ur
   it verified the cookie against the daemon's `GET /auth/session` on each document load, which cost a ~0.57 s Argon2
   verify per page; that path (`src/lib/server/authCheck.ts`, `/api/auth/session`) is gone. The daemon's
   `GET /auth/session` itself still exists. Guard: console e2e "middleware only checks for a refresh cookie".
+- Content-Security-Policy: `middleware.ts` puts a per-request policy on every page it serves, on the response and on
+  the request (Next.js reads the nonce from the request header and stamps it on every script it renders). Console
+  pages get `consoleCsp` (`src/lib/csp.ts`: `script-src 'self' 'nonce-…' 'strict-dynamic' 'wasm-unsafe-eval'`, no
+  `'unsafe-inline'`/`'unsafe-eval'` outside `next dev`; `style-src` keeps `'unsafe-inline'` for style attributes;
+  `img-src` and `connect-src` add `blob:` for previews and the model viewer; `object-src 'none'`, `base-uri 'self'`,
+  `frame-ancestors 'none'`), `/lockbox` its stricter `lockboxCsp`. The root layout calls `connection()`, so every page
+  renders per request (a prerendered page would carry no nonce and could not run). `next.config.ts` sends
+  `frame-ancestors 'none'` only on the paths the middleware's matcher skips; keep the two lists in step. Proof:
+  `tests/e2e/csp.spec.ts` (every route, no violation; an added inline script, guessed nonce, event attribute,
+  `javascript:` link and string-compiled code are refused) against a production build. Under `next dev` on the dev
+  box the middleware did not run at all (no login redirect, no CSP; also on `main`), so prove policy changes on a
+  production build.
 - The WS URL is `ws(s)://<location.host>/ws` unless `NEXT_PUBLIC_VAULTHALLA_WS_ORIGIN` is set. The app expects a reverse
   proxy that routes `/ws` → 36969 and `/preview|/download|/upload` → 36970 (nginx in prod, `Caddyfile` in dev).
   HTTP uploads: `POST /upload/session[?share=1]` → `PUT /upload/<id>/files/<fileId>` → `POST /upload/<id>/finish`

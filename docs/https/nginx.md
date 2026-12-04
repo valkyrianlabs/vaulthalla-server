@@ -39,6 +39,8 @@ sudo vh setup nginx --domain vault.example.com --s3-domain s3.vault.example.com 
 
 Every mode except `--plain-http` redirects `http://` to `https://` and sends security headers (`X-Content-Type-Options`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `frame-ancestors 'none'`). With a Let's Encrypt certificate it also sends HSTS; with the local certificate it doesn't, because HSTS would stop browsers from letting you accept a self-signed certificate.
 
+The web console sends its own `Content-Security-Policy` on every page, whichever proxy is in front: scripts run only with a nonce that is new for each response (no inline or `eval` code), plugins are off (`object-src 'none'`), and the page connects only to its own origin, including its WebSocket. nginx's `frame-ancestors 'none'` header is a second policy that browsers enforce alongside it. If you put your own reverse proxy in front of the console, don't replace the console's header; a policy you add is enforced in addition to it, so keep it to directives such as `frame-ancestors`.
+
 ### The Local Certificate
 
 Without a public certificate, the console is still encrypted with a certificate made for this host: ECDSA P-256, valid 825 days, covering the host name, `<host>.local`, `localhost` and the host's own addresses. The package creates it on installation and renews it on every upgrade when it's within 30 days of expiry or the host's names or addresses changed; `sudo vh setup local-tls` does the same on demand (`--force` regenerates it). The private key is `/etc/vaulthalla/tls/local.key`, readable by root only.

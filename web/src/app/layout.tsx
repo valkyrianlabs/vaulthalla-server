@@ -1,5 +1,6 @@
 import React from 'react'
 import type { Metadata, Viewport } from 'next'
+import { connection } from 'next/server'
 import { Geist, Geist_Mono } from 'next/font/google'
 import '@/app/globals.css'
 
@@ -13,7 +14,11 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: '#05080d', colorScheme: 'dark' }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+// Every page renders per request, never prerendered: the content security policy (middleware.ts, src/lib/csp.ts) gives
+// each response a fresh script nonce, and Next.js can stamp it only on scripts it renders for that request. A static
+// page would carry no nonce and could not run.
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  await connection()
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
