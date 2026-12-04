@@ -329,7 +329,7 @@ std::shared_ptr<ssl::context> makeServerContext(const vh::device::ServerIdentity
     if (SSL_CTX_set1_client_sigalgs_list(native, "ECDSA+SHA256") != 1)
         throw std::runtime_error("device listener: cannot set the client signature algorithms");
     SSL_CTX_set_verify(native, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, acceptAnyChain);
-    (void)tls::preferHybridGroups(native);
+    if (!tls::restrictGroups(native)) throw std::runtime_error("device listener: cannot set the key exchange groups");
     return ctx;
 }
 
@@ -350,7 +350,7 @@ std::shared_ptr<ssl::context> makeClientContext(const vh::device::ServerIdentity
         throw std::runtime_error("server link: cannot set the signature algorithms");
     // No trust store: each connection's verify callback compares the key with its pin.
     SSL_CTX_set_verify(native, SSL_VERIFY_PEER, nullptr);
-    (void)tls::preferHybridGroups(native);
+    if (!tls::restrictGroups(native)) throw std::runtime_error("server link: cannot set the key exchange groups");
     return ctx;
 }
 
@@ -368,7 +368,7 @@ std::shared_ptr<ssl::context> makeRelayedServerContext(const vh::device::ServerI
         throw std::runtime_error("relayed streams: cannot load the server identity");
     // No certificate request: the browser proves its key inside the stream (cloud/RelayProtocol.hpp).
     SSL_CTX_set_verify(native, SSL_VERIFY_NONE, nullptr);
-    (void)tls::preferHybridGroups(native);
+    if (!tls::restrictGroups(native)) throw std::runtime_error("relayed streams: cannot set the key exchange groups");
     return ctx;
 }
 
