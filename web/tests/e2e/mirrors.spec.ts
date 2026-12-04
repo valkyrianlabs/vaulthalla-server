@@ -621,11 +621,11 @@ test.describe.serial('mirrored vaults', () => {
 
     await page.goto('/linked-servers/mirrors/5')
     await expect(page.getByTestId('mirror-advice')).toHaveText(new RegExp(advice.replace(/[()]/g, '\\$&')))
-    await expect(page.getByTestId('mirror-actions').getByRole('button')).toHaveText(['Resync…', 'Detach…'])
+    await expect(page.getByTestId('mirror-actions').getByRole('button')).toHaveText(['Reconnect…', 'Resync…', 'Detach…'])
 
     await page.goto('/linked-servers/mirrors/6')
     await expect(page.getByTestId('mirror-advice')).toContainText('On the server whose files should not stay, resync the vault')
-    await expect(page.getByTestId('mirror-actions').getByRole('button')).toHaveText(['Resync…', 'Detach…'])
+    await expect(page.getByTestId('mirror-actions').getByRole('button')).toHaveText(['Reconnect…', 'Resync…', 'Detach…'])
   })
 
   test('detach a copy: name and owner, the copy stays, progress, the files left out, another copy cancelled', async ({ page }) => {
