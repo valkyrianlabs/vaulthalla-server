@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>  // VaultEntry and Status hold json members by value
 
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -36,12 +37,47 @@
 //
 // Who: status needs the admin cloud View permission (or super admin; any channel, agents included). The switch, the
 // offer, rotation and the default need the cloud Storage permission, and a switch also the vault's admin Edit
-// permission; billing the cloud Billing permission. No step-up: managed storage adds no decryption path (the account
-// key's pin was the one confirmation) and the bucket is the account's. Agents may only read: where a vault is stored and
-// what the account pays is decided by a person.
+// permission; billing the cloud Billing permission. Agents may only read: where a vault is stored and what the account
+// pays is decided by a person.
+//
+// Enrollment (design/cloud/managed-remotes.md, "Who turns it on"): turning managed storage on for a vault makes the
+// account key one of its recovery recipients and enrolls it in the account's recovery, so it is authorized by a native
+// authority: `vh` on the host (Channel::Cli) or a paired device with a keys step-up bound to what it turns on
+// (Channel::Device). The web console (Channel::Console) only *requests* it: switching a vault on, accepting the offer
+// and turning the standing policy on there record an enrollment request (who, which vault or the policy, when, and the
+// account key pinned then), which `vh cloud storage approve <request>` or a paired device authorizes, and the console,
+// the device or `vh` can cancel. A request expires after kRequestLifetime and is void once another account key is
+// pinned. Switching off, declining and turning the standing policy off stay available everywhere but to agents.
+//
+// The standing policy (`new_vaults`): off for a new configuration. Turning it on records who did, when, through which
+// authority and against which pinned account key; while that key stays pinned the sweep switches new local vaults on
+// with the policy as their authority, and a different pinned key suspends it (new vaults are offered instead) until
+// someone authorizes it again. A policy carried over from a release that recorded no consent keeps working and is bound
+// to the key pinned when the service first sees it.
 namespace vh::ops::cloud_storage {
 
 using Channel = vault_keys::Channel;
+
+// How long a console enrollment request waits for its authorization: long enough to reach the host or a paired device
+// over a weekend, short enough that a forgotten request doesn't linger as a standing invitation.
+inline constexpr std::chrono::hours kRequestLifetime{72};
+
+// An enrollment request made in the web console (cloud_storage_request, migration 179).
+struct Request {
+    uint64_t id{};
+    std::string kind{"vault"};   // vault | new_vaults
+    std::optional<unsigned int> vault_id{};
+    std::optional<std::string> vault_name{};
+    std::string requested_by{};
+    std::time_t requested_at{}, expires_at{};
+    uint32_t account_key_generation{};
+    std::string account_key_fingerprint{};
+    std::string state{"pending"};   // pending | approved | cancelled | expired | void
+    std::optional<std::string> resolved_by{};
+    std::optional<std::time_t> resolved_at{};
+    std::optional<std::string> reason{};
+    std::string approve{};   // the command that authorizes it on the host
+};
 
 struct VaultEntry {
     unsigned int vault_id{};
@@ -65,6 +101,16 @@ struct VaultEntry {
     nlohmann::json lost{};                       // an in-place conversion's lost files, or null
     std::optional<std::string> last_error{};
     std::optional<std::time_t> active_at{}, moved_at{}, ejected_at{}, ended_at{};
+    std::optional<Request> request{};            // a pending console request to switch it on
+};
+
+// The standing policy's consent: who turned it on, when, through which authority and against which account key.
+struct NewVaultsPolicy {
+    std::string set_by{};
+    std::time_t set_at{};
+    std::string channel{};   // cli | device | upgrade (carried over from a release that recorded no consent)
+    uint32_t account_key_generation{};
+    std::string account_key_fingerprint{};
 };
 
 // The plan ended and the conversion waits (an admin's confirmation, or ended_grace_hours of continuous `ended`).
@@ -85,7 +131,11 @@ struct Status {
     std::optional<std::string> usage_day{};
     std::optional<std::string> storage_access{}, cause{};
     uint64_t managed_local_bytes{};            // this server's own figure: the managed vaults' content held here
-    bool new_vaults{true};
+    bool new_vaults{false};                      // the setting as stored
+    std::string new_vaults_state{"off"};         // on | off | suspended (another account key is pinned now)
+    std::optional<NewVaultsPolicy> new_vaults_policy{};
+    std::optional<Request> new_vaults_request{};  // a pending console request to turn it on
+    std::vector<Request> requests{};              // every pending request, oldest first
     bool offer_open{false};
     std::vector<VaultEntry> offered{};           // the offer: vaults waiting for a person (with their sizes)
     std::vector<VaultEntry> vaults{};
@@ -102,17 +152,20 @@ struct Status {
 // tells the cloud and stops, and with one makes the vault local again through the detach (every file fetched and
 // verified, the bucket left in place). Off on a vault with a bucket needs `confirm` (the vault's name). A moved vault
 // switched off is kept as a local vault without any request to its bucket. Records the intent; the service carries it
-// out. Refusals: Denied, NotFound, Invalid (confirm), Conflict (an S3 vault on its own storage, a vault being
-// ejected), Refused managed_storage_unavailable (switching on while storage isn't available).
+// out. On from the console records an enrollment request instead (the entry's `request`); on from a paired device asks
+// a keys step-up bound to the vault. Refusals: Denied, NotFound, Invalid (confirm), Conflict (an S3 vault on its own
+// storage, a vault being ejected), Refused managed_storage_unavailable (switching on while storage isn't available).
 VaultEntry setSwitch(const Actor& actor, unsigned int vaultId, bool on, const std::optional<std::string>& confirm,
                      Channel channel);
 
 struct OfferResult {
     std::vector<unsigned int> vaults{};   // the vaults the answer changed
+    std::vector<uint64_t> requests{};     // accepted in the console: the enrollment requests it made instead
     bool offer_open{false};
 };
 // The offer (open question 1): vaults that existed when storage became available are listed once; a person accepts
-// all or some (their switches go on) or declines the rest. `vaults` nullopt: every offered vault.
+// all or some (their switches go on) or declines the rest. `vaults` nullopt: every offered vault. Accepting in the
+// console records one enrollment request per vault; on a paired device it asks one keys step-up bound to the vaults.
 OfferResult acceptOffer(const Actor& actor, const std::optional<std::vector<unsigned int>>& vaults, Channel channel);
 OfferResult declineOffer(const Actor& actor, const std::optional<std::vector<unsigned int>>& vaults, Channel channel);
 
@@ -129,8 +182,25 @@ struct EndedConfirmation {
 };
 EndedConfirmation confirmEnded(const Actor& actor, Channel channel);
 
-// Whether vaults created from now on are switched on by default (open question 10: an admin setting, on by default).
-bool setNewVaultsDefault(const Actor& actor, bool on, Channel channel);
+// The standing policy: whether vaults created from now on are switched on. Off from any channel but an agent. On needs
+// a pinned account key (Conflict otherwise): from `vh` it is set at once, from a paired device after a keys step-up bound
+// to the pinned key, and from the console it records an enrollment request (`request`).
+struct NewVaultsResult {
+    bool new_vaults{false};
+    std::string state{"off"};   // on | off | suspended
+    std::optional<Request> request{};
+};
+NewVaultsResult setNewVaultsDefault(const Actor& actor, bool on, Channel channel);
+
+// Authorizes a pending enrollment request: `vh cloud storage approve <request>` or a paired device (a keys step-up bound
+// to the request, its vault or the policy, and the account key). Refused storage_request_requires_device from the
+// console; Denied to agents. The same permissions as turning it on directly. Conflict when the request isn't pending,
+// has expired, or was made against an account key that is no longer pinned (it is void then), or when managed storage
+// isn't available any more (it stays pending).
+Request approveRequest(const Actor& actor, uint64_t requestId, Channel channel);
+// Cancels a pending enrollment request (the console, a paired device or `vh`; never an agent). The cloud Storage
+// permission, and for a vault's request its admin Edit permission.
+Request cancelRequest(const Actor& actor, uint64_t requestId, Channel channel);
 
 struct Handoff {
     std::string kind{};   // checkout | portal
@@ -240,10 +310,15 @@ struct HealthIssue {
 // For tests: replaces the bucket key probe (validateAPICredentials). Test mode only.
 using KeyProbe = std::function<bool(unsigned int apiKeyId, std::string& error)>;
 void setKeyProbeForTesting(std::optional<KeyProbe> probe);
+// For tests: replaces the clock this module reads (request expiry, retries, the fast window). Test mode only.
+using Clock = std::function<std::time_t()>;
+void setClockForTesting(std::optional<Clock> clock);
 
 [[nodiscard]] nlohmann::json toJson(const VaultEntry& v);
 [[nodiscard]] nlohmann::json toJson(const Status& s);
 [[nodiscard]] nlohmann::json toJson(const OfferResult& r);
+[[nodiscard]] nlohmann::json toJson(const Request& r);
+[[nodiscard]] nlohmann::json toJson(const NewVaultsResult& r);
 [[nodiscard]] nlohmann::json toJson(const EndedConfirmation& e);
 [[nodiscard]] nlohmann::json toJson(const Handoff& h);
 

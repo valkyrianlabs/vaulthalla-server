@@ -3,8 +3,10 @@ import { test, type Page } from '@playwright/test'
 // Scripted answers on the console socket (page.routeWebSocket), shared by the specs that prove the console's own rules
 // against any daemon (devices.spec.ts, cloud.spec.ts). Offline (VAULTHALLA_E2E_OFFLINE=1) no daemon is needed: a dummy
 // `refresh` cookie passes the middleware, auth.refresh signs in a scripted user and every command the spec doesn't
-// script is refused. Online, unscripted commands reach the real daemon and only the session user's role is patched to
-// a super admin when asked (UI gating only; the daemon still decides).
+// script is refused. Online, unscripted commands reach the real daemon and the session user's role is patched to the
+// role a spec names (a super admin, a plain user or a permission list), so "not a super admin" tests don't depend on the
+// signed-in account's real role (UI gating only; the daemon still decides). A spec that names no role keeps the
+// account's own online.
 
 export const OFFLINE = process.env.VAULTHALLA_E2E_OFFLINE === '1' || process.env.VAULTHALLA_E2E_OFFLINE === 'true'
 
@@ -58,8 +60,9 @@ export const scriptWs = async (
   page: Page,
   owns: (command: string) => boolean,
   answer: (frame: Frame) => Answer | undefined,
-  { superAdmin = false as ScriptedRole } = {},
+  { superAdmin }: { superAdmin?: ScriptedRole } = {},
 ) => {
+  const role: ScriptedRole = superAdmin ?? false
   const sent: Frame[] = []
   if (OFFLINE) {
     const base = new URL(test.info().project.use.baseURL ?? 'http://127.0.0.1:3000')
@@ -86,7 +89,7 @@ export const scriptWs = async (
         }
         if (!server) {
           if (frame?.command === 'auth.refresh')
-            ws.send(JSON.stringify({ ...JSON.parse(reply(frame, { data: { user: offlineUser(superAdmin) } })), token: 'e2e-token' }))
+            ws.send(JSON.stringify({ ...JSON.parse(reply(frame, { data: { user: offlineUser(role) } })), token: 'e2e-token' }))
           else if (frame) ws.send(reply(frame, { error: 'Unknown command (offline e2e)', code: 'denied' }))
           return
         }
@@ -94,12 +97,12 @@ export const scriptWs = async (
         server.send(message)
       })
       server?.onMessage(message => {
-        if (superAdmin === true && typeof message === 'string' && refreshes.size) {
+        if (superAdmin !== undefined && typeof message === 'string' && refreshes.size) {
           try {
             const frame = JSON.parse(message)
             if (refreshes.has(frame.requestId) && frame.data?.user) {
               refreshes.delete(frame.requestId)
-              frame.data.user.admin_role = superAdminRole(frame.data.user.admin_role)
+              frame.data.user.admin_role = superAdmin === true ? superAdminRole(frame.data.user.admin_role) : adminRole(superAdmin)
               message = JSON.stringify(frame)
             }
           } catch {

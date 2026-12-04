@@ -1974,6 +1974,80 @@ TEST_F(SqlDeployerHistoryDb, ApprovalKeyReplaceMigration174IsAdditiveAndIdempote
     });
 }
 
+// 179 (managed storage enrollment requests): on a 178-era database with a linked account whose standing policy is on
+// (the old default) and vaults in every switch state, the file adds the request table and the consent columns, changes
+// no existing row (no vault is enrolled or disenrolled, the policy keeps its value), makes off the default for a new
+// configuration only, and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, ManagedStorageRequestsMigration179ChangesNoExistingRow) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "179_managed_storage_requests.sql";
+        const std::vector<std::string> added{"new_vaults_by", "new_vaults_at", "new_vaults_channel",
+                                             "new_vaults_generation", "new_vaults_fingerprint"};
+        // As a 178-era database has it.
+        txn.exec("DROP TABLE IF EXISTS cloud_storage_request");
+        for (const auto& column : added) txn.exec("ALTER TABLE cloud_storage_account DROP COLUMN IF EXISTS " + column);
+        txn.exec("ALTER TABLE cloud_storage_account ALTER COLUMN new_vaults SET DEFAULT TRUE");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        txn.exec("DELETE FROM vault_cloud_storage");
+        txn.exec("DELETE FROM cloud_storage_account");
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_179_owner', 'x') "
+                                    "RETURNING id").one_field_ref().as<int>();
+        const std::vector<std::pair<std::string, std::string>> switches{
+            {"on", "active"}, {"on", "unregistered"}, {"offered", "unregistered"}, {"declined", "unregistered"},
+            {"off", "off"}};
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto vault = txn.exec("INSERT INTO vault (type, name, owner_id, mount_point, uid) VALUES ('local', $1, "
+                                        "$2, $3, gen_random_uuid()) RETURNING id",
+                                        pqxx::params{"claude_test_179_vault_" + std::to_string(i), owner,
+                                                     "0123456789ABCDEFGHJKMNPQRSTVWX17" + std::to_string(i)})
+                                   .one_field_ref().as<int>();
+            txn.exec("INSERT INTO vault_cloud_storage (vault_id, vault_uid, switch, switch_by, state) VALUES ($1, $2, $3, "
+                     "'system:default', $4)",
+                     pqxx::params{vault, "0123456789abcdefghjkmnpqr" + std::to_string(i), switches[i].first,
+                                  switches[i].second});
+        }
+        txn.exec("INSERT INTO cloud_storage_account (singleton, state, storage_access, enabled_at) VALUES (TRUE, "
+                 "'active', 'full', now() - interval '1 day')");
+        const auto vaults = [&] {
+            return txn.exec("SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY vault_id), '[]'::jsonb)::text FROM "
+                            "vault_cloud_storage c").one_field_ref().as<std::string>();
+        };
+        const auto account = [&] {
+            return txn.exec("SELECT (to_jsonb(a) - ARRAY['new_vaults_by', 'new_vaults_at', 'new_vaults_channel', "
+                            "'new_vaults_generation', 'new_vaults_fingerprint'])::text FROM cloud_storage_account a")
+                .one_field_ref().as<std::string>();
+        };
+        const auto vaultsBefore = vaults();
+        const auto accountBefore = account();
+        ASSERT_NE(accountBefore.find("\"new_vaults\": true"), std::string::npos) << accountBefore;
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 179 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_EQ(vaults(), vaultsBefore) << "no vault is enrolled or disenrolled";
+        EXPECT_EQ(account(), accountBefore) << "the standing policy keeps its value";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM cloud_storage_account WHERE new_vaults_by IS NULL AND new_vaults_at IS "
+                           "NULL AND new_vaults_channel IS NULL AND new_vaults_generation IS NULL AND "
+                           "new_vaults_fingerprint IS NULL").one_field_ref().as<int>(),
+                  1) << "no consent is invented";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM cloud_storage_request").one_field_ref().as<int>(), 0);
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(vaults(), vaultsBefore) << "a second run changes nothing";
+        EXPECT_EQ(account(), accountBefore);
+
+        // A new configuration (a server linked from now on) starts with the policy off.
+        txn.exec("DELETE FROM cloud_storage_account");
+        txn.exec("INSERT INTO cloud_storage_account (singleton) VALUES (TRUE)");
+        EXPECT_FALSE(txn.exec("SELECT new_vaults FROM cloud_storage_account").one_field_ref().as<bool>());
+    });
+}
+
 // 178 (identity checks on vaults): on a 177-era database with a vault, the file adds the three flags off, leaves the
 // vault as it was, carries them in the mirror's vault document and the vault trigger's column list, and a second run
 // changes nothing.

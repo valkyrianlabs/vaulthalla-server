@@ -183,9 +183,12 @@ mentions the managed service (claims lint).
 `features/managedStorage`: every sentence in `copy.ts` (neutral "Managed storage" until launch; the claims lint reads
 it), pure helpers in `model.ts` (`model.test.ts`), reads in `queries.ts` (`cloud.storage.status`, 30 s, 3 s while a
 vault uploads or becomes local; the `meta.hello` capability `cloud.storage.managed_remotes`), the page
-(`ManagedStoragePage.tsx`: plan sentence, usage meter against the quota with this server's own figure, new-vault
-default, the ended confirmation, the offer banner, each vault's switch; off on a vault with a bucket types the name),
-and `NewVaultSwitch.tsx` for `NewVaultPage`. The shell's nav signal is `signal.ts` (kept tiny: it is in every
+(`ManagedStoragePage.tsx`: plan sentence, usage meter against the quota with this server's own figure, the standing
+policy for new vaults (on, off or suspended), the ended confirmation, the offer banner, each vault's switch; off on a
+vault with a bucket types the name), and `NewVaultSwitch.tsx` for `NewVaultPage`. Turning anything on in the console
+only asks: the server answers with a pending request, shown as "Requested, waiting for approval" with its
+`vh cloud storage approve <id>` command and a cancel (`cloud.storage.request.cancel`) until `vh` or a paired device
+approves it. The shell's nav signal is `signal.ts` (kept tiny: it is in every
 route's first load; shown to cloud viewers once storage is `available` or the server is `linked`, since the page also
 holds the relay switch). Keys, endpoints, bucket names and providers are never shown.
 

@@ -4,6 +4,7 @@ import type { Response } from '@/lib/ws/client'
 
 export type StorageStatus = Response<'cloud.storage.status'>
 export type StorageVault = StorageStatus['vaults'][number]
+export type StorageRequest = NonNullable<StorageVault['request']>
 
 // meta.hello capability for this page and the new-vault switch (listed in WS_CAPABILITIES).
 export const MANAGED_STORAGE_CAPABILITY = 'cloud.storage.managed_remotes'
@@ -47,3 +48,15 @@ export const leaveUrl = (s: Pick<StorageStatus, 'ejection'>): string | null => {
   const e = s.ejection as { portal_url?: unknown } | null | undefined
   return e && typeof e.portal_url === 'string' && e.portal_url.startsWith('https://') ? e.portal_url : null
 }
+
+// Turning managed storage on from the console asks: `vh` on the server or a paired device approves. A request still
+// waiting, or null.
+export const pendingRequest = (r: StorageRequest | null | undefined): StorageRequest | null =>
+  r && r.state === 'pending' ? r : null
+
+// The standing policy's switch reads on only while the server applies it (not while suspended).
+export const newVaultsOn = (s: Pick<StorageStatus, 'new_vaults_state'>): boolean => s.new_vaults_state === 'on'
+
+// Whether every offered vault already has a request waiting (the offer's accept button then has nothing to ask).
+export const offerFullyRequested = (s: Pick<StorageStatus, 'offered'>): boolean =>
+  s.offered.length > 0 && s.offered.every(v => pendingRequest(v.request) !== null)

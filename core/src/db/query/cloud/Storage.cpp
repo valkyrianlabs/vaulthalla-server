@@ -77,6 +77,33 @@ std::optional<int64_t> t(const std::optional<std::time_t>& v) {
     return v ? std::optional<int64_t>(static_cast<int64_t>(*v)) : std::nullopt;
 }
 
+const std::string& requestColumns() {
+    static const std::string columns =
+        "id, kind, vault_id, vault_uid, requested_by_id, requested_by, " + epoch("requested_at") + ", " +
+        epoch("expires_at") + ", account_key_generation, account_key_fingerprint, state, resolved_by, " +
+        epoch("resolved_at") + ", reason";
+    return columns;
+}
+
+StorageRequestRow requestOf(const pqxx::row_ref r) {
+    StorageRequestRow row;
+    row.id = r["id"].as<uint64_t>();
+    row.kind = r["kind"].as<std::string>();
+    row.vault_id = opt<uint32_t>(r["vault_id"]);
+    row.vault_uid = opt<std::string>(r["vault_uid"]);
+    row.requested_by_id = opt<uint32_t>(r["requested_by_id"]);
+    row.requested_by = r["requested_by"].as<std::string>();
+    row.requested_at = optTime(r["requested_at"]).value_or(0);
+    row.expires_at = optTime(r["expires_at"]).value_or(0);
+    row.account_key_generation = r["account_key_generation"].as<uint32_t>();
+    row.account_key_fingerprint = r["account_key_fingerprint"].as<std::string>();
+    row.state = r["state"].as<std::string>();
+    row.resolved_by = opt<std::string>(r["resolved_by"]);
+    row.resolved_at = optTime(r["resolved_at"]);
+    row.reason = opt<std::string>(r["reason"]);
+    return row;
+}
+
 constexpr const char* kManagedStates = "('registered', 'waiting', 'keyed', 'attaching', 'active', 'detaching')";
 
 }
@@ -88,7 +115,9 @@ std::optional<StorageAccountRow> CloudStorage::account() {
                                   "account_key_confirmed, provider, ejection::text, billing::text, " + d::epoch("fetched_at") +
                                   ", fetch_error, new_vaults, " + d::epoch("enabled_at") + ", offer_open, " +
                                   d::epoch("fast_until") + ", " + d::epoch("ended_seen_at") + ", " +
-                                  d::epoch("ended_confirmed_at") + ", ended_confirmed_by FROM cloud_storage_account");
+                                  d::epoch("ended_confirmed_at") + ", ended_confirmed_by, new_vaults_by, " + d::epoch("new_vaults_at") +
+                                  ", new_vaults_channel, new_vaults_generation, new_vaults_fingerprint FROM "
+                                  "cloud_storage_account");
         if (res.empty()) return std::nullopt;
         const auto& r = res[0];
         StorageAccountRow row;
@@ -112,6 +141,11 @@ std::optional<StorageAccountRow> CloudStorage::account() {
         row.ended_seen_at = d::optTime(r[17]);
         row.ended_confirmed_at = d::optTime(r[18]);
         row.ended_confirmed_by = d::opt<std::string>(r[19]);
+        if (!r[20].is_null() && !r[22].is_null() && !r[23].is_null() && !r[24].is_null())
+            row.new_vaults_consent = NewVaultsConsent{.by = r[20].as<std::string>(), .at = d::optTime(r[21]).value_or(0),
+                                                      .channel = r[22].as<std::string>(),
+                                                      .generation = r[23].as<uint32_t>(),
+                                                      .fingerprint = r[24].as<std::string>()};
         return row;
     });
 }
@@ -147,11 +181,31 @@ void CloudStorage::saveFetchError(const std::string& error) {
     });
 }
 
-void CloudStorage::setNewVaults(const bool on) {
+void CloudStorage::setNewVaults(const bool on, const std::optional<NewVaultsConsent>& consent) {
     Transactions::exec("cloud::CloudStorage::setNewVaults", [&](pqxx::work& txn) {
-        txn.exec("INSERT INTO cloud_storage_account (singleton, new_vaults) VALUES (TRUE, $1) ON CONFLICT (singleton) DO "
-                 "UPDATE SET new_vaults = EXCLUDED.new_vaults, updated_at = now()",
-                 pqxx::params{on});
+        const auto c = on ? consent : std::nullopt;
+        txn.exec("INSERT INTO cloud_storage_account (singleton, new_vaults, new_vaults_by, new_vaults_at, new_vaults_channel, "
+                 "new_vaults_generation, new_vaults_fingerprint) VALUES (TRUE, $1, $2, to_timestamp($3), $4, $5, $6) "
+                 "ON CONFLICT (singleton) DO UPDATE SET new_vaults = EXCLUDED.new_vaults, new_vaults_by = "
+                 "EXCLUDED.new_vaults_by, new_vaults_at = EXCLUDED.new_vaults_at, new_vaults_channel = "
+                 "EXCLUDED.new_vaults_channel, new_vaults_generation = EXCLUDED.new_vaults_generation, "
+                 "new_vaults_fingerprint = EXCLUDED.new_vaults_fingerprint, updated_at = now()",
+                 pqxx::params{on, c ? std::optional(c->by) : std::nullopt,
+                              c ? std::optional<int64_t>(static_cast<int64_t>(c->at)) : std::nullopt,
+                              c ? std::optional(c->channel) : std::nullopt,
+                              c ? std::optional<int64_t>(c->generation) : std::nullopt,
+                              c ? std::optional(c->fingerprint) : std::nullopt});
+    });
+}
+
+bool CloudStorage::recordCarriedConsent(const NewVaultsConsent& c) {
+    return Transactions::exec("cloud::CloudStorage::recordCarriedConsent", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE cloud_storage_account SET new_vaults_by = $1, new_vaults_at = to_timestamp($2), "
+                        "new_vaults_channel = $3, new_vaults_generation = $4, new_vaults_fingerprint = $5, updated_at = "
+                        "now() WHERE new_vaults AND new_vaults_fingerprint IS NULL",
+                        pqxx::params{c.by, static_cast<int64_t>(c.at), c.channel, static_cast<int64_t>(c.generation),
+                                     c.fingerprint})
+                   .affected_rows() > 0;
     });
 }
 
@@ -187,6 +241,97 @@ bool CloudStorage::confirmEnded(const std::string& by) {
 void CloudStorage::clearAccount() {
     Transactions::exec("cloud::CloudStorage::clearAccount", [&](pqxx::work& txn) {
         txn.exec("DELETE FROM cloud_storage_account");
+    });
+}
+
+std::pair<StorageRequestRow, bool> CloudStorage::addRequest(const StorageRequestRow& row) {
+    namespace d = cloud_storage_detail;
+    return Transactions::exec("cloud::CloudStorage::addRequest", [&](pqxx::work& txn) -> std::pair<StorageRequestRow, bool> {
+        // One pending request per vault and one for the standing policy (partial unique indexes); the lock keeps two
+        // console clicks from racing into a unique violation.
+        txn.exec("LOCK TABLE cloud_storage_request IN SHARE ROW EXCLUSIVE MODE");
+        const auto existing =
+            row.kind == "vault"
+                ? txn.exec("SELECT " + d::requestColumns() + " FROM cloud_storage_request WHERE state = 'pending' AND "
+                           "kind = 'vault' AND vault_id = $1",
+                           pqxx::params{row.vault_id})
+                : txn.exec("SELECT " + d::requestColumns() + " FROM cloud_storage_request WHERE state = 'pending' AND "
+                           "kind = 'new_vaults'");
+        if (!existing.empty()) return {d::requestOf(existing[0]), false};
+        const auto inserted = txn.exec(
+            "INSERT INTO cloud_storage_request (kind, vault_id, vault_uid, requested_by_id, requested_by, requested_at, "
+            "expires_at, account_key_generation, account_key_fingerprint) VALUES ($1, $2, $3, $4, $5, to_timestamp($6), "
+            "to_timestamp($7), $8, $9) RETURNING " + d::requestColumns(),
+            pqxx::params{row.kind, row.vault_id, row.vault_uid, row.requested_by_id, row.requested_by,
+                         static_cast<int64_t>(row.requested_at), static_cast<int64_t>(row.expires_at),
+                         static_cast<int64_t>(row.account_key_generation), row.account_key_fingerprint});
+        return {d::requestOf(inserted[0]), true};
+    });
+}
+
+std::optional<StorageRequestRow> CloudStorage::request(const uint64_t id) {
+    namespace d = cloud_storage_detail;
+    return Transactions::read("cloud::CloudStorage::request", [&](pqxx::transaction_base& txn) -> std::optional<StorageRequestRow> {
+        const auto r = txn.exec("SELECT " + d::requestColumns() + " FROM cloud_storage_request WHERE id = $1",
+                                pqxx::params{static_cast<int64_t>(id)});
+        if (r.empty()) return std::nullopt;
+        return d::requestOf(r[0]);
+    });
+}
+
+std::vector<StorageRequestRow> CloudStorage::pendingRequests() {
+    namespace d = cloud_storage_detail;
+    return Transactions::read("cloud::CloudStorage::pendingRequests", [&](pqxx::transaction_base& txn) {
+        std::vector<StorageRequestRow> out;
+        for (const auto r : txn.exec("SELECT " + d::requestColumns() + " FROM cloud_storage_request WHERE state = "
+                                     "'pending' ORDER BY id"))
+            out.push_back(d::requestOf(r));
+        return out;
+    });
+}
+
+bool CloudStorage::resolveRequest(const uint64_t id, const std::string& state, const std::string& by, const std::time_t at,
+                                  const std::optional<std::string>& reason) {
+    return Transactions::exec("cloud::CloudStorage::resolveRequest", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE cloud_storage_request SET state = $2, resolved_by = $3, resolved_at = to_timestamp($4), "
+                        "reason = $5 WHERE id = $1 AND state = 'pending'",
+                        pqxx::params{static_cast<int64_t>(id), state, by, static_cast<int64_t>(at),
+                                     reason ? std::optional(reason->substr(0, 200)) : std::nullopt})
+                   .affected_rows() == 1;
+    });
+}
+
+std::vector<StorageRequestRow> CloudStorage::expireRequests(const std::time_t now) {
+    namespace d = cloud_storage_detail;
+    return Transactions::exec("cloud::CloudStorage::expireRequests", [&](pqxx::work& txn) {
+        std::vector<StorageRequestRow> out;
+        for (const auto r : txn.exec("UPDATE cloud_storage_request SET state = 'expired', resolved_by = 'system:expiry', "
+                                     "resolved_at = to_timestamp($1), reason = 'expired' WHERE state = 'pending' AND "
+                                     "expires_at <= to_timestamp($1) RETURNING " + d::requestColumns(),
+                                     pqxx::params{static_cast<int64_t>(now)}))
+            out.push_back(d::requestOf(r));
+        return out;
+    });
+}
+
+std::vector<StorageRequestRow> CloudStorage::voidRequests(const std::optional<std::string>& fingerprint,
+                                                          const std::time_t now, const std::string& reason) {
+    namespace d = cloud_storage_detail;
+    return Transactions::exec("cloud::CloudStorage::voidRequests", [&](pqxx::work& txn) {
+        std::vector<StorageRequestRow> out;
+        for (const auto r : txn.exec("UPDATE cloud_storage_request SET state = 'void', resolved_by = 'system:cloud', "
+                                     "resolved_at = to_timestamp($1), reason = $3 WHERE state = 'pending' AND ($2::text "
+                                     "IS NULL OR account_key_fingerprint <> $2::text) RETURNING " + d::requestColumns(),
+                                     pqxx::params{static_cast<int64_t>(now), fingerprint, reason.substr(0, 200)}))
+            out.push_back(d::requestOf(r));
+        return out;
+    });
+}
+
+void CloudStorage::pruneRequests(const std::time_t before) {
+    Transactions::exec("cloud::CloudStorage::pruneRequests", [&](pqxx::work& txn) {
+        txn.exec("DELETE FROM cloud_storage_request WHERE state <> 'pending' AND resolved_at < to_timestamp($1)",
+                 pqxx::params{static_cast<int64_t>(before)});
     });
 }
 

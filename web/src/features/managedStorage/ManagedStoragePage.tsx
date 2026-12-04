@@ -13,15 +13,19 @@ import { SwitchRow } from '@/components/ui/Choice'
 import { EmptyState, InlineError, QueryState } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
-import { COPY, planSentence } from '@/features/managedStorage/copy'
+import { approveHint, COPY, planSentence } from '@/features/managedStorage/copy'
 import {
   leaveUrl,
   listedVaults,
+  newVaultsOn,
+  offerFullyRequested,
   offNeedsConfirm,
+  pendingRequest,
   progressRatio,
   stateTone,
   switchable,
   usageRatio,
+  type StorageRequest,
   type StorageStatus,
   type StorageVault,
 } from '@/features/managedStorage/model'
@@ -39,6 +43,11 @@ const RELAY_CAPABILITY = 'cloud.relay'
 const RelayPanel = dynamic(() => import('@/features/cloudRelay/RelayPanel'), { ssr: false })
 
 const when = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000).toLocaleString() : '—')
+
+// A console request is only a request: say so and how to approve it.
+const askedFor = (answer: { request?: { state: string } | null } | null | undefined) => {
+  if (answer?.request?.state === 'pending') notify.info(COPY.requested, COPY.requestSent)
+}
 
 const useAction = () => {
   const [busy, setBusy] = useState(false)
@@ -144,14 +153,24 @@ const Body = ({ status }: { status: StorageStatus }) => {
           <p className="text-sm text-fg-muted">
             {COPY.localCaption}: {formatBytes(status.managed_local_bytes)}
           </p>
-          {canStorage ? (
+          {canStorage && pendingRequest(status.new_vaults_request) ? (
+            <RequestNotice request={status.new_vaults_request} label={COPY.requestedNewVaults} />
+          ) : canStorage ? (
             <SwitchRow
               id="managed-storage-new-vaults"
               label={COPY.newVaultsLabel}
-              hint={COPY.newVaultsHint}
-              checked={status.new_vaults}
+              hint={
+                status.new_vaults_state === 'suspended'
+                  ? COPY.newVaultsSuspended
+                  : newVaultsOn(status)
+                    ? COPY.newVaultsHint
+                    : `${COPY.newVaultsHint} ${COPY.newVaultsAsks}`
+              }
+              checked={newVaultsOn(status)}
               disabled={action.busy}
-              onCheckedChange={on => void action.run(() => api.send('cloud.storage.new_vaults', { enabled: on }))}
+              onCheckedChange={on =>
+                void action.run(async () => askedFor(await api.send('cloud.storage.new_vaults', { enabled: on })))
+              }
             />
           ) : null}
           <InlineError error={action.error} />
@@ -175,20 +194,30 @@ const Body = ({ status }: { status: StorageStatus }) => {
         <Panel title={COPY.offerTitle(status.offered.length)} description={COPY.offerBody} id="managed-storage-offer">
           <ul className="mb-3 space-y-1 text-sm">
             {status.offered.map(v => (
-              <li key={v.vault_id} className="flex justify-between">
-                <span>{v.vault_name}</span>
-                <span className="text-fg-muted">{formatBytes(v.local_bytes)}</span>
+              <li key={v.vault_id} className="space-y-1">
+                <div className="flex justify-between">
+                  <span>{v.vault_name}</span>
+                  <span className="text-fg-muted">{formatBytes(v.local_bytes)}</span>
+                </div>
+                <RequestNotice request={v.request} label={COPY.requested} canCancel={canStorage} />
               </li>
             ))}
           </ul>
           {canStorage ? (
             <div className="flex gap-2">
-              <Button
-                variant="primary"
-                loading={action.busy}
-                onClick={() => void action.run(() => api.send('cloud.storage.offer.accept', { vault_ids: null }))}>
-                {COPY.acceptAll}
-              </Button>
+              {offerFullyRequested(status) ? null : (
+                <Button
+                  variant="primary"
+                  loading={action.busy}
+                  onClick={() =>
+                    void action.run(async () => {
+                      const r = await api.send('cloud.storage.offer.accept', { vault_ids: null })
+                      if (r.requests.length > 0) notify.info(COPY.requested, COPY.requestSent)
+                    })
+                  }>
+                  {COPY.acceptAll}
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 disabled={action.busy}
@@ -228,10 +257,11 @@ const VaultRow = ({ vault, canSwitch }: { vault: StorageVault; canSwitch: boolea
       if (!ok) return
       confirmName = vault.vault_name
     }
-    await action.run(() =>
-      api.send('cloud.storage.switch', { vault_id: vault.vault_id, enabled: next, confirm: confirmName }),
+    await action.run(async () =>
+      askedFor(await api.send('cloud.storage.switch', { vault_id: vault.vault_id, enabled: next, confirm: confirmName })),
     )
   }
+  const requested = pendingRequest(vault.request) !== null
   return (
     <li className="space-y-2 py-3" data-testid={`managed-storage-vault-${vault.vault_id}`}>
       <div className="flex items-center justify-between gap-3">
@@ -246,7 +276,9 @@ const VaultRow = ({ vault, canSwitch }: { vault: StorageVault; canSwitch: boolea
         </Badge>
       </div>
       {vault.state === 'attaching' || vault.state === 'detaching' ? <Meter ratio={ratio} label={vault.summary} /> : null}
-      {canSwitch && switchable(vault) ? (
+      {requested ? (
+        <RequestNotice request={vault.request} label={COPY.requested} canCancel={canSwitch} />
+      ) : canSwitch && switchable(vault) ? (
         <SwitchRow
           id={`managed-storage-switch-${vault.vault_id}`}
           label={COPY.switchLabel}
@@ -258,6 +290,43 @@ const VaultRow = ({ vault, canSwitch }: { vault: StorageVault; canSwitch: boolea
       ) : null}
       <InlineError error={action.error} />
     </li>
+  )
+}
+
+// A pending request: who asked, how to approve it (`vh` on the server or a paired device), until when, and a cancel.
+const RequestNotice = ({
+  request,
+  label,
+  canCancel = true,
+}: {
+  request: StorageRequest | null | undefined
+  label: string
+  canCancel?: boolean
+}) => {
+  const action = useAction()
+  const pending = pendingRequest(request)
+  if (!pending) return null
+  return (
+    <div
+      className="flex items-start justify-between gap-4 rounded-control border border-line bg-surface-1 px-3 py-2.5"
+      data-testid={`managed-storage-request-${pending.id}`}>
+      <div className="min-w-0">
+        <div className="text-sm text-fg">{label}</div>
+        <p className="mt-0.5 text-xs text-fg-subtle">{approveHint(pending, when(pending.expires_at))}</p>
+        <InlineError error={action.error} />
+      </div>
+      {canCancel ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={action.busy}
+          onClick={() =>
+            void action.run(() => api.send('cloud.storage.request.cancel', { request_id: pending.id }), COPY.requestCancelled)
+          }>
+          {COPY.cancelRequest}
+        </Button>
+      ) : null}
+    </div>
   )
 }
 

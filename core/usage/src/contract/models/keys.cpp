@@ -162,6 +162,25 @@ std::vector<WsModel> vaultKeyModels() {
              .nullable()
              .desc("The pinned account recovery key, or null.")}));
 
+    out.push_back(model("CloudStorageRequest",
+        "An enrollment request made in the web console: ops::cloud_storage::toJson(Request). It waits for `vh cloud "
+        "storage approve` or a paired device (cloud.storage.request.approve).",
+        {uinteger("id"), str("kind").oneOf({"vault", "new_vaults"}).desc("A vault's switch, or the standing policy."),
+         uinteger("vault_id").nullable(), str("vault_name").nullable(),
+         str("requested_by").desc("Who asked (user:<name>)."), vaultKeyTime("requested_at"),
+         vaultKeyTime("expires_at").desc("72 hours after it was asked."),
+         uinteger("account_key_generation").desc("The account recovery key pinned when it was asked."),
+         str("account_key_fingerprint").desc("Its fingerprint: the request is void once another key is pinned."),
+         str("state").oneOf({"pending", "approved", "cancelled", "expired", "void"}),
+         str("resolved_by").nullable(), vaultKeyTime("resolved_at").nullable(), str("reason").nullable(),
+         str("approve").desc("The command that authorizes it on the server.")}));
+
+    out.push_back(model("CloudStorageNewVaults",
+        "The standing policy after a change: ops::cloud_storage::toJson(NewVaultsResult).",
+        {boolean("new_vaults").desc("The setting as stored."),
+         str("state").oneOf({"on", "off", "suspended"}).desc("suspended: another account key is pinned now."),
+         object("request", "CloudStorageRequest").nullable().desc("Asked in the web console: waiting for approval.")}));
+
     out.push_back(model("CloudStorageVault",
         "A vault as managed storage sees it: ops::cloud_storage::toJson(VaultEntry).",
         {vaultId(), str("vault_name"), str("vault_uid").desc("26 base32 symbols."),
@@ -187,7 +206,8 @@ std::vector<WsModel> vaultKeyModels() {
              .nullable()
              .desc("After a conversion in place: the files that were held only in the bucket."),
          str("last_error").nullable(), vaultKeyTime("active_at").nullable(), vaultKeyTime("moved_at").nullable(),
-         vaultKeyTime("ejected_at").nullable(), vaultKeyTime("ended_at").nullable()}));
+         vaultKeyTime("ejected_at").nullable(), vaultKeyTime("ended_at").nullable(),
+         object("request", "CloudStorageRequest").nullable().desc("A pending web console request to switch it on.")}));
 
     out.push_back(model("CloudStorageStatus",
         "Managed storage on this server: ops::cloud_storage::toJson(Status). Reads the database only.",
@@ -198,7 +218,18 @@ std::vector<WsModel> vaultKeyModels() {
          uinteger("used_bytes").nullable().desc("The account's figure, as of usage_day."), str("usage_day").nullable(),
          str("storage_access").nullable().oneOf({"full", "read_delete", "none"}), str("cause").nullable(),
          uinteger("managed_local_bytes").desc("This server's own figure: the managed vaults' content held here."),
-         boolean("new_vaults"), boolean("offer_open"),
+         boolean("new_vaults").desc("The standing policy's setting as stored."),
+         str("new_vaults_state").oneOf({"on", "off", "suspended"})
+             .desc("on: new vaults use managed storage; suspended: another account key is pinned since it was set."),
+         object("new_vaults_policy", "", {str("set_by"), vaultKeyTime("set_at"),
+                                          str("channel").oneOf({"cli", "device", "upgrade"}),
+                                          uinteger("account_key_generation"), str("account_key_fingerprint")})
+             .nullable()
+             .desc("Who turned the standing policy on, when, through which authority and against which account key."),
+         object("new_vaults_request", "CloudStorageRequest").nullable()
+             .desc("A pending web console request to turn the standing policy on."),
+         objectArray("requests", "CloudStorageRequest").desc("Pending enrollment requests, oldest first."),
+         boolean("offer_open"),
          objectArray("offered", "CloudStorageVault").desc("Vaults waiting for a person's decision."),
          objectArray("vaults", "CloudStorageVault"),
          object("billing").nullable().desc("The account's billing summary as last fetched."),
@@ -216,7 +247,9 @@ std::vector<WsModel> vaultKeyModels() {
          uinteger("vaults").desc("The managed vaults it converts.")}));
 
     out.push_back(model("CloudStorageOffer", "An answer to the offer: ops::cloud_storage::toJson(OfferResult).",
-        {intArray("vaults").desc("The vaults the answer changed."), boolean("offer_open")}));
+        {intArray("vaults").desc("The vaults the answer changed."),
+         intArray("requests").desc("Accepted in the web console: the enrollment requests made instead."),
+         boolean("offer_open")}));
 
     out.push_back(model("CloudStorageHandoff", "A billing page address: ops::cloud_storage::toJson(Handoff).",
         {str("kind").oneOf({"checkout", "portal"}), str("url").desc("Open it in a browser; never stored."),
