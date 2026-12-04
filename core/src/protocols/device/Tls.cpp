@@ -14,14 +14,13 @@ namespace vh::protocols::device::tls {
 // Named, not anonymous: the unity build joins this file with others.
 namespace tls_detail {
 
-// OpenSSL 3.5's own default list, which already puts the hybrid group first; set explicitly so a system openssl.cnf
-// that names other groups doesn't decide it. `*` sends a key share, `/` separates tuples of equal preference, `?`
-// skips a group the runtime lacks.
-constexpr std::string_view kTupleList =
-    "?*X25519MLKEM768 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072";
+// OpenSSL 3.5's syntax: `*` sends a key share, `/` separates tuples (the server takes the first tuple the client
+// supports, so the hybrid group wins over a client's X25519 share).
+constexpr std::string_view kTupleList = "*X25519MLKEM768 / *X25519";
 // The same order without that syntax (a runtime that has the group from a provider but an older parser).
-constexpr std::string_view kPlainList = "X25519MLKEM768:X25519:secp256r1:X448:secp384r1:secp521r1:ffdhe2048:ffdhe3072";
-constexpr std::array<std::string_view, 2> kLists{kTupleList, kPlainList};
+constexpr std::string_view kPlainList = "X25519MLKEM768:X25519";
+constexpr std::array<std::string_view, 2> kHybridLists{kTupleList, kPlainList};
+constexpr std::array<std::string_view, 1> kClassicalLists{kClassicalGroup};
 
 // Sets a group list, leaving nothing on this thread's OpenSSL error queue (asio reads it after every operation).
 bool setGroups(SSL_CTX* ctx, const std::string_view list) {
@@ -46,12 +45,14 @@ std::map<uint32_t, std::string> devices;
 
 }
 
-std::span<const std::string_view> preferredGroupLists() noexcept { return tls_detail::kLists; }
+std::span<const std::string_view> groupLists(const bool hybrid) noexcept {
+    if (hybrid) return tls_detail::kHybridLists;
+    return tls_detail::kClassicalLists;
+}
 
 std::optional<std::string_view> choose(const std::function<bool(std::string_view)>& offers,
                                        const std::function<bool(std::string_view)>& set) {
-    if (!offers(kHybridGroup)) return std::nullopt;
-    for (const auto list : preferredGroupLists())
+    for (const auto list : groupLists(offers(kHybridGroup)))
         if (set(list)) return list;
     return std::nullopt;
 }
@@ -61,11 +62,10 @@ bool hybridAvailable() {
     return available;
 }
 
-bool preferHybridGroups(SSL_CTX* ctx) {
-    if (!ctx) return false;
+std::optional<std::string_view> restrictGroups(SSL_CTX* ctx) {
+    if (!ctx) return std::nullopt;
     return choose([](std::string_view) { return hybridAvailable(); },
-                  [ctx](const std::string_view list) { return tls_detail::setGroups(ctx, list); })
-        .has_value();
+                  [ctx](const std::string_view list) { return tls_detail::setGroups(ctx, list); });
 }
 
 std::optional<std::string> negotiatedGroup(SSL* ssl) {
