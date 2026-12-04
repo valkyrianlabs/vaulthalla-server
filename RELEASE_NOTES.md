@@ -1,5 +1,57 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.32.0 -->
+## 1.32.0 — Confirmed key rotations, a software TPM off the network, signed release checksums
+
+_Released 2026-12-03_
+
+#### Account recovery key rotations wait for a confirmation
+
+- A new generation of the linked account's recovery key is no longer pinned automatically when the previous key signed it. Like a replacement, it waits for a super admin to compare its fingerprint and run `vh cloud key confirm <fingerprint>` (or confirm it in Vaulthalla Desktop with the keys step-up). Until then the server keeps wrapping to the pinned key and health reports `cloud_account_key_change_pending`.
+- The chain signature is still verified. `vh cloud key status` and the waiting generation's `link` show whether it is a rotation signed by the previous key or a replacement.
+- Confirming a rotation does what an automatic rotation did before: every covered vault gets a grant for the new key, every retained key version is wrapped to it, and the old grant is revoked once the new one covers them.
+- There is no setting to follow rotations automatically. Nothing changes for keys already pinned.
+
+#### Hybrid TLS key exchange where OpenSSL offers it
+
+- The device listener and links between servers now prefer the hybrid key exchange `X25519MLKEM768` when the server's OpenSSL offers it (OpenSSL 3.5 and later), with the classical groups after it. It is a preference: a Desktop, browser or server that doesn't offer it connects as before, and on OpenSSL 3.0 nothing changes.
+- `vh device list --json` (and the websocket `device.list`) shows the key exchange group of each device's latest connection since the daemon started, as `tls_group`; `vh peer list` and `peer.list` show each connected link's.
+
+#### A warning for classical OpenPGP recipients
+
+- `vh vault keys export --recipient`, `vh secret export --recipient` and `vh vault read-grant issue` now warn, in their output and in the log, when the recipient's encryption key uses a classical algorithm (such as `cv25519` or RSA), not a post-quantum one: the export is then protected only by that key's algorithm. Nothing is refused; the export is written as before.
+
+#### A warning for read grants that name a plain-HTTP gateway
+
+- `vh vault read-grant issue` now warns, in its output and in the log, when the S3 gateway endpoint written into the grant is plain `http://` to a host that is not loopback: recipients would reach the gateway without TLS. Set `vaults.read_grants.gateway_endpoint` to an `https://` URL. Nothing is refused.
+
+### Releases
+
+Each release now carries `SHA256SUMS.minisig`, a minisign signature of `SHA256SUMS` made with a dedicated
+release-signing key (key id `8AFA8F425EA5D71E`). The key and the two commands that check a download are in the README under
+"Verify a release"; the key is also published at <https://keys.valkyrianlabs.com/minisign/8AFA8F425EA5D71E.pub>. A release is not
+published unless its signature verifies.
+
+### Security
+
+The managed software TPM (`vaulthalla-swtpm.service`, used on hosts without a hardware TPM) no longer opens network
+ports. It serves the daemon on two Unix sockets, `/run/vaulthalla-swtpm/swtpm.sock` and its control channel
+`swtpm.sock.ctrl`, both `0600` in a `0700` directory owned by the `vaulthalla` account, and the unit may create Unix
+sockets only. Ports 2321 and 2322 are closed after the upgrade.
+
+- **Upgrade:** the package moves `TSS2_TCTI` in `/etc/systemd/system/vaulthalla.service.d/tpm-backend.conf` from
+  `swtpm:host=127.0.0.1,port=2321` to `swtpm:path=/run/vaulthalla-swtpm/swtpm.sock`. A `TSS2_TCTI` you set there to
+  anything else is left as it is, and a TCTI on port 2321 in another drop-in or in `/etc/vaulthalla/vaulthalla.env` is
+  reported, not edited. On Ubuntu the swtpm AppArmor profile's local override gains the socket directory. A running
+  `vaulthalla.service` stops while the software TPM restarts on its sockets and starts again afterwards. The software
+  TPM's state and the sealed secrets are not touched.
+- On the managed software TPM, the daemon turns `TPM2_Clear` off and disables the platform hierarchy until the software
+  TPM next restarts; Vaulthalla uses only the owner hierarchy. Hardware TPMs are never changed.
+- Sealed secret blobs (`/var/lib/vaulthalla/.sealed_*.blob/`) are written `0600` in `0700` directories, and the daemon
+  tightens blobs from earlier releases when it starts, without rewriting them.
+- Tools that talked to the managed software TPM on `127.0.0.1:2321` use `swtpm:path=/run/vaulthalla-swtpm/swtpm.sock`
+  instead (as root or the `vaulthalla` account).
+
 <!-- vl-release:entry version=1.31.0 -->
 ## 1.31.0 — Identity checks on vaults, local vault owners, one-prompt key backup
 

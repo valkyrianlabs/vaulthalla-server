@@ -1,3 +1,45 @@
+vaulthalla (1.32.0-1) unstable; urgency=high
+
+  * Account recovery key: a signed rotation is verified and stored refused
+    (link rotation) until `vh cloud key confirm`, like a replacement; the
+    confirmation regrants, wraps and revokes as the automatic rotation did.
+    Audited cloud.key.change_refused with reason rotation; cloud.key.chain is
+    no longer emitted.
+  * Device listener, relayed streams and server links: X25519MLKEM768 first in
+    the TLS 1.3 group list when the runtime OpenSSL offers it (probed once),
+    classical groups after it; on OpenSSL 3.0 no group list is set. The
+    negotiated group is recorded per connection: `tls_group` in device.list (in
+    memory) and in peer.list link health.
+  * Encrypted key and secret exports and read grants warn (output and log) when
+    a recipient's encryption key is not an ML-KEM composite; never refused.
+    `vh vault read-grant issue --json` adds `warnings`.
+  * Read grants warn (output and log) when their gateway endpoint is plain
+    http:// to a host that is not loopback; never refused.
+  * A resumable upload whose sealing restarts from an empty spool file seals
+    under a new salt, never the recorded one.
+  * Release workflow: sign SHA256SUMS with the minisign release-signing key
+    8AFA8F425EA5D71E (SHA256SUMS.minisig) and refuse to publish a release whose
+    signature does not verify. Requires vl-release 0.8.0.
+  * Move the managed software TPM to Unix sockets: vaulthalla-swtpm.service
+    serves /run/vaulthalla-swtpm/swtpm.sock and swtpm.sock.ctrl (0600, 0700
+    RuntimeDirectory), RestrictAddressFamilies=AF_UNIX, and is started only
+    once both sockets exist; nothing listens on 2321/2322.
+  * postinst moves the tpm-backend.conf TSS2_TCTI from
+    swtpm:host=127.0.0.1,port=2321 to
+    swtpm:path=/run/vaulthalla-swtpm/swtpm.sock (an operator's other value
+    stays), reports the old endpoint elsewhere, adds the socket directory to
+    the swtpm AppArmor local override before the restart, and on upgrade stops
+    a running daemon, restarts swtpm, checks its sockets and starts the daemon
+    again (a configure run that ends in between leaves a marker, so the re-run
+    starts the daemon).
+  * The daemon turns TPM2_Clear off and disables the platform hierarchy on the
+    managed swtpm only (owner hierarchy is all it uses), and auto-detects the
+    managed swtpm by its socket.
+  * Tighten sealed blob permissions: new blobs 0600 in 0700 directories;
+    existing ones tightened at daemon start, never rewritten.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Thu, 03 Dec 2026 23:29:46 +0000
+
 vaulthalla (1.31.0-1) unstable; urgency=high
 
   * device.approval.key.register: a full-access, directly connected device
