@@ -181,7 +181,7 @@ Each permission is named `<area>.<action>`. A role holds a set of them.
 | S3 gateway | `admin.s3_gateway.view`, `.manage_service`, `.manage_credentials`, `.assign_principal`, `.manage_buckets`, `.manage_budgets` | Run the [S3 gateway](/admin/s3-gateway). `assign_principal` assigns a credential to someone else. |
 | Health and stats | `admin.stats.view` (flag `--allow-stats-view`), `admin.stats.manage` | `view`: the console's Health area and the server, daemon and system stats behind it. `manage`: acknowledge and silence health findings. |
 | Upstream buckets | `admin.upstream.view`, `.configure`, `.provision`, `.protect`, `.unprotect`, `.destroy` | Inspect, configure, create, protect and destroy upstream buckets. |
-| Managed storage | `admin.cloud.view`, `.storage`, `.billing` | The server's link to an account and its managed storage. |
+| Managed storage | `admin.cloud.view`, `.storage`, `.billing` | The server's link to an account and its managed storage. With `.storage`, the web console only requests managed storage for a vault (or for new vaults); the request is approved with `vh cloud storage approve` on the server or from a paired device. |
 | Linked servers | `admin.mirror.detach`, `.takeover` | Detach a mirrored vault, or take over as core when its core is gone. |
 
 Built-in `admin`, `auditor`, `platform_operator` and `super_admin` hold `admin.stats.view`. Only `super_admin`

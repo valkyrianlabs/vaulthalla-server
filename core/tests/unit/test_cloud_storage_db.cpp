@@ -8,13 +8,16 @@
 // account-key envelopes; existing vaults only after the offer is accepted; cloud keys read-only to people; every
 // waiting reason; a lost credential response; the access gate following storage_access; superseded keys; switch off
 // before a bucket; unlink refusal; ejection in place leaving the data untouched; a move; and the end of the plan
-// converting a vault to local in place without deleting anything.
+// converting a vault to local in place without deleting anything. Enrollment: the standing policy off for a new
+// configuration, console requests that only `vh` or a paired device (with a keys step-up) approve, their expiry and
+// cancellation, a pinned-key change voiding them and suspending the policy, and an upgrade that changes no vault.
 
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
 
 #include "audit/Trail.hpp"
+#include "auth/stepup/StepUp.hpp"
 #include "cloud/AccountPin.hpp"
 #include "cloud/Identity.hpp"
 #include "cloud/Signing.hpp"
@@ -33,6 +36,7 @@
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -44,6 +48,7 @@
 #include "ops/Error.hpp"
 #include "ops/VaultRemote.hpp"
 #include "ops/Vaults.hpp"
+#include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
@@ -103,6 +108,15 @@ struct KeyHistory {
         chain.push_back(account::sign(st, seeds.back(), nullptr));
         statements.push_back(std::move(st));
     }
+    // A routine rotation, signed by the previous generation (a person confirms it on this server).
+    void rotate() {
+        const auto generation = static_cast<uint32_t>(statements.size() + 1);
+        seeds.push_back(vl::keykit::RecoverySeed::generate());
+        auto st = account::statementFor(seeds.back(), publicId, generation, account::fingerprint(statements.back()),
+                                        account::Reason::Routine);
+        chain.push_back(account::sign(st, seeds.back(), &seeds[seeds.size() - 2]));
+        statements.push_back(std::move(st));
+    }
     // A recovery policy listing one recipient, signed by the account key (as Desktop or the portal does).
     [[nodiscard]] json policy(const uint32_t sequence) const {
         account::RecoveryPolicy p{.public_id = publicId, .sequence = sequence, .generation = 1,
@@ -117,20 +131,28 @@ struct KeyHistory {
                 {"signature", vl::keykit::base64UrlEncode(s.signature)}, {"created_by", "installation:test"},
                 {"created_at", 1770000000}};
     }
-    [[nodiscard]] std::string fingerprint() const {
-        return account::fingerprintText(account::fingerprint(statements.at(0)));
+    [[nodiscard]] std::string fingerprint(const std::size_t generation = 1) const {
+        return account::fingerprintText(account::fingerprint(statements.at(generation - 1)));
     }
+    // GET /v1/keys/account: the whole chain, the newest generation current.
     [[nodiscard]] json answer() const {
+        const auto n = chain.size();
+        json entries = json::array();
+        for (std::size_t i = 0; i < n; ++i)
+            entries.push_back({{"generation", i + 1}, {"statement", chain[i].statement},
+                               {"signature", vl::keykit::base64UrlEncode(chain[i].signature)},
+                               {"previous_signature", chain[i].previous_signature
+                                                          ? json(vl::keykit::base64UrlEncode(*chain[i].previous_signature))
+                                                          : json(nullptr)},
+                               {"fingerprint", fingerprint(i + 1)},
+                               {"reason", i == 0 ? "initial" : "routine"}, {"link", i == 0 ? "initial" : "rotation"},
+                               {"status", i + 1 == n ? "current" : "retired"}, {"created_at", 1770000000},
+                               {"retired_at", nullptr}, {"offline_copy_confirmed_at", nullptr}});
         return {{"public_id", publicId},
-                {"current", {{"generation", 1}, {"fingerprint", fingerprint()}, {"link", "initial"},
+                {"current", {{"generation", n}, {"fingerprint", fingerprint(n)}, {"link", "initial"},
                              {"offline_copy_confirmed_at", 1770000000}}},
                 {"offline_copy_confirmed_at", 1770000000},
-                {"chain", json::array({{{"generation", 1}, {"statement", chain[0].statement},
-                                        {"signature", vl::keykit::base64UrlEncode(chain[0].signature)},
-                                        {"previous_signature", nullptr}, {"fingerprint", fingerprint()},
-                                        {"reason", "initial"}, {"link", "initial"}, {"status", "current"},
-                                        {"created_at", 1770000000}, {"retired_at", nullptr},
-                                        {"offline_copy_confirmed_at", nullptr}}})},
+                {"chain", entries},
                 {"policy", nullptr}};
     }
 };
@@ -483,6 +505,7 @@ protected:
         if (!IsSkipped()) {
             http::setTransportForTesting(std::nullopt);
             cs::setKeyProbeForTesting(std::nullopt);
+            cs::setClockForTesting(std::nullopt);
             vault::envelopes::setStoreFactoryForTesting({});
             reset();
             auto cfg = config::Registry::get();
@@ -495,6 +518,7 @@ protected:
     static void reset() {
         db::Transactions::exec("CloudStorageTest::reset", [&](pqxx::work& txn) {
             txn.exec("DELETE FROM vault_cloud_storage");
+            txn.exec("DELETE FROM cloud_storage_request");
             txn.exec("DELETE FROM cloud_storage_account");
             txn.exec("DELETE FROM vault_recovery_grant WHERE account_key_generation IS NOT NULL");
         });
@@ -518,8 +542,9 @@ protected:
                                                        std::string("d3p1qymnt00000000000000000"), history_.publicId));
     }
 
-    // Linked, the account key pinned, and storage available on the link.
-    void linkAndPin() {
+    // Linked, the account key pinned, and storage available on the link. `standingPolicy`: an operator turned the
+    // policy for new vaults on with `vh` (a new configuration starts with it off).
+    void linkAndPin(const bool standingPolicy = true) {
         link();
         history_.initial();
         cloud_.keyAnswer = history_.answer();
@@ -527,6 +552,29 @@ protected:
         ASSERT_NO_THROW((void)ops::cloud_keys::confirm(superUser, history_.fingerprint(), ops::vault_keys::Channel::Cli));
         (void)cs::tick(true);   // storage becomes available on this link
         ASSERT_TRUE(DB::account() && DB::account()->enabled_at);
+        if (standingPolicy) {
+            ASSERT_EQ(cs::setNewVaultsDefault(superUser, true, cs::Channel::Cli).state, "on");
+        }
+    }
+
+    // The account key rotated and the new generation confirmed here with `vh`.
+    void rotateAccountKey() {
+        history_.rotate();
+        cloud_.keyAnswer = history_.answer();
+        (void)ops::cloud_keys::check("test");
+        ASSERT_NO_THROW((void)ops::cloud_keys::confirm(superUser, history_.fingerprint(history_.chain.size()),
+                                                       ops::vault_keys::Channel::Cli));
+        ASSERT_EQ(ops::cloud_keys::pinnedKey()->generation, history_.chain.size());
+    }
+
+    // A local vault created after storage became available, with a file, offered because the standing policy is off.
+    uint32_t offeredVault() {
+        const auto e = newVault("req");
+        const auto id = e->vault->id;
+        write(id, "/a.txt", "requested");
+        (void)tick();
+        EXPECT_EQ(DB::get(id)->switch_state, "offered");
+        return id;
     }
 
     // Each pass sees the account's state again, and nothing waits on a backoff.
@@ -677,7 +725,8 @@ TEST_F(CloudStorageTest, ANewVaultIsRegisteredAtItsFirstFileKeyedAttachedRetaine
     const auto uid = uidOf(id);
     (void)tick();
     ASSERT_TRUE(DB::get(id));
-    EXPECT_EQ(DB::get(id)->switch_state, "on") << "created after storage became available: on by default";
+    EXPECT_EQ(DB::get(id)->switch_state, "on") << "created after storage became available: on by the standing policy";
+    EXPECT_TRUE(DB::get(id)->switch_by.starts_with("policy:new_vaults (user:")) << DB::get(id)->switch_by;
     EXPECT_EQ(state(id), "unregistered");
     EXPECT_EQ(DB::get(id)->reason, std::optional<std::string>("empty"));
     EXPECT_FALSE(cloud_.vaults.contains(uid) && cloud_.vaults[uid].registered) << "an empty vault isn't registered";
@@ -1136,7 +1185,7 @@ TEST_F(CloudStorageTest, SurfacesAuthorizeAndAgentsOnlyRead) {
     EXPECT_EQ(code([&] { return cs::setNewVaultsDefault(superUser, false, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::billingHandoff(superUser, "portal", std::nullopt, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::status(superUser); }), "ok");
-    EXPECT_FALSE(cs::setNewVaultsDefault(superUser, false, cs::Channel::Cli));
+    EXPECT_FALSE(cs::setNewVaultsDefault(superUser, false, cs::Channel::Cli).new_vaults);
     const auto h = cs::billingHandoff(superUser, "portal", std::nullopt, cs::Channel::Cli);
     EXPECT_TRUE(h.url.starts_with("https://"));
     const auto j = cs::toJson(cs::status(superUser));
@@ -1344,6 +1393,298 @@ TEST_F(CloudStorageTest, ABucketTheCloudIsDeletingWhileThePlanIsActiveMakesTheVa
     EXPECT_EQ(db::query::vault::Vault::getVault(id)->type, vault::model::VaultType::Local);
     EXPECT_EQ(readLocal(id, "/a.txt"), "alpha");
     EXPECT_EQ(bucket->keys(), objectsBefore) << "in place: nothing in the bucket is touched";
+}
+
+// ---- enrollment requests and the standing policy ---------------------------------------------------------------------
+
+// A paired device's session in scope, for the step-up: no approval key or grant on it.
+struct DeviceScope {
+    std::shared_ptr<protocols::ws::Session> session;
+    explicit DeviceScope(const std::shared_ptr<identities::User>& user) {
+        auto peer = std::make_shared<vh::device::Peer>();
+        peer->spki.fill(0x6d);
+        peer->spkiHex = std::string(64, 'd');
+        peer->address = "127.0.0.1";
+        peer->deviceRowId = 1;
+        session = protocols::ws::Session::devicePrincipal(std::move(peer), user, [] {});
+    }
+    ~DeviceScope() {
+        session->close();
+        (void)runtime::Deps::releaseSessions();
+    }
+};
+
+template <class Fn>
+static std::string stepUpCode(Fn&& fn, std::optional<std::string>* target = nullptr) {
+    try {
+        (void)fn();
+        return "ok";
+    } catch (const ops::StepUpRequired& e) {
+        if (target) *target = e.target;
+        return e.code;
+    } catch (const ops::Refused& e) {
+        return e.code;
+    }
+}
+
+// A new configuration starts with the standing policy off: a vault created after storage became available is offered,
+// never switched on, until a person decides.
+TEST_F(CloudStorageTest, ANewConfigurationStartsWithTheStandingPolicyOff) {
+    linkAndPin(false);
+    ASSERT_TRUE(DB::account());
+    EXPECT_FALSE(DB::account()->new_vaults) << "the schema default for a new configuration";
+    EXPECT_FALSE(DB::account()->new_vaults_consent);
+    const auto id = offeredVault();
+    EXPECT_EQ(state(id), "unregistered");
+    EXPECT_EQ(callsTo("POST /v1/vaults"), 0u);
+    const auto s = cs::status(superUser);
+    EXPECT_FALSE(s.new_vaults);
+    EXPECT_EQ(s.new_vaults_state, "off");
+    EXPECT_FALSE(s.new_vaults_policy);
+    EXPECT_TRUE(s.offer_open);
+}
+
+// The console asks; it never enrolls. `vh` approves; the console and agents can't.
+TEST_F(CloudStorageTest, TheConsoleRequestsAndOnlyANativeAuthorityApproves) {
+    const std::time_t t0 = 1'900'000'000;
+    cs::setClockForTesting([&] { return t0; });
+    linkAndPin(false);
+    const auto id = offeredVault();
+
+    const auto asked = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console);
+    ASSERT_TRUE(asked.request);
+    EXPECT_EQ(asked.request->state, "pending");
+    EXPECT_EQ(asked.request->kind, "vault");
+    EXPECT_EQ(asked.request->vault_id, std::optional<unsigned int>(id));
+    EXPECT_EQ(asked.request->requested_by, "user:" + superUser->name());
+    EXPECT_EQ(asked.request->requested_at, t0);
+    EXPECT_EQ(asked.request->expires_at, t0 + 72 * 3600) << "bounded: 72 hours";
+    EXPECT_EQ(asked.request->account_key_generation, 1u);
+    EXPECT_EQ(asked.request->account_key_fingerprint, history_.fingerprint());
+    EXPECT_EQ(asked.request->approve, "vh cloud storage approve " + std::to_string(asked.request->id));
+    EXPECT_EQ(DB::get(id)->switch_state, "offered") << "asking enrolls nothing";
+    // Asking again finds the same request.
+    EXPECT_EQ(cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console).request->id, asked.request->id);
+    // Accepting the offer in the console asks too, and finds it.
+    const auto offer = cs::acceptOffer(superUser, std::vector<unsigned int>{id}, cs::Channel::Console);
+    EXPECT_TRUE(offer.vaults.empty());
+    EXPECT_EQ(offer.requests, std::vector<uint64_t>{asked.request->id});
+    for (int i = 0; i < 3; ++i) (void)tick();
+    EXPECT_EQ(DB::get(id)->switch_state, "offered");
+    EXPECT_EQ(callsTo("POST /v1/vaults"), 0u) << "nothing is registered before the approval";
+    const auto st = cs::status(superUser);
+    ASSERT_EQ(st.requests.size(), 1u);
+    EXPECT_TRUE(st.next_step && st.next_step->find("vh cloud storage approve") != std::string::npos);
+    const auto listed = std::ranges::find_if(st.vaults, [&](const cs::VaultEntry& v) { return v.vault_id == id; });
+    ASSERT_NE(listed, st.vaults.end());
+    ASSERT_TRUE(listed->request);
+    EXPECT_EQ(listed->request->id, asked.request->id);
+
+    const auto rid = asked.request->id;
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Console); }),
+              "storage_request_requires_device");
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Agent); }), "denied");
+    EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rid, cs::Channel::Agent); }), "denied");
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, 999'999, cs::Channel::Cli); }), "not_found");
+    EXPECT_EQ(DB::request(rid)->state, "pending");
+
+    const auto approved = cs::approveRequest(superUser, rid, cs::Channel::Cli);
+    EXPECT_EQ(approved.state, "approved");
+    EXPECT_EQ(DB::get(id)->switch_state, "on");
+    EXPECT_NE(DB::get(id)->switch_by.find("request " + std::to_string(rid)), std::string::npos) << DB::get(id)->switch_by;
+    const auto after = cs::status(superUser);
+    EXPECT_TRUE(std::ranges::none_of(after.offered, [&](const cs::VaultEntry& v) { return v.vault_id == id; }))
+        << "no longer offered";
+    EXPECT_TRUE(after.requests.empty());
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Cli); }), "conflict") << "single use";
+    (void)tick();
+    EXPECT_EQ(state(id), "registered");
+}
+
+// A paired device approves only with a keys step-up bound to the request, its vault and the account key; the direct
+// switch and the standing policy on a device ask for one too.
+TEST_F(CloudStorageTest, APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn) {
+    linkAndPin(false);
+    const auto id = offeredVault();
+    const auto rid = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console).request->id;
+    {
+        const DeviceScope device(superUser);
+        const auth::stepup::Scope scope(device.session);
+        std::optional<std::string> target;
+        EXPECT_EQ(stepUpCode([&] { return cs::approveRequest(superUser, rid, cs::Channel::Device); }, &target),
+                  "step_up_required");
+        EXPECT_EQ(target, std::optional<std::string>("cloud.storage.request.approve:" + std::to_string(rid) + ":vault:" +
+                                                     std::to_string(id) + ":" + history_.fingerprint()));
+        target.reset();
+        EXPECT_EQ(stepUpCode([&] { return cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Device); }, &target),
+                  "step_up_required");
+        EXPECT_EQ(target, std::optional<std::string>("cloud.storage.switch:" + std::to_string(id)));
+        target.reset();
+        EXPECT_EQ(stepUpCode([&] { return cs::acceptOffer(superUser, std::vector<unsigned int>{id}, cs::Channel::Device); },
+                             &target),
+                  "step_up_required");
+        EXPECT_EQ(target, std::optional<std::string>("cloud.storage.offer.accept:" + std::to_string(id)));
+        target.reset();
+        EXPECT_EQ(stepUpCode([&] { return cs::setNewVaultsDefault(superUser, true, cs::Channel::Device); }, &target),
+                  "step_up_required");
+        EXPECT_EQ(target, std::optional<std::string>("cloud.storage.new_vaults:" + history_.fingerprint()));
+        // Off and a cancel never ask.
+        EXPECT_EQ(stepUpCode([&] { return cs::setNewVaultsDefault(superUser, false, cs::Channel::Device); }), "ok");
+    }
+    EXPECT_EQ(DB::request(rid)->state, "pending") << "a refused approval spends nothing";
+    EXPECT_EQ(DB::get(id)->switch_state, "offered");
+    EXPECT_FALSE(DB::account()->new_vaults);
+    // With no request in scope (the daemon's own callers, as `vh` is exempt), the device channel goes through.
+    EXPECT_EQ(cs::approveRequest(superUser, rid, cs::Channel::Device).state, "approved");
+    EXPECT_EQ(DB::get(id)->switch_state, "on");
+}
+
+// `vh` and a paired device turning it on directly keep working, and close the console's request for the vault.
+TEST_F(CloudStorageTest, TurningItOnDirectlyKeepsWorkingAndClosesTheRequest) {
+    linkAndPin(false);
+    const auto id = offeredVault();
+    const auto rid = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console).request->id;
+    const auto e = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Cli);
+    EXPECT_EQ(e.switch_state, std::optional<std::string>("on"));
+    EXPECT_FALSE(e.request);
+    EXPECT_EQ(DB::request(rid)->state, "cancelled");
+    EXPECT_EQ(DB::request(rid)->reason, std::optional<std::string>("switched on directly"));
+    // Switching off from the console needs no authority and closes nothing it shouldn't.
+    const auto other = offeredVault();
+    const auto rid2 = cs::setSwitch(superUser, other, true, std::nullopt, cs::Channel::Console).request->id;
+    (void)cs::setSwitch(superUser, other, false, std::nullopt, cs::Channel::Console);
+    EXPECT_EQ(DB::request(rid2)->state, "cancelled");
+    EXPECT_EQ(DB::get(other)->switch_state, "off");
+}
+
+// Requests expire after 72 hours and can be cancelled from the console; neither can be approved afterwards.
+TEST_F(CloudStorageTest, RequestsExpireAndCanBeCancelledFromTheConsole) {
+    std::time_t at = 1'900'000'000;
+    cs::setClockForTesting([&] { return at; });
+    linkAndPin(false);
+    const auto a = offeredVault();
+    const auto b = offeredVault();
+    const auto ra = cs::setSwitch(superUser, a, true, std::nullopt, cs::Channel::Console).request->id;
+    const auto rb = cs::setSwitch(superUser, b, true, std::nullopt, cs::Channel::Console).request->id;
+
+    at += 72 * 3600 - 1;
+    (void)tick();
+    EXPECT_EQ(DB::request(ra)->state, "pending") << "a second before its expiry";
+    EXPECT_EQ(cs::status(superUser).requests.size(), 2u);
+
+    const auto cancelled = cs::cancelRequest(superUser, rb, cs::Channel::Console);
+    EXPECT_EQ(cancelled.state, "cancelled");
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rb, cs::Channel::Cli); }), "conflict");
+    EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rb, cs::Channel::Console); }), "conflict");
+
+    at += 1;
+    EXPECT_TRUE(cs::status(superUser).requests.empty()) << "an expired request is no longer listed";
+    (void)tick();
+    EXPECT_EQ(DB::request(ra)->state, "expired");
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, ra, cs::Channel::Cli); }), "conflict");
+    EXPECT_EQ(DB::get(a)->switch_state, "offered");
+    EXPECT_EQ(DB::get(b)->switch_state, "offered");
+    // Asking again makes a new request.
+    const auto again = cs::setSwitch(superUser, a, true, std::nullopt, cs::Channel::Console).request;
+    ASSERT_TRUE(again);
+    EXPECT_NE(again->id, ra);
+    // Resolved requests are dropped after 30 days; the audit trail keeps them.
+    at += 31 * 24 * 3600;
+    (void)tick();
+    EXPECT_FALSE(DB::request(ra));
+}
+
+// The standing policy is consent recorded against the pinned account key: asked for in the console and approved with
+// `vh`, it enrolls new vaults with itself as the authority; another pinned key voids pending requests and suspends it
+// until someone authorizes it again.
+TEST_F(CloudStorageTest, APinChangeVoidsRequestsAndSuspendsTheStandingPolicyUntilAuthorizedAgain) {
+    linkAndPin(false);
+    const auto asked = cs::setNewVaultsDefault(superUser, true, cs::Channel::Console);
+    ASSERT_TRUE(asked.request);
+    EXPECT_EQ(asked.request->kind, "new_vaults");
+    EXPECT_EQ(asked.state, "off");
+    EXPECT_FALSE(DB::account()->new_vaults) << "the console alone sets nothing";
+    EXPECT_EQ(cs::status(superUser).new_vaults_request->id, asked.request->id);
+    (void)cs::approveRequest(superUser, asked.request->id, cs::Channel::Cli);
+    auto s = cs::status(superUser);
+    EXPECT_EQ(s.new_vaults_state, "on");
+    ASSERT_TRUE(s.new_vaults_policy);
+    EXPECT_NE(s.new_vaults_policy->set_by.find("request " + std::to_string(asked.request->id)), std::string::npos);
+    EXPECT_EQ(s.new_vaults_policy->channel, "cli");
+    EXPECT_EQ(s.new_vaults_policy->account_key_generation, 1u);
+    EXPECT_EQ(s.new_vaults_policy->account_key_fingerprint, history_.fingerprint());
+
+    const auto enrolled = newVault("pol")->vault->id;
+    (void)tick();
+    EXPECT_EQ(DB::get(enrolled)->switch_state, "on") << "the standing policy is the authority";
+    EXPECT_TRUE(DB::get(enrolled)->switch_by.starts_with("policy:new_vaults")) << DB::get(enrolled)->switch_by;
+
+    const auto pendingVault = [&] {
+        const auto e = newVault("pend");
+        (void)cs::setNewVaultsDefault(superUser, false, cs::Channel::Cli);
+        (void)tick();
+        return e->vault->id;
+    }();
+    const auto rid = cs::setSwitch(superUser, pendingVault, true, std::nullopt, cs::Channel::Console).request->id;
+    (void)cs::setNewVaultsDefault(superUser, true, cs::Channel::Cli);   // back on, against generation 1
+
+    rotateAccountKey();
+    (void)tick();
+    EXPECT_EQ(DB::request(rid)->state, "void");
+    EXPECT_EQ(DB::request(rid)->reason, std::optional<std::string>("account_key_changed"));
+    EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Cli); }), "conflict");
+    s = cs::status(superUser);
+    EXPECT_TRUE(s.new_vaults) << "the setting is kept";
+    EXPECT_EQ(s.new_vaults_state, "suspended");
+    EXPECT_TRUE(s.next_step && s.next_step->find("suspended") != std::string::npos) << s.next_step.value_or("");
+    const auto meanwhile = newVault("susp")->vault->id;
+    (void)tick();
+    EXPECT_EQ(DB::get(meanwhile)->switch_state, "offered") << "suspended: offered, never switched on";
+    EXPECT_EQ(DB::get(enrolled)->switch_state, "on") << "a vault it enrolled earlier is left as it is";
+
+    const auto again = cs::setNewVaultsDefault(superUser, true, cs::Channel::Cli);
+    EXPECT_EQ(again.state, "on");
+    EXPECT_EQ(DB::account()->new_vaults_consent->generation, 2u);
+    const auto after = newVault("again")->vault->id;
+    (void)tick();
+    EXPECT_EQ(DB::get(after)->switch_state, "on");
+}
+
+// An upgrade enrolls and disenrolls nothing: a policy carried over from a release that recorded no consent keeps
+// working, is bound to the key pinned when the service first sees it, and every existing row stays as it was.
+TEST_F(CloudStorageTest, AnUpgradeKeepsEveryVaultAndACarriedOverPolicyAsTheyWere) {
+    linkAndPin(false);
+    const auto on = offeredVault();
+    (void)cs::acceptOffer(superUser, std::vector<unsigned int>{on}, cs::Channel::Cli);
+    const auto offered = offeredVault();
+    const auto declined = offeredVault();
+    (void)cs::declineOffer(superUser, std::vector<unsigned int>{declined}, cs::Channel::Cli);
+    (void)tick();
+    // As a release before this one left it: on, and no consent recorded.
+    db::Transactions::exec("t", [&](pqxx::work& txn) {
+        txn.exec("UPDATE cloud_storage_account SET new_vaults = TRUE, new_vaults_by = NULL, new_vaults_at = NULL, "
+                 "new_vaults_channel = NULL, new_vaults_generation = NULL, new_vaults_fingerprint = NULL");
+    });
+    std::map<uint32_t, std::pair<std::string, std::string>> before;
+    for (const auto& r : DB::list()) before[r.vault_id] = {r.switch_state, r.switch_by};
+    EXPECT_EQ(cs::status(superUser).new_vaults_state, "on") << "carried over";
+
+    (void)tick();
+    for (const auto& r : DB::list()) {
+        if (!before.contains(r.vault_id)) continue;
+        EXPECT_EQ(std::make_pair(r.switch_state, r.switch_by), before[r.vault_id]) << "vault " << r.vault_id;
+    }
+    EXPECT_EQ(DB::get(offered)->switch_state, "offered");
+    EXPECT_EQ(DB::get(declined)->switch_state, "declined");
+    ASSERT_TRUE(DB::account()->new_vaults_consent);
+    EXPECT_EQ(DB::account()->new_vaults_consent->channel, "upgrade");
+    EXPECT_EQ(DB::account()->new_vaults_consent->fingerprint, history_.fingerprint());
+    const auto fresh = newVault("carried")->vault->id;
+    (void)tick();
+    EXPECT_EQ(DB::get(fresh)->switch_state, "on") << "the carried-over policy keeps working";
+    rotateAccountKey();
+    (void)tick();
+    EXPECT_EQ(cs::status(superUser).new_vaults_state, "suspended") << "and is bound to the key it found";
 }
 
 }

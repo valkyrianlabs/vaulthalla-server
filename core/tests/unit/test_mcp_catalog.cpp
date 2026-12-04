@@ -169,7 +169,7 @@ TEST(McpCatalog, ExclusionListIsExactlyTheAgreedOne) {
                                             "cloud key confirm", "cloud key forget", "cloud storage enable",
                                             "cloud storage disable", "cloud storage accept", "cloud storage decline",
                                             "cloud storage confirm-ended", "cloud storage rotate", "cloud storage new-vaults",
-                                            "cloud storage billing", "cloud relay enable", "cloud relay disable",
+                                            "cloud storage approve", "cloud storage cancel", "cloud storage billing", "cloud relay enable", "cloud relay disable",
                                             "connector", "peer", "mirror"};
     EXPECT_EQ(paths, expected);
 }
@@ -188,7 +188,8 @@ TEST(McpCatalog, ExcludedCommandsAreNeitherListedNorRunnable) {
                           "device remote disable", "cloud link", "cloud unlink", "cloud recovery enroll",
                           "cloud recovery unenroll", "cloud key confirm", "cloud key forget", "cloud storage enable",
                           "cloud storage disable", "cloud storage accept", "cloud storage decline", "cloud storage rotate",
-                          "cloud storage new-vaults", "cloud storage billing", "cloud storage confirm-ended",
+                          "cloud storage new-vaults", "cloud storage approve", "cloud storage cancel",
+                          "cloud storage billing", "cloud storage confirm-ended",
                           "connector status", "connector enable", "connector disable", "connector set",
                           "connector list", "connector revoke", "connector revoke-all", "connector client list",
                           "connector client add", "connector client remove"})

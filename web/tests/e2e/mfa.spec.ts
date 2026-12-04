@@ -11,7 +11,9 @@ import { nextTotpStep, totpCode, totpStep } from './helpers/totp'
 //   the console at http://localhost:3000 (WebAuthn refuses IP addresses: not 127.0.0.1) talking to the daemon at
 //   ws://localhost:<port> (same host as the page, so the refresh cookie is the page's),
 //   VAULTHALLA_E2E_MFA_VH: a command that runs `vh` as the super admin of that daemon (accounts are made with
-//   `vh user create <name> --role admin`, which prints the generated password).
+//   `vh user create <name> --role admin`, which prints the generated password). The wrapper must set
+//   VAULTHALLA_CLI_SOCKET to that daemon's control socket (otherwise `vh` talks to the system socket, a different
+//   daemon) and run as the Linux user bound to its super admin, not under sudo (root is refused `user mfa require`).
 // e.g. VAULTHALLA_E2E_MFA_VH=/tmp/vhi_mfa/vh-admin VAULTHALLA_E2E_BASE_URL=http://localhost:3000 \
 //      NEXT_PUBLIC_VAULTHALLA_WS_ORIGIN=ws://localhost:<port> VAULTHALLA_E2E_SKIP=1 pnpm exec playwright test tests/e2e/mfa.spec.ts
 

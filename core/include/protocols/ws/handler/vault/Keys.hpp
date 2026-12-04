@@ -58,6 +58,8 @@ struct VaultKeys {
     static json cloudStorageRotate(const json& payload, const std::shared_ptr<Session>& session);
     static json cloudStorageNewVaults(const json& payload, const std::shared_ptr<Session>& session);
     static json cloudStorageBillingHandoff(const json& payload, const std::shared_ptr<Session>& session);
+    static json cloudStorageRequestApprove(const json& payload, const std::shared_ptr<Session>& session);
+    static json cloudStorageRequestCancel(const json& payload, const std::shared_ptr<Session>& session);
     static json remoteAbort(const json& payload, const std::shared_ptr<Session>& session);
 };
 

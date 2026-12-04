@@ -54,7 +54,7 @@ this. Numbers are taken when each lands.
 |---|---|
 | `api_keys.origin` `customer` \| `cloud`, default `customer`; `api_keys.cloud_access` `full` \| `read_delete`, set exactly when `origin = 'cloud'` | which keys the cloud issued and what they may do |
 | `vault_cloud_storage` (`vault_id` PK, `vault_uid`) | `switch` (`on`, `off`, `offered`, `declined`), `switch_by`, `switch_at`, `state` (below), `bucket`, `s3_endpoint`, `region`, `api_key_id`, `key_state` (`none`, `issued`, `active`, `superseded`), `access` (`full`, `read_only`, `none`), `retention_sent` (the value last acknowledged), `attempts`, `next_attempt_at`, `last_error`, `registered_at`, `ready_at`, `ejected_at` |
-| `cloud_storage_account` (singleton, deleted with the link) | the cached entitlement: `state`, `quota_bytes`, `used_bytes`, `usage_day`, `state_since`, `next_transition_at`, `fetched_at`, `fetch_error`; `new_vaults` (on by default), `enabled_at` (storage first seen entitled on this link), `offer_open` |
+| `cloud_storage_account` (singleton, deleted with the link) | the cached entitlement: `state`, `quota_bytes`, `used_bytes`, `usage_day`, `state_since`, `next_transition_at`, `fetched_at`, `fetch_error`; `new_vaults` (off for a new configuration since migration 179, with its consent), `enabled_at` (storage first seen entitled on this link), `offer_open` |
 | `admin_role.cloud_permissions` BIT(8) | the RBAC module below |
 
 Per-vault `state`: `unregistered` → `registered` → `waiting` (bucket not ready, payment required,
@@ -77,8 +77,8 @@ as today and attached once its bucket exists, and an empty vault is registered o
 Creation never waits on the cloud: provisioning is asynchronous there (`409` until ready), and a vault must work with
 the cloud down.
 
-1. **Row.** The sweep finds a vault without a row: local and created after `enabled_at` with `new_vaults` on →
-   switch `on`; created before → `offered`.
+1. **Row.** The sweep finds a vault without a row: local and created after `enabled_at` with the standing policy on
+   and bound to the pinned key → switch `on`; otherwise, and created before → `offered`.
 2. **Register.** `POST /v1/vaults {vault_uid, origin_vault_id}` (`account-model.md`); `409` (another deployment holds
    it) → `failed`. Registration starts provisioning at the cloud, so only switched-on vaults are registered.
 3. **Wait** on `GET /v1/storage` for the bucket; `402 payment_required` or `account_key_unconfirmed` keep it
@@ -114,8 +114,47 @@ Nothing is uploaded until a person accepts (all or some) (open question 1).
   (`attach-remote.md`, "The reverse") hydrates, verifies and makes the vault local; then `POST .../{uid}/detached`,
   the `PUT`, and the key row is deleted. Deleting the bucket stays the account holder's step in the portal.
 - **On:** the `PUT` with `enabled: true`, then step 3; a kept bucket is re-attached (attach-remote, question 6).
-- **No step-up.** It adds no decryption path (the account key's pin was the one confirmation) and the bucket is the
-  account's, so a person on a paired device's session can use it with the RBAC below.
+- **On is an enrollment.** It makes the account key a recovery recipient of the vault and enrolls the vault in the
+  account's recovery, so a native authority turns it on: `vh` on the host, or a paired device with a keys step-up
+  bound to the vault. The web console asks instead ("Who turns it on", below). Off needs no authority beyond the RBAC
+  below.
+
+## Who turns it on
+
+Turning managed storage on for a vault, accepting the offer, and turning on the standing policy for new vaults are
+authorized by `vh` on the host or by a paired device; the web console requests them.
+
+- **Requests.** In the console, `cloud.storage.switch` on, `cloud.storage.offer.accept` and `cloud.storage.new_vaults`
+  on record an enrollment request (`cloud_storage_request`, migration 179): who asked, the vault (or the policy), when,
+  and the account key's generation and fingerprint pinned then. At most one waits per vault and one for the policy;
+  asking again returns it. Nothing is enrolled by asking.
+- **Approval.** `vh cloud storage approve <request>`, or `cloud.storage.request.approve` from a paired device with a
+  keys step-up whose target is `cloud.storage.request.approve:<id>:vault:<vault id>|new_vaults:<fingerprint>` (single
+  use). The console is refused `storage_request_requires_device`, agents are denied. The approver needs what turning it
+  on directly needs (the cloud Storage permission, and the vault's Edit for a vault). The switch goes on with the
+  approval as its authority (`switch_by` names the approver, the request and who asked).
+- **Bound to the pinned key.** A request is void once another account key is pinned (or none is): the service voids it
+  on its next pass, and an approval re-checks before it runs.
+- **Expiry and cancel.** A request expires 72 hours after it was made: long enough to reach the server or a paired
+  device over a weekend, short enough that a forgotten request doesn't wait as a standing invitation. The console, a
+  paired device or `vh cloud storage cancel <request>` cancels it. Resolved requests are kept 30 days for the console;
+  the audit trail (`cloud.storage.request`, `.request.approve`, `.request.cancel`, `.request.expire`, `.request.void`)
+  keeps everything.
+- **Direct authority.** `vh cloud storage enable|accept|new-vaults on` work as before; from a paired device the same
+  operations ask a keys step-up bound to the vault (`cloud.storage.switch:<id>`), the vaults accepted
+  (`cloud.storage.offer.accept:<ids>`) or the pinned key (`cloud.storage.new_vaults:<fingerprint>`). A direct change
+  closes the console's pending request it makes moot.
+- **The standing policy** (`cloud_storage_account.new_vaults`) is off for a new configuration (a server linked from
+  this release on). Turning it on records the consent: who, when, through which authority (`cli`, `device`) and
+  against which account key (`new_vaults_by`, `_at`, `_channel`, `_generation`, `_fingerprint`). While that key is
+  pinned the sweep switches new local vaults on with the policy as their authority (`switch_by` `policy:new_vaults
+  (...)`, audited `cloud.storage.switch` with `authority: standing_policy`). Another pinned key suspends it
+  (`new_vaults_state: suspended`): new vaults are offered instead until someone turns it on again.
+- **Upgrades.** Migration 179 changes no existing row: no vault's switch or state, and `new_vaults` keeps its value. A
+  policy that was on before this release (with no consent recorded) keeps working; the service binds it to the key it
+  finds pinned on its first pass (`new_vaults_channel = 'upgrade'`, audited), after which another pinned key suspends
+  it like any other. Off stays off.
+- **Off, declining** and turning the standing policy off need no native authority (the RBAC above, never an agent).
 
 ## Noncurrent retention (the lifecycle rule)
 
@@ -181,11 +220,11 @@ keys. A server linked again to the same deployment requests fresh keys: keys bel
 
 | Surface | Contract |
 |---|---|
-| `ops::cloud_storage` | `status`, `setSwitch`, `acceptOffer`, `declineOffer`, `rotate`, `setNewVaultsDefault`, `billingHandoff(kind)`, `linkStatus` |
-| CLI | `vh cloud storage status [--json]`, `enable <vault>`, `disable <vault> --confirm <name>`, `accept [<vault>…\|--all]`, `decline`, `rotate <vault>`, `new-vaults on\|off`, `billing [checkout\|portal]` (prints the URL) |
-| ws | `cloud.storage.status`, `.switch`, `.offer.accept`, `.offer.decline`, `.rotate`, `.new_vaults`, `.billing.handoff`; `cloud.link.status`; models `CloudStorageStatus`, `CloudStorageVault`, `CloudLinkStatus` |
+| `ops::cloud_storage` | `status`, `setSwitch`, `acceptOffer`, `declineOffer`, `rotate`, `setNewVaultsDefault`, `approveRequest`, `cancelRequest`, `billingHandoff(kind)`, `linkStatus` |
+| CLI | `vh cloud storage status [--json]`, `enable <vault>`, `disable <vault> --confirm <name>`, `accept [<vault>…\|--all]`, `decline`, `rotate <vault>`, `new-vaults on\|off`, `approve <request>`, `cancel <request>`, `billing [checkout\|portal]` (prints the URL) |
+| ws | `cloud.storage.status`, `.switch`, `.offer.accept`, `.offer.decline`, `.rotate`, `.new_vaults`, `.request.approve`, `.request.cancel`, `.billing.handoff`; `cloud.link.status`; models `CloudStorageStatus`, `CloudStorageVault`, `CloudStorageRequest`, `CloudStorageNewVaults`, `CloudLinkStatus`; capability `cloud.storage.enrollment_requests` |
 | RBAC | admin module `cloud` (`rbac/permission/admin/Cloud.hpp`): `view` 0, `storage` 1 (switches, offers, rotation, the default), `billing` 2. A switch also needs the vault's Edit. Link and unlink stay super admin; recovery keeps its rules |
-| MCP | excluded: `cloud storage enable`, `disable`, `accept`, `decline`, `rotate`, `new-vaults`, `billing` (a person decides where a vault is stored and what the account pays; `billing` opens a browser). `status` is available |
+| MCP | excluded: `cloud storage enable`, `disable`, `accept`, `decline`, `rotate`, `new-vaults`, `approve`, `cancel`, `billing` (a person decides where a vault is stored and what the account pays; `billing` opens a browser). `status` is available |
 
 **Billing** opens in a browser: `POST /v1/billing/handoffs {kind}` returns the portal URL, printed or opened, then the
 service polls fast. Nothing of it is stored; the call runs on the handler's worker with a 10 s bound.
@@ -198,9 +237,11 @@ service polls fast. Nothing of it is stored; the call runs on the handler's work
 - **`cloud.link.status`:** linked or not, installation id, deployment id, account public id, the pinned account-key
   fingerprint and generation (`key-manager.md`), relay state later (null now). Identifiers and public values only:
   `admin.cloud.view` or super admin; any other session sees `linked` alone.
-- **Paired-device use.** The switch needs no step-up. Attach (BYOS) and "add the account key"
-  (`vault.keys.recipients.add {account_key: true}`) need `keys`, which a device session answers today with its
-  approval key or a console approval (#361; `attach-remote.md`, Surfaces). Bucket deletion stays in the portal.
+- **Paired-device use.** Turning a vault on, accepting the offer, turning the standing policy on and approving a
+  console request need `keys`, as attach (BYOS) and "add the account key" (`vault.keys.recipients.add {account_key:
+  true}`) do, which a device session answers with its approval key or a console approval (#361; `attach-remote.md`,
+  Surfaces). Desktop lists pending requests from `cloud.storage.status` `requests` and approves one with
+  `cloud.storage.request.approve`. Switching off and cancelling ask nothing. Bucket deletion stays in the portal.
 - **Progress:** `vault.remote.status` `progress` for attach and detach; `CloudStorageVault` adds `pending_upload_bytes`
   and `pending_files` (the backlog and files newer than their baseline) and the running pass's throughput.
 - **Read-only credentials:** the `APIKey` model gains `origin` (`customer` | `cloud`) and `editable` (false while
@@ -216,7 +257,9 @@ Under "Storage & cost", a nav item with a new `NavSignal` (`cloudStorage`), show
 `available`: the plan state as a sentence, usage against quota with its date, one offer banner, each vault with its
 switch and state in words (backed up, uploading 40 %, waiting and why, off, read-only, moved, uses its own storage),
 "Manage billing" and "Leave managed storage". It hides keys, endpoints, bucket names, provider and tier, lifecycle and
-protection, events, request budgets and price estimates. `NewVaultPage` shows the vault's switch, on by default.
+protection, events, request budgets and price estimates. `NewVaultPage` shows the vault's switch, on when the
+standing policy is. Turning anything on there shows "Requested, waiting for approval" with the `vh cloud storage approve`
+command and a cancel ("Who turns it on").
 
 **Claims lint.** `tools/contracts/encryption_claims.py` scans `web/src` and fails on "Vaulthalla Cloud" or
 "vaulthalla.cloud" outside a "planned" sentence, and on "managed storage … includes … key recovery". Until launch the
@@ -226,7 +269,7 @@ page says "Managed storage" and never ties it to recovery; its copy sits in one 
 ## Audit events
 
 `audit::record`, actor the user or `system:cloud`: `cloud.storage.offer.accept`, `.offer.decline`, `.switch`,
-`.new_vaults`, `.vault.register`, `.bucket.ready`, `.credential.issue`, `.ack`, `.rotate`, `.revoked`, `.retention`,
+`.new_vaults`, `.request`, `.request.approve`, `.request.cancel`, `.request.expire`, `.request.void`, `.vault.register`, `.bucket.ready`, `.credential.issue`, `.ack`, `.rotate`, `.revoked`, `.retention`,
 `.access` (with the cause), `.entitlement`, `.moved`, `.eject`, `.detach`, `.failed`, `.billing.handoff` (the kind,
 never the URL). Never a secret. The attach records its own `vault.remote.*`.
 
@@ -273,7 +316,8 @@ never the URL). Never a secret. The attach records its own `vault.remote.*`.
 8. **Copy before launch.** Neutral "Managed storage" copy in one module, changed with the lint at launch.
 9. **The sealed-credential code.** Built: vl-keykit 0.2.0 has it (`storage_credential.hpp`, with vectors), which this
    server pins, so wave 1 uses it; it is no longer deferred to wave 4 as `managed-storage.md` open question 8 had it.
-10. **The server-wide default.** Keep `new_vaults` as an admin setting, on by default.
+10. **The server-wide default.** Keep `new_vaults` as an admin setting. Superseded: it is off for a new
+    configuration and turned on by a native authority ("Who turns it on").
 11. **Default retention for managed vaults.** A configured number of days, shown at acceptance like the existing
     versioning disclosure, rather than indefinite (which bills every overwritten version for ever).
 12. **A moved vault's old copy.** Keep it read-only and say so; never delete it automatically.

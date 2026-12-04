@@ -295,6 +295,13 @@ bool requiredBool(const json& payload, const char* key) {
     return payload.at(key).get<bool>();
 }
 
+uint64_t requiredRequestId(const json& payload) {
+    if (!payload.is_object() || !payload.contains("request_id") || !payload.at("request_id").is_number_unsigned() ||
+        payload.at("request_id").get<uint64_t>() == 0 || payload.at("request_id").get<uint64_t>() > INT64_MAX)
+        throw ops::Invalid("request_id is required (a positive integer)");
+    return payload.at("request_id").get<uint64_t>();
+}
+
 std::optional<std::string> optionalString(const json& payload, const char* key) {
     if (!payload.is_object() || !payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
     if (!payload.at(key).is_string()) throw ops::Invalid(std::string(key) + " must be a string");
@@ -331,8 +338,18 @@ json VaultKeys::cloudStorageRotate(const json& payload, const std::shared_ptr<Se
 }
 
 json VaultKeys::cloudStorageNewVaults(const json& payload, const std::shared_ptr<Session>& session) {
-    const bool on = ::vh::ops::cloud_storage::setNewVaultsDefault(actorOf(session), cloud_storage_ws::requiredBool(payload, "enabled"), channelOf(session));
-    return {{"new_vaults", on}};
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::setNewVaultsDefault(
+        actorOf(session), cloud_storage_ws::requiredBool(payload, "enabled"), channelOf(session)));
+}
+
+json VaultKeys::cloudStorageRequestApprove(const json& payload, const std::shared_ptr<Session>& session) {
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::approveRequest(
+        actorOf(session), cloud_storage_ws::requiredRequestId(payload), channelOf(session)));
+}
+
+json VaultKeys::cloudStorageRequestCancel(const json& payload, const std::shared_ptr<Session>& session) {
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::cancelRequest(
+        actorOf(session), cloud_storage_ws::requiredRequestId(payload), channelOf(session)));
 }
 
 json VaultKeys::cloudStorageBillingHandoff(const json& payload, const std::shared_ptr<Session>& session) {

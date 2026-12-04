@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '0027eb640b0f34def53b09638d41b58557a31e4014942bb601e0db1d34c0c2a2'
+export const WS_CONTRACT_HASH = 'bdd175294a876667948f1d9e39f40f11a21200dee6058b1af42317e94cf66d74'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '188aeed52f4894606fa30571fa4ae8776550db2e81c67bf6bb72cf26dae8ea41'
+export const WS_MODELS_HASH = '111da9b828f1be7422233321fdddc8020b0e3502244fc9ec0634870332eae93c'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -21,6 +21,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'auth.step_up',
   'cloud.account_key',
   'cloud.relay',
+  'cloud.storage.enrollment_requests',
   'cloud.storage.managed_remotes',
   'device.endpoints',
   'device.lanes.download',
@@ -313,9 +314,33 @@ export interface WsModels {
    */
   'CloudStorageHandoff': { kind: 'checkout' | 'portal'; url: string; expires_at: number | null }
   /**
+   * The standing policy after a change: ops::cloud_storage::toJson(NewVaultsResult).
+   */
+  'CloudStorageNewVaults': { new_vaults: boolean; state: 'on' | 'off' | 'suspended'; request: WsModels['CloudStorageRequest'] | null }
+  /**
    * An answer to the offer: ops::cloud_storage::toJson(OfferResult).
    */
-  'CloudStorageOffer': { vaults: number[]; offer_open: boolean }
+  'CloudStorageOffer': { vaults: number[]; requests: number[]; offer_open: boolean }
+  /**
+   * An enrollment request made in the web console: ops::cloud_storage::toJson(Request). It waits for `vh
+   * cloud storage approve` or a paired device (cloud.storage.request.approve).
+   */
+  'CloudStorageRequest': {
+    id: number
+    kind: 'vault' | 'new_vaults'
+    vault_id: number | null
+    vault_name: string | null
+    requested_by: string
+    requested_at: number
+    expires_at: number
+    account_key_generation: number
+    account_key_fingerprint: string
+    state: 'pending' | 'approved' | 'cancelled' | 'expired' | 'void'
+    resolved_by: string | null
+    resolved_at: number | null
+    reason: string | null
+    approve: string
+  }
   /**
    * Managed storage on this server: ops::cloud_storage::toJson(Status). Reads the database only.
    */
@@ -332,6 +357,16 @@ export interface WsModels {
     cause: string | null
     managed_local_bytes: number
     new_vaults: boolean
+    new_vaults_state: 'on' | 'off' | 'suspended'
+    new_vaults_policy: {
+      set_by: string
+      set_at: number
+      channel: 'cli' | 'device' | 'upgrade'
+      account_key_generation: number
+      account_key_fingerprint: string
+    } | null
+    new_vaults_request: WsModels['CloudStorageRequest'] | null
+    requests: WsModels['CloudStorageRequest'][]
     offer_open: boolean
     offered: WsModels['CloudStorageVault'][]
     vaults: WsModels['CloudStorageVault'][]
@@ -369,6 +404,7 @@ export interface WsModels {
     moved_at: number | null
     ejected_at: number | null
     ended_at: number | null
+    request: WsModels['CloudStorageRequest'] | null
   }
   /**
    * services.connection_lifecycle_manager.* (Config.cpp to_json(ConnectionLifecycleManagerConfig)).
@@ -4689,21 +4725,30 @@ export interface WsContract {
     response: { confirmed: boolean; since: number | null; vaults: number }
   }
   /**
-   * Whether vaults created from now on use managed storage by default (on unless turned off). The admin cloud
-   * Storage permission.
+   * The standing policy: whether vaults created from now on use managed storage (off unless turned on). Off
+   * is immediate. On needs a pinned account recovery key (conflict otherwise) and is recorded as consent
+   * against it: from the web console it records an enrollment request (the answer's `request`) that `vh cloud
+   * storage approve` or a paired device authorizes; from a paired device it asks a keys step-up bound to the
+   * pinned key. Another key pinned later suspends it. The admin cloud Storage permission.
    */
   'cloud.storage.new_vaults': {
     payload: { enabled: boolean }
-    response: { new_vaults: boolean }
+    response: {
+      new_vaults: boolean
+      state: 'on' | 'off' | 'suspended'
+      request: WsModels['CloudStorageRequest'] | null
+    }
   }
   /**
    * Accept the offer for vaults that existed when managed storage became available: the listed ones or,
-   * without vault_ids, every offered vault (their switches go on). Nothing is uploaded before this. The admin
-   * cloud Storage permission and each vault's admin Edit permission.
+   * without vault_ids, every offered vault (their switches go on). Nothing is uploaded before this. In the
+   * web console it records one enrollment request per vault instead (`requests`); on a paired device it asks
+   * one keys step-up bound to the vaults. The admin cloud Storage permission and each vault's admin Edit
+   * permission.
    */
   'cloud.storage.offer.accept': {
     payload: { vault_ids?: number[] | null }
-    response: { vaults: number[]; offer_open: boolean }
+    response: { vaults: number[]; requests: number[]; offer_open: boolean }
   }
   /**
    * Decline the offer for the listed vaults (or every one still offered): they stay local; each can be
@@ -4711,7 +4756,57 @@ export interface WsContract {
    */
   'cloud.storage.offer.decline': {
     payload: { vault_ids?: number[] | null }
-    response: { vaults: number[]; offer_open: boolean }
+    response: { vaults: number[]; requests: number[]; offer_open: boolean }
+  }
+  /**
+   * Authorize a pending enrollment request made in the web console: a vault's managed storage (its switch
+   * goes on) or the standing policy for new vaults. A paired device only, with a keys step-up bound to the
+   * request, its vault or the policy and the account recovery key it was made against
+   * (storage_request_requires_device from the console; `vh cloud storage approve` on the host). Conflict when
+   * it isn't pending: approved, cancelled, expired (after 72 hours) or void (another account key was pinned
+   * since). The permissions of turning it on directly.
+   */
+  'cloud.storage.request.approve': {
+    payload: { request_id: number }
+    response: {
+      id: number
+      kind: 'vault' | 'new_vaults'
+      vault_id: number | null
+      vault_name: string | null
+      requested_by: string
+      requested_at: number
+      expires_at: number
+      account_key_generation: number
+      account_key_fingerprint: string
+      state: 'pending' | 'approved' | 'cancelled' | 'expired' | 'void'
+      resolved_by: string | null
+      resolved_at: number | null
+      reason: string | null
+      approve: string
+    }
+  }
+  /**
+   * Cancel a pending enrollment request (the web console, a paired device or `vh cloud storage cancel`). The
+   * admin cloud Storage permission, and for a vault's request its admin Edit permission.
+   */
+  'cloud.storage.request.cancel': {
+    payload: { request_id: number }
+    response: {
+      id: number
+      kind: 'vault' | 'new_vaults'
+      vault_id: number | null
+      vault_name: string | null
+      requested_by: string
+      requested_at: number
+      expires_at: number
+      account_key_generation: number
+      account_key_fingerprint: string
+      state: 'pending' | 'approved' | 'cancelled' | 'expired' | 'void'
+      resolved_by: string | null
+      resolved_at: number | null
+      reason: string | null
+      approve: string
+    }
   }
   /**
    * Ask for a new bucket key for a vault in managed storage (the service exchanges, probes and acknowledges
@@ -4744,6 +4839,7 @@ export interface WsContract {
       moved_at: number | null
       ejected_at: number | null
       ended_at: number | null
+      request: WsModels['CloudStorageRequest'] | null
     }
   }
   /**
@@ -4767,6 +4863,16 @@ export interface WsContract {
       cause: string | null
       managed_local_bytes: number
       new_vaults: boolean
+      new_vaults_state: 'on' | 'off' | 'suspended'
+      new_vaults_policy: {
+        set_by: string
+        set_at: number
+        channel: 'cli' | 'device' | 'upgrade'
+        account_key_generation: number
+        account_key_fingerprint: string
+      } | null
+      new_vaults_request: WsModels['CloudStorageRequest'] | null
+      requests: WsModels['CloudStorageRequest'][]
       offer_open: boolean
       offered: WsModels['CloudStorageVault'][]
       vaults: WsModels['CloudStorageVault'][]
@@ -4783,8 +4889,10 @@ export interface WsContract {
    * empty vault waits for its first file); off: before a bucket exists the request stops, with one every file
    * is fetched and verified locally and the vault becomes local again (the bucket is left in place; `confirm`
    * with the vault's name is required then). Records the intent: the background service carries it out, and
-   * cloud.storage.status follows it. No step-up. The admin cloud Storage permission and the vault's admin
-   * Edit permission.
+   * cloud.storage.status follows it. On from the web console records an enrollment request instead (the
+   * answer's `request`), which `vh cloud storage approve` or a paired device authorizes
+   * (cloud.storage.request.approve); on from a paired device asks a keys step-up bound to the vault. The
+   * admin cloud Storage permission and the vault's admin Edit permission.
    */
   'cloud.storage.switch': {
     payload: { vault_id: number; enabled: boolean; confirm?: string | null }
@@ -4812,6 +4920,7 @@ export interface WsContract {
       moved_at: number | null
       ejected_at: number | null
       ended_at: number | null
+      request: WsModels['CloudStorageRequest'] | null
     }
   }
   /**
@@ -11201,6 +11310,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'cloud.storage.new_vaults',
   'cloud.storage.offer.accept',
   'cloud.storage.offer.decline',
+  'cloud.storage.request.approve',
+  'cloud.storage.request.cancel',
   'cloud.storage.rotate',
   'cloud.storage.status',
   'cloud.storage.switch',
@@ -11625,6 +11736,10 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'auth.user.update': 'identity.admin',
   'cloud.key.confirm': 'keys',
   'cloud.relay.enable': 'device.trust',
+  'cloud.storage.new_vaults': 'keys',
+  'cloud.storage.offer.accept': 'keys',
+  'cloud.storage.request.approve': 'keys',
+  'cloud.storage.switch': 'keys',
   'connector.clients.add': 'connector.trust',
   'connector.enable': 'connector.trust',
   'connector.policy.update': 'connector.trust',

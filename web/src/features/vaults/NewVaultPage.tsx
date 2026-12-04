@@ -241,7 +241,7 @@ const NewVaultForm = () => {
 
           {type === 'local' && managed.shown ? (
             <div className="mt-5">
-              <NewVaultManagedStorageSwitch checked={managedOn} onCheckedChange={setManagedChoice} />
+              <NewVaultManagedStorageSwitch checked={managedOn} onCheckedChange={setManagedChoice} defaultOn={managed.defaultOn} />
             </div>
           ) : null}
 

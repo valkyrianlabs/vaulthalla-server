@@ -1,6 +1,7 @@
 #include "ops/CloudStorage.hpp"
 
 #include "audit/Trail.hpp"
+#include "auth/stepup/StepUp.hpp"
 #include "cloud/Storage.hpp"
 #include "config/Registry.hpp"
 #include "db/query/cloud/Link.hpp"
@@ -81,7 +82,16 @@ std::mutex cacheMutex;
 std::optional<cs::Overview> cachedOverview;
 std::time_t cachedAt = 0;
 
-std::time_t now() { return std::time(nullptr); }
+std::mutex clockMutex;
+std::optional<Clock> testClock;
+
+std::time_t now() {
+    {
+        std::scoped_lock lock(clockMutex);
+        if (testClock) return (*testClock)();
+    }
+    return std::time(nullptr);
+}
 
 void audit(const std::string& action, const std::optional<uint32_t> vaultId, json details, const std::string& message,
            const ::vh::audit::Outcome outcome = ::vh::audit::Outcome::Success) {
@@ -883,23 +893,42 @@ void stepVault(Row& r, const Ctx& ctx) {
     }
 }
 
+// Whether the standing policy may switch vaults on now: on, with its consent bound to the pinned account key.
+bool policyActive(const db::query::cloud::StorageAccountRow& account, const ops::cloud_keys::PinnedKey& pin) {
+    return account.new_vaults && account.new_vaults_consent && account.new_vaults_consent->fingerprint == pin.fingerprint;
+}
+
 // The sweep (the hook is a sweep, not a call site): every live vault without a row gets one once storage is available.
-// Local vaults created after storage became available on this link are switched on when the default says so; earlier
-// ones are offered (open question 1). S3 vaults on their own storage get none.
-void sweep(const db::query::cloud::StorageAccountRow& account) {
+// Local vaults created after storage became available on this link are switched on when the standing policy is on and
+// bound to the pinned account key (the policy is their authority); otherwise, and for earlier ones, they are offered
+// (open question 1). S3 vaults on their own storage get none.
+void sweep(const db::query::cloud::StorageAccountRow& account, const ops::cloud_keys::PinnedKey& pin) {
     if (!account.enabled_at) return;
+    const bool policy = policyActive(account, pin);
     bool offered = false;
     for (const auto& c : DB::candidates()) {
         if (c.type != "local") continue;
-        const bool on = account.new_vaults && c.after_enabled;
+        const bool on = policy && c.after_enabled;
         Row r;
         r.vault_id = c.vault_id;
         r.vault_uid = c.vault_uid;
         r.switch_state = on ? "on" : "offered";
-        r.switch_by = on ? "system:default" : "system:offer";
+        r.switch_by = on ? fmt::format("policy:new_vaults ({}, account key generation {})",
+                                       account.new_vaults_consent->by, account.new_vaults_consent->generation)
+                         : "system:offer";
         r.state = "unregistered";
         r.retention_days = config::Registry::get().cloud.storage_default_retention_days;
-        if (DB::insert(r) && !on) offered = true;
+        if (!DB::insert(r)) continue;
+        if (!on) {
+            offered = true;
+            continue;
+        }
+        const auto& consent = *account.new_vaults_consent;
+        audit("cloud.storage.switch", c.vault_id,
+              {{"switch", "on"}, {"authority", "standing_policy"}, {"set_by", consent.by}, {"channel", consent.channel},
+               {"account_key_generation", consent.generation}, {"account_key_fingerprint", consent.fingerprint}},
+              fmt::format("switched managed storage on for new vault {} under the standing policy set by {}", c.vault_id,
+                          consent.by));
     }
     if (offered && !account.offer_open) DB::setOfferOpen(true);
 }
@@ -969,6 +998,146 @@ Row requireRow(const std::shared_ptr<vault::model::Vault>& vault) {
     return *DB::get(vault->id);
 }
 
+// ---- enrollment requests and the standing policy's consent -------------------------------------------------------------
+
+using RequestRow = db::query::cloud::StorageRequestRow;
+using Consent = db::query::cloud::NewVaultsConsent;
+constexpr std::time_t kRequestKeep = 30 * 24 * 3600;   // resolved requests are kept this long, for the console
+
+std::string channelName(const Channel channel) {
+    switch (channel) {
+    case Channel::Cli: return "cli";
+    case Channel::Device: return "device";
+    case Channel::Console: return "console";
+    case Channel::Agent: return "agent";
+    }
+    return "cli";
+}
+
+std::string who(const Actor& actor) { return "user:" + actor->name(); }
+
+Request requestOf(const RequestRow& r) {
+    Request out{.id = r.id, .kind = r.kind, .vault_id = r.vault_id, .vault_name = std::nullopt,
+                .requested_by = r.requested_by, .requested_at = r.requested_at, .expires_at = r.expires_at,
+                .account_key_generation = r.account_key_generation, .account_key_fingerprint = r.account_key_fingerprint,
+                .state = r.state, .resolved_by = r.resolved_by, .resolved_at = r.resolved_at, .reason = r.reason,
+                .approve = "vh cloud storage approve " + std::to_string(r.id)};
+    if (r.vault_id)
+        if (const auto v = db::query::vault::Vault::getVault(*r.vault_id)) out.vault_name = v->name;
+    return out;
+}
+
+void auditRequest(const std::optional<Actor>& actor, const std::string& action, const RequestRow& r,
+                  const std::string& message, json extra = json::object()) {
+    json details{{"request", r.id}, {"kind", r.kind}, {"requested_by", r.requested_by},
+                 {"account_key_generation", r.account_key_generation},
+                 {"account_key_fingerprint", r.account_key_fingerprint}};
+    for (auto it = extra.begin(); it != extra.end(); ++it) details[it.key()] = it.value();
+    const auto vaultId = r.vault_id ? std::optional<uint32_t>(*r.vault_id) : std::nullopt;
+    if (actor) auditActor(*actor, action, vaultId, std::move(details), message);
+    else audit(action, vaultId, std::move(details), message, ::vh::audit::Outcome::Info);
+}
+
+// Pending requests that expired, or whose account key is no longer the pinned one (any, when none is pinned), are
+// resolved and audited; old resolved ones are dropped. Called by each pass and before a request is made or answered.
+void settleRequests(const std::optional<ops::cloud_keys::PinnedKey>& pin) {
+    for (const auto& r : DB::expireRequests(now()))
+        auditRequest(std::nullopt, "cloud.storage.request.expire", r,
+                     fmt::format("managed storage request {} expired unanswered", r.id));
+    const auto fingerprint = pin ? std::optional(pin->fingerprint) : std::nullopt;
+    for (const auto& r : DB::voidRequests(fingerprint, now(), pin ? "account_key_changed" : "account_key_not_pinned"))
+        auditRequest(std::nullopt, "cloud.storage.request.void", r,
+                     fmt::format("managed storage request {} is void: it was made against account key generation {}, "
+                                 "which is no longer the pinned one",
+                                 r.id, r.account_key_generation));
+    DB::pruneRequests(now() - kRequestKeep);
+}
+
+std::vector<RequestRow> liveRequests(const std::optional<ops::cloud_keys::PinnedKey>& pin) {
+    std::vector<RequestRow> out;
+    if (!pin) return out;
+    for (auto& r : DB::pendingRequests())
+        if (r.expires_at > now() && r.account_key_fingerprint == pin->fingerprint) out.push_back(std::move(r));
+    return out;
+}
+
+RequestRow newRequest(const Actor& actor, const std::string& kind, const std::shared_ptr<vault::model::Vault>& vault,
+                      const ops::cloud_keys::PinnedKey& pin) {
+    RequestRow r;
+    r.kind = kind;
+    if (vault) {
+        r.vault_id = vault->id;
+        r.vault_uid = vl::keykit::toBase32(*vault->uid);
+    }
+    r.requested_by_id = actor->id;
+    r.requested_by = who(actor);
+    r.requested_at = now();
+    r.expires_at = r.requested_at + std::chrono::duration_cast<std::chrono::seconds>(kRequestLifetime).count();
+    r.account_key_generation = pin.generation;
+    r.account_key_fingerprint = pin.fingerprint;
+    return r;
+}
+
+// Records a console request (or finds the pending one) and audits a new one.
+Request request(const Actor& actor, const std::string& kind, const std::shared_ptr<vault::model::Vault>& vault,
+                const ops::cloud_keys::PinnedKey& pin) {
+    settleRequests(pin);
+    const auto [row, made] = DB::addRequest(newRequest(actor, kind, vault, pin));
+    if (made)
+        auditRequest(actor, "cloud.storage.request", row,
+                     kind == "vault" ? fmt::format("asked for managed storage for vault {} (request {}, waiting for "
+                                                   "approval with vh or a paired device)",
+                                                   *row.vault_id, row.id)
+                                     : fmt::format("asked to turn on managed storage for new vaults (request {}, waiting "
+                                                   "for approval with vh or a paired device)",
+                                                   row.id));
+    return requestOf(row);
+}
+
+// Pending requests a direct change made moot (a switch flipped, the policy set) are cancelled with the reason.
+void cancelPending(const Actor& actor, const std::string& kind, const std::optional<uint32_t> vaultId,
+                   const std::string& reason) {
+    for (const auto& r : DB::pendingRequests()) {
+        if (r.kind != kind || (vaultId && r.vault_id != vaultId)) continue;
+        if (DB::resolveRequest(r.id, "cancelled", who(actor), now(), reason))
+            auditRequest(actor, "cloud.storage.request.cancel", r,
+                         fmt::format("managed storage request {} closed: {}", r.id, reason), {{"reason", reason}});
+    }
+}
+
+void refreshOfferOpen() {
+    const bool stillOffered = std::ranges::any_of(DB::list(), [](const Row& r) { return r.switch_state == "offered"; });
+    if (!stillOffered) DB::setOfferOpen(false);
+}
+
+// on | off | suspended. A policy carried over from a release that recorded no consent counts as on: the next pass
+// binds it to the pinned key.
+std::string policyState(const std::optional<db::query::cloud::StorageAccountRow>& account,
+                        const std::optional<ops::cloud_keys::PinnedKey>& pin) {
+    if (!account || !account->new_vaults) return "off";
+    if (!account->new_vaults_consent) return "on";
+    return pin && account->new_vaults_consent->fingerprint == pin->fingerprint ? "on" : "suspended";
+}
+
+void requireAvailable() {
+    const auto link = db::query::cloud::Link::get();
+    if (!link || link->status != "linked" || accountKeyState(true) != "pinned" || !storageAvailable(DB::account()))
+        throw Refused("managed_storage_unavailable",
+                      "managed storage isn't available on this server (`vh cloud storage status` says why)");
+}
+
+// The switch goes on for `vault` on `by`'s authority (a direct switch, an approval or an accepted offer).
+void switchOn(const Actor& actor, Row& r, const std::string& by, json details) {
+    r.switch_state = "on";
+    r.switch_by = by;
+    r.switch_at = std::time(nullptr);
+    r.next_attempt_at.reset();
+    save(r);
+    details["switch"] = "on";
+    auditActor(actor, "cloud.storage.switch", r.vault_id, std::move(details),
+               fmt::format("switched managed storage on for vault {}", r.vault_id));
+}
+
 }
 
 // ---- operations ---------------------------------------------------------------------------------------------------------
@@ -990,6 +1159,12 @@ Status status(const Actor& actor) {
         s.storage_access = account->storage_access;
         s.cause = account->cause;
         s.new_vaults = account->new_vaults;
+        if (account->new_vaults && account->new_vaults_consent) {
+            const auto& c = *account->new_vaults_consent;
+            s.new_vaults_policy = NewVaultsPolicy{.set_by = c.by, .set_at = c.at, .channel = c.channel,
+                                                  .account_key_generation = c.generation,
+                                                  .account_key_fingerprint = c.fingerprint};
+        }
         s.offer_open = account->offer_open;
         s.billing = account->billing;
         s.ejection = account->ejection;
@@ -1001,12 +1176,22 @@ Status status(const Actor& actor) {
                                    .confirmed_by = account->ended_confirmed_by};
     }
     s.available = s.linked && s.account_key == "pinned" && d::storageAvailable(account);
+    const auto pin = d::pinned();
+    s.new_vaults_state = d::policyState(account, pin);
+    std::map<unsigned int, Request> pendingByVault;
+    for (const auto& r : d::liveRequests(pin)) {
+        auto req = d::requestOf(r);
+        if (r.kind == "new_vaults") s.new_vaults_request = req;
+        else if (r.vault_id) pendingByVault.emplace(*r.vault_id, req);
+        s.requests.push_back(std::move(req));
+    }
     std::map<unsigned int, d::Row> rows;
     for (auto& r : d::DB::list()) rows.emplace(r.vault_id, std::move(r));
     for (const auto& vault : db::query::vault::Vault::listLiveVaults()) {
         const auto it = rows.find(vault->id);
         auto e = d::entryOf(*vault, it == rows.end() ? std::nullopt : std::optional<d::Row>(it->second));
         if (it != rows.end()) e.progress = d::progressOf(vault->id, it->second.state);
+        if (const auto p = pendingByVault.find(vault->id); p != pendingByVault.end()) e.request = p->second;
         if (e.storage == "managed" && (e.state == "active" || e.state == "attaching" || e.state == "detaching"))
             s.managed_local_bytes += e.local_bytes;
         if (e.switch_state == std::optional<std::string>("offered")) s.offered.push_back(e);
@@ -1020,6 +1205,13 @@ Status status(const Actor& actor) {
         s.next_step = "the plan ended: managed vaults become local in place when an admin confirms it (`vh cloud storage "
                       "confirm-ended`) or after the grace period";
     else if (!s.available) s.next_step = "the account has no storage plan (`vh cloud storage billing checkout`)";
+    else if (!s.requests.empty())
+        s.next_step = std::to_string(s.requests.size()) + " request(s) from the web console wait for approval (`vh cloud "
+                      "storage approve " + std::to_string(s.requests.front().id) + "` on the server, or a paired "
+                      "device)";
+    else if (s.new_vaults_state == "suspended")
+        s.next_step = "the policy for new vaults is suspended: another account key is pinned now (`vh cloud storage "
+                      "new-vaults on` authorizes it again)";
     else if (!s.offered.empty())
         s.next_step = std::to_string(s.offered.size()) + " vault(s) wait for a decision (`vh cloud storage accept` or "
                       "`decline`)";
@@ -1035,56 +1227,89 @@ VaultEntry setSwitch(const Actor& actor, const unsigned int vaultId, const bool 
     auto r = d::requireRow(vault);
     if (r.state == "ejected") throw Conflict("vault '" + vault->name + "' left managed storage: it uses its own storage now");
     if (on) {
-        const auto link = db::query::cloud::Link::get();
-        if (!link || link->status != "linked" || d::accountKeyState(true) != "pinned" ||
-            !d::storageAvailable(d::DB::account()))
-            throw Refused("managed_storage_unavailable",
-                          "managed storage isn't available on this server (`vh cloud storage status` says why)");
+        d::requireAvailable();
         if (r.state == "moved")
             throw Conflict("vault '" + vault->name + "' was restored onto another server; this copy no longer syncs");
-    } else {
-        const bool hasBucket = r.state == "active" || r.state == "attaching" || r.state == "detaching" || r.state == "moved";
-        if (hasBucket && confirm != std::optional<std::string>(vault->name))
-            throw Invalid("switching managed storage off makes the vault local again; confirm with the vault's name ('" +
-                          vault->name + "')");
+        if (r.switch_state == "on") return d::entryOf(*vault, r);
+        // The console asks; `vh` or a paired device authorizes.
+        if (channel == Channel::Console) {
+            const auto pin = d::pinned();
+            if (!pin)
+                throw Refused("managed_storage_unavailable",
+                              "managed storage isn't available on this server (`vh cloud storage status` says why)");
+            auto e = d::entryOf(*vault, r);
+            e.request = d::request(actor, "vault", vault, *pin);
+            return e;
+        }
+        // A paired device's session approves it with its approval key; the host CLI is exempt by design.
+        auth::stepup::require(auth::stepup::Family::Keys, "cloud.storage.switch:" + std::to_string(vault->id));
+        d::switchOn(actor, r, d::who(actor) + " via " + d::channelName(channel),
+                    {{"authority", d::channelName(channel)}});
+        d::cancelPending(actor, "vault", vault->id, "switched on directly");
+        d::refreshOfferOpen();
+        wake();
+        return d::entryOf(*vault, r);
     }
-    const auto want = on ? "on" : "off";
-    if (r.switch_state != want) {
-        r.switch_state = want;
-        r.switch_by = "user:" + actor->name();
+    const bool hasBucket = r.state == "active" || r.state == "attaching" || r.state == "detaching" || r.state == "moved";
+    if (hasBucket && confirm != std::optional<std::string>(vault->name))
+        throw Invalid("switching managed storage off makes the vault local again; confirm with the vault's name ('" +
+                      vault->name + "')");
+    if (r.switch_state != "off") {
+        r.switch_state = "off";
+        r.switch_by = d::who(actor);
         r.switch_at = std::time(nullptr);
         r.next_attempt_at.reset();
         d::save(r);
-        d::auditActor(actor, "cloud.storage.switch", vault->id, {{"switch", want}},
-                      fmt::format("switched managed storage {} for vault {}", want, vault->id));
+        d::auditActor(actor, "cloud.storage.switch", vault->id, {{"switch", "off"}},
+                      fmt::format("switched managed storage off for vault {}", vault->id));
         wake();
     }
+    d::cancelPending(actor, "vault", vault->id, "switched off");
     return d::entryOf(*vault, r);
 }
 
 OfferResult acceptOffer(const Actor& actor, const std::optional<std::vector<unsigned int>>& vaults, const Channel channel) {
     namespace d = cloud_storage_ops_detail;
     d::requireStorage(actor, channel);
-    OfferResult out;
+    std::vector<std::pair<d::Row, std::shared_ptr<vault::model::Vault>>> chosen;
     for (auto r : d::DB::list()) {
         if (r.switch_state != "offered") continue;
         if (vaults && std::ranges::find(*vaults, r.vault_id) == vaults->end()) continue;
-        const auto vault = db::query::vault::Vault::getVault(r.vault_id);
+        auto vault = db::query::vault::Vault::getVault(r.vault_id);
         if (!vault) continue;
         d::requireVaultEdit(actor, vault);
-        r.switch_state = "on";
-        r.switch_by = "user:" + actor->name();
-        r.switch_at = std::time(nullptr);
-        d::save(r);
-        out.vaults.push_back(r.vault_id);
+        chosen.emplace_back(std::move(r), std::move(vault));
     }
     if (vaults)
         for (const auto id : *vaults)
-            if (std::ranges::find(out.vaults, id) == out.vaults.end())
+            if (std::ranges::none_of(chosen, [&](const auto& c) { return c.first.vault_id == id; }))
                 throw NotFound("vault " + std::to_string(id) + " isn't offered for managed storage");
-    const bool stillOffered = std::ranges::any_of(d::DB::list(), [](const d::Row& r) { return r.switch_state == "offered"; });
-    if (!stillOffered) d::DB::setOfferOpen(false);
-    out.offer_open = stillOffered;
+    OfferResult out;
+    // The console asks for each vault; `vh` or a paired device authorizes.
+    if (channel == Channel::Console) {
+        const auto pin = d::pinned();
+        if (!pin)
+            throw Refused("managed_storage_unavailable",
+                          "managed storage isn't available on this server (`vh cloud storage status` says why)");
+        for (const auto& [r, vault] : chosen) out.requests.push_back(d::request(actor, "vault", vault, *pin).id);
+        out.offer_open = std::ranges::any_of(d::DB::list(), [](const d::Row& r) { return r.switch_state == "offered"; });
+        return out;
+    }
+    if (channel == Channel::Device && !chosen.empty()) {
+        std::string target = "cloud.storage.offer.accept:";
+        for (std::size_t i = 0; i < chosen.size(); ++i) target += (i ? "," : "") + std::to_string(chosen[i].first.vault_id);
+        if (target.size() > auth::stepup::kMaxTargetLength)
+            throw Invalid("too many vaults for one approval: accept them in smaller groups (vault_ids)");
+        auth::stepup::require(auth::stepup::Family::Keys, target);
+    }
+    for (auto& [r, vault] : chosen) {
+        d::switchOn(actor, r, d::who(actor) + " via " + d::channelName(channel),
+                    {{"authority", d::channelName(channel)}, {"offer", true}});
+        d::cancelPending(actor, "vault", r.vault_id, "accepted directly");
+        out.vaults.push_back(r.vault_id);
+    }
+    d::refreshOfferOpen();
+    out.offer_open = std::ranges::any_of(d::DB::list(), [](const d::Row& r) { return r.switch_state == "offered"; });
     d::auditActor(actor, "cloud.storage.offer.accept", std::nullopt, {{"vaults", out.vaults}},
                   fmt::format("accepted managed storage for {} vault(s)", out.vaults.size()));
     wake();
@@ -1099,14 +1324,14 @@ OfferResult declineOffer(const Actor& actor, const std::optional<std::vector<uns
         if (r.switch_state != "offered") continue;
         if (vaults && std::ranges::find(*vaults, r.vault_id) == vaults->end()) continue;
         r.switch_state = "declined";
-        r.switch_by = "user:" + actor->name();
+        r.switch_by = d::who(actor);
         r.switch_at = std::time(nullptr);
         d::save(r);
+        d::cancelPending(actor, "vault", r.vault_id, "declined");
         out.vaults.push_back(r.vault_id);
     }
-    const bool stillOffered = std::ranges::any_of(d::DB::list(), [](const d::Row& r) { return r.switch_state == "offered"; });
-    if (!stillOffered) d::DB::setOfferOpen(false);
-    out.offer_open = stillOffered;
+    d::refreshOfferOpen();
+    out.offer_open = std::ranges::any_of(d::DB::list(), [](const d::Row& r) { return r.switch_state == "offered"; });
     d::auditActor(actor, "cloud.storage.offer.decline", std::nullopt, {{"vaults", out.vaults}},
                   fmt::format("declined managed storage for {} vault(s)", out.vaults.size()));
     return out;
@@ -1143,13 +1368,115 @@ EndedConfirmation confirmEnded(const Actor& actor, const Channel channel) {
             }))};
 }
 
-bool setNewVaultsDefault(const Actor& actor, const bool on, const Channel channel) {
+NewVaultsResult setNewVaultsDefault(const Actor& actor, const bool on, const Channel channel) {
     namespace d = cloud_storage_ops_detail;
     d::requireStorage(actor, channel);
-    d::DB::setNewVaults(on);
-    d::auditActor(actor, "cloud.storage.new_vaults", std::nullopt, {{"on", on}},
-                  fmt::format("set new vaults to {} managed storage by default", on ? "use" : "not use"));
-    return on;
+    if (!on) {
+        d::DB::setNewVaults(false);
+        d::cancelPending(actor, "new_vaults", std::nullopt, "turned off");
+        d::auditActor(actor, "cloud.storage.new_vaults", std::nullopt, {{"on", false}, {"channel", d::channelName(channel)}},
+                      "turned off managed storage for new vaults");
+        return {.new_vaults = false, .state = "off", .request = std::nullopt};
+    }
+    const auto pin = d::pinned();
+    if (!pin)
+        throw Conflict("the policy for new vaults is recorded against the pinned account recovery key: confirm it first "
+                       "(`vh cloud key confirm`)");
+    // The console asks; `vh` or a paired device authorizes.
+    if (channel == Channel::Console) {
+        const auto account = d::DB::account();
+        const auto state = d::policyState(account, pin);
+        if (state == "on") return {.new_vaults = true, .state = state, .request = std::nullopt};
+        auto req = d::request(actor, "new_vaults", nullptr, *pin);
+        return {.new_vaults = account && account->new_vaults, .state = state, .request = std::move(req)};
+    }
+    auth::stepup::require(auth::stepup::Family::Keys, "cloud.storage.new_vaults:" + pin->fingerprint);
+    const d::Consent consent{.by = d::who(actor), .at = d::now(), .channel = d::channelName(channel),
+                             .generation = pin->generation, .fingerprint = pin->fingerprint};
+    d::DB::setNewVaults(true, consent);
+    d::cancelPending(actor, "new_vaults", std::nullopt, "set directly");
+    d::auditActor(actor, "cloud.storage.new_vaults", std::nullopt,
+                  {{"on", true}, {"channel", consent.channel}, {"account_key_generation", consent.generation},
+                   {"account_key_fingerprint", consent.fingerprint}},
+                  fmt::format("turned on managed storage for new vaults, against account key generation {}",
+                              consent.generation));
+    return {.new_vaults = true, .state = "on", .request = std::nullopt};
+}
+
+Request approveRequest(const Actor& actor, const uint64_t requestId, const Channel channel) {
+    namespace d = cloud_storage_ops_detail;
+    d::requireStorage(actor, channel);
+    if (channel == Channel::Console)
+        throw Refused("storage_request_requires_device",
+                      "a managed storage request is approved with `vh cloud storage approve` on the server or from a "
+                      "paired device, never in the browser that asked");
+    const auto pin = d::pinned();
+    d::settleRequests(pin);
+    const auto row = d::DB::request(requestId);
+    if (!row) throw NotFound("no managed storage request " + std::to_string(requestId));
+    std::shared_ptr<vault::model::Vault> vault;
+    if (row->kind == "vault") {
+        vault = d::liveVault(*row->vault_id);
+        d::requireVaultEdit(actor, vault);
+        if (!vault->uid || vl::keykit::toBase32(*vault->uid) != row->vault_uid)
+            throw Conflict("request " + std::to_string(requestId) + " names another vault than vault " +
+                           std::to_string(vault->id) + " is now");
+    }
+    if (row->state != "pending")
+        throw Conflict(fmt::format("request {} is {}{}", requestId, row->state,
+                                   row->state == "void" ? ": another account key was pinned after it was made; ask again"
+                                   : row->state == "expired" ? ": ask again"
+                                                             : ""));
+    std::optional<d::Row> r;
+    if (vault) {
+        d::requireAvailable();
+        r = d::requireRow(vault);
+        if (r->state == "ejected")
+            throw Conflict("vault '" + vault->name + "' left managed storage: it uses its own storage now");
+        if (r->state == "moved")
+            throw Conflict("vault '" + vault->name + "' was restored onto another server; this copy no longer syncs");
+    }
+    // The exact request, its object and the account key it was made against (single use; the host CLI is exempt).
+    auth::stepup::require(auth::stepup::Family::Keys,
+                          fmt::format("cloud.storage.request.approve:{}:{}:{}", requestId,
+                                      vault ? "vault:" + std::to_string(vault->id) : std::string("new_vaults"),
+                                      row->account_key_fingerprint));
+    const auto by = d::who(actor) + " via " + d::channelName(channel);
+    if (!d::DB::resolveRequest(requestId, "approved", by, d::now(), std::nullopt))
+        throw Conflict("request " + std::to_string(requestId) + " was answered meanwhile");
+    const auto authority = fmt::format("{} (request {} from {})", by, requestId, row->requested_by);
+    if (vault) {
+        d::switchOn(actor, *r, authority,
+                    {{"authority", "request"}, {"request", requestId}, {"requested_by", row->requested_by},
+                     {"channel", d::channelName(channel)}});
+        d::refreshOfferOpen();
+        wake();
+    } else {
+        d::DB::setNewVaults(true, d::Consent{.by = authority, .at = d::now(), .channel = d::channelName(channel),
+                                             .generation = row->account_key_generation,
+                                             .fingerprint = row->account_key_fingerprint});
+    }
+    d::auditRequest(actor, "cloud.storage.request.approve", *row,
+                    fmt::format("approved managed storage request {} from {}", requestId, row->requested_by),
+                    {{"channel", d::channelName(channel)}});
+    return d::requestOf(*d::DB::request(requestId));
+}
+
+Request cancelRequest(const Actor& actor, const uint64_t requestId, const Channel channel) {
+    namespace d = cloud_storage_ops_detail;
+    d::requireStorage(actor, channel);
+    const auto row = d::DB::request(requestId);
+    if (!row) throw NotFound("no managed storage request " + std::to_string(requestId));
+    if (row->vault_id)
+        if (const auto vault = db::query::vault::Vault::getVault(*row->vault_id)) d::requireVaultEdit(actor, vault);
+    if (row->state != "pending" ||
+        !d::DB::resolveRequest(requestId, "cancelled", d::who(actor) + " via " + d::channelName(channel), d::now(),
+                               "cancelled"))
+        throw Conflict(fmt::format("request {} is {}", requestId, d::DB::request(requestId)->state));
+    d::auditRequest(actor, "cloud.storage.request.cancel", *row,
+                    fmt::format("cancelled managed storage request {}", requestId),
+                    {{"channel", d::channelName(channel)}, {"reason", "cancelled"}});
+    return d::requestOf(*d::DB::request(requestId));
 }
 
 Handoff billingHandoff(const Actor& actor, const std::string& kind, const std::optional<std::string>& plan,
@@ -1201,6 +1528,11 @@ TickResult tick(const bool force) {
         }
         const auto pin = d::pinned();
         out.pinned = pin.has_value();
+        try {
+            d::settleRequests(pin);   // expired requests, and those made against another account key
+        } catch (const std::exception& e) {
+            log::Registry::cloud()->warn("[CloudStorage] Settling requests failed: {}", e.what());
+        }
         if (!pin) return out;   // nothing runs until a person confirmed the account key on this server
 
         auto account = d::DB::account();
@@ -1252,7 +1584,21 @@ TickResult tick(const bool force) {
                      "managed storage became available on this link");
             account = d::DB::account();
         }
-        d::sweep(*account);
+        // A standing policy carried over from a release that recorded no consent keeps working, bound from now on to
+        // the account key pinned here (a later key suspends it until someone authorizes it again).
+        if (account->new_vaults && !account->new_vaults_consent &&
+            d::DB::recordCarriedConsent({.by = "system:upgrade", .at = d::now(), .channel = "upgrade",
+                                         .generation = pin->generation, .fingerprint = pin->fingerprint})) {
+            d::audit("cloud.storage.new_vaults", std::nullopt,
+                     {{"on", true}, {"channel", "upgrade"}, {"account_key_generation", pin->generation},
+                      {"account_key_fingerprint", pin->fingerprint}},
+                     fmt::format("the policy for new vaults, on before this release, is now bound to account key "
+                                 "generation {}",
+                                 pin->generation),
+                     ::vh::audit::Outcome::Info);
+            account = d::DB::account();
+        }
+        d::sweep(*account, *pin);
         const d::Ctx ctx{.link = *link, .overview = *overview, .fetchedAt = fetchedAt, .account = *account, .pin = *pin};
         try {
             d::stepReplicas(ctx);
@@ -1630,6 +1976,9 @@ void onUnlinked() noexcept {
                 d::save(r);
             }
         }
+        for (const auto& r : d::DB::voidRequests(std::nullopt, d::now(), "unlinked"))
+            d::auditRequest(std::nullopt, "cloud.storage.request.void", r,
+                            fmt::format("managed storage request {} is void: this server was unlinked", r.id));
         d::DB::clearAccount();
         std::scoped_lock cache(d::cacheMutex);
         d::cachedOverview.reset();
@@ -1686,6 +2035,12 @@ void setKeyProbeForTesting(std::optional<KeyProbe> probe) {
     d::keyProbe = std::move(probe);
 }
 
+void setClockForTesting(std::optional<Clock> clock) {
+    namespace d = cloud_storage_ops_detail;
+    std::scoped_lock lock(d::clockMutex);
+    d::testClock = paths::testMode ? std::move(clock) : std::nullopt;
+}
+
 // ---- JSON ----------------------------------------------------------------------------------------------------------------
 
 nlohmann::json toJson(const VaultEntry& v) {
@@ -1712,7 +2067,31 @@ nlohmann::json toJson(const VaultEntry& v) {
             {"active_at", opt(v.active_at)},
             {"moved_at", opt(v.moved_at)},
             {"ejected_at", opt(v.ejected_at)},
-            {"ended_at", opt(v.ended_at)}};
+            {"ended_at", opt(v.ended_at)},
+            {"request", v.request ? toJson(*v.request) : nlohmann::json(nullptr)}};
+}
+
+nlohmann::json toJson(const Request& r) {
+    const auto opt = [](const auto& x) { return x ? nlohmann::json(*x) : nlohmann::json(nullptr); };
+    return {{"id", r.id},
+            {"kind", r.kind},
+            {"vault_id", opt(r.vault_id)},
+            {"vault_name", opt(r.vault_name)},
+            {"requested_by", r.requested_by},
+            {"requested_at", r.requested_at},
+            {"expires_at", r.expires_at},
+            {"account_key_generation", r.account_key_generation},
+            {"account_key_fingerprint", r.account_key_fingerprint},
+            {"state", r.state},
+            {"resolved_by", opt(r.resolved_by)},
+            {"resolved_at", opt(r.resolved_at)},
+            {"reason", opt(r.reason)},
+            {"approve", r.approve}};
+}
+
+nlohmann::json toJson(const NewVaultsResult& r) {
+    return {{"new_vaults", r.new_vaults}, {"state", r.state},
+            {"request", r.request ? toJson(*r.request) : nlohmann::json(nullptr)}};
 }
 
 nlohmann::json toJson(const Status& s) {
@@ -1721,6 +2100,8 @@ nlohmann::json toJson(const Status& s) {
     for (const auto& v : s.vaults) vaults.push_back(toJson(v));
     auto offered = nlohmann::json::array();
     for (const auto& v : s.offered) offered.push_back(toJson(v));
+    auto requests = nlohmann::json::array();
+    for (const auto& r : s.requests) requests.push_back(toJson(r));
     return {{"linked", s.linked},
             {"account_key", s.account_key},
             {"available", s.available},
@@ -1733,6 +2114,16 @@ nlohmann::json toJson(const Status& s) {
             {"cause", opt(s.cause)},
             {"managed_local_bytes", s.managed_local_bytes},
             {"new_vaults", s.new_vaults},
+            {"new_vaults_state", s.new_vaults_state},
+            {"new_vaults_policy",
+             s.new_vaults_policy
+                 ? nlohmann::json{{"set_by", s.new_vaults_policy->set_by}, {"set_at", s.new_vaults_policy->set_at},
+                                  {"channel", s.new_vaults_policy->channel},
+                                  {"account_key_generation", s.new_vaults_policy->account_key_generation},
+                                  {"account_key_fingerprint", s.new_vaults_policy->account_key_fingerprint}}
+                 : nlohmann::json(nullptr)},
+            {"new_vaults_request", s.new_vaults_request ? toJson(*s.new_vaults_request) : nlohmann::json(nullptr)},
+            {"requests", requests},
             {"offer_open", s.offer_open},
             {"offered", offered},
             {"vaults", vaults},
@@ -1751,7 +2142,9 @@ nlohmann::json toJson(const EndedConfirmation& e) {
             {"vaults", e.vaults}};
 }
 
-nlohmann::json toJson(const OfferResult& r) { return {{"vaults", r.vaults}, {"offer_open", r.offer_open}}; }
+nlohmann::json toJson(const OfferResult& r) {
+    return {{"vaults", r.vaults}, {"requests", r.requests}, {"offer_open", r.offer_open}};
+}
 
 nlohmann::json toJson(const Handoff& h) {
     return {{"kind", h.kind}, {"url", h.url},
