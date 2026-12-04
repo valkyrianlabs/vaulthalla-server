@@ -84,7 +84,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 - `release.yml` (tag `v*`, or `workflow_dispatch` with `ref` + `publish: dry-run|publish`):
   `release-check` (`vlr check --release --tag`, `vlr version check`) → `contracts-verify`, `web-verify` (typecheck/lint/colors
   only, no build), `docs-validate` → `release-artifacts` (`vlr prepare --record release/meta/prepare.json`, `build-deb`
-  (its pre_build is the release's only web build), `pnpm --dir web budgets`, `check_build_flags.py release/build-deb.log`, `checksums`, `validate-artifacts`; uploads `release/`) → `publish-debian` → `github-release` →
+  (its pre_build is the release's only web build), `pnpm --dir web budgets`, `check_build_flags.py release/build-deb.log`, `checksums`, `validate-artifacts`; uploads `release/`) → `sign` → `publish-debian` → `github-release` →
   `finalize`; `docs-publish` needs only `docs-validate` + `publish-debian`.
   - Every downstream job re-runs `vlr prepare` (deterministic: dates come from the release commit) and downloads the
     artifact; `finalize` passes `--record` so it persists exactly what was built and published.
@@ -108,10 +108,13 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
     `release-artifacts`, on GitHub-hosted `ubuntu-24.04` in the environment `release` (deployable from `v*` tags only;
     secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). It runs
     vl-release from a checkout pinned to the v0.8.0 commit with `/usr/bin/python3` + `python3-cryptography`, and uploads
-    `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). `github-release` needs `sign` (success or
-    skipped), downloads the signature into `release/` when signing is on, and `vlr github-release` refuses to publish
-    unless it verifies with a key pinned in `release.toml`. The macOS `.pkg` is outside `SHA256SUMS`. Until the
-    `[signing]` block is added, `sign` is skipped and the release behaves as before.
+    `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). Every publishing job needs `sign`:
+    `publish-debian` and `macos-publish-pkg` run only after it succeeded (a skipped `sign` is accepted only when
+    `release-check` reports no `[signing]`), and `github-release` (success or skipped) downloads the signature into
+    `release/` when signing is on, where `vlr github-release` refuses to publish unless it verifies with a key pinned
+    in `release.toml`. `vlr publish-deb` does not read the signature, so the job order is what places APT publication
+    after it. The macOS `.pkg` is outside `SHA256SUMS`. Without `[signing]`, `sign` is skipped and publication runs
+    as before.
   - `finalize` (`contents: write`): `vlr finalize` commits the promoted `debian/changelog` + `RELEASE_NOTES.md` and the
     cleared `_NEXT` files onto `main` (a no-op if `main` already records the version). `main` has the ruleset
     "Core-Maintainer Only - Push Main" (pull request required; bypass: org admins and the repo admin role; checked
