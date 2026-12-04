@@ -1,7 +1,25 @@
 # Agent instructions
 
 `CLAUDE.md` is the full project guide (map, commands, hard rules, conventions); every rule there applies to any agent
-working in this repository. This file states the rule that is checked on every push, and points to the compatibility policy every change follows.
+working in this repository. This file states the rule that is checked on every push, and points to the declaration and
+the compatibility policy every change follows.
+
+## Cryptographic sovereignty
+
+`DECLARATION_OF_SOVEREIGN_INTENT.md` is binding, and it decides the questions you would otherwise decide by default.
+*Vox Populi, Vox Vaulthalla*: the voice of the people is the voice of Vaulthalla.
+
+> Our objective remains cryptographic sovereignty, not CNSA compliance or adoption of algorithms merely because an
+> institutional authority recommends them.
+>
+> Minimize direct dependencies on government-selected cryptographic parameters and agency-designed primitives wherever
+> practical. Retain mature, independently developed cryptography regardless of subsequent government standardization.
+
+In practice: compliance or an authority's recommendation is never the reason for a cryptographic choice; prefer
+independently designed, publicly analysed cryptography with explained parameters; keep sound mathematics whoever
+standardized it; infer nothing without documented evidence; use published constructions only; record forced
+dependencies as named exceptions; never downgrade silently; and change no existing algorithm, default, key custody or
+trust boundary on your own initiative. Read the declaration before any work that touches cryptography.
 
 ## Compatibility policy
 
