@@ -1,3 +1,46 @@
+vaulthalla (1.33.0-1) unstable; urgency=high
+
+  * Web console: every page sends a per-request Content-Security-Policy from
+    middleware.ts (src/lib/csp.ts): script-src 'self' 'nonce-…'
+    'strict-dynamic' 'wasm-unsafe-eval', object-src 'none', base-uri 'self',
+    form-action 'self', frame-ancestors 'none', connect-src limited to the
+    page's origin and its socket. The root layout renders per request so
+    Next.js can stamp the nonce; next.config.ts sends frame-ancestors only for
+    paths the middleware skips.
+  * Managed storage: console enrollment requests (migration 179
+    `cloud_storage_request`; ws `cloud.storage.request.approve` and `.cancel`;
+    `vh cloud storage approve|cancel`; capabilities
+    `cloud.storage.enrollment_requests` and
+    `cloud.storage.enrollment_device_approval`). Approve or cancel on the host,
+    or from a paired device with a signature bound to the action, request,
+    vault or policy and pinned account key. Requests expire after 72 hours and
+    are void when another account key is pinned. `cloud.storage.switch` on,
+    `.offer.accept` and `.new_vaults` on ask for a device signature from a
+    paired device and record a request from the console.
+  * Managed storage: `cloud_storage_account.new_vaults` defaults to FALSE for
+    new configurations; turning it on records its consent (`new_vaults_by`,
+    `_at`, `_channel`, `_generation`, `_fingerprint`) and another pinned
+    account key suspends it. Migration 179 leaves existing rows unchanged; a
+    carried-over policy is bound to the pinned key on the service's first pass.
+  * Account recovery policy: a newer verified policy that names a recipient the
+    accepted policy doesn't is stored in `cloud_account_policy_waiting`
+    (migration 180). A super admin approves it with
+    `vh cloud key confirm-policy <sha256> <deployment-id>` or from a paired
+    device with `cloud.key.policy.confirm` and a signature bound to the
+    deployment, policy sequence and digest. Immediate withdrawals remain
+    effective until a policy authorizes the recipient again. The waiting row is
+    re-verified against the pin on every read. `cloud.key.status` gains
+    `waiting_policy`; health `cloud_account_key` gains
+    `cloud_recovery_policy_pending`; audit `cloud.policy.pending`,
+    `cloud.policy.confirm`, `cloud.policy.dropped`.
+  * Device listener, relayed streams and server links: the TLS 1.3 group list
+    is exactly X25519MLKEM768 then X25519 where the runtime OpenSSL offers the
+    hybrid group, X25519 alone on OpenSSL 3.0 (set explicitly); the P-256,
+    P-384, P-521, X448 and FFDHE groups are no longer offered. A context whose
+    groups cannot be set is not built.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Sat, 05 Dec 2026 23:08:49 +0000
+
 vaulthalla (1.32.0-1) unstable; urgency=high
 
   * Account recovery key: a signed rotation is verified and stored refused

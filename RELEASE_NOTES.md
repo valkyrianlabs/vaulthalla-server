@@ -1,5 +1,24 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.33.0 -->
+## 1.33.0 — Managed storage enrollment approved on the server, confirmed recovery recipients, a console content policy
+
+_Released 2026-12-05_
+
+- Adding a recovery recipient to an account policy waits for a super admin's confirmation on each linked server. The local CLI takes the policy SHA-256 and deployment id shown by `vh cloud key status`. A paired device can submit a signed confirmation for the same policy, with each server checking its paired user's permissions independently. Recipients removed from the policy are withdrawn immediately, and restoring one requires confirmation.
+
+- The device listener, relayed streams and links between servers now offer only the key exchange groups Vaulthalla's own clients use: `X25519MLKEM768` then `X25519` where the server's OpenSSL offers the hybrid group (OpenSSL 3.5 and later), and `X25519` alone on OpenSSL 3.0, set explicitly instead of taking OpenSSL's or `openssl.cnf`'s defaults. Vaulthalla Desktop, the Cloud portal and other Vaulthalla servers all offer `X25519` and connect as before; a client offering only another group (`secp256r1`, `secp384r1`, `secp521r1`, `X448`, `ffdhe2048`, `ffdhe3072`) is now refused. Nothing to do on upgrade.
+
+### Web console
+
+- Every web console page now sends a full `Content-Security-Policy` from the console itself, whatever reverse proxy is in front: scripts run only with a nonce that is new for every response (`script-src 'self' 'nonce-…' 'strict-dynamic' 'wasm-unsafe-eval'`, with no `'unsafe-inline'` or `'unsafe-eval'`), plus `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, and same-origin sources for everything else (the console's own WebSocket included). `'wasm-unsafe-eval'` lets the 3D model viewer compile its bundled Draco and meshopt decoders; it does not allow `eval()`. Pages are now rendered for each request instead of being served prerendered, so each one can carry its nonce. The public Lockbox page keeps its stricter policy. Nothing to do on upgrade. If you run your own reverse proxy and it sets a `Content-Security-Policy` header of its own, a browser enforces both policies, so keep yours to directives such as `frame-ancestors` or drop it.
+
+### Managed storage
+
+- To turn on managed storage in the web console, request it for a vault, an offer of existing vaults or the policy for new vaults. Answer it with `vh cloud storage approve <request>` or `vh cloud storage cancel <request>` on the server. A paired device can also answer with its registered approval key. A request expires after 72 hours and is void if another account recovery key is pinned. `vh cloud storage status` lists pending requests.
+- Managed storage for new vaults is now off for a server linked from this release on. Turning it on records who did, when, and against which pinned account recovery key; if another key is pinned later, it is suspended (new vaults are offered instead) until someone turns it on again.
+- Upgrading changes no vault: every vault keeps its managed-storage switch and state, and the setting for new vaults keeps its value. Where it was on, it keeps working and is bound to the account recovery key pinned when the server first runs after the upgrade. Nothing to do on upgrade.
+
 <!-- vl-release:entry version=1.32.0 -->
 ## 1.32.0 — Confirmed key rotations, a software TPM off the network, signed release checksums
 

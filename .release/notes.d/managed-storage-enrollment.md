@@ -1,5 +1,0 @@
-## Managed storage
-
-- To turn on managed storage in the web console, request it for a vault, an offer of existing vaults or the policy for new vaults. Answer it with `vh cloud storage approve <request>` or `vh cloud storage cancel <request>` on the server. A paired device can also answer with its registered approval key. A request expires after 72 hours and is void if another account recovery key is pinned. `vh cloud storage status` lists pending requests.
-- Managed storage for new vaults is now off for a server linked from this release on. Turning it on records who did, when, and against which pinned account recovery key; if another key is pinned later, it is suspended (new vaults are offered instead) until someone turns it on again.
-- Upgrading changes no vault: every vault keeps its managed-storage switch and state, and the setting for new vaults keeps its value. Where it was on, it keeps working and is bound to the account recovery key pinned when the server first runs after the upgrade. Nothing to do on upgrade.
