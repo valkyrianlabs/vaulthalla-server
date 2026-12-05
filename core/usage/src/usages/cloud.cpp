@@ -118,7 +118,8 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
     status->effect = CommandEffect::Read;
     status->aliases = {"status"};
     status->description = "The pinned key (generation, fingerprint, who confirmed it), a key waiting for confirmation, "
-                          "the accepted recovery policy and the vaults it covers, and the last check. Public values only.";
+                          "the accepted recovery policy, a newer policy waiting for confirmation (the recipients it adds "
+                          "and drops, its fingerprint), the vaults it covers, and the last check. Public values only.";
     status->optional_flags = {jsonFlag};
     status->examples = {{"vh cloud key status", "Show the account recovery key."},
                         {"vh cloud key status --json", "The same as JSON."}};
@@ -135,11 +136,26 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
     confirm->examples = {{"vh cloud key confirm 3f2a-91c0-77d4-0b1e-5c6d-8e9f-a0b1-c2d3",
                           "Pin the account recovery key with this fingerprint."}};
 
+    auto confirmPolicy = build(self);
+    confirmPolicy->effect = CommandEffect::Write;
+    confirmPolicy->aliases = {"confirm-policy"};
+    confirmPolicy->description = "Accept the account's waiting recovery policy: a newer signed policy that names "
+                                 "recipients the accepted one doesn't. Compare the recipients `vh cloud key status` "
+                                 "lists with the ones Vaulthalla Desktop or your account page shows, then give the "
+                                 "policy's complete SHA-256 and this server's deployment id. Until then no vault key is wrapped to them; recipients it drops "
+                                 "are revoked at once. A mismatch accepts nothing. Super admins only.";
+    confirmPolicy->positionals = {Positional::Same("sha256", "The waiting policy's complete SHA-256 from `vh cloud key status`"),
+                                  Positional::Same("deployment-id", "This server's deployment id from `vh cloud key status`")};
+    confirmPolicy->optional_flags = {jsonFlag};
+    confirmPolicy->examples = {{"vh cloud key confirm-policy <sha256> <deployment-id>",
+                                "Accept the waiting recovery policy on the selected deployment."}};
+
     auto refresh = build(self);
     refresh->effect = CommandEffect::Write;
     refresh->aliases = {"refresh", "check"};
     refresh->description = "Fetch and verify the account recovery key and recovery policy now (the server also checks "
-                           "daily). A newer key generation, a signed rotation included, waits for a confirmation.";
+                           "daily). A newer key generation, a signed rotation included, waits for a confirmation, and so "
+                           "does a policy that names a new recipient.";
     refresh->optional_flags = {jsonFlag};
     refresh->examples = {{"vh cloud key refresh", "Check the account recovery key now."}};
 
@@ -150,7 +166,7 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
                           "confirmation again. Refused while a vault holds a recovery grant that rests on it.";
     forget->examples = {{"vh cloud key forget", "Forget the pin."}};
 
-    cmd->subcommands = {status, confirm, refresh, forget};
+    cmd->subcommands = {status, confirm, confirmPolicy, refresh, forget};
     cmd->examples = {{"vh cloud key status", "Show the pinned key."}};
     return cmd;
 }

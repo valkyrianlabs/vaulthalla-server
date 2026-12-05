@@ -46,9 +46,12 @@ using db::query::cloud::AccountKeyRow;
 using db::query::cloud::AccountKeys;
 using db::query::cloud::Link;
 using db::query::cloud::LinkRow;
+using db::query::cloud::PoliciesWaiting;
+using db::query::cloud::PolicyWaitingRow;
 using Grants = db::query::vault::RecoveryGrants;
 
 constexpr const char* kSystemActor = "system:cloud";
+constexpr const char* kSourceCloud = "Vaulthalla Cloud";
 
 std::mutex checkMutex;  // one check at a time: the background service, the CLI and a confirmation
 
@@ -150,6 +153,7 @@ void copyFloor(AccountKeyRow& to, const AccountKeyRow& from) {
     to.policy_sha256 = from.policy_sha256;
     to.policy = from.policy;
     to.policy_signature = from.policy_signature;
+    to.policy_withdrawals = from.policy_withdrawals;
 }
 
 std::shared_ptr<storage::Engine> engineFor(const unsigned int vaultId) {
@@ -258,10 +262,84 @@ struct Applied {
     unsigned revoked{};
 };
 
+account::PolicyFloor floorOfRow(const AccountKeyRow& pinned) {
+    return {.sequence = pinned.policy_sequence, .hash = pinned.policy_sha256.value_or(account::Digest{})};
+}
+
+// The accepted policy's recipients (the floor on the pinned row) by hex recipient id; empty when there is none.
+std::map<std::string, std::string> floorRecipients(const AccountKeyRow& pinned) {
+    std::map<std::string, std::string> out;
+    if (!pinned.policy || pinned.policy_sequence == 0) return out;
+    for (const auto& r : account::parsePolicy(*pinned.policy).recipients)
+        if (!pinned.policy_withdrawals.contains(vl::keykit::base64UrlEncode(r.x25519_public)))
+            out.emplace(hexOf(r.recipientId()), r.label);
+    return out;
+}
+
+// What a confirmation decides: the recipients a policy names that the accepted policy doesn't. Each would become a
+// new decryption path for every covered vault.
+std::vector<PolicyRecipient> additions(const account::RecoveryPolicy& policy, const AccountKeyRow& pinned) {
+    const auto floor = floorRecipients(pinned);
+    std::vector<PolicyRecipient> out;
+    for (const auto& r : policy.recipients)
+        if (const auto id = hexOf(r.recipientId()); !floor.contains(id))
+            out.push_back({.recipient_id = id, .label = r.label});
+    return out;
+}
+
+// A policy's fingerprint, what a person types to confirm it: the first 16 bytes of its SHA-256, written like a key
+// fingerprint (eight groups of four hex digits).
+std::string policyFingerprint(const account::Digest& hash) {
+    account::Fingerprint fp{};
+    std::copy_n(hash.begin(), fp.size(), fp.begin());
+    return account::fingerprintText(fp);
+}
+
+Policy policyOf(const account::RecoveryPolicy& parsed, const account::Digest& sha256) {
+    Policy policy{.sequence = parsed.sequence, .generation = parsed.generation, .sha256 = hexOf(sha256),
+                  .issued_at = parsed.issued_at, .recipients = {}};
+    for (const auto& recipient : parsed.recipients)
+        policy.recipients.push_back({.recipient_id = hexOf(recipient.recipientId()), .label = recipient.label});
+    return policy;
+}
+
+struct Waiting {
+    PolicyWaitingRow row;
+    account::VerifiedPolicy verified;
+};
+
+// The account's waiting policy, verified again against the MAC-checked pin and above its floor (the stored row is
+// untrusted). nullopt when there is none or it no longer verifies: another generation is pinned now, the floor reached
+// its sequence, or the row was changed. The next check drops such a row (dropStaleWaiting).
+std::optional<Waiting> waitingPolicy(const AccountKeyRow& pinned) {
+    auto row = PoliciesWaiting::get(pinned.account_public_id);
+    if (!row) return std::nullopt;
+    try {
+        auto v = account::verifyPolicy({.policy = row->policy, .signature = row->policy_signature},
+                                       account::parseStatement(pinned.statement));
+        if (v.hash != row->policy_sha256 || v.policy.sequence != row->sequence) return std::nullopt;
+        if (account::compareToFloor(v, floorOfRow(pinned)) != account::SequenceVerdict::Newer) return std::nullopt;
+        return Waiting{.row = std::move(*row), .verified = std::move(v)};
+    } catch (const account::Error&) {
+        return std::nullopt;
+    }
+}
+
+void dropStaleWaiting(const AccountKeyRow& pinned) {
+    const auto row = PoliciesWaiting::get(pinned.account_public_id);
+    if (!row || waitingPolicy(pinned)) return;
+    PoliciesWaiting::remove(pinned.account_public_id);
+    audit("cloud.policy.dropped", ::vh::audit::Outcome::Info, nullptr,
+          {{"sequence", row->sequence}, {"generation", row->generation}},
+          fmt::format("the recovery policy {} that waited for a confirmation no longer verifies against the pinned "
+                      "account key (generation {}) and its floor; it was dropped, nothing was applied from it",
+                      row->sequence, pinned.generation));
+}
+
 // Makes one vault's policy grants equal the pinned row's accepted policy. A vault is covered while it holds an active
 // account-key grant: only then are recipients added. Policy grants of a vault no longer covered are still revoked
-// when the policy drops them.
-Applied applyToVault(const unsigned int vaultId, const AccountKeyRow& pinned) {
+// when the policy drops them. The authenticated withdrawals restrict the accepted set while a policy waits.
+Applied applyToVault(const unsigned int vaultId, const AccountKeyRow& pinned, const std::optional<Waiting>& waiting) {
     Applied out;
     if (!pinned.policy || pinned.policy_sequence == 0) return out;
     const auto policy = account::parsePolicy(*pinned.policy);
@@ -271,17 +349,19 @@ Applied applyToVault(const unsigned int vaultId, const AccountKeyRow& pinned) {
         std::ranges::any_of(active, [](const auto& g) { return g.account_policy_sequence.has_value(); });
     if (!covered && !hasPolicyGrants) return out;
     std::map<std::string, const account::PolicyRecipient*> desired;
-    for (const auto& r : policy.recipients) desired[hexOf(r.recipientId())] = &r;
-    const auto by = fmt::format("account_policy:{}", policy.sequence);
+    for (const auto& r : policy.recipients)
+        if (!pinned.policy_withdrawals.contains(vl::keykit::base64UrlEncode(r.x25519_public)))
+            desired[hexOf(r.recipientId())] = &r;
     for (const auto& g : active) {
         if (!g.account_policy_sequence || desired.contains(g.recipient_id)) continue;
-        if (!Grants::revoke(vaultId, g.grant_id, by)) continue;
+        const auto sequence = waiting ? waiting->verified.policy.sequence : policy.sequence;
+        if (!Grants::revoke(vaultId, g.grant_id, fmt::format("account_policy:{}", sequence))) continue;
         ++out.revoked;
         audit("vault.recovery.recipient.revoke", ::vh::audit::Outcome::Success, nullptr,
               {{"grant_id", g.grant_id}, {"recipient_id", g.recipient_id}, {"automatic", true},
-               {"account_policy_sequence", policy.sequence}, {"vault_id", vaultId}},
+               {"account_policy_sequence", sequence}, {"vault_id", vaultId}},
               fmt::format("vault {}: recovery recipient {} revoked, the account's recovery policy {} no longer lists it",
-                          vaultId, g.grant_id, policy.sequence));
+                          vaultId, g.grant_id, sequence));
     }
     if (covered) {
         std::set<std::string> present;
@@ -319,9 +399,10 @@ std::vector<unsigned int> managedVaults() {
 
 Applied applyEverywhere(const AccountKeyRow& pinned) {
     Applied total;
+    const auto waiting = waitingPolicy(pinned);
     for (const auto id : managedVaults()) {
         try {
-            const auto a = applyToVault(id, pinned);
+            const auto a = applyToVault(id, pinned, waiting);
             total.added += a.added;
             total.revoked += a.revoked;
         } catch (const std::exception& e) {
@@ -337,8 +418,10 @@ void policyRefused(const std::string& reason, const std::string& detail) {
           "the account's recovery policy was refused (" + reason + "): " + detail + "; nothing changed");
 }
 
-// The policy the cloud served, against the pinned row's floor. Returns the pinned row as it now is.
-AccountKeyRow acceptPolicy(const nlohmann::json& p, AccountKeyRow pinned) {
+// The policy the cloud served (or a manifest root carried: `source`), against the pinned row's floor. One that names a
+// recipient the floor doesn't is stored waiting for a person (confirmPolicy), and the recipients it drops are revoked
+// now; any other newer policy becomes the floor. Returns the pinned row as it now is.
+AccountKeyRow acceptPolicy(const nlohmann::json& p, AccountKeyRow pinned, const std::string& source) {
     if (!p.is_object() || !p.contains("policy") || !p["policy"].is_string()) {
         policyRefused("bad_answer", "the policy isn't text");
         return pinned;
@@ -373,20 +456,76 @@ AccountKeyRow acceptPolicy(const nlohmann::json& p, AccountKeyRow pinned) {
             return pinned;
         case account::SequenceVerdict::Newer: break;
     }
+    // Against a policy already waiting: the same one changes nothing; an older one, or another under its sequence, is
+    // refused as it would be against the floor.
+    if (const auto waiting = waitingPolicy(pinned)) {
+        switch (account::compareToFloor(v, account::floorOf(waiting->verified))) {
+            case account::SequenceVerdict::Unchanged: return pinned;
+            case account::SequenceVerdict::Older:
+                policyRefused("rollback", "sequence " + std::to_string(v.policy.sequence) + " is below the waiting " +
+                                              std::to_string(waiting->verified.policy.sequence));
+                return pinned;
+            case account::SequenceVerdict::Conflict:
+                policyRefused("conflict", "sequence " + std::to_string(v.policy.sequence) +
+                                              " is waiting for a confirmation with other bytes");
+                return pinned;
+            case account::SequenceVerdict::Newer: break;
+        }
+    }
+    const auto fingerprint = policyFingerprint(v.hash);
+    if (const auto added = additions(v.policy, pinned); !added.empty()) {
+        // New recipients: nothing is wrapped to them until a super admin confirms this policy, as with a newer key.
+        if (pinned.policy) {
+            const auto accepted = account::parsePolicy(*pinned.policy);
+            auto withdrawals = pinned.policy_withdrawals;
+            for (const auto& recipient : accepted.recipients) {
+                const auto key = vl::keykit::base64UrlEncode(recipient.x25519_public);
+                if (withdrawals.contains(key)) continue;
+                if (std::ranges::none_of(v.policy.recipients, [&](const account::PolicyRecipient& candidate) {
+                        return candidate.x25519_public == recipient.x25519_public;
+                    }))
+                    withdrawals += key + '\n';
+            }
+            if (withdrawals != pinned.policy_withdrawals) {
+                pinned.policy_withdrawals = std::move(withdrawals);
+                seal(pinned);
+                AccountKeys::put({pinned});
+            }
+        }
+        PoliciesWaiting::put({.account_public_id = pinned.account_public_id, .generation = pinned.generation,
+                              .sequence = v.policy.sequence, .policy_sha256 = v.hash, .policy = text,
+                              .policy_signature = *signature, .source = source, .stored_at = 0});
+        const auto applied = applyEverywhere(pinned);  // what it drops is revoked now
+        auto addedJson = nlohmann::json::array();
+        for (const auto& r : added) addedJson.push_back({{"recipient_id", r.recipient_id}, {"label", r.label}});
+        audit("cloud.policy.pending", ::vh::audit::Outcome::Info, nullptr,
+              {{"sequence", v.policy.sequence}, {"generation", v.policy.generation},
+               {"recipients", v.policy.recipients.size()}, {"added", addedJson}, {"revoked", applied.revoked},
+               {"policy_sha256", hexOf(v.hash)}, {"fingerprint", fingerprint}, {"source", source}},
+              fmt::format("the account's recovery policy {} from {} (generation {}) names {} recipient(s) the accepted "
+                          "policy doesn't; nothing is wrapped to them until a super admin confirms fingerprint {} (`vh "
+                          "cloud key confirm-policy`); {} grant(s) of recipients it drops revoked", v.policy.sequence,
+                          source, v.policy.generation, added.size(), fingerprint, applied.revoked));
+        return pinned;
+    }
+    // No new recipient (a removal, a label, a new sequence or signing generation): accepted on its own, and a policy
+    // that waited is superseded by it.
     pinned.policy_sequence = v.policy.sequence;
     pinned.policy_sha256 = v.hash;
     pinned.policy = text;
     pinned.policy_signature = *signature;
+    pinned.policy_withdrawals.clear();
     seal(pinned);
     AccountKeys::put({pinned});
+    PoliciesWaiting::remove(pinned.account_public_id);
     const auto applied = applyEverywhere(pinned);
     audit("cloud.policy.accepted", ::vh::audit::Outcome::Success, nullptr,
           {{"sequence", v.policy.sequence}, {"generation", v.policy.generation},
            {"recipients", v.policy.recipients.size()}, {"added", applied.added}, {"revoked", applied.revoked},
-           {"policy_sha256", hexOf(v.hash)}},
-          fmt::format("accepted the account's recovery policy {} (generation {}, {} recipient(s)): {} grant(s) added, {} "
-                      "revoked", v.policy.sequence, v.policy.generation, v.policy.recipients.size(), applied.added,
-                      applied.revoked));
+           {"policy_sha256", hexOf(v.hash)}, {"source", source}, {"confirmed_by", nullptr}},
+          fmt::format("accepted the account's recovery policy {} from {} (generation {}, {} recipient(s), none new): {} "
+                      "grant(s) added, {} revoked", v.policy.sequence, source, v.policy.generation,
+                      v.policy.recipients.size(), applied.added, applied.revoked));
     return pinned;
 }
 
@@ -527,17 +666,20 @@ void process(const nlohmann::json& body, const std::string& publicId) {
     if (!checked.ok() || !checked.pinned()) return;
     auto current = *checked.pinned();
     (void)regrant(checked, current);
-    if (body.contains("policy") && !body["policy"].is_null()) current = acceptPolicy(body["policy"], current);
+    dropStaleWaiting(current);
+    if (body.contains("policy") && !body["policy"].is_null())
+        current = acceptPolicy(body["policy"], current, kSourceCloud);
     (void)applyEverywhere(current);
 }
 
 bool offerPolicyImpl(const std::string& policy, const std::string& signature, const std::string& source) {
     const auto row = linkedRow();
     if (!row || !row->account_public_id) return false;
+    std::scoped_lock lock(checkMutex);
     const auto checked = ::vh::cloud::pin::load(*row->account_public_id);
     if (!checked.ok() || !checked.pinned()) return false;
     const auto before = checked.pinned()->policy_sequence;
-    const auto after = acceptPolicy({{"policy", policy}, {"signature", signature}}, *checked.pinned());
+    const auto after = acceptPolicy({{"policy", policy}, {"signature", signature}}, *checked.pinned(), source);
     if (after.policy_sequence > before)
         log::Registry::crypto()->info("[ops::cloud_keys] accepted the account's recovery policy {} from {}",
                                       after.policy_sequence, source);
@@ -549,6 +691,7 @@ Status build() {
     const auto row = linkedRow();
     if (!row) return s;
     s.account_public_id = row->account_public_id;
+    s.deployment_id = row->deployment_id;
     s.checked_at = row->key_checked_at;
     s.check = row->key_check;
     s.check_detail = row->key_check_detail;
@@ -565,15 +708,23 @@ Status build() {
         s.pinned = generationOf(*p);
         if (p->policy && p->policy_sha256) {
             try {
-                const auto parsed = account::parsePolicy(*p->policy);
-                Policy pol{.sequence = parsed.sequence, .generation = parsed.generation, .sha256 = hexOf(*p->policy_sha256),
-                           .issued_at = parsed.issued_at, .recipients = {}};
-                for (const auto& r : parsed.recipients)
-                    pol.recipients.push_back({.recipient_id = hexOf(r.recipientId()), .label = r.label});
-                s.policy = std::move(pol);
+                s.policy = policyOf(account::parsePolicy(*p->policy), *p->policy_sha256);
             } catch (const account::Error&) {
             }
         }
+        if (checked.ok())
+            if (const auto w = waitingPolicy(*p)) {
+                WaitingPolicy wp{.policy = policyOf(w->verified.policy, w->verified.hash),
+                                 .fingerprint = policyFingerprint(w->verified.hash),
+                                 .added = additions(w->verified.policy, *p), .removed = {}, .source = w->row.source,
+                                 .stored_at = w->row.stored_at};
+                std::set<std::string> listed;
+                for (const auto& r : wp.policy.recipients) listed.insert(r.recipient_id);
+                if (s.policy)
+                    for (const auto& r : s.policy->recipients)
+                        if (!listed.contains(r.recipient_id)) wp.removed.push_back(r);
+                s.waiting_policy = std::move(wp);
+            }
     }
     if (const auto* w = checked.waiting()) s.waiting = generationOf(*w);
 
@@ -606,8 +757,15 @@ Status build() {
                       "Vaulthalla Desktop or your account page shows, then `vh cloud key confirm <fingerprint>`";
     } else if (s.pinned) {
         s.state = "pinned";
-        if (s.offline_copy == "none")
+        if (s.waiting_policy) {
+            s.issue = "cloud_recovery_policy_pending";
+            const auto& w = *s.waiting_policy;
+            s.next_step = "the account's recovery policy " + std::to_string(w.policy.sequence) + " adds " +
+                          std::to_string(w.added.size()) + " recipient(s): compare them with the ones Vaulthalla "
+                          "Desktop or your account page lists, then confirm from Desktop or `vh cloud key confirm-policy`";
+        } else if (s.offline_copy == "none") {
             s.next_step = "no offline copy of the recovery key is recorded: export it from Vaulthalla Desktop";
+        }
     } else if (s.waiting) {
         s.state = "pending";
         s.next_step = "compare the fingerprint with the one Vaulthalla Desktop or your account page shows, then "
@@ -746,9 +904,99 @@ Confirmed confirm(const Actor& actor, const std::string& input, const Channel ch
     checked = ::vh::cloud::pin::load(*row->account_public_id);
     if (checked.ok() && checked.pinned()) {
         out.vaults = regrant(checked, *checked.pinned());
+        dropStaleWaiting(*checked.pinned());  // a policy the previous generation signed signs nothing now
         (void)applyEverywhere(*checked.pinned());
     }
     return out;
+}
+
+PolicyConfirmed confirmPolicy(const Actor& actor, const std::string& sha256, const std::string& deploymentId,
+                              const Channel channel) {
+    using namespace cloud_keys_detail;
+    requireSuperAdmin(actor, channel, "confirm the account's recovery policy");
+    // Like the key itself: new decryption paths for every covered vault are chosen where key material is (D4).
+    if (channel == Channel::Console)
+        throw Refused("cloud_key_requires_device",
+                      "the account's recovery policy is confirmed only from a paired device (Vaulthalla Desktop) or the "
+                      "local vh CLI, never through the browser");
+    if (sha256.size() != 64 || sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw Invalid("policy SHA-256 must be 64 lowercase hex digits");
+    if (deploymentId.empty()) throw Invalid("the deployment id is required");
+    auto row = linkedRow();
+    if (!row) throw Conflict("this server isn't linked to Vaulthalla Cloud (`vh cloud link`)");
+    if (channel == Channel::Cli && row->account_public_id) {
+        const auto before = ::vh::cloud::pin::load(*row->account_public_id);
+        if (before.ok() && before.pinned() && !waitingPolicy(*before.pinned())) (void)check("confirm-policy");
+    }
+    std::scoped_lock lock(checkMutex);
+    row = linkedRow();
+    if (!row || !row->account_public_id || !row->deployment_id)
+        throw Conflict("the account's deployment and recovery key must be fetched first (`vh cloud key refresh`)");
+    if (*row->deployment_id != deploymentId)
+        throw Conflict("this is not the selected deployment");
+    const auto checked = ::vh::cloud::pin::load(*row->account_public_id);
+    if (!checked.ok())
+        throw Refused("cloud_account_key_tampered", "a stored account key row fails its integrity check; `vh cloud key "
+                                                    "forget`, then confirm again");
+    const auto* pinned = checked.pinned();
+    if (!pinned)
+        throw Conflict("this server has no confirmed account recovery key, so it accepts no policy: confirm the key "
+                       "first (`vh cloud key confirm`)");
+    const auto waiting = waitingPolicy(*pinned);
+    if (!waiting) {
+        dropStaleWaiting(*pinned);
+        // An identical retry after a lost response is a read of the current policy, with no change or new grant.
+        if (pinned->policy && pinned->policy_sha256 && pinned->policy_withdrawals.empty() &&
+            hexOf(*pinned->policy_sha256) == sha256)
+            return {.policy = policyOf(account::parsePolicy(*pinned->policy), *pinned->policy_sha256),
+                    .fingerprint = policyFingerprint(*pinned->policy_sha256)};
+        throw Conflict("no recovery policy is waiting for a confirmation (`vh cloud key status`)");
+    }
+    const auto& v = waiting->verified;
+    // The digest comes from verifying the complete signed policy and covers its account, generation and recipients.
+    const auto computed = policyFingerprint(v.hash);
+    if (hexOf(v.hash) != sha256) {
+        audit("cloud.policy.confirm", ::vh::audit::Outcome::Denied, &actor,
+              {{"sequence", v.policy.sequence}, {"channel", channelName(channel)}},
+              fmt::format("{} gave a fingerprint that isn't the waiting recovery policy's (sequence {}); nothing was "
+                          "accepted", actor->name(), v.policy.sequence));
+        throw Refused("cloud_key_mismatch", "that isn't the waiting recovery policy's fingerprint (sequence " +
+                                                std::to_string(v.policy.sequence) + "); nothing was accepted. Compare "
+                                                "its recipients again with the ones Vaulthalla Desktop or your account "
+                                                "page lists");
+    }
+    // Each receiving server issues and checks its own device challenge under the current pairing.
+    if (channel == Channel::Device)
+        auth::stepup::requireDeviceKeys(
+            fmt::format("cloud.key.policy.confirm:{}:{}:{}", deploymentId, v.policy.sequence, sha256));
+    const auto added = additions(v.policy, *pinned);
+    AccountKeyRow next = *pinned;
+    next.policy_sequence = v.policy.sequence;
+    next.policy_sha256 = v.hash;
+    next.policy = waiting->row.policy;
+    next.policy_signature = waiting->row.policy_signature;
+    next.policy_withdrawals.clear();
+    seal(next);
+    AccountKeys::put({next});
+    PoliciesWaiting::remove(next.account_public_id);
+    const auto applied = applyEverywhere(next);
+    auto addedJson = nlohmann::json::array();
+    for (const auto& r : added) addedJson.push_back({{"recipient_id", r.recipient_id}, {"label", r.label}});
+    audit("cloud.policy.confirm", ::vh::audit::Outcome::Success, &actor,
+          {{"sequence", v.policy.sequence}, {"fingerprint", computed}, {"channel", channelName(channel)},
+           {"recipients", addedJson}},
+          fmt::format("{} confirmed the account's recovery policy {} ({}) through the {}: {} new recipient(s)",
+                      actor->name(), v.policy.sequence, computed, channelName(channel), added.size()));
+    audit("cloud.policy.accepted", ::vh::audit::Outcome::Success, &actor,
+          {{"sequence", v.policy.sequence}, {"generation", v.policy.generation},
+           {"recipients", v.policy.recipients.size()}, {"added", applied.added}, {"revoked", applied.revoked},
+           {"policy_sha256", hexOf(v.hash)}, {"source", waiting->row.source},
+           {"confirmed_by", fmt::format("user:{} via {}", actor->id, channelName(channel))}},
+          fmt::format("accepted the account's recovery policy {} (generation {}, {} recipient(s)) on {}'s confirmation: "
+                      "{} grant(s) added, {} revoked", v.policy.sequence, v.policy.generation,
+                      v.policy.recipients.size(), actor->name(), applied.added, applied.revoked));
+    return {.policy = policyOf(v.policy, v.hash), .fingerprint = computed, .added = applied.added,
+            .revoked = applied.revoked};
 }
 
 Forgotten forget(const Actor& actor, const Channel channel) {
@@ -764,6 +1012,7 @@ Forgotten forget(const Actor& actor, const Channel channel) {
     }
     Forgotten out{.generations = static_cast<unsigned int>(AccountKeys::list("").size())};
     AccountKeys::clear();
+    PoliciesWaiting::clear();
     ::vh::cloud::pin::destroy();
     audit("cloud.key.forget", ::vh::audit::Outcome::Success, &actor, {{"generations", out.generations}},
           fmt::format("{} forgot the account recovery key pin ({} generation(s)); the next link asks for a confirmation "
@@ -794,7 +1043,7 @@ void applyPolicy(const unsigned int vaultId) noexcept {
         std::scoped_lock lock(checkMutex);
         const auto checked = ::vh::cloud::pin::load(*row->account_public_id);
         if (!checked.ok() || !checked.pinned()) return;
-        (void)applyToVault(vaultId, *checked.pinned());
+        (void)applyToVault(vaultId, *checked.pinned(), waitingPolicy(*checked.pinned()));
     } catch (const std::exception& e) {
         log::Registry::crypto()->warn("[ops::cloud_keys] Vault {}: applying the account recovery policy failed: {}",
                                       vaultId, e.what());
@@ -819,6 +1068,17 @@ std::optional<HealthIssue> health() {
                                                          : "the account recovery key was replaced (generation ") +
                                          std::to_string(r.generation) + "); this server keeps wrapping to its pin until "
                                          "a super admin confirms the new fingerprint (`vh cloud key confirm`)"};
+    for (const auto& r : all.rows) {
+        if (r.state != "pinned") continue;
+        const auto w = cloud_keys_detail::waitingPolicy(r);
+        if (!w) continue;
+        const auto added = cloud_keys_detail::additions(w->verified.policy, r).size();
+        return HealthIssue{.code = "cloud_recovery_policy_pending",
+                           .detail = "the account's recovery policy " + std::to_string(w->verified.policy.sequence) +
+                                     " names " + std::to_string(added) + " recipient(s) the accepted policy doesn't; "
+                                     "no vault key is wrapped to them until a super admin confirms it (`vh cloud key "
+                                     "confirm-policy`)"};
+    }
     return std::nullopt;
 }
 
@@ -841,12 +1101,24 @@ nlohmann::json toJson(const Status& s) {
     };
     auto generations = nlohmann::json::array();
     for (const auto& g : s.generations) generations.push_back(toJson(g));
-    nlohmann::json policy = nullptr;
-    if (s.policy) {
-        auto recipients = nlohmann::json::array();
-        for (const auto& r : s.policy->recipients) recipients.push_back({{"recipient_id", r.recipient_id}, {"label", r.label}});
-        policy = {{"sequence", s.policy->sequence}, {"generation", s.policy->generation}, {"sha256", s.policy->sha256},
-                  {"issued_at", s.policy->issued_at}, {"recipients", recipients}};
+    const auto recipientsJson = [](const std::vector<PolicyRecipient>& list) {
+        auto out = nlohmann::json::array();
+        for (const auto& r : list) out.push_back({{"recipient_id", r.recipient_id}, {"label", r.label}});
+        return out;
+    };
+    const auto policyJson = [&](const Policy& p) {
+        return nlohmann::json{{"sequence", p.sequence}, {"generation", p.generation}, {"sha256", p.sha256},
+                              {"issued_at", p.issued_at}, {"recipients", recipientsJson(p.recipients)}};
+    };
+    nlohmann::json policy = s.policy ? policyJson(*s.policy) : nlohmann::json(nullptr);
+    nlohmann::json waitingJson = nullptr;
+    if (s.waiting_policy) {
+        waitingJson = policyJson(s.waiting_policy->policy);
+        waitingJson["fingerprint"] = s.waiting_policy->fingerprint;
+        waitingJson["added"] = recipientsJson(s.waiting_policy->added);
+        waitingJson["removed"] = recipientsJson(s.waiting_policy->removed);
+        waitingJson["source"] = s.waiting_policy->source;
+        waitingJson["stored_at"] = static_cast<int64_t>(s.waiting_policy->stored_at);
     }
     auto vaults = nlohmann::json::array();
     for (const auto& v : s.vaults)
@@ -855,10 +1127,12 @@ nlohmann::json toJson(const Status& s) {
                           {"applied_sequence", opt(v.applied_sequence)}});
     return {{"state", s.state},
             {"account_public_id", opt(s.account_public_id)},
+            {"deployment_id", opt(s.deployment_id)},
             {"pinned", s.pinned ? toJson(*s.pinned) : nlohmann::json(nullptr)},
             {"waiting", s.waiting ? toJson(*s.waiting) : nlohmann::json(nullptr)},
             {"generations", generations},
             {"policy", policy},
+            {"waiting_policy", waitingJson},
             {"vaults", vaults},
             {"offline_copy", s.offline_copy},
             {"offline_copy_at", time(s.offline_copy_at)},
@@ -871,6 +1145,17 @@ nlohmann::json toJson(const Status& s) {
 
 nlohmann::json toJson(const Confirmed& c) {
     return {{"generation", toJson(c.generation)}, {"replacement", c.replacement}, {"vaults", c.vaults}};
+}
+
+nlohmann::json toJson(const PolicyConfirmed& c) {
+    auto recipients = nlohmann::json::array();
+    for (const auto& r : c.policy.recipients)
+        recipients.push_back({{"recipient_id", r.recipient_id}, {"label", r.label}});
+    return {{"policy", {{"sequence", c.policy.sequence}, {"generation", c.policy.generation},
+                        {"sha256", c.policy.sha256}, {"issued_at", c.policy.issued_at}, {"recipients", recipients}}},
+            {"fingerprint", c.fingerprint},
+            {"added", c.added},
+            {"revoked", c.revoked}};
 }
 
 bool offerPolicy(const std::string& policy, const std::string& signature, const std::string& source) noexcept {

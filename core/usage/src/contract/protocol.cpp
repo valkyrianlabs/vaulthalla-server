@@ -22,6 +22,10 @@ std::vector<Capability> capabilities() {
          .description = "A linked server pins its account's recovery key (cloud.key.status, .confirm, .refresh; "
                         "cloud.link.status) and adds it as a recovery recipient (vault.keys.recipients.add "
                         "{account_key: true})."},
+        {.name = "cloud.recovery_policy_confirmation",
+         .since = "1.33.0",
+         .description = "A paired administrator can confirm the exact waiting recovery policy on this deployment "
+                        "with cloud.key.policy.confirm."},
         {.name = "cloud.storage.managed_remotes",
          .since = "1.23.0",
          .description = "A linked server keeps vaults in managed storage: new vaults may be attached to it "

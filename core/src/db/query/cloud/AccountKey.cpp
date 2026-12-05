@@ -15,7 +15,7 @@ namespace account_key_detail {
 constexpr const char* kColumns =
     "account_public_id, generation, fingerprint, x25519_public, ed25519_public, statement, signature, "
     "previous_signature, link, state, confirmed_by, EXTRACT(EPOCH FROM confirmed_at)::BIGINT, policy_sequence, "
-    "policy_sha256, policy, policy_signature, EXTRACT(EPOCH FROM stored_at)::BIGINT, mac";
+    "policy_sha256, policy, policy_signature, EXTRACT(EPOCH FROM stored_at)::BIGINT, mac, policy_withdrawals";
 
 template <std::size_t N>
 std::array<uint8_t, N> fixed(const pqxx::field_ref f, const char* what) {
@@ -63,6 +63,7 @@ AccountKeyRow rowFrom(const pqxx::row_ref r) {
     row.policy_signature = fixedOpt<64>(r[15], "policy_signature");
     row.stored_at = static_cast<std::time_t>(r[16].as<int64_t>());
     row.mac = fixed<32>(r[17], "mac");
+    row.policy_withdrawals = r[18].as<std::string>();
     return row;
 }
 
@@ -99,16 +100,17 @@ void AccountKeys::put(const std::vector<AccountKeyRow>& rows, const std::vector<
                      pqxx::params{r.account_public_id, r.generation});
             txn.exec("INSERT INTO cloud_account_key (account_public_id, generation, fingerprint, x25519_public, "
                      "ed25519_public, statement, signature, previous_signature, link, state, confirmed_by, confirmed_at, "
-                     "policy_sequence, policy_sha256, policy, policy_signature, stored_at, mac) VALUES ($1, $2, $3, "
+                     "policy_sequence, policy_sha256, policy, policy_signature, stored_at, mac, policy_withdrawals) "
+                     "VALUES ($1, $2, $3, "
                      "$4::bytea, $5::bytea, $6, $7::bytea, $8::bytea, $9, $10, $11, to_timestamp($12::bigint), $13, "
-                     "$14::bytea, $15, $16::bytea, to_timestamp($17::bigint), $18::bytea)",
+                     "$14::bytea, $15, $16::bytea, to_timestamp($17::bigint), $18::bytea, $19)",
                      pqxx::params{r.account_public_id, r.generation, r.fingerprint, hex(r.x25519_public),
                                   hex(r.ed25519_public), r.statement, hex(r.signature), hexOpt(r.previous_signature),
                                   r.link, r.state, r.confirmed_by,
                                   r.confirmed_at ? std::optional<int64_t>(static_cast<int64_t>(*r.confirmed_at))
                                                  : std::optional<int64_t>{},
                                   r.policy_sequence, hexOpt(r.policy_sha256), r.policy, hexOpt(r.policy_signature),
-                                  static_cast<int64_t>(r.stored_at), hex(r.mac)});
+                                  static_cast<int64_t>(r.stored_at), hex(r.mac), r.policy_withdrawals});
         }
     });
 }
@@ -136,6 +138,50 @@ void PolicyVaults::applied(const uint32_t vaultId, const std::string& accountPub
                  "sequence = EXCLUDED.sequence, applied_at = CURRENT_TIMESTAMP",
                  pqxx::params{vaultId, accountPublicId, sequence});
     });
+}
+
+std::optional<PolicyWaitingRow> PoliciesWaiting::get(const std::string& accountPublicId) {
+    using namespace account_key_detail;
+    return Transactions::exec("cloud::PoliciesWaiting::get", [&](pqxx::work& txn) -> std::optional<PolicyWaitingRow> {
+        const auto res = txn.exec("SELECT account_public_id, generation, sequence, policy_sha256, policy, "
+                                  "policy_signature, source, EXTRACT(EPOCH FROM stored_at)::BIGINT "
+                                  "FROM cloud_account_policy_waiting WHERE account_public_id = $1",
+                                  pqxx::params{accountPublicId});
+        if (res.empty()) return std::nullopt;
+        const auto r = res[0];
+        return PolicyWaitingRow{.account_public_id = r[0].as<std::string>(), .generation = r[1].as<uint32_t>(),
+                                .sequence = r[2].as<uint32_t>(), .policy_sha256 = fixed<32>(r[3], "policy_sha256"),
+                                .policy = r[4].as<std::string>(),
+                                .policy_signature = fixed<64>(r[5], "policy_signature"),
+                                .source = r[6].as<std::string>(),
+                                .stored_at = static_cast<std::time_t>(r[7].as<int64_t>())};
+    });
+}
+
+void PoliciesWaiting::put(const PolicyWaitingRow& row) {
+    using namespace account_key_detail;
+    Transactions::exec("cloud::PoliciesWaiting::put", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO cloud_account_policy_waiting (account_public_id, generation, sequence, policy_sha256, "
+                 "policy, policy_signature, source) VALUES ($1, $2, $3, $4::bytea, $5, $6::bytea, $7) ON CONFLICT "
+                 "(account_public_id) DO UPDATE SET generation = EXCLUDED.generation, sequence = EXCLUDED.sequence, "
+                 "policy_sha256 = EXCLUDED.policy_sha256, policy = EXCLUDED.policy, "
+                 "policy_signature = EXCLUDED.policy_signature, source = EXCLUDED.source, "
+                 "stored_at = CURRENT_TIMESTAMP",
+                 pqxx::params{row.account_public_id, row.generation, row.sequence, hex(row.policy_sha256), row.policy,
+                              hex(row.policy_signature), row.source});
+    });
+}
+
+void PoliciesWaiting::remove(const std::string& accountPublicId) {
+    Transactions::exec("cloud::PoliciesWaiting::remove", [&](pqxx::work& txn) {
+        txn.exec("DELETE FROM cloud_account_policy_waiting WHERE account_public_id = $1",
+                 pqxx::params{accountPublicId});
+    });
+}
+
+void PoliciesWaiting::clear() {
+    Transactions::exec("cloud::PoliciesWaiting::clear",
+                       [&](pqxx::work& txn) { txn.exec("DELETE FROM cloud_account_policy_waiting"); });
 }
 
 }

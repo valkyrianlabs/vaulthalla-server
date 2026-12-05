@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'bdd175294a876667948f1d9e39f40f11a21200dee6058b1af42317e94cf66d74'
+export const WS_CONTRACT_HASH = '48d8371bbdc6dd57ce2c51f5132ddf2b4068d9dea55e8dc230ca3564f80a4479'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '111da9b828f1be7422233321fdddc8020b0e3502244fc9ec0634870332eae93c'
+export const WS_MODELS_HASH = '788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -20,6 +20,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'auth.identity_check',
   'auth.step_up',
   'cloud.account_key',
+  'cloud.recovery_policy_confirmation',
   'cloud.relay',
   'cloud.storage.enrollment_requests',
   'cloud.storage.managed_remotes',
@@ -244,12 +245,28 @@ export interface WsModels {
     confirmed_at: number | null
   }
   /**
+   * A confirmed recovery policy: ops::cloud_keys::toJson(PolicyConfirmed).
+   */
+  'CloudKeyPolicyConfirm': {
+    policy: {
+      sequence: number
+      generation: number
+      sha256: string
+      issued_at: string
+      recipients: { recipient_id: string; label: string }[]
+    }
+    fingerprint: string
+    added: number
+    revoked: number
+  }
+  /**
    * The linked account's recovery key on this server: ops::cloud_keys::toJson(Status). Read from the database
    * only; public values only.
    */
   'CloudKeyStatus': {
     state: 'unlinked' | 'unchecked' | 'none' | 'pending' | 'pinned' | 'change_pending' | 'tampered'
     account_public_id: string | null
+    deployment_id: string | null
     pinned: WsModels['CloudKeyGeneration'] | null
     waiting: WsModels['CloudKeyGeneration'] | null
     generations: WsModels['CloudKeyGeneration'][]
@@ -259,6 +276,18 @@ export interface WsModels {
       sha256: string
       issued_at: string
       recipients: { recipient_id: string; label: string }[]
+    } | null
+    waiting_policy: {
+      sequence: number
+      generation: number
+      sha256: string
+      issued_at: string
+      recipients: { recipient_id: string; label: string }[]
+      fingerprint: string
+      added: { recipient_id: string; label: string }[]
+      removed: { recipient_id: string; label: string }[]
+      source: string
+      stored_at: number
     } | null
     vaults: {
       vault_id: number
@@ -2570,7 +2599,10 @@ export interface WsModels {
     remote_detaches_unfinished?: number[]
     vault_remote_restricted?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
     vault_remote_unavailable?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
-    cloud_account_key?: { issue: 'cloud_account_key_tampered' | 'cloud_account_key_change_pending'; detail: string } | null
+    cloud_account_key?: {
+      issue: 'cloud_account_key_tampered' | 'cloud_account_key_change_pending' | 'cloud_recovery_policy_pending'
+      detail: string
+    } | null
     cloud_storage?: {
       code: 'cloud_account_key_unconfirmed' | 'cloud_recovery_behind' | 'vault_cloud_moved' | 'vault_cloud_failed' | 'cloud_account_key_no_offline_copy' | 'cloud_storage_ended_pending'
       severity: 'degraded' | 'info'
@@ -4551,15 +4583,37 @@ export interface WsContract {
     response: { generation: WsModels['CloudKeyGeneration']; replacement: boolean; vaults: number[] }
   }
   /**
+   * Accept the account's waiting recovery policy: a newer signed policy that names recipients the accepted
+   * one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to them. Requires the
+   * exact policy SHA-256, the selected deployment id, super-admin RBAC on that deployment, and a signature
+   * from the paired device's approval key.
+   */
+  'cloud.key.policy.confirm': {
+    payload: { sha256: string; deployment_id: string }
+    response: {
+      policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+      }
+      fingerprint: string
+      added: number
+      revoked: number
+    }
+  }
+  /**
    * Ask for a check of the account recovery key and recovery policy now. The check runs in the background
    * (this answers at once, with the status as it stands); a newer generation, a signed rotation included,
-   * waits for a confirmation. Super admins.
+   * waits for a confirmation, and so does a policy that names a new recipient. Super admins.
    */
   'cloud.key.refresh': {
     payload: Record<string, never>
     response: {
       state: 'unlinked' | 'unchecked' | 'none' | 'pending' | 'pinned' | 'change_pending' | 'tampered'
       account_public_id: string | null
+      deployment_id: string | null
       pinned: WsModels['CloudKeyGeneration'] | null
       waiting: WsModels['CloudKeyGeneration'] | null
       generations: WsModels['CloudKeyGeneration'][]
@@ -4569,6 +4623,18 @@ export interface WsContract {
         sha256: string
         issued_at: string
         recipients: { recipient_id: string; label: string }[]
+      } | null
+      waiting_policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+        fingerprint: string
+        added: { recipient_id: string; label: string }[]
+        removed: { recipient_id: string; label: string }[]
+        source: string
+        stored_at: number
       } | null
       vaults: {
         vault_id: number
@@ -4596,6 +4662,7 @@ export interface WsContract {
     response: {
       state: 'unlinked' | 'unchecked' | 'none' | 'pending' | 'pinned' | 'change_pending' | 'tampered'
       account_public_id: string | null
+      deployment_id: string | null
       pinned: WsModels['CloudKeyGeneration'] | null
       waiting: WsModels['CloudKeyGeneration'] | null
       generations: WsModels['CloudKeyGeneration'][]
@@ -4605,6 +4672,18 @@ export interface WsContract {
         sha256: string
         issued_at: string
         recipients: { recipient_id: string; label: string }[]
+      } | null
+      waiting_policy: {
+        sequence: number
+        generation: number
+        sha256: string
+        issued_at: string
+        recipients: { recipient_id: string; label: string }[]
+        fingerprint: string
+        added: { recipient_id: string; label: string }[]
+        removed: { recipient_id: string; label: string }[]
+        source: string
+        stored_at: number
       } | null
       vaults: {
         vault_id: number
@@ -11299,6 +11378,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'auth.user.update',
   'auth.users.list',
   'cloud.key.confirm',
+  'cloud.key.policy.confirm',
   'cloud.key.refresh',
   'cloud.key.status',
   'cloud.link.status',
@@ -11735,6 +11815,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'auth.user.delete': 'identity.admin',
   'auth.user.update': 'identity.admin',
   'cloud.key.confirm': 'keys',
+  'cloud.key.policy.confirm': 'keys',
   'cloud.relay.enable': 'device.trust',
   'cloud.storage.new_vaults': 'keys',
   'cloud.storage.offer.accept': 'keys',

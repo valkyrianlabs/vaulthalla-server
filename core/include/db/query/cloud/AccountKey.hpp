@@ -36,6 +36,8 @@ struct AccountKeyRow {
     std::optional<std::array<uint8_t, 64>> policy_signature;
     std::time_t stored_at{};
     std::array<uint8_t, 32> mac{};
+    // Public recipient keys withdrawn since the accepted policy, as newline-separated base64url. Covered by the pin MAC.
+    std::string policy_withdrawals{};
 };
 
 struct AccountKeys {
@@ -58,6 +60,29 @@ struct PolicyVaultRow {
 struct PolicyVaults {
     [[nodiscard]] static std::vector<PolicyVaultRow> list();
     static void applied(uint32_t vaultId, const std::string& accountPublicId, uint32_t sequence);
+};
+
+// A newer recovery policy that names recipients the accepted one doesn't, waiting for a person's confirmation
+// (cloud_account_policy_waiting, migration 180). Untrusted: the caller verifies the signature against the pin on
+// every read.
+struct PolicyWaitingRow {
+    std::string account_public_id;
+    uint32_t generation{};  // the pinned generation it was verified against when stored
+    uint32_t sequence{};
+    std::array<uint8_t, 32> policy_sha256{};
+    std::string policy;
+    std::array<uint8_t, 64> policy_signature{};
+    std::string source;  // where it came from: Vaulthalla Cloud, or a restored manifest root
+    std::time_t stored_at{};
+};
+
+struct PoliciesWaiting {
+    [[nodiscard]] static std::optional<PolicyWaitingRow> get(const std::string& accountPublicId);
+    // Replaces the account's row.
+    static void put(const PolicyWaitingRow& row);
+    static void remove(const std::string& accountPublicId);
+    // Deletes every row (vh cloud key forget).
+    static void clear();
 };
 
 }

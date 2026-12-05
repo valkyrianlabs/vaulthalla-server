@@ -297,7 +297,9 @@ unchanged), and the checkpoint the cloud recorded at the last enrollment bounds 
 linked server can also add its account's pinned recovery key as a recipient (`vh vault keys recipient add <vault>
 --account-key`, `vault.keys.recipients.add {account_key: true}`; same permission, channels and step-up), and the
 account's signed recovery policy then adds and revokes that vault's other account-managed grants
-(`design/cloud/key-manager.md`, "As built"; `ops::cloud_keys`). Such grants are wrapped to only while the
+(`design/cloud/key-manager.md`, "As built"; `ops::cloud_keys`). A policy that adds a recipient waits for a super
+admin's `vh cloud key confirm-policy` (CLI, or a paired device with the keys step-up); removals apply on their own.
+Such grants are wrapped to only while the
 MAC-verified pin agrees, and a policy grant is revoked only by the policy (`recovery_policy_account_managed`).
 
 | Operation | CLI | ws | Who | Where |

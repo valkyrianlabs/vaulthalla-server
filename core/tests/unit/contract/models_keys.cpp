@@ -135,6 +135,7 @@ ops::cloud_keys::Status keyStatus() {
     ops::cloud_keys::Status s;
     s.state = "change_pending";
     s.account_public_id = "5f0c3a3e-8d1b-4c2a-9e47-6b1d2f3a4c5e";
+    s.deployment_id = "d3p1qymnt00000000000000000";
     s.pinned = generation(1, "pinned");
     s.waiting = generation(2, "refused");
     s.generations = {*s.pinned, *s.waiting};
@@ -150,6 +151,25 @@ ops::cloud_keys::Status keyStatus() {
     s.check_detail = "replacement: generation 2 isn't signed by the pin";
     s.issue = "cloud_account_key_change_pending";
     s.next_step = "confirm it";
+    return s;
+}
+
+// Pinned, with a newer policy that adds one recipient and drops another waiting for a confirmation.
+ops::cloud_keys::Status policyPendingStatus() {
+    auto s = keyStatus();
+    s.state = "pinned";
+    s.waiting.reset();
+    s.generations = {*s.pinned};
+    s.waiting_policy = ops::cloud_keys::WaitingPolicy{
+        .policy = {.sequence = 3, .generation = 1, .sha256 = std::string(64, 'c'), .issued_at = "2026-11-15T00:00:00Z",
+                   .recipients = {{.recipient_id = std::string(64, 'd'), .label = "spouse"}}},
+        .fingerprint = "cccc-cccc-cccc-cccc-cccc-cccc-cccc-cccc",
+        .added = {{.recipient_id = std::string(64, 'd'), .label = "spouse"}},
+        .removed = {{.recipient_id = std::string(64, 'b'), .label = "kit"}},
+        .source = "Vaulthalla Cloud",
+        .stored_at = 1770000200};
+    s.issue = "cloud_recovery_policy_pending";
+    s.next_step = "confirm the policy";
     return s;
 }
 
@@ -335,6 +355,11 @@ void checkVaultKeyModels(Checker& c) {
     c.check(ck::toJson(ck::Status{}), "CloudKeyStatus", "cloud.key.status (unlinked)");
     c.check(ck::toJson(ck::Confirmed{.generation = t::generation(2, "pinned"), .replacement = true, .vaults = {3}}),
             "CloudKeyConfirm", "cloud.key.confirm");
+    c.check(ck::toJson(t::policyPendingStatus()), "CloudKeyStatus", "cloud.key.status (a policy pending)");
+    c.check(ck::toJson(ck::PolicyConfirmed{.policy = t::policyPendingStatus().waiting_policy->policy,
+                                           .fingerprint = "cccc-cccc-cccc-cccc-cccc-cccc-cccc-cccc", .added = 1,
+                                           .revoked = 1}),
+            "CloudKeyPolicyConfirm", "cloud.key.policy.confirm");
     c.check(ops::cloud::toJson(ops::cloud::LinkStatus{.linked = true, .detailed = true,
                                                      .installation_id = "kceypk9vfn5tv6yx5c6qpfebdm",
                                                      .deployment_id = "kceypk9vfn5tv6yx5c6qpfebdm",

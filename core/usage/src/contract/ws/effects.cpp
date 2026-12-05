@@ -57,6 +57,7 @@ std::vector<WsEffect> effectTable() {
         {"auth.user.update", "write"},
         {"auth.users.list", "read"},
         {"cloud.key.confirm", "write"},
+        {"cloud.key.policy.confirm", "write"},
         {"cloud.key.refresh", "write"},
         {"cloud.key.status", "read"},
         {"cloud.link.status", "read"},

@@ -390,8 +390,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"import_requires_device", {"vault.keys.import"}},
         {"recipient_requires_device", {"vault.keys.recipients.add", "vault.keys.recipients.revoke"}},
         // design/cloud/key-manager.md: the account recovery key's confirmation and the policy's own grants.
-        {"cloud_key_requires_device", {"cloud.key.confirm"}}, {"cloud_key_mismatch", {"cloud.key.confirm"}},
-        {"cloud_account_key_tampered", {"cloud.key.confirm"}},
+        {"cloud_key_requires_device", {"cloud.key.confirm", "cloud.key.policy.confirm"}},
+        {"cloud_key_mismatch", {"cloud.key.confirm", "cloud.key.policy.confirm"}},
+        {"cloud_account_key_tampered", {"cloud.key.confirm", "cloud.key.policy.confirm"}},
         {"recovery_policy_account_managed", {"vault.keys.recipients.revoke"}},
         // design/cloud/managed-remotes.md: managed storage.
         {"managed_vault_account_key", {"vault.keys.recipients.revoke"}},

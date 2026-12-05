@@ -44,6 +44,7 @@ struct VaultKeys {
     // (cloud_key_requires_device otherwise) with the keys step-up.
     static json cloudKeyStatus(const json& payload, const std::shared_ptr<Session>& session);
     static json cloudKeyConfirm(const json& payload, const std::shared_ptr<Session>& session);
+    static json cloudKeyPolicyConfirm(const json& payload, const std::shared_ptr<Session>& session);
     static json cloudKeyRefresh(const json& payload, const std::shared_ptr<Session>& session);
     static json cloudLinkStatus(const json& payload, const std::shared_ptr<Session>& session);
     // cloud.storage.* (ops::cloud_storage; design/cloud/managed-remotes.md): managed storage. Status reads the

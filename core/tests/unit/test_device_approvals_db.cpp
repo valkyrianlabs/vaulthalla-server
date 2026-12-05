@@ -338,9 +338,9 @@ TEST_F(DeviceApprovalsDb, AnApprovalKeySignatureMustMatchEverythingOnce) {
     EXPECT_EQ(run(s, [&] { return h::Approvals::submit(answer, s); }).code, "not_found") << "reused";
     {
         const Scope scope(s);
-        EXPECT_NO_THROW(stepup::require(Family::Keys, target));
-        EXPECT_THROW(stepup::require(Family::Keys, std::string("vault.keys.import:7")), ops::StepUpRequired)
+        EXPECT_THROW(stepup::requireDeviceKeys("vault.keys.import:7"), ops::StepUpRequired)
             << "another target";
+        EXPECT_NO_THROW(stepup::requireDeviceKeys(target));
     }
     noGrant();  // single use
     {

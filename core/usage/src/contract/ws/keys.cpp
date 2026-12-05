@@ -419,10 +419,26 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
+        .command = "cloud.key.policy.confirm",
+        .description = "Accept the account's waiting recovery policy: a newer signed policy that names recipients the "
+                       "accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to "
+                       "them. Requires the exact policy SHA-256, the selected deployment id, super-admin RBAC on "
+                       "that deployment, and a signature from the paired device's approval key.",
+        .payload = {str("sha256").gen(gen::constant(std::string(64, '0'))).desc("64 lowercase hex digits."),
+                    str("deployment_id").gen(gen::constant("d3p1qymnt00000000000000000"))
+                        .desc("This server's Cloud deployment id from cloud.key.status.")},
+        .response = modelFields("CloudKeyPolicyConfirm"),
+        .refusal_codes = {"denied", "invalid", "conflict", "unauthorized", "cloud_key_requires_device",
+                          "cloud_key_mismatch", "cloud_account_key_tampered"},
+        .response_model = "CloudKeyPolicyConfirm",
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
         .command = "cloud.key.refresh",
         .description = "Ask for a check of the account recovery key and recovery policy now. The check runs in the "
                        "background (this answers at once, with the status as it stands); a newer generation, a signed "
-                       "rotation included, waits for a confirmation. Super admins.",
+                       "rotation included, waits for a confirmation, and so does a policy that names a new recipient. "
+                       "Super admins.",
         .response = modelFields("CloudKeyStatus"),
         .refusal_codes = {"denied", "conflict", "unauthorized"},
         .response_model = "CloudKeyStatus",

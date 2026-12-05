@@ -260,6 +260,16 @@ json VaultKeys::cloudKeyConfirm(const json& payload, const std::shared_ptr<Sessi
         ops::cloud_keys::confirm(actorOf(session), payload.at("fingerprint").get<std::string>(), channel));
 }
 
+json VaultKeys::cloudKeyPolicyConfirm(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto channel = channelOf(session);
+    if (!payload.contains("sha256") || !payload.at("sha256").is_string() ||
+        !payload.contains("deployment_id") || !payload.at("deployment_id").is_string())
+        throw ops::Invalid("policy sha256 and deployment_id are required");
+    return ops::cloud_keys::toJson(
+        ops::cloud_keys::confirmPolicy(actorOf(session), payload.at("sha256").get<std::string>(),
+                                       payload.at("deployment_id").get<std::string>(), channel));
+}
+
 json VaultKeys::cloudKeyRefresh(const json&, const std::shared_ptr<Session>& session) {
     const auto& actor = actorOf(session);
     if (!actor->isSuperAdmin()) throw ops::Denied("only a super admin can refresh the account recovery key");

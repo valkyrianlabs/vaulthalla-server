@@ -1217,6 +1217,7 @@ export interface WebSocketCommandMap {
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.
   'cloud.key.status': WsContract['cloud.key.status']
   'cloud.key.confirm': WsContract['cloud.key.confirm']
+  'cloud.key.policy.confirm': WsContract['cloud.key.policy.confirm']
   'cloud.key.refresh': WsContract['cloud.key.refresh']
   'cloud.link.status': WsContract['cloud.link.status']
   // Managed storage (design/cloud/managed-remotes.md), behind the cloud.storage.managed_remotes capability. Status reads
