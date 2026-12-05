@@ -104,6 +104,30 @@ StorageRequestRow requestOf(const pqxx::row_ref r) {
     return row;
 }
 
+void setNewVaults(pqxx::work& txn, const bool on, const std::optional<NewVaultsConsent>& consent) {
+    const auto c = on ? consent : std::nullopt;
+    txn.exec("INSERT INTO cloud_storage_account (singleton, new_vaults, new_vaults_by, new_vaults_at, new_vaults_channel, "
+             "new_vaults_generation, new_vaults_fingerprint) VALUES (TRUE, $1, $2, to_timestamp($3), $4, $5, $6) "
+             "ON CONFLICT (singleton) DO UPDATE SET new_vaults = EXCLUDED.new_vaults, new_vaults_by = "
+             "EXCLUDED.new_vaults_by, new_vaults_at = EXCLUDED.new_vaults_at, new_vaults_channel = "
+             "EXCLUDED.new_vaults_channel, new_vaults_generation = EXCLUDED.new_vaults_generation, "
+             "new_vaults_fingerprint = EXCLUDED.new_vaults_fingerprint, updated_at = now()",
+             pqxx::params{on, c ? std::optional(c->by) : std::nullopt,
+                          c ? std::optional<int64_t>(static_cast<int64_t>(c->at)) : std::nullopt,
+                          c ? std::optional(c->channel) : std::nullopt,
+                          c ? std::optional<int64_t>(c->generation) : std::nullopt,
+                          c ? std::optional(c->fingerprint) : std::nullopt});
+}
+
+bool resolveRequest(pqxx::work& txn, const uint64_t id, const std::string& state, const std::string& by,
+                    const std::time_t at, const std::optional<std::string>& reason) {
+    return txn.exec("UPDATE cloud_storage_request SET state = $2, resolved_by = $3, resolved_at = to_timestamp($4), "
+                    "reason = $5 WHERE id = $1 AND state = 'pending'",
+                    pqxx::params{static_cast<int64_t>(id), state, by, static_cast<int64_t>(at),
+                                 reason ? std::optional(reason->substr(0, 200)) : std::nullopt})
+               .affected_rows() == 1;
+}
+
 constexpr const char* kManagedStates = "('registered', 'waiting', 'keyed', 'attaching', 'active', 'detaching')";
 
 }
@@ -183,18 +207,7 @@ void CloudStorage::saveFetchError(const std::string& error) {
 
 void CloudStorage::setNewVaults(const bool on, const std::optional<NewVaultsConsent>& consent) {
     Transactions::exec("cloud::CloudStorage::setNewVaults", [&](pqxx::work& txn) {
-        const auto c = on ? consent : std::nullopt;
-        txn.exec("INSERT INTO cloud_storage_account (singleton, new_vaults, new_vaults_by, new_vaults_at, new_vaults_channel, "
-                 "new_vaults_generation, new_vaults_fingerprint) VALUES (TRUE, $1, $2, to_timestamp($3), $4, $5, $6) "
-                 "ON CONFLICT (singleton) DO UPDATE SET new_vaults = EXCLUDED.new_vaults, new_vaults_by = "
-                 "EXCLUDED.new_vaults_by, new_vaults_at = EXCLUDED.new_vaults_at, new_vaults_channel = "
-                 "EXCLUDED.new_vaults_channel, new_vaults_generation = EXCLUDED.new_vaults_generation, "
-                 "new_vaults_fingerprint = EXCLUDED.new_vaults_fingerprint, updated_at = now()",
-                 pqxx::params{on, c ? std::optional(c->by) : std::nullopt,
-                              c ? std::optional<int64_t>(static_cast<int64_t>(c->at)) : std::nullopt,
-                              c ? std::optional(c->channel) : std::nullopt,
-                              c ? std::optional<int64_t>(c->generation) : std::nullopt,
-                              c ? std::optional(c->fingerprint) : std::nullopt});
+        cloud_storage_detail::setNewVaults(txn, on, consent);
     });
 }
 
@@ -290,14 +303,28 @@ std::vector<StorageRequestRow> CloudStorage::pendingRequests() {
     });
 }
 
+bool CloudStorage::approveRequest(const StorageRequestRow& request, const std::string& resolvedBy,
+                                  const NewVaultsConsent& consent) {
+    namespace d = cloud_storage_detail;
+    return Transactions::exec("cloud::CloudStorage::approveRequest", [&](pqxx::work& txn) {
+        if (!d::resolveRequest(txn, request.id, "approved", resolvedBy, consent.at, std::nullopt)) return false;
+        if (request.kind == "new_vaults") {
+            d::setNewVaults(txn, true, consent);
+        } else if (txn.exec("UPDATE vault_cloud_storage SET switch = 'on', switch_by = $3, switch_at = to_timestamp($4), "
+                            "next_attempt_at = NULL, updated_at = now() WHERE vault_id = $1 AND vault_uid = $2 "
+                            "AND state NOT IN ('moved', 'ejected')",
+                            pqxx::params{request.vault_id, request.vault_uid, consent.by, static_cast<int64_t>(consent.at)})
+                       .affected_rows() != 1) {
+            throw ops::Conflict("the request's vault is no longer eligible for managed storage");
+        }
+        return true;
+    });
+}
+
 bool CloudStorage::resolveRequest(const uint64_t id, const std::string& state, const std::string& by, const std::time_t at,
                                   const std::optional<std::string>& reason) {
     return Transactions::exec("cloud::CloudStorage::resolveRequest", [&](pqxx::work& txn) {
-        return txn.exec("UPDATE cloud_storage_request SET state = $2, resolved_by = $3, resolved_at = to_timestamp($4), "
-                        "reason = $5 WHERE id = $1 AND state = 'pending'",
-                        pqxx::params{static_cast<int64_t>(id), state, by, static_cast<int64_t>(at),
-                                     reason ? std::optional(reason->substr(0, 200)) : std::nullopt})
-                   .affected_rows() == 1;
+        return cloud_storage_detail::resolveRequest(txn, id, state, by, at, reason);
     });
 }
 

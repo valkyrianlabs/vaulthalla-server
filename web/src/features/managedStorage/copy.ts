@@ -11,6 +11,7 @@ export const COPY = {
   offerBody: 'Nothing is uploaded until you choose. Each vault keeps its own switch afterwards.',
   acceptAll: 'Use for all',
   decline: 'Keep them local',
+  declineRemaining: 'Keep remaining vaults local',
   manageBilling: 'Manage billing',
   choosePlan: 'Choose a plan',
   leave: 'Leave managed storage',
@@ -39,8 +40,6 @@ export const COPY = {
   requested: 'Requested, waiting for approval',
   requestedNewVaults: 'Using managed storage for new vaults is requested, waiting for approval',
   requestSent: 'Requested: approve it on the server or from a paired device.',
-  cancelRequest: 'Cancel request',
-  requestCancelled: 'Request cancelled',
   newVaultsSuspended:
     'Suspended: the account key changed after it was turned on, so new vaults are offered instead. Turning it on again asks for approval.',
   newVaultsAsks: 'Turning it on here asks for approval on the server or from a paired device.',
@@ -66,3 +65,6 @@ export const planSentence = (entitlement: string | null | undefined, plan: strin
 // How to approve a request, in one sentence: on the server with its command, or from a paired device; and until when.
 export const approveHint = (r: { approve: string; requested_by: string; expires_at: number }, expires: string): string =>
   `Asked by ${r.requested_by.replace(/^user:/, '')}. Approve it on the server with \`${r.approve}\`, or from a paired device, before ${expires}.`
+
+export const cancelHint = (id: number): string =>
+  `Cancel it from a paired device or run \`vh cloud storage cancel ${id}\` on the server.`

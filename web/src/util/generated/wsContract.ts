@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '48d8371bbdc6dd57ce2c51f5132ddf2b4068d9dea55e8dc230ca3564f80a4479'
+export const WS_CONTRACT_HASH = 'c76217f87197cd6f82ea76f5461908dcc98f838bf5304240e5e0041c87de0dd5'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb'
@@ -22,6 +22,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'cloud.account_key',
   'cloud.recovery_policy_confirmation',
   'cloud.relay',
+  'cloud.storage.enrollment_device_approval',
   'cloud.storage.enrollment_requests',
   'cloud.storage.managed_remotes',
   'device.endpoints',
@@ -4807,8 +4808,9 @@ export interface WsContract {
    * The standing policy: whether vaults created from now on use managed storage (off unless turned on). Off
    * is immediate. On needs a pinned account recovery key (conflict otherwise) and is recorded as consent
    * against it: from the web console it records an enrollment request (the answer's `request`) that `vh cloud
-   * storage approve` or a paired device authorizes; from a paired device it asks a keys step-up bound to the
-   * pinned key. Another key pinned later suspends it. The admin cloud Storage permission.
+   * storage approve` or a paired device authorizes; from a paired device it asks for a signature bound to the
+   * pinned key. Another key pinned later suspends it. An open request must be cancelled explicitly before
+   * switching off from a client. The admin cloud Storage permission.
    */
   'cloud.storage.new_vaults': {
     payload: { enabled: boolean }
@@ -4822,8 +4824,8 @@ export interface WsContract {
    * Accept the offer for vaults that existed when managed storage became available: the listed ones or,
    * without vault_ids, every offered vault (their switches go on). Nothing is uploaded before this. In the
    * web console it records one enrollment request per vault instead (`requests`); on a paired device it asks
-   * one keys step-up bound to the vaults. The admin cloud Storage permission and each vault's admin Edit
-   * permission.
+   * for one device signature bound to the vaults. The admin cloud Storage permission and each vault's admin
+   * Edit permission.
    */
   'cloud.storage.offer.accept': {
     payload: { vault_ids?: number[] | null }
@@ -4831,7 +4833,8 @@ export interface WsContract {
   }
   /**
    * Decline the offer for the listed vaults (or every one still offered): they stay local; each can be
-   * switched on later. The admin cloud Storage permission.
+   * switched on later. A client leaves pending enrollment requests open for explicit cancellation. The admin
+   * cloud Storage permission.
    */
   'cloud.storage.offer.decline': {
     payload: { vault_ids?: number[] | null }
@@ -4839,8 +4842,8 @@ export interface WsContract {
   }
   /**
    * Authorize a pending enrollment request made in the web console: a vault's managed storage (its switch
-   * goes on) or the standing policy for new vaults. A paired device only, with a keys step-up bound to the
-   * request, its vault or the policy and the account recovery key it was made against
+   * goes on) or the standing policy for new vaults. A paired device only, with a device signature bound to
+   * the request, its vault or the policy and the account recovery key it was made against
    * (storage_request_requires_device from the console; `vh cloud storage approve` on the host). Conflict when
    * it isn't pending: approved, cancelled, expired (after 72 hours) or void (another account key was pinned
    * since). The permissions of turning it on directly.
@@ -4865,8 +4868,9 @@ export interface WsContract {
     }
   }
   /**
-   * Cancel a pending enrollment request (the web console, a paired device or `vh cloud storage cancel`). The
-   * admin cloud Storage permission, and for a vault's request its admin Edit permission.
+   * Cancel a pending enrollment request with a paired-device signature or `vh cloud storage cancel` on the
+   * host. The signature names the exact request, scope and account recovery key. Requires the admin cloud
+   * Storage permission and the vault's admin Edit permission for a vault.
    */
   'cloud.storage.request.cancel': {
     payload: { request_id: number }
@@ -4970,8 +4974,9 @@ export interface WsContract {
    * with the vault's name is required then). Records the intent: the background service carries it out, and
    * cloud.storage.status follows it. On from the web console records an enrollment request instead (the
    * answer's `request`), which `vh cloud storage approve` or a paired device authorizes
-   * (cloud.storage.request.approve); on from a paired device asks a keys step-up bound to the vault. The
-   * admin cloud Storage permission and the vault's admin Edit permission.
+   * (cloud.storage.request.approve); on from a paired device asks for a device signature bound to the vault.
+   * An open request must be cancelled explicitly before switching off from a client. The admin cloud Storage
+   * and vault admin Edit permissions.
    */
   'cloud.storage.switch': {
     payload: { vault_id: number; enabled: boolean; confirm?: string | null }
@@ -11820,6 +11825,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'cloud.storage.new_vaults': 'keys',
   'cloud.storage.offer.accept': 'keys',
   'cloud.storage.request.approve': 'keys',
+  'cloud.storage.request.cancel': 'keys',
   'cloud.storage.switch': 'keys',
   'connector.clients.add': 'connector.trust',
   'connector.enable': 'connector.trust',

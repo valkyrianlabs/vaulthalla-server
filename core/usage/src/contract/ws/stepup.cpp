@@ -42,6 +42,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"cloud.storage.request.approve", "keys", kTarget,
          "bound to the request, its vault or the policy and its account key (the console is refused "
          "storage_request_requires_device first)"},
+        {"cloud.storage.request.cancel", "keys", kTarget,
+         "paired-device signature bound to the request, its vault or the policy and its account key"},
         {"mirror.mirror_all.set", "keys", kTarget,
          "in the web console when it turns the setting on (bound to the linked server): every vault's keys go there"},
         // device.trust: target-bound (request id + new key + chosen code), single use

@@ -15,6 +15,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/web_session.hpp"
 
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
@@ -37,6 +38,7 @@
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "device/Peer.hpp"
+#include "device/ServerIdentity.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -1418,6 +1420,7 @@ TEST_F(CloudStorageTest, ABucketTheCloudIsDeletingWhileThePlanIsActiveMakesTheVa
 // A paired device's session in scope, for the step-up: no approval key or grant on it.
 struct DeviceScope {
     std::shared_ptr<protocols::ws::Session> session;
+    explicit DeviceScope(std::shared_ptr<protocols::ws::Session> paired) : session(std::move(paired)) {}
     explicit DeviceScope(const std::shared_ptr<identities::User>& user) {
         auto peer = std::make_shared<vh::device::Peer>();
         peer->spki.fill(0x6d);
@@ -1462,7 +1465,7 @@ TEST_F(CloudStorageTest, ANewConfigurationStartsWithTheStandingPolicyOff) {
     EXPECT_TRUE(s.offer_open);
 }
 
-// The console asks; it never enrolls. `vh` approves; the console and agents can't.
+// The console asks. The host can answer, while console and agent sessions cannot.
 TEST_F(CloudStorageTest, TheConsoleRequestsAndOnlyANativeAuthorityApproves) {
     const std::time_t t0 = 1'900'000'000;
     cs::setClockForTesting([&] { return t0; });
@@ -1501,6 +1504,9 @@ TEST_F(CloudStorageTest, TheConsoleRequestsAndOnlyANativeAuthorityApproves) {
     const auto rid = asked.request->id;
     EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Console); }),
               "storage_request_requires_device");
+    EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rid, cs::Channel::Console); }),
+              "storage_request_requires_device");
+    EXPECT_TRUE(cs::declineOffer(superUser, std::vector<unsigned int>{id}, cs::Channel::Console).vaults.empty());
     EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rid, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rid, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::approveRequest(superUser, 999'999, cs::Channel::Cli); }), "not_found");
@@ -1546,15 +1552,72 @@ TEST_F(CloudStorageTest, APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatIt
         EXPECT_EQ(stepUpCode([&] { return cs::setNewVaultsDefault(superUser, true, cs::Channel::Device); }, &target),
                   "step_up_required");
         EXPECT_EQ(target, std::optional<std::string>("cloud.storage.new_vaults:" + history_.fingerprint()));
-        // Off and a cancel never ask.
+        target.reset();
+        EXPECT_EQ(stepUpCode([&] { return cs::cancelRequest(superUser, rid, cs::Channel::Device); }, &target),
+                  "step_up_required");
+        EXPECT_EQ(target, std::optional<std::string>("cloud.storage.request.cancel:" + std::to_string(rid) + ":vault:" +
+                                                     std::to_string(id) + ":" + history_.fingerprint()));
+        // Turning off a policy that has no pending request needs no signature.
         EXPECT_EQ(stepUpCode([&] { return cs::setNewVaultsDefault(superUser, false, cs::Channel::Device); }), "ok");
     }
     EXPECT_EQ(DB::request(rid)->state, "pending") << "a refused approval spends nothing";
     EXPECT_EQ(DB::get(id)->switch_state, "offered");
     EXPECT_FALSE(DB::account()->new_vaults);
-    // With no request in scope (the daemon's own callers, as `vh` is exempt), the device channel goes through.
-    EXPECT_EQ(cs::approveRequest(superUser, rid, cs::Channel::Device).state, "approved");
-    EXPECT_EQ(DB::get(id)->switch_state, "on");
+}
+
+TEST_F(CloudStorageTest, EnrollmentDecisionsConsumeOnlyTheMatchingDeviceSignature) {
+    namespace web = vh::test::web;
+    struct IdentityScope {
+        std::shared_ptr<const device::ServerIdentity> previous = device::currentServerIdentity();
+        IdentityScope() { device::setCurrentServerIdentity(device::ServerIdentity::generate()); }
+        ~IdentityScope() { device::setCurrentServerIdentity(previous); }
+    } identity;
+    const web::ApprovalKey key;
+    const DeviceScope device(web::pairedDevice(superUser, &key).session);
+    linkAndPin(false);
+    const auto id = offeredVault();
+    const auto rid = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console).request->id;
+    const auto scope = auth::stepup::Scope(device.session);
+    const auto approve = [&] { return cs::approveRequest(superUser, rid, cs::Channel::Device); };
+    const auto cancel = [&] { return cs::cancelRequest(superUser, rid, cs::Channel::Device); };
+    std::optional<std::string> approveTarget, cancelTarget;
+    ASSERT_EQ(stepUpCode(approve, &approveTarget), "step_up_required");
+    ASSERT_EQ(stepUpCode(cancel, &cancelTarget), "step_up_required");
+    ASSERT_TRUE(approveTarget && cancelTarget);
+    const auto approvalProof = web::approveWithKey(device.session, key, "keys", *approveTarget);
+    ASSERT_TRUE(approvalProof.ok) << approvalProof.message;
+    EXPECT_EQ(stepUpCode(cancel), "step_up_required");
+    EXPECT_EQ(DB::request(rid)->state, "pending");
+    EXPECT_EQ(approve().state, "approved");
+
+    const auto policy = cs::setNewVaultsDefault(superUser, true, cs::Channel::Console).request;
+    ASSERT_TRUE(policy);
+    const auto cancelPolicy = [&] { return cs::cancelRequest(superUser, policy->id, cs::Channel::Device); };
+    cancelTarget.reset();
+    ASSERT_EQ(stepUpCode(cancelPolicy, &cancelTarget), "step_up_required");
+    ASSERT_TRUE(cancelTarget);
+    EXPECT_EQ(*cancelTarget, "cloud.storage.request.cancel:" + std::to_string(policy->id) +
+                                 ":new_vaults:" + history_.fingerprint());
+    const auto cancelProof = web::approveWithKey(device.session, key, "keys", *cancelTarget);
+    ASSERT_TRUE(cancelProof.ok) << cancelProof.message;
+    EXPECT_EQ(cancelPolicy().state, "cancelled");
+    EXPECT_EQ(code(cancelPolicy), "conflict");
+    EXPECT_FALSE(DB::account()->new_vaults);
+}
+
+TEST_F(CloudStorageTest, AFailedEnrollmentWriteKeepsTheRequestPending) {
+    linkAndPin(false);
+    const auto id = offeredVault();
+    const auto asked = cs::setSwitch(superUser, id, true, std::nullopt, cs::Channel::Console).request;
+    ASSERT_TRUE(asked);
+    const auto row = DB::request(asked->id);
+    ASSERT_TRUE(row);
+    DB::remove(id);  // The storage row disappears after the operation checks it.
+    EXPECT_THROW(DB::approveRequest(*row, "user:test via cli",
+                                   {.by = "user:test", .at = row->requested_at, .channel = "cli",
+                                    .generation = row->account_key_generation,
+                                    .fingerprint = row->account_key_fingerprint}), ops::Conflict);
+    EXPECT_EQ(DB::request(asked->id)->state, "pending");
 }
 
 // `vh` and a paired device turning it on directly keep working, and close the console's request for the vault.
@@ -1567,16 +1630,17 @@ TEST_F(CloudStorageTest, TurningItOnDirectlyKeepsWorkingAndClosesTheRequest) {
     EXPECT_FALSE(e.request);
     EXPECT_EQ(DB::request(rid)->state, "cancelled");
     EXPECT_EQ(DB::request(rid)->reason, std::optional<std::string>("switched on directly"));
-    // Switching off from the console needs no authority and closes nothing it shouldn't.
+    // A request stays open when the console tries to turn its vault off.
     const auto other = offeredVault();
     const auto rid2 = cs::setSwitch(superUser, other, true, std::nullopt, cs::Channel::Console).request->id;
-    (void)cs::setSwitch(superUser, other, false, std::nullopt, cs::Channel::Console);
-    EXPECT_EQ(DB::request(rid2)->state, "cancelled");
-    EXPECT_EQ(DB::get(other)->switch_state, "off");
+    EXPECT_EQ(code([&] { return cs::setSwitch(superUser, other, false, std::nullopt, cs::Channel::Console); }),
+              "storage_request_requires_device");
+    EXPECT_EQ(DB::request(rid2)->state, "pending");
+    EXPECT_EQ(DB::get(other)->switch_state, "offered");
 }
 
-// Requests expire after 72 hours and can be cancelled from the console; neither can be approved afterwards.
-TEST_F(CloudStorageTest, RequestsExpireAndCanBeCancelledFromTheConsole) {
+// Expired requests and requests cancelled on the host cannot be approved.
+TEST_F(CloudStorageTest, RequestsExpireAndCanBeCancelledOnTheHost) {
     std::time_t at = 1'900'000'000;
     cs::setClockForTesting([&] { return at; });
     linkAndPin(false);
@@ -1590,10 +1654,10 @@ TEST_F(CloudStorageTest, RequestsExpireAndCanBeCancelledFromTheConsole) {
     EXPECT_EQ(DB::request(ra)->state, "pending") << "a second before its expiry";
     EXPECT_EQ(cs::status(superUser).requests.size(), 2u);
 
-    const auto cancelled = cs::cancelRequest(superUser, rb, cs::Channel::Console);
+    const auto cancelled = cs::cancelRequest(superUser, rb, cs::Channel::Cli);
     EXPECT_EQ(cancelled.state, "cancelled");
     EXPECT_EQ(code([&] { return cs::approveRequest(superUser, rb, cs::Channel::Cli); }), "conflict");
-    EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rb, cs::Channel::Console); }), "conflict");
+    EXPECT_EQ(code([&] { return cs::cancelRequest(superUser, rb, cs::Channel::Cli); }), "conflict");
 
     at += 1;
     EXPECT_TRUE(cs::status(superUser).requests.empty()) << "an expired request is no longer listed";
@@ -1623,6 +1687,8 @@ TEST_F(CloudStorageTest, APinChangeVoidsRequestsAndSuspendsTheStandingPolicyUnti
     EXPECT_EQ(asked.state, "off");
     EXPECT_FALSE(DB::account()->new_vaults) << "the console alone sets nothing";
     EXPECT_EQ(cs::status(superUser).new_vaults_request->id, asked.request->id);
+    EXPECT_EQ(code([&] { return cs::setNewVaultsDefault(superUser, false, cs::Channel::Console); }),
+              "storage_request_requires_device");
     (void)cs::approveRequest(superUser, asked.request->id, cs::Channel::Cli);
     auto s = cs::status(superUser);
     EXPECT_EQ(s.new_vaults_state, "on");

@@ -201,18 +201,6 @@ test.describe.serial('cloud page', () => {
         }
         return { data: status.vaults.find(v => v.vault_id === id) }
       }
-      if (frame.command === 'cloud.storage.request.cancel') {
-        const id = frame.payload?.request_id
-        const drop = (r: Record<string, unknown> | null) => (r && r.id === id ? null : r)
-        status = {
-          ...status,
-          new_vaults_request: drop(status.new_vaults_request),
-          requests: status.requests.filter(r => r.id !== id),
-          vaults: status.vaults.map(v => ({ ...v, request: drop(v.request) })),
-          offered: status.offered.map(v => ({ ...v, request: drop(v.request) })),
-        }
-        return { data: request(Number(id), { state: 'cancelled', resolved_by: 'user:e2e-user via console', resolved_at: NOW }) }
-      }
       return undefined
     })
     await page.goto('/managed-storage')
@@ -234,7 +222,7 @@ test.describe.serial('cloud page', () => {
     await newVaults.click()
     await expect.poll(() => sent.find(f => f.command === 'cloud.storage.new_vaults')?.payload).toEqual({ enabled: false })
     await expect(newVaults).toHaveAttribute('aria-checked', 'false')
-    // On again asks: the request, how to approve it, and a cancel.
+    // On again asks: show how to approve or cancel on another surface.
     await newVaults.click()
     await expect.poll(() => sent.filter(f => f.command === 'cloud.storage.new_vaults').at(-1)?.payload).toEqual({ enabled: true })
     const policyAsked = page.getByTestId('managed-storage-request-8')
@@ -242,11 +230,10 @@ test.describe.serial('cloud page', () => {
     await expect(policyAsked).toContainText('vh cloud storage approve 8')
     await expect(policyAsked).toContainText('paired device')
     await expect(newVaults).toHaveCount(0)
-    await policyAsked.getByRole('button', { name: 'Cancel request' }).click()
-    await expect.poll(() => sent.find(f => f.command === 'cloud.storage.request.cancel')?.payload).toEqual({ request_id: 8 })
-    await expect(newVaults).toHaveAttribute('aria-checked', 'false')
+    await expect(policyAsked).toContainText('vh cloud storage cancel 8')
+    await expect(policyAsked.getByRole('button', { name: 'Cancel request' })).toHaveCount(0)
 
-    // A local vault switched on asks, without a confirmation, and the request can be cancelled.
+    // A local vault switched on asks without a confirmation.
     await page.getByTestId('managed-storage-vault-3').getByRole('switch').click()
     await expect.poll(() => sent.find(f => f.command === 'cloud.storage.switch')?.payload).toEqual({ vault_id: 3, enabled: true, confirm: null })
     const taxes = page.getByTestId('managed-storage-vault-3')
@@ -254,9 +241,8 @@ test.describe.serial('cloud page', () => {
     await expect(taxes).toContainText('vh cloud storage approve 7')
     await expect(taxes.getByRole('switch')).toHaveCount(0)
     await shoot(page, 'managed-storage-requested')
-    await taxes.getByRole('button', { name: 'Cancel request' }).click()
-    await expect.poll(() => sent.filter(f => f.command === 'cloud.storage.request.cancel').at(-1)?.payload).toEqual({ request_id: 7 })
-    await expect(taxes.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+    await expect(taxes).toContainText('vh cloud storage cancel 7')
+    await expect(taxes.getByRole('button', { name: 'Cancel request' })).toHaveCount(0)
 
     // A vault with a bucket goes off only with its name typed.
     await page.getByTestId('managed-storage-vault-1').getByRole('switch').click()
@@ -272,6 +258,7 @@ test.describe.serial('cloud page', () => {
     await expect(page.getByTestId('managed-storage-request-9')).toContainText('vh cloud storage approve 9')
     await expect(page.getByTestId('managed-storage-request-10')).toContainText('vh cloud storage approve 10')
     await expect(page.locator('#managed-storage-offer').getByRole('button', { name: 'Use for all' })).toHaveCount(0)
+    await expect(page.locator('#managed-storage-offer').getByRole('button', { name: 'Keep them local' })).toHaveCount(0)
   })
 
   test('managed storage: the offer can be declined, and an ended plan is explained', async ({ page }) => {
