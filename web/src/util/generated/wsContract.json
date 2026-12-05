@@ -30701,6 +30701,12 @@
         },
         {
           "description": "This server's Cloud deployment id from cloud.key.status.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "d3p1qymnt00000000000000000"
+            ]
+          },
           "name": "deployment_id",
           "required": true,
           "types": [
@@ -87017,5 +87023,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "9f800ecc13378ad698059e9c3c5f7e6612ee7bd932afdb65f2dc96a180a4b02f"
+  "ws_hash": "48d8371bbdc6dd57ce2c51f5132ddf2b4068d9dea55e8dc230ca3564f80a4479"
 }

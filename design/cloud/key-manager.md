@@ -431,7 +431,7 @@ each small to change:
 On each target, run `vh cloud key status` under the host account that will confirm. Review the recipients against the
 account policy and check that the waiting policy SHA-256 matches across the chosen targets. Note each server's
 deployment id. Then submit that digest and those deployment ids through independently authenticated host sessions.
-For example, from an operator shell where `east` and `west` already identify trusted SSH destinations:
+The shell example uses `east` and `west` as names of already trusted SSH destinations.
 
 ```bash
 # Set these three values from the policy and deployments you reviewed.

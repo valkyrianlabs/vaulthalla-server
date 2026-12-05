@@ -1,7 +1,7 @@
 -- A recovery policy waiting for a person (design/cloud/key-manager.md, "The account's recovery policy"): a newer
 -- signed recovery policy of the linked account that names recipients the accepted policy (the floor on the pinned
 -- cloud_account_key row, migration 141) doesn't. Like a newer key generation, it waits for a super admin to confirm it
--- (`vh cloud key confirm-policy <fingerprint>`, or a paired device with the keys step-up) before any vault's keys are
+-- (`vh cloud key confirm-policy <sha256> <deployment-id>`, or a paired device's signed approval) before vault keys are
 -- wrapped to those recipients. Recipients it drops are revoked at once; the floor moves to it only on confirmation.
 --
 --   cloud_account_policy_waiting

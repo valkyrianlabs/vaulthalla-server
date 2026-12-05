@@ -168,6 +168,14 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                               "(AccountKeyPin.ConfirmIsForSuperAdminsOnTheCliOrAPairedDevice)"},
         {"cloud.key.policy.confirm", "console: cloud_key_requires_device first; needs a linked server with a waiting "
                                      "policy (AccountPolicy.NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice)"},
+        {"cloud.storage.request.approve", "needs a pending managed-storage request: "
+                                          "CloudStorageTest.TheConsoleRequestsAndOnlyANativeAuthorityApproves"},
+        {"cloud.storage.switch", "needs a linked managed-storage vault: "
+                                 "CloudStorageTest.APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn"},
+        {"cloud.storage.new_vaults", "standing policy: "
+                                     "CloudStorageTest.APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn"},
+        {"cloud.storage.offer.accept", "managed-storage offer: "
+                                       "CloudStorageTest.APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn"},
         {"device.remote.enable", "writes the daemon's config file: refusal in AStolenBrowserSessionCantApprove..."},
         {"cloud.relay.enable", "needs a linked server: CloudRelayServiceTest.SwitchingItOnFromTheConsoleIsAStepUp"},
         {"connector.enable", "a super admin's origin-bound target: ConnectorOpsDb.SwitchingOnTakesAStepUpBoundToTheOrigin..."},

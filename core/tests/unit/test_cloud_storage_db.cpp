@@ -520,7 +520,9 @@ protected:
             txn.exec("DELETE FROM vault_cloud_storage");
             txn.exec("DELETE FROM cloud_storage_request");
             txn.exec("DELETE FROM cloud_storage_account");
-            txn.exec("DELETE FROM vault_recovery_grant WHERE account_key_generation IS NOT NULL");
+            txn.exec("DELETE FROM cloud_account_policy_waiting");
+            txn.exec("DELETE FROM vault_recovery_grant WHERE account_key_generation IS NOT NULL "
+                     "OR account_policy_sequence IS NOT NULL");
         });
         for (const auto& row : db::query::cloud::RecoveryVaults::list()) (void)db::query::cloud::RecoveryVaults::remove(row.vault_id);
         db::query::cloud::AccountKeys::clear();
@@ -589,6 +591,13 @@ protected:
     static EnginePtr newVault(const std::string& prefix = "cs") {
         const auto created = ops::vaults::create(superUser, {.name = prefix + "_" + vh::test::uniqueTag('c'),
                                                              .type = vault::model::VaultType::Local});
+        // An enabled account's new vault is strictly after its enable time. The fixture does not wait for a clock tick.
+        db::Transactions::exec("CloudStorageTest::newVault", [&](pqxx::work& txn) {
+            txn.exec("UPDATE vault SET created_at = (SELECT enabled_at + interval '1 second' "
+                     "FROM cloud_storage_account) WHERE id = $1 AND "
+                     "EXISTS (SELECT 1 FROM cloud_storage_account WHERE enabled_at IS NOT NULL)",
+                     pqxx::params{created->id});
+        });
         return runtime::Deps::get().storageManager->getEngine(created->id);
     }
 
@@ -1277,16 +1286,25 @@ TEST_F(CloudStorageTest, TheRootCarriesTheAccountPolicyAndARestoreOffersIt) {
     auto answer = history_.answer();
     answer["policy"] = history_.policy(1);
     cloud_.keyAnswer = answer;
-    ASSERT_EQ(ops::cloud_keys::check("test").state, "pinned");
+    const auto waiting = ops::cloud_keys::check("test");
+    ASSERT_EQ(waiting.state, "pinned");
+    ASSERT_TRUE(waiting.waiting_policy && waiting.deployment_id);
+    (void)ops::cloud_keys::confirmPolicy(superUser, waiting.waiting_policy->policy.sha256, *waiting.deployment_id,
+                                        ops::vault_keys::Channel::Cli);
     // The manifest root names the policy's exact bytes for a vault the account key covers.
     const auto content = db::query::sync::Manifest::collect(id);
     ASSERT_TRUE(content.recovery_policy);
     ASSERT_TRUE(content.recovery_policy->account_policy);
     EXPECT_EQ(content.recovery_policy->account_policy->policy, answer["policy"]["policy"].get<std::string>());
     EXPECT_EQ(content.recovery_policy->account_policy->signature, answer["policy"]["signature"].get<std::string>());
-    // A newer policy from a root is verified against this server's pin and accepted; the same or an older one isn't.
+    // A newer policy from a root is verified against this server's pin, then confirmed for its new recipient.
     const auto newer = history_.policy(2);
-    EXPECT_TRUE(ops::cloud_keys::offerPolicy(newer["policy"], newer["signature"], "test root"));
+    EXPECT_FALSE(ops::cloud_keys::offerPolicy(newer["policy"], newer["signature"], "test root"));
+    const auto next = ops::cloud_keys::status(superUser);
+    ASSERT_TRUE(next.policy && next.waiting_policy && next.deployment_id);
+    EXPECT_EQ(next.policy->sequence, 1u);
+    (void)ops::cloud_keys::confirmPolicy(superUser, next.waiting_policy->policy.sha256, *next.deployment_id,
+                                        ops::vault_keys::Channel::Cli);
     EXPECT_EQ(ops::cloud_keys::status(superUser).policy->sequence, 2u);
     EXPECT_FALSE(ops::cloud_keys::offerPolicy(newer["policy"], newer["signature"], "test root"));
     EXPECT_FALSE(ops::cloud_keys::offerPolicy(answer["policy"]["policy"], answer["policy"]["signature"], "test root"))

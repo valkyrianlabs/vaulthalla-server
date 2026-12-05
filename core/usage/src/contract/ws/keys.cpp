@@ -425,7 +425,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "them. Requires the exact policy SHA-256, the selected deployment id, super-admin RBAC on "
                        "that deployment, and a signature from the paired device's approval key.",
         .payload = {str("sha256").gen(gen::constant(std::string(64, '0'))).desc("64 lowercase hex digits."),
-                    str("deployment_id").desc("This server's Cloud deployment id from cloud.key.status.")},
+                    str("deployment_id").gen(gen::constant("d3p1qymnt00000000000000000"))
+                        .desc("This server's Cloud deployment id from cloud.key.status.")},
         .response = modelFields("CloudKeyPolicyConfirm"),
         .refusal_codes = {"denied", "invalid", "conflict", "unauthorized", "cloud_key_requires_device",
                           "cloud_key_mismatch", "cloud_account_key_tampered"},

@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '9f800ecc13378ad698059e9c3c5f7e6612ee7bd932afdb65f2dc96a180a4b02f'
+export const WS_CONTRACT_HASH = '48d8371bbdc6dd57ce2c51f5132ddf2b4068d9dea55e8dc230ca3564f80a4479'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb'
