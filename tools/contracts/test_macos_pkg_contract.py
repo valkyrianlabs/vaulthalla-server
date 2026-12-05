@@ -42,6 +42,12 @@ class MacosPackageScripts(unittest.TestCase):
     def test_payload_and_web_console_are_readable(self) -> None:
         self.assertIn('chmod -R u+rwX,go+rX,go-w "$ROOT"', (PKG / "build-pkg.sh").read_text())
         self.assertIn('chmod -R u+rwX,go+rX,go-w "$work/vaulthalla-web"', (PKG / "web-for-macos.sh").read_text())
+        # Native leftovers are judged by ELF or Mach-O magic bytes, never by file name: bundler chunk names can
+        # contain ".so.".
+        web = (PKG / "web-for-macos.sh").read_text()
+        self.assertIn("native_magic", web)
+        self.assertIn("7f454c46|cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|bebafeca", web)
+        self.assertNotIn("-name '*.so.*'", web)
 
     def test_casks_use_the_current_macos_requirement_syntax(self) -> None:
         server = (PKG / "homebrew" / "vaulthalla-server.rb.in").read_text()

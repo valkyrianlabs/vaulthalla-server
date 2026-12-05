@@ -1,0 +1,1 @@
+- macOS package: the bundled web console's native-file check reads ELF and Mach-O headers instead of matching file names.
