@@ -56,9 +56,19 @@ for pkg in sharp-darwin-arm64 sharp-libvips-darwin-arm64; do
   rm -rf "${img:?}/$pkg" && cp -R "$work/npm/$pkg/package" "$img/$pkg"
 done
 
-# Nothing native may be left that isn't darwin-arm64's sharp.
-leftover=$(find "$work/vaulthalla-web" -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) |
-           grep -v '/@img/sharp-darwin-arm64/\|/@img/sharp-libvips-darwin-arm64/' || true)
+# Nothing native may be left that isn't darwin-arm64's sharp. Native means the file's own magic bytes say ELF or Mach-O
+# (thin or universal), not its name: bundler chunk names can contain ".so." and a native library need not end in one.
+native_magic() {
+  local f m
+  for f in "$@"; do
+    m=$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')
+    case "$m" in 7f454c46|cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|bebafeca) printf '%s\n' "$f" ;; esac
+  done
+}
+export -f native_magic
+leftover=$(find "$work/vaulthalla-web" -type f -size +3c \
+             -not -path '*/@img/sharp-darwin-arm64/*' -not -path '*/@img/sharp-libvips-darwin-arm64/*' \
+             -exec bash -c 'native_magic "$@"' bash {} + || true)
 [ -z "$leftover" ] || die "native files for another platform remain: $leftover"
 
 # The bundle was built in a CI container with a restrictive umask: the installed console must be readable by the
