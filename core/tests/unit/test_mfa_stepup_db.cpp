@@ -170,6 +170,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                                      "policy (AccountPolicy.NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice)"},
         {"cloud.storage.request.approve", "needs a pending managed-storage request: "
                                           "CloudStorageTest.TheConsoleRequestsAndOnlyANativeAuthorityApproves"},
+        {"cloud.storage.request.cancel", "needs a pending managed-storage request: "
+                                         "CloudStorageTest.APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn"},
         {"cloud.storage.switch", "needs a linked managed-storage vault: "
                                  "CloudStorageTest.APairedDeviceAuthorizesOnlyWithAKeysStepUpBoundToWhatItTurnsOn"},
         {"cloud.storage.new_vaults", "standing policy: "

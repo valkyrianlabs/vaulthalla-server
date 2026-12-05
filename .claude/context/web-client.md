@@ -187,8 +187,8 @@ vault uploads or becomes local; the `meta.hello` capability `cloud.storage.manag
 policy for new vaults (on, off or suspended), the ended confirmation, the offer banner, each vault's switch; off on a
 vault with a bucket types the name), and `NewVaultSwitch.tsx` for `NewVaultPage`. Turning anything on in the console
 only asks: the server answers with a pending request, shown as "Requested, waiting for approval" with its
-`vh cloud storage approve <id>` command and a cancel (`cloud.storage.request.cancel`) until `vh` or a paired device
-approves it. The shell's nav signal is `signal.ts` (kept tiny: it is in every
+`vh cloud storage approve <id>` and `vh cloud storage cancel <id>` commands. A paired device can also approve or
+cancel using its registered key. The shell's nav signal is `signal.ts` (kept tiny: it is in every
 route's first load; shown to cloud viewers once storage is `available` or the server is `linked`, since the page also
 holds the relay switch). Keys, endpoints, bucket names and providers are never shown.
 

@@ -398,7 +398,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"managed_vault_account_key", {"vault.keys.recipients.revoke"}},
         {"managed_storage_unavailable",
          {"cloud.storage.switch", "cloud.storage.offer.accept", "cloud.storage.request.approve"}},
-        {"storage_request_requires_device", {"cloud.storage.request.approve"}},
+        {"storage_request_requires_device", {"cloud.storage.new_vaults", "cloud.storage.request.approve",
+                                             "cloud.storage.request.cancel", "cloud.storage.switch"}},
         {"cloud_unreachable", {"cloud.storage.billing.handoff"}}, {"cloud_refused", {"cloud.storage.billing.handoff"}},
         // #371: vault.recover's D4 refusal and the restore's own refusals (vault::recover::Refusal, ops Refused).
         {"recover_requires_device", {"vault.recover"}}, {"salvage_required", {"vault.recover"}},

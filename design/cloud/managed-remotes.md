@@ -129,21 +129,23 @@ authorized by `vh` on the host or by a paired device; the web console requests t
   and the account key's generation and fingerprint pinned then. At most one waits per vault and one for the policy;
   asking again returns it. Nothing is enrolled by asking.
 - **Approval.** `vh cloud storage approve <request>`, or `cloud.storage.request.approve` from a paired device with a
-  keys step-up whose target is `cloud.storage.request.approve:<id>:vault:<vault id>|new_vaults:<fingerprint>` (single
-  use). The console is refused `storage_request_requires_device`, agents are denied. The approver needs what turning it
+  single-use device signature bound to `cloud.storage.request.approve:<id>:vault:<vault id>|new_vaults:<fingerprint>`.
+  The console is refused `storage_request_requires_device`, agents are denied. The approver needs what turning it
   on directly needs (the cloud Storage permission, and the vault's Edit for a vault). The switch goes on with the
   approval as its authority (`switch_by` names the approver, the request and who asked).
 - **Bound to the pinned key.** A request is void once another account key is pinned (or none is): the service voids it
   on its next pass, and an approval re-checks before it runs.
-- **Expiry and cancel.** A request expires 72 hours after it was made: long enough to reach the server or a paired
-  device over a weekend, short enough that a forgotten request doesn't wait as a standing invitation. The console, a
-  paired device or `vh cloud storage cancel <request>` cancels it. Resolved requests are kept 30 days for the console;
+- **Expiry and cancellation.** A pending request expires after 72 hours. Cancel it with
+  `vh cloud storage cancel <request>` on the host or from a paired device with a single-use signature bound to
+  `cloud.storage.request.cancel:<id>:vault:<vault id>|new_vaults:<fingerprint>`. The server applies its Storage
+  permission and the vault's Edit permission. The web console shows where to answer. Resolved requests are kept 30 days;
   the audit trail (`cloud.storage.request`, `.request.approve`, `.request.cancel`, `.request.expire`, `.request.void`)
   keeps everything.
 - **Direct authority.** `vh cloud storage enable|accept|new-vaults on` work as before; from a paired device the same
-  operations ask a keys step-up bound to the vault (`cloud.storage.switch:<id>`), the vaults accepted
-  (`cloud.storage.offer.accept:<ids>`) or the pinned key (`cloud.storage.new_vaults:<fingerprint>`). A direct change
-  closes the console's pending request it makes moot.
+  operations ask for a device signature bound to the vault (`cloud.storage.switch:<id>`), the vaults accepted
+  (`cloud.storage.offer.accept:<ids>`) or the pinned key (`cloud.storage.new_vaults:<fingerprint>`). A direct
+  authorization closes a pending request it fulfills. Turning off a switch or declining an offer from a client
+  leaves outstanding requests for explicit approval or cancellation.
 - **The standing policy** (`cloud_storage_account.new_vaults`) is off for a new configuration (a server linked from
   this release on). Turning it on records the consent: who, when, through which authority (`cli`, `device`) and
   against which account key (`new_vaults_by`, `_at`, `_channel`, `_generation`, `_fingerprint`). While that key is
@@ -222,7 +224,7 @@ keys. A server linked again to the same deployment requests fresh keys: keys bel
 |---|---|
 | `ops::cloud_storage` | `status`, `setSwitch`, `acceptOffer`, `declineOffer`, `rotate`, `setNewVaultsDefault`, `approveRequest`, `cancelRequest`, `billingHandoff(kind)`, `linkStatus` |
 | CLI | `vh cloud storage status [--json]`, `enable <vault>`, `disable <vault> --confirm <name>`, `accept [<vault>…\|--all]`, `decline`, `rotate <vault>`, `new-vaults on\|off`, `approve <request>`, `cancel <request>`, `billing [checkout\|portal]` (prints the URL) |
-| ws | `cloud.storage.status`, `.switch`, `.offer.accept`, `.offer.decline`, `.rotate`, `.new_vaults`, `.request.approve`, `.request.cancel`, `.billing.handoff`; `cloud.link.status`; models `CloudStorageStatus`, `CloudStorageVault`, `CloudStorageRequest`, `CloudStorageNewVaults`, `CloudLinkStatus`; capability `cloud.storage.enrollment_requests` |
+| ws | `cloud.storage.status`, `.switch`, `.offer.accept`, `.offer.decline`, `.rotate`, `.new_vaults`, `.request.approve`, `.request.cancel`, `.billing.handoff`; `cloud.link.status`; models `CloudStorageStatus`, `CloudStorageVault`, `CloudStorageRequest`, `CloudStorageNewVaults`, `CloudLinkStatus`; capabilities `cloud.storage.enrollment_requests` and `cloud.storage.enrollment_device_approval` |
 | RBAC | admin module `cloud` (`rbac/permission/admin/Cloud.hpp`): `view` 0, `storage` 1 (switches, offers, rotation, the default), `billing` 2. A switch also needs the vault's Edit. Link and unlink stay super admin; recovery keeps its rules |
 | MCP | excluded: `cloud storage enable`, `disable`, `accept`, `decline`, `rotate`, `new-vaults`, `approve`, `cancel`, `billing` (a person decides where a vault is stored and what the account pays; `billing` opens a browser). `status` is available |
 

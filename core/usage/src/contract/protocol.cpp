@@ -37,10 +37,13 @@ std::vector<Capability> capabilities() {
          .description = "Managed storage is turned on by a native authority: the web console's cloud.storage.switch "
                         "on, .offer.accept and .new_vaults on record enrollment requests (cloud.storage.status "
                         "`requests`), which `vh cloud storage approve` or a paired device authorizes "
-                        "(cloud.storage.request.approve, a keys step-up) and the console can cancel "
-                        "(cloud.storage.request.cancel). The standing policy for new vaults is off for new "
+                        "through cloud.storage.request.approve. The standing policy for new vaults is off for new "
                         "configurations and records its consent against the pinned account key "
                         "(cloud.storage.status `new_vaults_state`, `new_vaults_policy`)."},
+        {.name = "cloud.storage.enrollment_device_approval",
+         .since = "1.33.0",
+         .description = "A paired device signs an approval or cancellation for the exact pending managed-storage "
+                        "request. The local vh CLI uses the host user's permissions."},
         {.name = "cloud.relay",
          .since = "1.23.0",
          .description = "A linked server can keep an outbound connection to the cloud relay, switched by a "

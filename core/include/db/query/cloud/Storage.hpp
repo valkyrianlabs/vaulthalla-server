@@ -159,7 +159,10 @@ struct CloudStorage {
     [[nodiscard]] static std::optional<StorageRequestRow> request(uint64_t id);
     // Pending requests, oldest first.
     [[nodiscard]] static std::vector<StorageRequestRow> pendingRequests();
-    // Resolves a pending request (approved, cancelled, expired or void). False when it isn't pending any more.
+    // Approves a pending request and applies the authorized storage setting in one transaction.
+    static bool approveRequest(const StorageRequestRow& request, const std::string& resolvedBy,
+                               const NewVaultsConsent& consent);
+    // Resolves a pending request (cancelled, expired or void). False when it isn't pending any more.
     static bool resolveRequest(uint64_t id, const std::string& state, const std::string& by, std::time_t at,
                                const std::optional<std::string>& reason);
     // Pending requests whose expiry is at or before `now` become expired; returned as they were.
