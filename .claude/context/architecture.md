@@ -958,20 +958,25 @@ lives in the pinned row), pins only after a super admin's `vh cloud key confirm`
 a paired device with the keys step-up), and again for every newer generation (a signed rotation is verified and
 stored `refused` with `link = rotation`, a replacement with `link = replacement`; nothing follows automatically), and keeps covered vaults' account-managed
 grants (`vault_recovery_grant.account_key_generation`, `.account_policy_sequence`) equal to the accepted policy. A
-newer policy that names a recipient the accepted one doesn't waits in `cloud_account_policy_waiting` (migration 179;
-re-verified against the pin on every read) for `vh cloud key confirm-policy <fingerprint>` (or ws
-`cloud.key.policy.confirm` from a paired device with the keys step-up; health `cloud_recovery_policy_pending`); the
-recipients it drops are revoked at once, and a policy that adds nobody is accepted on its own.
+newer policy that adds a recipient waits in `cloud_account_policy_waiting` (migration 180; re-verified against the
+pin on every read) for `vh cloud key confirm-policy <sha256> <deployment-id>` or a paired device's signed
+`cloud.key.policy.confirm` for the same deployment, sequence and digest. Each node enforces the paired or CLI
+user's RBAC. The MAC-checked pin retains withdrawals while a policy waits; a policy that adds nobody is accepted
+on its own. Health reports `cloud_recovery_policy_pending`.
 `vault::envelopes::put` wraps to such grants only while the MAC-verified pin agrees. `cloud::StorageService`
 (`CloudStorageService`, which replaced `CloudKeyService`) runs the check daily while linked. Tests: `AccountKey*`,
 `AccountPolicy`, `LocalVaultEnvelopes` in `test_recovery_recipients.cpp`.
 Managed storage (`design/cloud/managed-remotes.md`, "As built"; migration 142): `cloud/Storage` makes the signed
 `/v1/vaults`, `/v1/storage`, `/v1/billing` and credential calls (the bucket key arrives sealed to a one-time X25519
 key, `credential::open`, wiped); `ops::cloud_storage` holds the people's operations (`vh cloud storage …`, ws
-`cloud.storage.*`, admin module `cloud`: view/storage/billing, no step-up; agents read only) and the engine `tick()`,
-which `CloudStorageService` runs every 30 s: nothing unless linked and the account key pinned; it caches the account
-(`cloud_storage_account`), sweeps vaults into `vault_cloud_storage` (new local vaults on by default, existing ones
-offered, empty ones not registered), and moves each one step (register + sealed label, switch on, key exchange into an
+`cloud.storage.*`, admin module `cloud`: view/storage/billing; agents read only; turning storage on is a native
+authority's: `vh`, or a paired device with a keys step-up, while the console records an enrollment request
+(`cloud_storage_request`, migration 179; `approveRequest`/`cancelRequest`, 72 h expiry, void once another account key
+is pinned)) and the engine `tick()`, which `CloudStorageService` runs every 30 s: nothing unless linked and the account
+key pinned; it settles requests, caches the account (`cloud_storage_account`), sweeps vaults into
+`vault_cloud_storage` (new local vaults on only under the standing policy `new_vaults`, off for a new configuration and
+bound by its consent to the pinned key, else offered; existing ones offered, empty ones not registered), and moves each
+one step (register + sealed label, switch on, key exchange into an
 `api_keys` row with `origin = 'cloud'`, attach via `ops::vault_remote::attachForCloud` with the managed hooks: the
 account key's system grant `recovery_recipients::addAccountKeyForManagedVault` and a quota check; retention; automatic
 enrollment `cloud_recovery::enrollAutomatic`; the gate from `storage_access`; rotation; switch-off via

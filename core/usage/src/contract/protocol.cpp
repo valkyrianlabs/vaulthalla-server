@@ -22,12 +22,25 @@ std::vector<Capability> capabilities() {
          .description = "A linked server pins its account's recovery key (cloud.key.status, .confirm, .refresh; "
                         "cloud.link.status) and adds it as a recovery recipient (vault.keys.recipients.add "
                         "{account_key: true})."},
+        {.name = "cloud.recovery_policy_confirmation",
+         .since = "1.33.0",
+         .description = "A paired administrator can confirm the exact waiting recovery policy on this deployment "
+                        "with cloud.key.policy.confirm."},
         {.name = "cloud.storage.managed_remotes",
          .since = "1.23.0",
          .description = "A linked server keeps vaults in managed storage: new vaults may be attached to it "
                         "automatically (cloud.storage.status, .switch, .offer.accept, .offer.decline, .rotate, "
                         ".new_vaults, .billing.handoff). Whether it is available is runtime state "
                         "(cloud.storage.status `available`)."},
+        {.name = "cloud.storage.enrollment_requests",
+         .since = "1.33.0",
+         .description = "Managed storage is turned on by a native authority: the web console's cloud.storage.switch "
+                        "on, .offer.accept and .new_vaults on record enrollment requests (cloud.storage.status "
+                        "`requests`), which `vh cloud storage approve` or a paired device authorizes "
+                        "(cloud.storage.request.approve, a keys step-up) and the console can cancel "
+                        "(cloud.storage.request.cancel). The standing policy for new vaults is off for new "
+                        "configurations and records its consent against the pinned account key "
+                        "(cloud.storage.status `new_vaults_state`, `new_vaults_policy`)."},
         {.name = "cloud.relay",
          .since = "1.23.0",
          .description = "A linked server can keep an outbound connection to the cloud relay, switched by a "

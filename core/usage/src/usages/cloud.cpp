@@ -142,13 +142,13 @@ std::shared_ptr<CommandUsage> key(const std::weak_ptr<CommandUsage>& parent) {
     confirmPolicy->description = "Accept the account's waiting recovery policy: a newer signed policy that names "
                                  "recipients the accepted one doesn't. Compare the recipients `vh cloud key status` "
                                  "lists with the ones Vaulthalla Desktop or your account page shows, then give the "
-                                 "policy's fingerprint. Until then no vault key is wrapped to them; recipients it drops "
+                                 "policy's complete SHA-256 and this server's deployment id. Until then no vault key is wrapped to them; recipients it drops "
                                  "are revoked at once. A mismatch accepts nothing. Super admins only.";
-    confirmPolicy->positionals = {Positional::Same("fingerprint", "The waiting policy's fingerprint from `vh cloud key "
-                                                                  "status` (eight groups of four hex digits)")};
+    confirmPolicy->positionals = {Positional::Same("sha256", "The waiting policy's complete SHA-256 from `vh cloud key status`"),
+                                  Positional::Same("deployment-id", "This server's deployment id from `vh cloud key status`")};
     confirmPolicy->optional_flags = {jsonFlag};
-    confirmPolicy->examples = {{"vh cloud key confirm-policy 9c41-0e2d-5b7a-a3f8-1d60-4c2e-77b9-e015",
-                                "Accept the waiting recovery policy with this fingerprint."}};
+    confirmPolicy->examples = {{"vh cloud key confirm-policy <sha256> <deployment-id>",
+                                "Accept the waiting recovery policy on the selected deployment."}};
 
     auto refresh = build(self);
     refresh->effect = CommandEffect::Write;
@@ -232,7 +232,8 @@ std::shared_ptr<CommandUsage> storage(const std::weak_ptr<CommandUsage>& parent)
     enable->effect = CommandEffect::Write;
     enable->aliases = {"enable", "on"};
     enable->description = "Switch managed storage on for a vault: it is uploaded once its bucket is ready (an empty "
-                          "vault waits for its first file). Its account recovery key becomes a recovery recipient.";
+                          "vault waits for its first file). Its account recovery key becomes a recovery recipient. "
+                          "Run here, this is the authorization; the web console only asks (see approve).";
     enable->positionals = {vaultPos};
     enable->optional = {owner};
     enable->examples = {{"vh cloud storage enable 12", "Keep vault 12 in managed storage."}};
@@ -276,10 +277,30 @@ std::shared_ptr<CommandUsage> storage(const std::weak_ptr<CommandUsage>& parent)
     auto newVaults = build(self);
     newVaults->effect = CommandEffect::Write;
     newVaults->aliases = {"new-vaults"};
-    newVaults->description = "Whether vaults created from now on use managed storage by default (on unless turned "
-                             "off). Each vault keeps its own switch.";
+    newVaults->description = "The standing policy for new vaults (off unless turned on). On: vaults created from now "
+                             "on use managed storage, recorded as your consent against the pinned account recovery key; "
+                             "if another key is pinned later, the policy is suspended until it is turned on again. Each "
+                             "vault keeps its own switch.";
     newVaults->positionals = {Positional::Same("setting", "on or off")};
-    newVaults->examples = {{"vh cloud storage new-vaults off", "Keep new vaults local unless switched on."}};
+    newVaults->examples = {{"vh cloud storage new-vaults on", "Keep vaults created from now on in managed storage."},
+                           {"vh cloud storage new-vaults off", "Keep new vaults local unless switched on."}};
+
+    const auto requestPos = Positional::Same("request", "The request's number, as `vh cloud storage status` lists it");
+    auto approve = build(self);
+    approve->effect = CommandEffect::Write;
+    approve->aliases = {"approve"};
+    approve->description = "Approve a request made in the web console: managed storage for a vault (its switch goes "
+                           "on) or the standing policy for new vaults. A request is void once another account recovery "
+                           "key is pinned, and expires after 72 hours.";
+    approve->positionals = {requestPos};
+    approve->examples = {{"vh cloud storage approve 4", "Approve request 4."}};
+
+    auto cancel = build(self);
+    cancel->effect = CommandEffect::Write;
+    cancel->aliases = {"cancel"};
+    cancel->description = "Cancel a pending request made in the web console.";
+    cancel->positionals = {requestPos};
+    cancel->examples = {{"vh cloud storage cancel 4", "Cancel request 4."}};
 
     auto billing = build(self);
     billing->effect = CommandEffect::Write;
@@ -300,7 +321,7 @@ std::shared_ptr<CommandUsage> storage(const std::weak_ptr<CommandUsage>& parent)
                                 "without access.";
     confirmEnded->examples = {{"vh cloud storage confirm-ended", "Make the managed vaults local now."}};
 
-    cmd->subcommands = {status, enable, disable, accept, decline, rotate, newVaults, billing, confirmEnded};
+    cmd->subcommands = {status, enable, disable, accept, decline, rotate, newVaults, approve, cancel, billing, confirmEnded};
     cmd->examples = {{"vh cloud storage status", "Show managed storage."}};
     return cmd;
 }

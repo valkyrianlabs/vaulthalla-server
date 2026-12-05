@@ -52,6 +52,26 @@ const vault = (over: Record<string, unknown> = {}) => ({
   moved_at: null,
   ejected_at: null,
   ended_at: null,
+  request: null as Record<string, unknown> | null,
+  ...over,
+})
+
+// A console request, as the server answers it: waiting for `vh cloud storage approve` or a paired device.
+const request = (id: number, over: Record<string, unknown> = {}) => ({
+  id,
+  kind: 'vault',
+  vault_id: null as number | null,
+  vault_name: null as string | null,
+  requested_by: 'user:e2e-user',
+  requested_at: NOW,
+  expires_at: NOW + 72 * 3600,
+  account_key_generation: 1,
+  account_key_fingerprint: '741a-97c7-d21a-4099-45fd-efcb-4ad4-825c',
+  state: 'pending',
+  resolved_by: null,
+  resolved_at: null,
+  reason: null,
+  approve: `vh cloud storage approve ${id}`,
   ...over,
 })
 
@@ -68,6 +88,16 @@ const storage = (over: Record<string, unknown> = {}) => ({
   cause: null,
   managed_local_bytes: 40 * GIB,
   new_vaults: true,
+  new_vaults_state: 'on',
+  new_vaults_policy: {
+    set_by: 'user:e2e-user',
+    set_at: NOW - 86_400,
+    channel: 'cli',
+    account_key_generation: 1,
+    account_key_fingerprint: '741a-97c7-d21a-4099-45fd-efcb-4ad4-825c',
+  } as Record<string, unknown> | null,
+  new_vaults_request: null as Record<string, unknown> | null,
+  requests: [] as Record<string, unknown>[],
   offer_open: true,
   offered: [
     vault({ vault_id: 4, vault_name: 'Old projects', switch: 'offered', state: 'off', storage: 'local', summary: 'Offered', local_bytes: 3 * GIB }),
@@ -140,25 +170,48 @@ const shoot = async (page: Page, name: string) => {
 }
 
 test.describe.serial('cloud page', () => {
-  test('managed storage: plan, usage, default, offer, each vault’s switch', async ({ page }) => {
+  test('managed storage: plan, usage, default, offer, each vault’s switch; turning on only asks', async ({ page }) => {
     let status = storage()
     const sent = await scriptCloud(page, frame => {
       if (frame.command === 'meta.hello') return { data: hello() }
       if (frame.command === 'cloud.storage.status') return { data: status }
       if (frame.command === 'cloud.relay.status') return { data: relay() }
       if (frame.command === 'cloud.storage.new_vaults') {
-        status = { ...status, new_vaults: frame.payload?.enabled === true }
-        return { data: { new_vaults: status.new_vaults } }
+        // Off at once; on from the console records a request (the server's rule).
+        if (frame.payload?.enabled !== true) {
+          status = { ...status, new_vaults: false, new_vaults_state: 'off', new_vaults_policy: null }
+          return { data: { new_vaults: false, state: 'off', request: null } }
+        }
+        const asked = request(8, { kind: 'new_vaults' })
+        status = { ...status, new_vaults_request: asked, requests: [...status.requests, asked] }
+        return { data: { new_vaults: false, state: 'off', request: asked } }
       }
       if (frame.command === 'cloud.storage.offer.accept') {
-        const ids = status.offered.map(v => v.vault_id)
-        status = { ...status, offered: [], offer_open: false, vaults: [...status.vaults, ...status.offered.map(v => ({ ...v, switch: 'on', state: 'registered', summary: 'Waiting for its first file' }))] }
-        return { data: { vaults: ids, offer_open: false } }
+        const asked = status.offered.map((v, i) => request(9 + i, { vault_id: v.vault_id, vault_name: v.vault_name }))
+        status = { ...status, offered: status.offered.map((v, i) => ({ ...v, request: asked[i] })), requests: [...status.requests, ...asked] }
+        return { data: { vaults: [], requests: asked.map(r => r.id), offer_open: true } }
       }
       if (frame.command === 'cloud.storage.switch') {
         const id = frame.payload?.vault_id
-        status = { ...status, vaults: status.vaults.map(v => (v.vault_id === id ? { ...v, switch: frame.payload?.enabled ? 'on' : 'off', state: frame.payload?.enabled ? 'registered' : 'detaching' } : v)) }
+        if (frame.payload?.enabled) {
+          const asked = request(7, { vault_id: id, vault_name: 'Taxes' })
+          status = { ...status, vaults: status.vaults.map(v => (v.vault_id === id ? { ...v, request: asked } : v)), requests: [...status.requests, asked] }
+        } else {
+          status = { ...status, vaults: status.vaults.map(v => (v.vault_id === id ? { ...v, switch: 'off', state: 'detaching' } : v)) }
+        }
         return { data: status.vaults.find(v => v.vault_id === id) }
+      }
+      if (frame.command === 'cloud.storage.request.cancel') {
+        const id = frame.payload?.request_id
+        const drop = (r: Record<string, unknown> | null) => (r && r.id === id ? null : r)
+        status = {
+          ...status,
+          new_vaults_request: drop(status.new_vaults_request),
+          requests: status.requests.filter(r => r.id !== id),
+          vaults: status.vaults.map(v => ({ ...v, request: drop(v.request) })),
+          offered: status.offered.map(v => ({ ...v, request: drop(v.request) })),
+        }
+        return { data: request(Number(id), { state: 'cancelled', resolved_by: 'user:e2e-user via console', resolved_at: NOW }) }
       }
       return undefined
     })
@@ -177,13 +230,33 @@ test.describe.serial('cloud page', () => {
     await expect(page.getByTestId('managed-storage-vault-2').getByRole('meter')).toBeVisible()
     await shoot(page, 'managed-storage')
 
-    await page.getByRole('switch', { name: 'Use managed storage for new vaults' }).click()
+    const newVaults = page.getByRole('switch', { name: 'Use managed storage for new vaults' })
+    await newVaults.click()
     await expect.poll(() => sent.find(f => f.command === 'cloud.storage.new_vaults')?.payload).toEqual({ enabled: false })
-    await expect(page.getByRole('switch', { name: 'Use managed storage for new vaults' })).toHaveAttribute('aria-checked', 'false')
+    await expect(newVaults).toHaveAttribute('aria-checked', 'false')
+    // On again asks: the request, how to approve it, and a cancel.
+    await newVaults.click()
+    await expect.poll(() => sent.filter(f => f.command === 'cloud.storage.new_vaults').at(-1)?.payload).toEqual({ enabled: true })
+    const policyAsked = page.getByTestId('managed-storage-request-8')
+    await expect(policyAsked).toContainText('Using managed storage for new vaults is requested, waiting for approval')
+    await expect(policyAsked).toContainText('vh cloud storage approve 8')
+    await expect(policyAsked).toContainText('paired device')
+    await expect(newVaults).toHaveCount(0)
+    await policyAsked.getByRole('button', { name: 'Cancel request' }).click()
+    await expect.poll(() => sent.find(f => f.command === 'cloud.storage.request.cancel')?.payload).toEqual({ request_id: 8 })
+    await expect(newVaults).toHaveAttribute('aria-checked', 'false')
 
-    // A local vault goes on without a confirmation.
+    // A local vault switched on asks, without a confirmation, and the request can be cancelled.
     await page.getByTestId('managed-storage-vault-3').getByRole('switch').click()
     await expect.poll(() => sent.find(f => f.command === 'cloud.storage.switch')?.payload).toEqual({ vault_id: 3, enabled: true, confirm: null })
+    const taxes = page.getByTestId('managed-storage-vault-3')
+    await expect(taxes).toContainText('Requested, waiting for approval')
+    await expect(taxes).toContainText('vh cloud storage approve 7')
+    await expect(taxes.getByRole('switch')).toHaveCount(0)
+    await shoot(page, 'managed-storage-requested')
+    await taxes.getByRole('button', { name: 'Cancel request' }).click()
+    await expect.poll(() => sent.filter(f => f.command === 'cloud.storage.request.cancel').at(-1)?.payload).toEqual({ request_id: 7 })
+    await expect(taxes.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
 
     // A vault with a bucket goes off only with its name typed.
     await page.getByTestId('managed-storage-vault-1').getByRole('switch').click()
@@ -193,10 +266,12 @@ test.describe.serial('cloud page', () => {
     await off.getByRole('button', { name: 'Make local' }).click()
     await expect.poll(() => sent.filter(f => f.command === 'cloud.storage.switch').at(-1)?.payload).toEqual({ vault_id: 1, enabled: false, confirm: 'Photos' })
 
+    // Accepting the offer asks for each vault; it stays offered until approved.
     await page.locator('#managed-storage-offer').getByRole('button', { name: 'Use for all' }).click()
     await expect.poll(() => sent.find(f => f.command === 'cloud.storage.offer.accept')?.payload).toEqual({ vault_ids: null })
-    await expect(page.locator('#managed-storage-offer')).toHaveCount(0)
-    await expect(page.getByTestId('managed-storage-vault-4')).toContainText('Old projects')
+    await expect(page.getByTestId('managed-storage-request-9')).toContainText('vh cloud storage approve 9')
+    await expect(page.getByTestId('managed-storage-request-10')).toContainText('vh cloud storage approve 10')
+    await expect(page.locator('#managed-storage-offer').getByRole('button', { name: 'Use for all' })).toHaveCount(0)
   })
 
   test('managed storage: the offer can be declined, and an ended plan is explained', async ({ page }) => {

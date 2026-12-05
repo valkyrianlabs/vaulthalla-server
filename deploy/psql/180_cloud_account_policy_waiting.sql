@@ -27,3 +27,7 @@ CREATE TABLE IF NOT EXISTS cloud_account_policy_waiting
     source            TEXT        NOT NULL,
     stored_at         TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- A withdrawal remains in force across pending offers and key generations until a policy authorizes the recipient.
+-- Empty keeps the bytes authenticated by the original pin MAC unchanged for existing rows.
+ALTER TABLE cloud_account_key ADD COLUMN IF NOT EXISTS policy_withdrawals TEXT NOT NULL DEFAULT '';

@@ -16,9 +16,19 @@
       "since": "1.23.0"
     },
     {
+      "description": "A paired administrator can confirm the exact waiting recovery policy on this deployment with cloud.key.policy.confirm.",
+      "name": "cloud.recovery_policy_confirmation",
+      "since": "1.33.0"
+    },
+    {
       "description": "A linked server can keep an outbound connection to the cloud relay, switched by a super admin (cloud.relay.status, .enable, .disable). Browsers reach it through relayed streams on the device listener, pair like a device (device.pairing.pending `via`, device.list `paired_via`) and are held to the read-only set (data.code relay_read_only).",
       "name": "cloud.relay",
       "since": "1.23.0"
+    },
+    {
+      "description": "Managed storage is turned on by a native authority: the web console's cloud.storage.switch on, .offer.accept and .new_vaults on record enrollment requests (cloud.storage.status `requests`), which `vh cloud storage approve` or a paired device authorizes (cloud.storage.request.approve, a keys step-up) and the console can cancel (cloud.storage.request.cancel). The standing policy for new vaults is off for new configurations and records its consent against the pinned account key (cloud.storage.status `new_vaults_state`, `new_vaults_policy`).",
+      "name": "cloud.storage.enrollment_requests",
+      "since": "1.33.0"
     },
     {
       "description": "A linked server keeps vaults in managed storage: new vaults may be attached to it automatically (cloud.storage.status, .switch, .offer.accept, .offer.decline, .rotate, .new_vaults, .billing.handoff). Whether it is available is runtime state (cloud.storage.status `available`).",
@@ -1660,6 +1670,15 @@
           ]
         },
         {
+          "description": "The Cloud deployment id this server is linked as.",
+          "name": "deployment_id",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "model": "CloudKeyGeneration",
           "name": "pinned",
           "required": true,
@@ -1814,7 +1833,7 @@
               ]
             },
             {
-              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "description": "The first 16 bytes of its SHA-256, in eight groups of four hex digits.",
               "name": "fingerprint",
               "required": true,
               "types": [
@@ -2288,12 +2307,58 @@
       "name": "CloudStorageHandoff"
     },
     {
+      "description": "The standing policy after a change: ops::cloud_storage::toJson(NewVaultsResult).",
+      "fields": [
+        {
+          "description": "The setting as stored.",
+          "name": "new_vaults",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "suspended: another account key is pinned now.",
+          "enum": [
+            "on",
+            "off",
+            "suspended"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Asked in the web console: waiting for approval.",
+          "model": "CloudStorageRequest",
+          "name": "request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "name": "CloudStorageNewVaults"
+    },
+    {
       "description": "An answer to the offer: ops::cloud_storage::toJson(OfferResult).",
       "fields": [
         {
           "description": "The vaults the answer changed.",
           "items": "integer",
           "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Accepted in the web console: the enrollment requests made instead.",
+          "items": "integer",
+          "name": "requests",
           "required": true,
           "types": [
             "array"
@@ -2308,6 +2373,140 @@
         }
       ],
       "name": "CloudStorageOffer"
+    },
+    {
+      "description": "An enrollment request made in the web console: ops::cloud_storage::toJson(Request). It waits for `vh cloud storage approve` or a paired device (cloud.storage.request.approve).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "A vault's switch, or the standing policy.",
+          "enum": [
+            "vault",
+            "new_vaults"
+          ],
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Who asked (user:<name>).",
+          "name": "requested_by",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "requested_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "72 hours after it was asked.",
+          "minimum": 0,
+          "name": "expires_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The account recovery key pinned when it was asked.",
+          "minimum": 0,
+          "name": "account_key_generation",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its fingerprint: the request is void once another key is pinned.",
+          "name": "account_key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "pending",
+            "approved",
+            "cancelled",
+            "expired",
+            "void"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "resolved_by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "resolved_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The command that authorizes it on the server.",
+          "name": "approve",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "CloudStorageRequest"
     },
     {
       "description": "Managed storage on this server: ops::cloud_storage::toJson(Status). Reads the database only.",
@@ -2415,10 +2614,98 @@
           ]
         },
         {
+          "description": "The standing policy's setting as stored.",
           "name": "new_vaults",
           "required": true,
           "types": [
             "boolean"
+          ]
+        },
+        {
+          "description": "on: new vaults use managed storage; suspended: another account key is pinned since it was set.",
+          "enum": [
+            "on",
+            "off",
+            "suspended"
+          ],
+          "name": "new_vaults_state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Who turned the standing policy on, when, through which authority and against which account key.",
+          "fields": [
+            {
+              "name": "set_by",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "set_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "enum": [
+                "cli",
+                "device",
+                "upgrade"
+              ],
+              "name": "channel",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "account_key_generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "account_key_fingerprint",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "new_vaults_policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "A pending web console request to turn the standing policy on.",
+          "model": "CloudStorageRequest",
+          "name": "new_vaults_request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "Pending enrollment requests, oldest first.",
+          "items": "object",
+          "model": "CloudStorageRequest",
+          "name": "requests",
+          "required": true,
+          "types": [
+            "array"
           ]
         },
         {
@@ -2814,6 +3101,16 @@
           "required": true,
           "types": [
             "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "A pending web console request to switch it on.",
+          "model": "CloudStorageRequest",
+          "name": "request",
+          "required": true,
+          "types": [
+            "object",
             "null"
           ]
         }
@@ -25794,7 +26091,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "a65fea11e5556e13162bb686700064419bf9af5e99e60acb36cac1a9eef0c0fc",
+  "models_hash": "788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb",
   "protocol": {
     "min": 1,
     "version": 1
@@ -30383,20 +30680,28 @@
       "client_timeout_ms": 15000,
       "command": "cloud.key.policy.confirm",
       "confirmations": [],
-      "description": "Accept the account's waiting recovery policy: a newer signed policy that names recipients the accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to them. The fingerprint must be the one computed from the waiting policy's bytes; a mismatch accepts nothing (cloud_key_mismatch). Super admins; a paired device only (cloud_key_requires_device otherwise), with a keys step-up.",
+      "description": "Accept the account's waiting recovery policy: a newer signed policy that names recipients the accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to them. Requires the exact policy SHA-256, the selected deployment id, super-admin RBAC on that deployment, and a signature from the paired device's approval key.",
       "effect": "write",
       "input": "payload",
       "operation": null,
       "payload": [
         {
-          "description": "Eight groups of four hex digits (upper case, spaces or no separators accepted).",
+          "description": "64 lowercase hex digits.",
           "generator": {
             "kind": "const",
             "values": [
-              "0000-0000-0000-0000-0000-0000-0000-0000"
+              "0000000000000000000000000000000000000000000000000000000000000000"
             ]
           },
-          "name": "fingerprint",
+          "name": "sha256",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "This server's Cloud deployment id from cloud.key.status.",
+          "name": "deployment_id",
           "required": true,
           "types": [
             "string"
@@ -30571,6 +30876,15 @@
           ]
         },
         {
+          "description": "The Cloud deployment id this server is linked as.",
+          "name": "deployment_id",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "model": "CloudKeyGeneration",
           "name": "pinned",
           "required": true,
@@ -30725,7 +31039,7 @@
               ]
             },
             {
-              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "description": "The first 16 bytes of its SHA-256, in eight groups of four hex digits.",
               "name": "fingerprint",
               "required": true,
               "types": [
@@ -30986,6 +31300,15 @@
           ]
         },
         {
+          "description": "The Cloud deployment id this server is linked as.",
+          "name": "deployment_id",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "model": "CloudKeyGeneration",
           "name": "pinned",
           "required": true,
@@ -31140,7 +31463,7 @@
               ]
             },
             {
-              "description": "The first 16 bytes of its SHA-256, eight groups of four lowercase hex digits: what cloud.key.policy.confirm takes.",
+              "description": "The first 16 bytes of its SHA-256, in eight groups of four hex digits.",
               "name": "fingerprint",
               "required": true,
               "types": [
@@ -32025,7 +32348,7 @@
       "client_timeout_ms": 15000,
       "command": "cloud.storage.new_vaults",
       "confirmations": [],
-      "description": "Whether vaults created from now on use managed storage by default (on unless turned off). The admin cloud Storage permission.",
+      "description": "The standing policy: whether vaults created from now on use managed storage (off unless turned on). Off is immediate. On needs a pinned account recovery key (conflict otherwise) and is recorded as consent against it: from the web console it records an enrollment request (the answer's `request`) that `vh cloud storage approve` or a paired device authorizes; from a paired device it asks a keys step-up bound to the pinned key. Another key pinned later suspends it. The admin cloud Storage permission.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -32045,23 +32368,54 @@
       "refusal_codes": [
         "denied",
         "invalid",
-        "unauthorized"
+        "conflict",
+        "unauthorized",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
-        "unauthorized"
+        "conflict",
+        "unauthorized",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "response": [
         {
+          "description": "The setting as stored.",
           "name": "new_vaults",
           "required": true,
           "types": [
             "boolean"
           ]
+        },
+        {
+          "description": "suspended: another account key is pinned now.",
+          "enum": [
+            "on",
+            "off",
+            "suspended"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Asked in the web console: waiting for approval.",
+          "model": "CloudStorageRequest",
+          "name": "request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
-      "response_model": null,
+      "response_model": "CloudStorageNewVaults",
+      "step_up": "keys",
       "untyped_refusals": [],
       "variants": []
     },
@@ -32070,7 +32424,7 @@
       "client_timeout_ms": 15000,
       "command": "cloud.storage.offer.accept",
       "confirmations": [],
-      "description": "Accept the offer for vaults that existed when managed storage became available: the listed ones or, without vault_ids, every offered vault (their switches go on). Nothing is uploaded before this. The admin cloud Storage permission and each vault's admin Edit permission.",
+      "description": "Accept the offer for vaults that existed when managed storage became available: the listed ones or, without vault_ids, every offered vault (their switches go on). Nothing is uploaded before this. In the web console it records one enrollment request per vault instead (`requests`); on a paired device it asks one keys step-up bound to the vaults. The admin cloud Storage permission and each vault's admin Edit permission.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -32091,20 +32445,35 @@
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "response": [
         {
           "description": "The vaults the answer changed.",
           "items": "integer",
           "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Accepted in the web console: the enrollment requests made instead.",
+          "items": "integer",
+          "name": "requests",
           "required": true,
           "types": [
             "array"
@@ -32119,6 +32488,7 @@
         }
       ],
       "response_model": "CloudStorageOffer",
+      "step_up": "keys",
       "untyped_refusals": [],
       "variants": []
     },
@@ -32168,6 +32538,15 @@
           ]
         },
         {
+          "description": "Accepted in the web console: the enrollment requests made instead.",
+          "items": "integer",
+          "name": "requests",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
           "name": "offer_open",
           "required": true,
           "types": [
@@ -32176,6 +32555,361 @@
         }
       ],
       "response_model": "CloudStorageOffer",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "cloud.storage.request.approve",
+      "confirmations": [],
+      "description": "Authorize a pending enrollment request made in the web console: a vault's managed storage (its switch goes on) or the standing policy for new vaults. A paired device only, with a keys step-up bound to the request, its vault or the policy and the account recovery key it was made against (storage_request_requires_device from the console; `vh cloud storage approve` on the host). Conflict when it isn't pending: approved, cancelled, expired (after 72 hours) or void (another account key was pinned since). The permissions of turning it on directly.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The request's id (cloud.storage.status requests).",
+          "generator": {
+            "kind": "int_range",
+            "max": 1000,
+            "min": 1
+          },
+          "minimum": 0,
+          "name": "request_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "storage_request_requires_device",
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "storage_request_requires_device",
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "A vault's switch, or the standing policy.",
+          "enum": [
+            "vault",
+            "new_vaults"
+          ],
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Who asked (user:<name>).",
+          "name": "requested_by",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "requested_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "72 hours after it was asked.",
+          "minimum": 0,
+          "name": "expires_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The account recovery key pinned when it was asked.",
+          "minimum": 0,
+          "name": "account_key_generation",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its fingerprint: the request is void once another key is pinned.",
+          "name": "account_key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "pending",
+            "approved",
+            "cancelled",
+            "expired",
+            "void"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "resolved_by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "resolved_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The command that authorizes it on the server.",
+          "name": "approve",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": "CloudStorageRequest",
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "cloud.storage.request.cancel",
+      "confirmations": [],
+      "description": "Cancel a pending enrollment request (the web console, a paired device or `vh cloud storage cancel`). The admin cloud Storage permission, and for a vault's request its admin Edit permission.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The request's id (cloud.storage.status requests).",
+          "generator": {
+            "kind": "int_range",
+            "max": 1000,
+            "min": 1
+          },
+          "minimum": 0,
+          "name": "request_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "A vault's switch, or the standing policy.",
+          "enum": [
+            "vault",
+            "new_vaults"
+          ],
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Who asked (user:<name>).",
+          "name": "requested_by",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "requested_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "72 hours after it was asked.",
+          "minimum": 0,
+          "name": "expires_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The account recovery key pinned when it was asked.",
+          "minimum": 0,
+          "name": "account_key_generation",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its fingerprint: the request is void once another key is pinned.",
+          "name": "account_key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "pending",
+            "approved",
+            "cancelled",
+            "expired",
+            "void"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "resolved_by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "resolved_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The command that authorizes it on the server.",
+          "name": "approve",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": "CloudStorageRequest",
       "untyped_refusals": [],
       "variants": []
     },
@@ -32504,6 +33238,16 @@
             "integer",
             "null"
           ]
+        },
+        {
+          "description": "A pending web console request to switch it on.",
+          "model": "CloudStorageRequest",
+          "name": "request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "response_model": "CloudStorageVault",
@@ -32632,10 +33376,98 @@
           ]
         },
         {
+          "description": "The standing policy's setting as stored.",
           "name": "new_vaults",
           "required": true,
           "types": [
             "boolean"
+          ]
+        },
+        {
+          "description": "on: new vaults use managed storage; suspended: another account key is pinned since it was set.",
+          "enum": [
+            "on",
+            "off",
+            "suspended"
+          ],
+          "name": "new_vaults_state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Who turned the standing policy on, when, through which authority and against which account key.",
+          "fields": [
+            {
+              "name": "set_by",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "set_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "enum": [
+                "cli",
+                "device",
+                "upgrade"
+              ],
+              "name": "channel",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "account_key_generation",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "account_key_fingerprint",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "new_vaults_policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "A pending web console request to turn the standing policy on.",
+          "model": "CloudStorageRequest",
+          "name": "new_vaults_request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "Pending enrollment requests, oldest first.",
+          "items": "object",
+          "model": "CloudStorageRequest",
+          "name": "requests",
+          "required": true,
+          "types": [
+            "array"
           ]
         },
         {
@@ -32755,7 +33587,7 @@
       "client_timeout_ms": 15000,
       "command": "cloud.storage.switch",
       "confirmations": [],
-      "description": "A vault's managed-storage switch. On: the vault is uploaded to a bucket of its own once it is ready (an empty vault waits for its first file); off: before a bucket exists the request stops, with one every file is fetched and verified locally and the vault becomes local again (the bucket is left in place; `confirm` with the vault's name is required then). Records the intent: the background service carries it out, and cloud.storage.status follows it. No step-up. The admin cloud Storage permission and the vault's admin Edit permission.",
+      "description": "A vault's managed-storage switch. On: the vault is uploaded to a bucket of its own once it is ready (an empty vault waits for its first file); off: before a bucket exists the request stops, with one every file is fetched and verified locally and the vault becomes local again (the bucket is left in place; `confirm` with the vault's name is required then). Records the intent: the background service carries it out, and cloud.storage.status follows it. On from the web console records an enrollment request instead (the answer's `request`), which `vh cloud storage approve` or a paired device authorizes (cloud.storage.request.approve); on from a paired device asks a keys step-up bound to the vault. The admin cloud Storage permission and the vault's admin Edit permission.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -32804,7 +33636,9 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "managed_storage_unavailable"
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "refusal_kinds": [
         "denied",
@@ -32812,7 +33646,9 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "managed_storage_unavailable"
+        "managed_storage_unavailable",
+        "step_up_required",
+        "recovery_cooldown"
       ],
       "response": [
         {
@@ -33097,9 +33933,20 @@
             "integer",
             "null"
           ]
+        },
+        {
+          "description": "A pending web console request to switch it on.",
+          "model": "CloudStorageRequest",
+          "name": "request",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "response_model": "CloudStorageVault",
+      "step_up": "keys",
       "untyped_refusals": [],
       "variants": []
     },
@@ -86170,5 +87017,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "cdd53433acb8e1fd33f697b3a363afd0c4f58c24b4cdfb22e31ce17c9aca275e"
+  "ws_hash": "9f800ecc13378ad698059e9c3c5f7e6612ee7bd932afdb65f2dc96a180a4b02f"
 }

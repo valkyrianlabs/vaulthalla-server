@@ -36,6 +36,15 @@ export const COPY = {
     tampered: 'The pinned account key failed its integrity check.',
     noPlan: 'The account has no storage plan.',
   },
+  requested: 'Requested, waiting for approval',
+  requestedNewVaults: 'Using managed storage for new vaults is requested, waiting for approval',
+  requestSent: 'Requested: approve it on the server or from a paired device.',
+  cancelRequest: 'Cancel request',
+  requestCancelled: 'Request cancelled',
+  newVaultsSuspended:
+    'Suspended: the account key changed after it was turned on, so new vaults are offered instead. Turning it on again asks for approval.',
+  newVaultsAsks: 'Turning it on here asks for approval on the server or from a paired device.',
+  newVaultAsks: 'From here this asks for approval on the server or from a paired device.',
   usageCaption: (day: string | null) => (day ? `Account usage as of ${day}` : 'Account usage'),
   localCaption: 'Held on this server in managed vaults',
   lastChecked: (when: string) => `Last confirmed ${when}`,
@@ -53,3 +62,7 @@ export const planSentence = (entitlement: string | null | undefined, plan: strin
     default: return 'There is no storage plan on this account.'
   }
 }
+
+// How to approve a request, in one sentence: on the server with its command, or from a paired device; and until when.
+export const approveHint = (r: { approve: string; requested_by: string; expires_at: number }, expires: string): string =>
+  `Asked by ${r.requested_by.replace(/^user:/, '')}. Approve it on the server with \`${r.approve}\`, or from a paired device, before ${expires}.`

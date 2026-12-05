@@ -77,6 +77,7 @@ struct Status {
     // the first confirmation) | pinned | change_pending (a rotation or replacement waits for a confirmation) | tampered
     std::string state{"unlinked"};
     std::optional<std::string> account_public_id;
+    std::optional<std::string> deployment_id;
     std::optional<Generation> pinned;
     std::optional<Generation> waiting;  // the pending first key, or a refused rotation or replacement (its link says which)
     std::vector<Generation> generations;
@@ -121,12 +122,10 @@ struct PolicyConfirmed {
     unsigned int added{};    // grants added across the covered vaults
     unsigned int revoked{};  // grants revoked across the vaults
 };
-// Accepts the waiting recovery policy (one that names recipients the accepted policy doesn't): `fingerprint` must be
-// the one computed here from its bytes (lenient like confirm). It is verified again against the pin and the floor
-// first; it then becomes the floor and every covered vault's policy grants follow it. Same people and channels as
-// confirm: super admins; the CLI, or a paired device with the keys step-up; the console is refused
-// cloud_key_requires_device, an agent denied. On the CLI a policy not fetched yet is fetched first.
-[[nodiscard]] PolicyConfirmed confirmPolicy(const Actor& actor, const std::string& fingerprint, Channel channel);
+// Accepts the waiting recovery policy with this complete SHA-256 and this deployment. The pinned key and policy
+// are checked again before a local super admin can authorize it through the host CLI or a paired device's key.
+[[nodiscard]] PolicyConfirmed confirmPolicy(const Actor& actor, const std::string& sha256,
+                                            const std::string& deploymentId, Channel channel);
 
 struct Forgotten {
     unsigned int generations{};

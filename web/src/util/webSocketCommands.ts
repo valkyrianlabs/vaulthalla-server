@@ -1222,7 +1222,9 @@ export interface WebSocketCommandMap {
   'cloud.link.status': WsContract['cloud.link.status']
   // Managed storage (design/cloud/managed-remotes.md), behind the cloud.storage.managed_remotes capability. Status reads
   // the server's database; the switch, the offer, rotation and the default record intents the server's background
-  // service carries out; billing.handoff returns a short-lived billing page address.
+  // service carries out; billing.handoff returns a short-lived billing page address. Turning it on from the console
+  // records an enrollment request that `vh` or a paired device approves (request.approve refuses the console); the
+  // console can cancel it.
   'cloud.storage.status': WsContract['cloud.storage.status']
   'cloud.storage.switch': WsContract['cloud.storage.switch']
   'cloud.storage.offer.accept': WsContract['cloud.storage.offer.accept']
@@ -1231,6 +1233,8 @@ export interface WebSocketCommandMap {
   'cloud.storage.ended.confirm': WsContract['cloud.storage.ended.confirm']
   'cloud.storage.new_vaults': WsContract['cloud.storage.new_vaults']
   'cloud.storage.billing.handoff': WsContract['cloud.storage.billing.handoff']
+  'cloud.storage.request.approve': WsContract['cloud.storage.request.approve']
+  'cloud.storage.request.cancel': WsContract['cloud.storage.request.cancel']
   // The cloud relay's local switch (design/cloud/relay.md); typed from the server's contract.
   'cloud.relay.status': WsContract['cloud.relay.status']
   'cloud.relay.enable': WsContract['cloud.relay.enable']

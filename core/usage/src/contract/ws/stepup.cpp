@@ -21,7 +21,7 @@ std::vector<WsStepUp> stepUpTable() {
         {"vault.keys.recipients.revoke", "keys", kTarget, "(the console is refused recipient_requires_device first)"},
         {"cloud.key.confirm", "keys", kTarget, "(the console is refused cloud_key_requires_device first)"},
         {"cloud.key.policy.confirm", "keys", kTarget,
-         "bound to the policy's sequence (the console is refused cloud_key_requires_device first)"},
+         "bound to the deployment id, policy sequence and full digest; requires the paired device's approval key"},
         {"vault.recover", "keys", kTarget, "bound to the bucket (the console is refused recover_requires_device first)"},
         {"vault.layout.migrate", "keys", kTarget, ""},
         {"vault.remote.attach", "keys", kTarget, ""},
@@ -32,6 +32,16 @@ std::vector<WsStepUp> stepUpTable() {
          "in the web console (bound to the vault): the chosen server's data becomes the vault's truth on both"},
         {"mirror.relink.approve", "keys", kTarget,
          "in the web console (bound to the vault): the other server carries out an outcome that changes this vault"},
+        {"cloud.storage.switch", "keys", kTarget,
+         "on a paired device when it turns a vault on (bound to the vault); the console's on records a request instead"},
+        {"cloud.storage.offer.accept", "keys", kTarget,
+         "on a paired device (bound to the vaults); the console's accept records requests instead"},
+        {"cloud.storage.new_vaults", "keys", kTarget,
+         "on a paired device when it turns the policy on (bound to the pinned account key); the console's on records a "
+         "request instead"},
+        {"cloud.storage.request.approve", "keys", kTarget,
+         "bound to the request, its vault or the policy and its account key (the console is refused "
+         "storage_request_requires_device first)"},
         {"mirror.mirror_all.set", "keys", kTarget,
          "in the web console when it turns the setting on (bound to the linked server): every vault's keys go there"},
         // device.trust: target-bound (request id + new key + chosen code), single use

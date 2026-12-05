@@ -98,6 +98,22 @@ TEST(StepUpGrants, FailuresCountWithinTheirWindow) {
     EXPECT_EQ(state.failures(t0 + std::chrono::minutes(16)), 3) << "the first failure left the 15 minute window";
 }
 
+TEST(StepUpGrants, DeviceSignatureRequiresTheExactMethodAndTarget) {
+    SessionState state;
+    const auto now = SysClock::time_point(std::chrono::seconds(1000));
+    const std::string target = "cloud.key.policy.confirm:deployment:3:sha256";
+    Grant grant{.user_id = 1, .family = Family::Keys, .target = target, .method = std::string(kConsoleApprovalMethod),
+                .expires_at = now + std::chrono::minutes(5)};
+    state.addGrant(grant);
+    EXPECT_FALSE(state.use(1, {}, Family::Keys, target, now, kDeviceApprovalMethod));
+    EXPECT_EQ(state.grants(now).size(), 1u);
+    grant.method = kDeviceApprovalMethod;
+    state.addGrant(grant);
+    EXPECT_FALSE(state.use(1, {}, Family::Keys, target + "different", now, kDeviceApprovalMethod));
+    EXPECT_TRUE(state.use(1, {}, Family::Keys, target, now, kDeviceApprovalMethod));
+    EXPECT_FALSE(state.use(1, {}, Family::Keys, target, now, kDeviceApprovalMethod));
+}
+
 TEST(StepUpScope, TheHostIsExemptAgentsAreRefusedAndNoScopeIsTheDaemonsOwn) {
     ASSERT_EQ(Scope::current(), nullptr);
     EXPECT_NO_THROW(require(Family::IdentityAdmin)) << "no request: internal callers and tests";

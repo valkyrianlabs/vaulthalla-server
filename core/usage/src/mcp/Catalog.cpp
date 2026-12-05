@@ -113,6 +113,8 @@ const std::vector<Exclusion>& exclusions() {
         {{"cloud", "storage", "confirm-ended"}, "converting managed vaults to local is decided by a human"},
         {{"cloud", "storage", "rotate"}, "a vault's bucket key is replaced by a human's decision"},
         {{"cloud", "storage", "new-vaults"}, "where new vaults are stored is decided by a human"},
+        {{"cloud", "storage", "approve"}, "where a vault is stored is decided by a human"},
+        {{"cloud", "storage", "cancel"}, "where a vault is stored is decided by a human"},
         {{"cloud", "storage", "billing"}, "billing opens in a browser, for the account holder"},
         {{"cloud", "relay", "enable"}, "whether browsers may reach this server through Vaulthalla Cloud is decided by a human"},
         {{"cloud", "relay", "disable"}, "whether browsers may reach this server through Vaulthalla Cloud is decided by a human"},

@@ -31,10 +31,10 @@ const nextConfig: NextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
         ],
       },
-      // Every page but the public Lockbox page, whose strict per-request policy (it includes frame-ancestors 'none')
-      // comes from middleware.ts and must be the route's only CSP source.
+      // Pages get their per-request policy (a script nonce, frame-ancestors 'none') from middleware.ts, which must be
+      // their only CSP source. These are exactly the paths its matcher skips (keep the two lists in step).
       {
-        source: '/:path((?!lockbox$).*)',
+        source: '/:path((?:api|_next|favicon.ico|robots.txt|sitemap.xml).*)',
         headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
       },
     ]

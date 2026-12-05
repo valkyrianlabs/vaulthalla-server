@@ -422,12 +422,10 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .command = "cloud.key.policy.confirm",
         .description = "Accept the account's waiting recovery policy: a newer signed policy that names recipients the "
                        "accepted one doesn't (cloud.key.status waiting_policy). Until then no vault key is wrapped to "
-                       "them. The fingerprint must be the one computed from the waiting policy's bytes; a mismatch "
-                       "accepts nothing (cloud_key_mismatch). Super admins; a paired device only "
-                       "(cloud_key_requires_device otherwise), with a keys step-up.",
-        .payload = {str("fingerprint")
-                        .gen(gen::constant("0000-0000-0000-0000-0000-0000-0000-0000"))
-                        .desc("Eight groups of four hex digits (upper case, spaces or no separators accepted).")},
+                       "them. Requires the exact policy SHA-256, the selected deployment id, super-admin RBAC on "
+                       "that deployment, and a signature from the paired device's approval key.",
+        .payload = {str("sha256").gen(gen::constant(std::string(64, '0'))).desc("64 lowercase hex digits."),
+                    str("deployment_id").desc("This server's Cloud deployment id from cloud.key.status.")},
         .response = modelFields("CloudKeyPolicyConfirm"),
         .refusal_codes = {"denied", "invalid", "conflict", "unauthorized", "cloud_key_requires_device",
                           "cloud_key_mismatch", "cloud_account_key_tampered"},
@@ -477,8 +475,11 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "ready (an empty vault waits for its first file); off: before a bucket exists the request stops, "
                        "with one every file is fetched and verified locally and the vault becomes local again (the "
                        "bucket is left in place; `confirm` with the vault's name is required then). Records the intent: "
-                       "the background service carries it out, and cloud.storage.status follows it. No step-up. The "
-                       "admin cloud Storage permission and the vault's admin Edit permission.",
+                       "the background service carries it out, and cloud.storage.status follows it. On from the web "
+                       "console records an enrollment request instead (the answer's `request`), which `vh cloud storage "
+                       "approve` or a paired device authorizes (cloud.storage.request.approve); on from a paired device "
+                       "asks a keys step-up bound to the vault. The admin cloud Storage permission and the vault's admin "
+                       "Edit permission.",
         .payload = {vaultId(), boolean("enabled").gen(gen::boolean()).desc("On or off."),
                     str("confirm").opt().nullable().desc("Off on a vault with a bucket: the vault's name.")},
         .response = modelFields("CloudStorageVault"),
@@ -490,10 +491,12 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .command = "cloud.storage.offer.accept",
         .description = "Accept the offer for vaults that existed when managed storage became available: the listed ones "
                        "or, without vault_ids, every offered vault (their switches go on). Nothing is uploaded before "
-                       "this. The admin cloud Storage permission and each vault's admin Edit permission.",
+                       "this. In the web console it records one enrollment request per vault instead (`requests`); on a "
+                       "paired device it asks one keys step-up bound to the vaults. The admin cloud Storage permission "
+                       "and each vault's admin Edit permission.",
         .payload = {intArray("vault_ids").opt().nullable().desc("The vaults to accept; absent for every offered one.")},
         .response = modelFields("CloudStorageOffer"),
-        .refusal_codes = storageRefusals,
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "managed_storage_unavailable"},
         .response_model = "CloudStorageOffer",
         .client_timeout = kDefaultTimeout,
     });
@@ -532,11 +535,45 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
     });
     out.push_back({
         .command = "cloud.storage.new_vaults",
-        .description = "Whether vaults created from now on use managed storage by default (on unless turned off). The "
-                       "admin cloud Storage permission.",
+        .description = "The standing policy: whether vaults created from now on use managed storage (off unless turned "
+                       "on). Off is immediate. On needs a pinned account recovery key (conflict otherwise) and is "
+                       "recorded as consent against it: from the web console it records an enrollment request (the "
+                       "answer's `request`) that `vh cloud storage approve` or a paired device authorizes; from a paired "
+                       "device it asks a keys step-up bound to the pinned key. Another key pinned later suspends it. "
+                       "The admin cloud Storage permission.",
         .payload = {boolean("enabled").gen(gen::boolean()).desc("On or off.")},
-        .response = {boolean("new_vaults")},
-        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .response = modelFields("CloudStorageNewVaults"),
+        .refusal_codes = {"denied", "invalid", "conflict", "unauthorized"},
+        .response_model = "CloudStorageNewVaults",
+        .client_timeout = kDefaultTimeout,
+    });
+    const auto requestId = [] {
+        return uinteger("request_id").gen(gen::intRange(1, 1000)).desc("The request's id (cloud.storage.status requests).");
+    };
+    out.push_back({
+        .command = "cloud.storage.request.approve",
+        .description = "Authorize a pending enrollment request made in the web console: a vault's managed storage (its "
+                       "switch goes on) or the standing policy for new vaults. A paired device only, with a keys "
+                       "step-up bound to the request, its vault or the policy and the account recovery key it was made "
+                       "against (storage_request_requires_device from the console; `vh cloud storage approve` on the "
+                       "host). Conflict when it isn't pending: approved, cancelled, expired (after 72 hours) or void "
+                       "(another account key was pinned since). The permissions of turning it on directly.",
+        .payload = {requestId()},
+        .response = modelFields("CloudStorageRequest"),
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "storage_request_requires_device",
+                          "managed_storage_unavailable"},
+        .response_model = "CloudStorageRequest",
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "cloud.storage.request.cancel",
+        .description = "Cancel a pending enrollment request (the web console, a paired device or `vh cloud storage "
+                       "cancel`). The admin cloud Storage permission, and for a vault's request its admin Edit "
+                       "permission.",
+        .payload = {requestId()},
+        .response = modelFields("CloudStorageRequest"),
+        .refusal_codes = storageRefusals,
+        .response_model = "CloudStorageRequest",
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({

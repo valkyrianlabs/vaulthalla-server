@@ -181,6 +181,10 @@ private:
 // for target-bound families and ignored otherwise.
 void require(Family family, const std::optional<std::string>& target = std::nullopt);
 
+// For an exact keys operation that requires a signature from the directly paired device. The host CLI retains its
+// peer-credential authority. A console grant or a scoped/read-only device cannot satisfy this check.
+void requireDeviceKeys(const std::string& target);
+
 // design/peers/link.md (Cooper, 2026-11-25, decision 2): the step-up for making a link between two servers. A web
 // console session needs device.trust for `target` (require()); a full-access, directly connected device's own session
 // (Vaulthalla Desktop brokering the link) is trusted on RBAC alone, outside the recovery cooldown, audited
@@ -241,7 +245,8 @@ public:
     // foreign grants are dropped on the way.
     [[nodiscard]] std::optional<Grant> use(uint32_t userId, const std::string& jti, Family family,
                                            const std::optional<std::string>& target,
-                                           std::chrono::system_clock::time_point now = std::chrono::system_clock::now());
+                                           std::chrono::system_clock::time_point now = std::chrono::system_clock::now(),
+                                           std::string_view method = {});
     // The live grants (auth.mfa.status).
     [[nodiscard]] std::vector<Grant> grants(std::chrono::system_clock::time_point now = std::chrono::system_clock::now());
 

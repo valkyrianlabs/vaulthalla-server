@@ -82,6 +82,8 @@ std::string keyStatusText(const keys::Status& s) {
     if (const auto& w = s.waiting_policy) {
         out += fmt::format("Policy wait   sequence {} (generation {}, from {}), fingerprint {}\n", w->policy.sequence,
                            w->policy.generation, w->source, w->fingerprint);
+        out += fmt::format("  SHA-256     {}\n", w->policy.sha256);
+        if (s.deployment_id) out += fmt::format("  deployment  {}\n", *s.deployment_id);
         for (const auto& r : w->added) out += fmt::format("  adds        {} ({})\n", r.label, r.recipient_id);
         for (const auto& r : w->removed)
             out += fmt::format("  drops       {} ({}): already revoked\n", r.label, r.recipient_id);
@@ -357,7 +359,9 @@ CommandResult handleKeyConfirmPolicy(const CommandCall& call) {
     validatePositionals(call, resolveUsage({"cloud", "key", "confirm-policy"}));
     const bool json = hasFlag(call, "json");
     return runOp("cloud key confirm-policy",
-                 [&] { return keys::confirmPolicy(call.user, call.positionals.at(0), keyChannel()); },
+                 [&] {
+        return keys::confirmPolicy(call.user, call.positionals.at(0), call.positionals.at(1), keyChannel());
+    },
                  [&](const keys::PolicyConfirmed& c) {
         if (json) return jsonText(keys::toJson(c));
         return fmt::format("Accepted: recovery policy {} ({}), {} recipient(s); {} grant(s) added, {} revoked.\n",
@@ -421,6 +425,22 @@ std::string storageVaultLine(const storage::VaultEntry& v) {
     return out + "\n";
 }
 
+std::string storageRequestLine(const storage::Request& r) {
+    const auto what = r.kind == "new_vaults" ? std::string("turn on managed storage for new vaults")
+                                             : fmt::format("managed storage for vault {} ({})", r.vault_id.value_or(0),
+                                                           r.vault_name.value_or("?"));
+    return fmt::format("  {:>4}  {}: asked by {} at {}, expires {}; account key generation {}\n", r.id, what,
+                       r.requested_by, utc(r.requested_at), utc(r.expires_at), r.account_key_generation);
+}
+
+std::string storageRequestText(const storage::Request& r) {
+    const auto what = r.kind == "new_vaults" ? std::string("managed storage for new vaults")
+                                             : fmt::format("managed storage for vault {}", r.vault_id.value_or(0));
+    if (r.state == "approved") return fmt::format("Approved request {} ({}), asked by {}.\n", r.id, what, r.requested_by);
+    if (r.state == "cancelled") return fmt::format("Cancelled request {} ({}).\n", r.id, what);
+    return fmt::format("Request {} ({}) is {}.\n", r.id, what, r.state);
+}
+
 std::string storageStatusText(const storage::Status& s) {
     std::string out;
     if (!s.linked) return "This server isn't linked to an account; managed storage needs a link (`vh cloud link`).\n";
@@ -432,7 +452,17 @@ std::string storageStatusText(const storage::Status& s) {
         out += fmt::format("Usage         {} of {}{} (the account's figure); {} held here in managed vaults\n",
                            s.used_bytes ? bytesText(*s.used_bytes) : "?", bytesText(*s.quota_bytes),
                            s.usage_day ? " as of " + *s.usage_day : "", bytesText(s.managed_local_bytes));
-    out += std::string("New vaults    ") + (s.new_vaults ? "managed by default" : "local by default") + "\n";
+    if (s.new_vaults_state == "on")
+        out += "New vaults    managed (standing policy" +
+               (s.new_vaults_policy ? fmt::format(" set by {} on {}, account key generation {}", s.new_vaults_policy->set_by,
+                                                  utc(s.new_vaults_policy->set_at),
+                                                  s.new_vaults_policy->account_key_generation)
+                                    : std::string()) +
+               ")\n";
+    else if (s.new_vaults_state == "suspended")
+        out += "New vaults    offered: the standing policy is suspended, another account key is pinned now "
+               "(`vh cloud storage new-vaults on` authorizes it again)\n";
+    else out += "New vaults    local unless switched on\n";
     if (s.ended)
         out += fmt::format("Plan ended    since {}; {}\n", utc(s.ended->since),
                            s.ended->confirmed_by ? "confirmed by " + *s.ended->confirmed_by
@@ -443,6 +473,11 @@ std::string storageStatusText(const storage::Status& s) {
         out += fmt::format("\n{} vault(s) existed before managed storage was available and wait for a decision (`vh cloud "
                            "storage accept --all|--vaults <ids>` or `decline`):\n", s.offered.size());
         for (const auto& v : s.offered) out += storageVaultLine(v);
+    }
+    if (!s.requests.empty()) {
+        out += fmt::format("\n{} request(s) from the web console wait for approval (`vh cloud storage approve <id>`, or "
+                           "`cancel <id>`):\n", s.requests.size());
+        for (const auto& r : s.requests) out += storageRequestLine(r);
     }
     out += "\nVaults:\n";
     for (const auto& v : s.vaults)
@@ -465,7 +500,11 @@ CommandResult handleStorage(const CommandCall& call) {
     if (call.positionals.empty()) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
     const auto is = [&](const char* name) { return isCommandMatch({"cloud", "storage", name}, sub); };
-    const auto entryText = [](const storage::VaultEntry& v) { return storageVaultLine(v); };
+    const auto entryText = [](const storage::VaultEntry& v) {
+        return storageVaultLine(v) + (v.request ? fmt::format("Request {} waits for approval (`{}`).\n", v.request->id,
+                                                              v.request->approve)
+                                                : std::string());
+    };
     if (is("status")) {
         validatePositionals(subcall, resolveUsage({"cloud", "storage", "status"}));
         const bool json = hasFlag(subcall, "json");
@@ -522,10 +561,29 @@ CommandResult handleStorage(const CommandCall& call) {
         if (v != "on" && v != "off") return invalid("new-vaults takes on or off");
         return runOp("cloud storage new-vaults",
                      [&] { return storage::setNewVaultsDefault(subcall.user, v == "on", storageChannel()); },
-                     [](const bool on) {
-                         return std::string(on ? "New vaults use managed storage by default.\n"
-                                               : "New vaults stay local unless switched on.\n");
+                     [](const storage::NewVaultsResult& r) {
+                         return std::string(r.state == "on" ? "New vaults use managed storage (standing policy recorded "
+                                                              "against the pinned account key).\n"
+                                                            : "New vaults stay local unless switched on.\n");
                      });
+    }
+    if (is("approve") || is("cancel")) {
+        const bool approve = is("approve");
+        validatePositionals(subcall, resolveUsage({"cloud", "storage", approve ? "approve" : "cancel"}));
+        uint64_t id = 0;
+        try {
+            std::size_t used = 0;
+            id = std::stoull(subcall.positionals.at(0), &used);
+            if (used != subcall.positionals.at(0).size() || id == 0) throw std::invalid_argument("id");
+        } catch (const std::exception&) {
+            return invalid("the request is its number, as `vh cloud storage status` lists it");
+        }
+        return runOp(approve ? "cloud storage approve" : "cloud storage cancel",
+                     [&] {
+                         return approve ? storage::approveRequest(subcall.user, id, storageChannel())
+                                        : storage::cancelRequest(subcall.user, id, storageChannel());
+                     },
+                     storageRequestText);
     }
     if (is("confirm-ended")) {
         validatePositionals(subcall, resolveUsage({"cloud", "storage", "confirm-ended"}));

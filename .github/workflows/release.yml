@@ -7,6 +7,8 @@ name: Release Pipeline
 # Transaction: check -> verify -> prepare + build + validate (artifact) -> publish APT -> GitHub release -> finalize.
 # With [signing] in release.toml, a `sign` job signs the artifact's SHA256SUMS (environment `release`:
 # RELEASE_SIGNING_KEY, RELEASE_SIGNING_KEY_PASSWORD) and the GitHub release publishes only a verified signature.
+# Every publishing job (APT, the GitHub release, the macOS package to Apthalla) runs only after `sign` succeeded; a
+# skipped `sign` is accepted only without [signing].
 # `vlr prepare` promotes .release/*_NEXT.md into debian/changelog + RELEASE_NOTES.md in each job's work tree only
 # (deterministic); `vlr finalize` commits that history to main only after every publication succeeded. A failed run
 # leaves the repository untouched and can be re-run ("Re-run failed jobs"); publication never replaces bytes.
@@ -303,10 +305,17 @@ jobs:
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
+    # Runs after sign succeeded; a skipped sign is accepted only without [signing].
     needs:
       - release-check
       - release-artifacts
-    if: needs.release-check.outputs.publish_required == 'true'
+      - sign
+    if: >-
+      !cancelled() &&
+      needs.release-check.outputs.publish_required == 'true' &&
+      needs.release-artifacts.result == 'success' &&
+      (needs.sign.result == 'success' ||
+       (needs.sign.result == 'skipped' && needs.release-check.outputs.signing != 'true'))
     environment: Production
     timeout-minutes: 30
     # One APT publication at a time across tags and across every Valkyrian Labs publisher (one repository, one
@@ -571,12 +580,16 @@ jobs:
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
+    # Like publish-debian, it runs after sign succeeded; a skipped sign is accepted only without [signing].
     needs:
       - release-check
       - macos-package
+      - sign
     if: >-
       !cancelled() &&
-      needs.macos-package.result == 'success'
+      needs.macos-package.result == 'success' &&
+      (needs.sign.result == 'success' ||
+       (needs.sign.result == 'skipped' && needs.release-check.outputs.signing != 'true'))
     environment: Production
     timeout-minutes: 15
     concurrency:

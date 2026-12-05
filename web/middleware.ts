@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { parseLegacySharePath, shareHref } from './src/features/share/shareLocation.ts'
-import { LOCKBOX_HEADERS, isLockboxPath, lockboxCsp, makeNonce } from './src/features/lockbox/csp.ts'
+import { LOCKBOX_HEADERS, isLockboxPath, lockboxCsp } from './src/features/lockbox/csp.ts'
+import { consoleCsp, makeNonce, type CspInput } from './src/lib/csp.ts'
 
 export const config = {
   matcher: ['/((?!api|_next|favicon.ico|robots.txt|sitemap.xml).*)'],
@@ -28,23 +29,34 @@ const redirectToLogin = (req: NextRequest) => {
 // call (SessionGate → auth.refresh), which sends a refused session to /login and shows its reconnect state when the
 // daemon is down. Pages carry no data (everything loads over the socket after the gate), so there is nothing to
 // protect here, and an upstream check per navigation only added a round trip (#171).
-// The public Lockbox page (design/core/lockbox.md, "Web") runs under a strict per-request CSP (src/features/lockbox/csp.ts).
-// The policy goes on the request too: Next.js reads the nonce from the request's CSP header and stamps it on the
-// scripts it renders. The page renders per request (app/lockbox/page.tsx), so every response has a fresh nonce.
-const lockboxResponse = (req: NextRequest) => {
+
+// Every page runs under a per-request CSP with a fresh script nonce: the public Lockbox page (design/core/lockbox.md,
+// "Web") under its own strict one (src/features/lockbox/csp.ts), every other page under the console's
+// (src/lib/csp.ts). The policy goes on the request too: Next.js reads the nonce from the request's CSP header and stamps
+// it on the scripts it renders. Pages render per request (app/layout.tsx), so every response has a fresh nonce.
+// next.config.ts sends no CSP for the paths this middleware runs on, so this is each page's only CSP from Next.js.
+const policyInput = (req: NextRequest): CspInput => {
   const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host')
   const proto = req.headers.get('x-forwarded-proto') ?? req.nextUrl.protocol.replace(/:$/, '')
-  const csp = lockboxCsp({
+  return {
     nonce: makeNonce(),
     host,
     secure: proto === 'https',
     wsOrigin: process.env.NEXT_PUBLIC_VAULTHALLA_WS_ORIGIN,
     dev: process.env.NODE_ENV === 'development',
-  })
+  }
+}
+
+const withPolicy = (req: NextRequest, csp: string) => {
   const headers = new Headers(req.headers)
   headers.set('Content-Security-Policy', csp)
   const res = NextResponse.next({ request: { headers } })
   res.headers.set('Content-Security-Policy', csp)
+  return res
+}
+
+const lockboxResponse = (req: NextRequest) => {
+  const res = withPolicy(req, lockboxCsp(policyInput(req)))
   for (const [name, value] of Object.entries(LOCKBOX_HEADERS)) res.headers.set(name, value)
   return res
 }
@@ -61,6 +73,6 @@ export function middleware(req: NextRequest) {
     res.headers.set('Cache-Control', 'no-store')
     return res
   }
-  if (isPublic(req) || req.cookies.get('refresh')?.value) return NextResponse.next()
+  if (isPublic(req) || req.cookies.get('refresh')?.value) return withPolicy(req, consoleCsp(policyInput(req)))
   return redirectToLogin(req)
 }

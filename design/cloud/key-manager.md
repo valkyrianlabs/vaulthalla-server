@@ -405,24 +405,46 @@ each small to change:
     an ordinary customer grant, with a note). The check runs in `CloudStorageService`, which replaced
     `cloud::KeyService`. **Still not built:** the policy's bytes in the manifest root
     (`recovery_policy.account_policy`; the cloud stays the only transport) and the drill.
-11. **New policy recipients wait for a person** (draft, pending the maintainer's decision; migration 179). A verified
+11. **New policy recipients wait for a person** (migration 180). A verified
     policy above the floor that names a recipient the floor's policy doesn't is stored in
     `cloud_account_policy_waiting` (one row per account: bytes, signature, SHA-256, sequence, the pinned generation,
     the source) and audited `cloud.policy.pending`; the floor doesn't move. Nothing is wrapped to its new recipients:
     no grant is added for them, and the wrap guard (item 6) still follows the floor. The recipients it drops are
-    revoked at once (`account_policy:<its sequence>`), and a vault the account key covers meanwhile gets only the
-    floor's recipients it still lists. The row is untrusted: every read verifies its signature against the
+    revoked at once (`account_policy:<its sequence>`); the pin records these withdrawals and covered vaults receive
+    only the remaining authorized recipients while that policy waits. Every read verifies the waiting signature against the
     MAC-checked pin and its sequence above the floor, and a row that no longer verifies (another generation pinned,
     the floor reached it, the bytes changed) is ignored and dropped by the next check or confirmation. A newer policy
     replaces the waiting one, an older one or another under its sequence is refused (`rollback`, `conflict`), and a
-    newer one that adds nobody over the floor is accepted on its own and drops the waiting one. A super admin confirms
-    it with `vh cloud key confirm-policy <fingerprint>` (the first 16 bytes of the policy's SHA-256, written like a key
-    fingerprint; `vh cloud key status` lists the recipients it adds and drops), or a paired device with ws
-    `cloud.key.policy.confirm` and the keys step-up bound to the sequence; the console is refused
+    newer one that adds nobody to the remaining authorized recipients is accepted on its own. Restoring a withdrawn
+    recipient requires another confirmation. A super admin confirms the waiting policy with
+    `vh cloud key confirm-policy <sha256> <deployment-id>` (both values and the recipients are shown by
+    `vh cloud key status`), or from a directly paired device with `cloud.key.policy.confirm` and a device signature
+    bound to that deployment, the sequence and the full SHA-256. The console is refused
     `cloud_key_requires_device`, MCP excludes the command. The confirmation re-verifies it, moves the floor to it under
     the MAC and applies it to every covered vault (`cloud.policy.confirm`, `cloud.policy.accepted` with
     `confirmed_by`). Health reports `cloud_recovery_policy_pending` while one waits. A policy carried by a restored
-    manifest root waits the same way. Residual risk, as in item 3: while a mixed policy waits, the floor still lists
-    the recipients it drops, so a database writer who restores such a revoked grant (and deletes the waiting row)
-    gets it wrapped to again until the policy is confirmed; that recipient was accepted for the account before.
-    Policies accepted before this change stay accepted. Vaulthalla Desktop doesn't offer the confirmation yet.
+    manifest root waits the same way. Each server evaluates the bound user's permissions independently, including
+    when the same policy is confirmed for several servers. Policies accepted before this change stay accepted.
+
+### Confirming the same policy through the CLI
+
+On each target, run `vh cloud key status` under the host account that will confirm. Review the recipients against the
+account policy and check that the waiting policy SHA-256 matches across the chosen targets. Note each server's
+deployment id. Then submit that digest and those deployment ids through independently authenticated host sessions.
+For example, from an operator shell where `east` and `west` already identify trusted SSH destinations:
+
+```bash
+# Set these three values from the policy and deployments you reviewed.
+policy_sha256='your-64-digit-policy-sha256'
+east_deployment='your-east-deployment-id'
+west_deployment='your-west-deployment-id'
+
+printf 'Apply policy %s on east and west? [yes/no] ' "$policy_sha256"
+if read -r answer && [ "$answer" = yes ]; then
+    ssh east vh cloud key confirm-policy "$policy_sha256" "$east_deployment" || printf '%s\n' 'east: not confirmed'
+    ssh west vh cloud key confirm-policy "$policy_sha256" "$west_deployment" || printf '%s\n' 'west: not confirmed'
+fi
+```
+
+The two commands report their outcomes separately. A host with insufficient Vaulthalla permissions or a different
+waiting policy refuses its command. The same process works from independently opened local host sessions.

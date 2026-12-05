@@ -236,6 +236,26 @@ void refuse(const Family family, const std::optional<std::string>& target, std::
                               ttl().count(), text);
 }
 
+void requireDeviceKeys(const std::string& target) {
+    auto* scope = Scope::current();
+    if (!scope || scope->channel() == Channel::Host) return;
+    if (target.empty() || target.size() > kMaxTargetLength)
+        throw std::logic_error("device keys step-up: invalid target");
+    const auto& session = scope->session();
+    const auto peer = session ? session->devicePeer() : nullptr;
+    if (scope->channel() != Channel::Device || !peer || peer->readOnly() || peer->scoped() || !session->user)
+        throw ops::Denied("this needs a directly paired device or the local vh CLI");
+
+    const auto& user = *session->user;
+    stepUpCooldownGate(user.id, user.name(), Family::Keys, target, "device");
+    if (approval::hasLiveApprovalKey(session)) {
+        if (session->stepUp().use(user.id, {}, Family::Keys, target, StepUpSysClock::now(), kDeviceApprovalMethod))
+            return;
+        refuse(Family::Keys, target, {std::string(kDeviceApprovalMethod)}, "Confirm this operation on the paired device");
+    }
+    refuse(Family::Keys, target, {}, "Set up this device's approval key, or use the local vh CLI");
+}
+
 void require(const Family family, const std::optional<std::string>& target) {
     // Nothing asks for the identity family here: protected vaults are decided by auth::identity::admit
     // (auth/identity/Gate.hpp), which keeps a session state rather than a Grant.
@@ -340,7 +360,7 @@ void SessionState::addGrant(Grant grant) {
 
 std::optional<Grant> SessionState::use(const uint32_t userId, const std::string& jti, const Family family,
                                        const std::optional<std::string>& target,
-                                       const std::chrono::system_clock::time_point now) {
+                                       const std::chrono::system_clock::time_point now, const std::string_view method) {
     std::lock_guard lock(mutex_);
     // Expired grants, and any made for another account or refresh token (a session can't change either, but a grant
     // never outlives the binding it was made under), are dropped.
@@ -349,7 +369,7 @@ std::optional<Grant> SessionState::use(const uint32_t userId, const std::string&
     });
     const auto bound = targetBound(family) ? target : std::nullopt;
     const auto it = std::ranges::find_if(grants_, [&](const Grant& g) {
-        return g.family == family && g.target == bound;
+        return g.family == family && g.target == bound && (method.empty() || g.method == method);
     });
     if (it == grants_.end()) return std::nullopt;
     auto out = *it;

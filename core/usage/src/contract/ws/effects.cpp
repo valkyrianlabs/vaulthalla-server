@@ -69,6 +69,8 @@ std::vector<WsEffect> effectTable() {
         {"cloud.storage.new_vaults", "write"},
         {"cloud.storage.offer.accept", "write"},
         {"cloud.storage.offer.decline", "write"},
+        {"cloud.storage.request.approve", "write"},
+        {"cloud.storage.request.cancel", "write"},
         {"cloud.storage.rotate", "destructive"},
         {"cloud.storage.status", "read"},
         {"cloud.storage.switch", "write"},

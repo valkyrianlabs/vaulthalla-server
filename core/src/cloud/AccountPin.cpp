@@ -4,6 +4,7 @@
 #include "log/Registry.hpp"
 #include <paths.h>
 
+#include <vl/keykit/base64url.hpp>
 #include <vl/keykit/recovery_policy.hpp>
 #include <vl/keykit/secret.hpp>
 
@@ -95,6 +96,11 @@ Mac compute(const db::query::cloud::AccountKeyRow& r, const vl::keykit::SecretBy
     in.addOpt(r.policy);
     in.addOpt(r.policy_signature);
     in.addNumber(static_cast<int64_t>(r.stored_at));
+    // Preserve the exact authenticated bytes of existing rows until a policy has a staged withdrawal.
+    if (!r.policy_withdrawals.empty()) {
+        in.add("policy-withdrawals");
+        in.add(r.policy_withdrawals);
+    }
     Mac out{};
     crypto_auth_hmacsha256_state st;
     crypto_auth_hmacsha256_init(&st, k.bytes().data(), k.bytes().size());
@@ -188,7 +194,8 @@ bool isPolicyRecipient(const std::span<const uint8_t> x25519) {
             if (account::policyHash(*r.policy) != *r.policy_sha256) continue;
             const auto policy = account::parsePolicy(*r.policy);
             if (std::ranges::any_of(policy.recipients, [&](const account::PolicyRecipient& p) {
-                    return std::ranges::equal(p.x25519_public, x25519);
+                return std::ranges::equal(p.x25519_public, x25519) &&
+                       !r.policy_withdrawals.contains(vl::keykit::base64UrlEncode(p.x25519_public));
                 }))
                 return true;
         } catch (const account::Error&) {

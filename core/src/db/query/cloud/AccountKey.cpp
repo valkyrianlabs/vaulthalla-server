@@ -15,7 +15,7 @@ namespace account_key_detail {
 constexpr const char* kColumns =
     "account_public_id, generation, fingerprint, x25519_public, ed25519_public, statement, signature, "
     "previous_signature, link, state, confirmed_by, EXTRACT(EPOCH FROM confirmed_at)::BIGINT, policy_sequence, "
-    "policy_sha256, policy, policy_signature, EXTRACT(EPOCH FROM stored_at)::BIGINT, mac";
+    "policy_sha256, policy, policy_signature, EXTRACT(EPOCH FROM stored_at)::BIGINT, mac, policy_withdrawals";
 
 template <std::size_t N>
 std::array<uint8_t, N> fixed(const pqxx::field_ref f, const char* what) {
@@ -63,6 +63,7 @@ AccountKeyRow rowFrom(const pqxx::row_ref r) {
     row.policy_signature = fixedOpt<64>(r[15], "policy_signature");
     row.stored_at = static_cast<std::time_t>(r[16].as<int64_t>());
     row.mac = fixed<32>(r[17], "mac");
+    row.policy_withdrawals = r[18].as<std::string>();
     return row;
 }
 
@@ -99,16 +100,17 @@ void AccountKeys::put(const std::vector<AccountKeyRow>& rows, const std::vector<
                      pqxx::params{r.account_public_id, r.generation});
             txn.exec("INSERT INTO cloud_account_key (account_public_id, generation, fingerprint, x25519_public, "
                      "ed25519_public, statement, signature, previous_signature, link, state, confirmed_by, confirmed_at, "
-                     "policy_sequence, policy_sha256, policy, policy_signature, stored_at, mac) VALUES ($1, $2, $3, "
+                     "policy_sequence, policy_sha256, policy, policy_signature, stored_at, mac, policy_withdrawals) "
+                     "VALUES ($1, $2, $3, "
                      "$4::bytea, $5::bytea, $6, $7::bytea, $8::bytea, $9, $10, $11, to_timestamp($12::bigint), $13, "
-                     "$14::bytea, $15, $16::bytea, to_timestamp($17::bigint), $18::bytea)",
+                     "$14::bytea, $15, $16::bytea, to_timestamp($17::bigint), $18::bytea, $19)",
                      pqxx::params{r.account_public_id, r.generation, r.fingerprint, hex(r.x25519_public),
                                   hex(r.ed25519_public), r.statement, hex(r.signature), hexOpt(r.previous_signature),
                                   r.link, r.state, r.confirmed_by,
                                   r.confirmed_at ? std::optional<int64_t>(static_cast<int64_t>(*r.confirmed_at))
                                                  : std::optional<int64_t>{},
                                   r.policy_sequence, hexOpt(r.policy_sha256), r.policy, hexOpt(r.policy_signature),
-                                  static_cast<int64_t>(r.stored_at), hex(r.mac)});
+                                  static_cast<int64_t>(r.stored_at), hex(r.mac), r.policy_withdrawals});
         }
     });
 }

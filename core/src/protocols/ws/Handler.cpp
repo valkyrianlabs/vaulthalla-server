@@ -298,6 +298,8 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("cloud.storage.ended.confirm", &handler::VaultKeys::cloudStorageEndedConfirm);
     r->registerPayload("cloud.storage.new_vaults", &handler::VaultKeys::cloudStorageNewVaults);
     r->registerPayload("cloud.storage.billing.handoff", &handler::VaultKeys::cloudStorageBillingHandoff);
+    r->registerPayload("cloud.storage.request.approve", &handler::VaultKeys::cloudStorageRequestApprove);
+    r->registerPayload("cloud.storage.request.cancel", &handler::VaultKeys::cloudStorageRequestCancel);
     // design/cloud/relay.md: the relay's local switch (the service talks to the cloud).
     r->registerPayload("cloud.relay.status", &handler::CloudRelay::status);
     r->registerPayload("cloud.relay.enable", &handler::CloudRelay::enable);

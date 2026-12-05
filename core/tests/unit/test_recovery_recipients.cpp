@@ -1065,6 +1065,8 @@ private:
 
 class AccountKeyFixture : public RecipientFixture {
 protected:
+    static constexpr const char* kDeployment = "d3p1qymnt00000000000000000";
+
     void SetUp() override {
         RecipientFixture::SetUp();
         if (IsSkipped()) return;
@@ -1112,7 +1114,7 @@ protected:
                                       .requested_by = "admin", .requested_at = 0, .linked_at = std::nullopt};
         ASSERT_TRUE(db::query::cloud::Link::putPending(row));
         ASSERT_TRUE(db::query::cloud::Link::markLinked("0123456789abcdefghjkmnpqrs", installation_, 7,
-                                                       std::string("d3p1qymnt00000000000000000"), history.publicId));
+                                                       std::string(kDeployment), history.publicId));
     }
 
     // What GET /v1/keys/account answers now.
@@ -1133,7 +1135,8 @@ protected:
         serve(std::nullopt, policy);
         const auto s = check();
         ASSERT_TRUE(s.waiting_policy) << "a policy with new recipients waits";
-        ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, s.waiting_policy->fingerprint, Channel::Cli));
+        ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, s.waiting_policy->policy.sha256,
+                                                            kDeployment, Channel::Cli));
     }
 
     // The active grants the policy added on `engine`, by public key.
@@ -1575,8 +1578,8 @@ TEST_F(AccountPolicy, CoveredVaultsGrantsEqualTheVerifiedPolicy) {
     ASSERT_TRUE(k1Row);
     EXPECT_EQ(k1Row->revoked_by, "account_policy:2");
     EXPECT_TRUE(unwrappable(engine, k2).empty()) << "a new recipient waits for the confirmation";
-    const auto waitingFp = ops::cloud_keys::status(superUser).waiting_policy->fingerprint;
-    ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, waitingFp, Channel::Cli));
+    const auto waitingHash = ops::cloud_keys::status(superUser).waiting_policy->policy.sha256;
+    ASSERT_NO_THROW((void)ops::cloud_keys::confirmPolicy(superUser, waitingHash, kDeployment, Channel::Cli));
     EXPECT_EQ(unwrappable(engine, k2).size(), 1u);
     bool accountKeyGrant = false;
     for (const auto& g : active(engine)) accountKeyGrant = accountKeyGrant || g.account_key_generation.has_value();
@@ -1641,7 +1644,7 @@ TEST_F(AccountPolicy, NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice) {
     std::copy_n(hash.begin(), expected.size(), expected.begin());
     EXPECT_EQ(w.fingerprint, account::fingerprintText(expected)) << "the first 16 bytes of the policy's SHA-256";
     EXPECT_EQ(s.issue, "cloud_recovery_policy_pending");
-    EXPECT_TRUE(s.next_step && s.next_step->find("confirm-policy " + w.fingerprint) != std::string::npos)
+    EXPECT_TRUE(s.next_step && s.next_step->find("confirm-policy") != std::string::npos)
         << s.next_step.value_or("");
     ASSERT_TRUE(ops::cloud_keys::health());
     EXPECT_EQ(ops::cloud_keys::health()->code, "cloud_recovery_policy_pending");
@@ -1654,35 +1657,37 @@ TEST_F(AccountPolicy, NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice) {
 
     // Who may confirm it, and where.
     const auto fp = w.fingerprint;
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Console); }),
+    const auto sha256 = w.policy.sha256;
+    const json request{{"sha256", sha256}, {"deployment_id", kDeployment}};
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, sha256, kDeployment, Channel::Console); }),
               "cloud_key_requires_device");
-    EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm({{"fingerprint", fp}}, console(superUser)); }),
+    EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm(request, console(superUser)); }),
               "cloud_key_requires_device");
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Agent); }), "denied");
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(nullptr, fp, Channel::Cli); }), "denied");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, sha256, kDeployment, Channel::Agent); }),
+              "denied");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(nullptr, sha256, kDeployment, Channel::Cli); }), "denied");
     const auto created = ops::users::create(superUser, {.name = "ak_plain_" + tag(), .role = "unprivileged",
                                                         .password = std::string("Recovery-Pass-123456")});
     const auto plain = identities::manager().user(created.user->id);
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(plain, fp, Channel::Cli); }), "denied");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(plain, sha256, kDeployment, Channel::Cli); }), "denied");
+    EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm(request, device(plain)); }), "denied");
     {
         // A paired device needs a person's approval on its session (the keys step-up).
         const auto session = device(superUser);
         auth::stepup::Scope scope(session);
-        EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm({{"fingerprint", fp}}, session); }),
-                  "step_up_required");
+        EXPECT_EQ(code([&] { return WsKeys::cloudKeyPolicyConfirm(request, session); }), "step_up_required");
     }
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, "not a fingerprint", Channel::Cli); }),
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, kDeployment, Channel::Cli); }),
               "invalid");
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, history.fingerprint(1), Channel::Cli); }),
-              "cloud_key_mismatch") << "the key's fingerprint isn't the policy's";
+    EXPECT_EQ(code([&] {
+                  return ops::cloud_keys::confirmPolicy(superUser, std::string(64, '0'), kDeployment, Channel::Cli);
+              }), "cloud_key_mismatch");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, sha256, "other-deployment", Channel::Cli); }),
+              "conflict");
     EXPECT_TRUE(ops::cloud_keys::status(superUser).waiting_policy) << "nothing accepted by any of these";
     EXPECT_TRUE(unwrappable(engine, k1).empty());
 
-    // What a person types: upper case, spaces between the groups.
-    auto typed = fp;
-    std::ranges::replace(typed, '-', ' ');
-    std::ranges::transform(typed, typed.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    const auto c = ops::cloud_keys::confirmPolicy(superUser, typed, Channel::Cli);
+    const auto c = ops::cloud_keys::confirmPolicy(superUser, sha256, kDeployment, Channel::Cli);
     EXPECT_EQ(c.policy.sequence, 1u);
     EXPECT_EQ(c.fingerprint, fp);
     EXPECT_EQ(c.added, 1u);
@@ -1693,8 +1698,9 @@ TEST_F(AccountPolicy, NewRecipientsWaitForAPersonOnTheCliOrAPairedDevice) {
     EXPECT_FALSE(s.issue);
     EXPECT_FALSE(ops::cloud_keys::health().has_value());
     EXPECT_EQ(unwrappable(engine, k1).size(), 2u) << "every version the vault holds, now";
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Cli); }), "conflict")
-        << "nothing waits any more";
+    const auto retried = ops::cloud_keys::confirmPolicy(superUser, sha256, kDeployment, Channel::Cli);
+    EXPECT_EQ(retried.policy.sha256, sha256);
+    EXPECT_EQ(retried.added, 0u) << "retrying after a lost answer never grants again";
     EXPECT_EQ(check().policy->sequence, 1u) << "the same policy served again changes nothing";
 }
 
@@ -1781,18 +1787,28 @@ TEST_F(AccountPolicy, AMixedPolicyRevokesNowAndAddsOnlyOnConfirmation) {
     s = check();
     EXPECT_EQ(s.waiting_policy->policy.sequence, 3u);
     EXPECT_EQ(s.waiting_policy->added.size(), 2u);
-    const auto waitingFp = s.waiting_policy->fingerprint;
+    const auto waitingHash = s.waiting_policy->policy.sha256;
     serve(std::nullopt, history.policy(2, {k2.x25519PublicKey()}));
     s = check();
     ASSERT_TRUE(s.waiting_policy);
     EXPECT_EQ(s.waiting_policy->policy.sequence, 3u) << "an older policy than the waiting one is refused";
 
-    // Sequence 4 lists nobody: nothing new over the accepted policy, so it is accepted and the waiting one goes.
-    serve(std::nullopt, history.policy(4, {}));
+    // A recipient withdrawn by an earlier pending policy still needs a fresh approval to return.
+    serve(std::nullopt, history.policy(4, {k1.x25519PublicKey(), k2.x25519PublicKey()}));
     s = check();
-    EXPECT_EQ(s.policy->sequence, 4u);
+    ASSERT_TRUE(s.waiting_policy);
+    EXPECT_EQ(s.waiting_policy->added.size(), 2u);
+    EXPECT_TRUE(policyGrantKeys(engine).empty());
+    EXPECT_TRUE(policyGrantKeys(coveredVault()).empty());
+    EXPECT_FALSE(cloud::pin::isPolicyRecipient(k1.x25519PublicKey()));
+
+    // Sequence 5 lists nobody, so it is accepted and the waiting one goes.
+    serve(std::nullopt, history.policy(5, {}));
+    s = check();
+    EXPECT_EQ(s.policy->sequence, 5u);
     EXPECT_FALSE(s.waiting_policy);
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, waitingFp, Channel::Cli); }), "conflict");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, waitingHash, kDeployment, Channel::Cli); }),
+              "conflict");
     EXPECT_TRUE(policyGrantKeys(engine).empty());
     EXPECT_TRUE(unwrappable(engine, k2).empty());
     EXPECT_TRUE(unwrappable(engine, k3).empty());
@@ -1827,13 +1843,14 @@ TEST_F(AccountPolicy, AWaitingPolicyIsCheckedAgainstThePinEveryTime) {
     (void)db::query::vault::RecoveryGrants::revoke(engine->vault->id, g.grant_id, "test");
 
     // The stored bytes changed after the check: it no longer verifies, so nothing waits and nothing can be confirmed.
-    const auto fp = s.waiting_policy->fingerprint;
+    const auto sha256 = s.waiting_policy->policy.sha256;
     db::Transactions::exec("tamper", [&](pqxx::work& txn) {
         txn.exec("UPDATE cloud_account_policy_waiting SET policy = policy || 'x'");
     });
     EXPECT_FALSE(ops::cloud_keys::status(superUser).waiting_policy);
     EXPECT_FALSE(ops::cloud_keys::health().has_value());
-    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, fp, Channel::Cli); }), "conflict");
+    EXPECT_EQ(code([&] { return ops::cloud_keys::confirmPolicy(superUser, sha256, kDeployment, Channel::Cli); }),
+              "conflict");
     EXPECT_FALSE(db::query::cloud::PoliciesWaiting::get(history.publicId)) << "dropped";
 
     // A policy the previous generation signed signs nothing once a rotation is confirmed: it is dropped.

@@ -36,6 +36,8 @@ struct AccountKeyRow {
     std::optional<std::array<uint8_t, 64>> policy_signature;
     std::time_t stored_at{};
     std::array<uint8_t, 32> mac{};
+    // Public recipient keys withdrawn since the accepted policy, as newline-separated base64url. Covered by the pin MAC.
+    std::string policy_withdrawals{};
 };
 
 struct AccountKeys {
@@ -61,7 +63,7 @@ struct PolicyVaults {
 };
 
 // A newer recovery policy that names recipients the accepted one doesn't, waiting for a person's confirmation
-// (cloud_account_policy_waiting, migration 179). Untrusted: the caller verifies the signature against the pin on
+// (cloud_account_policy_waiting, migration 180). Untrusted: the caller verifies the signature against the pin on
 // every read.
 struct PolicyWaitingRow {
     std::string account_public_id;

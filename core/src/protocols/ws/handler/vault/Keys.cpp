@@ -262,10 +262,12 @@ json VaultKeys::cloudKeyConfirm(const json& payload, const std::shared_ptr<Sessi
 
 json VaultKeys::cloudKeyPolicyConfirm(const json& payload, const std::shared_ptr<Session>& session) {
     const auto channel = channelOf(session);
-    if (!payload.contains("fingerprint") || !payload.at("fingerprint").is_string())
-        throw ops::Invalid("fingerprint is required (eight groups of four hex digits)");
+    if (!payload.contains("sha256") || !payload.at("sha256").is_string() ||
+        !payload.contains("deployment_id") || !payload.at("deployment_id").is_string())
+        throw ops::Invalid("policy sha256 and deployment_id are required");
     return ops::cloud_keys::toJson(
-        ops::cloud_keys::confirmPolicy(actorOf(session), payload.at("fingerprint").get<std::string>(), channel));
+        ops::cloud_keys::confirmPolicy(actorOf(session), payload.at("sha256").get<std::string>(),
+                                       payload.at("deployment_id").get<std::string>(), channel));
 }
 
 json VaultKeys::cloudKeyRefresh(const json&, const std::shared_ptr<Session>& session) {
@@ -301,6 +303,13 @@ bool requiredBool(const json& payload, const char* key) {
     if (!payload.is_object() || !payload.contains(key) || !payload.at(key).is_boolean())
         throw ops::Invalid(std::string(key) + " is required (true or false)");
     return payload.at(key).get<bool>();
+}
+
+uint64_t requiredRequestId(const json& payload) {
+    if (!payload.is_object() || !payload.contains("request_id") || !payload.at("request_id").is_number_unsigned() ||
+        payload.at("request_id").get<uint64_t>() == 0 || payload.at("request_id").get<uint64_t>() > INT64_MAX)
+        throw ops::Invalid("request_id is required (a positive integer)");
+    return payload.at("request_id").get<uint64_t>();
 }
 
 std::optional<std::string> optionalString(const json& payload, const char* key) {
@@ -339,8 +348,18 @@ json VaultKeys::cloudStorageRotate(const json& payload, const std::shared_ptr<Se
 }
 
 json VaultKeys::cloudStorageNewVaults(const json& payload, const std::shared_ptr<Session>& session) {
-    const bool on = ::vh::ops::cloud_storage::setNewVaultsDefault(actorOf(session), cloud_storage_ws::requiredBool(payload, "enabled"), channelOf(session));
-    return {{"new_vaults", on}};
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::setNewVaultsDefault(
+        actorOf(session), cloud_storage_ws::requiredBool(payload, "enabled"), channelOf(session)));
+}
+
+json VaultKeys::cloudStorageRequestApprove(const json& payload, const std::shared_ptr<Session>& session) {
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::approveRequest(
+        actorOf(session), cloud_storage_ws::requiredRequestId(payload), channelOf(session)));
+}
+
+json VaultKeys::cloudStorageRequestCancel(const json& payload, const std::shared_ptr<Session>& session) {
+    return ::vh::ops::cloud_storage::toJson(::vh::ops::cloud_storage::cancelRequest(
+        actorOf(session), cloud_storage_ws::requiredRequestId(payload), channelOf(session)));
 }
 
 json VaultKeys::cloudStorageBillingHandoff(const json& payload, const std::shared_ptr<Session>& session) {

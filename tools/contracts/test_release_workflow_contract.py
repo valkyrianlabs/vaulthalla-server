@@ -103,7 +103,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("test: 'true'", _read(".github/workflows/build_and_test.yml"))
 
     def test_publication_order_and_finalize_last(self) -> None:
-        self.assertEqual(_needs(self.jobs["publish-debian"]), {"release-check", "release-artifacts"})
+        self.assertEqual(_needs(self.jobs["publish-debian"]), {"release-check", "release-artifacts", SIGN_JOB})
         self.assertEqual(_needs(self.jobs["github-release"]), {"release-check", "publish-debian", "sign"})
         self.assertEqual(_needs(self.jobs["finalize"]),
                          {"release-check", "publish-debian", "github-release", "macos-publish", "macos-publish-pkg"})
@@ -280,6 +280,22 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("if: needs.release-check.outputs.signing == 'true'", release)
         # vlr verifies Ed25519 through python3-cryptography, which the CI image installs for the system Python.
         self.assertRegex(_read("ci/Containerfile"), r"(?m)^\s+.*\bpython3-cryptography\b")
+
+    def test_publication_waits_for_a_successful_signature(self) -> None:
+        # vlr publish-deb and the Apthalla upload do not read the signature: the job order places them after it. A
+        # skipped sign job is accepted only when release.toml has no [signing].
+        accepted = ("(needs.sign.result == 'success' ||\n"
+                    "       (needs.sign.result == 'skipped' && needs.release-check.outputs.signing != 'true'))")
+        for name in ("publish-debian", "macos-publish-pkg"):
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                self.assertIn(SIGN_JOB, _needs(job))
+                self.assertIn(accepted, job)
+        self.assertIn("needs.release-artifacts.result == 'success'", self.jobs["publish-debian"])
+        # Every other publishing job runs after sign, directly or through publish-debian or github-release.
+        for name in ("github-release", "macos-publish", "docs-publish", "finalize"):
+            with self.subTest(job=name):
+                self.assertTrue(_needs(self.jobs[name]) & {SIGN_JOB, "publish-debian", "github-release"})
 
     def test_composite_build_action_does_not_recheckout(self) -> None:
         # A nested checkout without `ref` reset the workspace to github.sha, ignoring the dispatch ref.

@@ -135,6 +135,7 @@ ops::cloud_keys::Status keyStatus() {
     ops::cloud_keys::Status s;
     s.state = "change_pending";
     s.account_public_id = "5f0c3a3e-8d1b-4c2a-9e47-6b1d2f3a4c5e";
+    s.deployment_id = "d3p1qymnt00000000000000000";
     s.pinned = generation(1, "pinned");
     s.waiting = generation(2, "refused");
     s.generations = {*s.pinned, *s.waiting};
@@ -382,6 +383,35 @@ void checkVaultKeyModels(Checker& c) {
                                      {"envelopes_left_in_bucket", 0}},
                             .last_error = "a refusal", .active_at = 1'763'000'000, .moved_at = 1'763'000'100,
                             .ejected_at = 1'763'000'200, .ended_at = 1'763'000'300};
+    const cst::Request asked{.id = 4, .kind = "vault", .vault_id = 5, .vault_name = "music", .requested_by = "user:alice",
+                             .requested_at = 1'763'000'000, .expires_at = 1'763'259'200, .account_key_generation = 1,
+                             .account_key_fingerprint = "741a-97c7-d21a-4099-45fd-efcb-4ad4-825c", .state = "pending",
+                             .resolved_by = std::nullopt, .resolved_at = std::nullopt, .reason = std::nullopt,
+                             .approve = "vh cloud storage approve 4"};
+    const cst::Request policyAsked{.id = 6, .kind = "new_vaults", .vault_id = std::nullopt, .vault_name = std::nullopt,
+                                   .requested_by = "user:alice", .requested_at = 1'763'000'000,
+                                   .expires_at = 1'763'259'200, .account_key_generation = 1,
+                                   .account_key_fingerprint = "741a-97c7-d21a-4099-45fd-efcb-4ad4-825c",
+                                   .state = "approved", .resolved_by = "user:admin via cli",
+                                   .resolved_at = 1'763'000'600, .reason = std::nullopt,
+                                   .approve = "vh cloud storage approve 6"};
+    cst::VaultEntry requested{.vault_id = 5, .vault_name = "music", .vault_uid = "as4f38nkrkaydxr834n3pk2xdt",
+                              .storage = "managed", .switch_state = "offered", .state = "unregistered",
+                              .summary = "offered: waiting for a person to accept", .progress = nullptr, .lost = nullptr,
+                              .request = asked};
+    c.check(cst::toJson(requested), "CloudStorageVault", "cloud.storage.switch (asked in the console)");
+    c.check(cst::toJson(asked), "CloudStorageRequest", "cloud.storage.status requests[]");
+    c.check(cst::toJson(policyAsked), "CloudStorageRequest", "cloud.storage.request.approve (the standing policy)");
+    cst::Request closed = asked;
+    closed.state = "cancelled";
+    closed.resolved_by = "user:alice via console";
+    closed.resolved_at = 1'763'000'300;
+    closed.reason = "cancelled";
+    c.check(cst::toJson(closed), "CloudStorageRequest", "cloud.storage.request.cancel (cancelled)");
+    c.check(cst::toJson(cst::NewVaultsResult{.new_vaults = false, .state = "off", .request = policyAsked}),
+            "CloudStorageNewVaults", "cloud.storage.new_vaults (asked in the console)");
+    c.check(cst::toJson(cst::NewVaultsResult{.new_vaults = true, .state = "on", .request = std::nullopt}),
+            "CloudStorageNewVaults", "cloud.storage.new_vaults");
     cst::VaultEntry own{.vault_id = 4, .vault_name = "s3", .vault_uid = "as4f38nkrkaydxr834n3pk2xds", .storage = "own",
                         .state = "own", .summary = "uses its own storage", .progress = nullptr, .lost = nullptr};
     c.check(cst::toJson(managed), "CloudStorageVault", "cloud.storage.switch (uploading)");
@@ -389,7 +419,13 @@ void checkVaultKeyModels(Checker& c) {
     cst::Status status{.linked = true, .account_key = "pinned", .available = true, .entitlement = "active",
                        .plan = "storage-1tb", .quota_bytes = 1'000'000, .used_bytes = 10, .usage_day = "2026-11-13",
                        .storage_access = "full", .cause = "active", .managed_local_bytes = 1024, .new_vaults = true,
-                       .offer_open = true, .offered = {managed}, .vaults = {managed, own},
+                       .new_vaults_state = "suspended",
+                       .new_vaults_policy = cst::NewVaultsPolicy{.set_by = "user:admin", .set_at = 1'763'000'000,
+                                                                 .channel = "cli", .account_key_generation = 1,
+                                                                 .account_key_fingerprint =
+                                                                     "741a-97c7-d21a-4099-45fd-efcb-4ad4-825c"},
+                       .new_vaults_request = policyAsked, .requests = {asked, policyAsked},
+                       .offer_open = true, .offered = {managed, requested}, .vaults = {managed, own, requested},
                        .billing = {{"state", "active"}}, .ejection = {{"state", "requested"}}, .fetched_at = 1'763'000'000,
                        .fetch_error = "unreachable",
                        .ended = cst::EndedPending{.since = 1'763'000'000, .converts_at = 1'763'086'400,
@@ -400,8 +436,10 @@ void checkVaultKeyModels(Checker& c) {
             "cloud.storage.status (unlinked)");
     c.check(cst::toJson(cst::EndedConfirmation{.confirmed = true, .since = 1'763'000'000, .vaults = 2}),
             "CloudStorageEndedConfirmation", "cloud.storage.ended.confirm");
-    c.check(cst::toJson(cst::OfferResult{.vaults = {3}, .offer_open = false}), "CloudStorageOffer",
+    c.check(cst::toJson(cst::OfferResult{.vaults = {3}, .requests = {}, .offer_open = false}), "CloudStorageOffer",
             "cloud.storage.offer.accept");
+    c.check(cst::toJson(cst::OfferResult{.vaults = {}, .requests = {4}, .offer_open = true}), "CloudStorageOffer",
+            "cloud.storage.offer.accept (asked in the console)");
     c.check(cst::toJson(cst::Handoff{.kind = "portal", .url = "https://vaulthalla.test/handoff#h1", .expires_at = 1'763'000'600}),
             "CloudStorageHandoff", "cloud.storage.billing.handoff");
 
