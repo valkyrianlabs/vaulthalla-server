@@ -24,6 +24,7 @@ PolicyRow Policy::get(const uint32_t vaultId) {
         p.local_versioning.keep_last = detail::opt<unsigned int>(row["version_keep_last"]);
         p.local_versioning.max_age_days = detail::opt<unsigned int>(row["version_max_age_days"]);
         p.local_versioning.quota_bytes = detail::optU64(row["version_quota_bytes"]);
+        p.abort_incomplete_multipart_days = row["abort_incomplete_multipart_days"].as<unsigned int>();
         p.updated_at = detail::optTime(row["updated_at"]);
         p.updated_by = detail::opt<uint32_t>(row["updated_by"]);
         return p;
@@ -40,7 +41,7 @@ void Policy::upsert(const PolicyRow& row) {
                               alert, alert ? row.cost_alert_currency : std::nullopt, lv.enabled,
                               lv.keep_last ? std::make_optional(static_cast<int>(*lv.keep_last)) : std::nullopt,
                               lv.max_age_days ? std::make_optional(static_cast<int>(*lv.max_age_days)) : std::nullopt,
-                              detail::optI64(lv.quota_bytes), row.updated_by});
+                              detail::optI64(lv.quota_bytes), row.abort_incomplete_multipart_days, row.updated_by});
     });
 }
 

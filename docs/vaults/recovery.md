@@ -502,7 +502,13 @@ rule from the vault's recovery mode, so the mode means the same on B2 as anywher
 | --- | --- |
 | `off` or `local-snapshots` | Only the latest version. An old version is deleted a day after it is replaced or the file is deleted (B2's "keep only the last version", `daysFromHidingToDeleting: 1`), then the hide marker. |
 | `provider-versioning --retention 30d` | Old versions for 30 days after they stop being current (any 1 to 36,500 days). |
-| `provider-versioning --retention indefinite` | Everything: Vaulthalla removes its rule. |
+| `provider-versioning --retention indefinite` | All completed versions. Unfinished multipart uploads have their own cleanup period. |
+
+### Unfinished Multipart Uploads
+
+On a managed or adopted S3, R2, or Backblaze B2 bucket, use **Recovery → Provider versioning → Cancel unfinished uploads after**. Vaulthalla starts with seven days. Choose 1–365 days, or enter 0 to remove Vaulthalla's cleanup action. Other lifecycle rules can still apply.
+
+The provider discards uploaded parts when their upload remains incomplete past the configured age. Those parts can incur storage charges while they wait. Existing buckets receive the setting when you save it or apply Vaulthalla's version-retention rule. Read-only status checks leave lifecycle rules in place.
 
 ### New And Existing Buckets
 

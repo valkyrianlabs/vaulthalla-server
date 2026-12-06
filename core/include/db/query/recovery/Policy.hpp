@@ -20,6 +20,7 @@ struct PolicyRow {
     std::optional<std::string> cost_alert_monthly{};   // decimal text (NUMERIC(20,8)), never a float
     std::optional<std::string> cost_alert_currency{};
     vh::recovery::LocalVersioningPolicy local_versioning{};
+    unsigned int abort_incomplete_multipart_days{vh::recovery::kDefaultAbortIncompleteMultipartDays};
     std::optional<std::time_t> updated_at{};
     std::optional<uint32_t> updated_by{};
 };

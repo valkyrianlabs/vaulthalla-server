@@ -135,6 +135,7 @@ std::vector<WsCommandUsage> recoveryCommands() {
         "('upstream_adoption'). On Backblaze B2, mode off or local_snapshots also makes the bucket keep only the latest "
         "version, asked with 'recovery_retention_shorten' (and the step-up) when that deletes history that exists now.",
         {vaultId(), str("mode").opt().oneOf({"off", "local_snapshots", "provider_versioning"}), retention().opt(),
+         uinteger("abort_incomplete_multipart_days").opt().desc("1 to 365 days. Zero removes Vaulthalla's cleanup rule."),
          uinteger("snapshot_quota_bytes").opt().desc("0 = no snapshot quota."),
          str("cost_alert_monthly").opt().desc("Decimal amount in the catalog currency; \"\" clears it."),
          object("local_versioning", "", {boolean("enabled").opt(), uinteger("keep_last").nullable().opt(),

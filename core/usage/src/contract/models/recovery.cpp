@@ -146,6 +146,8 @@ std::vector<WsModel> recoveryModels() {
          str("retention_mode").desc("unset | days | indefinite | latest (what Vaulthalla set; latest: only the latest "
                                     "version is kept, Backblaze B2 with mode off)."),
          uinteger("retention_days").nullable(),
+         uinteger("abort_incomplete_multipart_days").nullable().opt().desc(
+             "Vault's unfinished upload cleanup setting in days. Zero removes Vaulthalla's rule."),
          strArray("foreign_noncurrent_rules").desc("Other applications' noncurrent-expiry rules (\"id: days\")."),
          uinteger("effective_noncurrent_days").nullable(),
          strArray("vaulthalla_rules").desc("Vaulthalla's own lifecycle rules on the bucket as last read."),

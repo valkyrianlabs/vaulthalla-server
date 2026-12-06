@@ -169,16 +169,20 @@ struct PolProvider {
 // versions, and a bucket that isn't protected. Nothing is sent to the provider before all of that holds.
 // changes = false: the disclosure (read-only, authorized like costs by the caller): no upstream/key bits.
 PolProvider polAuthorizeProvider(const Actor& actor, const uint32_t vaultId, const std::string& action,
-                                 const bool changes = true) {
+                                 const bool changes = true, const bool requireVersioning = true) {
     auto vb = pol::bucketForVault(vaultId);
-    if (!vb) throw Invalid("provider versioning applies to S3 vaults only");
+    if (!vb) throw Invalid("provider recovery settings apply to S3 vaults only");
     if (changes && !rbac::resolver::Admin::has<PolUpPerm>({.user = actor, .permission = PolUpPerm::Configure}))
         throw Denied("provider versioning needs the admin.upstream.configure permission");
     if (!vb->key) throw Invalid("the vault's API key no longer exists");
     if (changes &&
         !rbac::resolver::Admin::has<PolKeyPerm>({.user = actor, .permission = PolKeyPerm::Consume, .api_key_id = vb->api_key_id}))
         throw Denied("you do not have permission to use the API key of this vault");
-    if (const auto gap = polProviderGap(*vb); !gap.empty()) throw Invalid(gap);
+    if (requireVersioning) {
+        if (const auto gap = polProviderGap(*vb); !gap.empty()) throw Invalid(gap);
+    } else if (!vh::recovery::provider::supportsMultipartCleanup(vb->identity.provider)) {
+        throw Invalid("this provider does not support unfinished multipart upload cleanup");
+    }
     if (!padmin::supportsAdmin(*vb->key) || !vb->key->admin_enabled)
         throw Invalid("API key '" + vb->key->name + "' is not enabled for provider administration (vh upstream admin enable " +
                       vb->key->name + ")");
@@ -196,7 +200,7 @@ PolProvider polAuthorizeProvider(const Actor& actor, const uint32_t vaultId, con
     if (!admin) throw Invalid("provider administration is not available for this API key");
     // The recorded region routes the first HEAD straight to the bucket's endpoint (#247).
     if (vb->row && vb->row->region) admin->setKnownRegion(vb->bucket, *vb->row->region);
-    if (!admin->supportsVersioning())
+    if (requireVersioning && !admin->supportsVersioning())
         throw Invalid(vb->identity.provider == "cloudflare-r2" ? std::string(padmin::kR2VersioningUnsupported)
                                                                : "this provider has no object versioning");
     return {.vb = std::move(*vb), .admin = std::move(admin)};
@@ -470,6 +474,8 @@ Status polBuildStatus(const Actor& actor, const uint32_t vaultId, const bool ref
         return st;
     }
 
+    if (vb->key && vh::recovery::provider::supportsMultipartCleanup(vb->identity.provider))
+        st.provider.abort_incomplete_multipart_days = policy.abort_incomplete_multipart_days;
     std::optional<pol::RetentionResult> lifecycleView;
     const auto view = polView(*vb);
     if (refreshProvider && polProviderGap(*vb).empty()) {
@@ -601,6 +607,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
     const auto before = row;
     const auto previousMode = row.mode;
     const auto newMode = req.mode.value_or(row.mode);
+    const auto abortDays = req.abort_incomplete_multipart_days.value_or(row.abort_incomplete_multipart_days);
 
     // ---- validation (nothing is changed until all of it passes) ----
     if (req.provider_retention && newMode != vh::recovery::Mode::ProviderVersioning)
@@ -608,6 +615,8 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
     if (req.provider_retention && !req.provider_retention->indefinite &&
         (req.provider_retention->days < 1 || req.provider_retention->days > 36500))
         throw Invalid("provider retention must be 1..36500 days or indefinite");
+    if (abortDays > vh::recovery::kMaxAbortIncompleteMultipartDays)
+        throw Invalid("unfinished multipart upload cleanup must be 1..365 days or 0 to turn it off");
     if (req.cost_alert_monthly && !req.cost_alert_monthly->empty() &&
         !std::regex_match(*req.cost_alert_monthly, polMoneyPattern()))
         throw Invalid("the cost alert is a decimal amount (up to 12 integer and 8 fraction digits), e.g. 25.00");
@@ -659,7 +668,9 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
         if (!vb.row) throw Conflict("bucket '" + vb.bucket + "' has no Vaulthalla record; adopt it first");
         const auto previous = polCurrentRetention(vb, padmin::Versioning::Enabled);
         try {
-            const auto applied = polMapped([&] { return pol::applyLatestOnly(*ctx.admin, vb.bucket, polScope(vb), polView(vb)); });
+            const auto applied = polMapped([&] {
+                return pol::applyLatestOnly(*ctx.admin, vb.bucket, polScope(vb), polView(vb), abortDays);
+            });
             polRecordCheck(vb, "enabled", std::nullopt, std::nullopt);
             db::query::upstream::Bucket::recordRetention(vb.row->id, "latest", std::nullopt, actor->id);
             for (const auto& w : applied.warnings) warnings.push_back(w);
@@ -759,7 +770,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
         // foreign rule stays as it was.
         try {
             const auto applied = polMapped([&] {
-                return pol::applyRetention(*ctx.admin, vb.bucket, *target, true, polScope(vb), polView(vb));
+                return pol::applyRetention(*ctx.admin, vb.bucket, *target, true, polScope(vb), polView(vb), abortDays);
             });
             db::query::upstream::Bucket::recordRetention(rowId, target->indefinite ? "indefinite" : "days",
                                                          target->indefinite ? std::nullopt : std::make_optional(target->days),
@@ -776,6 +787,22 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
                       {"foreign_rules", applied.foreign_rules}});
         } catch (const std::exception& e) {
             polAudit(actor, "recovery.retention.set", vb, PolOutcome::Failed, {{"retention", target->str()}, {"error", e.what()}});
+            throw;
+        }
+    }
+
+    if (req.abort_incomplete_multipart_days && !(entering || retentionChange || offPlan)) {
+        auto ctx = polAuthorizeProvider(actor, vaultId, "recovery.multipart_cleanup.set",
+                                        /*changes=*/true, /*requireVersioning=*/false);
+        const auto& vb = ctx.vb;
+        if (vb.state() == "unmanaged" || (vb.row->vault_id && *vb.row->vault_id != vaultId))
+            throw Invalid("unfinished upload cleanup requires a managed or adopted bucket bound to this vault");
+        try {
+            const auto prefix = vh::recovery::provider::dataPrefixFor(polLayout(vaultId));
+            const auto written = polMapped([&] { return pol::applyMultipartCleanup(*ctx.admin, vb.bucket, abortDays, prefix); });
+            polAudit(actor, "recovery.multipart_cleanup.set", vb, PolOutcome::Ok, {{"days", abortDays}, {"written", written}});
+        } catch (const std::exception& e) {
+            polAudit(actor, "recovery.multipart_cleanup.set", vb, PolOutcome::Failed, {{"error", e.what()}});
             throw;
         }
     }
@@ -801,6 +828,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
         }
     }
     row.local_versioning = nextLocal;
+    row.abort_incomplete_multipart_days = abortDays;
     row.updated_by = actor->id;
     try {
         rq::Policy::upsert(row);
@@ -811,6 +839,8 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
 
     // Every change, field by field (bucket-affecting steps are also in upstream_audit, above).
     auto changes = polPolicyChanges(before, row);
+    if (abortDays != before.abort_incomplete_multipart_days)
+        changes.push_back("unfinished upload cleanup " + std::to_string(abortDays) + " days");
     if (providerRetentionSet) changes.push_back("provider retention " + *providerRetentionSet);
     if (!changes.empty()) {
         std::string text;
@@ -861,14 +891,16 @@ std::vector<std::string> detail::applyNewBucketHistory(const Actor& actor, const
         const auto scope = polScope(*vb);
         const auto view = polView(*vb);
         const auto rowId = vb->row->id;
+        const auto abortDays = rbac::resolver::Admin::has<PolUpPerm>({.user = actor, .permission = PolUpPerm::Configure})
+            ? std::make_optional(vh::recovery::kDefaultAbortIncompleteMultipartDays) : std::nullopt;
         pol::RetentionResult applied;
         if (!keep) {
-            applied = pol::applyLatestOnly(*admin, vb->bucket, scope, view);
+            applied = pol::applyLatestOnly(*admin, vb->bucket, scope, view, abortDays);
             polRecordCheck(*vb, "enabled", std::nullopt, std::nullopt);
             db::query::upstream::Bucket::recordRetention(rowId, "latest", std::nullopt, actor ? std::make_optional(actor->id)
                                                                                                 : std::nullopt);
         } else {
-            applied = pol::applyRetention(*admin, vb->bucket, *keep, true, scope, view);
+            applied = pol::applyRetention(*admin, vb->bucket, *keep, true, scope, view, abortDays);
             db::query::upstream::Bucket::recordVersioningEnabled(rowId, std::nullopt, false, polNow());
             db::query::upstream::Bucket::recordRetention(rowId, keep->indefinite ? "indefinite" : "days",
                                                          keep->indefinite ? std::nullopt : std::make_optional(keep->days),

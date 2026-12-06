@@ -38,6 +38,10 @@ std::string unsupportedReason(const std::string& providerIdentity) {
     return "provider versioning is supported on AWS S3 and Backblaze B2 buckets only";
 }
 
+bool supportsMultipartCleanup(const std::string& providerIdentity) {
+    return providerIdentity == "aws-s3" || providerIdentity == "backblaze-b2" || providerIdentity == "cloudflare-r2";
+}
+
 std::string dataPrefixFor(const vault::model::StorageLayout layout) {
     return layout == vault::model::StorageLayout::OpaqueV1 ? std::string(vl::vaultfmt::keys::kContentPrefix) : std::string{};
 }

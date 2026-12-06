@@ -89,13 +89,19 @@ struct VaultView {
 // the write).
 [[nodiscard]] RetentionResult applyRetention(padmin::AdminClient& admin, const std::string& bucket,
                                              const ProviderRetention& retention, bool allowNoncurrent,
-                                             const RuleScope& scope = {}, const VaultView& view = {});
+                                             const RuleScope& scope = {}, const VaultView& view = {},
+                                             std::optional<unsigned int> abortDays = {});
 // History off on a provider that always keeps versions (Backblaze B2): the owned rule deletes every old version one
 // day after it stops being current (B2's "keep only the last version": daysFromHidingToDeleting 1), scoped and
 // verified like applyRetention. Hidden (deleted) files go too: B2 removes a hide marker once it is the oldest version.
 [[nodiscard]] RetentionResult applyLatestOnly(padmin::AdminClient& admin, const std::string& bucket,
-                                              const RuleScope& scope, const VaultView& view = {});
+                                              const RuleScope& scope, const VaultView& view = {},
+                                              std::optional<unsigned int> abortDays = {});
 inline constexpr unsigned int kLatestOnlyDays = 1;   // B2's minimum
+
+// Changes only the cancellation action on the owned rule. Zero removes that action.
+bool applyMultipartCleanup(padmin::AdminClient& admin, const std::string& bucket, unsigned int days,
+                           const std::string& dataPrefix);
 
 // What a bucket's lifecycle already does to noncurrent versions (no write).
 [[nodiscard]] RetentionResult describeRetention(const std::vector<padmin::LifecycleRule>& rules, const VaultView& view = {});

@@ -179,6 +179,7 @@ export interface ProviderVersioningState {
   mfa_delete: boolean | null
   retention_mode: string // unset | days | indefinite
   retention_days: number | null
+  abort_incomplete_multipart_days?: number | null
   foreign_noncurrent_rules: string[]
   effective_noncurrent_days: number | null
   warnings: string[]
@@ -331,6 +332,7 @@ export type ProviderRetentionInput = string | number | { indefinite?: boolean; d
 export interface RecoveryUpdate {
   mode?: RecoveryMode
   provider_retention?: ProviderRetentionInput
+  abort_incomplete_multipart_days?: number
   snapshot_quota_bytes?: number // 0 = no snapshot quota
   cost_alert_monthly?: string // decimal string; "" clears it
   local_versioning?: {

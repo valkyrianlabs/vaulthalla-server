@@ -191,7 +191,12 @@ struct ProviderCapabilities {
     std::vector<std::string> unsupported;  // "operation: why", for what is false above
 };
 
+inline constexpr unsigned int kDefaultAbortIncompleteMultipartDays = 7;
+inline constexpr unsigned int kMaxAbortIncompleteMultipartDays = 365;
+
 struct ProviderVersioningState {
+    // Null means this provider does not expose lifecycle cleanup. Zero explicitly turns off our rule.
+    std::optional<unsigned int> abort_incomplete_multipart_days{};
     bool supported{false};
     std::string unsupported_reason;
     ProviderCapabilities capabilities;

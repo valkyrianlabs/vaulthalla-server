@@ -23,6 +23,7 @@ inline constexpr const char* kB2CopyFromVersionUnsupported =
 [[nodiscard]] ProviderCapabilities capabilitiesOf(const std::string& providerIdentity);
 // Provider versioning can be used at all ("" = yes; else the reason, without a request).
 [[nodiscard]] std::string unsupportedReason(const std::string& providerIdentity);
+[[nodiscard]] bool supportsMultipartCleanup(const std::string& providerIdentity);
 
 // Where Vaulthalla's history rules apply in a vault's bucket.
 //   prefix: the owned rule's key prefix (nullopt: leave it as it is, AWS); manifest_rule: whether the

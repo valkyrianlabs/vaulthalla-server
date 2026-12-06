@@ -68,6 +68,7 @@ inline constexpr const char* UNVERIFIED_VERSION = "recovery_unverified_version";
 struct Update {
     std::optional<Mode> mode{};
     std::optional<ProviderRetention> provider_retention{};
+    std::optional<unsigned int> abort_incomplete_multipart_days{};
     std::optional<uint64_t> snapshot_quota_bytes{};      // 0 = no snapshot quota
     // Decimal amount; stored with the vault's catalog currency (USD when no catalog profile applies); "" = clear.
     std::optional<std::string> cost_alert_monthly{};

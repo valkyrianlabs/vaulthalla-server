@@ -252,6 +252,7 @@ TEST_F(RecoveryB2Test, ABucketVaulthallaCreatesKeepsOnlyTheLatestVersionScopedTo
     ASSERT_TRUE(owned) << "versioning off is really off on B2";
     EXPECT_EQ(owned->prefix, "o/") << "an opaque vault's files; nothing under .vaulthalla/";
     EXPECT_EQ(owned->expire_noncurrent_days.value_or(0), 1u);
+    EXPECT_EQ(owned->abort_incomplete_multipart_days, 7u);
     EXPECT_FALSE(owned->expire_current_days) << "the current version is never touched";
     EXPECT_FALSE(rule(v.bucket, lifecycle::kManifestRuleId));
     EXPECT_EQ(retentionMode(v), "latest");
@@ -329,10 +330,45 @@ TEST_F(RecoveryB2Test, NDaysIsTheOwnedRuleWithoutPutBucketVersioningOrAPropagati
     (void)enable(v, kB2d30, [](rec::Update& u) { u.accept_retention_shortening = true; });
     EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->expire_noncurrent_days.value_or(0), 30u);
 
-    // Indefinite: no rule of ours at all.
+    // Indefinite keeps completed versions. The unfinished multipart cleanup is separate.
     (void)enable(v, kB2Forever);
-    EXPECT_FALSE(rule(v.bucket, lifecycle::kOwnedRuleId));
+    const auto cleanup = rule(v.bucket, lifecycle::kOwnedRuleId);
+    ASSERT_TRUE(cleanup);
+    EXPECT_FALSE(cleanup->expire_noncurrent_days);
+    EXPECT_EQ(cleanup->abort_incomplete_multipart_days, 7u);
     EXPECT_EQ(retentionMode(v), "indefinite");
+}
+
+TEST_F(RecoveryB2Test, MultipartCleanupUpdatesOnlyItsOwnActionAndPersistsOff) {
+    const auto v = createdVault();
+    (void)enable(v, kB2d30);
+    padmin::LifecycleRule foreign;
+    foreign.id = "b2:logs/";
+    foreign.foreign = true;
+    foreign.prefix = "logs/";
+    foreign.expire_noncurrent_days = 3;
+    foreign.raw_json = R"({"fileNamePrefix":"logs/","daysFromHidingToDeleting":3})";
+    {
+        std::scoped_lock lock(cloud->mutex);
+        cloud->buckets.at(v.bucket).lifecycle.push_back(foreign);
+    }
+
+    const auto updated = rec::update(superUser, v.id, {.abort_incomplete_multipart_days = 14});
+    EXPECT_EQ(updated.provider.abort_incomplete_multipart_days, 14u);
+    const auto owned = rule(v.bucket, lifecycle::kOwnedRuleId);
+    ASSERT_TRUE(owned);
+    EXPECT_EQ(owned->prefix, "o/");
+    EXPECT_EQ(owned->abort_incomplete_multipart_days, 14u);
+    EXPECT_EQ(owned->expire_noncurrent_days, 30u);
+    EXPECT_EQ(rule(v.bucket, foreign.id)->raw_json, foreign.raw_json);
+
+    const auto off = rec::update(superUser, v.id, {.abort_incomplete_multipart_days = 0});
+    EXPECT_EQ(off.provider.abort_incomplete_multipart_days, 0u);
+    (void)enable(v, kB2d90);
+    EXPECT_FALSE(rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days);
+    EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->expire_noncurrent_days, 90u);
+    EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_days, 0u);
+    EXPECT_EQ(versioningPuts(), 0u);
 }
 
 TEST_F(RecoveryB2Test, ReturningToOffNeedsAcceptanceAndKeepsOnlyTheLatestVersion) {

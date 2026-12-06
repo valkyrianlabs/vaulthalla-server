@@ -10,20 +10,21 @@ void vh::db::Connection::initPreparedRecoveryLocal() const {
     conn_->prepare("recovery_policy_get", R"SQL(
         SELECT vault_id, mode, snapshot_quota_bytes, trim_scale(cost_alert_monthly)::text AS cost_alert_monthly,
                cost_alert_currency, local_versioning, version_keep_last, version_max_age_days, version_quota_bytes,
-               extract(epoch FROM updated_at)::bigint AS updated_at, updated_by
+               abort_incomplete_multipart_days, extract(epoch FROM updated_at)::bigint AS updated_at, updated_by
         FROM vault_recovery_policy WHERE vault_id = $1
     )SQL");
 
     conn_->prepare("recovery_policy_upsert", R"SQL(
         INSERT INTO vault_recovery_policy (vault_id, mode, snapshot_quota_bytes, cost_alert_monthly, cost_alert_currency,
                                            local_versioning, version_keep_last, version_max_age_days,
-                                           version_quota_bytes, updated_at, updated_by)
-        VALUES ($1, $2, $3::bigint, $4::numeric, $5, $6, $7::int, $8::int, $9::bigint, CURRENT_TIMESTAMP, $10)
+                                           version_quota_bytes, abort_incomplete_multipart_days, updated_at, updated_by)
+        VALUES ($1, $2, $3::bigint, $4::numeric, $5, $6, $7::int, $8::int, $9::bigint, $10::int, CURRENT_TIMESTAMP, $11)
         ON CONFLICT (vault_id) DO UPDATE SET
             mode = EXCLUDED.mode, snapshot_quota_bytes = EXCLUDED.snapshot_quota_bytes,
             cost_alert_monthly = EXCLUDED.cost_alert_monthly, cost_alert_currency = EXCLUDED.cost_alert_currency,
             local_versioning = EXCLUDED.local_versioning, version_keep_last = EXCLUDED.version_keep_last,
             version_max_age_days = EXCLUDED.version_max_age_days, version_quota_bytes = EXCLUDED.version_quota_bytes,
+            abort_incomplete_multipart_days = EXCLUDED.abort_incomplete_multipart_days,
             updated_at = CURRENT_TIMESTAMP, updated_by = EXCLUDED.updated_by
     )SQL");
 
