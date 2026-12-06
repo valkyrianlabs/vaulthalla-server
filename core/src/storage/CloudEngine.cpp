@@ -183,16 +183,16 @@ void CloudEngine::upload(const std::shared_ptr<File>& f) const {
     const auto backingSize = fs::file_size(backingPath);
 
     if (!s3Vault()->encrypt_upstream) {
-        const auto ciphertext = readFileToVector(backingPath);
-        if (ciphertext.empty()) {
-            auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject);
-            options.metadata = getMetaMapFromFile(f);
-            auto own = noteOwnWrite(s3Key, false, 0, f);
-            s3Provider_->uploadBufferWithMetadata(s3Key, {}, options);
-            own.done();
+        if (backingSize == 0 && f->size_bytes == 0) {
+            putContent(s3Key, f, std::vector<uint8_t>{});
             return;
         }
-        upload(f, ciphertext);
+        if (f->encryption_iv.empty())
+            throw IntegrityError("Missing encryption metadata for local upload");
+        auto snapshot = std::make_shared<File>(*f);
+        snapshot->backing_path = backingPath;
+        auto reader = openLocalReader(snapshot, {.integrity = IntegrityPolicy::Strict});
+        putPlaintext(s3Key, f, *reader);
         return;
     }
 
@@ -222,12 +222,9 @@ void CloudEngine::upload(const std::shared_ptr<File>& f, const std::vector<uint8
     if (!f) throw std::invalid_argument("[CloudStorageEngine] Invalid file or buffer for upload");
 
     if (!s3Vault()->encrypt_upstream) {
-        const auto plaintext = isCiphertext ? decrypt(f, buffer) : buffer;
-        auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject);
-        options.metadata = getMetaMapFromFile(f);
-        auto own = noteOwnWrite(stripLeadingSlash(f->path), false, plaintext.size(), f);
-        s3Provider_->uploadBufferWithMetadata(stripLeadingSlash(f->path), plaintext, options);
-        own.done();
+        const auto key = objectKeyOf(*f);
+        if (isCiphertext) putContent(key, f, decrypt(f, buffer));
+        else putContent(key, f, buffer);
         return;
     }
 
@@ -246,12 +243,25 @@ s3::RequestOptions CloudEngine::uploadOptionsFor(const s3::provider::RequestOper
 }
 
 namespace {
-    // opaque_v1: what the PUT stored, for the index row and the manifest's object reference (spec 03 §3.3).
-    void opaqueRecordStoredObject(const std::shared_ptr<File>& f) {
+    // What the PUT stored, for the index row and the manifest's object reference (spec 03 §3.3).
+    void recordStoredObject(const std::shared_ptr<File>& f) {
         const auto outcome = s3::Controller::lastPutOutcome();
         f->remote_etag = outcome.etag.empty() ? std::nullopt : std::make_optional(outcome.etag);
         f->remote_version_id = outcome.version_id && *outcome.version_id != "null" ? outcome.version_id : std::nullopt;
     }
+}
+
+bool CloudEngine::matchesPublishedUpload(const std::shared_ptr<File>& f, const std::string& expectedETag) const {
+    if (s3Vault()->encrypt_upstream || expectedETag.empty() || !f->content_hash) return false;
+    const auto head = s3Provider_->getHeadObject(objectKeyOf(*f));
+    if (!head || header_value(*head, "ETag") != expectedETag ||
+        header_value(*head, "Content-Length") != std::to_string(f->size_bytes) ||
+        header_value(*head, META_CONTENT_HASH) != f->content_hash ||
+        header_value(*head, META_VH_ENCRYPTED) != "false")
+        return false;
+    f->remote_etag = expectedETag;
+    f->remote_version_id = header_value(*head, "x-amz-version-id");
+    return true;
 }
 
 void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>& f, const fs::path& source,
@@ -263,7 +273,7 @@ void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>
     if (single) s3Provider_->uploadObjectWithMetadata(key, source, options);
     else s3Provider_->uploadLargeObject(key, source, vl::vaultfmt::keys::partSizeFor(size), options);
     own.done();
-    if (opaqueLayout()) opaqueRecordStoredObject(f);
+    if (opaqueLayout()) recordStoredObject(f);
 }
 
 void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>& f,
@@ -275,7 +285,27 @@ void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>
     if (single) s3Provider_->uploadBufferWithMetadata(key, bytes, options);
     else s3Provider_->uploadLargeObject(key, bytes, vl::vaultfmt::keys::partSizeFor(bytes.size()), options);
     own.done();
-    if (opaqueLayout()) opaqueRecordStoredObject(f);
+    if (opaqueLayout() || !s3Vault()->encrypt_upstream) recordStoredObject(f);
+}
+
+void CloudEngine::putPlaintext(const std::string& key, const std::shared_ptr<File>& f, PlaintextReader& source) const {
+    const auto size = source.size();
+    if (size != f->size_bytes) throw IntegrityError("Upload source size does not match the vault entry");
+    if (size < s3::Controller::MIN_PART_SIZE) {
+        putContent(key, f, source.readAllAuthenticated(s3::Controller::MIN_PART_SIZE));
+        return;
+    }
+
+    const auto options = uploadOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, f);
+    auto own = noteOwnWrite(key, false, size, f);
+    s3Provider_->uploadMultipart(key, size, vl::vaultfmt::keys::partSizeFor(size), options,
+                                 [&source, size](const uint64_t offset, const std::span<uint8_t> out) {
+        const auto count = source.read(offset, out);
+        if (count == out.size() && offset + count == size) source.requireAuthenticated();
+        return count;
+    });
+    own.done();
+    recordStoredObject(f);
 }
 
 std::shared_ptr<File> CloudEngine::uploadBufferObject(
@@ -313,7 +343,7 @@ std::shared_ptr<File> CloudEngine::uploadBufferObject(
     if (single) s3Provider_->uploadBufferWithMetadata(s3Key, payload, options);
     else s3Provider_->uploadLargeObject(s3Key, payload, vl::vaultfmt::keys::partSizeFor(payload.size()), options);
     own.done();
-    if (opaqueLayout()) opaqueRecordStoredObject(file);
+    if (opaqueLayout()) recordStoredObject(file);
 
     return file;
 }

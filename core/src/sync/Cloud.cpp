@@ -614,9 +614,14 @@ void Cloud::clearBins() {
 // ########### File Operations #############
 // ##########################################
 
-void Cloud::upload(const std::shared_ptr<File>& file) {
+void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemoteIndex) {
+    std::optional<std::string> previousETag;
+    if (absentFromRemoteIndex) {
+        if (const auto* baseline = baselineFor(file->id); baseline && !localChangedSince(*file, *baseline))
+            previousETag = baseline->remote_etag;
+    }
     push(std::make_shared<tasks::Upload>(
-        cloudEngine(), file, op(Throughput::Metric::UPLOAD)));
+        cloudEngine(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag)));
 }
 
 void Cloud::download(const std::shared_ptr<File>& file, const bool freeAfterDownload) {

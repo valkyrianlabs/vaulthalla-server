@@ -2452,6 +2452,29 @@ TEST(S3CostSafetyTest, PlannerMarksCacheRemoteOnlyAsIndexOnly) {
     EXPECT_EQ(0u, estimate.planned_body_download_bytes);
 }
 
+TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
+    auto engine = makePlanningEngine();
+    auto cloud = std::make_shared<vh::sync::Cloud>(engine);
+    auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+
+    const auto localScratch = remoteFile("folder/.upload-http-local.part");
+    const auto remoteScratch = remoteFile("folder/.upload-http-remote.part");
+    const auto committed = remoteFile("folder/file.mov");
+    cloud->localMap.emplace(localScratch->path.u8string(), localScratch);
+    cloud->localMap.emplace(committed->path.u8string(), committed);
+    cloud->s3Map.emplace(remoteScratch->path.u8string(), remoteScratch);
+
+    const auto plan = vh::sync::Planner::build(cloud, policy);
+    const auto transfer = std::ranges::find_if(plan, [](const auto& action) {
+        return action.type != vh::sync::model::ActionType::EnsureDirectories;
+    });
+    ASSERT_NE(plan.end(), transfer);
+    EXPECT_EQ(vh::sync::model::ActionType::Upload, transfer->type);
+    EXPECT_EQ(committed, transfer->local);
+    EXPECT_EQ(std::next(transfer), plan.end());
+}
+
 TEST(S3CostSafetyTest, PlannerPreflightsDownloadedByteBudgetBeforeBodyGets) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);

@@ -20,54 +20,11 @@ void Controller::uploadLargeObject(const std::filesystem::path& key,
                                      const std::vector<uint8_t>& buffer,
                                      const uintmax_t partSize,
                                      const RequestOptions& options) const {
-    resetLastPutOutcome();   // set by completeMultipartUpload; an aborted upload leaves it empty
-    if (buffer.empty())
-        throw std::runtime_error("Buffer is empty, cannot perform multipart upload");
-
-    const std::string uploadId = initiateMultipartUpload(key, options);
-    if (uploadId.empty())
-        throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
-
-    std::vector<std::string> etags;
-    int partNo = 1;
-    std::string partError;   // set when a part fails: the upload is aborted and this call throws
-
-    size_t offset = 0;
-    while (offset < buffer.size()) {
-        const size_t chunkSize = std::min(partSize, buffer.size() - offset);
-        std::string part(reinterpret_cast<const char*>(&buffer[offset]), chunkSize);
-
-        std::string etag;
-        try {
-            uploadPart(key, uploadId, partNo++, part, etag);
-        } catch (const std::exception& e) {
-            log::Registry::cloud()->error("[S3Provider] uploadLargeObject (from buffer) failed to upload part {}: {}",
-                                        partNo - 1, e.what());
-            partError = fmt::format("part {}: {}", partNo - 1, e.what());
-            break;
-        }
-
-        etags.push_back(std::move(etag));
-        offset += chunkSize;
-    }
-
-    if (!partError.empty() || etags.empty()) {
-        try {
-            abortMultipartUpload(key, uploadId);
-        } catch (const std::exception& e) {
-            log::Registry::cloud()->error(
-                "[S3Provider] uploadLargeObject (from buffer) failed to abort multipart upload for {}: uploadId={}",
-                key.string(), uploadId);
-            log::Registry::cloud()->error(e.what());
-            throw std::runtime_error("Failed to abort multipart upload after part upload failure");
-        }
-        // An aborted upload stored nothing: a part failure must reach the caller, never read as an upload.
-        if (!partError.empty())
-            throw std::runtime_error("Multipart upload of " + key.string() + " failed at " + partError);
-        return;
-    }
-
-    completeMultipartUpload(key, uploadId, etags);
+    uploadMultipart(key, buffer.size(), partSize, options,
+                    [&](const uint64_t offset, const std::span<uint8_t> out) {
+        std::ranges::copy(std::span(buffer).subspan(offset, out.size()), out.begin());
+        return out.size();
+    });
 }
 
 void Controller::uploadBufferWithMetadata(

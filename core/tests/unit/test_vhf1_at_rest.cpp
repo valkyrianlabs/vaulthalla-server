@@ -24,6 +24,7 @@
 #include "fs/model/File.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "storage/s3/sigv4/Signer.hpp"
 #include "sync/rotation/Rotation.hpp"
 #include "sync/rotation/Runtime.hpp"
 #include "vault/Content.hpp"
@@ -670,6 +671,37 @@ TEST_F(Vhf1UploadTest, Vhf1UploadAPartFailureAbortsAndStoresNothing) {
     cloud_->upload(f);
     ASSERT_TRUE(bucket_->current("part-fail.bin"));
     EXPECT_EQ(bucket_->current("part-fail.bin")->body, slurp(f->backing_path));
+}
+
+TEST_F(Vhf1UploadTest, TransparentMultipartRetriesStoreExactlyOneVerifiedGeneration) {
+    s3vault_->encrypt_upstream = false;
+    bucket_->setVersioning(Versioning::Enabled);
+    constexpr auto part = storage::s3::Controller::MIN_PART_SIZE;
+    const auto plaintext = randomBytes(part + 7, 24);
+    const auto f = localFile(plaintext, "/transparent.bin");
+    bucket_->failAfter(VersionedBucket::Op::Put, VersionedBucket::Failure::Transport, 2);
+    EXPECT_THROW(cloud_->upload(f), std::runtime_error);
+    EXPECT_EQ(bucket_->openUploads(), 0u);
+    EXPECT_TRUE(bucket_->history("transparent.bin").empty());
+
+    cloud_->upload(f);
+    const auto object = bucket_->current("transparent.bin");
+    ASSERT_TRUE(object);
+    EXPECT_EQ(object->body.size(), plaintext.size());
+    EXPECT_EQ(object->meta.at("vh-encrypted"), "false");
+    const auto digest = [](const Bytes& bytes) {
+        return storage::s3::sigv4::sha256Hex(
+            {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    };
+    EXPECT_EQ(digest(object->body), digest(plaintext));
+    EXPECT_EQ(bucket_->history("transparent.bin").size(), 1u);
+    EXPECT_EQ(bucket_->openUploads(), 0u);
+
+    ASSERT_TRUE(f->remote_etag);
+    const auto puts = bucket_->counters().put;
+    EXPECT_TRUE(cloud_->matchesPublishedUpload(f, *f->remote_etag));
+    EXPECT_FALSE(cloud_->matchesPublishedUpload(f, "\"different-etag\""));
+    EXPECT_EQ(bucket_->counters().put, puts);
 }
 
 TEST_F(Vhf1UploadTest, Vhf1UploadALostCompleteResponseIsReconciledAndARetryResendsIdenticalBytes) {

@@ -365,6 +365,11 @@ namespace vh::storage::s3 {
         // ######################## MULTIPART UPLOADS ##############################
         // #########################################################################
 
+        // One attempt over a fixed-size source. Each read fills the requested part at its specified offset.
+        using MultipartRead = std::function<std::size_t(uint64_t, std::span<uint8_t>)>;
+        void uploadMultipart(const fs::path &key, uint64_t size, uintmax_t partSize,
+                             const RequestOptions &options, const MultipartRead &read) const;
+
         [[nodiscard]] virtual std::string initiateMultipartUpload(
             const fs::path &key,
             const std::unordered_map<std::string, std::string> &metadata = {}) const;

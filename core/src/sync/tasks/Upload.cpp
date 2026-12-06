@@ -13,8 +13,9 @@ using namespace vh::sync::tasks;
 using namespace vh::storage;
 using namespace vh::fs::model;
 
-Upload::Upload(std::shared_ptr<CloudEngine> eng, std::shared_ptr<File> f, std::shared_ptr<model::ScopedOp> op)
-    : engine(std::move(eng)), file(std::move(f)), op(std::move(op)) {}
+Upload::Upload(std::shared_ptr<CloudEngine> eng, std::shared_ptr<File> f, std::shared_ptr<model::ScopedOp> op,
+               std::optional<std::string> previousETag)
+    : engine(std::move(eng)), file(std::move(f)), op(std::move(op)), previousETag(std::move(previousETag)) {}
 
 void Upload::operator()() {
     try {
@@ -24,7 +25,8 @@ void Upload::operator()() {
         // replay holds this upload back; the next pass retries both.
         if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file); replay.blocked)
             throw std::runtime_error("earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
-        engine->upload(file);
+        if (previousETag && engine->matchesPublishedUpload(file, *previousETag)) op->size_bytes = 0;
+        else engine->upload(file);
         op->success = true;
         recordBaseline(engine, vh::sync::model::Baseline::afterUpload(*file));
     } catch (const storage::s3::RequestBudgetExceeded& e) {

@@ -3,10 +3,59 @@
 #include "log/Registry.hpp"
 
 #include <pugixml.hpp>
+#include <algorithm>
 #include <regex>
 
 using namespace vh::storage::s3;
 using namespace vh::storage::s3::curl;
+
+void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_t size,
+                                 const uintmax_t partSize, const RequestOptions& options,
+                                 const MultipartRead& read) const {
+    resetLastPutOutcome();
+    constexpr uint64_t maxPartBytes = uint64_t{5} << 30;
+    constexpr uint64_t maxObjectBytes = uint64_t{5} << 40;
+    constexpr uint64_t maxParts = 10000;
+    if (!size || size > maxObjectBytes || !partSize || partSize > maxPartBytes || (size - 1) / partSize >= maxParts)
+        throw std::invalid_argument("Invalid multipart source size or part size");
+
+    std::vector<std::string> etags;
+    etags.reserve((size - 1) / partSize + 1);
+    const auto uploadId = initiateMultipartUpload(key, options);
+    if (uploadId.empty()) throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
+
+    try {
+        for (uint64_t offset = 0; offset < size;) {
+            const auto number = static_cast<int>(etags.size() + 1);
+            const auto length = std::min<uint64_t>(partSize, size - offset);
+            std::string part(length, '\0');
+            try {
+                if (read(offset, {reinterpret_cast<uint8_t*>(part.data()), part.size()}) != part.size())
+                    throw std::runtime_error("Multipart source ended before its recorded size");
+                std::string etag;
+                uploadPart(key, uploadId, number, part, etag);
+                if (etag.empty()) throw std::runtime_error("The provider returned no ETag");
+                etags.push_back(std::move(etag));
+            } catch (const RequestBudgetExceeded&) {
+                throw;
+            } catch (const std::exception& e) {
+                throw std::runtime_error(fmt::format("Multipart upload of {} failed at part {}: {}",
+                                                     key.string(), number, e.what()));
+            }
+            offset += length;
+        }
+        completeMultipartUpload(key, uploadId, etags);
+    } catch (...) {
+        // Abort this attempt only. An already completed upload is no longer open and is unaffected.
+        try {
+            abortMultipartUpload(key, uploadId);
+        } catch (const std::exception& e) {
+            log::Registry::cloud()->warn("[S3Provider] Failed to abort multipart upload for {}: {}",
+                                         key.string(), e.what());
+        }
+        throw;
+    }
+}
 
 std::string Controller::initiateMultipartUpload(
     const std::filesystem::path& key,
@@ -175,12 +224,9 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
                                              doc.child("Error").child_value("Code"),
                                              doc.child("Error").child_value("Message")));
     }
-    std::optional<std::string> bodyEtag;
-    if (parsed) {
-        if (const std::string etag = doc.child("CompleteMultipartUploadResult").child_value("ETag"); !etag.empty())
-            bodyEtag = etag;
-    }
-    recordPutResponse(responseHeaders, bodyEtag);
+    const std::string etag = parsed ? doc.child("CompleteMultipartUploadResult").child_value("ETag") : "";
+    if (etag.empty()) throw std::runtime_error("Multipart completion did not confirm the stored object");
+    recordPutResponse(responseHeaders, etag);
 }
 
 void Controller::abortMultipartUpload(const std::filesystem::path& key, const std::string& uploadId) const {

@@ -6,6 +6,8 @@
 #include "sync/Fwd.hpp"
 
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace vh::sync::tasks {
 
@@ -13,10 +15,12 @@ struct Upload final : concurrency::PromisedTask {
     std::shared_ptr<storage::CloudEngine> engine;
     std::shared_ptr<fs::model::File> file;
     std::shared_ptr<model::ScopedOp> op;
+    std::optional<std::string> previousETag;
 
     Upload(std::shared_ptr<storage::CloudEngine> eng,
                  std::shared_ptr<fs::model::File> f,
-                 std::shared_ptr<model::ScopedOp> op);
+                 std::shared_ptr<model::ScopedOp> op,
+                 std::optional<std::string> previousETag = std::nullopt);
 
     void operator()() override;
 };
