@@ -12,7 +12,7 @@ tags:
 
 If your change touches auth, permissions, crypto, secrets, local trust boundaries, or privileged host behavior, slow down and read this first.
 
-Cryptographic choices follow the [Declaration of Sovereign Intent](https://github.com/valkyrianlabs/vaulthalla-server/blob/main/DECLARATION_OF_SOVEREIGN_INTENT.md): sovereignty and independently verifiable security, not institutional compliance.
+Cryptographic choices follow the [Declaration of Sovereign Intent](https://github.com/valkyrianlabs/vaulthalla-server/blob/main/SOVEREIGNTY.md): sovereignty and independently verifiable security, not institutional compliance.
 
 Vaulthalla is infrastructure software. Security-sensitive work is not restricted because contributions are unwelcome. It is restricted because a sloppy patch here can create real data loss, privilege escalation, or secret-handling failures.
 

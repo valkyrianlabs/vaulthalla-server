@@ -123,7 +123,7 @@ and the release tag. `sha256sum` must report `OK` for every file you downloaded.
 - **Yours.** No vendor account to run it: the daemon, database and keys live on your hardware.
 
 *Vox Populi, Vox Vaulthalla*: the voice of the people is the voice of Vaulthalla. Where Vaulthalla stands on cryptography
-and security is set out in the [Declaration of Sovereign Intent](DECLARATION_OF_SOVEREIGN_INTENT.md).
+and security is set out in the [Declaration of Sovereign Intent](SOVEREIGNTY.md).
 
 ## What Ships Today
 

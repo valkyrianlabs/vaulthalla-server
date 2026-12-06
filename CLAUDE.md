@@ -101,7 +101,7 @@ versions, cutting releases), `payload-markdown` + `payload-markdown-docs` (doc a
 
 ## Cryptographic sovereignty
 
-`DECLARATION_OF_SOVEREIGN_INTENT.md` (repository root) is binding; the quoted text and its summary are in `AGENTS.md`.
+`SOVEREIGNTY.md` (repository root) is binding; the quoted text and its summary are in `AGENTS.md`.
 The objective is cryptographic sovereignty, not compliance with an institutional profile: independently developed,
 publicly analysed, published constructions; as few dependencies on government-selected parameters and agency-designed
 primitives as practical; sound mathematics kept whoever standardized it; nothing inferred without evidence; forced

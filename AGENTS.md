@@ -6,7 +6,7 @@ the compatibility policy every change follows.
 
 ## Cryptographic sovereignty
 
-`DECLARATION_OF_SOVEREIGN_INTENT.md` is binding, and it decides the questions you would otherwise decide by default.
+`SOVEREIGNTY.md` is binding, and it decides the questions you would otherwise decide by default.
 *Vox Populi, Vox Vaulthalla*: the voice of the people is the voice of Vaulthalla.
 
 > Our objective remains cryptographic sovereignty, not CNSA compliance or adoption of algorithms merely because an
