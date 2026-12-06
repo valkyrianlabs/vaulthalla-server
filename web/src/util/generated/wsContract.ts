@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c76217f87197cd6f82ea76f5461908dcc98f838bf5304240e5e0041c87de0dd5'
+export const WS_CONTRACT_HASH = 'bc0b83ec49c63c232c7c1a099c7e05fbcd476447ee1f8deaea6bf4d858102b9a'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb'
@@ -5811,6 +5811,14 @@ export interface WsContract {
     response: { path: string }
   }
   /**
+   * Check whether a same-folder copy can be planned and authorized. This reads the vault and its mirror
+   * state. It creates no files or operation record.
+   */
+  'fs.entry.duplicate.check': {
+    payload: { vault_id: number; from: string; to: string }
+    response: { from: string; to: string }
+  }
+  /**
    * Move an entry: Move on the source; into another folder also Write (files) or Touch (directories) at the
    * destination, for the entry and everything it carries.
    */
@@ -11456,6 +11464,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.download.start',
   'fs.entry.copy',
   'fs.entry.delete',
+  'fs.entry.duplicate.check',
   'fs.entry.move',
   'fs.entry.rename',
   'fs.list',
@@ -11915,6 +11924,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.dir.list': 30000,
   'fs.entry.copy': 180000,
   'fs.entry.delete': 180000,
+  'fs.entry.duplicate.check': 30000,
   'fs.entry.move': 180000,
   'fs.entry.rename': 60000,
   'fs.list': 30000,

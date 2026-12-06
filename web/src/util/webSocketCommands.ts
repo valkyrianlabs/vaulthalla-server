@@ -883,6 +883,7 @@ export interface WebSocketCommandMap {
   'fs.entry.move': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 
   'fs.entry.copy': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
+  'fs.entry.duplicate.check': WsContract['fs.entry.duplicate.check']
 
   'fs.entry.rename': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 

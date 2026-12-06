@@ -130,6 +130,16 @@ std::vector<WsCommandUsage> fsCommands() {
     });
 
     out.push_back({
+        .command = "fs.entry.duplicate.check",
+        .description = "Check whether a same-folder copy can be planned and authorized. This reads the vault "
+                       "and its mirror state. It creates no files or operation record.",
+        .payload = fsMovePayload(),
+        .response = fsMoveResponse(),
+        .refusal_codes = fsWriteRefusals(),
+        .client_timeout = 30s,
+    });
+
+    out.push_back({
         .command = "fs.changes.list",
         .description = "What changed in a vault since a revision (the change journal, #259), oldest first; for sync "
                        "clients instead of re-listing folders. Needs List on the vault root (storage.vault.accessible"
