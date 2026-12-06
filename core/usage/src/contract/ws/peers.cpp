@@ -292,9 +292,11 @@ std::vector<WsCommandUsage> peerCommands() {
         .command = "peer.policy.account.set",
         .description = "Approve or revoke a mirror account's vault role on the core. The role applies within this "
                        "link and vault, under the linked server's ceiling.",
-        .payload = {pcPeerRef(), uinteger("vault_id"), uinteger("account_id"),
-                    uinteger("account_created").desc("Creation time of the account on the mirror, in Unix seconds."),
+        .payload = {pcPeerRef(), vaultId(), uinteger("account_id").min(1).gen(gen::ref("mirror.person", {"id"})),
+                    uinteger("account_created").min(1).gen(gen::ref("mirror.person", {"created"}))
+                        .desc("Creation time of the account on the mirror, in Unix seconds."),
                     anyOf("role", {"integer", "string", "null"})
+                        .alternatives({alt({"integer"}), alt({"string"})}).gen(gen::ref("role.vault", {"id"}))
                         .desc("Vault role id or name. Null revokes the grant.")},
         .response = {boolean("updated")},
         .refusal_codes = pcPeerRefusals(),

@@ -59216,7 +59216,63 @@
           "required": false,
           "types": [
             "object"
-          ]
+          ],
+          "values": {
+            "fields": [
+              {
+                "minimum": 0,
+                "name": "id",
+                "required": true,
+                "types": [
+                  "integer"
+                ]
+              },
+              {
+                "name": "name",
+                "required": true,
+                "types": [
+                  "string"
+                ]
+              },
+              {
+                "minimum": 0,
+                "name": "files",
+                "required": true,
+                "types": [
+                  "integer"
+                ]
+              },
+              {
+                "minimum": 0,
+                "name": "directories",
+                "required": true,
+                "types": [
+                  "integer"
+                ]
+              },
+              {
+                "minimum": 0,
+                "name": "sync",
+                "required": true,
+                "types": [
+                  "integer"
+                ]
+              },
+              {
+                "minimum": 0,
+                "name": "roles",
+                "required": true,
+                "types": [
+                  "integer"
+                ]
+              }
+            ],
+            "name": "",
+            "required": true,
+            "types": [
+              "object"
+            ]
+          }
         },
         {
           "name": "more",
@@ -64136,6 +64192,16 @@
               ]
             }
           ],
+          "generator": {
+            "attrs": [
+              "node",
+              "id",
+              "created"
+            ],
+            "entity": "mirror.person",
+            "kind": "ref",
+            "scope": "any"
+          },
           "name": "person",
           "required": true,
           "types": [
@@ -66295,6 +66361,15 @@
           ]
         },
         {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
           "minimum": 0,
           "name": "vault_id",
           "required": true,
@@ -66303,7 +66378,15 @@
           ]
         },
         {
-          "minimum": 0,
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "mirror.person",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 1,
           "name": "account_id",
           "required": true,
           "types": [
@@ -66312,7 +66395,15 @@
         },
         {
           "description": "Creation time of the account on the mirror, in Unix seconds.",
-          "minimum": 0,
+          "generator": {
+            "attrs": [
+              "created"
+            ],
+            "entity": "mirror.person",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 1,
           "name": "account_created",
           "required": true,
           "types": [
@@ -66321,7 +66412,31 @@
         },
         {
           "description": "Vault role id or name. Null revokes the grant.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "role.vault",
+            "kind": "ref",
+            "scope": "any"
+          },
           "name": "role",
+          "one_of": [
+            {
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
           "required": true,
           "types": [
             "integer",
@@ -87709,5 +87824,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "85e2e8db1bf57cabb166428ae934ed55ec6f46f8dec1db9f181782bf7d50c971"
+  "ws_hash": "c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8"
 }

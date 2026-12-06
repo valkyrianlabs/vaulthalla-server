@@ -307,7 +307,8 @@ std::vector<WsCommandUsage> mirrorFollowCommands() {
     linkedSubmit.command = "peer.mirror.submit-linked";
     linkedSubmit.description = "Submit a queued change under an explicit linked account grant. Requires the "
                                "account's creation time, current role permissions, and the linked server's ceiling.";
-    linkedSubmit.payload[2] = object("person", "", {str("node"), uinteger("id").min(1), uinteger("created").min(1)});
+    linkedSubmit.payload[2] = object("person", "", {str("node"), uinteger("id").min(1), uinteger("created").min(1)})
+                                  .gen(gen::ref("mirror.person", {"node", "id", "created"}));
     out.push_back(std::move(linkedSubmit));
 
     out.push_back({
@@ -319,7 +320,10 @@ std::vector<WsCommandUsage> mirrorFollowCommands() {
         .response = {uinteger("revision"),
                      arrayOf("grants", object("", "", {uinteger("account_id"), uinteger("account_created"),
                                                        uinteger("role_id").nullable()})).opt(),
-                     object("roles").opt(), boolean("more").opt()},
+                     mapOf("roles", object("", "", {uinteger("id"), str("name"), uinteger("files"),
+                                                     uinteger("directories"), uinteger("sync"), uinteger("roles")}))
+                         .opt(),
+                     boolean("more").opt()},
         .refusal_codes = mfRefusals(),
         .client_timeout = kDefaultTimeout,
     });

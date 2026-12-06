@@ -413,7 +413,7 @@ std::vector<std::string> peerWireSet() {
             // following the core (piece B)
             "peer.mirror.tree",  "peer.mirror.log",    "peer.mirror.ack",  "peer.mirror.notify",
             // a change made on the mirror (wave 4 piece B)
-            "peer.mirror.submit",
+            "peer.mirror.submit", "peer.mirror.submit-linked", "peer.mirror.account-roles",
             // leaving a mirror (wave 5 piece A)
             "peer.mirror.detached", "peer.mirror.deleting",
             // resync (wave 5 piece B)
@@ -444,7 +444,7 @@ TEST(PeerRouting, ALinkedServerRunsThePeerWireSetAndNothingElse) {
     std::vector<std::string> names;
     for (const auto& c : everything) names.push_back(c.command);
     // Commands no book names (a later one, a typo, the pairing commands' look-alikes) are refused too: fail closed.
-    for (const auto* invented : {"peer.mirror.submit", "peer.identity.list", "peer.pings", "fs.dir.list.all", "x"})
+    for (const auto* invented : {"peer.mirror.submit-linked-all", "peer.identity.list", "peer.pings", "fs.dir.list.all", "x"})
         names.emplace_back(invented);
     for (const auto& c : names)
         EXPECT_EQ(protocols::ws::Router::classifyCommand(c, *session),
@@ -479,7 +479,7 @@ TEST(PeerRouting, ScopedRelayedShareAndAgentCallersNeverManageLinks) {
     std::vector<std::string> management;
     for (const auto& c : contract::ws::commands())
         if (c.command.starts_with("peer.") && c.auth == "human") management.push_back(c.command);
-    ASSERT_EQ(management.size(), 14u) << "the twelve of the design and peer.policy.get|set";
+    ASSERT_EQ(management.size(), 15u) << "the twelve of the design and the three peer policy commands";
     EXPECT_EQ(std::ranges::find(management, std::string("peer.status")), management.end()) << "the switch is gone";
     // Device principals are registered with the session manager: each is closed at the end.
     const auto full = deviceSession("destructive", false);

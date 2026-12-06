@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '85e2e8db1bf57cabb166428ae934ed55ec6f46f8dec1db9f181782bf7d50c971'
+export const WS_CONTRACT_HASH = 'c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '3b0e594a37c4278259906c5535358b39630b5a185973090bf68db121bbc2b06f'
@@ -7924,7 +7924,7 @@ export interface WsContract {
     response: {
       revision: number
       grants?: ({ account_id: number; account_created: number; role_id: number | null })[]
-      roles?: object
+      roles?: Record<string, { id: number; name: string; files: number; directories: number; sync: number; roles: number }>
       more?: boolean
     }
   }

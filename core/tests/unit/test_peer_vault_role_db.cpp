@@ -470,6 +470,7 @@ TEST_F(PeerVaultRoleDb, SettingItInTheConsoleIsAnIdentityAdminStepUp) {
     namespace stepup = auth::stepup;
     const auto p = newPeer();
     const auto v = vaultFor(plainOwner);
+    (void)mirror::MirrorVaults::startCore(v, p.id);
     auto web = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     web->user = super;
     web->tokens->refreshToken = std::make_shared<auth::model::RefreshToken>();
@@ -480,7 +481,12 @@ TEST_F(PeerVaultRoleDb, SettingItInTheConsoleIsAnIdentityAdminStepUp) {
     const stepup::Scope scope(web);
     for (const auto& fn : std::vector<std::function<void()>>{
              [&] { (void)ops::peer_policy::set(super, std::to_string(p.id), ops::roles::Ref{std::string("reader")}); },
-             [&] { assignPeer(super, v, p, "reader"); }}) {
+             [&] { assignPeer(super, v, p, "reader"); },
+             [&] {
+                 (void)protocols::ws::handler::PeerPolicy::setAccount(
+                     json{{"peer", std::to_string(p.id)}, {"vault_id", v}, {"account_id", plainMember->id},
+                          {"account_created", plainMember->state()->meta.created_at}, {"role", "reader"}}, web);
+             }}) {
         try {
             fn();
             ADD_FAILURE() << "the console set a linked server's role without a step-up";
