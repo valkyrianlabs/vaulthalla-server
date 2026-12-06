@@ -267,7 +267,8 @@ void Cloud::sync() {
     completedActions.clear();
     S3CostEstimate planningNotes;
     const auto plan = planPass(&planningNotes);
-    auto estimate = Planner::estimateS3Cost(plan, opaque);
+    const auto cloud = cloudEngine();
+    auto estimate = Planner::estimateS3Cost(plan, opaque, cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
     event->applyS3CostEstimate(estimate);
     const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(*cloudEngine(), estimate);
@@ -305,7 +306,6 @@ void Cloud::sync() {
             vh::storage::s3::pricing::formatPriceEstimateForLog(budgetPriceEstimate));
     }
 
-    const auto cloud = cloudEngine();
     const auto profile = cloud->s3ProviderProfile();
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     const auto providerKey = costProfileId

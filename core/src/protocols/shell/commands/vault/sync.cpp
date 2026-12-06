@@ -756,7 +756,7 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
 
         S3CostEstimate planningNotes;
         const auto plan = vh::sync::Planner::build(ctx, policy, &planningNotes);
-        auto estimate = vh::sync::Planner::estimateS3Cost(plan);
+        auto estimate = vh::sync::Planner::estimateS3Cost(plan, cloud->opaqueLayout(), cloud.get());
         estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
         const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
             *cloud,

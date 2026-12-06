@@ -716,6 +716,64 @@ TEST(S3VersionedFake, MultipartUploadsGoThroughTheRealDriverAndRecordTheOutcome)
     EXPECT_EQ(10u, bucket.requestMetrics().uploaded_bytes);
 }
 
+TEST(S3VersionedFake, MultipartBudgetIsSizedPerUploadAndLeavesTheOrdinaryBudgetAvailable) {
+    VersionedBucket bucket(Versioning::Enabled);
+    const auto body = std::vector<uint8_t>(1024, 3);
+    const s3::RequestOptions options;
+    s3::S3RequestBudget budget;
+    budget.max_put_requests = 1;
+    bucket.setRequestBudget(budget);
+
+    bucket.uploadLargeObject("big.bin", body, 1, options);
+    ASSERT_TRUE(bucket.current("big.bin"));
+    EXPECT_EQ(body, bucket.current("big.bin")->body);
+    EXPECT_EQ(0u, bucket.openUploads());
+    EXPECT_EQ(1026u, bucket.requestMetrics().put_requests) << "count initiate, completed parts, and completion only";
+    EXPECT_EQ(body.size(), bucket.requestMetrics().uploaded_bytes);
+    EXPECT_NO_THROW(bucket.uploadBufferWithMetadata("subsequent-index", bytesOf("x"), options));
+    EXPECT_THROW(bucket.uploadBufferWithMetadata("over-limit", bytesOf("x"), options), s3::RequestBudgetExceeded);
+    EXPECT_EQ(1027u, bucket.requestMetrics().put_requests);
+}
+
+TEST(S3VersionedFake, MultipartRetryReplacesThePartAfterALostResponse) {
+    class LostPartResponseBucket : public VersionedBucket {
+    public:
+        LostPartResponseBucket() : VersionedBucket(Versioning::Enabled) {}
+
+        void uploadPart(const std::filesystem::path& key, const std::string& uploadId, const int partNumber,
+                        const std::string& bytes, std::string& etag) const override {
+            VersionedBucket::uploadPart(key, uploadId, partNumber, bytes, etag);
+            if (partNumber == 2 && failures > 0) {
+                --failures;
+                throw RetryableUploadPartError("response lost");
+            }
+        }
+
+        mutable int failures = 3;
+    };
+
+    LostPartResponseBucket bucket;
+    s3::S3RequestBudget budget;
+    budget.max_put_requests = 0;
+    bucket.setRequestBudget(budget);
+    const auto body = bytesOf("0123456789");
+    bucket.uploadLargeObject("big.bin", body, 4, s3::RequestOptions{});
+
+    ASSERT_EQ(1u, bucket.history("big.bin").size());
+    EXPECT_EQ(body, bucket.current("big.bin")->body);
+    EXPECT_EQ(8u, bucket.requestMetrics().put_requests);
+    EXPECT_EQ(22u, bucket.requestMetrics().uploaded_bytes);
+    EXPECT_EQ(0u, bucket.openUploads());
+
+    LostPartResponseBucket exhausted;
+    exhausted.failures = 4;
+    exhausted.setRequestBudget(budget);
+    EXPECT_THROW(exhausted.uploadLargeObject("big.bin", body, 4, s3::RequestOptions{}), std::runtime_error);
+    EXPECT_FALSE(exhausted.current("big.bin"));
+    EXPECT_EQ(0u, exhausted.openUploads());
+    EXPECT_EQ(6u, exhausted.requestMetrics().put_requests);
+}
+
 // A failed part aborts the upload and must throw: before the fix the driver returned normally after the abort, so
 // CloudEngine treated a large file that never reached the bucket as uploaded.
 TEST(S3VersionedFake, AFailedMultipartPartAbortsAndThrowsForBuffersAndFiles) {

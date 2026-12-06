@@ -346,11 +346,6 @@ public:
         recordRequest(kind, amount);
     }
 
-    void simulateMultipartPutCounts(int parts) const {
-        count(RequestKind::Put); // initiate
-        for (int i = 0; i < parts; ++i) count(RequestKind::Put);
-        count(RequestKind::Put); // complete
-    }
 };
 
 std::string uniqueBucketName(const std::string& label) {
@@ -2452,6 +2447,27 @@ TEST(S3CostSafetyTest, PlannerMarksCacheRemoteOnlyAsIndexOnly) {
     EXPECT_EQ(0u, estimate.planned_body_download_bytes);
 }
 
+TEST(S3CostSafetyTest, PlannerCountsLargeTransparentUploadsAndRetryAllowance) {
+    using vh::sync::model::Action;
+    using vh::sync::model::ActionType;
+    auto engine = makePlanningEngine();
+    std::static_pointer_cast<vh::vault::model::S3Vault>(engine->vault)->encrypt_upstream = false;
+    const auto first = remoteFile("first.mov");
+    const auto second = remoteFile("second.mov");
+    first->size_bytes = 9'015'503'691;
+    second->size_bytes = 19'652'443'510;
+    const auto plan = std::vector<Action>{
+        {.type = ActionType::Upload, .key = {u8"first.mov"}, .local = first},
+        {.type = ActionType::Upload, .key = {u8"second.mov"}, .local = second},
+    };
+    EXPECT_EQ(137u, engine->uploadPutRequests(first));
+    EXPECT_EQ(295u, engine->uploadPutRequests(second));
+    const auto estimate = vh::sync::Planner::estimateS3Cost(plan, false, engine.get());
+    EXPECT_EQ(433u, estimate.put_requests); // both uploads and the remote index manifest
+    EXPECT_EQ(first->size_bytes + second->size_bytes, estimate.planned_upload_bytes);
+    EXPECT_EQ(6u, estimate.multipart_retry_requests);
+}
+
 TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
@@ -4320,23 +4336,6 @@ TEST(S3CostSafetyTest, RequestBudgetsThrowBeforeNextRequest) {
     EXPECT_EQ(1u, metrics.copy_requests);
     EXPECT_EQ(1u, metrics.delete_requests);
     EXPECT_EQ(10u, metrics.downloaded_bytes);
-}
-
-TEST(S3CostSafetyTest, MultipartUploadCountsInitiatePartsAndComplete) {
-    auto fake = std::make_shared<BudgetProbeS3Controller>();
-
-    vh::storage::s3::S3RequestBudget budget;
-    budget.max_put_requests = 4;
-    fake->setRequestBudget(budget);
-
-    EXPECT_NO_THROW(fake->simulateMultipartPutCounts(2));
-    EXPECT_EQ(4u, fake->requestMetrics().put_requests);
-
-    fake->resetRequestMetrics();
-    budget.max_put_requests = 3;
-    fake->setRequestBudget(budget);
-    EXPECT_THROW(fake->simulateMultipartPutCounts(2), vh::storage::s3::RequestBudgetExceeded);
-    EXPECT_EQ(3u, fake->requestMetrics().put_requests);
 }
 
 TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {

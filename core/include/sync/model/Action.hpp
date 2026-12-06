@@ -35,6 +35,7 @@ struct S3CostEstimate {
     uint64_t planned_upload_bytes{};
     uint64_t remote_index_objects{};
     uint64_t archive_tier_downloads_skipped{};
+    uint64_t multipart_retry_requests{};
 };
 
 }

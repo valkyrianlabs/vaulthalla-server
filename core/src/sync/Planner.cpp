@@ -9,6 +9,8 @@
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
+#include "storage/CloudEngine.hpp"
+#include "storage/s3/Controller.hpp"
 
 using namespace vh::sync;
 using namespace vh::sync::model;
@@ -236,17 +238,26 @@ std::vector<Action> Planner::build(
     return plan;
 }
 
-S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bool opaque) {
+S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bool opaque,
+                                      const storage::CloudEngine* engine) {
     S3CostEstimate estimate;
     bool mutatesRemoteIndex = false;
 
     for (const auto& action : plan) {
         switch (action.type) {
-        case ActionType::Upload:
-            ++estimate.put_requests;
-            if (action.local) estimate.planned_upload_bytes += action.local->size_bytes;
+        case ActionType::Upload: {
+            if (action.local) {
+                const auto count = engine ? engine->uploadPutRequests(action.local)
+                    : storage::CloudEngine::uploadPutRequests(action.local->size_bytes, opaque);
+                estimate.put_requests += count;
+                if (count > 1) estimate.multipart_retry_requests += storage::s3::Controller::MULTIPART_PART_RETRIES;
+                estimate.planned_upload_bytes += action.local->size_bytes;
+            } else {
+                ++estimate.put_requests;
+            }
             mutatesRemoteIndex = true;
             break;
+        }
         case ActionType::Download:
             ++estimate.get_requests;
             if (!opaque) estimate.head_requests += 2;   // opaque_v1: the header is in the object (spec 01 §5)
