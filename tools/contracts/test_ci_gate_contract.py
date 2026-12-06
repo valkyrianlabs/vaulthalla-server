@@ -11,7 +11,9 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
+import textwrap
 import tomllib
 import unittest
 from unittest import mock
@@ -207,24 +209,48 @@ class CiGateWiringTests(unittest.TestCase):
     ci = (REPO_ROOT / ".github/workflows/build_and_test.yml").read_text(encoding="utf-8")
     release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
 
-    def test_gate_runs_only_on_pushes_off_the_vps(self) -> None:
-        gate = self.ci.split("\n  gate:\n", 1)[1].split("\n  build:\n", 1)[0]
+    def test_push_deduplication_and_pr_selection_run_off_the_vps(self) -> None:
+        gate = self.ci.split("\n  gate:\n", 1)[1].split("\n  linux:\n", 1)[0]
         self.assertIn("if: github.event_name == 'push'", gate)
+        self.assertIn("if: github.event_name == 'pull_request'", gate)
         self.assertIn("runs-on: ubuntu-latest", gate)
         self.assertIn("python3 .github/scripts/ci_gate.py", gate)
         for permission in ("contents: read", "actions: read", "pull-requests: read"):
             self.assertIn(permission, gate)
         self.assertNotIn("write", gate)
 
-    def test_build_jobs_fail_open_when_the_gate_is_skipped_or_fails(self) -> None:
-        # PR events skip the gate; an errored gate has no output. Both must still build: only an explicit `false`
-        # skips, and `!cancelled()` keeps a skipped/failed dependency from skipping the build.
+    def test_linux_jobs_run_without_an_explicit_push_skip(self) -> None:
         condition = "if: ${{ !cancelled() && needs.gate.outputs.run != 'false' }}"
-        for job in ("build", "tooling"):
-            block = self.ci.split(f"\n  {job}:\n", 1)[1].split("\n  tooling:\n", 1)[0]
+        for job, following in (("linux", "macos"), ("web", "tooling"), ("tooling", None)):
+            block = self.ci.split(f"\n  {job}:\n", 1)[1]
+            if following:
+                block = block.split(f"\n  {following}:\n", 1)[0]
             with self.subTest(job=job):
                 self.assertIn("needs: gate", block)
                 self.assertIn(condition, block)
+
+    def test_required_check_uses_both_platform_results(self) -> None:
+        build = self.ci.split("\n  build:\n", 1)[1].split("\n  web:\n", 1)[0]
+        self.assertIn("needs: [gate, linux, macos]", build)
+        self.assertIn("always()", build)
+        script = textwrap.dedent(build.split("        run: |\n", 1)[1])
+        for selected, linux, macos, success in (
+            ("true", "success", "success", True),
+            ("true", "success", "skipped", False),
+            ("true", "success", "failure", False),
+            ("true", "success", "cancelled", False),
+            ("true", "failure", "success", False),
+            ("false", "success", "skipped", True),
+            ("", "success", "skipped", False),
+        ):
+            with self.subTest(selected=selected, linux=linux, macos=macos):
+                result = subprocess.run(
+                    ["bash", "-e", "-c", script],
+                    env={"EVENT": "pull_request", "SELECTION": "success", "CHECK_MACOS": selected,
+                         "LINUX": linux, "MACOS": macos},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stdout)
 
     def test_finalize_skips_ci_but_the_tagged_cut_commit_never_does(self) -> None:
         release = tomllib.loads((REPO_ROOT / "release.toml").read_text(encoding="utf-8"))["release"]

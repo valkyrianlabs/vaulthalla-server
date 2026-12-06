@@ -80,7 +80,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
     counts as a passing build. Direct pushes always build; PRs always build; any gate error builds (fails open).
     `vlr finalize` commits carry `[skip ci]` (`release.toml` `finalize_commit_message`). Never add a skip marker to
     the cut commit: the tag points at it and GitHub would skip `release.yml`. Contract: `tools/contracts/test_ci_gate_contract.py`.
-    `main`'s ruleset has no required status checks, so an untested PR merge simply gets the full push build.
+    The required `build` check waits for Linux tests and, for native PR changes, Apple clang compilation.
 - `release.yml` (tag `v*`, or `workflow_dispatch` with `ref` + `publish: dry-run|publish`):
   `release-check` (`vlr check --release --tag`, `vlr version check`) → `contracts-verify`, `web-verify` (typecheck/lint/colors
   only, no build), `docs-validate` → `release-artifacts` (`vlr prepare --record release/meta/prepare.json`, `build-deb`

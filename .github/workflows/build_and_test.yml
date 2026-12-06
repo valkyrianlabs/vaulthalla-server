@@ -29,8 +29,7 @@ jobs:
   # runs on a GitHub-hosted runner (seconds, no VPS slot) and fails open. `vlr finalize` commits carry [skip ci]
   # (release.toml), so they never start this workflow. See .github/scripts/ci_gate.py (#185).
   gate:
-    name: Decide whether this push needs CI
-    if: github.event_name == 'push'
+    name: Select build checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -39,20 +38,35 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      macos: ${{ steps.changes.outputs.macos }}
     steps:
       # Cone mode always includes top-level files: the gate reads release.toml's version files.
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
       - id: decide
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/ci_gate.py
+      - id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- core 'meson*' subprojects tools/macos deploy/launchd \
+            .github/workflows/macos.yml .github/workflows/build_and_test.yml)
+          if [[ -n "$changed" ]]; then
+            echo 'macos=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'macos=false' >> "$GITHUB_OUTPUT"
+          fi
 
-  # build, web and tooling are independent jobs that run side by side (the vps-ci pool has three runners, one per job), so
-  # a pull request waits for the slowest of them, not their sum. The ruleset requires `build` and the tooling job; `web`
-  # (formerly steps of `build`) is added to it.
-  build:
+  # The platform builds, web and tooling run side by side. The existing required `build` context combines the
+  # Linux and macOS outcomes so neither a failure nor an unexpected skip can permit a native PR to merge.
+  linux:
+    name: Linux build and tests
     needs: gate
     if: ${{ !cancelled() && needs.gate.outputs.run != 'false' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(format('["self-hosted","Linux","X64","{0}"]', vars.CI_HEAVY_LABEL || 'ci-heavy')) }}
@@ -74,6 +88,37 @@ jobs:
             exit 1
           fi
           pmdocs facts check
+
+  macos:
+    name: macOS compile
+    needs: gate
+    if: needs.gate.outputs.macos == 'true'
+    uses: ./.github/workflows/macos.yml
+
+  build:
+    name: build
+    needs: [gate, linux, macos]
+    if: ${{ always() && (github.event_name == 'pull_request' || needs.gate.outputs.run != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both platform results
+        env:
+          EVENT: ${{ github.event_name }}
+          SELECTION: ${{ needs.gate.result }}
+          CHECK_MACOS: ${{ needs.gate.outputs.macos }}
+          LINUX: ${{ needs.linux.result }}
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          echo "selection=$SELECTION linux=$LINUX macos=$MACOS"
+          [ "$LINUX" = success ] || exit 1
+          if [ "$EVENT" = pull_request ]; then
+            [ "$SELECTION" = success ] || exit 1
+            case "$CHECK_MACOS:$MACOS" in
+              true:success|false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          fi
 
   web:
     name: Web console (typecheck, lint, build, budgets)

@@ -1,7 +1,12 @@
 name: macOS
-# On-demand Server validation on Apple Silicon. A regular dispatch runs the database-free native tests and
-# rehearses the installer. The release workflow builds and publishes the shipping macOS package separately.
+# The PR workflow calls this for compilation. A direct dispatch runs the native tests and installer rehearsal.
+# The release workflow builds and publishes the shipping macOS package separately.
 on:
+  workflow_call:
+    inputs:
+      compile_only:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       publish_test:
@@ -34,13 +39,13 @@ env:
 
 jobs:
   build-and-test:
-    name: Build and unit tests (macOS arm64)
+    name: ${{ inputs.compile_only && 'Compile (macOS arm64)' || 'Build and unit tests (macOS arm64)' }}
     if: ${{ !inputs.upload_check }}
     # GitHub-hosted Apple Silicon on macOS 27 (the `xcode-27` image, public preview; there is no macos-27 label yet),
     # matching the maintainer's macOS 27 hosts. macos-26 is the fallback label if the preview image misbehaves.
     # Self-hosted Tart VMs on the Mac Studio when the org variable CI_MACOS_RUNNER is set
-    # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't.
-    runs-on: ${{ fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
+    # Fork PRs and repositories without the runner variable use the GitHub-hosted xcode-27 image.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'xcode-27' || fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
     timeout-minutes: 90
     continue-on-error: false
     defaults:
@@ -89,9 +94,11 @@ jobs:
           for m in openssl libcurl libpqxx-vh pdfium gtest; do printf '%-12s %s\n' "$m" "$(pkg-config --modversion "$m")"; done
 
       - name: meson setup
+        env:
+          BUILD_UNIT_TESTS: ${{ inputs.compile_only && 'false' || 'true' }}
         run: |
           . tools/macos/env.sh
-          meson setup build-macos -Dwerror=true -Dbuild_unit_tests=true -Ddb_tests=false -Dmanpage=true 2>&1 | tee "$RUNNER_TEMP/meson-setup.log"
+          meson setup build-macos -Dwerror=true "-Dbuild_unit_tests=$BUILD_UNIT_TESTS" -Ddb_tests=false -Dmanpage=true 2>&1 | tee "$RUNNER_TEMP/meson-setup.log"
 
       - name: meson compile
         run: |
@@ -102,6 +109,7 @@ jobs:
           ccache -s
 
       - name: meson test
+        if: ${{ !inputs.compile_only }}
         run: |
           . tools/macos/env.sh
           meson test -C build-macos --print-errorlogs
@@ -120,7 +128,7 @@ jobs:
   # workflow by hand (Actions > macOS > Run workflow) to rehearse a package from any branch.
   package:
     name: Installer package (macOS arm64)
-    if: ${{ !inputs.upload_check }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload_check }}
     # Self-hosted Tart VMs on the Mac Studio when the org variable CI_MACOS_RUNNER is set
     # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't.
     runs-on: ${{ fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
@@ -229,7 +237,7 @@ jobs:
   pkg-publish-rehearsal:
     name: Apthalla publish (rehearsal package)
     needs: package
-    if: inputs.publish_test && needs.package.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_test && needs.package.result == 'success'
     runs-on: [self-hosted, Linux, X64, vps-ci]
     defaults:
       run:
@@ -255,7 +263,7 @@ jobs:
   # larger than a real one: no build.
   pkg-upload-check:
     name: Apthalla upload check (dummy package)
-    if: inputs.upload_check
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_check
     runs-on: [self-hosted, Linux, X64, vps-ci]
     defaults:
       run:

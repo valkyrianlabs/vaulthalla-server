@@ -36,11 +36,11 @@ class DbTestTierContractTests(unittest.TestCase):
         self.assertIn("'db_tests'", _read("meson.options"))
 
     def test_ci_builds_leave_db_only_files_out(self) -> None:
-        for rel in (".github/actions/build/action.yml", ".github/workflows/macos.yml"):
-            with self.subTest(file=rel):
-                self.assertIn("-Dbuild_unit_tests=true -Ddb_tests=false", _read(rel))
-        # And no CI job starts a test database for them.
-        self.assertNotIn("test-db.sh up", _read(".github/workflows/macos.yml"))
+        self.assertIn("-Dbuild_unit_tests=true -Ddb_tests=false", _read(".github/actions/build/action.yml"))
+        macos = _read(".github/workflows/macos.yml")
+        self.assertIn('"-Dbuild_unit_tests=$BUILD_UNIT_TESTS" -Ddb_tests=false', macos)
+        self.assertIn("inputs.compile_only && 'false' || 'true'", macos)
+        self.assertNotIn("test-db.sh up", macos)
 
 
 if __name__ == "__main__":
