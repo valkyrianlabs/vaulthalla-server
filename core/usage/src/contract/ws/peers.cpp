@@ -288,6 +288,19 @@ std::vector<WsCommandUsage> peerCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    out.push_back({
+        .command = "peer.policy.account.set",
+        .description = "Approve or revoke a mirror account's vault role on the core. The role applies within this "
+                       "link and vault, under the linked server's ceiling.",
+        .payload = {pcPeerRef(), uinteger("vault_id"), uinteger("account_id"),
+                    uinteger("account_created").desc("Creation time of the account on the mirror, in Unix seconds."),
+                    anyOf("role", {"integer", "string", "null"})
+                        .desc("Vault role id or name. Null revokes the grant.")},
+        .response = {boolean("updated")},
+        .refusal_codes = pcPeerRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
     // ---- the dialling server, on a pairing-only connection of this server's listener
 
     out.push_back({

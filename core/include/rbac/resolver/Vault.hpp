@@ -215,7 +215,9 @@ namespace vh::rbac::resolver {
         template<typename EnumT>
         static bool hasOnMirror(const vault::Context<EnumT> &ctx, const vault::ResolvedContext &resolved,
                                 const vh::rbac::mirrored::Held &held) {
-            if (!ctx.user->isSuperAdmin() || !held.grant || !held.grant->role) return false;
+            if (!held.grant || !held.grant->role) return false;
+            if constexpr (!VaultResolverMode<EnumT>::policy_only)
+                if (!ctx.user->isSuperAdmin()) return false;
             for (const auto permission : collectPermissions(ctx)) {
                 if constexpr (VaultResolverMode<EnumT>::policy_only) {
                     const fs::policy::Request req{.user = ctx.user, .action = permission, .vaultId = resolved.vault->id,

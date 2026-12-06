@@ -44,6 +44,7 @@ void setAnswerBytesForTesting(std::size_t bytes);
 // one answer comes as {part: {term, txid, first_seq, last_seq, rows, complete}}, and the next parts are asked with
 // `part` (the group's txid and the last seq held).
 [[nodiscard]] nlohmann::json serveLog(uint32_t callerPeerId, const nlohmann::json& payload);
+[[nodiscard]] nlohmann::json serveAccountRoles(uint32_t callerPeerId, const nlohmann::json& payload);
 
 // peer.mirror.ack {vault_uid, term, seq, digest, entries}: MirrorVaults::acknowledgeChecked: {known, match, recorded,
 // core_digest, core_entries}. A mismatch stops the vault here as diverged and the answer says so (match false).

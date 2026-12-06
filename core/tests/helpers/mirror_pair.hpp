@@ -374,7 +374,17 @@ protected:
 
         bool connected(uint32_t) override { return true; }
         std::optional<Answer> request(uint32_t, const std::string& command, const json& payload) override {
-            if (command == "peer.mirror.submit") {
+            if (command == "peer.mirror.account-roles") {
+                toCore(s_);
+                json reply;
+                {
+                    AsCore as;
+                    reply = mf::serveAccountRoles(mirrorPeer, payload);
+                }
+                toMirror(s_);
+                return Answer{.ok = true, .data = std::move(reply)};
+            }
+            if (command == "peer.mirror.submit" || command == "peer.mirror.submit-linked") {
                 submits.push_back(payload);
                 toCore(s_);
                 json answer;
@@ -386,7 +396,7 @@ protected:
                     try {
                         auto served = payload;
                         if (rewrite) rewrite(served);
-                        answer = ms::serveSubmit(mirrorPeer, served);
+                        answer = ms::serveSubmit(mirrorPeer, served, command == "peer.mirror.submit-linked");
                     } catch (const ops::Refused& e) {
                         ok = false;
                         code = e.code;

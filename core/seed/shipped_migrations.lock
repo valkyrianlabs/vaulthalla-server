@@ -133,3 +133,4 @@ current    badcaef772365b5427ece01021f5c001bb8269ec807048a3a0fc954d61035551  178
 current    eea274ce9159338ad2644029488b6eedad772f1b83ae67e50349d43951ec2a9c  179_managed_storage_requests.sql  unreleased
 current    0f36083c29fc2a3194b81035c6e9884f697159e02b03849cfafb12a5ced3d2c4  180_cloud_account_policy_waiting.sql  unreleased
 current    c36e79e32dbac287352e610caaba6b124a4684f1b98cab9f95a8b59b4fff51f7  181_vault_multipart_cleanup.sql  unreleased
+current    bf79466ea831767c5f93dff1c2193bd7ef0e24f603092c3885ed02f724cf8e0b  182_mirror_account_grants.sql  unreleased

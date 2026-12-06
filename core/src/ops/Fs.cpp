@@ -2,6 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
 #include "db/query/sync/Operation.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
@@ -13,6 +14,7 @@
 #include "mirror/submit/Local.hpp"
 #include "protocols/http/upload/CreateClaim.hpp"
 #include "rbac/fs/Placement.hpp"
+#include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/PeerVault.hpp"
 #include "rbac/resolver/vault/all.hpp"
@@ -88,13 +90,21 @@ void require(const Actor& actor, const EnginePtr& engine, const std::filesystem:
              const std::string_view error) {
     requireActor(actor);
     if (!engine || !engine->vault) throw std::runtime_error("Internal server error: Storage engine not available");
-    // A change a linked server submitted: its vault role is the ceiling, and (no per-account rules yet) the decision.
+    // A change submitted by a linked server must satisfy its ceiling and any authoritative account grant.
     if (const auto* peer = PeerSubmission::current(); peer && peer->vault_id == engine->vault->id) {
         const auto entry = vh::runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(path));
         // A target that does not exist yet is what the action creates: a folder for Touch, a file otherwise.
         const bool isDirectory = entry ? entry->isDirectory() : action == FsAction::Touch;
         if (!vh::rbac::resolver::PeerVault::may(peer->peer_id, peer->vault_id, action, path, !!entry, isDirectory))
             throw Denied(std::string(error) + " (the linked server's role on this vault does not allow it)");
+        const auto grant = vh::db::query::peer::VaultPolicy::accountGrant(peer->peer_id, peer->vault_id,
+                                                                        peer->remote_account_id, peer->account_created);
+        if (peer->linked_account || grant.linked) {
+            using vh::rbac::fs::policy::Evaluator;
+            if (!grant.role || !Evaluator::evaluate(grant.role->fs, {.action = action, .vaultPath = path,
+                                                                    .exists = !!entry, .isDirectory = isDirectory}).allowed)
+                throw Denied(std::string(error) + " (the core's current role for the submitting account does not allow it)");
+        }
         return;
     }
     if (allowedAt(actor, engine, path, action)) return;
@@ -257,7 +267,7 @@ vh::fs::CopyAuthorizer copyAuthorizer(const Actor& actor, const EnginePtr& engin
 enum class Transfer { Move, Rename };
 
 void transfer(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& from,
-              const std::filesystem::path& to, const Transfer kind) {
+              const std::filesystem::path& to, const Transfer kind, const bool replaceSubmitted) {
     requireActor(actor);
     const bool isMove = kind == Transfer::Move;
     const auto engine = engineFor(vaultId);
@@ -269,6 +279,9 @@ void transfer(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     vh::mirror::submit::Local pending(actor, vaultId, isMove ? "move" : "rename");
     requireCreateAtDestination(actor, engine, from, to);
     requireTransferEndpoints(engine, from, to);
+    // A submitted FUSE replacement authorizes the source and destination before removing either entry.
+    if (replaceSubmitted && PeerSubmission::current() && from != to && existsAt(engine, to))
+        remove(actor, vaultId, to);
     if (pending.active() && existsAt(engine, to)) throw Conflict("already exists: " + to.string());
     pending.on(from, true);   // a folder re-stamps what is under it
     pending.into(to);
@@ -313,13 +326,13 @@ void mkdir(const Actor& actor, const uint32_t vaultId, const std::filesystem::pa
 }
 
 void move(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& from,
-          const std::filesystem::path& to) {
-    transfer(actor, vaultId, from, to, Transfer::Move);
+          const std::filesystem::path& to, const bool replaceSubmitted) {
+    transfer(actor, vaultId, from, to, Transfer::Move, replaceSubmitted);
 }
 
 void rename(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& from,
-            const std::filesystem::path& to) {
-    transfer(actor, vaultId, from, to, Transfer::Rename);
+            const std::filesystem::path& to, const bool replaceSubmitted) {
+    transfer(actor, vaultId, from, to, Transfer::Rename, replaceSubmitted);
 }
 
 void copy(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& from,

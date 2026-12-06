@@ -13,9 +13,11 @@
 #include "mirror/takeover/Takeover.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
 #include "peer/Links.hpp"
 #include "peer/ObjectClient.hpp"
 #include "peer/Peer.hpp"
+#include "rbac/Mirrored.hpp"
 
 #include <paths.h>
 
@@ -265,6 +267,35 @@ StepResult Follower::step(const uint32_t vaultId, Transport& transport, const ap
             if (r.status != ap::Status::Applied) break;
         }
         return {.step = Step::Progress, .applied = out.applied};
+    }
+
+    // Refresh the retained account grants before serving more local changes. A core without this command
+    // can still follow the peer-only protocol. Linked writes have a separate command and cannot fall back to it.
+    using AccountRoles = db::query::peer::VaultPolicy;
+    auto revision = AccountRoles::borrowedRevision(mv->peer_id, vaultId);
+    uint32_t afterAccount = 0;
+    json roleReply;
+    while (SteadyClock::now() < deadline) {
+        auto reply = transport.request(mv->peer_id, "peer.mirror.account-roles",
+                                        {{"vault_uid", *uid}, {"revision", revision}, {"after_account", afterAccount}});
+        if (!reply || !reply->ok || !reply->data.contains("grants")) break;
+        if (afterAccount == 0) {
+            revision = reply->data.at("revision").get<uint64_t>();
+            roleReply = std::move(reply->data);
+        } else {
+            if (reply->data.at("revision").get<uint64_t>() != revision) break;
+            for (auto& grant : reply->data.at("grants")) roleReply["grants"].push_back(std::move(grant));
+            roleReply["roles"].update(reply->data.at("roles"));
+            roleReply["more"] = reply->data.at("more");
+        }
+        if (!roleReply.at("more").get<bool>()) {
+            AccountRoles::importAccountGrants(mv->peer_id, vaultId, roleReply);
+            vh::rbac::mirrored::reload();
+            break;
+        }
+        const auto cursor = roleReply.at("grants").back().at("account_id").get<uint32_t>();
+        if (cursor <= afterAccount) break;
+        afterAccount = cursor;
     }
 
     // ---- this server's own changes, in order, before the log: their confirmations come back in it

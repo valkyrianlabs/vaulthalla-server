@@ -105,6 +105,7 @@ GroupPtr update(const Actor& actor, const Update& req) {
     if (!perms(actor).canEdit()) throw Denied("you do not have permission to update groups");
 
     const auto group = requireGroup(req.group);
+    if (group->remote()) throw Denied("groups from another server are read-only here");
     if (req.name) {
         validateName(*req.name);
         requireNameFree(*req.name, group->id);
@@ -128,6 +129,7 @@ GroupPtr remove(const Actor& actor, const Ref& ref) {
     if (!perms(actor).canDelete()) throw Denied("you do not have permission to delete groups");
 
     auto group = requireGroup(ref);
+    if (group->remote()) throw Denied("groups from another server are read-only here");
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     identities::manager().deleteGroup(group->id);
     auditGroup(actor, "rbac.group.delete", "deleted group " + group->name(), *group);
@@ -157,6 +159,7 @@ GroupPtr addMember(const Actor& actor, const Membership& req) {
 
     const auto group = requireGroup(req.group);
     const auto user = requireUser(req.user);
+    if (group->remote() || user->remote()) throw Denied("memberships from another server are read-only here");
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     identities::manager().addMembers(group->id, {user->id});
     auditGroup(actor, "rbac.group.member.add", "added " + user->name() + " to group " + group->name(), *group,
@@ -170,6 +173,7 @@ GroupPtr removeMember(const Actor& actor, const Membership& req) {
 
     const auto group = requireGroup(req.group);
     const auto user = requireUser(req.user);
+    if (group->remote() || user->remote()) throw Denied("memberships from another server are read-only here");
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     identities::manager().removeMembers(group->id, {user->id});
     auditGroup(actor, "rbac.group.member.remove", "removed " + user->name() + " from group " + group->name(), *group,

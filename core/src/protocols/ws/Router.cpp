@@ -297,6 +297,8 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.mirror.notify"},
         // A change made on the mirror (wave 4 piece B; handler/MirrorFollow.hpp).
         std::string_view{"peer.mirror.submit"},
+        std::string_view{"peer.mirror.submit-linked"},
+        std::string_view{"peer.mirror.account-roles"},
         // Leaving a mirror (wave 5 piece A; handler/MirrorLeave.hpp).
         std::string_view{"peer.mirror.detached"},
         std::string_view{"peer.mirror.deleting"},

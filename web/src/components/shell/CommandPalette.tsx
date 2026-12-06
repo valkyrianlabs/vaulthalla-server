@@ -43,7 +43,7 @@ const Vaults = ({ go }: { go: (href: string) => void }) => {
 
 const Users = ({ go }: { go: (href: string) => void }) => {
   const users = useWs('auth.users.list', null, { staleTime: 60_000 })
-  const list = users.data?.users ?? []
+  const list = (users.data?.users ?? []).filter(u => !u.remote)
   if (!list.length) return null
   return (
     <Command.Group heading="Users" className={groupClass}>

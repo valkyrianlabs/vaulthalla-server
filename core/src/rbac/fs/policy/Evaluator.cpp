@@ -76,16 +76,20 @@ Decision Evaluator::evaluate(const Request &req) {
 
     const auto vaultId = target.engine->vault->id;
 
-    // 0) A vault this server holds as another server's copy: the role its core granted this server, for this server's
-    // super admins, and nothing else (rbac/Mirrored.hpp). The grant is a whole role: no path overrides.
+    // 0) The core's server grant caps local super admins and explicitly linked accounts.
     if (const auto held = vh::rbac::mirrored::find(vaultId)) {
-        if (!view.isSuperAdmin() || !held->grant || !held->grant->role)
+        const auto* account = held->account(user->id);
+        if (!held->grant || !held->grant->role || (!account && !view.isSuperAdmin()) ||
+            (account && (account->created != view.user->meta.created_at || !account->role)))
             return {
                 .allowed = false,
                 .reason = Decision::Reason::NotGrantedOnMirror,
                 .evaluated_path = target.vaultPath
             };
         const auto stage = resolveStage(held->grant->role->fs, target, req.action);
+        if (account && stage.allowed.value_or(false))
+            return evaluate(account->role->fs, {.action = req.action, .vaultPath = target.vaultPath,
+                                                .exists = target.exists, .isDirectory = target.isDir});
         return {
             .allowed = stage.allowed.value_or(false),
             .reason = stage.reason,

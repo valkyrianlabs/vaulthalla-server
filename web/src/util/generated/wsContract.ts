@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '9ae164acd7e36479bd2fb82478de55216048e0242d5ed5cefeca2ba74bcb1904'
+export const WS_CONTRACT_HASH = '85e2e8db1bf57cabb166428ae934ed55ec6f46f8dec1db9f181782bf7d50c971'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '3b0e594a37c4278259906c5535358b39630b5a185973090bf68db121bbc2b06f'
@@ -7916,6 +7916,19 @@ export interface WsContract {
     }
   }
   /**
+   * Refresh the account grants and borrowed standard vault roles for this mirror. The current revision is
+   * always returned. Role and grant definitions are sent only when it changed.
+   */
+  'peer.mirror.account-roles': {
+    payload: { vault_uid: string; revision?: number; after_account?: number }
+    response: {
+      revision: number
+      grants?: ({ account_id: number; account_created: number; role_id: number | null })[]
+      roles?: object
+      more?: boolean
+    }
+  }
+  /**
    * The mirror applied everything through (term, seq) and its digest there is `digest`. The core compares it
    * with its own: equal, the acknowledgement is recorded (retention may pass it, the baseline is dropped);
    * different, the vault stops as diverged on both servers.
@@ -8393,7 +8406,43 @@ export interface WsContract {
     payload: {
       vault_uid: string
       request_id: string
-      person: { node: string; id: number }
+      person: { node: string; id: number; created?: number }
+      at: { term: number; seq: number }
+      op: 'mkdir' | 'move' | 'rename' | 'remove' | 'copy' | 'write' | 'setattr'
+      entry_uid: string
+      args?: {
+        uid?: string
+        parent_uid?: string
+        name?: string
+        replace?: boolean
+        base?: string
+        generation?: string
+        key_version?: number
+        size?: number
+        content_hash?: string
+        mime?: string
+        mode?: number
+        mtime_us?: number
+      }
+      base_generation?: string
+    }
+    response: {
+      status: 'queued' | 'running' | 'executed' | 'refused'
+      groups?: number
+      code?: string
+      error?: string
+      core_state?: 'live' | 'paused' | 'diverged' | 'expired' | 'stopped' | 'switching' | 'rejoining' | 'forked'
+    }
+  }
+  /**
+   * Submit a queued change under an explicit linked account grant. Requires the account's creation time,
+   * current role permissions, and the linked server's ceiling.
+   */
+  'peer.mirror.submit-linked': {
+    payload: {
+      vault_uid: string
+      request_id: string
+      person: { node: string; id: number; created: number }
       at: { term: number; seq: number }
       op: 'mkdir' | 'move' | 'rename' | 'remove' | 'copy' | 'write' | 'setattr'
       entry_uid: string
@@ -8633,6 +8682,20 @@ export interface WsContract {
   'peer.ping': {
     payload: null
     response: { time: number }
+  }
+  /**
+   * Approve or revoke a mirror account's vault role on the core. The role applies within this link and vault,
+   * under the linked server's ceiling.
+   */
+  'peer.policy.account.set': {
+    payload: {
+      peer: string
+      vault_id: number
+      account_id: number
+      account_created: number
+      role: number | string | null
+    }
+    response: { updated: boolean }
   }
   /**
    * A linked server's default vault role on this server. Needs vault.roles.view on every vault (super admins
@@ -11540,6 +11603,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.link.start',
   'peer.link.status',
   'peer.list',
+  'peer.mirror.account-roles',
   'peer.mirror.ack',
   'peer.mirror.answer',
   'peer.mirror.begin',
@@ -11564,6 +11628,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.mirror.relink.tree',
   'peer.mirror.resync',
   'peer.mirror.submit',
+  'peer.mirror.submit-linked',
   'peer.mirror.switch.commit',
   'peer.mirror.switch.prepare',
   'peer.mirror.switch.request',
@@ -11577,6 +11642,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.pairing.open',
   'peer.pairing.pending',
   'peer.ping',
+  'peer.policy.account.set',
   'peer.policy.get',
   'peer.policy.set',
   'peer.rename',
@@ -11861,6 +11927,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'mirror.takeover': 'data.destroy',
   'peer.link.start': 'device.trust',
   'peer.pairing.approve': 'device.trust',
+  'peer.policy.account.set': 'identity.admin',
   'peer.policy.set': 'identity.admin',
   'recovery.point.delete': 'data.destroy',
   'role.admin.add': 'identity.admin',

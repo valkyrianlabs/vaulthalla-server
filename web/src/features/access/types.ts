@@ -49,6 +49,9 @@ export interface UserRecord {
   is_active: boolean
   is_protected?: boolean
   system_only?: boolean
+  remote?: boolean
+  home_node?: string | null
+  home_node_name?: string | null
   created_at?: string | null
   updated_at?: string | null
   last_login: string | null

@@ -232,6 +232,15 @@ std::shared_ptr<Local::Scope> Local::scope() {
 
 void Local::begin() {
     if (entryUid_.empty()) throw vh::ops::Invalid("a pending change names its entry");
+    const auto person = actor_->state();
+    if (!person->authorizing()) throw vh::ops::Denied("the submitting account is no longer active");
+    const auto held = vh::rbac::mirrored::find(vaultId_);
+    const auto* grant = held ? held->account(actor_->id) : nullptr;
+    args_["account_created"] = static_cast<int64_t>(person->meta.created_at);
+    args_["linked_account"] = grant != nullptr || !person->hasSuperAdminRole();
+    if (args_["linked_account"] == true &&
+        (!grant || !grant->role || grant->created != person->meta.created_at))
+        throw vh::ops::Denied("this account has no active role from the core");
     mq::NewPending change;
     change.vault_id = vaultId_;
     change.request_id = requestId_;

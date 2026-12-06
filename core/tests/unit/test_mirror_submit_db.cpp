@@ -19,7 +19,16 @@
 // refusals.
 
 #include "../helpers/mirror_pair.hpp"
+#include "../helpers/identities.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
+#include "db/query/rbac/role/Admin.hpp"
+#include "db/query/rbac/role/Vault.hpp"
 #include "ops/MirrorLeave.hpp"
+#include "ops/PeerPolicy.hpp"
+#include "ops/Users.hpp"
+#include "rbac/Mirrored.hpp"
+#include "rbac/PolicyEpoch.hpp"
+#include "rbac/permission/vault/Filesystem.hpp"
 #include "recovery/local/Versions.hpp"
 
 #include <chrono>
@@ -561,6 +570,92 @@ TEST_F(MirrorSubmitDbTest, ASealIsKeptAsPendingWhenTheLinkIsDownAndNothingElseIs
     }
     ASSERT_TRUE(mq::MirrorVaults::setState(s.mirrorId, "live"));
     vh::mirror::access::linkChanged(corePeer, true);
+}
+
+TEST_F(MirrorSubmitDbTest, LinkedAccountRoleIsRetainedAndTheCoreChecksItsCurrentPermissionsOnReplay) {
+    using RoleCatalog = db::query::rbac::role::Vault;
+    using Policy = db::query::peer::VaultPolicy;
+    using FsAction = rbac::permission::vault::FilesystemAction;
+    const auto ordinary = db::query::rbac::role::Admin::get("unprivileged");
+    const auto user = test::identities::createUser("linked_" + msTag(), ordinary);
+    const auto unrelated = test::identities::createUser("unrelated_" + msTag(), ordinary);
+    const auto created = user->state()->meta.created_at;
+    auto definition = std::make_shared<rbac::role::Vault>(rbac::role::Vault::PowerUser());
+    definition->name = "linked_role_" + msTag();
+    definition->id = RoleCatalog::insert(definition);
+    auto s = begin([](const EnginePtr& engine) {
+        engine->mkdir("/docs", superUser);
+        write(engine, "/docs/edited.txt", "original");
+    });
+    Wire wire(s);
+    followAll(wire, s);
+    receiveAll(s);
+    EXPECT_EQ(ops::fs::check(user, s.mirrorId, "/docs/edited.txt", FsAction::Overwrite), ops::fs::Access::Denied);
+
+    ops::peer_policy::setAccountRole(superUser, std::to_string(mirrorPeer), s.coreId, user->id, created, definition->id);
+    followAll(wire, s);
+    const auto held = rbac::mirrored::find(s.mirrorId);
+    ASSERT_TRUE(held);
+    const auto* account = held->account(user->id);
+    ASSERT_TRUE(account && account->role);
+    EXPECT_EQ(account->role->name, definition->name);
+    EXPECT_FALSE(RoleCatalog::get(account->role->id)) << "borrowed roles are absent from the local catalog";
+    EXPECT_EQ(ops::fs::check(unrelated, s.mirrorId, "/docs/edited.txt", FsAction::Read), ops::fs::Access::Denied);
+    EXPECT_FALSE(Policy::accountGrant(mirrorPeer, s.coreId, user->id, created + 1).role);
+    EXPECT_FALSE(Policy::accountGrant(corePeer, s.coreId, user->id, created).linked);
+
+    ops::fs::mkdir(user, s.mirrorId, "/docs/linked");
+    followAll(wire, s);
+    ASSERT_FALSE(wire.answersGiven.empty());
+    EXPECT_EQ(wire.answersGiven.back().value("status", ""), "executed") << wire.answersGiven.back().dump();
+    const auto attributedId = coreCount(s, "SELECT u.id FROM fs_entry e JOIN users u ON u.id = e.created_by "
+                                           "WHERE e.vault_id = " + std::to_string(s.coreId) + " AND e.path = '/docs/linked'");
+    const auto attributed = vh::identities::manager().user(attributedId);
+    ASSERT_TRUE(attributed && attributed->remote());
+    EXPECT_FALSE(attributed->authorizing());
+    EXPECT_FALSE(attributed->isSuperAdmin());
+    EXPECT_THROW(vh::ops::users::requireMfaManager(superUser, attributedId), ops::Denied);
+
+    vh::mirror::access::linkChanged(corePeer, false);
+    rbac::mirrored::resetForTesting();
+    rbac::mirrored::reload();
+    EXPECT_EQ(ops::fs::check(user, s.mirrorId, "/docs/edited.txt", FsAction::Overwrite), ops::fs::Access::Allowed);
+    {
+        const auto entry = db::query::fs::Entry::getFSEntryById(entryId(s.mirrorId, "/docs/edited.txt"));
+        const auto file = std::dynamic_pointer_cast<fs::model::File>(entry);
+        ASSERT_TRUE(file);
+        ms::Local seal(user, s.mirrorId, "write", ms::Local::Mode::Seal);
+        ASSERT_TRUE(seal.active());
+        seal.on("/docs/edited.txt", false);
+        seal.base(file->encryption_iv);
+        seal.run([&] { seal.content(*file); });
+    }
+    const auto pending = mq::Pending::list(s.mirrorId);
+    ASSERT_EQ(pending.size(), 1u);
+    EXPECT_EQ(pending.front().actor.id, user->id);
+    EXPECT_TRUE(pending.front().args.value("linked_account", false));
+    EXPECT_EQ(pending.front().args.value("account_created", int64_t{}), created);
+
+    const auto epoch = rbac::policyEpoch();
+    const auto resets = "SELECT count(*) FROM fs_change_log WHERE kind = 'reset' AND vault_id = " +
+                        std::to_string(s.mirrorId) + " AND user_id = " + std::to_string(user->id);
+    const auto before = one<int>(resets);
+    definition->fs = rbac::role::Vault::Reader().fs;
+    EXPECT_EQ(RoleCatalog::upsert(definition), definition->id);
+    vh::mirror::access::linkChanged(corePeer, true);
+    followAll(wire, s);
+    ASSERT_FALSE(wire.answersGiven.empty());
+    EXPECT_EQ(wire.answersGiven.back().value("status", ""), "refused") << wire.answersGiven.back().dump();
+    EXPECT_EQ(wire.answersGiven.back().value("code", ""), "denied");
+    EXPECT_EQ(wire.submits.back().at("person").at("id"), user->id);
+    EXPECT_GT(rbac::policyEpoch(), epoch);
+    EXPECT_GT(one<int>(resets), before);
+    EXPECT_EQ(ops::fs::check(user, s.mirrorId, "/docs/edited.txt", FsAction::Overwrite), ops::fs::Access::Denied);
+    EXPECT_EQ(one<int>("SELECT count(*) FROM mirror_held WHERE vault_id = " + std::to_string(s.mirrorId)), 1);
+
+    ops::peer_policy::setAccountRole(superUser, std::to_string(mirrorPeer), s.coreId, user->id, created, std::nullopt);
+    followAll(wire, s);
+    EXPECT_EQ(ops::fs::check(user, s.mirrorId, "/docs/edited.txt", FsAction::Read), ops::fs::Access::Denied);
 }
 
 TEST_F(MirrorSubmitDbTest, TheCoreStagesOnlyVerifiedBytes) {

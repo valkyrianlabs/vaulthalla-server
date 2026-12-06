@@ -53,6 +53,8 @@ void requirePerson(const Actor& actor, const std::string& what);
 // role: a vault role by id or name, or nullopt for none. implicit_deny is refused here: "no access" is a per-vault
 // override, and the link's absence of a default already grants nothing. Audited peer.policy.set.
 LinkPolicy set(const Actor& actor, const std::string& peerRef, const std::optional<roles::Ref>& role);
+void setAccountRole(const Actor& actor, const std::string& peerRef, uint32_t vaultId, uint32_t accountId,
+                    std::time_t accountCreated, const std::optional<roles::Ref>& role);
 
 // {peer: {id, node_id, name, revoked}, role: VaultRole | null, set_by, set_by_name, set_at}.
 [[nodiscard]] nlohmann::json toJson(const LinkPolicy& policy);

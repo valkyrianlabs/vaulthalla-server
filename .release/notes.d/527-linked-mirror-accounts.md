@@ -1,0 +1,1 @@
+- A vault’s core can grant an individual mirror account a vault role within the linked server’s existing permissions. Queued edits keep their submitter, and the core checks current permissions before accepting them.

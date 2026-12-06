@@ -3,16 +3,19 @@
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "db/query/peer/VaultPolicy.hpp"
+#include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "device/Peer.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
+#include "mirror/follow/Follower.hpp"
 #include "ops/Peers.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/permission/vault/Roles.hpp"
 #include "rbac/resolver/PeerVault.hpp"
+#include "rbac/resolver/vault/all.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/vault/Global.hpp"
 
@@ -20,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <variant>
@@ -146,6 +150,35 @@ nlohmann::json toJson(const LinkPolicy& policy) {
             {"set_by", policy.set_by ? nlohmann::json(*policy.set_by) : nlohmann::json(nullptr)},
             {"set_by_name", policy.set_by ? nlohmann::json(policy.set_by_name) : nlohmann::json(nullptr)},
             {"set_at", policy.set_at ? nlohmann::json(static_cast<int64_t>(*policy.set_at)) : nlohmann::json(nullptr)}};
+}
+
+void setAccountRole(const Actor& actor, const std::string& peerRef, const uint32_t vaultId, const uint32_t accountId,
+                    const std::time_t accountCreated, const std::optional<roles::Ref>& role) {
+    requirePerson(actor, "manage a linked account's vault role");
+    if (accountId == 0 || accountId > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) || accountCreated <= 0)
+        throw Invalid("the mirror account's positive ID and creation timestamp are required");
+    const auto peer = peers::resolveRef(peerRef);
+    if (!rbac::resolver::Vault::has<RolePerm>({.user = actor,
+                                               .permission = role ? RolePerm::Assign : RolePerm::Revoke,
+                                               .target_subject_type = "peer", .target_subject_id = peer.id,
+                                               .vault_id = vaultId}))
+        throw Denied("you do not have permission to manage linked account roles on this vault");
+    const auto mv = db::query::mirror::MirrorVaults::get(vaultId);
+    if (peer.revoked() || !mv || mv->role != "core" || mv->peer_id != peer.id)
+        throw Conflict("the vault must be mirrored from this core to the linked server");
+    const auto definition = role ? requirePolicyRole(*role) : nullptr;
+    const auto roleId = definition ? std::optional<uint32_t>(definition->id) : std::nullopt;
+    auth::stepup::require(auth::stepup::Family::IdentityAdmin);
+    if (!VaultPolicyQuery::setAccountGrant(peer.id, vaultId, accountId, accountCreated, roleId, actor->id))
+        throw Conflict("the vault is no longer mirrored with this server");
+    mirror::follow::Follower::instance()->numbered(vaultId, mv->position());
+    audit::record({.action = "peer.policy.account.set", .actor_id = actor->id, .actor = actor->name(),
+                   .vault_id = vaultId,
+                   .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"account_id", accountId},
+                               {"account_created", accountCreated},
+                               {"role_id", roleId ? nlohmann::json(*roleId) : nlohmann::json(nullptr)}}},
+                  fmt::format("[peer] {} set the role for account {} of linked server {} on vault {}",
+                              actor->name(), accountId, peer.node_id, vaultId));
 }
 
 }

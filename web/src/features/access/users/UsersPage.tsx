@@ -42,8 +42,9 @@ export function UsersPage() {
               </span>
               {/* Phones show role and status here; their columns start at sm. */}
               <span className="block truncate text-xs font-normal text-fg-subtle sm:hidden">
-                {roleLabel(u.admin_role?.name)} · {u.is_active ? 'Active' : 'Inactive'}
+                {u.remote ? (u.home_node_name ?? u.home_node ?? 'Linked account') : `${roleLabel(u.admin_role?.name)} · ${u.is_active ? 'Active' : 'Inactive'}`}
               </span>
+              {u.remote && <span className="hidden truncate text-xs text-fg-subtle sm:block">{u.home_node_name ?? u.home_node ?? 'Linked account'}</span>}
             </span>
             <AccountBadges user={u} selfId={selfId} className="hidden xl:inline-flex" />
           </span>
@@ -69,14 +70,14 @@ export function UsersPage() {
         header: 'Admin role',
         hideBelow: 'sm',
         sortValue: u => u.admin_role?.name ?? null,
-        cell: u => <span className="whitespace-nowrap text-fg-muted">{roleLabel(u.admin_role?.name)}</span>,
+        cell: u => <span className="whitespace-nowrap text-fg-muted">{u.remote ? '—' : roleLabel(u.admin_role?.name)}</span>,
       },
       {
         key: 'status',
         header: 'Status',
         hideBelow: 'sm',
         sortValue: u => (u.is_active ? 0 : 1),
-        cell: u => <StatusBadge active={u.is_active} />,
+        cell: u => u.remote ? <span className="text-fg-subtle">Linked</span> : <StatusBadge active={u.is_active} />,
       },
       {
         key: 'last_login',
@@ -108,7 +109,7 @@ export function UsersPage() {
       <PageHeader
         eyebrow="Access"
         title="Users"
-        description="Accounts that can sign in to the console and the vh CLI. An account's admin role decides what it can manage; vault roles decide what it can do inside each vault."
+        description="Manage local sign-in accounts and see accounts attributed to linked servers."
         actions={
           canAdd ? (
             <Button asChild variant="primary">
@@ -132,7 +133,7 @@ export function UsersPage() {
                 rows={rows}
                 columns={columns}
                 rowKey={u => u.id}
-                rowHref={u => userHref(u.name)}
+                rowHref={u => u.remote ? undefined : userHref(u.name)}
                 initialSort={{ key: 'name', dir: 'asc' }}
                 filter={(u, q) =>
                   u.name.toLowerCase().includes(q) ||

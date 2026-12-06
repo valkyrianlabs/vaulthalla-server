@@ -172,7 +172,19 @@ std::shared_ptr<CommandUsage> policy(const std::weak_ptr<CommandUsage>& parent) 
     cmd->description = "A linked server's default vault role on this server: the role it "
                        "holds on every vault mirrored with it; a vault's own assignment for it overrides it, "
                        "implicit_deny meaning no access.";
-    cmd->subcommands = {policyShow(cmd->weak_from_this()), policySet(cmd->weak_from_this())};
+    auto account = build(cmd->weak_from_this());
+    account->effect = CommandEffect::Write;
+    account->aliases = {"account-set"};
+    account->description = "Approve or revoke an account's vault role on a mirror. Run this command on the vault's core.";
+    account->positionals = {peerPos, Positional::Alias("vault", "Core vault ID", "vault", contract::gen::constant("1")),
+                            Positional::Alias("account", "Mirror account ID", "account", contract::gen::constant("5")),
+                            Positional::Alias("created", "Mirror account creation timestamp (UTC ISO 8601 or Unix seconds)",
+                                              "created", contract::gen::constant("2026-01-01T00:00:00Z")),
+                            Positional::Alias("role", "Vault role name or ID, or none to revoke",
+                                              "role", contract::gen::constant("contributor"))};
+    account->examples = {{"vh peer policy account-set mirror 1 5 2026-01-01T00:00:00Z contributor",
+                          "Approve the account on vault 1 under the mirror's existing ceiling."}};
+    cmd->subcommands = {policyShow(cmd->weak_from_this()), policySet(cmd->weak_from_this()), std::move(account)};
     cmd->examples = {{"vh peer policy show 1", "Show it."}, {"vh peer policy set 1 reader", "Set it."}};
     return cmd;
 }

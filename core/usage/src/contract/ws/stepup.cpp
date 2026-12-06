@@ -93,6 +93,7 @@ std::vector<WsStepUp> stepUpTable() {
         {"role.vault.assign", "identity.admin", false, ""},
         {"role.vault.unassign", "identity.admin", false, ""},
         {"peer.policy.set", "identity.admin", false, ""},
+        {"peer.policy.account.set", "identity.admin", false, ""},
         {"role.vault.overrides.add", "identity.admin", false, ""},
         {"role.vault.overrides.update", "identity.admin", false, ""},
         {"role.vault.overrides.remove", "identity.admin", false, ""},

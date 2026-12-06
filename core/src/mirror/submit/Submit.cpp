@@ -203,11 +203,13 @@ void submitExecute(const mq::Submission& sub) {
         if (!accountId) throw vh::ops::Invalid("the person has no account here");
         vh::ops::Actor actor;
         if (const auto& manager = vh::runtime::Deps::get().identityManager) actor = manager->user(*accountId);
-        if (!actor) throw vh::ops::Invalid("the person has no account here");
+        if (!actor || !actor->remote()) throw vh::ops::Invalid("the person has no linked-server attribution account here");
 
         const vh::db::SessionSettings::Scope settings(mq::Pending::originSettings(rid, *accountId));
         const vh::ops::fs::PeerSubmission scope({.peer_id = sub.peer_id, .vault_id = vaultId, .request_id = rid,
-                                                 .peer_node = peer->node_id});
+                                                 .peer_node = peer->node_id, .remote_account_id = id,
+                                                 .account_created = person.value("created", int64_t{}),
+                                                 .linked_account = p.value("linked_account", false)});
         const auto op = p.at("op").get<std::string>();
         const auto uid = p.at("entry_uid").get<std::string>();
         const auto& args = p.contains("args") && p["args"].is_object() ? p["args"] : json::object();
@@ -221,14 +223,9 @@ void submitExecute(const mq::Submission& sub) {
             const auto from = submitPathOf(vaultId, uid);
             const auto to = submitJoin(submitFolderOf(vaultId, *vaultUid, submitText(args, "parent_uid")),
                                        submitEntryName(args));
-            // rename(2) over an entry on the mirror: what is at the destination goes first (as the person's delete).
-            if (op != "copy" && args.value("replace", false))
-                if (const auto& manager = vh::runtime::Deps::get().storageManager)
-                    if (const auto engine = manager->getEngine(vaultId);
-                        engine && vh::fs::Filesystem::exists(engine->vaultPathToFusePath(to)))
-                        vh::ops::fs::remove(actor, vaultId, to);
-            if (op == "move") vh::ops::fs::move(actor, vaultId, from, to);
-            else if (op == "rename") vh::ops::fs::rename(actor, vaultId, from, to);
+            const bool replace = args.value("replace", false);
+            if (op == "move") vh::ops::fs::move(actor, vaultId, from, to, replace);
+            else if (op == "rename") vh::ops::fs::rename(actor, vaultId, from, to, replace);
             else vh::ops::fs::copy(actor, vaultId, from, to);
         } else if (op == "remove") {
             vh::ops::fs::remove(actor, vaultId, submitPathOf(vaultId, uid));
@@ -323,6 +320,10 @@ json submitPayload(const std::string& vaultUid, const mq::MirrorVault& mv, const
              {"entry_uid", p.entry_uid},
              {"args", p.args}};
     if (p.base_generation) out["base_generation"] = *p.base_generation;
+    if (const auto created = p.args.value("account_created", int64_t{}); created > 0)
+        out["person"]["created"] = created;
+    out["args"].erase("account_created");
+    out["args"].erase("linked_account");
     return out;
 }
 
@@ -509,7 +510,7 @@ void submitRefused(const mq::PendingChange& p, const std::string& code, const st
 
 }
 
-json serveSubmit(const uint32_t callerPeerId, const json& payload) {
+json serveSubmit(const uint32_t callerPeerId, const json& payload, const bool linkedAccount) {
     if (!payload.is_object()) throw vh::ops::Invalid("the payload is an object");
     const auto mv = mq::MirrorVaults::byVaultUid(submitText(payload, "vault_uid"));
     if (!mv || mv->peer_id != callerPeerId || mv->role != "core" || mv->state == "starting") submitNotFound();
@@ -531,6 +532,8 @@ json serveSubmit(const uint32_t callerPeerId, const json& payload) {
         throw vh::ops::Invalid("person is {node, id}");
     if ((*person)["node"].get<std::string>() != peer->node_id)
         throw vh::ops::Invalid("the person is one of the submitting server's own accounts");
+    if (linkedAccount && person->value("created", int64_t{}) <= 0)
+        throw vh::ops::Invalid("a linked account requires its creation time");
     const auto op = submitText(payload, "op");
     if (!submitOps().contains(op)) throw vh::ops::Invalid("op is one of mkdir, move, rename, remove, copy");
     if (!submitValidUuid(submitText(payload, "entry_uid"))) throw vh::ops::Invalid("entry_uid is a uuid");
@@ -551,7 +554,9 @@ json serveSubmit(const uint32_t callerPeerId, const json& payload) {
             throw vh::ops::Refused("contents_missing", "the change's sealed bytes are not here: send them first");
     }
 
-    (void)mq::Pending::enqueue(mv->vault_id, callerPeerId, rid, payload);
+    auto stored = payload;
+    stored["linked_account"] = linkedAccount;
+    (void)mq::Pending::enqueue(mv->vault_id, callerPeerId, rid, stored);
     schedule(mv->vault_id);
     auto out = submitAnswerOf(mq::Pending::submission(mv->vault_id, rid).value_or(mq::Submission{.state = "queued"}));
     out["core_state"] = mv->state;
@@ -661,6 +666,17 @@ SubmitStep submitPending(const uint32_t vaultId, vh::mirror::follow::Transport& 
         }
         if (!next) break;
         // A write's sealed bytes go first (the core never commits a mirror's file without its verified contents).
+        const bool linkedAccount = next->args.value("linked_account", false);
+        if (linkedAccount && next->state == "pending") {
+            const auto& identities = vh::runtime::Deps::get().identityManager;
+            const auto user = identities ? identities->user(next->actor.id) : nullptr;
+            const auto person = user ? user->state() : nullptr;
+            if (!person || !person->authorizing() || person->meta.created_at != next->args.value("account_created", int64_t{})) {
+                submitRefused(*next, "denied", "the submitting account is no longer active on the mirror");
+                ++out.submitted;
+                continue;
+            }
+        }
         if (next->op == "write" && next->state == "pending" && next->args.value("size", uint64_t{0}) > 0) {
             const auto blob = contents::pendingBlob(vaultId, next->id);
             const vh::mirror::follow::Transport::Content content{
@@ -681,7 +697,8 @@ SubmitStep submitPending(const uint32_t vaultId, vh::mirror::follow::Transport& 
                 continue;
             }
         }
-        const auto a = transport.request(mv->peer_id, "peer.mirror.submit", submitPayload(*vaultUid, *mv, *next));
+        const auto command = linkedAccount ? "peer.mirror.submit-linked" : "peer.mirror.submit";
+        const auto a = transport.request(mv->peer_id, command, submitPayload(*vaultUid, *mv, *next));
         if (!a) {
             mq::Pending::noteError(next->id, "no answer from the core");
             out.waiting = true;
@@ -690,7 +707,8 @@ SubmitStep submitPending(const uint32_t vaultId, vh::mirror::follow::Transport& 
         }
         if (!a->ok) {
             if (a->code == "not_found" || a->code == "mirror_not_live" ||
-                a->code == "peer_revoked" || a->code == "contents_missing") {
+                a->code == "peer_revoked" || a->code == "contents_missing" ||
+                (linkedAccount && a->code == "unknown_command")) {
                 mq::Pending::noteError(next->id, a->code + ": " + a->error);
                 out.waiting = true;
                 out.detail = a->code;

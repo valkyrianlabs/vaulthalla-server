@@ -834,8 +834,8 @@ std::vector<AccessibleVault> listAccessible(const Actor& actor) {
         // A vault held here as another server's copy: only its core's grant applies (rbac/Mirrored.hpp), so no local
         // relationship (ownership, a role, a group's role, the admin role) is a way in. A super admin is listed as one.
         if (vh::rbac::mirrored::find(vault->id)) {
-            if (!superAdmin) continue;
-            entry.via.push_back(AccessVia::SuperAdmin);
+            if (superAdmin) entry.via.push_back(AccessVia::SuperAdmin);
+            else if (granted) entry.via.push_back(AccessVia::VaultRole);
         } else {
             const bool direct = heldBy(view.user->roles.vaults, vault->id);
             const bool group = std::ranges::any_of(view.groups, [&](const auto& g) {

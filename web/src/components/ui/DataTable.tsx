@@ -39,7 +39,7 @@ export function DataTable<T>({
   columns: Column<T>[]
   rowKey: (row: T) => string | number
   onRowClick?: (row: T) => void
-  rowHref?: (row: T) => string
+  rowHref?: (row: T) => string | undefined
   empty?: React.ReactNode
   filter?: (row: T, query: string) => boolean
   filterPlaceholder?: string
@@ -70,8 +70,6 @@ export function DataTable<T>({
 
   const toggleSort = (key: string) =>
     setSort(current => (current?.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }))
-
-  const clickable = Boolean(onRowClick || rowHref)
 
   return (
     <div className={cn('panel overflow-hidden', className)}>
@@ -117,6 +115,7 @@ export function DataTable<T>({
           <tbody>
             {visible.map(row => {
               const href = rowHref?.(row)
+              const clickable = Boolean(onRowClick || href)
               return (
                 <tr
                   key={rowKey(row)}

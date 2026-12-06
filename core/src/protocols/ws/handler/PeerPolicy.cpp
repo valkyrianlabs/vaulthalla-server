@@ -21,6 +21,15 @@ std::string peerPolicyRef(const json& payload) {
     return payload.at("peer").get<std::string>();
 }
 
+std::optional<ops::roles::Ref> peerPolicyRole(const json& payload) {
+    if (!payload.contains("role")) throw ops::Invalid("role is required: a vault role's id or name, or null for none");
+    const auto& role = payload.at("role");
+    if (role.is_number_unsigned()) return role.get<unsigned int>();
+    if (role.is_string()) return role.get<std::string>();
+    if (!role.is_null()) throw ops::Invalid("role is a vault role's id or name, or null for none");
+    return std::nullopt;
+}
+
 }
 
 json PeerPolicy::get(const json& payload, const std::shared_ptr<Session>& session) {
@@ -30,13 +39,15 @@ json PeerPolicy::get(const json& payload, const std::shared_ptr<Session>& sessio
 json PeerPolicy::set(const json& payload, const std::shared_ptr<Session>& session) {
     const auto& actor = peerPolicyActorOf(session);
     const auto ref = peerPolicyRef(payload);
-    if (!payload.contains("role")) throw ops::Invalid("role is required: a vault role's id or name, or null for none");
-    const auto& r = payload.at("role");
-    std::optional<ops::roles::Ref> role;
-    if (r.is_number_unsigned()) role = r.get<unsigned int>();
-    else if (r.is_string()) role = r.get<std::string>();
-    else if (!r.is_null()) throw ops::Invalid("role is a vault role's id or name, or null for none");
-    return {{"policy", ops::peer_policy::toJson(ops::peer_policy::set(actor, ref, role))}};
+    return {{"policy", ops::peer_policy::toJson(ops::peer_policy::set(actor, ref, peerPolicyRole(payload)))}};
+}
+
+json PeerPolicy::setAccount(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto ref = peerPolicyRef(payload);
+    ops::peer_policy::setAccountRole(peerPolicyActorOf(session), ref, payload.at("vault_id").get<uint32_t>(),
+                                    payload.at("account_id").get<uint32_t>(),
+                                    payload.at("account_created").get<std::time_t>(), peerPolicyRole(payload));
+    return {{"updated", true}};
 }
 
 }

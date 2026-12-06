@@ -36,7 +36,7 @@ namespace vh::mirror::submit {
 
 // ---- the core
 
-[[nodiscard]] nlohmann::json serveSubmit(uint32_t callerPeerId, const nlohmann::json& payload);
+[[nodiscard]] nlohmann::json serveSubmit(uint32_t callerPeerId, const nlohmann::json& payload, bool linkedAccount = false);
 
 // Executes the vault's queued submissions in order, on this thread (the pool task's body; tests call it). Returns how
 // many ran.

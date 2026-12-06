@@ -6,6 +6,8 @@
 #include <ctime>
 #include <memory>
 #include <optional>
+#include <vector>
+#include <nlohmann/json_fwd.hpp>
 
 // A linked server's vault roles on this server (migration 162): its per-link default (peer_vault_policy) and what
 // rbac::resolver::PeerVault reads to decide its role on one vault. Trusted primitives: callers (ops::peer_policy,
@@ -30,6 +32,19 @@ struct PeerStanding {
     bool vault_live{false};          // the vault exists and is not deleted
 };
 
+struct AccountGrant {
+    bool linked{false};     // an approval or revocation was recorded for this account number
+    std::shared_ptr<vh::rbac::role::Vault> role{};
+};
+
+struct BorrowedAssignment {
+    uint32_t vault_id{};
+    uint32_t peer_id{};
+    uint32_t account_id{};
+    std::time_t account_created{};
+    std::shared_ptr<const vh::rbac::role::Vault> role{};
+};
+
 class VaultPolicy {
 public:
     // The link's default (never set: no role, no set_by, no set_at).
@@ -40,6 +55,17 @@ public:
     [[nodiscard]] static uint32_t countForRole(uint32_t roleId);
 
     [[nodiscard]] static PeerStanding standing(uint32_t peerId, uint32_t vaultId);
+    [[nodiscard]] static AccountGrant accountGrant(uint32_t peerId, uint32_t vaultId, uint32_t accountId,
+                                                   std::time_t accountCreated);
+    [[nodiscard]] static bool setAccountGrant(uint32_t peerId, uint32_t vaultId, uint32_t accountId,
+                                              std::time_t accountCreated, std::optional<uint32_t> roleId,
+                                              uint32_t approvedBy);
+    [[nodiscard]] static nlohmann::json exportAccountGrants(uint32_t peerId, uint32_t vaultId,
+                                                            uint64_t knownRevision, uint32_t afterAccount);
+    static void importAccountGrants(uint32_t peerId, uint32_t vaultId, const nlohmann::json&);
+    [[nodiscard]] static uint64_t borrowedRevision(uint32_t peerId, uint32_t vaultId);
+    [[nodiscard]] static std::vector<BorrowedAssignment> borrowedAssignments();
+    [[nodiscard]] static std::vector<uint32_t> vaultsGrantingRole(uint32_t roleId);
 };
 
 }
