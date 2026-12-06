@@ -1,1 +1,2 @@
 - Use a job-local compiler cache on self-hosted macOS CI runners.
+- Gate native Server pull requests on the Linux test run and Apple clang compilation.
