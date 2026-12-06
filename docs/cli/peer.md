@@ -127,6 +127,7 @@ it another (`vh vault role assign <vault> <role> --peer <server>`).
 | --- | --- | --- | --- | --- |
 | `show` | `<peer>` | `get, info` | read | Show a linked server's default vault role here: the role it holds on every vault mirrored with it, unless the vault assigns it another (`vh vault role assign <vault> <role> --peer <server>`). |
 | `set` | `<peer> <role>` |  | write | Set a linked server's default vault role here (a vault role's name or id), or `none`. |
+| `account-set` | `<peer> <vault> <account> <created> <role>` |  | write | Approve or revoke an account's vault role on a mirror. Run this command on the vault's core. |
 
 ### `vh peer policy show`
 
@@ -140,3 +141,9 @@ it another (`vh vault role assign <vault> <role> --peer <server>`).
 ### `vh peer policy set`
 
 ::usage[vh peer policy set <peer> <role>]
+
+### `vh peer policy account-set`
+
+::usage[vh peer policy account-set <peer> <vault> <account> <created> <role>]
+
+Use the vault ID on the core and the user ID and creation timestamp on the mirror. Use `none` to revoke access.
