@@ -400,6 +400,9 @@ struct USession {
     std::time_t lastActivity{};
     bool removed{false};
     std::vector<UFile> files;
+    std::size_t unfinished{};
+    bool hasCommittedFile{false};
+    bool settled{false};
     unsigned inFlight{0};
     std::shared_ptr<ws::Session> shareCaller;  // the owning share session's latest request (commits need it)
     std::mutex m;
@@ -705,14 +708,25 @@ void enqueue(const SessionPtr& s, const uint32_t ordinal) {
 
 // ---- terminal transitions --------------------------------------------------------------------------------------
 
+void requestUploadSync(const uint32_t vaultId, const sync::Controller::Write write) {
+    try {
+        if (const auto& sync = runtime::Deps::get().syncController) sync->requestSync(vaultId, write);
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[ResumableUpload] Could not request sync for vault {}: {}", vaultId, e.what());
+    }
+}
+
 void settleSessionIfDone(const SessionPtr& s) {
     std::string state;
+    bool hasWrites;
     {
         std::scoped_lock lock(s->m);
-        if (s->removed) return;
-        if (!std::ranges::all_of(s->files, [](const UFile& f) { return terminal(f.state); })) return;
+        if (s->removed || s->settled || s->unfinished != 0) return;
+        s->settled = true;
+        hasWrites = s->hasCommittedFile;
         state = std::string(sessionStateLocked(*s));
     }
+    if (hasWrites) requestUploadSync(s->vaultId, sync::Controller::Write::Change);
     removeTreeQuietly(sessionDir(s->id));
     try {
         q::Resumable::setSessionState(s->id, state);
@@ -731,6 +745,7 @@ void failFile(const SessionPtr& s, const uint32_t ordinal, const std::string& co
         auto& f = s->files[ordinal];
         if (terminal(f.state)) return;
         f.state = FileState::Failed;
+        --s->unfinished;
         f.error = Failure{.code = code, .message = message, .etag = etag};
         f.cursor.reset();
         fileId = f.id;
@@ -1188,13 +1203,15 @@ struct CommitPlan {
     return std::nullopt;
 }
 
-void markCommitted(const SessionPtr& s, const uint32_t ordinal, const std::shared_ptr<vh::fs::model::File>& file,
-                   const std::shared_ptr<storage::Engine>& engine) {
+void markCommitted(const SessionPtr& s, const uint32_t ordinal, const std::shared_ptr<vh::fs::model::File>& file) {
     std::string fileId;
     {
         std::scoped_lock lock(s->m);
         auto& f = s->files[ordinal];
+        if (terminal(f.state)) return;
         f.state = FileState::Committed;
+        --s->unfinished;
+        s->hasCommittedFile = true;
         f.entryId = file->id;
         f.sealed = f.size;
         f.cursor.reset();
@@ -1209,11 +1226,7 @@ void markCommitted(const SessionPtr& s, const uint32_t ordinal, const std::share
     s->cv.notify_all();
     log::Registry::audit()->info("[http] upload.resumable.commit session={} file={} vault={} {} ({} bytes)",
                                  s->id, fileId, s->vaultId, log::file(file->id, file->path), file->size_bytes);
-    try {
-        if (const auto& sync = runtime::Deps::get().syncController) sync->runNow(engine->vault->id);
-    } catch (const std::exception& e) {
-        log::Registry::sync()->warn("[ResumableUpload] Could not trigger sync for vault {}: {}", s->vaultId, e.what());
-    }
+    requestUploadSync(s->vaultId, sync::Controller::Write::OpenBatch);
     settleSessionIfDone(s);
 }
 
@@ -1245,7 +1258,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
     if (!plan.iv.empty() && cache) {
         if (const auto there = std::dynamic_pointer_cast<vh::fs::model::File>(cache->getEntry(fusePath));
             there && there->encryption_iv == plan.iv) {
-            markCommitted(s, ordinal, there, engine);
+            markCommitted(s, ordinal, there);
             return;
         }
     }
@@ -1393,7 +1406,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
                                         plan.shareUploadId, e.what());
         }
     }
-    markCommitted(s, ordinal, created, engine);
+    markCommitted(s, ordinal, created);
 }
 
 void stepFile(const SessionPtr& s, const uint32_t ordinal) {
@@ -1487,16 +1500,19 @@ struct Owned {
 void removeSession(const SessionPtr& s, const std::string& reason) {
     std::vector<std::string> openShareUploads;
     std::shared_ptr<ws::Session> shareCaller;
+    bool hasWrites;
     {
         std::scoped_lock lock(s->m);
         if (s->removed) return;
         s->removed = true;
+        hasWrites = !s->settled && s->hasCommittedFile;
         for (auto& f : s->files) {
             f.cursor.reset();
             if (s->share && !terminal(f.state) && !f.shareUploadId.empty()) openShareUploads.push_back(f.shareUploadId);
         }
         shareCaller = s->shareCaller;
     }
+    if (hasWrites) requestUploadSync(s->vaultId, sync::Controller::Write::Change);
     s->cv.notify_all();
     {
         std::scoped_lock lock(reg().m);
@@ -1793,6 +1809,7 @@ struct NewFile {
         f.shareParent = nf.row.share_parent_path.value_or("");
         s->files.push_back(std::move(f));
     }
+    s->unfinished = s->files.size();
     {
         std::scoped_lock lock(reg().m);
         reg().sessions.emplace(id, s);
@@ -2304,6 +2321,8 @@ void Service::recover() {
                 s->files.clear();
                 break;
             }
+            if (!terminal(f.state)) ++s->unfinished;
+            if (f.state == FileState::Committed) s->hasCommittedFile = true;
             s->files.push_back(std::move(f));
         }
         if (s->files.empty()) {
@@ -2365,6 +2384,7 @@ void Service::recover() {
     }
     std::size_t resumed = 0;
     for (const auto& s : live) {
+        if (s->unfinished && s->hasCommittedFile) requestUploadSync(s->vaultId, sync::Controller::Write::OpenBatch);
         for (uint32_t i = 0; i < s->files.size(); ++i) {
             const auto st = s->files[i].state;
             if (st == FileState::Sealing || st == FileState::Committing ||

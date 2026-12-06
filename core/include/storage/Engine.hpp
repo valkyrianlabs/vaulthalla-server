@@ -43,7 +43,7 @@ namespace vh::storage {
         virtual ~Engine() = default;
 
         void newSyncEvent(uint8_t trigger = 0); // trigger 0: Scheduled
-        void saveSyncEvent() const;
+        void saveSyncEvent();
 
         [[nodiscard]] bool isDirectory(const fs::path &rel_path) const;
 
@@ -111,5 +111,8 @@ namespace vh::storage {
 
         [[nodiscard]] std::unique_ptr<PlaintextReader> openLocalReader(
             const std::shared_ptr<vh::fs::model::File> &f, const ReaderOptions &options) const;
+
+    private:
+        bool syncEventSavePending_{false}; // used only by passes, which hold the per-vault lease
     };
 } // namespace vh::storage

@@ -477,7 +477,7 @@ void runSyncForVaults(const std::set<uint32_t>& vaults) noexcept {
     for (const auto vaultId : vaults) {
         try {
             if (vh::runtime::Deps::get().syncController)
-                vh::runtime::Deps::get().syncController->runNow(vaultId);
+                vh::runtime::Deps::get().syncController->requestSync(vaultId);
             else
                 vh::log::Registry::sync()->warn("[HttpUpload] Sync controller is unavailable for vault {}", vaultId);
         } catch (const std::exception& e) {

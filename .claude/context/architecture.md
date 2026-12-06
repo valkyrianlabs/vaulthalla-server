@@ -73,6 +73,12 @@ and their operations shared the sync pool until 1.25.0, and once every worker he
 After every run a regular sync task reschedules itself (`Local::finishRun`, a scope guard): SUCCESS and STALLED at the
 interval, anything else with backoff (interval x 2^(n-1), capped at max(interval, 1 h)); scoped, interrupted and
 replaced tasks are not rescheduled. A stage that fails ends the pass (`Local::runStages`).
+`sync::Controller` keeps one scheduled regular task per vault. A dispatched task owns that slot while waiting for
+the pass pool and until it reports back. Filesystem writes share a two-second quiet period capped at 30 seconds,
+and an open resumable upload uses the cap as a checkpoint until the session finishes. Writes received during a pass
+collect in one pending window and respect failure backoff. Explicit sync requests make the slot immediately due or
+schedule one immediate follow-up. A pass publishes its event after PostgreSQL creates its UUID and retries a
+failed final event save once at the start of a later pass.
 
 `core/src/runtime/Manager.cpp` owns the service lifecycle. It runs a watchdog every 2s and restarts
 a service after 500ms. Start order:
@@ -1422,7 +1428,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
     (a share file's commit waits for the share session's next request). `Service::shutdown()` from
     `ProtocolService::shutdownProtocols`; the janitor calls `Service::sweepExpired()` (idle TTL from the last part,
     max age; rows + spool + spool dirs without a row). Finish waits ≤ 5 s for commits (never does them) → 200 / 202
-    + `Retry-After` / 409 `incomplete`.
+    + `Retry-After` / 409 `incomplete`. Each session requests background sync at a bounded checkpoint while it has
+    committed files and at settlement. Cancelling or expiring an open session schedules its already committed files.
 
 ### Byte-serving spine, integrity and derived artifacts
 

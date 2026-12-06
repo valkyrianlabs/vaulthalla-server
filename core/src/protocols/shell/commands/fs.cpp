@@ -449,7 +449,7 @@ CommandResult handlePut(const CommandCall& call) {
     }
 
     try {
-        if (const auto& sync = runtime::Deps::get().syncController) sync->runNow(ref->vault->id);
+        if (const auto& sync = runtime::Deps::get().syncController) sync->requestSync(ref->vault->id);
     } catch (const std::exception& e) {
         log::Registry::sync()->warn("[vh fs put] could not trigger sync for vault {}: {}", ref->vault->id, e.what());
     }

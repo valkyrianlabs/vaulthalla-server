@@ -56,33 +56,31 @@ namespace vh::storage {
     }
 
     void Engine::newSyncEvent(const uint8_t trigger) {
-        if (latestSyncEvent) {
-            // The previous pass saved its event when it ended; this is a last try. A row that can't be written (it
-            // once overflowed an integer) must not keep the vault from ever starting another pass.
+        if (syncEventSavePending_) {
+            // Retry a failed final save once. A normally completed pass has already persisted its result.
+            syncEventSavePending_ = false;
             try {
                 db::query::sync::Event::upsert(latestSyncEvent);
             } catch (const std::exception& e) {
                 log::Registry::storage()->error("[StorageEngine] Vault {}: the previous sync event could not be saved: {}",
                                                 vault->id, e.what());
             }
-            if (latestSyncEvent->status != sync::model::Event::Status::SUCCESS && latestSyncEvent->status !=
-                sync::model::Event::Status::CANCELLED) {
-                log::Registry::storage()->warn("[StorageEngine] Previous sync event failed with status: {}",
-                                               std::string(sync::model::Event::toString(latestSyncEvent->status)));
-            }
         }
 
-        latestSyncEvent = std::make_shared<sync::model::Event>();
-        latestSyncEvent->vault_id = vault->id;
-        latestSyncEvent->status = sync::model::Event::Status::PENDING;
-        latestSyncEvent->trigger = static_cast<sync::model::Event::Trigger>(trigger);
-        latestSyncEvent->timestamp_begin = system_clock::to_time_t(system_clock::now());
-        latestSyncEvent->config_hash = sync->config_hash;
-        db::query::sync::Event::create(latestSyncEvent);
+        auto event = std::make_shared<sync::model::Event>();
+        event->vault_id = vault->id;
+        event->status = sync::model::Event::Status::RUNNING;
+        event->trigger = static_cast<sync::model::Event::Trigger>(trigger);
+        event->start();
+        event->config_hash = sync->config_hash;
+        db::query::sync::Event::create(event);
+        latestSyncEvent = std::move(event);
     }
 
-    void Engine::saveSyncEvent() const {
+    void Engine::saveSyncEvent() {
+        syncEventSavePending_ = true;
         db::query::sync::Event::upsert(latestSyncEvent);
+        syncEventSavePending_ = false;
     }
 
     bool Engine::isDirectory(const fs::path &rel_path) const {
