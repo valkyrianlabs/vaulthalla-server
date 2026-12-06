@@ -71,13 +71,15 @@ namespace vh::db::query::identities {
 
         void guardNormalUserDelete(pqxx::work& txn, const unsigned int userId) {
             const auto res = txn.exec(
-                "SELECT protected FROM users WHERE id = $1",
+                "SELECT protected, remote FROM users WHERE id = $1",
                 pqxx::params{userId}
             );
 
             if (res.empty()) return;
             if (rowBool(res.one_row_ref(), "protected"))
                 throw std::runtime_error("protected users cannot be deleted");
+            if (rowBool(res.one_row_ref(), "remote"))
+                throw std::runtime_error("remote accounts change only on their home server");
         }
 
         // System-only and remote accounts never hold a password.

@@ -2,10 +2,12 @@
 
 #include "db/query/mirror/Apply.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "ops/Error.hpp"
 
 #include <atomic>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -200,6 +202,15 @@ json serveLog(const uint32_t callerPeerId, const json& payload) {
             {"last", {{"term", last.term}, {"seq", last.seq}}},
             {"more", cut || page.more},
             {"core_state", mv.state}};
+}
+
+json serveAccountRoles(const uint32_t callerPeerId, const json& payload) {
+    const auto mv = followVaultFor(callerPeerId, payload, "core");
+    const auto after = followCount(payload, "after_account", false);
+    if (after > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) throw ops::Invalid("invalid account cursor");
+    return db::query::peer::VaultPolicy::exportAccountGrants(callerPeerId, mv.vault_id,
+                                                            followCount(payload, "revision", false),
+                                                            static_cast<uint32_t>(after));
 }
 
 json serveAck(const uint32_t callerPeerId, const json& payload) {

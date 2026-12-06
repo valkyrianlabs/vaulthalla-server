@@ -2,6 +2,7 @@
 
 #include "concurrency/AtomicSharedPtr.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "rbac/PolicyEpoch.hpp"
@@ -57,6 +58,10 @@ std::string fingerprintOf(const std::vector<db::query::mirror::MirrorVault>& row
 
 std::shared_ptr<const Snapshot> snapshotOf(const std::vector<db::query::mirror::MirrorVault>& rows) {
     auto snap = std::make_shared<Snapshot>();
+    const auto assignments = std::ranges::any_of(rows, [](const auto& m) { return m.role == "mirror"; })
+                                 ? db::query::peer::VaultPolicy::borrowedAssignments()
+                                 : std::vector<db::query::peer::BorrowedAssignment>{};
+    snap->fingerprint = fingerprintOf(rows);
     for (const auto& m : rows) {
         if (m.role == "core") continue;
         auto held = std::make_shared<Held>();
@@ -66,9 +71,26 @@ std::shared_ptr<const Snapshot> snapshotOf(const std::vector<db::query::mirror::
         if (m.grant)
             held->grant = Grant{.role_name = m.grant->role_name, .role = grantedRole(*m.grant),
                                 .granted_by_node = m.grant->granted_by_node, .granted_at = m.grant->granted_at};
+        auto first = std::ranges::lower_bound(assignments, m.vault_id, {}, &db::query::peer::BorrowedAssignment::vault_id);
+        for (; first != assignments.end() && first->vault_id == m.vault_id; ++first) {
+            const auto& g = *first;
+            if (g.peer_id != m.peer_id || m.role != "mirror") continue;
+            held->accounts.emplace(g.account_id, Held::Account{.created = g.account_created, .role = g.role});
+            auto& mark = snap->fingerprint;
+            mark += std::to_string(g.vault_id) + ':' + std::to_string(g.account_id) + ':' +
+                    std::to_string(g.account_created);
+            if (g.role) {
+                mark += ':' + std::to_string(g.role->id) + ':' + std::to_string(g.role->name.size()) + ':' +
+                        g.role->name + ':' +
+                        std::to_string(g.role->files().toMask()) + ':' +
+                        std::to_string(g.role->directories().toMask()) + ':' +
+                        std::to_string(g.role->sync.toMask()) + ':' +
+                        std::to_string(g.role->roles.toMask());
+            }
+            mark += ';';
+        }
         snap->byVault.emplace(m.vault_id, std::move(held));
     }
-    snap->fingerprint = fingerprintOf(rows);
     return snap;
 }
 

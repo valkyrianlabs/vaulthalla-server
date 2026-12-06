@@ -13,6 +13,7 @@ using json = nlohmann::json;
 struct PeerPolicy {
     static json get(const json& payload, const std::shared_ptr<Session>& session);
     static json set(const json& payload, const std::shared_ptr<Session>& session);
+    static json setAccount(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

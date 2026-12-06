@@ -268,7 +268,8 @@ std::vector<WsCommandUsage> mirrorFollowCommands() {
                     str("request_id").gen(gen::ref("mirror.submit", {"request_id"}))
                         .desc("The mirror's id for the change (8-64 lower-case letters, digits or -)."),
                     object("person", "", {str("node").desc("The mirror's node id."),
-                                          uinteger("id").desc("The person's account id on the mirror.")})
+                                          uinteger("id").desc("The person's account id on the mirror."),
+                                          uinteger("created").opt().desc("The account's creation time in Unix seconds.")})
                         .gen(gen::ref("mirror.person", {"node", "id"})),
                     mfPosition("at").gen(gen::ref("mirror.position", {"term", "seq"}))
                         .desc("The position the mirror had applied when it submitted."),
@@ -299,6 +300,31 @@ std::vector<WsCommandUsage> mirrorFollowCommands() {
                      str("error").opt(), mfCoreState()},
         .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "peer_revoked",
                           "mirror_not_live", "contents_missing"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    auto linkedSubmit = out.back();
+    linkedSubmit.command = "peer.mirror.submit-linked";
+    linkedSubmit.description = "Submit a queued change under an explicit linked account grant. Requires the "
+                               "account's creation time, current role permissions, and the linked server's ceiling.";
+    linkedSubmit.payload[2] = object("person", "", {str("node"), uinteger("id").min(1), uinteger("created").min(1)})
+                                  .gen(gen::ref("mirror.person", {"node", "id", "created"}));
+    out.push_back(std::move(linkedSubmit));
+
+    out.push_back({
+        .command = "peer.mirror.account-roles",
+        .description = "Refresh the account grants and borrowed standard vault roles for this mirror. The current "
+                       "revision is always returned. Role and grant definitions are sent only when it changed.",
+        .auth = "peer",
+        .payload = {mfVaultUid(), uinteger("revision").opt(), uinteger("after_account").opt()},
+        .response = {uinteger("revision"),
+                     arrayOf("grants", object("", "", {uinteger("account_id"), uinteger("account_created"),
+                                                       uinteger("role_id").nullable()})).opt(),
+                     mapOf("roles", object("", "", {uinteger("id"), str("name"), uinteger("files"),
+                                                     uinteger("directories"), uinteger("sync"), uinteger("roles")}))
+                         .opt(),
+                     boolean("more").opt()},
+        .refusal_codes = mfRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 

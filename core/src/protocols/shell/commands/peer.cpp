@@ -1,6 +1,7 @@
 #include "protocols/shell/commands/all.hpp"
 
 #include "config/Registry.hpp"
+#include "db/encoding/timestamp.hpp"
 #include "device/Crypto.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
@@ -392,6 +393,25 @@ CommandResult handlePolicy(const CommandCall& call) {
     const auto is = [&](const char* name) { return isCommandMatch({"peer", "policy", name}, sub); };
     if (is("show")) return handlePolicyShow(subcall);
     if (is("set")) return handlePolicySet(subcall);
+    if (is("account-set")) {
+        validatePositionals(subcall, resolveUsage({"peer", "policy", "account-set"}));
+        const auto& args = subcall.positionals;
+        const auto vaultId = parseUInt(args.at(1));
+        const auto accountId = parseUInt(args.at(2));
+        if (!vaultId || !accountId) return invalid(subcall.constructFullArgs(), "vault and account must be positive IDs");
+        return runOp("peer policy account-set", [&] {
+            const auto created = parseUInt(args.at(3));
+            const auto accountCreated = created ? static_cast<std::time_t>(*created)
+                                                : db::encoding::parsePostgresTimestamp(args.at(3));
+            std::optional<::vh::ops::roles::Ref> role;
+            if (const auto& value = args.at(4); value != "none") {
+                if (const auto id = parseUInt(value)) role = *id;
+                else role = value;
+            }
+            ::vh::ops::peer_policy::setAccountRole(subcall.user, args.at(0), *vaultId, *accountId, accountCreated, role);
+            return std::string("Updated linked account role.\n");
+        }, [](const std::string& result) { return result; });
+    }
     return invalid(call.constructFullArgs(), "Unknown peer policy subcommand: '" + std::string(sub) + "'");
 }
 

@@ -202,6 +202,7 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
         {"role.vault.unassign", "needs a vault"},
         {"peer.policy.set", "needs a linked server: PeerVaultRoleDb (ops::peer_policy::set asks "
                             "identity.admin after its checks)"},
+        {"peer.policy.account.set", "needs a linked vault: PeerVaultRoleDb.SettingItInTheConsoleIsAnIdentityAdminStepUp"},
         {"role.vault.overrides.add", "needs a vault assignment"},
         {"role.vault.overrides.update", "needs a vault assignment"},
         {"role.vault.overrides.remove", "needs a vault assignment"},

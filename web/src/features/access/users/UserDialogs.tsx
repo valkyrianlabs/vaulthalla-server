@@ -88,7 +88,7 @@ export const DeleteUserDialog = ({
   const [question, setQuestion] = useState<Question>({ state: 'asking' })
   const users = useWs('auth.users.list', null, { enabled: open })
   const heirs = useMemo(
-    () => (users.data?.users ?? []).filter(u => u.id !== user.id && u.is_active && !u.system_only).sort((a, b) => a.name.localeCompare(b.name)),
+    () => (users.data?.users ?? []).filter(u => u.id !== user.id && u.is_active && !u.system_only && !u.remote).sort((a, b) => a.name.localeCompare(b.name)),
     [users.data, user.id],
   )
 

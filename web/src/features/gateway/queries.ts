@@ -186,7 +186,7 @@ export const useFsPermissionOptions = (enabled = true) => {
 export const useUserOptions = (enabled: boolean) => {
   const q = useWs('auth.users.list', null, { enabled, staleTime: 60_000 })
   return useMemo(
-    () => (q.data?.users ?? []).map(u => ({ id: u.id, name: u.name, hint: u.email ?? undefined })),
+    () => (q.data?.users ?? []).filter(u => !u.remote).map(u => ({ id: u.id, name: u.name, hint: u.email ?? undefined })),
     [q.data],
   )
 }

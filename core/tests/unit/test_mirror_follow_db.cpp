@@ -99,6 +99,7 @@ public:
 
     bool connected(uint32_t) override { return up; }
     std::optional<Answer> request(uint32_t, const std::string& command, const json& payload) override {
+        if (command == "peer.mirror.account-roles") return std::nullopt;
         ++requests;
         if (drop && drop(command, payload)) return std::nullopt;
         if (override_)

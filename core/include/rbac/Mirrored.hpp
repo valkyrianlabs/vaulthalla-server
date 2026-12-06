@@ -9,16 +9,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 // The vaults this server holds as another server's copy, and the one rule every resolver applies to them
 // (design/peers/identity.md "Decided and given", Cooper 2026-11-25; migration 162).
 //
 // A vault whose mirror_vault row here has the role `mirror` (or `orphaned`: a copy the core stopped following, still
-// another server's vault until it is detached) is resolved from what its core granted this server, and from nothing
-// else: a local account's effective permissions on it are exactly the granted role's if the account is a super admin
-// of this server, and none otherwise. No other local source applies: not a vault role assignment (the account's or a
-// group's), not an admin role's vault powers, not a global vault policy, not ownership. No grant recorded: nobody has
-// access. The core's role arrives by name with its permissions and is never matched to a role of this server.
+// another server's vault until it is detached) is governed by the role granted to this server. That role caps
+// local super admins and any account explicitly granted a role by the core. Account grants only apply to
+// filesystem requests on the authorized vault. Local assignments and global policies do not apply.
 //
 // The resolvers ask find() on every check. While no vault is held here (every server today) that is one atomic load;
 // otherwise one more atomic load of an immutable snapshot and a hash lookup. The snapshot is published:
@@ -37,10 +36,21 @@ struct Grant {
 };
 
 struct Held {
+    struct Account {
+        std::time_t created{};
+        std::shared_ptr<const role::Vault> role{};  // a null role records a revocation
+    };
+
     uint32_t vault_id{};
     uint32_t peer_id{};          // the linked server whose vault this is
     std::string role{};          // mirror | orphaned
     std::optional<Grant> grant{};  // none: nobody here has access
+    std::unordered_map<uint32_t, Account> accounts{};
+
+    [[nodiscard]] const Account* account(uint32_t id) const noexcept {
+        const auto it = accounts.find(id);
+        return it == accounts.end() ? nullptr : &it->second;
+    }
 };
 
 // nullptr: this server does not hold the vault as another server's copy; it resolves as it always has.

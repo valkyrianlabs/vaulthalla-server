@@ -124,6 +124,20 @@ the limit on what the mirror's people may change there.
 Whoever may assign vault roles on a vault may set its role for a linked server; the link's default needs that on every
 vault. `vh vault role list <vault>` shows a linked server's role by name. See [vault roles](/admin/users-groups-roles).
 
+## Approve A Mirror Account
+
+To give a particular mirror account access, get its user ID and `created_at` timestamp from the mirror. Use the
+vault ID on the core and run the command there. The role is bounded by the linked server's existing vault role.
+
+```bash
+vh peer policy account-set <mirror> <core-vault-id> <mirror-user-id> <created-at> contributor
+```
+
+The mirror keeps the core-managed role for this account and refreshes it when connected. An open file can still be
+sealed into the queue if the link drops. The core checks the current permissions when it receives the queued
+change and keeps the original submitter in the change history. If the core refuses the change, the mirror retains
+it among the vault's held changes. Use `none` in place of the role to revoke the account's access.
+
 ## Check A Link
 
 ```bash

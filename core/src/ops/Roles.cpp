@@ -5,6 +5,7 @@
 
 #include "db/query/identities/Group.hpp"
 #include "db/query/identities/User.hpp"
+#include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "db/query/peer/VaultPolicy.hpp"
 #include "db/query/rbac/Permission.hpp"
@@ -17,6 +18,7 @@
 #include "identities/Group.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
+#include "mirror/follow/Follower.hpp"
 #include "notifications/SecurityAlertProducer.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "rbac/Mirrored.hpp"
@@ -175,11 +177,13 @@ bool isOwnRole(const Actor& actor, const rbac::role::Admin& role) {
 
 void requireSubjectExists(const Subject& subject) {
     if (subject.type == "user") {
-        if (!vh::identities::manager().user(subject.id))
-            throw NotFound("user not found: " + std::to_string(subject.id));
+        const auto user = vh::identities::manager().user(subject.id);
+        if (!user) throw NotFound("user not found: " + std::to_string(subject.id));
+        if (user->remote()) throw Denied("an account from another server can only hold a role through a linked account");
     } else if (subject.type == "group") {
-        if (!vh::identities::manager().group(subject.id))
-            throw NotFound("group not found: " + std::to_string(subject.id));
+        const auto group = vh::identities::manager().group(subject.id);
+        if (!group) throw NotFound("group not found: " + std::to_string(subject.id));
+        if (group->remote()) throw Denied("groups from another server cannot be assigned local vault roles");
     } else if (subject.type == "peer") {
         const auto row = db::query::peer::Peers::byId(subject.id);
         if (!row) throw NotFound("linked server not found: " + std::to_string(subject.id));
@@ -419,6 +423,9 @@ VaultRolePtr updateVaultRole(const Actor& actor, const UpdateRole& req) {
     identities::manager().mutate({.everyone = true}, [&] { VaultRoleQuery::upsert(staged); });
     auto updated = VaultRoleQuery::get(existing->id);
     if (!updated) throw std::runtime_error("vault role " + std::to_string(existing->id) + " could not be read back");
+    for (const auto id : db::query::peer::VaultPolicy::vaultsGrantingRole(existing->id))
+        if (const auto mv = db::query::mirror::MirrorVaults::get(id); mv && mv->role == "core")
+            vh::mirror::follow::Follower::instance()->numbered(id, mv->position());
 auditRbac(actor, "rbac.vault_role.update", "updated vault role " + updated->name, {{"role_id", updated->id}, {"role", updated->name}});
     return updated;
 }
@@ -435,6 +442,8 @@ VaultRolePtr removeVaultRole(const Actor& actor, const Ref& ref) {
     if (db::query::peer::VaultPolicy::countForRole(existing->id) > 0)
         throw Conflict("cannot delete vault role '" + existing->name +
                        "' because it is a linked server's default role; change that first (vh peer policy set)");
+    if (!db::query::peer::VaultPolicy::vaultsGrantingRole(existing->id).empty())
+        throw Conflict("remove the role's linked account grants before deleting it");
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     VaultRoleQuery::remove(existing->id);
 auditRbac(actor, "rbac.vault_role.delete", "deleted vault role " + existing->name, {{"role_id", existing->id}, {"role", existing->name}});

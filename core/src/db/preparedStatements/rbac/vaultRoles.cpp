@@ -29,6 +29,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 directories_permissions = EXCLUDED.directories_permissions,
                 sync_permissions        = EXCLUDED.sync_permissions,
                 roles_permissions       = EXCLUDED.roles_permissions
+            WHERE NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
         )SQL"
     );
 
@@ -58,6 +59,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 directories_permissions = EXCLUDED.directories_permissions,
                 sync_permissions        = EXCLUDED.sync_permissions,
                 roles_permissions       = EXCLUDED.roles_permissions
+            WHERE NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
             RETURNING
                 id,
                 name,
@@ -118,6 +120,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 roles_permissions::bigint       AS roles_permissions
             FROM vault_role
             WHERE id = $1
+              AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
         )SQL"
     );
 
@@ -136,6 +139,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 roles_permissions::bigint       AS roles_permissions
             FROM vault_role
             WHERE name = $1
+              AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
         )SQL"
     );
 
@@ -151,6 +155,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 sync_permissions        = $6::bit(32),
                 roles_permissions       = $7::bit(16)
             WHERE id = $1
+              AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
         )SQL"
     );
 
@@ -159,6 +164,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
         R"SQL(
             DELETE FROM vault_role
             WHERE id = $1
+              AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
         )SQL"
     );
 
@@ -169,6 +175,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 SELECT 1
                 FROM vault_role
                 WHERE id = $1
+                  AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
             )
         )SQL"
     );
@@ -180,6 +187,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 SELECT 1
                 FROM vault_role
                 WHERE name = $1
+                  AND NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
             )
         )SQL"
     );
@@ -198,6 +206,7 @@ void vh::db::Connection::initPreparedVaultRoles() const {
                 sync_permissions::bigint        AS sync_permissions,
                 roles_permissions::bigint       AS roles_permissions
             FROM vault_role
+            WHERE NOT EXISTS (SELECT 1 FROM borrowed_vault_role b WHERE b.role_id = vault_role.id)
             ORDER BY name
         )SQL"
     );

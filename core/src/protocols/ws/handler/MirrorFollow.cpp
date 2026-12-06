@@ -76,6 +76,14 @@ json MirrorFollow::submit(const json& payload, const std::shared_ptr<Session>& s
     return vh::mirror::submit::serveSubmit(mirrorFollowCaller(session), mirrorFollowPayload(payload));
 }
 
+json MirrorFollow::submitLinked(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::submit::serveSubmit(mirrorFollowCaller(session), mirrorFollowPayload(payload), true);
+}
+
+json MirrorFollow::accountRoles(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::follow::serveAccountRoles(mirrorFollowCaller(session), mirrorFollowPayload(payload));
+}
+
 json MirrorFollow::relinkRequest(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::relink::serveRequest(mirrorFollowCaller(session), mirrorFollowPayload(payload));
 }

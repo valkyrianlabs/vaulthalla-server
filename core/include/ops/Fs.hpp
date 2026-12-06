@@ -48,6 +48,9 @@ public:
         uint32_t vault_id{};
         std::string request_id{};
         std::string peer_node{};
+        uint32_t remote_account_id{};
+        int64_t account_created{};
+        bool linked_account{};
     };
     explicit PeerSubmission(View view);
     ~PeerSubmission();
@@ -86,8 +89,10 @@ void mkdir(const Actor& actor, uint32_t vaultId, const std::filesystem::path& pa
 // (and everything a folder carries) there needs (#256). NotFound for a missing source or destination folder,
 // Conflict for a taken destination (never replaced), Invalid for a folder into itself. Recorded in `operations`,
 // audited fs.move / fs.rename.
-void move(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to);
-void rename(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to);
+void move(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to,
+          bool replaceSubmitted = false);
+void rename(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to,
+            bool replaceSubmitted = false);
 
 // fs.entry.copy: every copied entry passes Copy (and Read for a file) on its source and Touch or Write at its new
 // path before anything is written (#167); the vault's quota is checked by vh::fs::Filesystem::copy. Recorded in

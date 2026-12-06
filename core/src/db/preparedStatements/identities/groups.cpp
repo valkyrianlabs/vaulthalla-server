@@ -47,7 +47,7 @@ void vh::db::Connection::initPreparedGroups() const {
         "delete_group",
         R"SQL(
             DELETE FROM groups
-             WHERE id = $1
+             WHERE id = $1 AND NOT remote
         )SQL"
     );
 

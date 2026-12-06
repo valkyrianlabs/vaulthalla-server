@@ -142,6 +142,7 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.unlink", &handler::Peers::unlink);
     r->registerPayload("peer.policy.get", &handler::PeerPolicy::get);
     r->registerPayload("peer.policy.set", &handler::PeerPolicy::set);
+    r->registerPayload("peer.policy.account.set", &handler::PeerPolicy::setAccount);
     r->registerPayload("peer.pair.request", &handler::Peers::pairRequest);
     r->registerPayload("peer.pair.confirm", &handler::Peers::pairConfirm);
     r->registerPayload("peer.pair.status", &handler::Peers::pairStatus);
@@ -192,6 +193,8 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.mirror.notify", &handler::MirrorFollow::notify);
     // A change made on the mirror (wave 4 piece B; design/peers/mirror.md "As built: a change made on the mirror").
     r->registerPayload("peer.mirror.submit", &handler::MirrorFollow::submit);
+    r->registerPayload("peer.mirror.submit-linked", &handler::MirrorFollow::submitLinked);
+    r->registerPayload("peer.mirror.account-roles", &handler::MirrorFollow::accountRoles);
     // Leaving a mirror (wave 5 piece A; design/peers/mirror.md "As built: leaving a mirror").
     r->registerPayload("mirror.detach.preview", &handler::MirrorLeave::detachPreview);
     r->registerPayload("mirror.detach", &handler::MirrorLeave::detach);

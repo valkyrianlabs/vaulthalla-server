@@ -397,6 +397,10 @@ void WorkingCopies::seal(WorkingCopy& copy) const {
                     writer = ids->user(static_cast<uint32_t>(*copy.lastWriter));
             if (!writer || writer->remote())
                 throw std::runtime_error("a change to a mirrored vault needs the local person who made it");
+            using FsAction = rbac::permission::vault::FilesystemAction;
+            if (!rbac::resolver::Vault::has<FsAction>({.user = writer, .permission = FsAction::Overwrite,
+                                                      .vault_id = vaultId, .entry = entry}))
+                throw std::runtime_error("the submitting account cannot overwrite this file");
             pending.emplace(writer, vaultId, "write", vh::mirror::submit::Local::Mode::Seal);
             if (pending->active()) {
                 pending->on(entry->path, false);

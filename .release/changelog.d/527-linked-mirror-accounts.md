@@ -1,0 +1,1 @@
+- Store externally managed linked-account roles in the existing vault role catalog and refresh them through the mirror link.

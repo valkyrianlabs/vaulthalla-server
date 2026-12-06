@@ -1065,6 +1065,7 @@ export interface WebSocketCommandMap {
   // A linked server's default vault role here (migration 162; no console page yet).
   'peer.policy.get': WsContract['peer.policy.get']
   'peer.policy.set': WsContract['peer.policy.set']
+  'peer.policy.account.set': WsContract['peer.policy.account.set']
   'peer.pair.request': WsContract['peer.pair.request']
   'peer.pair.confirm': WsContract['peer.pair.confirm']
   'peer.pair.status': WsContract['peer.pair.status']
@@ -1120,6 +1121,8 @@ export interface WebSocketCommandMap {
   'peer.mirror.notify': WsContract['peer.mirror.notify']
   // A change made on the mirror, submitted to the core (design/peers/mirror.md "As built: a change made on the mirror").
   'peer.mirror.submit': WsContract['peer.mirror.submit']
+  'peer.mirror.submit-linked': WsContract['peer.mirror.submit-linked']
+  'peer.mirror.account-roles': WsContract['peer.mirror.account-roles']
   // Leaving a mirror (design/peers/mirror.md "As built: leaving a mirror"): detach a held copy here; the core is told.
   'mirror.detach.preview': WsContract['mirror.detach.preview']
   'mirror.detach': WsContract['mirror.detach']

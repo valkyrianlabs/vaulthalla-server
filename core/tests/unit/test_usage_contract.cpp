@@ -481,7 +481,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // Starting a mirror (ops::mirrors, mirror::start): each refusal on the commands that send it.
         static const std::map<std::string, std::set<std::string>> kMirrorCodes{
             {"peer_revoked", {"peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",
-                              "peer.mirror.grant", "peer.mirror.cancel", "peer.mirror.submit", "peer.mirror.detached",
+                              "peer.mirror.grant", "peer.mirror.cancel", "peer.mirror.submit",
+                              "peer.mirror.submit-linked", "peer.mirror.detached",
                               "peer.mirror.deleting", "peer.mirror.resync", "peer.mirror.switch.request",
                               "peer.mirror.switch.prepare", "peer.mirror.switch.commit", "peer.mirror.promoted",
                               "peer.mirror.key", "peer.mirror.relink.state", "peer.mirror.relink.tree",
@@ -508,9 +509,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"vault_mirrored", {"storage.vault.remove"}}, {"vault_orphaned_copy", {"storage.vault.remove"}},
             {"mirror_copy_choice_required", {"storage.vault.remove"}},
             // A change made on the mirror (wave 4 piece B, mirror::submit).
-            {"mirror_not_live", {"peer.mirror.submit", "mirror.switch", "peer.mirror.switch.request",
+            {"mirror_not_live", {"peer.mirror.submit", "peer.mirror.submit-linked", "mirror.switch", "peer.mirror.switch.request",
                                  "peer.mirror.switch.prepare"}}, {"mirror_read_only", {"mirror.held.retry"}},
-            {"contents_missing", {"peer.mirror.submit"}},
+            {"contents_missing", {"peer.mirror.submit", "peer.mirror.submit-linked"}},
             // Leaving a mirror (wave 5 piece A, mirror::leave).
             {"mirror_not_held", {"mirror.detach", "mirror.detach.preview", "mirror.versions.set", "mirror.detach.copy"}},
             // Detach a copy (wave 5 piece C, mirror::copy).

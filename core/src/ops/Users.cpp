@@ -95,6 +95,7 @@ void requireAssignable(const Actor& actor, const AdminRolePtr& role) {
 // Managing an existing account: its class decides the permission, and an account above the actor is off limits.
 void requireManage(const Actor& actor, const identities::UserState& target, const IdPerm perm,
                    const std::string& verb) {
+    if (target.remote) throw Denied("accounts from another server are read-only here");
     if (target.isProtected) throw Denied("protected accounts cannot be " + verb + " here: " + target.name);
     if (target.hasSuperAdminRole()) throw Denied("the super admin account cannot be " + verb + ": " + target.name);
     const auto role = adminRoleOf(target);
@@ -439,7 +440,7 @@ UserPtr requireMfaManager(const Actor& actor, const uint32_t targetId) {
     requireActor(actor);
     const auto target = requireUser(targetId);
     const auto state = target->state();
-    if (state->isProtected || state->systemOnly)
+    if (state->isProtected || state->systemOnly || state->remote)
         throw Denied("protected accounts cannot have their MFA managed here: " + state->name);
     if (state->hasSuperAdminRole()) {
         if (!actor->isSuperAdmin()) throw Denied("only a super admin may manage a super admin's MFA");

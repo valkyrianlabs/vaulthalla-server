@@ -149,7 +149,7 @@ export const MembersSheet = ({ group, open, onOpenChange }: { group: GroupRecord
 
   const members = useMemo(() => [...(group?.members ?? [])].sort((a, b) => a.user.name.localeCompare(b.user.name)), [group])
   const candidates = useMemo(
-    () => (users.data?.users ?? []).filter(u => !u.system_only && !members.some(m => m.user.id === u.id)).sort((a, b) => a.name.localeCompare(b.name)),
+    () => (users.data?.users ?? []).filter(u => !u.system_only && !u.remote && !members.some(m => m.user.id === u.id)).sort((a, b) => a.name.localeCompare(b.name)),
     [users.data, members],
   )
 
