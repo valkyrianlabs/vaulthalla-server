@@ -142,7 +142,11 @@ void auditFs(const Actor& actor, const EnginePtr& engine, const std::string& act
 }
 
 void syncSoon(const uint32_t vaultId) {
-    if (const auto& controller = vh::runtime::Deps::get().syncController) controller->runNow(vaultId);
+    try {
+        if (const auto& controller = vh::runtime::Deps::get().syncController) controller->requestSync(vaultId);
+    } catch (const std::exception& e) {
+        vh::log::Registry::sync()->warn("[ops::fs] Could not request sync for vault {}: {}", vaultId, e.what());
+    }
 }
 
 // The `operations` row of a move, rename or copy: pending while it runs, then its outcome. Best effort: a failure to

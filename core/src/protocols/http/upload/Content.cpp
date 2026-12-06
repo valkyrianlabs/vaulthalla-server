@@ -287,7 +287,7 @@ model::preview::Response Upload::commit(const request& req) {
                                      caller.session->user->name(), u.mode == Mode::Create ? "created" : "replaced",
                                      committed.vaultId, vh::log::file(saved->id, u.vaultPath), saved->size_bytes);
         try {
-            if (const auto& sync = vh::runtime::Deps::get().syncController) sync->runNow(committed.vaultId);
+            if (const auto& sync = vh::runtime::Deps::get().syncController) sync->requestSync(committed.vaultId);
         } catch (const std::exception& e) {
             vh::log::Registry::sync()->warn("[HttpUpload] Could not trigger sync for vault {}: {}", committed.vaultId, e.what());
         }

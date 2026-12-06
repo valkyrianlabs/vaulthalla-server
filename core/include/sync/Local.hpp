@@ -67,11 +67,9 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
 
     [[nodiscard]] bool isInterrupted() const;
 
-    void requeue();
+    void requeue(bool deferChanges = false);
 
     void runNow(uint8_t trigger = 3);  // sync::Event::Trigger::WEBHOOK
-
-    [[nodiscard]] bool hasPendingRunNow() const;
 
     [[nodiscard]] bool consumePendingRunNow(uint8_t& trigger);
 

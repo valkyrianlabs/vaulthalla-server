@@ -289,11 +289,11 @@ protected:
         return static_cast<std::size_t>(std::ranges::count(queued, task));
     }
 
-    // Not running, queued once more than before, and due no sooner than `delay` after `before`.
-    static void expectRescheduled(const std::shared_ptr<sync::Local>& task, const std::size_t queuedBefore,
+    // Not running, queued once, and due no sooner than `delay` after `before`.
+    static void expectRescheduled(const std::shared_ptr<sync::Local>& task,
                                   const system_clock::time_point before, const seconds delay) {
         EXPECT_FALSE(task->isRunning()) << "a finished pass must not stay marked running";
-        EXPECT_EQ(timesQueued(task), queuedBefore + 1) << "the regular task is queued again";
+        EXPECT_EQ(timesQueued(task), 1u) << "the regular task is queued again";
         EXPECT_GT(task->next_run, system_clock::now()) << "and due in the future";
         EXPECT_GE(task->next_run, before + delay - seconds(2));
         EXPECT_LE(task->next_run, system_clock::now() + delay + seconds(2));
@@ -391,11 +391,10 @@ TEST_F(SyncPassSchedulingDb, AFailedUploadIsRetriedAloneAndTheTaskBacksOff) {
     const auto task = std::make_shared<sync::Cloud>(v.engine);
     const auto interval = intervalOf(v.engine);
 
-    auto queued = timesQueued(task);
     auto before = system_clock::now();
     (*task)();
     ASSERT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
-    expectRescheduled(task, queued, before, interval);
+    expectRescheduled(task, before, interval);
 
     write(v, "/a.txt", "alpha");
     write(v, "/b.txt", "bravo");
@@ -405,32 +404,29 @@ TEST_F(SyncPassSchedulingDb, AFailedUploadIsRetriedAloneAndTheTaskBacksOff) {
     std::filesystem::copy_file(b->backing_path, saved);
     ASSERT_TRUE(std::filesystem::remove(b->backing_path));
 
-    queued = timesQueued(task);
     before = system_clock::now();
     (*task)();
     EXPECT_EQ(task->event->status, Status::ERROR);
     EXPECT_EQ(task->event->num_failed_ops, 1u);
     EXPECT_EQ(task->consecutiveFailures, 1u);
-    expectRescheduled(task, queued, before, interval);
+    expectRescheduled(task, before, interval);
     EXPECT_TRUE(indexed(v, "/a.txt")) << "the upload that succeeded is recorded in the remote index";
     EXPECT_FALSE(indexed(v, "/b.txt"));
     EXPECT_EQ(plannedUploads(v), std::vector<std::string>{"/b.txt"}) << "the next pass retries only the failure";
 
-    queued = timesQueued(task);
     before = system_clock::now();
     (*task)();
     EXPECT_EQ(task->event->status, Status::ERROR);
     EXPECT_EQ(task->consecutiveFailures, 2u);
-    expectRescheduled(task, queued, before, 2 * interval);
+    expectRescheduled(task, before, 2 * interval);
 
     std::filesystem::copy_file(saved, b->backing_path);
     std::filesystem::remove(saved);
-    queued = timesQueued(task);
     before = system_clock::now();
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
     EXPECT_EQ(task->consecutiveFailures, 0u);
-    expectRescheduled(task, queued, before, interval);
+    expectRescheduled(task, before, interval);
     EXPECT_TRUE(indexed(v, "/b.txt"));
     EXPECT_TRUE(plannedUploads(v).empty());
 }
@@ -612,13 +608,12 @@ TEST_F(SyncPassSchedulingDb, AFailedStageIsRescheduledWithoutRunningTheRest) {
                                 .baselineListed = {},
                                 .indexFresh = {}});
     const auto task = std::make_shared<sync::Cloud>(v.engine);
-    const auto queued = timesQueued(task);
     const auto before = system_clock::now();
     (*task)();
     sync::Cloud::setEventHooks({});
     EXPECT_EQ(task->event->status, Status::ERROR);
     EXPECT_NE(task->event->error_message.find("initBins failed (test)"), std::string::npos) << task->event->error_message;
-    expectRescheduled(task, queued, before, intervalOf(v.engine));
+    expectRescheduled(task, before, intervalOf(v.engine));
     EXPECT_FALSE(indexed(v, "/pending.txt")) << "the sync stage ran after initBins failed";
 }
 
@@ -632,23 +627,21 @@ TEST_F(SyncPassSchedulingDb, StallsAreRescheduledAtTheInterval) {
 
     write(v, "/over-budget.txt", "one PUT too many");
     v.engine->remote_policy()->s3_request_budget.max_put_requests = 0;
-    auto queued = timesQueued(task);
     auto before = system_clock::now();
     (*task)();
     v.engine->remote_policy()->s3_request_budget.max_put_requests.reset();
     EXPECT_EQ(task->event->status, Status::STALLED) << task->event->error_message;
     EXPECT_NE(task->event->stall_reason.find("budget"), std::string::npos) << task->event->stall_reason;
     EXPECT_EQ(task->consecutiveFailures, 0u);
-    expectRescheduled(task, queued, before, interval);
+    expectRescheduled(task, before, interval);
 
     (void)storage::remote_access::set(v.id(), storage::remote_access::Mode::ReadOnly, std::string("test"), "system:test");
-    queued = timesQueued(task);
     before = system_clock::now();
     (*task)();
     (void)storage::remote_access::set(v.id(), storage::remote_access::Mode::Full, std::nullopt, "system:test");
     EXPECT_EQ(task->event->status, Status::STALLED);
     EXPECT_EQ(task->consecutiveFailures, 0u);
-    expectRescheduled(task, queued, before, interval);
+    expectRescheduled(task, before, interval);
 }
 
 // startTask throws (here: no statement is prepared on the pool's connections), after the task was marked running.
@@ -663,13 +656,12 @@ TEST_F(SyncPassSchedulingDb, AThrowInStartTaskLeavesTheTaskRescheduledAndNotRunn
     } restore{saved};
     db::Transactions::dbPool_ = std::make_shared<db::DBPool>(2, std::chrono::seconds(5));
 
-    const auto queued = timesQueued(task);
     const auto before = system_clock::now();
     EXPECT_NO_THROW((*task)());
     db::Transactions::dbPool_ = saved;
     EXPECT_EQ(task->event->status, Status::ERROR);
     EXPECT_EQ(task->consecutiveFailures, 1u);
-    expectRescheduled(task, queued, before, intervalOf(v.engine));
+    expectRescheduled(task, before, intervalOf(v.engine));
     EXPECT_FALSE(controller->passRunning(v.id())) << "the pass lease was released";
 
     (*task)();
@@ -677,8 +669,24 @@ TEST_F(SyncPassSchedulingDb, AThrowInStartTaskLeavesTheTaskRescheduledAndNotRunn
     EXPECT_EQ(task->consecutiveFailures, 0u);
 }
 
-// The event can't be saved when the pass ends (it once overflowed an integer column): the task is still rescheduled
-// and not running, and the next pass, which saves the previous event once more first, runs normally.
+TEST_F(SyncPassSchedulingDb, AFailedEventInsertLeavesTheLastPersistedEventInPlace) {
+    const auto v = vault();
+    v.engine->newSyncEvent();
+    const auto persisted = v.engine->latestSyncEvent;
+    ASSERT_TRUE(persisted);
+    ASSERT_FALSE(persisted->run_uuid.empty());
+
+    const auto saved = db::Transactions::dbPool_;
+    struct Restore {
+        std::shared_ptr<db::DBPool> pool;
+        ~Restore() { db::Transactions::dbPool_ = pool; }
+    } restore{saved};
+    db::Transactions::dbPool_ = std::make_shared<db::DBPool>(2, std::chrono::seconds(5));
+    EXPECT_THROW(v.engine->newSyncEvent(), std::exception);
+    EXPECT_EQ(v.engine->latestSyncEvent, persisted);
+}
+
+// A failed final save leaves the task rescheduled. The next pass retries the save once and proceeds.
 TEST_F(SyncPassSchedulingDb, AThrowInTheEventSaveNeitherDropsTheTaskNorPoisonsTheNextPass) {
     const auto v = vault();
     const auto task = std::make_shared<sync::Cloud>(v.engine);
@@ -687,10 +695,9 @@ TEST_F(SyncPassSchedulingDb, AThrowInTheEventSaveNeitherDropsTheTaskNorPoisonsTh
     ASSERT_EQ(task->event, v.engine->latestSyncEvent);
     task->event->run_uuid = "not-a-uuid";   // every upsert of this event fails
 
-    const auto queued = timesQueued(task);
     const auto before = system_clock::now();
     EXPECT_NO_THROW(task->finishRun());
-    expectRescheduled(task, queued, before, intervalOf(v.engine));
+    expectRescheduled(task, before, intervalOf(v.engine));
 
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
@@ -738,11 +745,10 @@ TEST_F(SyncPassSchedulingDb, ALocalVaultPassIsRescheduled) {
     const auto engine = localEngine();
     ASSERT_TRUE(engine) << "the seed has a local vault";
     const auto task = std::make_shared<sync::Local>(engine);
-    const auto queued = timesQueued(task);
     const auto before = system_clock::now();
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
-    expectRescheduled(task, queued, before, intervalOf(engine));
+    expectRescheduled(task, before, intervalOf(engine));
     EXPECT_GE(engine->sync->last_sync_at, system_clock::to_time_t(before)) << "the engine's copy follows the sync table";
     EXPECT_GE(engine->sync->last_success_at, system_clock::to_time_t(before));
 }

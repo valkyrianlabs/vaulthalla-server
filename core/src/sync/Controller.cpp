@@ -6,15 +6,16 @@
 #include "sync/model/Policy.hpp"
 #include "concurrency/ThreadPool.hpp"
 #include "storage/CloudEngine.hpp"
-#include "db/query/vault/Vault.hpp"
 #include "vault/model/Vault.hpp"
 #include "runtime/Deps.hpp"
 #include "log/Registry.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/Scope.hpp"
 
+#include <algorithm>
+#include <shared_mutex>
 #include <unordered_set>
-#include <thread>
+#include <utility>
 
 namespace vh::sync {
 
@@ -28,136 +29,146 @@ using vh::concurrency::ThreadPoolManager;
 using vh::storage::Engine;
 using vh::storage::StorageType;
 
-bool FSTaskCompare::operator()(const std::shared_ptr<Local>& a, const std::shared_ptr<Local>& b) const {
-    return a->next_run > b->next_run; // Min-heap based on next_run time
+Controller::Controller(std::function<Clock::time_point()> now)
+    : AsyncService("SyncController"), now_(std::move(now)) {}
+
+std::optional<Controller::Clock::time_point> Controller::Scheduled::due(const Clock::time_point now) const {
+    if (!periodic || task->isInterrupted()) return std::nullopt;
+    if (immediate) return now;
+    return writes && !deferChanges ? std::min(*periodic, writes->due) : *periodic;
 }
 
-Controller::Controller()
-    : AsyncService("SyncController") {}
+Controller::Clock::time_point Controller::scheduledTime(const Local& task) const {
+    // Convert the persisted wall-clock-based regular interval once. Write debouncing and subsequent waits are
+    // monotonic, even when the wall clock is corrected.
+    const auto wait = std::max(task.next_run - std::chrono::system_clock::now(), std::chrono::system_clock::duration::zero());
+    return now_() + std::chrono::duration_cast<Clock::duration>(wait);
+}
 
-void Controller::requeue(const std::shared_ptr<Local>& task) {
+void Controller::requeue(const std::shared_ptr<Local>& task, const bool deferChanges) {
     {
-        std::scoped_lock lock(pqMutex_);
-        pq.push(task);
+        std::scoped_lock lock(scheduleMutex_);
+        if (task->isInterrupted()) return;
+        const auto [entry, inserted] = tasks_.try_emplace(task->vaultId());
+        if (inserted) entry->second.task = task;
+        if (entry->second.task != task) return; // a replaced task must not reschedule itself
+        entry->second.periodic = scheduledTime(*task);
+        entry->second.deferChanges = deferChanges;
     }
-    pqCv_.notify_one();
-    log::Registry::sync()->debug("[SyncController] Requeued task for vault ID: {}", task->vaultId());
+    scheduleCv_.notify_one();
 }
 
 void Controller::onStop() {
     // Under the lock: the run loop re-checks shouldStop() while holding it before it waits, so this can't be lost.
-    std::scoped_lock lock(pqMutex_);
-    pqCv_.notify_all();
+    std::scoped_lock lock(scheduleMutex_);
+    scheduleCv_.notify_all();
 }
 
 void Controller::interruptTask(const unsigned int vaultId) {
-    std::scoped_lock lock(taskMapMutex_, pqMutex_);
-
-    if (!taskMap_.contains(vaultId)) {
-        log::Registry::sync()->error("[SyncController] No task found for vault ID: {}", vaultId);
-        return;
+    {
+        std::scoped_lock lock(scheduleMutex_);
+        const auto it = tasks_.find(vaultId);
+        if (it == tasks_.end()) return;
+        it->second.task->interrupt();
+        tasks_.erase(it);
     }
+    scheduleCv_.notify_one();
+}
 
-    if (const auto& task = taskMap_[vaultId]) {
-        task->interrupt();
-        log::Registry::sync()->info("[SyncController] Interrupted task for vault ID: {}", vaultId);
-    } else log::Registry::sync()->error("[SyncController] Task for vault ID: {} is null", vaultId);
+std::shared_ptr<Local> Controller::takeDue(const Clock::time_point now, Clock::time_point& wakeAt) {
+    Scheduled* earliest = nullptr;
+    auto firstDue = Clock::time_point::max();
+    for (auto& [_, entry] : tasks_) {
+        if (const auto due = entry.due(now); due && *due < firstDue) {
+            earliest = &entry;
+            firstDue = *due;
+        }
+    }
+    wakeAt = std::min(wakeAt, firstDue);
+    if (!earliest || firstDue > now) return {};
+
+    // No next dispatch for this vault until this call's task reports back, including time spent queued on the pool.
+    earliest->periodic.reset();
+    if (earliest->immediate) earliest->task->runNow(*earliest->immediate);
+    else if (earliest->writes && earliest->writes->due <= now) earliest->task->runNow();
+    earliest->immediate.reset();
+    earliest->writes.reset();
+    return earliest->task;
 }
 
 void Controller::runLoop() {
-    refreshEngines();
-    std::chrono::system_clock::time_point lastRefresh = std::chrono::system_clock::now();
-    unsigned int refreshTries = 0;
-
+    auto nextRefresh = now_();
     while (!shouldStop()) {
-        if (std::chrono::system_clock::now() - lastRefresh > std::chrono::minutes(5)) {
-            log::Registry::sync()->debug("[SyncController] Refreshing sync engines...");
+        const auto now = now_();
+        if (now >= nextRefresh) {
             refreshEngines();
-            lastRefresh = std::chrono::system_clock::now();
+            nextRefresh = now_() + std::chrono::minutes(5);
         }
 
-        bool pqIsEmpty = false;
-        {
-            std::scoped_lock lock(pqMutex_);
-            pqIsEmpty = pq.empty();
-        }
-
-        if (pqIsEmpty) {
-            if (++refreshTries > 3) lazySleep(std::chrono::seconds(3));
-            refreshEngines();
-            continue;
-        }
-
-        refreshTries = 0;
         std::shared_ptr<Local> task;
-
         {
-            std::unique_lock lock(pqMutex_);
+            std::unique_lock lock(scheduleMutex_);
             if (shouldStop()) break;
-            if (pq.empty()) continue;
-            const auto& top = pq.top();
-            const auto now = std::chrono::system_clock::now();
-            if (top && !top->isInterrupted() && top->next_run > now) {
-                // Not due yet: sleep until it is, until a task is queued, or until stop. This used to pop and
-                // re-push the task in a tight loop, which kept one core at 100% whenever a sync was scheduled.
-                pqCv_.wait_until(lock, std::min(top->next_run, now + kMaxIdleWait));
+            auto wakeAt = std::min(nextRefresh, now + kMaxIdleWait);
+            task = takeDue(now, wakeAt);
+            if (!task) {
+                scheduleCv_.wait_until(lock, wakeAt);
                 continue;
             }
-            task = top;
-            pq.pop();
         }
-
-        if (!task || task->isInterrupted()) continue;
         ThreadPoolManager::instance().syncPassPool()->submit(task);
     }
 }
 
 Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const uint8_t trigger) {
-    log::Registry::sync()->debug("[SyncController] Early sync request for vault ID: {}", vaultId);
+    const auto request = [&]() -> RunNowResult {
+        std::scoped_lock lock(scheduleMutex_);
+        const auto it = tasks_.find(vaultId);
+        if (it == tasks_.end() || it->second.task->isInterrupted()) return RunNowResult::NoTask;
+        auto& entry = it->second;
+        entry.immediate = trigger;
+        scheduleCv_.notify_one();
+        return entry.periodic ? RunNowResult::Started : RunNowResult::Rerun;
+    };
+    const auto result = request();
+    if (result != RunNowResult::NoTask) return result;
+    refreshEngines();
+    return request();
+}
 
-    std::shared_ptr<Local> task;
-
-    {
-        std::scoped_lock lock(taskMapMutex_);
-        if (!taskMap_.contains(vaultId)) {
-            log::Registry::sync()->warn("[SyncController] No task found for vault ID: {}, refreshing sync engines", vaultId);
-        } else {
-            task = taskMap_[vaultId];
+void Controller::requestSync(const unsigned int vaultId, const Write write) {
+    std::unique_lock lock(scheduleMutex_);
+    auto it = tasks_.find(vaultId);
+    if (it == tasks_.end()) {
+        // An engine can be installed before the controller's next refresh. Disabled vaults never need one.
+        lock.unlock();
+        const auto& manager = runtime::Deps::get().storageManager;
+        const auto engine = manager ? manager->getEngine(vaultId) : nullptr;
+        if (!engine) return;
+        {
+            std::shared_lock policyLock(engine->mutex);
+            if (!engine->sync || !engine->sync->enabled) return;
         }
-    }
-
-    if (!task) {
         refreshEngines();
-
-        std::scoped_lock lock(taskMapMutex_);
-        if (!taskMap_.contains(vaultId)) {
-            log::Registry::sync()->error("[SyncController] No task found for vault ID: {} after refresh", vaultId);
-            return RunNowResult::NoTask;
-        }
-        task = taskMap_[vaultId];
+        lock.lock();
+        it = tasks_.find(vaultId);
     }
+    if (it == tasks_.end() || it->second.task->isInterrupted()) return;
 
-    if (task->isRunning()) {
-        task->runNow(trigger);
-        log::Registry::sync()->debug(
-            "[SyncController] Sync already running for vault ID: {}; queued immediate rerun",
-            vaultId);
-        return RunNowResult::Rerun;
+    auto& entry = it->second;
+    const auto now = now_();
+    if (!entry.writes) {
+        const auto cap = now + kWriteMaxDelay;
+        entry.writes = WriteWindow{.cap = cap, .due = cap};
+        if (write == Write::Change) entry.writes->due = now + kWriteQuiet;
+        scheduleCv_.notify_one();
+    } else if (write == Write::Change) {
+        const auto due = std::min(entry.writes->cap, now + kWriteQuiet);
+        if (due < entry.writes->due) scheduleCv_.notify_one();
+        entry.writes->due = due;
     }
-
-    task->interrupt();
-
-    task = createTask(task->engine);
-    task->runNow(trigger);
-
-    {
-        std::scoped_lock lock(taskMapMutex_, pqMutex_);
-        taskMap_[vaultId] = task;
-        pq.push(task);
-    }
-    pqCv_.notify_one();
-
-    return RunNowResult::Started;
+    // Progress within an open batch leaves the checkpoint fixed. Starting another batch never postpones a
+    // write already waiting to sync.
 }
 
 Controller::ScopedResult Controller::runScoped(const unsigned int vaultId, std::shared_ptr<model::PassScope> scope) {
@@ -187,13 +198,15 @@ Controller::ScopedResult Controller::runScoped(const unsigned int vaultId, std::
 }
 
 std::vector<std::shared_ptr<Local>> Controller::queuedTasks() const {
-    auto copy = [&] {
-        std::scoped_lock lock(pqMutex_);
-        return pq;
-    }();
+    std::scoped_lock lock(scheduleMutex_);
+    const auto now = now_();
+    std::vector<std::pair<Clock::time_point, std::shared_ptr<Local>>> sorted;
+    for (const auto& [_, entry] : tasks_)
+        if (const auto due = entry.due(now)) sorted.emplace_back(*due, entry.task);
+    std::ranges::sort(sorted, {}, &decltype(sorted)::value_type::first);
     std::vector<std::shared_ptr<Local>> out;
-    out.reserve(copy.size());
-    for (; !copy.empty(); copy.pop()) out.push_back(copy.top());
+    out.reserve(sorted.size());
+    for (const auto& [_, task] : sorted) out.push_back(task);
     return out;
 }
 
@@ -229,64 +242,41 @@ bool Controller::regularWaiting(const unsigned int vaultId) const {
 }
 
 void Controller::refreshEngines() {
-    const auto latestEngines = runtime::Deps::get().storageManager->getEngines();
-    pruneStaleTasks(latestEngines);
-    for (const auto& engine : latestEngines) processTask(engine);
-}
+    std::scoped_lock refresh(refreshMutex_);
+    const auto& manager = runtime::Deps::get().storageManager;
+    if (!manager) return;
 
-void Controller::pruneStaleTasks(const std::vector<std::shared_ptr<Engine> >& engines) {
-    // The live vault ids. A bitset sized by MAX(vault.id) asserted (or read out of bounds) for an engine or task whose
-    // vault row was gone, e.g. a vault purged by the retention service (#162).
-    std::unordered_set<unsigned int> live;
-    for (const auto& engine : engines)
-        if (engine && engine->vault) live.insert(engine->vault->id);
-
+    std::unordered_set<unsigned int> enabled;
+    for (const auto& engine : manager->getEngines()) {
+        if (!engine || !engine->vault) continue;
+        {
+            std::shared_lock lock(engine->mutex);
+            if (!engine->sync || !engine->sync->enabled) continue;
+        }
+        const auto id = engine->vault->id;
+        enabled.insert(id);
+        {
+            std::scoped_lock lock(scheduleMutex_);
+            const auto it = tasks_.find(id);
+            if (it != tasks_.end() && it->second.task->engine == engine && !it->second.task->isInterrupted()) continue;
+        }
+        auto task = createTask(engine);
+        std::scoped_lock lock(scheduleMutex_);
+        auto& entry = tasks_[id];
+        if (entry.task) entry.task->interrupt();
+        entry.periodic = scheduledTime(*task);
+        entry.task = std::move(task);
+        entry.deferChanges = false;
+    }
     {
-        std::unique_lock lock(taskMapMutex_);
-
-        // Remove engines that are no longer present
-        std::vector<unsigned int> staleIds;
-
-        for (const auto& [id, task] : taskMap_)
-            if (!live.contains(task->vaultId())) staleIds.push_back(id);
-
-        // Interrupted, so a queued or running task of a vault that is gone is not rescheduled (every outcome
-        // reschedules a regular task otherwise).
-        for (auto id : staleIds) {
-            if (const auto& task = taskMap_[id]) task->interrupt();
-            taskMap_.erase(id);
-        }
+        std::scoped_lock lock(scheduleMutex_);
+        std::erase_if(tasks_, [&](const auto& kv) {
+            if (enabled.contains(kv.first)) return false;
+            kv.second.task->interrupt();
+            return true;
+        });
     }
-}
-
-
-void Controller::processTask(const std::shared_ptr<Engine>& engine) {
-    // Wakes runLoop after any push below (taken after the locks are released: the destructor runs last).
-    struct Notify { std::condition_variable& cv; ~Notify() { cv.notify_one(); } } notify{pqCv_};
-    std::scoped_lock lock(taskMapMutex_, pqMutex_);
-
-    if (!engine || !engine->sync || !engine->sync->enabled) {
-        if (engine && taskMap_.contains(engine->vault->id)) {
-            if (const auto& task = taskMap_[engine->vault->id]) task->interrupt();
-            taskMap_.erase(engine->vault->id);
-        }
-        return;
-    }
-
-    const auto existing = taskMap_.find(engine->vault->id);
-    if (existing == taskMap_.end()) {
-        const auto task = createTask(engine);
-        taskMap_[engine->vault->id] = task;
-        pq.push(task);
-        return;
-    }
-
-    if (!existing->second || existing->second->engine != engine) {
-        if (existing->second) existing->second->interrupt();
-        const auto task = createTask(engine);
-        taskMap_[engine->vault->id] = task;
-        pq.push(task);
-    }
+    scheduleCv_.notify_one();
 }
 
 std::shared_ptr<Local> Controller::createTask(const std::shared_ptr<Engine>& engine) {

@@ -10,6 +10,9 @@
 #include "db/encoding/u8.hpp"
 #include "config/Registry.hpp"
 
+#include <stdexcept>
+#include <utility>
+
 namespace vh::db::query::sync {
 
 using vh::db::encoding::timestampToString;
@@ -47,16 +50,23 @@ void Event::create(const EventPtr& event) {
         event->config_hash
     };
 
-    Transactions::exec("SyncQueries::createSyncEvent", [&](pqxx::work& txn) {
+    auto [id, uuid] = Transactions::exec("SyncQueries::createSyncEvent", [&](pqxx::work& txn) {
         const auto res = txn.exec(pqxx::prepped{"sync_event.create"}, p);
         if (res.empty()) throw std::runtime_error("Failed to create sync event");
         const auto row = res.one_row_ref();
-        event->id = row["id"].as<unsigned int>();
-        event->run_uuid = row["run_uuid"].as<std::string>();
+        return std::pair(row["id"].as<unsigned int>(), row["run_uuid"].as<std::string>());
     });
+    event->id = id;
+    event->run_uuid = std::move(uuid);
+}
+
+static void requireRecordedEvent(const Event::EventPtr& event) {
+    if (!event || event->id == 0 || event->run_uuid.empty())
+        throw std::logic_error("Cannot update a sync event without a persisted identity");
 }
 
 void Event::upsert(const EventPtr& event) {
+    requireRecordedEvent(event);
     Transactions::exec("SyncQueries::upsertSyncEvent", [&](pqxx::work& txn) {
         if (const auto res = txn.exec(pqxx::prepped{"sync_event.upsert"}, event->getParams());
             res.empty()) throw std::runtime_error("Failed to upsert sync event");
@@ -161,6 +171,7 @@ Event::EventPtr Event::getLatest(unsigned int vaultId) {
 }
 
 void Event::heartbeat(const EventPtr& event) {
+    requireRecordedEvent(event);
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {
         const pqxx::params p { event->vault_id, event->run_uuid, timestampToString(event->heartbeat_at) };
         if (const auto res = txn.exec(pqxx::prepped{"sync_event.touch_heartbeat"}, p);

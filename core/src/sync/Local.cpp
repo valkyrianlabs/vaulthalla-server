@@ -50,18 +50,28 @@ using namespace vh::fs::ops;
 Local::Local(const std::shared_ptr<Engine>& engine)
     : engine(engine),
       event(std::make_shared<Event>()) {
-    if (!engine || !engine->sync) {
-        next_run = system_clock::now() + Policy::DEFAULT_SYNC_INTERVAL;
-        return;
-    }
-
-    engine->sync->interval = Policy::clampInterval(engine->sync->interval);
-    next_run = system_clock::from_time_t(engine->sync->last_sync_at) + seconds(engine->sync->interval.count());
+    next_run = system_clock::now() + Policy::DEFAULT_SYNC_INTERVAL;
+    if (!engine) return;
+    std::shared_lock lock(engine->mutex);
+    if (const auto& policy = engine->sync)
+        next_run = system_clock::from_time_t(policy->last_sync_at) + Policy::clampInterval(policy->interval);
 }
 
 void Local::operator()() {
-    // Replaced (runNow, a new engine) or stopped while it waited on the pass pool: its successor runs instead.
+    // A task for a retired engine or disabled policy can be stopped while it waits on the pass pool.
     if (isInterrupted()) return;
+    const auto id = engine && engine->vault ? engine->vault->id : 0u;
+    const auto controller = id ? runtime::Deps::get().syncController : nullptr;
+    if (controller && !controller->tryAcquirePass(id)) {
+        next_run = system_clock::now() + seconds(2);
+        requeue(true);
+        return;
+    }
+    struct ReleaseWhenDone {
+        std::shared_ptr<Controller> controller;
+        unsigned int id;
+        ~ReleaseWhenDone() { if (controller) controller->releasePass(id); }
+    } const lease{controller, id};
     const RunGuard finish(*this);
     try {
         startTask();
@@ -132,9 +142,6 @@ void Local::startTask() {
 
     newEvent();
     event = engine->latestSyncEvent;
-    event->status = Event::Status::RUNNING;
-    engine->saveSyncEvent();
-    event->start();
 }
 
 void Local::processSharedOps() {
@@ -281,23 +288,24 @@ void Local::finishRun() noexcept {
 }
 
 // A regular task runs again after every outcome; a scoped pass never does, and neither does a task that was
-// interrupted (stopped, or replaced by runNow or a new engine: its successor is already queued).
+// interrupted (stopped or replaced by a new engine).
 void Local::rescheduleAfterRun() {
     if (!requeueAfterRun() || isInterrupted() || !engine || !engine->sync || !engine->vault) return;
 
     const auto status = event ? event->status : Event::Status::ERROR;
+    const bool failed = status != Event::Status::SUCCESS && status != Event::Status::STALLED;
     if (status == Event::Status::SUCCESS) consecutiveFailures = 0;
-    else if (status != Event::Status::STALLED) ++consecutiveFailures;
+    else if (failed) ++consecutiveFailures;
 
-    const auto delay = retryDelay(static_cast<uint8_t>(status), seconds(engine->sync->interval.count()),
+    const auto delay = retryDelay(static_cast<uint8_t>(status), Policy::clampInterval(engine->sync->interval),
                                   consecutiveFailures);
-    next_run = hasPendingRunNow() ? system_clock::now() : system_clock::now() + delay;
-    requeue();
+    next_run = system_clock::now() + delay;
+    requeue(failed);
     if (status == Event::Status::SUCCESS)
         log::Registry::sync()->debug("[FSTask] Sync task requeued for vault '{}'", engine->vault->id);
     else
         log::Registry::sync()->info("[FSTask] Vault '{}': next sync pass in {}s{}", engine->vault->id,
-                                    hasPendingRunNow() ? 0 : delay.count(),
+                                    delay.count(),
                                     consecutiveFailures > 1 && status != Event::Status::STALLED
                                         ? fmt::format(" ({} failed passes in a row)", consecutiveFailures)
                                         : std::string{});
@@ -358,20 +366,14 @@ void Local::processFutures() {
 
 unsigned int Local::vaultId() const { return engine->vault->id; }
 
-void Local::requeue() {
-    if (const auto& controller = runtime::Deps::get().syncController) controller->requeue(shared_from_this());
+void Local::requeue(const bool deferChanges) {
+    if (const auto& controller = runtime::Deps::get().syncController) controller->requeue(shared_from_this(), deferChanges);
 }
 
 void Local::runNow(const uint8_t trigger) {
     std::scoped_lock lock(runNowMutex_);
     runNowFlag = true;
     this->trigger = trigger;
-    next_run = system_clock::now();
-}
-
-bool Local::hasPendingRunNow() const {
-    std::scoped_lock lock(runNowMutex_);
-    return runNowFlag;
 }
 
 bool Local::consumePendingRunNow(uint8_t& pendingTrigger) {

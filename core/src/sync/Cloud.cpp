@@ -124,7 +124,7 @@ Cloud::~Cloud() {
 }
 
 void Cloud::operator()() {
-    // Replaced (runNow, a new engine) or stopped while it waited on the pass pool: its successor runs instead. (A
+    // Replaced by a new engine or stopped while it waited on the pass pool. (A
     // scoped pass is never interrupted; one dropped unrun reports through ~Cloud.)
     if (!scope && isInterrupted()) return;
 
@@ -136,7 +136,7 @@ void Cloud::operator()() {
     if (!scope && controller && !controller->tryAcquirePass(vaultId())) {
         controller->markRegularWaiting(vaultId());
         next_run = system_clock::now() + seconds(2);
-        requeue();
+        requeue(true);
         return;
     }
     if (!scope && controller) controller->clearRegularWaiting(vaultId());
