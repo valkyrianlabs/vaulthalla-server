@@ -1,0 +1,1 @@
+- Self-hosted macOS CI builds keep the compiler cache inside each job, avoiding large archive transfers.
