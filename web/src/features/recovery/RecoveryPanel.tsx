@@ -303,6 +303,63 @@ const tri = (value: boolean | null) =>
   : value ? 'On'
   : 'Off'
 
+const MultipartCleanup = ({ status }: { status: RecoveryStatus }) => {
+  const id = useId()
+  const perms = useUpstreamPerms()
+  const current = status.provider.abort_incomplete_multipart_days
+  const [days, setDays] = useState(current == null ? '' : String(current))
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setDays(current == null ? '' : String(current)), [current])
+
+  if (current == null) return null
+  const bucketManaged = ['managed', 'adopted'].includes(status.provider.bucket_state)
+  const value = Number(days)
+  const valid = /^\d+$/.test(days) && value <= 365
+  const canSave = perms.configure && bucketManaged
+
+  const save = async () => {
+    setError(null)
+    setBusy(true)
+    try {
+      await sendRecoveryUpdate(status.vault_id, { abort_incomplete_multipart_days: value })
+      notify.success('Unfinished upload cleanup saved')
+    } catch (e) {
+      setError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 max-w-sm space-y-2">
+      <Field
+        label="Cancel unfinished uploads after (days)"
+        htmlFor={id}
+        hint={
+          !bucketManaged ? 'Requires a managed or adopted bucket.'
+          : !perms.configure ? 'Requires permission to configure the bucket.'
+          : 'The provider discards parts of unfinished uploads after this many days. Use 0 to remove Vaulthalla’s cleanup rule.'
+        }>
+        <Input
+          id={id}
+          type="number"
+          min={0}
+          max={365}
+          step={1}
+          value={days}
+          disabled={!canSave || busy}
+          onChange={e => setDays(e.target.value)}
+        />
+      </Field>
+      <InlineError error={error} />
+      <Button variant="secondary" disabled={!canSave || !valid} loading={busy} onClick={() => void save()}>
+        Save cleanup
+      </Button>
+    </div>
+  )
+}
+
 const ProviderSection = ({ status }: { status: RecoveryStatus }) => {
   const p = status.provider
   const perms = useUpstreamPerms()
@@ -397,6 +454,7 @@ const ProviderSection = ({ status }: { status: RecoveryStatus }) => {
           ['Last checked', timeText(p.checked_at)],
         ]}
       />
+      <MultipartCleanup status={status} />
       {outside ?
         <Notice
           tone="warn"

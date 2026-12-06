@@ -11233,6 +11233,16 @@
           ]
         },
         {
+          "description": "Vault's unfinished upload cleanup setting in days. Zero removes Vaulthalla's rule.",
+          "minimum": 0,
+          "name": "abort_incomplete_multipart_days",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "Other applications' noncurrent-expiry rules (\"id: days\").",
           "items": "string",
           "name": "foreign_noncurrent_rules",
@@ -26096,7 +26106,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb",
+  "models_hash": "3b0e594a37c4278259906c5535358b39630b5a185973090bf68db121bbc2b06f",
   "protocol": {
     "min": 1,
     "version": 1
@@ -86021,6 +86031,15 @@
           ]
         },
         {
+          "description": "1 to 365 days. Zero removes Vaulthalla's cleanup rule.",
+          "minimum": 0,
+          "name": "abort_incomplete_multipart_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
           "description": "0 = no snapshot quota.",
           "minimum": 0,
           "name": "snapshot_quota_bytes",
@@ -87125,5 +87144,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "bc0b83ec49c63c232c7c1a099c7e05fbcd476447ee1f8deaea6bf4d858102b9a"
+  "ws_hash": "9ae164acd7e36479bd2fb82478de55216048e0242d5ed5cefeca2ba74bcb1904"
 }

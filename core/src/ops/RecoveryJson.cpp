@@ -174,6 +174,7 @@ void to_json(nlohmann::json& j, const ProviderVersioningState& v) {
          {"mfa_delete", rjOpt(v.mfa_delete)},
          {"retention_mode", v.retention_mode},
          {"retention_days", rjOpt(v.retention_days)},
+         {"abort_incomplete_multipart_days", rjOpt(v.abort_incomplete_multipart_days)},
          {"foreign_noncurrent_rules", v.foreign_noncurrent_rules},
          {"effective_noncurrent_days", rjOpt(v.effective_noncurrent_days)},
          {"vaulthalla_rules", v.vaulthalla_rules},
@@ -481,6 +482,8 @@ Update updateFromJson(const nlohmann::json& j) {
         }
     }
     if (const auto* r = rjMember(j, "provider_retention")) u.provider_retention = providerRetentionFromJson(*r);
+    u.abort_incomplete_multipart_days = rjUint32(j, "abort_incomplete_multipart_days", 0,
+                                                vh::recovery::kMaxAbortIncompleteMultipartDays);
     u.snapshot_quota_bytes = rjUint(j, "snapshot_quota_bytes");
     if (const auto* alert = rjMember(j, "cost_alert_monthly")) {
         if (!alert->is_string()) throw Invalid("cost_alert_monthly must be a decimal string (e.g. \"25.00\"), not a number");

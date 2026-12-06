@@ -76,6 +76,20 @@ std::vector<std::string> policyForeignIds(const std::vector<padmin::LifecycleRul
     return out;
 }
 
+auto policyOwnedRule(const std::vector<padmin::LifecycleRule>& rules) {
+    return std::ranges::find_if(rules, [](const padmin::LifecycleRule& rule) {
+        return rule.id == lifecycle::kOwnedRuleId && !rule.foreign;
+    });
+}
+
+void policyConfirmAbortDays(const std::vector<padmin::LifecycleRule>& rules, const unsigned int days,
+                            const std::string& bucket) {
+    const auto owned = policyOwnedRule(rules);
+    const auto actual = owned != rules.end() && owned->enabled ? owned->abort_incomplete_multipart_days : std::nullopt;
+    if (actual.value_or(0) != days)
+        throw std::runtime_error("the provider did not keep the unfinished upload cleanup setting on bucket '" + bucket + "'");
+}
+
 }
 
 std::string to_string(const padmin::Versioning v) {
@@ -210,7 +224,8 @@ namespace {
 // GET-merge-PUT-GET of the owned rule's noncurrent days (nullopt: none of ours), placed by `scope`.
 RetentionResult policyApplyNoncurrent(padmin::AdminClient& admin, const std::string& bucket,
                                       const std::optional<unsigned int> days, const bool allowNoncurrent,
-                                      const RuleScope& scope, const VaultView& view, const char* what) {
+                                      const RuleScope& scope, const VaultView& view, const char* what,
+                                      const std::optional<unsigned int> abortDays) {
     if (!allowNoncurrent)
         throw std::invalid_argument("this provider has no object versions: noncurrent-version expiration is not supported");
     const auto config = admin.inspect(bucket);
@@ -219,7 +234,7 @@ RetentionResult policyApplyNoncurrent(padmin::AdminClient& admin, const std::str
                                     "' can't be read with this credential, so Vaulthalla can't set " + what);
 
     const lifecycle::OwnedRuleChange change{
-        .abort_incomplete_multipart_days = std::nullopt,
+        .abort_incomplete_multipart_days = abortDays,
         .expire_current_days = std::nullopt,
         .expire_noncurrent_days = days.value_or(0u),
         .prefix = scope.prefix,
@@ -254,6 +269,7 @@ RetentionResult policyApplyNoncurrent(padmin::AdminClient& admin, const std::str
         }
     if (ours != days || (days && scope.prefix && oursPrefix != scope.prefix))
         throw std::runtime_error("the provider did not keep Vaulthalla's noncurrent retention on bucket '" + bucket + "'");
+    if (abortDays) policyConfirmAbortDays(after, *abortDays, bucket);
     if (!scope.manifest_rule)
         for (const auto& r : after)
             if (r.id == lifecycle::kManifestRuleId)
@@ -265,14 +281,40 @@ RetentionResult policyApplyNoncurrent(padmin::AdminClient& admin, const std::str
 }
 
 RetentionResult applyRetention(padmin::AdminClient& admin, const std::string& bucket, const ProviderRetention& retention,
-                               const bool allowNoncurrent, const RuleScope& scope, const VaultView& view) {
+                               const bool allowNoncurrent, const RuleScope& scope, const VaultView& view,
+                               const std::optional<unsigned int> abortDays) {
     return policyApplyNoncurrent(admin, bucket, retention.indefinite ? std::nullopt : std::make_optional(retention.days),
-                                 allowNoncurrent, scope, view, "the retention");
+                                 allowNoncurrent, scope, view, "the retention", abortDays);
 }
 
 RetentionResult applyLatestOnly(padmin::AdminClient& admin, const std::string& bucket, const RuleScope& scope,
-                                const VaultView& view) {
-    return policyApplyNoncurrent(admin, bucket, kLatestOnlyDays, true, scope, view, "its keep-only-the-latest-version rule");
+                                const VaultView& view, const std::optional<unsigned int> abortDays) {
+    return policyApplyNoncurrent(admin, bucket, kLatestOnlyDays, true, scope, view, "its keep-only-the-latest-version rule",
+                                 abortDays);
+}
+
+bool applyMultipartCleanup(padmin::AdminClient& admin, const std::string& bucket, const unsigned int days,
+                           const std::string& dataPrefix) {
+    const auto before = admin.inspect(bucket);
+    if (!before.lifecycle_readable)
+        throw std::invalid_argument("the lifecycle configuration of bucket '" + bucket + "' can't be read");
+    const auto owned = policyOwnedRule(before.lifecycle);
+    if (days == 0 && (owned == before.lifecycle.end() || !owned->abort_incomplete_multipart_days)) return false;
+    const lifecycle::OwnedRuleChange change{
+        .abort_incomplete_multipart_days = days,
+        .prefix = owned == before.lifecycle.end() ? std::make_optional(dataPrefix) : std::nullopt};
+    const auto result = lifecycle::mergeOwnedRule(before.lifecycle, change, admin.supportsVersioning());
+    if (!result.changed) return false;
+    if (result.destructive)
+        throw std::invalid_argument("setting unfinished upload cleanup would enable an existing expiration rule");
+    admin.putLifecycle(bucket, result.rules);
+    const auto after = admin.inspect(bucket);
+    if (!after.lifecycle_readable)
+        throw std::runtime_error("the provider did not confirm the unfinished upload cleanup setting on bucket '" + bucket + "'");
+    if (policyForeignIds(after.lifecycle) != policyForeignIds(before.lifecycle))
+        throw std::runtime_error("other lifecycle rules changed while setting unfinished upload cleanup on bucket '" + bucket + "'");
+    policyConfirmAbortDays(after.lifecycle, days, bucket);
+    return true;
 }
 
 // ---- disclosure token ----------------------------------------------------------------------------------------------

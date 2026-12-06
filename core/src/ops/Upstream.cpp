@@ -9,6 +9,7 @@
 #include "db/query/upstream/Binding.hpp"
 #include "db/query/upstream/Bucket.hpp"
 #include "db/query/upstream/Subscription.hpp"
+#include "db/query/recovery/Policy.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
@@ -788,6 +789,8 @@ ProvisionTicket beginProvision(const Actor& actor, const unsigned int apiKeyId, 
                           ? std::string(padmin::kB2EventsUnsupported)
                           : "event-driven sync supports AWS S3 and Cloudflare R2 vaults only");
     if (req.lifecycle) {
+        if (req.lifecycle->abort_incomplete_multipart_days.value_or(0) > vh::recovery::kMaxAbortIncompleteMultipartDays)
+            throw Invalid("unfinished multipart upload cleanup must be 1..365 days or 0 to turn it off");
         if (req.lifecycle->expire_noncurrent_days && *req.lifecycle->expire_noncurrent_days > 0 && !aws)
             throw Invalid("this provider has no object versions: noncurrent-version expiration is not supported");
         const auto preview = mapped([&] { return lifecycle::mergeOwnedRule({}, toChange(*req.lifecycle), aws); });
@@ -872,16 +875,34 @@ std::vector<std::string> finishProvision(const Actor& actor, const ProvisionTick
         return warnings;
     }
     const provision::Lease lease{.row = *row, .token = ticket.operation_token, .created = ticket.created};
-    if (!provision::complete(lease, vaultId)) warnings.emplace_back("another provisioning attempt took the bucket over");
+    if (!provision::complete(lease, vaultId)) {
+        warnings.emplace_back("another provisioning attempt took the bucket over");
+        return warnings;
+    }
 
     const auto id = row->identity();
-    if (req.lifecycle) {
+    const bool newBucket = ticket.created || req.mode == BucketMode::CreateOrAdoptEmpty;
+    auto lifecycle = req.lifecycle;
+    if (newBucket && (id.provider == "aws-s3" || id.provider == "cloudflare-r2") &&
+        rbac::resolver::Admin::has<UpPerm>({.user = actor, .permission = UpPerm::Configure})) {
+        if (!lifecycle) lifecycle.emplace();
+        if (!lifecycle->abort_incomplete_multipart_days)
+            lifecycle->abort_incomplete_multipart_days = vh::recovery::kDefaultAbortIncompleteMultipartDays;
+    }
+    if (lifecycle) {
         try {
             auto key = findKey(ticket.api_key_id);
             auto client = adminClient(key);
-            (void)applyLifecycle(*client, *key, row->bucket, *req.lifecycle);
+            (void)applyLifecycle(*client, *key, row->bucket, *lifecycle);
+            if (lifecycle->abort_incomplete_multipart_days &&
+                *lifecycle->abort_incomplete_multipart_days != vh::recovery::kDefaultAbortIncompleteMultipartDays) {
+                auto policy = db::query::recovery::Policy::get(vaultId);
+                policy.abort_incomplete_multipart_days = *lifecycle->abort_incomplete_multipart_days;
+                policy.updated_by = actor->id;
+                db::query::recovery::Policy::upsert(policy);
+            }
             auditRecord(actor, "lifecycle.set", id, ticket.api_key_id, vaultId, bmodel::AuditOutcome::Ok,
-                        {{"patch", patchJson(*req.lifecycle)}});
+                        {{"patch", patchJson(*lifecycle)}});
         } catch (const std::exception& e) {
             warnings.push_back(std::string("the lifecycle rule was not applied: ") + e.what());
             auditRecord(actor, "lifecycle.set", id, ticket.api_key_id, vaultId, bmodel::AuditOutcome::Failed, {{"error", e.what()}});

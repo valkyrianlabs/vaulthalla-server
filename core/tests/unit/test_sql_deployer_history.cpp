@@ -1742,6 +1742,8 @@ TEST_F(SqlDeployerHistoryDb, B2ProviderVersioningMigration156IsAdditiveAndIdempo
         const std::string file = "156_b2_provider_versioning.sql";
         txn.exec("ALTER TABLE s3_gateway_upstream_profile DROP COLUMN IF EXISTS versioning");
         txn.exec("ALTER TABLE upstream_bucket DROP CONSTRAINT IF EXISTS upstream_bucket_noncurrent_retention_check");
+        // The test database may already hold B2 fixtures from suites that ran on the current schema.
+        txn.exec("UPDATE upstream_bucket SET noncurrent_retention_mode = 'unset' WHERE noncurrent_retention_mode = 'latest'");
         txn.exec("ALTER TABLE upstream_bucket ADD CONSTRAINT upstream_bucket_noncurrent_retention_check "
                  "CHECK ((noncurrent_retention_mode = 'days' AND noncurrent_retention_days BETWEEN 1 AND 36500) "
                  "OR (noncurrent_retention_mode IN ('unset', 'indefinite') AND noncurrent_retention_days IS NULL))");
@@ -1801,6 +1803,33 @@ TEST_F(SqlDeployerHistoryDb, B2ProviderVersioningMigration156IsAdditiveAndIdempo
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());
         ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+    });
+}
+
+TEST_F(SqlDeployerHistoryDb, MultipartCleanupMigration181DefaultsExistingPoliciesWithoutResettingOverrides) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "181_vault_multipart_cleanup.sql";
+        txn.exec("ALTER TABLE vault_recovery_policy DROP COLUMN IF EXISTS abort_incomplete_multipart_days");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('migration_181_owner', 'x') "
+                                    "RETURNING id").one_field_ref().as<int>();
+        const auto vault = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES "
+                                    "('migration_181', $1, 's3', 'migration_181', gen_random_uuid()) RETURNING id",
+                                    pqxx::params{owner}).one_field_ref().as<int>();
+        txn.exec("INSERT INTO vault_recovery_policy (vault_id, mode) VALUES ($1, 'local_snapshots')", pqxx::params{vault});
+
+        const auto report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir());
+        EXPECT_TRUE(applied(report, file));
+        const auto policy = [&] {
+            return txn.exec("SELECT abort_incomplete_multipart_days, mode FROM vault_recovery_policy WHERE vault_id = $1",
+                            pqxx::params{vault});
+        };
+        EXPECT_EQ(policy().one_row_ref()[0].as<int>(), 7);
+        EXPECT_EQ(policy().one_row_ref()[1].as<std::string>(), "local_snapshots");
+        txn.exec("UPDATE vault_recovery_policy SET abort_incomplete_multipart_days = 0 WHERE vault_id = $1",
+                 pqxx::params{vault});
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(policy().one_row_ref()[0].as<int>(), 0);
     });
 }
 

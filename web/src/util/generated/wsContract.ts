@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'bc0b83ec49c63c232c7c1a099c7e05fbcd476447ee1f8deaea6bf4d858102b9a'
+export const WS_CONTRACT_HASH = '9ae164acd7e36479bd2fb82478de55216048e0242d5ed5cefeca2ba74bcb1904'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '788ffc9c721abc0645024d2734205a17ae4040951725d56d48475f417cee0beb'
+export const WS_MODELS_HASH = '3b0e594a37c4278259906c5535358b39630b5a185973090bf68db121bbc2b06f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1731,6 +1731,7 @@ export interface WsModels {
     mfa_delete: boolean | null
     retention_mode: string
     retention_days: number | null
+    abort_incomplete_multipart_days?: number | null
     foreign_noncurrent_rules: string[]
     effective_noncurrent_days: number | null
     vaulthalla_rules: string[]
@@ -11188,6 +11189,7 @@ export interface WsContract {
       vault_id: number
       mode?: 'off' | 'local_snapshots' | 'provider_versioning'
       provider_retention?: string | number | { indefinite?: boolean; days?: number | null } | null
+      abort_incomplete_multipart_days?: number
       snapshot_quota_bytes?: number
       cost_alert_monthly?: string
       local_versioning?: {
