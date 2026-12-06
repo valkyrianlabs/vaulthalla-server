@@ -5,6 +5,7 @@
 #include "sync/model/Conflict.hpp"
 #include "sync/model/Baseline.hpp"
 #include "fs/model/File.hpp"
+#include "fs/Filesystem.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
@@ -47,6 +48,9 @@ std::vector<Action> Planner::build(
 
         if (auto it = ctx->localMap.find(k.rel); it != ctx->localMap.end()) L = it->second;
         if (auto it = ctx->s3Map.find(k.rel);    it != ctx->s3Map.end())    R = it->second;
+
+        // Legacy HTTP lanes have a catalogued working file until the final rename. It is never a sync action.
+        if ((L && vh::fs::isUploadStagingName(L->name)) || (R && vh::fs::isUploadStagingName(R->name))) continue;
 
         if (L && !R) {
             // The remote side of an open conflict went away: there is nothing left to decide between.

@@ -124,7 +124,7 @@ namespace vh::sync {
         // ########### File Operations #############
         // ##########################################
 
-        void upload(const std::shared_ptr<fs::model::File> &file);
+        void upload(const std::shared_ptr<fs::model::File> &file, bool absentFromRemoteIndex = false);
 
         void download(const std::shared_ptr<fs::model::File> &file, bool freeAfterDownload = false);
 

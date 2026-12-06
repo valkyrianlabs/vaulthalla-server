@@ -108,6 +108,9 @@ namespace vh::storage {
         void removeRemoteKey(const std::string &key, const std::filesystem::path &rel_path) const;
 
         void upload(const std::shared_ptr<vh::fs::model::File> &f) const;
+        // Recover a transparent upload whose recorded version is absent from the cached remote index.
+        [[nodiscard]] bool matchesPublishedUpload(const std::shared_ptr<vh::fs::model::File> &f,
+                                                  const std::string &expectedETag) const;
 
         void upload(const std::shared_ptr<vh::fs::model::File> &f, const std::vector<uint8_t> &buffer,
                     bool isCiphertext = true) const;
@@ -400,6 +403,8 @@ namespace vh::storage {
                         const std::filesystem::path &source, uint64_t size) const;
         void putContent(const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
                         const std::vector<uint8_t> &bytes) const;
+        void putPlaintext(const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
+                          PlaintextReader &source) const;
         // Sets the controller's opaque_v1 request policy from the vault's layout (constructors, test seams).
         void applyLayoutPolicy() const;
 

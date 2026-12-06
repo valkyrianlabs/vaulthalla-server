@@ -64,7 +64,7 @@ void Executor::dispatch(const std::shared_ptr<Cloud>& ctx, const model::Action& 
         ctx->ensureDirectoriesFromRemote(); // extracted shared function
         return;
     case model::ActionType::Upload:
-        ctx->upload(action.local);
+        ctx->upload(action.local, !action.remote);
         return;
     case model::ActionType::Download:
         // if cache mode sets freeAfterDownload, forward it

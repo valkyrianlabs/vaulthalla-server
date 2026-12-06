@@ -759,6 +759,21 @@ TEST(S3VersionedFake, AFailedMultipartPartAbortsAndThrowsForBuffersAndFiles) {
     EXPECT_FALSE(abortFails.current("big.bin"));
 }
 
+TEST(S3VersionedFake, AShortMultipartSourceCannotPublishAPrefix) {
+    VersionedBucket bucket(Versioning::Enabled);
+    bucket.seed("replace.bin", "previous version");
+    const auto read = [](const uint64_t offset, const std::span<uint8_t> out) -> std::size_t {
+        if (offset != 0) return 0;
+        std::ranges::fill(out, uint8_t{'a'});
+        return out.size();
+    };
+    EXPECT_THROW(bucket.uploadMultipart("replace.bin", 10, 4, {}, read), std::runtime_error);
+    ASSERT_EQ(1u, bucket.history("replace.bin").size());
+    EXPECT_EQ(bytesOf("previous version"), bucket.current("replace.bin")->body);
+    EXPECT_EQ(0u, bucket.openUploads());
+    EXPECT_EQ(2u, bucket.counters().put) << "initiation and one part, with no completion";
+}
+
 TEST(S3VersionedFake, ListObjectVersionsPaginatesWithoutDownloading) {
     VersionedBucket bucket(Versioning::Enabled);
     std::vector<std::string> expected;

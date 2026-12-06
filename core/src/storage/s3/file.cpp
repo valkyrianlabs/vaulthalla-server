@@ -20,52 +20,22 @@ void Controller::uploadLargeObject(const std::filesystem::path& key,
 const std::filesystem::path& filePath,
 const uintmax_t partSize,
 const RequestOptions& options) const {
-    resetLastPutOutcome();   // set by completeMultipartUpload; an aborted upload leaves it empty
-    std::ifstream file(filePath, std::ios::binary);
-    if (!file) throw std::runtime_error("Failed to open file for large upload: " + filePath.string());
+    resetLastPutOutcome();
+    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
+    const auto end = file.tellg();
+    if (end <= 0 || !file.seekg(0))
+        throw std::runtime_error("Failed to open nonempty multipart source: " + filePath.string());
 
-    const std::string uploadId = initiateMultipartUpload(key, options);
-    if (uploadId.empty()) throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
-
-    std::vector<std::string> etags;
-    int partNo = 1;
-    std::string partError;   // set when a part fails: the upload is aborted and this call throws
-
-    while (file) {
-        std::string part(partSize, '\0');
-        file.read(&part[0], static_cast<std::streamsize>(partSize));
-        std::streamsize bytesRead = file.gcount();
-        if (bytesRead <= 0) break;
-
-        part.resize(static_cast<size_t>(bytesRead));
-
-        std::string etag;
-        try { uploadPart(key, uploadId, partNo++, part, etag); }
-        catch (const std::exception& e) {
-            log::Registry::cloud()->error("[S3Provider] uploadLargeObject failed to upload part {}: {}", partNo - 1, e.what());
-            partError = fmt::format("part {}: {}", partNo - 1, e.what());
-            break;
+    const auto size = static_cast<uint64_t>(end);
+    uploadMultipart(key, size, partSize, options, [&](const uint64_t offset, const std::span<uint8_t> out) {
+        file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        const auto got = static_cast<std::size_t>(file.gcount());
+        if (got == out.size() && offset + got == size) {
+            if (file.peek() != std::char_traits<char>::eof() || file.bad())
+                throw std::runtime_error("Multipart source changed size during upload");
         }
-        etags.push_back(std::move(etag));
-    }
-
-    if (!partError.empty() || etags.empty()) {
-        try {
-            abortMultipartUpload(key, uploadId);
-        } catch (const std::exception& e) {
-            log::Registry::cloud()->error(
-                "[S3Provider] uploadLargeObject failed to abort multipart upload for {}: uploadId={}",
-                key.string(), uploadId);
-            log::Registry::cloud()->error(e.what());
-            throw std::runtime_error("Failed to abort multipart upload after part upload failure");
-        }
-        // An aborted upload stored nothing: a part failure must reach the caller, never read as an upload.
-        if (!partError.empty())
-            throw std::runtime_error("Multipart upload of " + key.string() + " failed at " + partError);
-        return;
-    }
-
-    return completeMultipartUpload(key, uploadId, etags);
+        return got;
+    });
 }
 
 void Controller::uploadObject(const std::filesystem::path& key, const std::filesystem::path& filePath) const {
