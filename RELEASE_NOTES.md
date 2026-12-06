@@ -1,5 +1,17 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.34.0 -->
+## 1.34.0 — Reliable bulk uploads and S3 sync
+
+_Released 2026-12-06_
+
+- S3 sync streams large plaintext uploads from authenticated vault files in bounded parts. It can reuse a confirmed
+  upload after an interrupted sync pass and keeps temporary HTTP upload files out of the remote sync plan.
+
+### Sync
+
+- Bulk uploads and filesystem changes share a short sync delay per vault. Resumable uploads request sync when the session finishes, with periodic checkpoints during long sessions. A sync already underway can finish before the next pass starts.
+
 <!-- vl-release:entry version=1.33.1 -->
 ## 1.33.1 — The macOS server package for this release line
 

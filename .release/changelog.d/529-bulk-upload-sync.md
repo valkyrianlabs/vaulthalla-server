@@ -1,1 +1,0 @@
-- Coalesce background sync requests per vault and resumable upload session. Keep regular pass retries on their backoff schedule and publish sync events after their database identity is committed.
