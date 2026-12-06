@@ -1,29 +1,7 @@
 name: macOS
-# Builds core/ on Apple Silicon with Homebrew deps and runs vh_unit_tests without a database, as Linux CI does: the
-# DB-backed suites skip (no VH_TEST_DB_*). They are manual validation (`make test`, tools/macos/test-db.sh), never CI:
-# a Postgres cluster plus ~850 DB cases took ~10 of the job's minutes on hosted Macs. On manual dispatch it also
-# builds the installer package (tools/macos/pkg/) as an artifact. Runs in parallel with the Linux CI (ci/run-ci
-# containers, self-hosted runners); nothing here publishes (release.yml does).
-# Failures are real, never masked.
+# On-demand Server validation on Apple Silicon. A regular dispatch runs the database-free native tests and
+# rehearses the installer. The release workflow builds and publishes the shipping macOS package separately.
 on:
-  pull_request:
-    paths:
-      - 'core/**'
-      - 'meson*'
-      - 'subprojects/**'
-      - 'tools/macos/**'
-      - 'deploy/launchd/**'
-      - '.github/workflows/macos.yml'
-  push:
-    branches:
-      - main
-    paths:
-      - 'core/**'
-      - 'meson*'
-      - 'subprojects/**'
-      - 'tools/macos/**'
-      - 'deploy/launchd/**'
-      - '.github/workflows/macos.yml'
   workflow_dispatch:
     inputs:
       publish_test:
@@ -40,7 +18,6 @@ permissions:
 
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # ccache (meson uses it when it's on PATH at setup). The unity test objects use a precompiled header: clang's PCH
@@ -56,39 +33,14 @@ env:
   HOMEBREW_NO_ENV_HINTS: '1'
 
 jobs:
-  # Pushes to main skip the build when the merged pull request's run of this workflow already built and tested the
-  # exact tree (the Linux CI's gate, .github/scripts/ci_gate.py, pointed at this workflow). Direct pushes build.
-  gate:
-    name: Decide whether this push needs CI
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    outputs:
-      run: ${{ steps.decide.outputs.run }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github/scripts
-      - id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_GATE_WORKFLOW: macos.yml
-          CI_GATE_JOB: Build and unit tests (macOS arm64)
-        run: python3 .github/scripts/ci_gate.py
-
   build-and-test:
     name: Build and unit tests (macOS arm64)
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.outputs.run != 'false' }}
+    if: ${{ !inputs.upload_check }}
     # GitHub-hosted Apple Silicon on macOS 27 (the `xcode-27` image, public preview; there is no macos-27 label yet),
     # matching the maintainer's macOS 27 hosts. macos-26 is the fallback label if the preview image misbehaves.
     # Self-hosted Tart VMs on the Mac Studio when the org variable CI_MACOS_RUNNER is set
-    # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't, and always for fork PRs.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'xcode-27' || fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
+    # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't.
+    runs-on: ${{ fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
     timeout-minutes: 90
     continue-on-error: false
     defaults:
@@ -168,11 +120,10 @@ jobs:
   # workflow by hand (Actions > macOS > Run workflow) to rehearse a package from any branch.
   package:
     name: Installer package (macOS arm64)
-    needs: gate
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.upload_check }}
+    if: ${{ !inputs.upload_check }}
     # Self-hosted Tart VMs on the Mac Studio when the org variable CI_MACOS_RUNNER is set
-    # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't, and always for fork PRs.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'xcode-27' || fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
+    # ('["self-hosted","macOS","ARM64","vl-macos"]'); GitHub-hosted xcode-27 when it isn't.
+    runs-on: ${{ fromJSON(vars.CI_MACOS_RUNNER || '"xcode-27"') }}
     timeout-minutes: 90
     defaults:
       run:
@@ -278,7 +229,7 @@ jobs:
   pkg-publish-rehearsal:
     name: Apthalla publish (rehearsal package)
     needs: package
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_test && needs.package.result == 'success'
+    if: inputs.publish_test && needs.package.result == 'success'
     runs-on: [self-hosted, Linux, X64, vps-ci]
     defaults:
       run:
@@ -304,7 +255,7 @@ jobs:
   # larger than a real one: no build.
   pkg-upload-check:
     name: Apthalla upload check (dummy package)
-    if: github.event_name == 'workflow_dispatch' && inputs.upload_check
+    if: inputs.upload_check
     runs-on: [self-hosted, Linux, X64, vps-ci]
     defaults:
       run:

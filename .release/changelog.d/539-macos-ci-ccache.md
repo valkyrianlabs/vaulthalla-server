@@ -1,1 +1,2 @@
 - Use a job-local compiler cache on self-hosted macOS CI runners.
+- Run Server macOS validation and installer rehearsals through workflow dispatch.

@@ -1,1 +1,2 @@
 - Self-hosted macOS CI builds keep the compiler cache inside each job, avoiding large archive transfers.
+- Server macOS tests and installer rehearsals run on demand. Server releases still build the macOS installer automatically.

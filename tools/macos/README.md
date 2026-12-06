@@ -32,7 +32,7 @@ meson test -C build-macos --print-errorlogs
 tools/macos/test-db.sh down             # stops the cluster and deletes its directory
 ```
 
-CI uses the same scripts: `.github/workflows/macos.yml` (GitHub-hosted `macos-26`, arm64).
+The on-demand `macOS` Actions workflow uses the same scripts for native tests and an installer rehearsal.
 
 To bump PDFium, edit the four pin values at the top of `fetch-pdfium.sh`. The tag and digest come from
 `gh release view chromium/<branch> -R bblanchon/pdfium-binaries --json assets`. The version must stay
