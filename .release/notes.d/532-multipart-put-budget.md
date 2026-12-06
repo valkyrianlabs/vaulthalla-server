@@ -1,1 +1,0 @@
-- Large files on S3-compatible remotes get a request budget based on their size. Sync can retry a part in place if the connection drops.

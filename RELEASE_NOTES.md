@@ -1,5 +1,14 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.34.1 -->
+## 1.34.1 — Reliable large-file sync
+
+_Released 2026-12-06_
+
+- Large files on S3-compatible remotes get a request budget based on their size. Sync can retry a part in place if the connection drops.
+
+- Paired Desktop clients can check whether their account can duplicate a file or folder before offering the action.
+
 <!-- vl-release:entry version=1.34.0 -->
 ## 1.34.0 — Reliable bulk uploads and S3 sync
 

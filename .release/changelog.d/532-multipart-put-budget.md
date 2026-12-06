@@ -1,1 +1,0 @@
-- Count multipart requests in sync estimates and give each upload its own size-based limit with three part retries.

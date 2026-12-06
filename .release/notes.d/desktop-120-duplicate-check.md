@@ -1,1 +1,0 @@
-- Paired Desktop clients can check whether their account can duplicate a file or folder before offering the action.

@@ -1,3 +1,12 @@
+vaulthalla (1.34.1-1) unstable; urgency=high
+
+  * Count multipart requests in sync estimates and give each upload its own
+    size-based limit with three part retries.
+  * Add a read-only WebSocket check for planning and authorizing same-folder
+    copies.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Sun, 06 Dec 2026 16:52:02 +0000
+
 vaulthalla (1.34.0-1) unstable; urgency=high
 
   * Coalesce background sync requests per vault and resumable upload session.

@@ -1,1 +1,0 @@
-- Add a read-only WebSocket check for planning and authorizing same-folder copies.
