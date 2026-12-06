@@ -334,6 +334,16 @@ json Storage::copy(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
+json Storage::checkDuplicate(const json& payload, const std::shared_ptr<Session>& session) try {
+    const auto vaultId = payload.at("vault_id").get<uint32_t>();
+    const auto from = std::filesystem::path(payload.at("from").get<std::string>());
+    const auto to = std::filesystem::path(payload.at("to").get<std::string>());
+    vh::ops::fs::checkDuplicate(session ? session->user : nullptr, vaultId, from, to);
+    return {{"from", from.string()}, {"to", to.string()}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
 json Storage::metadata(const json& payload, const std::shared_ptr<Session>& session) try {
     if (session && session->isShareMode())
         return shareMetadataResponse(payload, session, ShareReadPathStyle::Native);

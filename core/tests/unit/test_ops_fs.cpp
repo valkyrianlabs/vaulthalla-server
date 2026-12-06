@@ -237,6 +237,21 @@ TEST_F(OpsFsDbTest, ThePermissionCheckIsInsideTheOp) {
     EXPECT_FALSE(exists("/locked/x"));
 }
 
+TEST_F(OpsFsDbTest, DuplicateCheckUsesCopyPermissionsWithoutMakingAChange) {
+    const auto actor = powerUser();
+    const auto directoryId = entry("/src/dir")->id;
+    EXPECT_NO_THROW(ops::fs::checkDuplicate(actor, vaultId, "/src/dir", "/src/dir copy"));
+    EXPECT_FALSE(exists("/src/dir copy"));
+    EXPECT_FALSE(lastOperation(directoryId));
+
+    const auto noChildCopy = powerUserDenied({"vault.fs.files.copy"}, "/src/dir/inner.txt");
+    EXPECT_THROW(ops::fs::checkDuplicate(noChildCopy, vaultId, "/src/dir", "/src/dir copy"), ops::Denied);
+    const auto noDestination = powerUserDenied({"vault.fs.files.upload"}, "/src/a copy.txt");
+    EXPECT_THROW(ops::fs::checkDuplicate(noDestination, vaultId, "/src/a.txt", "/src/a copy.txt"), ops::Denied);
+    EXPECT_THROW(ops::fs::checkDuplicate(actor, vaultId, "/src/a.txt", "/open/a copy.txt"), ops::Invalid);
+    EXPECT_FALSE(exists("/src/a copy.txt"));
+}
+
 TEST_F(OpsFsDbTest, CommitsANewFileFromSealedBytes) {
     const auto actor = powerUser();
     const auto calls = std::make_shared<int>(0);

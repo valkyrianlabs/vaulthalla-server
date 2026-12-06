@@ -130,6 +130,7 @@ std::vector<WsEffect> effectTable() {
         {"fs.download.start", "read"},
         {"fs.entry.copy", "write"},
         {"fs.entry.delete", "destructive"},
+        {"fs.entry.duplicate.check", "read"},
         {"fs.entry.move", "write"},
         {"fs.entry.rename", "write"},
         {"fs.list", "read"},

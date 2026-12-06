@@ -94,6 +94,10 @@ void rename(const Actor& actor, uint32_t vaultId, const std::filesystem::path& f
 // `operations`, audited fs.copy.
 void copy(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to);
 
+// Read-only authorization and planning for a same-folder copy. The copy still authorizes again when requested.
+void checkDuplicate(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from,
+                    const std::filesystem::path& to);
+
 // fs.entry.delete: Delete at `path`. Files go to the trash (local versioning keeps their last generation), folders
 // and symlinks are deleted (vh::fs::Filesystem::remove). Audited fs.delete.
 void remove(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);

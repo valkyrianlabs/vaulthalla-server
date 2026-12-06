@@ -519,7 +519,7 @@ void copyBackingBytes(const std::filesystem::path& from, const std::filesystem::
 
 } // namespace
 
-int Filesystem::copyImpl(const CopyContext& ctx) {
+int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
     const auto& from = ctx.from;
     const auto& to = ctx.to;
     const auto& cache = runtime::Deps::get().fsCache;
@@ -624,6 +624,7 @@ int Filesystem::copyImpl(const CopyContext& ctx) {
     // 2. Authorize every entry before anything is written. A refusal propagates as thrown.
     if (ctx.authorize)
         for (const auto& item : items) ctx.authorize(*item.source, item.to);
+    if (checkOnly) return 0;
 
     const auto cleanup = [&items] {
         if (items.empty()) return;
@@ -1333,7 +1334,8 @@ void Filesystem::remove(const std::filesystem::path& path, const unsigned int us
     pending.run([&] { removeImpl(path, userId); });
 }
 
-int Filesystem::copy(const CopyContext& ctx) {
+int Filesystem::copy(const CopyContext& ctx, const bool checkOnly) {
+    if (checkOnly) return copyImpl(ctx, true);
     const auto engine = ctx.engine ? ctx.engine : filesystemEngineOf(storageManager_, ctx.from);
     const auto person = engine && engine->vault ? filesystemPersonOf(ctx.userId) : nullptr;
     if (!person) return copyImpl(ctx);

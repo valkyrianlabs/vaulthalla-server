@@ -302,14 +302,15 @@ namespace vh::storage {
     }
 
     void Engine::copy(const fs::path &from, const fs::path &to, const unsigned int userId,
-                      const std::function<void(const vh::fs::model::Entry &, const fs::path &)> &authorize) {
+                      const std::function<void(const vh::fs::model::Entry &, const fs::path &)> &authorize,
+                      const bool checkOnly) {
         const auto err = Filesystem::copy({
             .from = vaultPathToFusePath(from),
             .to = vaultPathToFusePath(to),
             .userId = userId,
             .engine = shared_from_this(),
             .authorize = authorize
-        });
+        }, checkOnly);
         if (!err) return;
 
         const auto reason = [&]() -> std::string {

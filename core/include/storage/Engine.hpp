@@ -72,7 +72,8 @@ namespace vh::storage {
         // source entry and its destination FUSE path before anything is written, and throws to refuse
         // (fs::Filesystem::copy). Throws std::runtime_error naming the reason on any other failure.
         void copy(const fs::path &from, const fs::path &to, unsigned int userId,
-                  const std::function<void(const vh::fs::model::Entry &source, const fs::path &destination)> &authorize = {});
+                  const std::function<void(const vh::fs::model::Entry &source, const fs::path &destination)> &authorize = {},
+                  bool checkOnly = false);
 
         void remove(const fs::path &rel_path, unsigned int userId) const;
 

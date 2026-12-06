@@ -154,7 +154,7 @@ public:
     // Refuses before writing anything: -ENOENT/-EEXIST, -EXDEV (other vault), -EINVAL (into itself, or a symlink
     // whose target would leave the vault), -ENOSPC (the vault's quota), -ENODATA (remote content unavailable).
     // On a failure after that, nothing of the copy is left. Exceptions from ctx.authorize propagate.
-    static int copy(const CopyContext& ctx);
+    static int copy(const CopyContext& ctx, bool checkOnly = false);
     static void remove(const std::filesystem::path& path, unsigned int userId);
     // Moves an entry (with everything under it) within one vault. Nothing changes on a refusal or a failure: -ENOENT,
     // -EXDEV (other vault), -EINVAL (into itself), -EBUSY (a vault root), -EEXIST (destination taken, NoReplace).
@@ -196,7 +196,7 @@ private:
     // pending change (mirror::submit::Local: applied here at once, submitted to the vault's core), unless a caller
     // above it (ops::fs) already does.
     static int mkdirImpl(const MkdirContext& ctx);
-    static int copyImpl(const CopyContext& ctx);
+    static int copyImpl(const CopyContext& ctx, bool checkOnly = false);
     static int renameImpl(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
                           const std::shared_ptr<identities::User>& user, std::shared_ptr<storage::Engine> engine,
                           RenameMode mode);

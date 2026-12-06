@@ -228,6 +228,19 @@ void requireTransferEndpoints(const EnginePtr& engine, const std::filesystem::pa
     if (!existsAt(engine, parent)) throw NotFound("destination folder does not exist: " + parent.string());
 }
 
+vh::fs::CopyAuthorizer copyAuthorizer(const Actor& actor, const EnginePtr& engine) {
+    return [actor, engine](const vh::fs::model::Entry& source, const std::filesystem::path& destinationFuse) {
+        const auto destination = engine->fusePathToVaultPath(destinationFuse);
+        require(actor, engine, source.path, FsAction::Copy,
+                "Permission denied: User does not have copy permission for " + source.path.string());
+        if (!source.isDirectory())
+            require(actor, engine, source.path, FsAction::Read,
+                    "Permission denied: User does not have read permission for " + source.path.string());
+        require(actor, engine, destination, vh::rbac::fs::placement::createAction(source),
+                "Permission denied: User cannot create " + destination.string() + " in the vault");
+    };
+}
+
 // The engine reports a taken destination (EEXIST) and a folder moved or copied into itself (EINVAL) with the same
 // untyped error as a fault. Once it has failed (nothing changed), tell those refusals apart and rethrow them typed,
 // with the engine's text unchanged; anything else (an ops refusal from the copy authorizer included) as it was.
@@ -330,23 +343,9 @@ void copy(const Actor& actor, const uint32_t vaultId, const std::filesystem::pat
         return;
     }
 
-    // Every copied entry passes the checks a single one would (#167), before anything is written: Copy on the source,
-    // Read on a source file (the copy is readable wherever it lands, so it must not route around a download deny),
-    // and creating it at the destination: Write for a file or symlink (as an upload), Touch for a folder (as mkdir).
-    const auto authorize = [&](const vh::fs::model::Entry& source, const std::filesystem::path& destinationFuse) {
-        const auto destination = engine->fusePathToVaultPath(destinationFuse);
-        require(actor, engine, source.path, FsAction::Copy,
-                "Permission denied: User does not have copy permission for " + source.path.string());
-        if (!source.isDirectory())
-            require(actor, engine, source.path, FsAction::Read,
-                    "Permission denied: User does not have read permission for " + source.path.string());
-        require(actor, engine, destination, source.isDirectory() ? FsAction::Touch : FsAction::Write,
-                "Permission denied: User cannot create " + destination.string() + " in the vault");
-    };
-
     auto operation = startOperation(engine, from, to, actor->id, SyncOperation::Op::Copy);
     try {
-        engine->copy(from, to, actor->id, authorize);
+        engine->copy(from, to, actor->id, copyAuthorizer(actor, engine));
         finishOperation(operation, SyncOperation::Status::Success);
         auditFs(actor, engine, "fs.copy", "copied", entryIdAt(engine, from),
                 {{"copy_entry_id", entryIdAt(engine, to).value_or(0)}});
@@ -355,6 +354,29 @@ void copy(const Actor& actor, const uint32_t vaultId, const std::filesystem::pat
         rethrowTransferRefusal(engine, from, to, e);
     }
     syncSoon(vaultId);
+}
+
+void checkDuplicate(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& from,
+                    const std::filesystem::path& to) {
+    requireActor(actor);
+    if (!from.is_absolute() || !to.is_absolute() || !from.has_filename() || !to.has_filename() ||
+        from != from.lexically_normal() || to != to.lexically_normal() || from == to ||
+        from.parent_path() != to.parent_path())
+        throw Invalid("A duplicate needs a new name in the same folder");
+    const auto engine = engineFor(vaultId);
+    require(actor, engine, from.parent_path(), FsAction::List, "Your account cannot list this folder");
+    require(actor, engine, from, FsAction::Lookup, "Your account cannot access this item");
+    require(actor, engine, from, FsAction::Copy, "Your account cannot copy this item");
+    vh::mirror::access::requireWritable(vaultId, "duplicate");
+    requireTransferEndpoints(engine, from, to);
+
+    try {
+        engine->copy(from, to, actor->id, copyAuthorizer(actor, engine), true);
+    } catch (const Denied&) {
+        throw Denied("Your account cannot copy the whole item or create its duplicate here");
+    } catch (const std::exception& e) {
+        rethrowTransferRefusal(engine, from, to, e);
+    }
 }
 
 void remove(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
