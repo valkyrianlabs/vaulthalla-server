@@ -108,6 +108,8 @@ namespace vh::storage {
         void removeRemoteKey(const std::string &key, const std::filesystem::path &rel_path) const;
 
         void upload(const std::shared_ptr<vh::fs::model::File> &f) const;
+        [[nodiscard]] static uint64_t uploadPutRequests(uint64_t storedSize, bool encryptedUpstream);
+        [[nodiscard]] uint64_t uploadPutRequests(const std::shared_ptr<vh::fs::model::File> &f) const;
         // Recover a transparent upload whose recorded version is absent from the cached remote index.
         [[nodiscard]] bool matchesPublishedUpload(const std::shared_ptr<vh::fs::model::File> &f,
                                                   const std::string &expectedETag) const;

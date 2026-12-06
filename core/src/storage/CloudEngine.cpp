@@ -136,6 +136,14 @@ namespace {
         if (!engine.paths) return file->backing_path;
         return engine.paths->absPath(file->backing_path, PathType::BACKING_ROOT);
     }
+
+    uint64_t uploadPartSize(const uint64_t size, const bool encryptedUpstream) {
+        const uint64_t formatPartSize = vl::vaultfmt::keys::partSizeFor(size);
+        // Large transparent transfers use fewer requests while keeping the buffer for each part bounded.
+        // Encrypted objects retain the format's part sizing for deterministic layout migration ETags.
+        return !encryptedUpstream && size >= (uint64_t{1} << 30)
+            ? std::max(formatPartSize, uint64_t{64} << 20) : formatPartSize;
+    }
 }
 
 std::unordered_map<std::string, std::string> CloudEngine::getMetaMapFromFile(const std::shared_ptr<File>& f) const {
@@ -171,6 +179,19 @@ CloudEngine::CloudEngine(const std::shared_ptr<vh::vault::model::S3Vault>& vault
     if (s3Provider_ && vault) s3Provider_->setUsageVault(vault->id);
     applyLayoutPolicy();
     if (vault) remote_access::refresh(vault->id);
+}
+
+uint64_t CloudEngine::uploadPutRequests(const uint64_t storedSize, const bool encryptedUpstream) {
+    if (storedSize < s3::Controller::MIN_PART_SIZE) return 1;
+    return vl::vaultfmt::keys::partCountFor(storedSize, uploadPartSize(storedSize, encryptedUpstream)) + 2;
+}
+
+uint64_t CloudEngine::uploadPutRequests(const std::shared_ptr<File>& f) const {
+    if (!s3Vault()->encrypt_upstream) return uploadPutRequests(f->size_bytes, false);
+    std::error_code error;
+    const auto backingSize = fs::file_size(resolvedBackingPath(*this, f), error);
+    const auto storedSize = error || backingSize == 0 ? vh::vault::content::newSealedSize(f->size_bytes) : backingSize;
+    return uploadPutRequests(storedSize, true);
 }
 
 void CloudEngine::upload(const std::shared_ptr<File>& f) const {
@@ -271,7 +292,7 @@ void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>
                                                  : s3::provider::RequestOperation::CreateMultipartUpload, f);
     auto own = noteOwnWrite(key, false, size, f);
     if (single) s3Provider_->uploadObjectWithMetadata(key, source, options);
-    else s3Provider_->uploadLargeObject(key, source, vl::vaultfmt::keys::partSizeFor(size), options);
+    else s3Provider_->uploadLargeObject(key, source, uploadPartSize(size, s3Vault()->encrypt_upstream), options);
     own.done();
     if (opaqueLayout()) recordStoredObject(f);
 }
@@ -283,7 +304,7 @@ void CloudEngine::putContent(const std::string& key, const std::shared_ptr<File>
                                                  : s3::provider::RequestOperation::CreateMultipartUpload, f);
     auto own = noteOwnWrite(key, false, bytes.size(), f);
     if (single) s3Provider_->uploadBufferWithMetadata(key, bytes, options);
-    else s3Provider_->uploadLargeObject(key, bytes, vl::vaultfmt::keys::partSizeFor(bytes.size()), options);
+    else s3Provider_->uploadLargeObject(key, bytes, uploadPartSize(bytes.size(), s3Vault()->encrypt_upstream), options);
     own.done();
     if (opaqueLayout() || !s3Vault()->encrypt_upstream) recordStoredObject(f);
 }
@@ -298,7 +319,7 @@ void CloudEngine::putPlaintext(const std::string& key, const std::shared_ptr<Fil
 
     const auto options = uploadOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, f);
     auto own = noteOwnWrite(key, false, size, f);
-    s3Provider_->uploadMultipart(key, size, vl::vaultfmt::keys::partSizeFor(size), options,
+    s3Provider_->uploadMultipart(key, size, uploadPartSize(size, false), options,
                                  [&source, size](const uint64_t offset, const std::span<uint8_t> out) {
         const auto count = source.read(offset, out);
         if (count == out.size() && offset + count == size) source.requireAuthenticated();
@@ -341,7 +362,7 @@ std::shared_ptr<File> CloudEngine::uploadBufferObject(
                                                  : s3::provider::RequestOperation::CreateMultipartUpload, file);
     auto own = noteOwnWrite(s3Key, false, payload.size());
     if (single) s3Provider_->uploadBufferWithMetadata(s3Key, payload, options);
-    else s3Provider_->uploadLargeObject(s3Key, payload, vl::vaultfmt::keys::partSizeFor(payload.size()), options);
+    else s3Provider_->uploadLargeObject(s3Key, payload, uploadPartSize(payload.size(), s3Vault()->encrypt_upstream), options);
     own.done();
     if (opaqueLayout()) recordStoredObject(file);
 

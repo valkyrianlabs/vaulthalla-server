@@ -104,7 +104,10 @@ PriceEstimateReport estimatePlannedS3Sync(
     if (!target)
         return PriceEstimateReport::unsupported("S3 provider has no price-bot profile");
 
-    const auto usage = toPriceBotUsageInput(s3Estimate, tier);
+    auto ratedEstimate = s3Estimate;
+    if (options.mode == PriceEstimateMode::BudgetConservative)
+        ratedEstimate.put_requests += ratedEstimate.multipart_retry_requests;
+    const auto usage = toPriceBotUsageInput(ratedEstimate, tier);
 
     if (!cfg.use_remote_estimator_for_debug) {
         PriceCatalogStore ownedStore(cfg);

@@ -76,10 +76,12 @@ vh vault sync set archive --s3-budget-get unlimited
 | `--s3-budget-list` | Bucket listing and reconcile scan pressure. |
 | `--s3-budget-head` | Remote object metadata checks. |
 | `--s3-budget-get` | Object GET requests and manifest reads. |
-| `--s3-budget-put` | Uploads and manifest publishes. |
+| `--s3-budget-put` | Single-request uploads and manifest writes during a sync pass. |
 | `--s3-budget-copy` | Provider-side object copy operations. |
 | `--s3-budget-delete` | Remote delete operations. |
 | `--s3-budget-download-bytes` | Body download traffic. |
+
+Each multipart sync upload gets a limit based on its size. The limit covers starting the upload, writing each part, completing the object, and up to three part retries. Sync includes those requests in its usage totals and accounts for the retries when checking a monetary budget.
 
 ## Remote Index Freshness
 

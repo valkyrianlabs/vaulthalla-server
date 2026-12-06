@@ -9,6 +9,15 @@
 using namespace vh::storage::s3;
 using namespace vh::storage::s3::curl;
 
+namespace {
+bool retryablePartFailure(const CURLcode status, const long http) {
+    if (status == CURLE_OK)
+        return http == 408 || http == 429 || http == 500 || http == 502 || http == 503 || http == 504;
+    return status == CURLE_COULDNT_CONNECT || status == CURLE_SEND_ERROR || status == CURLE_RECV_ERROR ||
+           status == CURLE_OPERATION_TIMEDOUT || status == CURLE_PARTIAL_FILE || status == CURLE_GOT_NOTHING;
+}
+}
+
 void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_t size,
                                  const uintmax_t partSize, const RequestOptions& options,
                                  const MultipartRead& read) const {
@@ -19,11 +28,14 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
     if (!size || size > maxObjectBytes || !partSize || partSize > maxPartBytes || (size - 1) / partSize >= maxParts)
         throw std::invalid_argument("Invalid multipart source size or part size");
 
+    const auto parts = (size - 1) / partSize + 1;
+    MultipartPutBudget budget(*this, parts + 2); // initiate + parts + complete
     std::vector<std::string> etags;
-    etags.reserve((size - 1) / partSize + 1);
+    etags.reserve(parts);
     const auto uploadId = initiateMultipartUpload(key, options);
     if (uploadId.empty()) throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
 
+    auto retries = MULTIPART_PART_RETRIES;
     try {
         for (uint64_t offset = 0; offset < size;) {
             const auto number = static_cast<int>(etags.size() + 1);
@@ -33,7 +45,18 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                 if (read(offset, {reinterpret_cast<uint8_t*>(part.data()), part.size()}) != part.size())
                     throw std::runtime_error("Multipart source ended before its recorded size");
                 std::string etag;
-                uploadPart(key, uploadId, number, part, etag);
+                // Reuse the upload ID, number, and verified bytes. A provider that stored the first attempt
+                // replaces that part on retry. Initiate and complete have different ambiguity and aren't retried.
+                for (;;) {
+                    try {
+                        uploadPart(key, uploadId, number, part, etag);
+                        break;
+                    } catch (const RetryableUploadPartError&) {
+                        if (retries == 0) throw;
+                        --retries;
+                        etag.clear();
+                    }
+                }
                 if (etag.empty()) throw std::runtime_error("The provider returned no ETag");
                 etags.push_back(std::move(etag));
             } catch (const RequestBudgetExceeded&) {
@@ -71,7 +94,7 @@ std::string Controller::initiateMultipartUpload(
     enforceRequestPolicy(RequestOp::Put, key.string(), &options);
     {
         const vh::recovery::usage::ScopedRequestTag tag(vh::recovery::usage::RequestTag::MultipartInitiate);
-        recordRequest(RequestKind::Put);
+        recordRequest(RequestKind::MultipartPut);
     }
 
     CURL* curl = curl_easy_init();
@@ -126,7 +149,7 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     enforceRequestPolicy(RequestOp::Put, key.string());
     {
         const vh::recovery::usage::ScopedRequestTag tag(vh::recovery::usage::RequestTag::MultipartPart);
-        recordRequest(RequestKind::Put);
+        recordRequest(RequestKind::MultipartPut);
     }
     recordUploadBytes(partData.size());
 
@@ -160,8 +183,11 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
     curl_easy_cleanup(curl);
 
-    if (res != CURLE_OK || httpCode != 200)
-        throw std::runtime_error(fmt::format("Failed to upload part {}: CURL={} HTTP={}", partNumber, res, httpCode));
+    if (res != CURLE_OK || httpCode != 200) {
+        const auto error = fmt::format("Failed to upload part {}: CURL={} HTTP={}", partNumber, res, httpCode);
+        if (retryablePartFailure(res, httpCode)) throw RetryableUploadPartError(error);
+        throw std::runtime_error(error);
+    }
 
     if (!extractETag(respHdr, etagOut))
         throw std::runtime_error(fmt::format("Failed to extract ETag for uploaded part {}", partNumber));
@@ -172,7 +198,7 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
     enforceRequestPolicy(RequestOp::Put, key.string());
     resetLastPutOutcome();
     if (etags.empty()) throw std::runtime_error("No ETags provided to completeMultipartUpload");
-    recordRequest(RequestKind::Put);
+    recordRequest(RequestKind::MultipartPut);
 
     CURL* curl = curl_easy_init();
     if (!curl) throw std::runtime_error("Failed to init curl for S3 complete multipart upload");

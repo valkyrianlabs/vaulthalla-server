@@ -250,6 +250,7 @@ namespace vh::storage::s3 {
     class Controller {
     public:
         static constexpr uintmax_t MIN_PART_SIZE = 5 * 1024 * 1024; // 5 MiB
+        static constexpr uint64_t MULTIPART_PART_RETRIES = 3; // shared across the whole upload
         // The largest object a single CopyObject request may copy (AWS: 5 GiB); larger ones need UploadPartCopy or
         // a transfer.
         static constexpr uint64_t MAX_SINGLE_COPY_BYTES = 5ULL * 1024 * 1024 * 1024;
@@ -514,7 +515,11 @@ namespace vh::storage::s3 {
             const std::map<std::string, std::string> &headers,
             const std::string &payloadHash = "UNSIGNED-PAYLOAD") const;
 
-        enum class RequestKind { List, Head, Get, Put, Copy, Delete, DownloadBytes };
+        enum class RequestKind { List, Head, Get, Put, MultipartPut, Copy, Delete, DownloadBytes };
+        class RetryableUploadPartError : public std::runtime_error {
+        public:
+            using std::runtime_error::runtime_error;
+        };
         void recordRequest(RequestKind kind, uint64_t amount = 1) const;
         void recordUploadBytes(uint64_t amount) const;
         [[nodiscard]] std::map<std::string, std::string> buildHeaderMap(const std::string &payloadHash) const;
@@ -523,6 +528,24 @@ namespace vh::storage::s3 {
                                         bool includeMetadata = true);
 
     private:
+        class MultipartPutBudget {
+        public:
+            MultipartPutBudget(const Controller& owner, uint64_t requiredPuts);
+            ~MultipartPutBudget();
+            MultipartPutBudget(const MultipartPutBudget&) = delete;
+            MultipartPutBudget& operator=(const MultipartPutBudget&) = delete;
+
+        private:
+            friend class Controller;
+            static thread_local MultipartPutBudget* current_;
+            const Controller& owner_;
+            MultipartPutBudget* previous_;
+            uint64_t remaining_;
+        };
+
+        void recordPutRequests(RequestKind kind, uint64_t amount) const;
+        [[noreturn]] void refusePutBudget(const std::string& reason) const;
+
         std::shared_ptr<vault::model::APIKey> apiKey_;
         std::string bucket_;
         // Who this controller talks to, for the protection guard (#237): checked before every metered request.
@@ -530,6 +553,7 @@ namespace vh::storage::s3 {
         mutable std::mutex metricsMutex_;
         mutable S3RequestMetrics metrics_;
         mutable std::optional<S3RequestBudget> requestBudget_;
+        mutable uint64_t ordinaryPutRequests_ = 0;
         std::atomic<uint32_t> usageVaultId_{0};
         std::atomic<bool> opaqueLayout_{false};
 

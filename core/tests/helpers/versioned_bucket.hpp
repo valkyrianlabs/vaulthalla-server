@@ -447,7 +447,7 @@ public:
     std::string initiateMultipartUpload(const std::filesystem::path& key, const RequestOptions& options) const override {
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), &options, "initiate");
         if (failPuts.load()) throw std::runtime_error("upload refused (test)");
-        recordRequest(RequestKind::Put);
+        recordRequest(RequestKind::MultipartPut);
         std::scoped_lock lock(mutex_);
         failIfInjectedLocked(Op::Put);
         ++counters_.put;
@@ -459,7 +459,7 @@ public:
     void uploadPart(const std::filesystem::path& key, const std::string& uploadId, const int partNumber,
                     const std::string& partData, std::string& etagOut) const override {
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), nullptr, "part " + std::to_string(partNumber));
-        recordRequest(RequestKind::Put);
+        recordRequest(RequestKind::MultipartPut);
         recordUploadBytes(partData.size());
         std::scoped_lock lock(mutex_);
         failIfInjectedLocked(Op::Put);
@@ -476,7 +476,7 @@ public:
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), nullptr, "complete");
         resetLastPutOutcome();
         if (etags.empty()) throw std::runtime_error("No ETags provided to completeMultipartUpload");
-        recordRequest(RequestKind::Put);
+        recordRequest(RequestKind::MultipartPut);
         std::scoped_lock lock(mutex_);
         failIfInjectedLocked(Op::Put, true);
         ++counters_.put;

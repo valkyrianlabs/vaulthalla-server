@@ -55,6 +55,7 @@ namespace vh::storage::s3 {
     void Controller::resetRequestMetrics() const {
         std::scoped_lock lock(metricsMutex_);
         metrics_ = {};
+        ordinaryPutRequests_ = 0;
     }
 
     S3RequestMetrics Controller::requestMetrics() const {
@@ -77,6 +78,40 @@ namespace vh::storage::s3 {
             requestUsageCaptures.erase(std::next(it).base());
     }
 
+    thread_local Controller::MultipartPutBudget* Controller::MultipartPutBudget::current_ = nullptr;
+
+    Controller::MultipartPutBudget::MultipartPutBudget(const Controller& owner, const uint64_t requiredPuts)
+        : owner_(owner), previous_(current_), remaining_(requiredPuts + MULTIPART_PART_RETRIES) {
+        for (auto* capture : requestUsageCaptures) capture->checkPut(requiredPuts);
+        current_ = this;
+    }
+
+    Controller::MultipartPutBudget::~MultipartPutBudget() {
+        current_ = previous_;
+    }
+
+    void Controller::refusePutBudget(const std::string& reason) const {
+        metrics_.budget_exceeded = true;
+        metrics_.budget_exceeded_reason = reason;
+        throw RequestBudgetExceeded(reason, "PUT");
+    }
+
+    void Controller::recordPutRequests(const RequestKind kind, const uint64_t amount) const {
+        // The multipart driver gives each upload its own allowance. Raw requests outside that driver still
+        // draw on the ordinary budget. Both contribute to the same usage metrics.
+        auto* multipart = MultipartPutBudget::current_;
+        if (kind == RequestKind::MultipartPut && multipart && &multipart->owner_ == this) {
+            if (amount > multipart->remaining_) refusePutBudget("S3 multipart upload request budget exceeded for PUT");
+            multipart->remaining_ -= amount;
+        } else {
+            const auto limit = requestBudget_ ? requestBudget_->max_put_requests : std::nullopt;
+            if (limit && amount > *limit - std::min(*limit, ordinaryPutRequests_))
+                refusePutBudget("S3 request budget exceeded for PUT");
+            ordinaryPutRequests_ += amount;
+        }
+        metrics_.put_requests += amount;
+    }
+
     void Controller::recordRequest(const RequestKind kind, const uint64_t amount) const {
         // Hard protection (#237): every metered request of a bucket controller passes here before it is sent, so a
         // lock set while a sync pass, hydrate, purge or retry is in flight stops its next request. Bytes of a GET
@@ -85,7 +120,8 @@ namespace vh::storage::s3 {
         // The vault's remote access gate (storage/RemoteAccess.hpp), the last line behind the sync pass, upload,
         // delete, publish and hydrate checks: no write leaves a read-only vault, no request at all one without access.
         if (const auto vaultId = usageVault(); vaultId != 0 && kind != RequestKind::DownloadBytes) {
-            if (kind == RequestKind::Put || kind == RequestKind::Copy || kind == RequestKind::Delete)
+            if (kind == RequestKind::Put || kind == RequestKind::MultipartPut ||
+                kind == RequestKind::Copy || kind == RequestKind::Delete)
                 remote_access::requireWrite(vaultId, kind == RequestKind::Delete ? "DELETE"
                                                      : kind == RequestKind::Copy ? "COPY" : "PUT");
             else remote_access::requireRead(vaultId, kind == RequestKind::List ? "LIST"
@@ -106,6 +142,7 @@ namespace vh::storage::s3 {
                 capture->checkGet(amount);
                 break;
             case RequestKind::Put:
+            case RequestKind::MultipartPut:
                 capture->checkPut(amount);
                 break;
             case RequestKind::Copy:
@@ -131,6 +168,7 @@ namespace vh::storage::s3 {
                 capture->recordGet(amount);
                 break;
             case RequestKind::Put:
+            case RequestKind::MultipartPut:
                 capture->recordPut(amount);
                 break;
             case RequestKind::Copy:
@@ -169,7 +207,8 @@ namespace vh::storage::s3 {
             bump(metrics_.get_requests, requestBudget_ ? requestBudget_->max_get_requests : std::optional<uint64_t>{}, "GET");
             break;
         case RequestKind::Put:
-            bump(metrics_.put_requests, requestBudget_ ? requestBudget_->max_put_requests : std::optional<uint64_t>{}, "PUT");
+        case RequestKind::MultipartPut:
+            recordPutRequests(kind, amount);
             break;
         case RequestKind::Copy:
             bump(metrics_.copy_requests, requestBudget_ ? requestBudget_->max_copy_requests : std::optional<uint64_t>{}, "COPY");
@@ -191,7 +230,8 @@ namespace vh::storage::s3 {
             case RequestKind::List: recovery::usage::noteRequest(vaultId, Request::List, amount); break;
             case RequestKind::Head: recovery::usage::noteRequest(vaultId, Request::Head, amount); break;
             case RequestKind::Get: recovery::usage::noteRequest(vaultId, Request::Get, amount); break;
-            case RequestKind::Put: recovery::usage::noteRequest(vaultId, Request::Put, amount); break;
+            case RequestKind::Put:
+            case RequestKind::MultipartPut: recovery::usage::noteRequest(vaultId, Request::Put, amount); break;
             case RequestKind::Copy: recovery::usage::noteRequest(vaultId, Request::Copy, amount); break;
             case RequestKind::Delete: recovery::usage::noteRequest(vaultId, Request::Delete, amount); break;
             case RequestKind::DownloadBytes: recovery::usage::noteDownloadedBytes(vaultId, amount); break;

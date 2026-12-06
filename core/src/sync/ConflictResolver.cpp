@@ -198,8 +198,8 @@ storage::CloudEngine::RemoteObjectHead requireRemoteUnchanged(const storage::Clo
     return *head;
 }
 
-model::S3CostEstimate plannedFor(const model::Action& action) {
-    auto estimate = Planner::estimateS3Cost({action});
+model::S3CostEstimate plannedFor(const storage::CloudEngine& engine, const model::Action& action) {
+    auto estimate = Planner::estimateS3Cost({action}, engine.opaqueLayout(), &engine);
     ++estimate.head_requests;  // the staleness check
     return estimate;
 }
@@ -234,7 +234,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
     std::optional<model::Baseline> baseline;
     if (decision == ConflictDecision::KeepLocal) {
         const model::Action action{model::ActionType::Upload, {local->path.u8string()}, local, remote};
-        PriceGuard price(*engine, plannedFor(action), "conflict_resolve", key);
+        PriceGuard price(*engine, plannedFor(*engine, action), "conflict_resolve", key);
         {
             const storage::ScopedS3RequestUsageCapture capture(*engine, policy->s3_request_budget);
             (void)requireRemoteUnchanged(*engine, conflict, local->path);
@@ -253,7 +253,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             throw storage::ContentUnavailable("the remote object is in an archive tier and needs a restore first");
         const auto expectedSourceId = storage::generationOf(*local).sourceId();
         const model::Action action{model::ActionType::Download, {local->path.u8string()}, local, remote};
-        PriceGuard price(*engine, plannedFor(action), "conflict_resolve", key);
+        PriceGuard price(*engine, plannedFor(*engine, action), "conflict_resolve", key);
         FilePtr replaced;
         {
             const storage::ScopedS3RequestUsageCapture capture(*engine, policy->s3_request_budget);
