@@ -1,5 +1,14 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.33.1 -->
+## 1.33.1 — The macOS server package for this release line
+
+_Released 2026-12-05_
+
+### macOS
+
+- The macOS server package is published again: the packaging step that checks the bundled web console for native files of another platform now reads each file's binary header instead of its name, so a JavaScript chunk whose generated name contains `.so.` no longer stops the package. 1.33.0 shipped without a macOS package for that reason.
+
 <!-- vl-release:entry version=1.33.0 -->
 ## 1.33.0 — Managed storage enrollment approved on the server, confirmed recovery recipients, a console content policy
 
