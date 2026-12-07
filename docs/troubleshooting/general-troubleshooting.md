@@ -93,7 +93,7 @@ If the console keeps showing its reconnecting state and the journal has `Connect
 
 Start with the basics:
 
-- The user's vault role (or the share link's operations) allows what the file needs. Image and PDF previews need `preview`; originals, video and audio, 3D models, text and STEP models need `download`. A preview-only share link refuses those by design. See [File Previews](/web-console/previews).
+- The user's vault role (or the share link's operations) allows what the file needs. Image, camera RAW and PDF previews and every thumbnail (video posters included) need `preview`; originals, video and audio playback, 3D models, text and STEP models need `download`. A preview-only share link refuses those by design. See [File Previews](/web-console/previews).
 - `http_preview_server.enabled` is true and Nginx proxies `/preview`, `/download` and `/upload` to it (`sudo nginx -t`).
 - The daemon can read the file: try downloading it as a user with known vault access.
 
@@ -116,12 +116,12 @@ journalctl -u vaulthalla.service -n 500 | grep -Ei 'HttpHandler|IntegrityRegistr
 
 ### Converter Unavailable
 
-The console says "The 3D converter isn't installed" or "Server-side conversion isn't available", and the HTTP response is `503` with `"code": "converter_unavailable"` and the helper it needs. Install the optional package; no restart is needed:
+The console says "The 3D converter isn't installed" or "Server-side conversion isn't available", or videos and camera RAWs show file icons instead of thumbnails; the HTTP response is `503` with `"code": "converter_unavailable"`, and `/preview/batch` reports those files `unsupported`. Install the optional package; no restart is needed:
 
 ```bash
 sudo apt install vaulthalla-preview-cad      # STEP/STP models
-sudo apt install vaulthalla-preview-media    # Convert for playback, posters, media probing
-ls -l /usr/lib/vaulthalla/helpers/
+sudo apt install vaulthalla-preview-media    # video posters and thumbnails, camera RAW previews, Convert for playback
+ls -l /usr/lib/vaulthalla/helpers/           # vaulthalla-preview-media and vaulthalla-preview-raw come together
 ```
 
 If the package is installed, check that `preview.derive.helper_dir` (default `/usr/lib/vaulthalla/helpers`) points at it and that its version matches `vaulthalla` exactly. The daemon also reports a helper as unavailable, and logs why once, when:
@@ -142,7 +142,7 @@ cat /sys/kernel/security/lsm    # must list landlock
 
 ### Content Unavailable For Cloud Files
 
-A file in an S3/R2 vault whose bytes are only in the bucket (not cached locally) answers `503` with `"code": "content_unavailable"` when the server may not fetch it: `preview.media.remote` is `off`, or the vault's request or price budget refused the fetch. Check the budgets with `vh vault sync info <vault>` and `vh pricing budget status`, or change `preview.media.remote`. File-list thumbnails never fetch remote-only files, so those rows simply have no thumbnail.
+A file in an S3/R2 vault whose bytes are only in the bucket (not cached locally) answers `503` with `"code": "content_unavailable"` when the server may not fetch it: `preview.media.remote` is `off`, or the vault's request or price budget refused the fetch. Check the budgets with `vh vault sync info <vault>` and `vh pricing budget status`, or change `preview.media.remote`. File-list thumbnails never fetch remote-only files, so those rows simply have no thumbnail. A video poster never downloads a whole video: with the default `hydrate` a cloud-only video has no poster until its bytes are local, and with `ranged` the poster reads only the parts it needs. Playing a cloud-only video, or converting it for playback, follows `preview.media.remote`: with `hydrate` the whole file is fetched once (metered and budgeted), then served from the local copy.
 
 ### Integrity Failures
 

@@ -1,11 +1,13 @@
 # Deploy assets + Debian package lifecycle
 
 Core binary package: **`vaulthalla`**, plus two optional helper packages, **`vaulthalla-preview-cad`** (STEP/STP ->
-GLB, Open CASCADE) and **`vaulthalla-preview-media`** (libav*). Each ships one executable in
-`/usr/lib/vaulthalla/helpers/`, `Depends: vaulthalla (= ${binary:Version})`, has no maintainer scripts, and is
-dropped by the build profile `pkg.vaulthalla.nocad` / `pkg.vaulthalla.nomedia` (debian/rules then passes
-`-Dpreview_*=disabled`; otherwise `enabled`, so a missing -dev package fails the build). The core only `Suggests:`
-them (after the pinned Recommends) and never links OCCT/libav/libseccomp; helper shlibs land on the helper packages.
+GLB, Open CASCADE) and **`vaulthalla-preview-media`** (two executables: `vaulthalla-preview-media`, libav*, and
+`vaulthalla-preview-raw`, LibRaw). They install into `/usr/lib/vaulthalla/helpers/`, `Depends: vaulthalla (=
+${binary:Version})`, have no maintainer scripts, and are dropped by the build profile `pkg.vaulthalla.nocad` /
+`pkg.vaulthalla.nomedia` (debian/rules then passes `-Dpreview_*=disabled`, `preview_raw` following `nomedia`;
+otherwise `enabled`, so a missing -dev package fails the build). The core `Recommends:` vaulthalla-preview-media (last
+in the pinned Recommends; #545: video thumbnails need it) and `Suggests:` vaulthalla-preview-cad, and never links
+OCCT/libav/LibRaw/libseccomp; helper shlibs land on the helper packages.
 Pinned by `tools/contracts/test_preview_helper_packages_contract.py` and release.toml's per-package contracts.
 Maintainer scripts are the lifecycle source of truth:
 `debian/preinst`, `debian/postinst`, `debian/prerm`, `debian/postrm`. The `bin/` scripts are source/dev helpers, and their
@@ -46,7 +48,7 @@ No static libs or headers ship (`debian/not-installed` satisfies `dh_missing --f
 
 `debian/control`: Depends `adduser nodejs openssl fuse3 python3`. `nodejs` stays unversioned: Next 16 wants
 >= 20.9, but noble ships 18.19. Recommends: `postgresql nginx swtpm swtpm-tools certbot python3-certbot-nginx
-python3-certbot-dns-cloudflare`. Suggests: `vaulthalla-preview-cad vaulthalla-preview-media`. Build-Depends mirror `core/meson.build` pkg-config deps (verified with
+python3-certbot-dns-cloudflare vaulthalla-preview-media`. Suggests: `vaulthalla-preview-cad`. Build-Depends mirror `core/meson.build` pkg-config deps (verified with
 `dpkg-checkbuilddeps` on the dev VM; the CI image `ci/Containerfile` must carry the same packages).
 
 ## State markers under `/var/lib/vaulthalla`

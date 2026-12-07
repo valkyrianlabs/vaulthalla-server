@@ -55,7 +55,7 @@ The daemon runs as the `vaulthalla` system user. Operators use `vh` from their o
 - **The FUSE mount.** Vaults appear under `/mnt/vaulthalla` as a real filesystem with the same permissions as everywhere else. See [Filesystem Access](/vaults/filesystem-access).
 - **TPM2 key sealing.** Master keys are sealed by the host TPM, or by a managed `swtpm` on hosts without one. See [Encryption](/vaults/encryption).
 - **nginx integration and lifecycle commands.** `vh setup db`, `vh setup remote-db` and `vh setup nginx` manage the distribution's PostgreSQL and nginx.
-- **Optional preview converters.** `vaulthalla-preview-cad` (STEP models) and `vaulthalla-preview-media` (video and audio) are Debian packages.
+- **Optional preview converters.** `vaulthalla-preview-media` (video posters and transcodes, camera RAW previews; recommended) and `vaulthalla-preview-cad` (STEP models) are Debian packages.
 
 [Platform Comparison](/reference/platforms) lists every difference.
 

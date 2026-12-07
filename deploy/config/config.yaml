@@ -284,8 +284,9 @@ caching:
 
 # === 🎞️ Rich previews ===
 # Every key is optional; the values below are the built-in defaults. Uncomment only what you change.
-# STEP/STP models and video posters/transcodes are produced by optional, sandboxed helper programs from the
-# vaulthalla-preview-cad and vaulthalla-preview-media packages; without them those previews are unavailable.
+# STEP/STP models, video posters (the thumbnails of videos), transcodes and camera RAW previews are produced by
+# optional, sandboxed helper programs from the vaulthalla-preview-cad and vaulthalla-preview-media packages; without
+# them those previews are unavailable.
 #preview:
 #  max_render_pixels: 64000000       # Refuse server renders (images, PDF pages) larger than this many pixels
 #  media:

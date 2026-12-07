@@ -1326,9 +1326,10 @@ decides validity (see `web-client.md`). The daemon's HTTP `GET /auth/session` re
 
 Routes (nginx prefixes `/preview`, `/download`, `/upload` only; never add prefixes), all cookie-authenticated
 (`refresh`, or `share_refresh` with `?share=1`; no tokens in URLs): `GET /preview?vault_id&path&size&page`
-(RenderedImage plans only, JPEG; `size` clamped 16-2048, default 1024; `page` 0-based; `X-Vaulthalla-Page-Count`
+(plans with `thumbnail: true` only: photos, PDFs, camera RAWs, video posters; JPEG; `size` clamped 16-2048, default 1024; `page` 0-based; `X-Vaulthalla-Page-Count`
 for PDFs; `scale` accepted and ignored), `POST /preview/batch` (≤ 200 items, per-item RBAC, ready URLs are `entry=<id>` (vault or `share=1`), never a path or name (#417), readiness from one index query per engine (`ready` / `queued` /
-`failed` (final: the source doesn't render) / `missing` / `unsupported`), never opening or decrypting an artifact,
+`failed` (final: the source doesn't render) / `missing` / `unsupported`, also when the still's helper is not
+installed or can't run confined), never opening or decrypting an artifact,
 `ready|queued|missing|unsupported|error`, never fetches remote-only files), `GET|HEAD /download/content` (original
 bytes, inline by default), `GET|HEAD /download` (files stream with no size cap; directories stream a STORE ZIP,
 see "Folder ZIPs" below), `GET /preview/derived?kind=&variant=` (200 artifact | 202 queued + Retry-After |
@@ -1821,6 +1822,22 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   use the fast IDCT and 4:2:0 chroma; images with alpha are composited over white (generator version 3). Uploads hand their in-memory plaintext to thumbnailing. A derived-cache outage
   degrades to uncached renders. Preview plans (`preview::classify`, file JSON `"preview"`, see `web-client.md`) decide
   which files render at all; `caching.thumbnails.formats` is no longer read.
+- **Helper stills** (`preview/render/Still.{hpp,cpp}`, #544/#545). `PreviewPlan::still` (server-internal, not in the
+  JSON) says where a thumbnail's still comes from: `Decoded` (photos, PDFs), `VideoPoster` (every `video/*`:
+  vaulthalla-preview-media `poster --max-width N`) or `CameraRaw` (RW2/CR2/CR3/NEF/ARW/DNG/RAF/ORF/... by extension
+  or RAW MIME, unless the bytes sniff as a decodable photo: vaulthalla-preview-raw `still --size N`, LibRaw: embedded
+  preview first, half-size decode only when missing or smaller). RAWs keep renderer `image`, videos keep `video`
+  (playback stays on the original); both get `thumbnail: true`, so grid/list/Desktop and `/preview` need nothing new.
+  `produce()` runs the helper through `derive::Runner` (not the queue: synchronous, on the render gates; wall 90 s,
+  CPU 60 s, output 128 MiB), decodes its JPEG/PPM in process, applies the EXIF orientation it reports
+  (`render::orient`), then fits/encodes/caches as for photos. Failures: helper missing/untrusted/unconfined →
+  `ConverterUnavailable` (503 `converter_unavailable`, never remembered; an unconfined helper is memoized 5 min);
+  invalid/unsupported/crashed/timeout/limit → remembered like a bad photo (`failed`); cancelled/protocol/internal →
+  memoized 30 s in memory (batch `failed`, no helper start meanwhile). A poster never hydrates: remote policy
+  `hydrate` becomes `off` for video stills (remote-only videos get no poster), `ranged` stays ranged (the helper's
+  range pulls: moov + one GOP). RAW sources keep the photo size limit (the helper holds them in memory). Upload-time
+  thumbnailing (`Filesystem::isPreviewable`) covers RAWs (image/*, application/*) but not `video/*`: videos get their
+  poster on first view (batch `queued`).
 - **Derive queue** (`preview::derive::Queue`, HTTP `/preview/derived`): bounded (`preview.derive.max_queue`),
   `max_concurrency` workers, deduplicated per artifact key, feeding `Runner` (below) into a `Store::Writer`.
 
@@ -2053,8 +2070,9 @@ same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local
 ### Converter helpers (`core/tools`, `preview::derive`)
 
 Hostile-file converters never run in the daemon. `core/tools/` builds separate executables (own meson targets,
-options `preview_cad`/`preview_media`, packages `vaulthalla-preview-{cad,media}`, installed to
-`/usr/lib/vaulthalla/helpers/`); `core/tools/common` (protocol + Landlock/seccomp sandbox, libseccomp) links only
+options `preview_cad`/`preview_media`/`preview_raw`, packages `vaulthalla-preview-{cad,media}` with the RAW helper
+`vaulthalla-preview-raw` (LibRaw, single-threaded: OpenMP pinned to 1, clone denied) in the media package, installed
+to `/usr/lib/vaulthalla/helpers/`); `core/tools/common` (protocol + Landlock/seccomp sandbox, libseccomp) links only
 into them. `preview::derive::Runner` (`core/{include,src}/preview/derive/`) spawns one helper per job: fork
 (`_Fork`) + async-signal-safe child setup (setsid, PDEATHSIG, NO_NEW_PRIVS, rlimits AS/CPU/FSIZE=0/NOFILE/CORE, fds
 0-4 only, empty env), a poll loop that serves range-pull requests on fd 3 from a `storage::PlaintextReader`,
@@ -2073,7 +2091,9 @@ root-owned, non-group/world-writable helpers in such directories (canonical path
 `setTrustChecksForTesting(false)` in gtest_main, honoured only in testMode); `preview.derive.helper_dir` is
 read-only through `ops::config::validateSettings` (settings.update/CLI).
 Tests: `test_derive_runner.cpp` (fake helper `core/tests/helpers/fake_derive_helper.cpp`),
-`test_preview_cad_helper.cpp` (real helper, skipped when not built).
+`test_preview_cad_helper.cpp` (real helper, skipped when not built), `test_preview_media_helper.cpp` (media helper
+over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test), `test_preview_stills.cpp` (plans,
+`orient`, and the render service with the fake helper's `FAKE-STILL <orientation>` mode, DB-backed).
 `RunRequest::stop` (a `std::stop_token`) SIGKILLs the process group on request (`failureReason() == "cancelled"`).
 
 ### Derived-artifact cache and derive queue (`preview::cache`, `preview::derive::Queue`)

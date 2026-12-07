@@ -40,6 +40,9 @@ function MediaRenderer({ source, entry, plan, onDownload, kind }: RendererProps 
   const [src, setSrc] = useState(original)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [converting, setConverting] = useState<number | null>(null)
+  // The browser opened the file but decodes no picture (HEVC in Chrome or Firefox plays the sound only): offer the
+  // conversion instead of a silent black frame.
+  const [noPicture, setNoPicture] = useState(false)
   const conversion = useRef<AbortController | null>(null)
   const transcode = kind === 'video' ? plan.derived.find(d => d.startsWith('transcode')) : undefined
   const transcodeKind = transcode === 'transcode' ? DEFAULT_TRANSCODE : transcode
@@ -167,6 +170,7 @@ function MediaRenderer({ source, entry, plan, onDownload, kind }: RendererProps 
             preload="metadata"
             playsInline
             onError={() => void onError()}
+            onLoadedMetadata={event => setNoPicture(!converted && event.currentTarget.videoWidth === 0)}
             className="max-h-[65dvh] w-full bg-black"
             data-testid="preview-video">
             Your browser can’t play this video.
@@ -179,7 +183,20 @@ function MediaRenderer({ source, entry, plan, onDownload, kind }: RendererProps 
           </audio>
         </Stage>
       }
-      {doubtful && !converted ?
+      {noPicture && !converted ?
+        <div className="flex flex-wrap items-center gap-2 text-xs text-fg-subtle" data-testid="media-no-picture">
+          <CircleInfoIcon className="size-3.5" aria-hidden />
+          <span>
+            No picture? Your browser can’t decode this video’s format and plays only its sound.
+            {transcodeKind ? '' : ' Download it to watch it in a desktop player.'}
+          </span>
+          {transcodeKind ?
+            <Button variant="secondary" size="sm" onClick={() => void convert()}>
+              <ArrowsRotateIcon aria-hidden /> Convert for playback
+            </Button>
+          : null}
+        </div>
+      : doubtful && !converted ?
         <p className="flex items-center gap-1.5 text-xs text-fg-subtle">
           <CircleInfoIcon className="size-3.5" aria-hidden />
           Your browser may not support {entry.mime}. If it doesn’t play, download it

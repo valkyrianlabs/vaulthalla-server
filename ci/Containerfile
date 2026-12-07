@@ -71,7 +71,7 @@ RUN ci-retry apt-get update \
       libpugixml-dev uuid-dev libspdlog-dev libfmt-dev libtss2-dev libssl-dev zlib1g-dev libgtest-dev \
       libseccomp-dev libocct-data-exchange-dev libocct-foundation-dev libocct-modeling-algorithms-dev \
       libocct-modeling-data-dev libocct-ocaf-dev \
-      libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+      libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libraw-dev \
       swtpm swtpm-tools tpm2-tools \
       clang-18 libclang-rt-18-dev \
       gh vl-release pmdocs \

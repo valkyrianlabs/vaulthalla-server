@@ -35,10 +35,12 @@ Package metadata policy
 This keeps `apt install vaulthalla` helpful by default while preserving lean
 installs via `--no-install-recommends`.
 
-- optional preview converters are `Suggests` (separate binary packages, each
-  shipping one sandboxed helper under `/usr/lib/vaulthalla/helpers/`):
-  - `vaulthalla-preview-cad`: STEP/STP models -> glTF (Open CASCADE)
-  - `vaulthalla-preview-media`: video posters and transcodes (FFmpeg libraries)
+- optional preview converters are separate binary packages shipping sandboxed
+  helpers under `/usr/lib/vaulthalla/helpers/`:
+  - `vaulthalla-preview-media` (Recommends): video posters, the thumbnails of
+    videos, and transcodes (FFmpeg libraries); camera RAW previews and
+    thumbnails (LibRaw)
+  - `vaulthalla-preview-cad` (Suggests): STEP/STP models -> glTF (Open CASCADE)
 
 The daemon never links these libraries; it runs a helper only when its package
 is installed and reports the preview as unavailable otherwise. Install them with

@@ -386,7 +386,10 @@ page, accounts with a vault remove permission) lists `storage.vault.deleted.list
 - **HTTP per renderer** (all same-origin with the cookie; `FsSource` builds the URLs, `share=1&path=` on links):
   image `GET /preview?size=1024`; PDF `GET /preview?page=N&size=1536|2048` → blob URL, page count from
   `X-Vaulthalla-Page-Count`; SVG/WebP/video/audio `src=/download/content?disposition=inline` (Range is the
-  browser's); media error → `HEAD` the same URL to tell refusals from codecs; "Convert for playback" polls
+  browser's); media error → `HEAD` the same URL to tell refusals from codecs; a video whose metadata loads with
+  `videoWidth === 0` (HEVC in Chrome/Firefox plays the sound only) gets a non-blocking "No picture?" hint with the same
+  conversion; video and camera RAW thumbnails need no client code (the plan says `thumbnail: true`, the server
+  renders the poster / RAW still); "Convert for playback" polls
   `GET /preview/derived?kind=transcode-*` with `Range: bytes=0-0` (202 + Retry-After backoff, 503
   `converter_unavailable`, 422 `reason`); 3D `GET /download/content` (≤ 512 MiB, streamed progress) or
   `/preview/derived?kind=model-glb` for STEP, glTF/OBJ side files resolved to sibling paths (never above the vault
