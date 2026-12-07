@@ -35,6 +35,8 @@
 #include <tuple>
 #include <vector>
 
+#include <unistd.h>
+
 namespace vh::preview::test_stills {
 
 namespace {
