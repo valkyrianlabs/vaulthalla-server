@@ -1027,6 +1027,35 @@ MultipartCleanupPass reconcileMultipartCleanup(const std::time_t now) {
             auto admin = padmin::adminFor(manager->getAPIKey(vb->api_key_id));
             if (!admin) throw std::runtime_error("provider administration is not available for this API key");
             if (vb->row->region) admin->setKnownRegion(vb->bucket, *vb->row->region);
+            // First confirmation only: a cleanup already on the owned rule (vh upstream lifecycle --abort-multipart-days)
+            // is kept while the vault's policy still has the default, and becomes the vault's setting, with no
+            // lifecycle write. A policy someone changed from the default wins and is applied below.
+            if (!c.applied_days && c.configured_days == vh::recovery::kDefaultAbortIncompleteMultipartDays) {
+                const auto config = polMapped([&] { return admin->inspect(vb->bucket); });
+                const auto owned = std::ranges::find_if(config.lifecycle, [](const padmin::LifecycleRule& r) {
+                    return r.id == storage::upstream::lifecycle::kOwnedRuleId && !r.foreign && r.enabled;
+                });
+                const auto existing = config.lifecycle_readable && owned != config.lifecycle.end()
+                    ? owned->abort_incomplete_multipart_days : std::nullopt;
+                auto policy = rq::Policy::get(c.vault_id);   // re-read: a change since the listing wins
+                if (existing && *existing >= 1 && *existing <= 365 && *existing != c.configured_days &&
+                    policy.abort_incomplete_multipart_days == c.configured_days) {
+                    policy.vault_id = c.vault_id;
+                    policy.abort_incomplete_multipart_days = *existing;
+                    policy.updated_by = std::nullopt;   // the system
+                    rq::Policy::upsert(policy);
+                    vh::recovery::local::invalidatePolicy(c.vault_id);
+                    uq::Bucket::recordMultipartCleanupApplied(c.bucket_id, *existing);
+                    ++pass.applied;
+                    polAudit(nullptr, "recovery.multipart_cleanup.reconcile", *vb, PolOutcome::Ok,
+                             {{"days", *existing}, {"previous", previous}, {"written", false},
+                              {"adopted_from_bucket", true}});
+                    log::Registry::audit()->info("[ops::recovery] bucket '{}' of vault {}: kept the bucket's unfinished "
+                                                 "upload cleanup of {} days as the vault's setting", vb->bucket, c.vault_id,
+                                                 *existing);
+                    continue;
+                }
+            }
             const auto prefix = vh::recovery::provider::dataPrefixFor(polLayout(c.vault_id));
             const bool written = polMapped([&] {
                 return pol::applyMultipartCleanup(*admin, vb->bucket, c.configured_days, prefix);

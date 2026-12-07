@@ -443,6 +443,63 @@ TEST_F(RecoveryB2Test, MaintenanceGivesAnExistingBucketTheDefaultOnceAsTheSystem
     EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_applied, true);
 }
 
+// A cleanup set earlier on the owned rule (vh upstream lifecycle --abort-multipart-days) while the vault's policy is
+// still the default: the first confirmation keeps the bucket's value as the vault's setting, writing nothing.
+TEST_F(RecoveryB2Test, TheFirstPassAdoptsTheBucketsCleanupWhileThePolicyIsTheDefault) {
+    const auto v = legacyManagedVault();
+    padmin::LifecycleRule owned;
+    owned.id = lifecycle::kOwnedRuleId;
+    owned.prefix = "o/";
+    owned.abort_incomplete_multipart_days = 21;
+    {
+        std::scoped_lock lock(cloud->mutex);
+        cloud->buckets.at(v.bucket).lifecycle = {owned};
+    }
+    const auto writes = lifecycleWrites();
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(lifecycleWrites(), writes) << "no lifecycle write";
+    EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days, 21u);
+    const auto policy = db::query::recovery::Policy::get(v.id);
+    EXPECT_EQ(policy.abort_incomplete_multipart_days, 21u);
+    EXPECT_FALSE(policy.updated_by);   // the system
+    const auto st = rec::status(superUser, v.id);
+    EXPECT_EQ(st.provider.abort_incomplete_multipart_days, 21u);
+    EXPECT_EQ(st.provider.abort_incomplete_multipart_applied, true);
+
+    const auto entries = db::query::upstream::Audit::list(v.bucket, 200);
+    const auto entry = std::ranges::find_if(entries, [](const auto& r) { return r.action == "recovery.multipart_cleanup.reconcile"; });
+    ASSERT_NE(entry, entries.end());
+    EXPECT_FALSE(entry->user_id);
+    EXPECT_EQ(entry->outcome, storage::upstream::model::AuditOutcome::Ok);
+    EXPECT_TRUE(nlohmann::json::parse(entry->detail_json).value("adopted_from_bucket", false));
+
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr) + 3600);
+    EXPECT_EQ(callsOn(v.bucket), calls) << "confirmed: later passes send nothing";
+}
+
+// A policy changed from the default wins over a value already on the bucket, on the first confirmation too.
+TEST_F(RecoveryB2Test, AChangedPolicyOverridesTheBucketsCleanupOnTheFirstPass) {
+    const auto v = legacyManagedVault();
+    padmin::LifecycleRule owned;
+    owned.id = lifecycle::kOwnedRuleId;
+    owned.prefix = "o/";
+    owned.abort_incomplete_multipart_days = 21;
+    {
+        std::scoped_lock lock(cloud->mutex);
+        cloud->buckets.at(v.bucket).lifecycle = {owned};
+    }
+    auto policy = db::query::recovery::Policy::get(v.id);
+    policy.vault_id = v.id;
+    policy.abort_incomplete_multipart_days = 3;
+    db::query::recovery::Policy::upsert(policy);
+
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days, 3u);
+    EXPECT_EQ(db::query::recovery::Policy::get(v.id).abort_incomplete_multipart_days, 3u);
+    EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_applied, true);
+}
+
 TEST_F(RecoveryB2Test, AFailedCleanupIsRetriedOnlyAfterItsInterval) {
     const auto v = legacyManagedVault();
     {

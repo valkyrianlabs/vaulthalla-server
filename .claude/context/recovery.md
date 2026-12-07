@@ -273,7 +273,10 @@ bucket: choosing `off`/`local_snapshots` does not suspend a bucket that is versi
   managed/adopted, unprotected, settled buckets of live vaults whose applied days differ from the configured value
   (one SQL query); skipped without a request when ineligible (`polCleanupGap`: key gone, key not admin-enabled, provider,
   binding) or while a failure's `kMultipartCleanupRetry` (6 h) runs. Audited as the system (`upstream_audit` user null,
-  action `recovery.multipart_cleanup.reconcile`), one audit row/warning per distinct failure.
+  action `recovery.multipart_cleanup.reconcile`), one audit row/warning per distinct failure. First confirmation
+  (applied days null) with the policy still at the default: an enabled owned rule already carrying 1..365 days (earlier
+  `vh upstream lifecycle --abort-multipart-days`) is adopted into the policy as the system (`updated_by` null, audit
+  `adopted_from_bucket: true`, `written: false`), no lifecycle write; a non-default policy is applied as usual.
 - Status: `abort_incomplete_multipart_applied` (bool, null when no days) + `abort_incomplete_multipart_reason`.
 - Restart safety: sync multipart is one in-process attempt (`storage/s3/multipart.cpp`); a provider cancel (404
   NoSuchUpload on a part or on complete) fails and aborts it, and the next pass starts a new upload ID

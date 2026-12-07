@@ -122,7 +122,9 @@ inline constexpr std::chrono::hours kMultipartCleanupRetry{6};
 // unprotected bucket is bound to it, with an API key that still exists and is enabled for provider administration.
 // Only buckets whose confirmed days (upstream_bucket.multipart_cleanup_applied_days) differ from the configured value
 // are read, and one whose last attempt failed only once kMultipartCleanupRetry has passed since: one lifecycle read per
-// bucket after an upgrade, none on later passes. Audited as the system (upstream_audit without a user). Never throws.
+// bucket after an upgrade, none on later passes. On a bucket's first confirmation, while the vault's policy is still the
+// default, a value already on the owned rule (1..365) is kept: written into the policy, recorded, no lifecycle write.
+// Audited as the system (upstream_audit without a user). Never throws.
 MultipartCleanupPass reconcileMultipartCleanup(std::time_t now);
 
 // The cost disclosure for enabling provider versioning with `retention` (default: the bucket's current Vaulthalla
