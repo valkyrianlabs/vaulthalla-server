@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b1bebe5bc578afb3f765481cd7438d090a884ea1ca74e5653787f5048b221a96'
+export const WS_MODELS_HASH = 'a7d62923280f541db66f9bed0095735c1406187d30f9896e25e7ccfdbbaf8abc'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -969,6 +969,26 @@ export interface WsModels {
    * before protected vaults open. Turning all_vaults off needs the caller's session to be identity verified.
    */
   'IdentityCheckConfig': { idle_seconds?: number; all_vaults?: boolean }
+  /**
+   * Photo details: the body of GET /preview/derived?kind=image-meta-json for files whose preview plan lists
+   * image-meta-json (preview::render::to_json(PhotoMeta), core/src/preview/render/PhotoMeta.cpp). Needs only
+   * the preview capability. JPEG details come from Exif, camera RAWs from LibRaw (vaulthalla-preview-raw);
+   * PNG, GIF, BMP and PNM carry only their size. Fields other than width and height are absent when unknown,
+   * and the document never carries a location, a serial number or an owner's or artist's name. Strings are at
+   * most 64 printable ASCII characters.
+   */
+  'ImageMeta': {
+    width: number
+    height: number
+    make?: string
+    model?: string
+    lens?: string
+    taken_at?: string
+    iso?: number
+    exposure_time?: number
+    f_number?: number
+    focal_length_mm?: number
+  }
   /**
    * A paired device's key-backup grant (#362, migration 130; MFA design note section 6.4):
    * ops::backup_grants::toJson, core/src/ops/BackupGrants.cpp.
