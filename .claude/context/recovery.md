@@ -259,6 +259,27 @@ bucket: choosing `off`/`local_snapshots` does not suspend a bucket that is versi
   `SqlDeployerHistoryDb.B2ProviderVersioningMigration156…`. Not verified live: every native lifecycle call, the
   bucketInfo record, `ifRevisionIs` conflicts, and B2's behaviour for HEAD/GET `?versionId` metadata.
 
+### Unfinished multipart upload cleanup (#537; migrations 181, 183)
+
+- Configured per vault: `vault_recovery_policy.abort_incomplete_multipart_days` (default 7, 0 = no cleanup action of
+  ours, max 365; no row = 7). One field for S3, R2 and B2 (`supportsMultipartCleanup`); written into the owned rule
+  (`applyMultipartCleanup`: GET-merge-PUT-GET, foreign rules verbatim, destructive merge refused; `applyRetention` /
+  `applyLatestOnly` carry it too).
+- Applied per bucket: `upstream_bucket.multipart_cleanup_{applied_days,attempted_at,error}` (183, on the bucket because
+  a policy write is replicated to a mirror). Recorded by every confirmed write (update, new-bucket history,
+  `finishProvision`, `vh upstream lifecycle` on a bound bucket, which also sets the vault's policy so maintenance never
+  undoes it); cleared on detach and when the bucket is bound to another vault.
+- `ops::recovery::reconcileMultipartCleanup(now)` runs in `db::Janitor::maintainRecovery` (every 15 min): candidates =
+  managed/adopted, unprotected, settled buckets of live vaults whose applied days differ from the configured value
+  (one SQL query); skipped without a request when ineligible (`polCleanupGap`: key gone, key not admin-enabled, provider,
+  binding) or while a failure's `kMultipartCleanupRetry` (6 h) runs. Audited as the system (`upstream_audit` user null,
+  action `recovery.multipart_cleanup.reconcile`), one audit row/warning per distinct failure.
+- Status: `abort_incomplete_multipart_applied` (bool, null when no days) + `abort_incomplete_multipart_reason`.
+- Restart safety: sync multipart is one in-process attempt (`storage/s3/multipart.cpp`); a provider cancel (404
+  NoSuchUpload on a part or on complete) fails and aborts it, and the next pass starts a new upload ID
+  (`S3MultipartCancelledByProvider`, `test_s3_data_path_wire.cpp`). Tests: `RecoveryB2Test.*Cleanup*`/`*Maintenance*`,
+  `SqlDeployerHistoryDb.MultipartCleanup*`.
+
 ### Provider recovery as built (`recovery/provider/*`, `storage/CloudEngineRestore.cpp`)
 
 opaque_v1 vaults (#369): version rows, backlog `upstream_key`s and restore keys are `o/<uid>`, never paths; the path

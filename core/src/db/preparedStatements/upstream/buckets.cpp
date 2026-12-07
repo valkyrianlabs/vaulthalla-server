@@ -26,8 +26,49 @@ void vh::db::Connection::initPreparedUpstreamBuckets() const {
                versioning_mfa_delete, object_lock_enabled,
                noncurrent_retention_mode, noncurrent_retention_days,
                EXTRACT(EPOCH FROM noncurrent_retention_set_at)::bigint AS retention_set_at,
-               noncurrent_retention_set_by
+               noncurrent_retention_set_by,
+               multipart_cleanup_applied_days,
+               EXTRACT(EPOCH FROM multipart_cleanup_attempted_at)::bigint AS multipart_cleanup_attempted_at,
+               multipart_cleanup_error
         FROM upstream_bucket WHERE id = $1
+    )SQL");
+
+    // ---- unfinished multipart upload cleanup (#537, migration 183) ----
+    conn_->prepare("upstream_bucket_multipart_cleanup_applied", R"SQL(
+        UPDATE upstream_bucket SET
+            multipart_cleanup_applied_days = $2,
+            multipart_cleanup_attempted_at = CURRENT_TIMESTAMP,
+            multipart_cleanup_error        = NULL
+        WHERE id = $1
+    )SQL");
+
+    conn_->prepare("upstream_bucket_multipart_cleanup_failed", R"SQL(
+        UPDATE upstream_bucket SET
+            multipart_cleanup_attempted_at = CURRENT_TIMESTAMP,
+            multipart_cleanup_error        = $2
+        WHERE id = $1
+    )SQL");
+
+    conn_->prepare("upstream_bucket_multipart_cleanup_clear", R"SQL(
+        UPDATE upstream_bucket SET
+            multipart_cleanup_applied_days = NULL,
+            multipart_cleanup_attempted_at = NULL,
+            multipart_cleanup_error        = NULL
+        WHERE id = $1
+    )SQL");
+
+    conn_->prepare("upstream_bucket_multipart_cleanup_candidates", R"SQL(
+        SELECT b.id, b.vault_id, COALESCE(p.abort_incomplete_multipart_days, $1::int) AS configured_days,
+               b.multipart_cleanup_applied_days,
+               EXTRACT(EPOCH FROM b.multipart_cleanup_attempted_at)::bigint AS attempted_at,
+               b.multipart_cleanup_error
+        FROM upstream_bucket b
+        JOIN vault v ON v.id = b.vault_id
+        LEFT JOIN vault_recovery_policy p ON p.vault_id = b.vault_id
+        WHERE b.ownership IN ('managed', 'adopted') AND NOT b.is_protected
+          AND b.provisioning_state NOT IN ('creating', 'configuring', 'deleting', 'deleted') AND v.deleted_at IS NULL
+          AND b.multipart_cleanup_applied_days IS DISTINCT FROM COALESCE(p.abort_incomplete_multipart_days, $1::int)
+        ORDER BY b.id
     )SQL");
 
     conn_->prepare("upstream_bucket_versioning_check", R"SQL(
@@ -177,7 +218,11 @@ void vh::db::Connection::initPreparedUpstreamBuckets() const {
     )SQL");
 
     conn_->prepare("upstream_bucket_bind_vault", R"SQL(
-        UPDATE upstream_bucket SET vault_id = $2, ownership = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $1
+        UPDATE upstream_bucket SET vault_id = $2, ownership = $3, updated_at = CURRENT_TIMESTAMP,
+            -- a bucket that changes vaults is confirmed again for the new vault (#537)
+            multipart_cleanup_applied_days = CASE WHEN vault_id IS DISTINCT FROM $2 THEN NULL
+                                                  ELSE multipart_cleanup_applied_days END
+        WHERE id = $1
     )SQL");
 
     conn_->prepare("upstream_bucket_unbind_vault",

@@ -13,6 +13,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
+#include "mirror/access/Access.hpp"
 #include "rbac/permission/admin/Upstream.hpp"
 #include "rbac/permission/admin/keys/API.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -667,6 +668,15 @@ Inspection setLifecycle(const Actor& actor, const KeyRef& ref, const std::string
                       "narrowing its prefix would leave part of the vault without it. Change the retention with "
                       "vh vault recovery set instead");
 
+    // A vault's bucket carries the vault's unfinished upload cleanup (#537): a change here is that setting, so it has the
+    // setting's range and the vault's policy follows the write (the maintenance pass would otherwise put it back).
+    const auto cleanupDays = row->vault_id && (patch.clear || patch.abort_incomplete_multipart_days)
+                                 ? std::make_optional(patch.clear ? 0u : *patch.abort_incomplete_multipart_days)
+                                 : std::nullopt;
+    if (cleanupDays && *cleanupDays > vh::recovery::kMaxAbortIncompleteMultipartDays)
+        throw Invalid("bucket '" + bucket + "' belongs to a vault: its unfinished multipart upload cleanup must be 1..365 "
+                      "days or 0 to turn it off");
+
     // #359: a rule that makes the provider delete data (or shortens recovery history) is data.destroy, bound to this
     // bucket, after its acceptance and right before it is written.
     const auto stepUpTarget = "upstream.bucket.lifecycle.set:" + std::to_string(row->id);
@@ -680,6 +690,24 @@ Inspection setLifecycle(const Actor& actor, const KeyRef& ref, const std::string
         BucketQuery::recordRetention(row->id, retentionTarget->indefinite ? "indefinite" : "days",
                                      retentionTarget->indefinite ? std::nullopt : std::make_optional(retentionTarget->days),
                                      actor->id);
+    if (cleanupDays) {
+        try {
+            // A mirror copy's policy is its core's: only what the bucket now carries is recorded.
+            if (!vh::mirror::access::held(*row->vault_id)) {
+                auto policy = db::query::recovery::Policy::get(*row->vault_id);
+                if (policy.abort_incomplete_multipart_days != *cleanupDays) {
+                    policy.vault_id = *row->vault_id;
+                    policy.abort_incomplete_multipart_days = *cleanupDays;
+                    policy.updated_by = actor->id;
+                    db::query::recovery::Policy::upsert(policy);
+                }
+            }
+            BucketQuery::recordMultipartCleanupApplied(row->id, *cleanupDays);
+        } catch (const std::exception& e) {
+            log::Registry::storage()->warn("[ops::upstream] bucket '{}': the vault's unfinished upload cleanup was not "
+                                           "recorded: {}", bucket, e.what());
+        }
+    }
     auditRecord(actor, "lifecycle.set", id, key->id, row->vault_id, bmodel::AuditOutcome::Ok,
                 {{"patch", patchJson(patch)}, {"written", written},
                  {"recovery_retention", retentionTarget ? nlohmann::json(retentionTarget->str()) : nlohmann::json(nullptr)}});
@@ -901,6 +929,8 @@ std::vector<std::string> finishProvision(const Actor& actor, const ProvisionTick
                 policy.updated_by = actor->id;
                 db::query::recovery::Policy::upsert(policy);
             }
+            if (lifecycle->abort_incomplete_multipart_days)
+                BucketQuery::recordMultipartCleanupApplied(row->id, *lifecycle->abort_incomplete_multipart_days);
             auditRecord(actor, "lifecycle.set", id, ticket.api_key_id, vaultId, bmodel::AuditOutcome::Ok,
                         {{"patch", patchJson(*lifecycle)}});
         } catch (const std::exception& e) {
@@ -1037,6 +1067,7 @@ BucketRow detach(const Actor& actor, const KeyRef& ref, const std::string& bucke
     try {
         if (const auto v = BucketQuery::getVersioning(row->id); v && v->retention_mode != "unset")
             BucketQuery::recordRetention(row->id, "unset", std::nullopt, actor->id);
+        BucketQuery::clearMultipartCleanup(row->id);   // so was the unfinished upload cleanup (#537)
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[ops::upstream] bucket '{}': recovery retention record not cleared: {}", bucket,
                                        e.what());

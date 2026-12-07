@@ -292,7 +292,10 @@ day, and its retention is the `NoncurrentDays` of `vaulthalla-managed`. For thos
 | `--prefix P` | yes | yes |
 
 Expiration rules delete data, so they need explicit confirmation (`--yes`). Value `0` removes a setting. New R2 buckets
-come with Cloudflare's default multipart-abort rule; it is kept as a foreign rule.
+come with Cloudflare's default multipart-abort rule; it is kept as a foreign rule. On a bucket bound to a vault,
+`--abort-multipart-days` (1 to 365, or 0) and `--clear` also change that vault's
+[unfinished upload cleanup](/vaults/recovery#unfinished-multipart-uploads), so the server's maintenance pass keeps the
+value you set.
 
 On Backblaze B2, `inspect` lists the bucket's lifecycle rules (read through Backblaze's native API) and shows event
 rules as not readable. Vaulthalla writes only the rule for a vault's file history there (`vh vault recovery set`);

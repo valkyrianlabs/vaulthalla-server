@@ -1,0 +1,1 @@
+- Apply each vault's unfinished multipart upload cleanup to existing managed and adopted buckets from the maintenance pass, record what each bucket carries (migration 183), and report it in recovery status (`abort_incomplete_multipart_applied`, `abort_incomplete_multipart_reason`).

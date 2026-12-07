@@ -180,6 +180,9 @@ export interface ProviderVersioningState {
   retention_mode: string // unset | days | indefinite
   retention_days: number | null
   abort_incomplete_multipart_days?: number | null
+  // Whether the bucket carries that setting as last confirmed (false: not yet, see the reason); absent from older servers.
+  abort_incomplete_multipart_applied?: boolean | null
+  abort_incomplete_multipart_reason?: string | null
   foreign_noncurrent_rules: string[]
   effective_noncurrent_days: number | null
   warnings: string[]

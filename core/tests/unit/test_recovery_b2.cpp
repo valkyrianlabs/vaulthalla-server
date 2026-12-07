@@ -8,7 +8,10 @@
 //  - mode off (or local snapshots) returns the bucket to the latest version only, with acceptance when that deletes
 //    history; an adopted or unmanaged bucket is never rewritten without it, a protected one never;
 //  - a concurrent change of the bucket is a Conflict; suspending is refused with the reason;
-//  - keepsHistory (local versioning's backlog replay) is false on a bucket that keeps only the latest version.
+//  - keepsHistory (local versioning's backlog replay) is false on a bucket that keeps only the latest version;
+//  - unfinished upload cleanup (#537): the maintenance pass brings an existing bucket to the vault's setting once, as
+//    the system, retries a failure only after its interval, skips a key without administration with one status reason,
+//    and status tells "on the bucket" from "not yet (why)".
 
 #include "../helpers/recovery_pricing.hpp"
 #include "../helpers/sync_conflict_harness.hpp"
@@ -144,6 +147,7 @@ protected:
         const auto row = db::query::upstream::Bucket::getByIdentity("backblaze-b2", kB2Host, v.bucket);
         EXPECT_TRUE(row);
         if (row) db::query::upstream::Bucket::recordRetention(row->id, "unset", std::nullopt, std::nullopt);
+        if (row) db::query::upstream::Bucket::clearMultipartCleanup(row->id);   // before #537: nothing confirmed
         return v;
     }
 
@@ -369,6 +373,121 @@ TEST_F(RecoveryB2Test, MultipartCleanupUpdatesOnlyItsOwnActionAndPersistsOff) {
     EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->expire_noncurrent_days, 90u);
     EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_days, 0u);
     EXPECT_EQ(versioningPuts(), 0u);
+}
+
+// ---- unfinished upload cleanup on existing buckets (#537) ---------------------------------------------------------
+
+TEST_F(RecoveryB2Test, ANewBucketCarriesTheCleanupWithoutMaintenance) {
+    const auto v = createdVault();
+    const auto st = rec::status(superUser, v.id);
+    EXPECT_EQ(st.provider.abort_incomplete_multipart_days, 7u);
+    EXPECT_EQ(st.provider.abort_incomplete_multipart_applied, true);
+    EXPECT_FALSE(st.provider.abort_incomplete_multipart_reason);
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(callsOn(v.bucket), calls);
+}
+
+TEST_F(RecoveryB2Test, MaintenanceGivesAnExistingBucketTheDefaultOnceAsTheSystem) {
+    const auto v = legacyManagedVault();
+    padmin::LifecycleRule foreign;
+    foreign.id = "b2:logs/";
+    foreign.foreign = true;
+    foreign.prefix = "logs/";
+    foreign.expire_noncurrent_days = 3;
+    foreign.raw_json = R"({"fileNamePrefix":"logs/","daysFromHidingToDeleting":3})";
+    {
+        std::scoped_lock lock(cloud->mutex);
+        cloud->buckets.at(v.bucket).lifecycle = {foreign};
+    }
+    const auto before = rec::status(superUser, v.id);
+    EXPECT_EQ(before.provider.abort_incomplete_multipart_days, 7u);
+    EXPECT_EQ(before.provider.abort_incomplete_multipart_applied, false);
+    EXPECT_TRUE(has({before.provider.abort_incomplete_multipart_reason.value_or("")}, "next maintenance pass"));
+
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    const auto owned = rule(v.bucket, lifecycle::kOwnedRuleId);
+    ASSERT_TRUE(owned);
+    EXPECT_EQ(owned->abort_incomplete_multipart_days, 7u);
+    EXPECT_EQ(owned->prefix, "o/");
+    EXPECT_FALSE(owned->expire_noncurrent_days);   // no other change to the rule
+    EXPECT_EQ(rule(v.bucket, foreign.id)->raw_json, foreign.raw_json);
+    EXPECT_EQ(retentionMode(v), "unset");
+    const auto after = rec::status(superUser, v.id);
+    EXPECT_EQ(after.provider.abort_incomplete_multipart_applied, true);
+    EXPECT_FALSE(after.provider.abort_incomplete_multipart_reason);
+
+    const auto entries = db::query::upstream::Audit::list(v.bucket, 200);
+    const auto entry = std::ranges::find_if(entries, [](const auto& r) { return r.action == "recovery.multipart_cleanup.reconcile"; });
+    ASSERT_NE(entry, entries.end());
+    EXPECT_FALSE(entry->user_id);   // the system, never a user
+    EXPECT_EQ(entry->outcome, storage::upstream::model::AuditOutcome::Ok);
+
+    // Confirmed: later passes (a restart included) send nothing.
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr) + 3600);
+    EXPECT_EQ(callsOn(v.bucket), calls);
+
+    // A changed setting (a mirror's core, say) is applied by the next pass; 0 removes only the cleanup action.
+    auto policy = db::query::recovery::Policy::get(v.id);
+    policy.vault_id = v.id;
+    policy.abort_incomplete_multipart_days = 0;
+    db::query::recovery::Policy::upsert(policy);
+    EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_applied, false);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_FALSE(rule(v.bucket, lifecycle::kOwnedRuleId) &&
+                 rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days);
+    EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_applied, true);
+}
+
+TEST_F(RecoveryB2Test, AFailedCleanupIsRetriedOnlyAfterItsInterval) {
+    const auto v = legacyManagedVault();
+    {
+        std::scoped_lock lock(cloud->mutex);
+        cloud->lifecycleConflictOnce.insert(v.bucket);
+    }
+    const auto now = std::time(nullptr);
+    (void)rec::reconcileMultipartCleanup(now);
+    EXPECT_FALSE(rule(v.bucket, lifecycle::kOwnedRuleId));
+    const auto failed = rec::status(superUser, v.id);
+    EXPECT_EQ(failed.provider.abort_incomplete_multipart_applied, false);
+    EXPECT_TRUE(has({failed.provider.abort_incomplete_multipart_reason.value_or("")}, "the last attempt failed"));
+    EXPECT_TRUE(audited(v.bucket, "recovery.multipart_cleanup.reconcile"));
+
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(now + 60);
+    EXPECT_EQ(callsOn(v.bucket), calls) << "no request before the retry interval";
+
+    const auto retry = std::chrono::duration_cast<std::chrono::seconds>(rec::kMultipartCleanupRetry).count();
+    (void)rec::reconcileMultipartCleanup(now + retry + 60);
+    EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days, 7u);
+    EXPECT_EQ(rec::status(superUser, v.id).provider.abort_incomplete_multipart_applied, true);
+}
+
+TEST_F(RecoveryB2Test, AKeyWithoutAdministrationIsSkippedWithOneReason) {
+    const auto v = legacyManagedVault();
+    (void)up::disableAdmin(superUser, v.keyId);
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr) + 60);
+    EXPECT_EQ(callsOn(v.bucket), calls);
+    const auto st = rec::status(superUser, v.id);
+    EXPECT_EQ(st.provider.abort_incomplete_multipart_applied, false);
+    EXPECT_TRUE(has({st.provider.abort_incomplete_multipart_reason.value_or("")}, "not enabled for provider administration"));
+
+    (void)up::enableAdmin(superUser, v.keyId, {});
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(rule(v.bucket, lifecycle::kOwnedRuleId)->abort_incomplete_multipart_days, 7u);
+}
+
+TEST_F(RecoveryB2Test, AProtectedBucketKeepsItsRulesAndSaysWhy) {
+    const auto v = legacyManagedVault();
+    (void)up::protect(superUser, v.keyId, v.bucket, "b2 cleanup test lock");
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(callsOn(v.bucket), calls);
+    EXPECT_TRUE(has({rec::status(superUser, v.id).provider.abort_incomplete_multipart_reason.value_or("")}, "protected"));
+    (void)up::unprotect(superUser, v.keyId, v.bucket, true);
 }
 
 TEST_F(RecoveryB2Test, ReturningToOffNeedsAcceptanceAndKeepsOnlyTheLatestVersion) {

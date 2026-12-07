@@ -148,6 +148,12 @@ std::vector<WsModel> recoveryModels() {
          uinteger("retention_days").nullable(),
          uinteger("abort_incomplete_multipart_days").nullable().opt().desc(
              "Vault's unfinished upload cleanup setting in days. Zero removes Vaulthalla's rule."),
+         boolean("abort_incomplete_multipart_applied").nullable().opt().desc(
+             "Whether the bucket carries that setting, as Vaulthalla last confirmed it: false until it does (see "
+             "abort_incomplete_multipart_reason; the server applies it on its own once it can). Null or absent with no "
+             "setting, or from a server that does not report it."),
+         str("abort_incomplete_multipart_reason").nullable().opt().desc(
+             "Why the setting is not on the bucket yet; null when it is."),
          strArray("foreign_noncurrent_rules").desc("Other applications' noncurrent-expiry rules (\"id: days\")."),
          uinteger("effective_noncurrent_days").nullable(),
          strArray("vaulthalla_rules").desc("Vaulthalla's own lifecycle rules on the bucket as last read."),

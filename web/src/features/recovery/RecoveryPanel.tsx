@@ -313,6 +313,8 @@ const MultipartCleanup = ({ status }: { status: RecoveryStatus }) => {
   useEffect(() => setDays(current == null ? '' : String(current)), [current])
 
   if (current == null) return null
+  const applied = status.provider.abort_incomplete_multipart_applied
+  const reason = status.provider.abort_incomplete_multipart_reason
   const bucketManaged = ['managed', 'adopted'].includes(status.provider.bucket_state)
   const value = Number(days)
   const valid = /^\d+$/.test(days) && value <= 365
@@ -339,7 +341,7 @@ const MultipartCleanup = ({ status }: { status: RecoveryStatus }) => {
         hint={
           !bucketManaged ? 'Requires a managed or adopted bucket.'
           : !perms.configure ? 'Requires permission to configure the bucket.'
-          : 'The provider discards parts of unfinished uploads after this many days. Use 0 to remove Vaulthalla’s cleanup rule.'
+          : 'The provider discards parts of uploads still unfinished after this many days; an upload still running then is cancelled and starts over. Use 0 to remove Vaulthalla’s cleanup rule.'
         }>
         <Input
           id={id}
@@ -352,6 +354,13 @@ const MultipartCleanup = ({ status }: { status: RecoveryStatus }) => {
           onChange={e => setDays(e.target.value)}
         />
       </Field>
+      {applied === false ?
+        <p className="text-warn text-xs" role="note">
+          Not on the bucket yet{reason ? `: ${reason}` : '.'}
+        </p>
+      : applied ?
+        <p className="text-fg-subtle text-xs">On the bucket.</p>
+      : null}
       <InlineError error={error} />
       <Button variant="secondary" disabled={!canSave || !valid} loading={busy} onClick={() => void save()}>
         Save cleanup

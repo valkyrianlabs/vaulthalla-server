@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <regex>
 #include <unordered_set>
 
@@ -334,6 +335,61 @@ void polRecordCheck(const pol::VaultBucket& vb, const std::string& status, const
     }
 }
 
+// Unfinished multipart upload cleanup (#537): what the bucket was confirmed to carry. Best effort: a missing record only
+// means the maintenance pass reads the bucket once more.
+void polRecordCleanupApplied(const pol::VaultBucket& vb, const unsigned int days) {
+    if (!vb.row) return;
+    try {
+        db::query::upstream::Bucket::recordMultipartCleanupApplied(vb.row->id, days);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[ops::recovery] bucket '{}': unfinished upload cleanup not recorded: {}", vb.bucket,
+                                       e.what());
+    }
+}
+
+// Why the vault's unfinished upload cleanup can't be put on its bucket now, by anyone ("" = it can). The maintenance
+// pass skips such a vault without a request; status shows the reason.
+std::string polCleanupGap(const pol::VaultBucket& vb) {
+    if (!vb.key) return "the vault's API key no longer exists";
+    if (!vh::recovery::provider::supportsMultipartCleanup(vb.identity.provider))
+        return "this provider does not support unfinished multipart upload cleanup";
+    if (vb.isProtected())
+        return "bucket '" + vb.bucket + "' is protected: Vaulthalla will not change it until it is unprotected";
+    if (vb.state() == "unmanaged")
+        return "bucket '" + vb.bucket + "' is not managed or adopted by Vaulthalla: adopt it to apply the setting";
+    if (!vb.row->vault_id || *vb.row->vault_id != vb.vault_id)
+        return "bucket '" + vb.bucket + "' is not bound to this vault in Vaulthalla's records";
+    if (!padmin::supportsAdmin(*vb.key) || !vb.key->admin_enabled)
+        return "API key '" + vb.key->name + "' is not enabled for provider administration (vh upstream admin enable " +
+               vb.key->name + ")";
+    return {};
+}
+
+// Status: is the configured cleanup on the bucket, and if not, why (#537).
+void polFillCleanupState(vh::recovery::ProviderVersioningState& p, const pol::VaultBucket& vb, const unsigned int configured) {
+    const auto& v = vb.versioning;
+    if (v && v->multipart_cleanup_applied_days && *v->multipart_cleanup_applied_days == configured) {
+        p.abort_incomplete_multipart_applied = true;
+        return;
+    }
+    p.abort_incomplete_multipart_applied = false;
+    if (auto gap = polCleanupGap(vb); !gap.empty()) {
+        p.abort_incomplete_multipart_reason = std::move(gap);
+    } else if (v && v->multipart_cleanup_error) {
+        const auto retry = v->multipart_cleanup_attempted_at.value_or(polNow()) +
+                           std::chrono::duration_cast<std::chrono::seconds>(kMultipartCleanupRetry).count();
+        const std::time_t at = retry;
+        std::tm tm{};
+        char when[32] = "";
+        if (gmtime_r(&at, &tm)) (void)std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &tm);
+        p.abort_incomplete_multipart_reason = "the last attempt failed (" + *v->multipart_cleanup_error +
+                                              "); Vaulthalla tries again after " + when;
+    } else {
+        p.abort_incomplete_multipart_reason = "not applied yet: Vaulthalla applies it at its next maintenance pass "
+                                              "(within 15 minutes)";
+    }
+}
+
 const std::regex& polMoneyPattern() {
     static const std::regex re(R"(^[0-9]{1,12}(\.[0-9]{1,8})?$)");
     return re;
@@ -474,8 +530,6 @@ Status polBuildStatus(const Actor& actor, const uint32_t vaultId, const bool ref
         return st;
     }
 
-    if (vb->key && vh::recovery::provider::supportsMultipartCleanup(vb->identity.provider))
-        st.provider.abort_incomplete_multipart_days = policy.abort_incomplete_multipart_days;
     std::optional<pol::RetentionResult> lifecycleView;
     const auto view = polView(*vb);
     if (refreshProvider && polProviderGap(*vb).empty()) {
@@ -499,6 +553,10 @@ Status polBuildStatus(const Actor& actor, const uint32_t vaultId, const bool ref
         }
     }
     polFillProviderState(st, *vb, st.mode, lifecycleView);
+    if (vb->key && vh::recovery::provider::supportsMultipartCleanup(vb->identity.provider)) {
+        st.provider.abort_incomplete_multipart_days = policy.abort_incomplete_multipart_days;
+        polFillCleanupState(st.provider, *vb, policy.abort_incomplete_multipart_days);
+    }
 
     // Costs can't be estimated / the catalog isn't verified: worth knowing before (and after) turning versioning on.
     // A B2 bucket that keeps only the latest version (mode off) has no versioning costs to estimate.
@@ -673,6 +731,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
             });
             polRecordCheck(vb, "enabled", std::nullopt, std::nullopt);
             db::query::upstream::Bucket::recordRetention(vb.row->id, "latest", std::nullopt, actor->id);
+            polRecordCleanupApplied(vb, abortDays);
             for (const auto& w : applied.warnings) warnings.push_back(w);
             providerRetentionSet = (previous ? previous->str() : std::string("unset")) + " -> latest";
             polAudit(actor, "recovery.history.off", vb, PolOutcome::Ok,
@@ -775,6 +834,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
             db::query::upstream::Bucket::recordRetention(rowId, target->indefinite ? "indefinite" : "days",
                                                          target->indefinite ? std::nullopt : std::make_optional(target->days),
                                                          actor->id);
+            polRecordCleanupApplied(vb, abortDays);
             for (const auto& w : applied.warnings) warnings.push_back(w);
             if (applied.foreign_whole_days && (target->indefinite || *applied.foreign_whole_days < target->days))
                 warnings.push_back("another application's lifecycle rule deletes noncurrent versions after " +
@@ -800,6 +860,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
         try {
             const auto prefix = vh::recovery::provider::dataPrefixFor(polLayout(vaultId));
             const auto written = polMapped([&] { return pol::applyMultipartCleanup(*ctx.admin, vb.bucket, abortDays, prefix); });
+            polRecordCleanupApplied(vb, abortDays);
             polAudit(actor, "recovery.multipart_cleanup.set", vb, PolOutcome::Ok, {{"days", abortDays}, {"written", written}});
         } catch (const std::exception& e) {
             polAudit(actor, "recovery.multipart_cleanup.set", vb, PolOutcome::Failed, {{"error", e.what()}});
@@ -912,6 +973,7 @@ std::vector<std::string> detail::applyNewBucketHistory(const Actor& actor, const
             rq::Policy::upsert(policy);
             vh::recovery::local::invalidatePolicy(vaultId);
         }
+        if (abortDays) polRecordCleanupApplied(*vb, *abortDays);
         for (const auto& w : applied.warnings) warnings.push_back(w);
         polAudit(actor, keep ? "recovery.retention.set" : "recovery.history.off", *vb, PolOutcome::Ok,
                  {{"retention", keep ? keep->str() : std::string("latest")}, {"written", applied.written},
@@ -922,6 +984,80 @@ std::vector<std::string> detail::applyNewBucketHistory(const Actor& actor, const
         return failed(e.what());
     }
     return warnings;
+}
+
+// ---- unfinished multipart upload cleanup: the maintenance pass (#537) ----------------------------------------------
+
+MultipartCleanupPass reconcileMultipartCleanup(const std::time_t now) {
+    namespace uq = db::query::upstream;
+    MultipartCleanupPass pass;
+    std::vector<uq::MultipartCleanupCandidate> candidates;
+    try {
+        candidates = uq::Bucket::listMultipartCleanupCandidates(vh::recovery::kDefaultAbortIncompleteMultipartDays);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[ops::recovery] unfinished upload cleanup: buckets not listed: {}", e.what());
+        return pass;
+    }
+    const auto retry = std::chrono::duration_cast<std::chrono::seconds>(kMultipartCleanupRetry).count();
+    for (const auto& c : candidates) {
+        // A failed attempt waits for its retry interval: never a request on every pass.
+        if (c.error && c.attempted_at && now < *c.attempted_at + retry) {
+            ++pass.skipped;
+            continue;
+        }
+        std::optional<pol::VaultBucket> vb;
+        try {
+            vb = pol::bucketForVault(c.vault_id);
+        } catch (const std::exception& e) {
+            log::Registry::storage()->warn("[ops::recovery] vault {}: unfinished upload cleanup skipped: {}", c.vault_id,
+                                           e.what());
+            ++pass.skipped;
+            continue;
+        }
+        // Not eligible (no key, a key without administration, another provider, the record not this vault's): skipped
+        // without a request; status says why.
+        if (!vb || !vb->row || vb->row->id != c.bucket_id || !polCleanupGap(*vb).empty()) {
+            ++pass.skipped;
+            continue;
+        }
+        const nlohmann::json previous = c.applied_days ? nlohmann::json(*c.applied_days) : nlohmann::json(nullptr);
+        try {
+            const auto& manager = runtime::Deps::get().apiKeyManager;
+            if (!manager) throw std::runtime_error("the API key manager is not available");
+            auto admin = padmin::adminFor(manager->getAPIKey(vb->api_key_id));
+            if (!admin) throw std::runtime_error("provider administration is not available for this API key");
+            if (vb->row->region) admin->setKnownRegion(vb->bucket, *vb->row->region);
+            const auto prefix = vh::recovery::provider::dataPrefixFor(polLayout(c.vault_id));
+            const bool written = polMapped([&] {
+                return pol::applyMultipartCleanup(*admin, vb->bucket, c.configured_days, prefix);
+            });
+            uq::Bucket::recordMultipartCleanupApplied(c.bucket_id, c.configured_days);
+            ++pass.applied;
+            polAudit(nullptr, "recovery.multipart_cleanup.reconcile", *vb, PolOutcome::Ok,
+                     {{"days", c.configured_days}, {"previous", previous}, {"written", written}});
+            if (written)
+                log::Registry::audit()->info("[ops::recovery] bucket '{}' of vault {}: unfinished uploads are now cancelled "
+                                             "after {} days (the vault's setting)", vb->bucket, c.vault_id, c.configured_days);
+        } catch (const std::exception& e) {
+            ++pass.failed;
+            const std::string error = e.what();
+            try {
+                uq::Bucket::recordMultipartCleanupFailed(c.bucket_id, error);
+            } catch (const std::exception& recordError) {
+                log::Registry::storage()->warn("[ops::recovery] bucket '{}': failed cleanup attempt not recorded: {}",
+                                               vb->bucket, recordError.what());
+            }
+            // One audit row and one warning per distinct failure, not one per retry.
+            if (c.error != error) {
+                polAudit(nullptr, "recovery.multipart_cleanup.reconcile", *vb, PolOutcome::Failed,
+                         {{"days", c.configured_days}, {"previous", previous}, {"error", error}});
+                log::Registry::storage()->warn("[ops::recovery] bucket '{}' of vault {}: unfinished upload cleanup not "
+                                               "applied (tried again in {} h): {}", vb->bucket, c.vault_id,
+                                               kMultipartCleanupRetry.count(), error);
+            }
+        }
+    }
+    return pass;
 }
 
 // ---- disclosure ----------------------------------------------------------------------------------------------------

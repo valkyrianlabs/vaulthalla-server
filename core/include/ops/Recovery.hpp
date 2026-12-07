@@ -3,6 +3,7 @@
 #include "ops/Actor.hpp"
 #include "recovery/Model.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <optional>
@@ -105,6 +106,24 @@ namespace detail {
 [[nodiscard]] std::vector<std::string> applyNewBucketHistory(const Actor& actor, uint32_t vaultId,
                                                              const std::optional<ProviderRetention>& keep);
 }
+
+// ---- unfinished multipart upload cleanup (#537) ----------------------------------------------------------------------
+
+struct MultipartCleanupPass {
+    unsigned int applied{};   // buckets whose rule now carries the vault's setting (written or already there)
+    unsigned int failed{};    // attempts that failed (retried after kMultipartCleanupRetry)
+    unsigned int skipped{};   // not eligible now (key, provider, binding) or waiting for the retry
+};
+inline constexpr std::chrono::hours kMultipartCleanupRetry{6};
+
+// System maintenance (db::Janitor): brings every eligible vault's bucket to the vault's configured cleanup days, with
+// no other change to its lifecycle rule (recovery::provider::policy::applyMultipartCleanup: GET-merge-PUT-GET, foreign
+// rules verbatim, a destructive merge refused). Eligible: an S3, R2 or Backblaze B2 vault whose managed or adopted,
+// unprotected bucket is bound to it, with an API key that still exists and is enabled for provider administration.
+// Only buckets whose confirmed days (upstream_bucket.multipart_cleanup_applied_days) differ from the configured value
+// are read, and one whose last attempt failed only once kMultipartCleanupRetry has passed since: one lifecycle read per
+// bucket after an upgrade, none on later passes. Audited as the system (upstream_audit without a user). Never throws.
+MultipartCleanupPass reconcileMultipartCleanup(std::time_t now);
 
 // The cost disclosure for enabling provider versioning with `retention` (default: the bucket's current Vaulthalla
 // retention, else none chosen → scenarios only). Read-only; at most one admin inspect and no object requests.

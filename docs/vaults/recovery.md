@@ -508,7 +508,13 @@ rule from the vault's recovery mode, so the mode means the same on B2 as anywher
 
 On a managed or adopted S3, R2, or Backblaze B2 bucket, use **Recovery → Provider versioning → Cancel unfinished uploads after**. Vaulthalla starts with seven days. Choose 1–365 days, or enter 0 to remove Vaulthalla's cleanup action. Other lifecycle rules can still apply.
 
-The provider discards uploaded parts when their upload remains incomplete past the configured age. Those parts can incur storage charges while they wait. Existing buckets receive the setting when you save it or apply Vaulthalla's version-retention rule. Read-only status checks leave lifecycle rules in place.
+The provider discards uploaded parts when their upload remains incomplete past the configured age. Those parts can incur storage charges while they wait.
+
+Existing buckets get the setting automatically. After an upgrade, the server's maintenance pass (every 15 minutes) reads each eligible bucket's lifecycle rules once and adds the vault's cleanup to Vaulthalla's own rule. It changes nothing else in that rule and leaves other applications' rules exactly as they were. Saving the setting applies it right away. A bucket is eligible when it is managed or adopted by Vaulthalla, bound to the vault, not protected, and its API key is enabled for provider administration (`vh upstream admin enable <key>`). Once the bucket is confirmed, later passes send no request. If an attempt fails, the server tries again after six hours. These changes appear in the bucket's audit log under the system, not a user.
+
+Status shows whether the setting is on the bucket. If it isn't there yet, status gives the reason (for example, a key without provider administration, or the last attempt's error). `vh vault recovery status` and the web console's field both show it.
+
+An upload that is still running when the configured age passes is cancelled by the provider. Vaulthalla's sync uploads a large file in one attempt and starts a new upload when an attempt fails, so a cancelled upload starts over from the beginning on the next sync pass. Choose a period longer than your largest upload takes.
 
 ### New And Existing Buckets
 

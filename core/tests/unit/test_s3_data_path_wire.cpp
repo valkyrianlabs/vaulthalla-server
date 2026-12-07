@@ -459,3 +459,55 @@ TEST(S3BufferPutDeadline, APutThatGetsNoAnswerFailsAtItsDeadline) {
     vh::storage::upstream::guard::clearForTesting();   // the override is process-wide (see S3DataPathWire::TearDown)
     static_assert(vh::storage::s3::kManifestRootPutDeadline == std::chrono::seconds(60));
 }
+
+// A provider that cancelled an upload (the bucket's unfinished-upload cleanup, #537) answers NoSuchUpload (404) to the
+// next part or to the completion. Sync uploads are one in-process attempt: that attempt fails and is aborted (the abort
+// may 404 too), and the next one starts a new upload ID from the first byte, never reusing the cancelled one.
+TEST(S3MultipartCancelledByProvider, ANoSuchUploadFailsTheAttemptAndTheNextStartsOver) {
+    using namespace s3wire;
+    for (const bool onComplete : {false, true}) {
+        SCOPED_TRACE(onComplete ? "NoSuchUpload on complete" : "NoSuchUpload on a part");
+        std::atomic<int> initiated{0};
+        const std::string noSuchUpload = "<Error><Code>NoSuchUpload</Code><Message>The specified upload does not exist."
+                                         "</Message></Error>";
+        CaptureServer server([&](const Captured& r) {
+            const auto& t = r.target;
+            if (r.method == "POST" && t.ends_with("?uploads"))
+                return httpResponse(200, "OK", "<InitiateMultipartUploadResult><UploadId>upload-" +
+                                                   std::to_string(++initiated) + "</UploadId></InitiateMultipartUploadResult>");
+            const bool cancelled = t.find("uploadId=upload-1") != std::string::npos;
+            if (cancelled && r.method == "DELETE") return httpResponse(404, "Not Found", noSuchUpload);
+            if (cancelled && !onComplete && r.method == "PUT" && t.find("partNumber=2") != std::string::npos)
+                return httpResponse(404, "Not Found", noSuchUpload);
+            if (cancelled && onComplete && r.method == "POST") return httpResponse(404, "Not Found", noSuchUpload);
+            return answerLikeS3(r);
+        });
+        vh::storage::upstream::guard::setForTesting({});
+        const auto key = std::make_shared<vh::vault::model::APIKey>(
+            7, "cancel-unit", vh::vault::model::S3Provider::AWS, "AKIACANCELUNIT000000", "cancel+secret=00000000000000000000",
+            "us-east-2", "http://127.0.0.1:" + std::to_string(server.port()));
+        const s3::Controller controller{key, "vh-cancel-bucket"};
+        s3::RequestOptions options;
+
+        EXPECT_THROW(controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options), std::runtime_error);
+        const auto first = server.take();
+        EXPECT_TRUE(std::ranges::any_of(first, [](const Captured& r) {
+            return r.method == "DELETE" && r.target.find("uploadId=upload-1") != std::string::npos;
+        })) << "the failed attempt is aborted";
+
+        ASSERT_NO_THROW(controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options));
+        const auto second = server.take();
+        EXPECT_EQ(initiated.load(), 2);
+        EXPECT_TRUE(std::ranges::none_of(second, [](const Captured& r) {
+            return r.target.find("upload-1") != std::string::npos;
+        })) << "the cancelled upload ID is never reused";
+        const auto parts = std::ranges::count_if(second, [](const Captured& r) {
+            return r.method == "PUT" && r.target.find("uploadId=upload-2") != std::string::npos;
+        });
+        EXPECT_EQ(parts, 3) << "every part is sent again";
+        EXPECT_TRUE(std::ranges::any_of(second, [](const Captured& r) {
+            return r.method == "POST" && r.target.ends_with("?uploadId=upload-2");
+        }));
+        vh::storage::upstream::guard::clearForTesting();
+    }
+}
