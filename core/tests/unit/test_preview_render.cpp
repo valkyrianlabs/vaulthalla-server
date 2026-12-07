@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace vh::preview::render::test_render {
@@ -125,6 +127,161 @@ TEST(PreviewRender, FitNeverUpscales) {
     const auto out = fit(r, 1024);
     EXPECT_EQ(out.width, 10u);
     EXPECT_EQ(out.height, 5u);
+}
+
+
+// ── EXIF orientation of JPEG originals ──────────────────────────────────────────────────────────────────────
+
+namespace {
+// A 24x16 JPEG of six flat 8x8 blocks numbered 0..5 row by row (grey levels 0, 50, ... 250): aligned to the DCT grid
+// and encoded 4:4:4 at high quality, so each block's centre decodes to its own level.
+std::vector<uint8_t> numberedJpeg() {
+    constexpr int w = 24, h = 16;
+    std::vector<uint8_t> rgb(static_cast<std::size_t>(w) * h * 3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const auto level = static_cast<uint8_t>(((y / 8) * 3 + x / 8) * 50);
+            for (int c = 0; c < 3; ++c) rgb[(static_cast<std::size_t>(y) * w + x) * 3 + c] = level;
+        }
+    tjhandle tj = tjInitCompress();
+    unsigned char* buf = nullptr;
+    unsigned long size = 0;
+    tjCompress2(tj, rgb.data(), w, 0, h, TJPF_RGB, &buf, &size, TJSAMP_444, 95, 0);
+    std::vector<uint8_t> out(buf, buf + size);
+    tjFree(buf);
+    tjDestroy(tj);
+    return out;
+}
+
+void put16(std::vector<uint8_t>& v, const uint32_t x, const bool le) {
+    if (le) v.insert(v.end(), {static_cast<uint8_t>(x), static_cast<uint8_t>(x >> 8)});
+    else v.insert(v.end(), {static_cast<uint8_t>(x >> 8), static_cast<uint8_t>(x)});
+}
+
+void put32(std::vector<uint8_t>& v, const uint32_t x, const bool le) {
+    put16(v, le ? x & 0xFFFF : x >> 16, le);
+    put16(v, le ? x >> 16 : x & 0xFFFF, le);
+}
+
+// The TIFF structure of an Exif segment: IFD0 at 8 with one entry, Orientation (0x0112) as `type`/`count`/`value`.
+std::vector<uint8_t> tiff(const uint32_t value, const bool le, const uint32_t type = 3, const uint32_t count = 1) {
+    std::vector<uint8_t> t;
+    t.insert(t.end(), le ? std::initializer_list<uint8_t>{'I', 'I'} : std::initializer_list<uint8_t>{'M', 'M'});
+    put16(t, 42, le);
+    put32(t, 8, le);
+    put16(t, 1, le);   // one entry
+    put16(t, 0x0112, le);
+    put16(t, type, le);
+    put32(t, count, le);
+    put16(t, value, le);
+    put16(t, 0, le);
+    put32(t, 0, le);   // no next IFD
+    return t;
+}
+
+// `jpeg` with an APP1 segment of `payload` inserted after SOI; `lengthDelta` misstates the segment length.
+std::vector<uint8_t> withApp1(const std::vector<uint8_t>& jpeg, const std::vector<uint8_t>& payload,
+                              const int lengthDelta = 0) {
+    std::vector<uint8_t> out(jpeg.begin(), jpeg.begin() + 2);
+    const auto len = static_cast<uint32_t>(static_cast<int>(payload.size()) + 2 + lengthDelta);
+    out.insert(out.end(), {0xFF, 0xE1, static_cast<uint8_t>(len >> 8), static_cast<uint8_t>(len)});
+    out.insert(out.end(), payload.begin(), payload.end());
+    out.insert(out.end(), jpeg.begin() + 2, jpeg.end());
+    return out;
+}
+
+std::vector<uint8_t> exif(const std::vector<uint8_t>& tiffBytes) {
+    std::vector<uint8_t> p{'E', 'x', 'i', 'f', 0, 0};
+    p.insert(p.end(), tiffBytes.begin(), tiffBytes.end());
+    return p;
+}
+
+// The block numbers of a decoded numbered JPEG, row by row, read from each 8x8 block's centre.
+std::vector<int> blocks(const Raster& r) {
+    std::vector<int> v;
+    for (uint32_t by = 0; by < r.height / 8; ++by)
+        for (uint32_t bx = 0; bx < r.width / 8; ++bx) {
+            const auto level = r.rgb[((by * 8 + 4) * r.width + bx * 8 + 4) * 3];
+            v.push_back((level + 25) / 50);
+        }
+    return v;
+}
+}
+
+TEST(PreviewRenderExif, EveryOrientationTurnsAJpegOriginalUpright) {
+    const auto plain = numberedJpeg();
+    ASSERT_EQ(blocks(decodePhoto(plain, 64, Limits{})), (std::vector<int>{0, 1, 2, 3, 4, 5}));
+    // Same expectations as orient() itself (test_preview_stills.cpp), through the Exif segment of the file.
+    const std::vector<std::tuple<int, uint32_t, std::vector<int>>> cases = {
+        {1, 24, {0, 1, 2, 3, 4, 5}}, {2, 24, {2, 1, 0, 5, 4, 3}}, {3, 24, {5, 4, 3, 2, 1, 0}},
+        {4, 24, {3, 4, 5, 0, 1, 2}}, {5, 16, {0, 3, 1, 4, 2, 5}}, {6, 16, {3, 0, 4, 1, 5, 2}},
+        {7, 16, {5, 2, 4, 1, 3, 0}}, {8, 16, {2, 5, 1, 4, 0, 3}},
+    };
+    for (const auto& [orientation, width, expected] : cases)
+        for (const bool le : {true, false}) {
+            SCOPED_TRACE(std::to_string(orientation) + (le ? " II" : " MM"));
+            const auto file = withApp1(plain, exif(tiff(static_cast<uint32_t>(orientation), le)));
+            EXPECT_EQ(jpegExifOrientation(file), orientation);
+            const auto r = decodePhoto(file, 64, Limits{});
+            EXPECT_EQ(r.width, width);
+            EXPECT_EQ(r.height, 24 * 16 / width);
+            EXPECT_EQ(blocks(r), expected);
+        }
+}
+
+TEST(PreviewRenderExif, AnXmpSegmentBeforeTheExifOneIsSkipped) {
+    const std::string xmp = "http://ns.adobe.com/xap/1.0/";
+    const auto file = withApp1(withApp1(numberedJpeg(), exif(tiff(6, true))), {xmp.begin(), xmp.end()});
+    EXPECT_EQ(jpegExifOrientation(file), 6);
+}
+
+TEST(PreviewRenderExif, MalformedExifMeansUpright) {
+    const auto plain = numberedJpeg();
+    EXPECT_EQ(jpegExifOrientation(plain), 1);   // no Exif
+    EXPECT_EQ(jpegExifOrientation({}), 1);
+    const std::vector<uint8_t> png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    EXPECT_EQ(jpegExifOrientation(png), 1);
+
+    const auto good = exif(tiff(6, true));
+    const auto at = [](const std::vector<uint8_t>& bytes, const std::size_t i, const uint8_t v) {
+        auto b = bytes;
+        b[i] = v;
+        return b;
+    };
+    const std::vector<std::pair<std::string, std::vector<uint8_t>>> bad = {
+        // The segment's length runs past the end of the file.
+        {"truncated file", [&] {
+             auto f = withApp1(plain, good);
+             f.resize(4 + good.size() - 3);
+             return f;
+         }()},
+        // The segment ends before the entry: bytes after it (the image) are never read as Exif.
+        {"entry outside the segment", withApp1(plain, good, -8)},
+        {"segment too short for a header", withApp1(plain, {'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42})},
+        {"length below two", withApp1(plain, good, -static_cast<int>(good.size()) - 1)},
+        {"wrong byte-order mark", at(good, 6 + 1, 'M')},
+        {"another byte-order mark", at(at(good, 6, 'X'), 6 + 1, 'X')},
+        {"wrong magic", at(good, 6 + 2, 43)},
+        {"IFD offset past the segment", at(good, 6 + 4, 200)},
+        {"IFD offset inside the header", at(good, 6 + 4, 2)},
+        {"entry count past the segment", at(good, 6 + 8, 50)},
+        {"not a SHORT", exif(tiff(6, true, 4))},
+        {"two values", exif(tiff(6, true, 3, 2))},
+        {"orientation 0", exif(tiff(0, false))},
+        {"orientation 9", exif(tiff(9, false))},
+        {"orientation 0x0106 (high byte read as the value)", exif(tiff(0x0106, true))},
+        {"not Exif", [&] { auto p = good; p[0] = 'e'; return p; }()},
+    };
+    for (const auto& [name, payload] : bad) {
+        SCOPED_TRACE(name);
+        // Payloads that are whole files are passed as they are; the rest go into an APP1 segment.
+        const auto file = payload.size() > 2 && payload[0] == 0xFF && payload[1] == 0xD8 ? payload : withApp1(plain, payload);
+        EXPECT_EQ(jpegExifOrientation(file), 1);
+    }
+    // A malformed segment leaves the decode as stored.
+    const auto r = decodePhoto(withApp1(plain, at(good, 6 + 4, 200)), 64, Limits{});
+    EXPECT_EQ(r.width, 24u);
+    EXPECT_EQ(blocks(r), (std::vector<int>{0, 1, 2, 3, 4, 5}));
 }
 
 }

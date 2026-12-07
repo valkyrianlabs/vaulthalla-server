@@ -1,7 +1,7 @@
 ---
 title: File Previews
 navTitle: Previews
-description: What the web console can preview, play, view and edit, which optional packages add STEP models and media conversion, and what preview-only and download share links allow.
+description: What the web console can preview, play, view and edit, which optional packages add video posters, camera RAW previews, STEP models and media conversion, and what preview-only and download share links allow.
 order: 125
 status: published
 tags:
@@ -24,9 +24,10 @@ Opening a file in **Files** (double-click or Enter), or on a share link, shows i
 | File type | How it is shown | Needs |
 | --- | --- | --- |
 | Photos and raster images (JPEG, PNG, GIF, BMP, PNM) | Server-rendered JPEG preview, plus thumbnails in the file list | Preview |
+| Camera RAW (RW2, CR2, CR3, CRW, NEF, NRW, ARW, SRF, SR2, DNG, RAF, ORF, PEF, SRW, RWL, 3FR, IIQ, MRW) | Server-rendered JPEG preview and thumbnails, like a photo. Needs the `vaulthalla-preview-media` package | Preview |
 | PDF | Server-rendered pages: Previous/Next buttons or PageUp/PageDown, fit to page or width | Preview |
 | SVG, WebP, AVIF, ICO | The original image, shown as is | Download |
-| Video (`video/*`) | Native browser player with seeking, never autoplays | Download |
+| Video (`video/*`) | Native browser player with seeking, never autoplays. Its poster frame is the file's thumbnail (needs `vaulthalla-preview-media`) | Download (thumbnail: Preview) |
 | Audio (`audio/*`) | Native browser player with seeking | Download |
 | 3D models: GLB, glTF, STL, OBJ | Interactive 3D viewer | Download |
 | 3D models: STEP, STP | Converted to glTF on the server, then shown in the 3D viewer. Needs the optional `vaulthalla-preview-cad` package | Download |
@@ -41,9 +42,17 @@ Anything else shows its details and a Download button.
 
 The server renders images and PDF pages to JPEG and caches the result encrypted. Renders are capped: an image or page whose source file is larger than `http_preview_server.max_preview_size_mb`, or whose pixel count exceeds `preview.max_render_pixels`, is refused instead of rendered. Download the file to view it. See [Configuration](/reference/configuration#rich-previews).
 
+### Camera RAW Photos
+
+RAW files show a preview and thumbnails like any photo, from the image the camera embedded in the file. Only when that preview is missing, or smaller than the size being shown, does the server decode the RAW itself, at half resolution. The camera's orientation is applied, so portrait shots stand upright. Files stored before RAW previews existed get them too: the server recognises RAWs by name as well as by content, so nothing has to be uploaded again.
+
+RAW files are read by a separate, sandboxed helper from the `vaulthalla-preview-media` package (built on LibRaw); the server itself never parses them. Without the package RAWs show a file icon and can be downloaded. A RAW larger than `http_preview_server.max_preview_size_mb` is not previewed.
+
 ### Video And Audio
 
-Video and audio stream from the encrypted vault with seeking, the same way a media server would serve them. Whether a file plays depends on your browser's codecs. When it can't decode a format, the sheet says "This format can't play in your browser" and offers Download and, when the server has the optional `vaulthalla-preview-media` package, **Convert for playback**. Conversion produces an H.264/AAC MP4 on the server (once per file version, then cached encrypted) and plays it; long videos take a while.
+Every video's thumbnail in the file list, grid and gallery is a poster frame taken about a tenth of the way in, made once per file version by the `vaulthalla-preview-media` helper and cached encrypted. The helper reads only the parts of the file it needs (the index, which may sit at the end of the file, and the frames around that point), never the whole video. Thumbnails of files that are only in cloud storage are never fetched for browsing; with `preview.media.remote: ranged` a poster requested directly reads only those parts, and with the default `hydrate` a cloud-only video gets no poster until it is stored locally.
+
+Video and audio stream from the encrypted vault with seeking, the same way a media server would serve them. Whether a file plays depends on your browser's codecs: H.264 in MP4 or QuickTime (`.mov`) plays in every current browser, HEVC (H.265, what iPhones record) plays in Safari. When the browser can't decode a format, the sheet says "This format can't play in your browser", or, when it can play only the sound, "No picture?", and offers Download and, when the server has the optional `vaulthalla-preview-media` package, **Convert for playback**. Conversion produces an H.264/AAC MP4 on the server (once per file version, then cached encrypted) and plays it; long videos take a while.
 
 ### 3D Models
 
@@ -72,7 +81,7 @@ A share link carries its own operations. The two that matter for previews:
 ::docs-table[What share link recipients can see]{kind="generic"}
 | Link allows | Recipients can see |
 | --- | --- |
-| Preview only | Image previews, PDF pages and thumbnails (server-rendered JPEGs). Nothing else: no original bytes. |
+| Preview only | Image and camera RAW previews, PDF pages, and thumbnails including video posters (server-rendered JPEGs). Nothing else: no original bytes. |
 | Download | Everything in the table above except editing: originals, SVG/WebP, video and audio, 3D models, STEP conversions, text and Markdown. |
 
 On a preview-only link, opening a video, model or text file shows "Preview not available with this link's permissions" with the file details; the browser never receives the original. The **Browse & download** preset grants both. Share links never allow editing text in place.
@@ -89,6 +98,7 @@ Downloading a file streams it directly at any size; the console checks the downl
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | "The 3D converter isn't installed" or "Server-side conversion isn't available" | The optional helper package is not installed on the server. | Install it ([Install On Linux](/linux/installation#optional-preview-packages)) or download the file. |
+| Videos or camera RAWs show a file icon instead of a thumbnail, and a RAW's preview "could not be loaded" | `vaulthalla-preview-media` is not installed, or its sandbox can't start on this kernel (the server log says so once). A file the helper rejected keeps its icon until it changes. | Install the package (`vaulthalla` recommends it); for the sandbox, see [General Troubleshooting](/troubleshooting/general-troubleshooting#previews-and-media). |
 | "This model could not be converted" or "The conversion failed" | The converter rejected or could not finish this file. It is not retried until the file changes or the failure expires. | Download the file, or replace it with a fixed version. |
 | "The server is busy" | Too many renders or conversions at once, or the HTTP connection limit was reached. | Try again shortly. |
 | A remote-only file in a cloud vault won't open | The server policy does not allow fetching it for a preview, or a request or price budget refused the fetch. | Check the vault's [cost controls](/cost-control), or download the file. |

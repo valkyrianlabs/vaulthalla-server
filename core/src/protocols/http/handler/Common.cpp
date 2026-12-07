@@ -115,6 +115,11 @@ model::preview::Response errorFor(const request& req, const std::exception& e) {
         std::get<string_response>(res).set(field::retry_after, "2");
         return res;
     }
+    if (dynamic_cast<const preview::render::ConverterUnavailable*>(&e)) {
+        auto res = jsonError(req, status::service_unavailable, "converter_unavailable", e.what());
+        std::get<string_response>(res).set(field::retry_after, "300");
+        return res;
+    }
     if (dynamic_cast<const preview::render::LimitExceeded*>(&e) || dynamic_cast<const std::length_error*>(&e))
         return jsonError(req, status::payload_too_large, "limit_exceeded", e.what());
     if (dynamic_cast<const preview::render::InvalidInput*>(&e))

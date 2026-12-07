@@ -18,6 +18,7 @@
 #include <cpp/fpdf_scopers.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -58,6 +59,36 @@ using TjHandle = std::unique_ptr<void, TjDeleter>;
         i += 2 + len;
     }
     return false;
+}
+
+// Big- or little-endian reads inside an Exif TIFF structure; callers check the bounds first.
+[[nodiscard]] uint32_t exifU16(const std::span<const uint8_t> t, const std::size_t at, const bool le) {
+    return le ? t[at] | (static_cast<uint32_t>(t[at + 1]) << 8) : (static_cast<uint32_t>(t[at]) << 8) | t[at + 1];
+}
+
+[[nodiscard]] uint32_t exifU32(const std::span<const uint8_t> t, const std::size_t at, const bool le) {
+    return le ? exifU16(t, at, le) | (exifU16(t, at + 2, le) << 16) : (exifU16(t, at, le) << 16) | exifU16(t, at + 2, le);
+}
+
+// Orientation from IFD0 of the TIFF structure that follows "Exif\0\0": one SHORT value 1-8, else 1.
+[[nodiscard]] int exifTiffOrientation(const std::span<const uint8_t> t) {
+    if (t.size() < 8) return 1;
+    bool le = false;
+    if (t[0] == 'I' && t[1] == 'I') le = true;
+    else if (t[0] != 'M' || t[1] != 'M') return 1;
+    if (exifU16(t, 2, le) != 42) return 1;
+    const uint64_t ifd = exifU32(t, 4, le);
+    if (ifd < 8 || ifd + 2 > t.size()) return 1;
+    const uint64_t count = exifU16(t, ifd, le);
+    if (ifd + 2 + count * 12 > t.size()) return 1;   // the whole entry table lies inside the segment
+    for (uint64_t i = 0; i < count; ++i) {
+        const uint64_t entry = ifd + 2 + i * 12;
+        if (exifU16(t, entry, le) != 0x0112) continue;
+        if (exifU16(t, entry + 2, le) != 3 || exifU32(t, entry + 4, le) != 1) return 1;   // SHORT, one value
+        const auto value = exifU16(t, entry + 8, le);
+        return value >= 1 && value <= 8 ? static_cast<int>(value) : 1;
+    }
+    return 1;
 }
 
 void checkSource(const std::span<const uint8_t> bytes, const Limits& limits) {
@@ -173,6 +204,38 @@ Raster decodeImage(const std::span<const uint8_t> bytes, const uint32_t targetMa
     return looksLikeJpeg(bytes) ? decodeJpeg(bytes, std::max<uint32_t>(1, targetMaxDim), limits) : decodeStb(bytes, limits);
 }
 
+int jpegExifOrientation(const std::span<const uint8_t> b) {
+    if (b.size() < 4 || b[0] != 0xFF || b[1] != 0xD8) return 1;
+    std::size_t i = 2;
+    while (i + 4 <= b.size()) {
+        if (b[i] != 0xFF) return 1;
+        const auto marker = b[i + 1];
+        if (marker == 0xFF) {   // fill byte
+            ++i;
+            continue;
+        }
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            i += 2;
+            continue;
+        }
+        if (marker == 0xDA || marker == 0xD9) return 1;   // Exif comes before the scan
+        const std::size_t len = (static_cast<std::size_t>(b[i + 2]) << 8) | b[i + 3];
+        if (len < 2 || len > b.size() - i - 2) return 1;
+        if (marker == 0xE1) {
+            const auto segment = b.subspan(i + 4, len - 2);
+            static constexpr std::array<uint8_t, 6> kExif{'E', 'x', 'i', 'f', 0, 0};
+            if (segment.size() >= kExif.size() && std::equal(kExif.begin(), kExif.end(), segment.begin()))
+                return exifTiffOrientation(segment.subspan(kExif.size()));
+        }
+        i += 2 + len;
+    }
+    return 1;
+}
+
+Raster decodePhoto(const std::span<const uint8_t> bytes, const uint32_t targetMaxDim, const Limits& limits) {
+    return orient(decodeImage(bytes, targetMaxDim, limits), jpegExifOrientation(bytes));
+}
+
 Raster renderPdfPage(const std::span<const uint8_t> bytes, const uint32_t page, const uint32_t targetMaxDim,
                      const Limits& limits, uint32_t& pageCount) {
     checkSource(bytes, limits);
@@ -209,6 +272,38 @@ Raster renderPdfPage(const std::span<const uint8_t> bytes, const uint32_t page, 
     FPDFBitmap_FillRect(bmp.get(), 0, 0, w, h, 0xFFFFFFFF);
     FPDF_RenderPageBitmap(bmp.get(), pg.get(), 0, 0, w, h, 0, FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER);
     return r;
+}
+
+Raster orient(Raster&& source, const int exifOrientation) {
+    if (exifOrientation < 2 || exifOrientation > 8 || source.width == 0 || source.height == 0) return std::move(source);
+    const std::size_t w = source.width, h = source.height;
+    const bool swap = exifOrientation >= 5;   // 5-8 turn the image a quarter
+    Raster out;
+    out.width = static_cast<uint32_t>(swap ? h : w);
+    out.height = static_cast<uint32_t>(swap ? w : h);
+    out.rgb.resize(w * h * 3);
+    const std::size_t ow = out.width, oh = out.height;
+    for (std::size_t dy = 0; dy < oh; ++dy) {
+        for (std::size_t dx = 0; dx < ow; ++dx) {
+            std::size_t sx = dx, sy = dy;
+            switch (exifOrientation) {
+                case 2: sx = w - 1 - dx; break;                         // mirrored
+                case 3: sx = w - 1 - dx; sy = h - 1 - dy; break;        // 180°
+                case 4: sy = h - 1 - dy; break;                         // mirrored vertically
+                case 5: sx = dy; sy = dx; break;                        // transposed
+                case 6: sx = dy; sy = h - 1 - dx; break;                // 90° clockwise
+                case 7: sx = w - 1 - dy; sy = h - 1 - dx; break;        // transversed
+                case 8: sx = w - 1 - dy; sy = dx; break;                // 90° counter-clockwise
+                default: break;
+            }
+            const auto* s = &source.rgb[(sy * w + sx) * 3];
+            auto* d = &out.rgb[(dy * ow + dx) * 3];
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+        }
+    }
+    return out;
 }
 
 Raster fit(Raster&& source, const uint32_t maxDim) {

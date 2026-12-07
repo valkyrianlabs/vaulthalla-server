@@ -33,6 +33,12 @@ class LimitExceeded final : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
+// The helper a still needs (video poster, camera RAW) is not installed, not trusted, or refuses to run without its
+// sandbox on this host: HTTP 503 converter_unavailable. Never remembered as a property of the file.
+class ConverterUnavailable final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // Decodes an image whose longest edge will be fit into targetMaxDim. JPEG: TurboJPEG with DCT scaling (only the
 // pixels needed; the fast IDCT for thumbnail-sized targets); other formats: stb_image from memory, with any alpha
@@ -43,6 +49,19 @@ public:
 // set to the document's page count. Throws InvalidInput (bad document / page out of range) / LimitExceeded.
 [[nodiscard]] Raster renderPdfPage(std::span<const uint8_t> bytes, uint32_t page, uint32_t targetMaxDim,
                                    const Limits& limits, uint32_t& pageCount);
+
+// The EXIF orientation of a JPEG (tag 0x0112 in IFD0 of its first APP1 Exif segment), 1-8; 1 for anything else: not a
+// JPEG, no Exif, or a malformed segment. Reads untrusted bytes: every offset and length is checked against the
+// segment, and nothing is allocated.
+[[nodiscard]] int jpegExifOrientation(std::span<const uint8_t> bytes);
+
+// A photo original decoded in process (decodeImage), then turned upright by its EXIF orientation. Not for helper
+// stills: their helper reports the orientation still to apply.
+[[nodiscard]] Raster decodePhoto(std::span<const uint8_t> bytes, uint32_t targetMaxDim, const Limits& limits);
+
+// Applies an EXIF orientation (1-8: the transform that makes the stored pixels display upright). 1 and values
+// outside 1-8 return the raster unchanged.
+[[nodiscard]] Raster orient(Raster&& source, int exifOrientation);
 
 // Downscales to fit maxDim (never upscales; returns a copy when already small enough).
 [[nodiscard]] Raster fit(const Raster& source, uint32_t maxDim);

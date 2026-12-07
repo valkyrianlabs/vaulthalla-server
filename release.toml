@@ -120,6 +120,7 @@ forbidden_paths = [
   "usr/lib/systemd/*",
   "usr/share/vaulthalla/*",
   "usr/lib/vaulthalla/helpers/vaulthalla-preview-media",
+  "usr/lib/vaulthalla/helpers/vaulthalla-preview-raw",
 ]
 
 [[debian.packages]]
@@ -127,6 +128,7 @@ name = "vaulthalla-preview-media"
 architecture = "amd64"
 required_paths = [
   "usr/lib/vaulthalla/helpers/vaulthalla-preview-media",
+  "usr/lib/vaulthalla/helpers/vaulthalla-preview-raw",
   "usr/share/doc/vaulthalla-preview-media/copyright",
 ]
 forbidden_paths = [

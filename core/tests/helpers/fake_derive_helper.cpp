@@ -203,11 +203,14 @@ int main(int argc, char** argv) {
     };
     const uint64_t inputSize = u64("input-size", 0);
 
-    // Stand-ins for the real converter commands (preview::derive::Queue tests). Behaviour follows the input's first
-    // line: "FAKE-INVALID" (invalid_input, exit 2), "FAKE-INTERNAL" (internal, exit 1), "FAKE-CRASH" (SIGSEGV),
-    // "FAKE-NOSANDBOX" (sandbox_unavailable, exit 5), "FAKE-SLEEP <ms>" (pause, then succeed); anything else
-    // succeeds. Success writes "CMD <argv[1..]>\n" and then the whole input to stdout.
-    if (command == "convert-step" || command == "poster" || command == "probe" || command == "transcode") {
+    // Stand-ins for the real converter commands (preview::derive::Queue and preview::render still tests). Behaviour
+    // follows the input's first line: "FAKE-INVALID" (invalid_input, exit 2), "FAKE-INTERNAL" (internal, exit 1),
+    // "FAKE-CRASH" (SIGSEGV), "FAKE-NOSANDBOX" (sandbox_unavailable, exit 5), "FAKE-SLEEP <ms>" (pause, then
+    // succeed), "FAKE-STILL <orientation>" (write the rest of the input, an image, as is and report that EXIF
+    // orientation: what the poster and RAW still commands hand the daemon); anything else succeeds. Success writes
+    // "CMD <argv[1..]>\n" and then the whole input to stdout.
+    if (command == "convert-step" || command == "poster" || command == "probe" || command == "transcode" ||
+        command == "still") {
         std::vector<uint8_t> input;
         for (uint64_t offset = 0; offset < inputSize;) {
             const auto chunk = pull(offset, 1u << 20);
@@ -234,6 +237,13 @@ int main(int argc, char** argv) {
             return 99;
         }
         if (head.starts_with("FAKE-SLEEP ")) ::usleep(static_cast<useconds_t>(std::strtoul(head.c_str() + 11, nullptr, 10) * 1000));
+        if (head.starts_with("FAKE-STILL ")) {
+            const auto newline = std::find(input.begin(), input.end(), uint8_t{'\n'});
+            const auto skip = newline == input.end() ? input.size() : static_cast<std::size_t>(newline - input.begin()) + 1;
+            writeAll(1, input.data() + skip, input.size() - skip);
+            result({{"ok", true}, {"orientation", std::strtol(head.c_str() + 11, nullptr, 10)}});
+            return 0;
+        }
 
         std::string line = "CMD";
         for (int i = 1; i < argc; ++i) line += std::string(" ") + argv[i];

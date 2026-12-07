@@ -1,21 +1,26 @@
-// vaulthalla-preview-media: the pure browser direct-play classifier, and the built helper binary driven over the
-// real derive-seam protocol (fd 3 range-pull socketpair served from memory, fd 1 artifact, fd 4 result line).
+// The vaulthalla-preview-media package: the pure browser direct-play classifier, and its built helper binaries
+// (vaulthalla-preview-media, vaulthalla-preview-raw) driven over the real derive-seam protocol (fd 3 range-pull
+// socketpair served from memory, fd 1 artifact, fd 4 result line).
 //
-// Helper tests skip when the helper was not built (meson feature `preview_media` off / libav* dev packages absent)
-// or when the `ffmpeg` CLI used to synthesize fixtures is missing. Override the helper path with
-// VH_PREVIEW_MEDIA_HELPER.
+// Media helper tests skip when the helper was not built (meson feature `preview_media` off / libav* dev packages
+// absent) or when the `ffmpeg` CLI used to synthesize fixtures is missing; override its path with
+// VH_PREVIEW_MEDIA_HELPER. RAW helper tests skip when it was not built (`preview_raw` off / libraw-dev absent); their
+// RW2 fixtures are synthesized here, no camera sample is checked in. Override with VH_PREVIEW_RAW_HELPER.
 
 #include "../../tools/preview-media/Browser.hpp"
 #include "platform/Fd.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <turbojpeg.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -140,13 +145,17 @@ TEST(PreviewMediaBrowser, ReadsMatroskaDocType) {
 
 // ── helper process harness ───────────────────────────────────────────────────────────────────────────────
 
-stdfs::path helperPath() {
-    if (const char* env = std::getenv("VH_PREVIEW_MEDIA_HELPER"); env && *env) return env;
+stdfs::path builtHelper(const char* envOverride, const char* dir, const char* name) {
+    if (const char* env = std::getenv(envOverride); env && *env) return env;
     std::error_code ec;
     const auto self = stdfs::read_symlink("/proc/self/exe", ec);
     if (ec) return {};
-    return self.parent_path() / "tools" / "preview-media" / "vaulthalla-preview-media";
+    return self.parent_path() / "tools" / dir / name;
 }
+
+stdfs::path helperPath() { return builtHelper("VH_PREVIEW_MEDIA_HELPER", "preview-media", "vaulthalla-preview-media"); }
+
+stdfs::path rawHelperPath() { return builtHelper("VH_PREVIEW_RAW_HELPER", "preview-raw", "vaulthalla-preview-raw"); }
 
 bool onPath(const std::string& program) {
     const char* path = std::getenv("PATH");
@@ -231,8 +240,8 @@ int highFd(const int fd) {
     return dup;
 }
 
-Run runHelper(const std::vector<uint8_t>& input, const std::string& command, const std::vector<std::string>& options,
-              const std::chrono::seconds timeout = std::chrono::seconds(180)) {
+Run runHelperAt(const stdfs::path& helper, const std::vector<uint8_t>& input, const std::string& command,
+                const std::vector<std::string>& options, const std::chrono::seconds timeout = std::chrono::seconds(180)) {
     Run run;
     int sv[2], outPipe[2], resPipe[2], errPipe[2];
     if (vh::platform::fd::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0 || !vh::platform::fd::pipe(outPipe) ||
@@ -249,7 +258,7 @@ Run runHelper(const std::vector<uint8_t>& input, const std::string& command, con
     posix_spawn_file_actions_adddup2(&fa, childRange, 3);
     posix_spawn_file_actions_adddup2(&fa, childRes, 4);
 
-    const std::string path = helperPath().string();
+    const std::string path = helper.string();
     std::vector<std::string> argvStore = {path, command, "--input-size", std::to_string(input.size())};
     argvStore.insert(argvStore.end(), options.begin(), options.end());
     std::vector<char*> argv;
@@ -296,6 +305,11 @@ Run runHelper(const std::vector<uint8_t>& input, const std::string& command, con
     const std::string line(resultBytes.begin(), resultBytes.end());
     run.result = nlohmann::json::parse(line, nullptr, false);
     return run;
+}
+
+Run runHelper(const std::vector<uint8_t>& input, const std::string& command, const std::vector<std::string>& options,
+              const std::chrono::seconds timeout = std::chrono::seconds(180)) {
+    return runHelperAt(helperPath(), input, command, options, timeout);
 }
 
 std::vector<uint8_t> readFile(const stdfs::path& p) {
@@ -423,6 +437,22 @@ protected:
             media_["faststart.mp4"] = readFile(dir_ / "faststart.mp4");
         if (std::system((ff + "-i " + src + " -c copy " + d + "clip.mkv").c_str()) == 0)
             media_["clip.mkv"] = readFile(dir_ / "clip.mkv");
+        // The containers and codecs phones and cameras write: H.264 and HEVC (tagged hvc1, as Apple writes it) in
+        // MP4 and QuickTime, and a QuickTime clip shot in portrait (a 90° display matrix).
+        const std::map<std::string, std::string> codecs = {
+            {"h264.mov", ff + "-i " + src + " -c copy " + d + "h264.mov"},
+            {"rotated.mov", ff + "-display_rotation 90 -i " + src + " -c copy " + d + "rotated.mov"},
+            {"hevc.mp4", ff + "-f lavfi -i testsrc2=size=320x240:rate=25:duration=1 -c:v libx265 -preset ultrafast "
+                         "-x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 " + d + "hevc.mp4"},
+            // 30 s at 2 Mbit/s with the moov atom after mdat (no faststart): what a poster of a big recording reads.
+            {"long_moov_end.mp4", ff + "-f lavfi -i testsrc2=size=640x360:rate=25:duration=30 -c:v libx264 "
+                                  "-preset ultrafast -b:v 2M -g 50 -pix_fmt yuv420p " + d + "long_moov_end.mp4"},
+        };
+        for (const auto& [name, cmd] : codecs)
+            if (std::system(cmd.c_str()) == 0) media_[name] = readFile(dir_ / name);
+        if (media_.contains("hevc.mp4") &&
+            std::system((ff + "-i " + d + "hevc.mp4 -c copy -tag:v hvc1 " + d + "hevc.mov").c_str()) == 0)
+            media_["hevc.mov"] = readFile(dir_ / "hevc.mov");
         ready_ = true;
     }
 
@@ -529,6 +559,67 @@ TEST_F(PreviewMediaHelper, PosterIsJpegOfRequestedMaxWidth) {
     const auto big = runHelper(media("moov_end.mp4"), "poster", {"--max-width", "1280", "--at", "1.5"});
     ASSERT_EQ(big.exitCode, 0) << big.err;
     EXPECT_EQ(jpegSize(big.out).first, 320);
+}
+
+TEST_F(PreviewMediaHelper, PosterOfALongMoovAtEndClipPullsRangesNotTheWholeFile) {
+    if (!has("long_moov_end.mp4")) GTEST_SKIP() << "no long fixture";
+    const auto& input = media("long_moov_end.mp4");
+    const auto boxes = topLevelBoxes(input);
+    std::vector<std::string> types;
+    for (const auto& b : boxes) types.push_back(b.type);
+    ASSERT_LT(std::ranges::find(types, "mdat"), std::ranges::find(types, "moov"));   // index at the end
+    ASSERT_GT(input.size(), 4u << 20);
+
+    // The same options the daemon passes for a grid thumbnail (preview::render, Still.cpp).
+    const auto run = runHelper(input, "poster", {"--max-width", "512", "--deadline-seconds", "60"});
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    EXPECT_EQ(jpegSize(run.out), std::make_pair(512, 288));
+    EXPECT_NEAR(run.result["at_seconds"].get<double>(), 3.0, 0.1);   // 10% in
+    // The moov at the end plus one GOP around the 3 s mark: ranges, never the whole recording. With the daemon's
+    // range reader over a cloud file (preview.media.remote = ranged) these are the bytes fetched.
+    EXPECT_LT(run.bytesServed, input.size() / 3) << run.bytesServed << " of " << input.size();
+}
+
+TEST_F(PreviewMediaHelper, PostersAndProbesForH264AndHevcInMp4AndQuickTime) {
+    struct Case {
+        const char* name;
+        const char* codec;
+        const char* container;
+        std::pair<int, int> poster;
+    };
+    const std::vector<Case> cases = {
+        {"moov_end.mp4", "h264", "mp4", {320, 240}},
+        {"h264.mov", "h264", "mov", {320, 240}},
+        {"rotated.mov", "h264", "mov", {240, 320}},   // portrait: the poster is turned upright
+        {"hevc.mp4", "hevc", "mp4", {320, 240}},
+        {"hevc.mov", "hevc", "mov", {320, 240}},
+    };
+    int ran = 0;
+    for (const auto& c : cases) {
+        if (!has(c.name)) continue;   // e.g. no libx265 in this ffmpeg
+        SCOPED_TRACE(c.name);
+        ++ran;
+        const auto probe = runHelper(media(c.name), "probe", {});
+        ASSERT_EQ(probe.exitCode, 0) << probe.err << probe.result.dump();
+        EXPECT_EQ(probe.result["container"], c.container);
+        EXPECT_EQ(probe.result["streams"][probe.result["video_stream"].get<int>()]["codec_name"], c.codec);
+        EXPECT_EQ(probe.result["has_poster_source"], true);
+        const auto& browser = probe.result["browser"];
+        // H.264 plays from the original everywhere it is offered; HEVC only in Safari, so the console's "Convert for
+        // playback" (transcode-h264) is what Chrome and Firefox get.
+        EXPECT_EQ(browser["safari"]["verdict"], "direct_play");
+        if (std::string(c.codec) == "hevc") {
+            EXPECT_EQ(browser["chrome"]["verdict"], "video_transcode_needed");
+            EXPECT_EQ(browser["firefox"]["verdict"], "video_transcode_needed");
+        } else {
+            EXPECT_EQ(browser["chrome"]["verdict"], "direct_play");
+        }
+
+        const auto poster = runHelper(media(c.name), "poster", {"--max-width", "512", "--deadline-seconds", "60"});
+        ASSERT_EQ(poster.exitCode, 0) << poster.err << poster.result.dump();
+        EXPECT_EQ(jpegSize(poster.out), c.poster);
+    }
+    EXPECT_GE(ran, 2);
 }
 
 TEST_F(PreviewMediaHelper, PosterOfAudioOnlyIsUnsupported) {
@@ -694,6 +785,187 @@ TEST_F(PreviewMediaHelper, UnknownCommandIsUnsupported) {
     const auto run = runHelper(media("moov_end.mp4"), "frobnicate", {});
     EXPECT_EQ(run.exitCode, 4);
     EXPECT_EQ(run.result["error"], "unsupported");
+}
+
+
+// ── vaulthalla-preview-raw ────────────────────────────────────────────────────────────────────────────────
+
+// A small baseline JPEG of two colour halves (left red, right blue), as a camera's embedded preview.
+std::vector<uint8_t> twoToneJpeg(const int w, const int h) {
+    std::vector<uint8_t> rgb(static_cast<std::size_t>(w) * h * 3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            auto* p = &rgb[(static_cast<std::size_t>(y) * w + x) * 3];
+            p[0] = x < w / 2 ? 220 : 20;
+            p[1] = 20;
+            p[2] = x < w / 2 ? 20 : 220;
+        }
+    tjhandle tj = tjInitCompress();
+    unsigned char* buf = nullptr;
+    unsigned long size = 0;
+    tjCompress2(tj, rgb.data(), w, 0, h, TJPF_RGB, &buf, &size, TJSAMP_444, 90, 0);
+    std::vector<uint8_t> out(buf, buf + size);
+    tjFree(buf);
+    tjDestroy(tj);
+    return out;
+}
+
+// A synthetic Panasonic RW2: the "IIU" TIFF variant with one IFD carrying the sensor geometry (tags 2-7), CFA layout,
+// bit depth and compression, make and model, the orientation, an optional embedded JpgFromRaw (tag 0x2E) and the raw
+// data offset (tag 0x118), followed by zero-filled sensor data. Just what LibRaw's Panasonic parser needs; built here
+// so no camera sample is checked in.
+std::vector<uint8_t> syntheticRw2(const uint16_t sensorW, const uint16_t sensorH, const uint16_t orientation,
+                                  const std::vector<uint8_t>& jpeg) {
+    struct Entry {
+        uint16_t tag, type;
+        uint32_t count;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Entry> entries;
+    const auto le16 = [](const uint16_t v) { return std::vector<uint8_t>{static_cast<uint8_t>(v), static_cast<uint8_t>(v >> 8)}; };
+    const auto shortTag = [&](const uint16_t tag, const uint16_t v) { entries.push_back({tag, 3, 1, le16(v)}); };
+    const auto text = [&](const uint16_t tag, const std::string& v) {
+        std::vector<uint8_t> d(v.begin(), v.end());
+        d.push_back(0);
+        entries.push_back({tag, 2, static_cast<uint32_t>(d.size()), d});
+    };
+    entries.push_back({0x0001, 7, 4, {'0', '3', '1', '0'}});
+    shortTag(0x0002, sensorW);
+    shortTag(0x0003, sensorH);
+    shortTag(0x0004, 0);
+    shortTag(0x0005, 0);
+    shortTag(0x0006, sensorH);
+    shortTag(0x0007, sensorW);
+    shortTag(0x0009, 2);       // CFA pattern
+    shortTag(0x000a, 12);      // bits per sample
+    shortTag(0x000b, 34316);   // Panasonic RAW compression
+    shortTag(0x0017, 200);     // ISO
+    if (!jpeg.empty()) entries.push_back({0x002e, 7, static_cast<uint32_t>(jpeg.size()), jpeg});
+    text(0x010f, "Panasonic");
+    text(0x0110, "DMC-GH4");
+    shortTag(0x0112, orientation);
+    entries.push_back({0x0118, 4, 1, {0, 0, 0, 0}});   // raw data offset, patched below
+    std::ranges::sort(entries, {}, &Entry::tag);
+
+    const uint32_t ifd = 8;
+    const uint32_t dataStart = ifd + 2 + static_cast<uint32_t>(entries.size()) * 12 + 4;
+    std::vector<uint8_t> out = {'I', 'I', 'U', 0, static_cast<uint8_t>(ifd), 0, 0, 0};
+    const auto put32 = [](std::vector<uint8_t>& v, const uint32_t x) {
+        for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
+    };
+    const auto n = le16(static_cast<uint16_t>(entries.size()));
+    out.insert(out.end(), n.begin(), n.end());
+    std::vector<uint8_t> payload;
+    std::size_t rawOffsetAt = 0;
+    for (const auto& e : entries) {
+        const auto tag = le16(e.tag), type = le16(e.type);
+        out.insert(out.end(), tag.begin(), tag.end());
+        out.insert(out.end(), type.begin(), type.end());
+        put32(out, e.count);
+        if (e.tag == 0x0118) rawOffsetAt = out.size();
+        if (e.data.size() <= 4) {
+            auto value = e.data;
+            value.resize(4, 0);
+            out.insert(out.end(), value.begin(), value.end());
+        } else {
+            put32(out, dataStart + static_cast<uint32_t>(payload.size()));
+            payload.insert(payload.end(), e.data.begin(), e.data.end());
+            if (payload.size() % 2) payload.push_back(0);
+        }
+    }
+    put32(out, 0);   // no next IFD
+    out.insert(out.end(), payload.begin(), payload.end());
+    const auto rawOffset = static_cast<uint32_t>(out.size());
+    for (int i = 0; i < 4; ++i) out[rawOffsetAt + static_cast<std::size_t>(i)] = static_cast<uint8_t>(rawOffset >> (8 * i));
+    out.resize(out.size() + static_cast<std::size_t>(sensorW) * sensorH * 2, 0);
+    return out;
+}
+
+// {width, height} of a binary PPM (P6) header, or {0,0}.
+std::pair<int, int> ppmSize(const std::vector<uint8_t>& d) {
+    const std::string head(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(d.size(), 32)));
+    int w = 0, h = 0, max = 0;
+    if (std::sscanf(head.c_str(), "P6 %d %d %d", &w, &h, &max) != 3 || max != 255) return {0, 0};
+    return {w, h};
+}
+
+Run rawStill(const std::vector<uint8_t>& input, const int size) {
+    return runHelperAt(rawHelperPath(), input, "still", {"--size", std::to_string(size)}, std::chrono::seconds(60));
+}
+
+class PreviewRawHelper : public ::testing::Test {
+protected:
+    void SetUp() override {
+        if (!stdfs::exists(rawHelperPath()))
+            GTEST_SKIP() << "vaulthalla-preview-raw not built (" << rawHelperPath().string() << ")";
+    }
+};
+
+TEST_F(PreviewRawHelper, EmbeddedJpegIsHandedOverAsIsWithTheCameraOrientation) {
+    const auto jpeg = twoToneJpeg(160, 120);
+    const auto run = rawStill(syntheticRw2(128, 96, 6, jpeg), 128);
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    EXPECT_EQ(run.out, jpeg);   // the camera's own preview, not re-encoded
+    EXPECT_EQ(run.result["format"], "jpeg");
+    EXPECT_EQ(run.result["source"], "embedded");
+    EXPECT_EQ(run.result["width"], 160);
+    EXPECT_EQ(run.result["height"], 120);
+    EXPECT_EQ(run.result["orientation"], 6);   // rotated 90° clockwise by the daemon, after decoding
+    // Single-threaded under the full sandbox: Landlock, seccomp, clone denied.
+    const auto& sandbox = run.result["sandbox"];
+    EXPECT_TRUE(sandbox["landlock"].get<bool>()) << sandbox.dump();
+    EXPECT_TRUE(sandbox["seccomp"].get<bool>()) << sandbox.dump();
+    EXPECT_TRUE(sandbox["threads_denied"].get<bool>()) << sandbox.dump();
+}
+
+TEST_F(PreviewRawHelper, ASmallEmbeddedPreviewFallsBackToAHalfSizeDecodeThatIsAlreadyUpright) {
+    // 512x384 sensor, 160x120 preview, 256 wanted: the half-size decode (256x192) is larger than the preview.
+    const auto run = rawStill(syntheticRw2(512, 384, 6, twoToneJpeg(160, 120)), 256);
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    EXPECT_EQ(run.result["format"], "ppm");
+    EXPECT_EQ(run.result["source"], "decoded");
+    EXPECT_EQ(run.result["orientation"], 1);   // LibRaw applied the flip
+    EXPECT_EQ(ppmSize(run.out), std::make_pair(192, 256));
+    EXPECT_EQ(run.result["width"], 192);
+    EXPECT_EQ(run.result["height"], 256);
+    EXPECT_TRUE(run.result["sandbox"]["threads_denied"].get<bool>());   // the decode ran on one thread too
+}
+
+TEST_F(PreviewRawHelper, WithoutAPreviewTheDecodeIsHalvedDownToTheRequestedSize) {
+    const auto run = rawStill(syntheticRw2(1024, 768, 1, {}), 128);
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    EXPECT_EQ(run.result["source"], "decoded");
+    EXPECT_EQ(ppmSize(run.out), std::make_pair(128, 96));   // 512x384 half-size, halved twice
+}
+
+TEST_F(PreviewRawHelper, ALargeEnoughPreviewSkipsTheDecode) {
+    const auto jpeg = twoToneJpeg(320, 240);
+    const auto run = rawStill(syntheticRw2(512, 384, 1, jpeg), 256);   // the decode would be 256x192: smaller
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    EXPECT_EQ(run.result["source"], "embedded");
+    EXPECT_EQ(run.out, jpeg);
+}
+
+TEST_F(PreviewRawHelper, WhatLibRawCannotReadIsUnsupportedAndEmptyInputInvalid) {
+    std::vector<uint8_t> noise(4096);
+    std::mt19937 rng(7);
+    for (auto& b : noise) b = static_cast<uint8_t>(rng());
+    const auto garbage = rawStill(noise, 256);
+    EXPECT_EQ(garbage.exitCode, 4) << garbage.err << garbage.result.dump();
+    EXPECT_EQ(garbage.result["error"], "unsupported");
+    EXPECT_TRUE(garbage.out.empty());
+
+    const auto empty = rawStill({}, 256);
+    EXPECT_EQ(empty.exitCode, 2) << empty.result.dump();
+    EXPECT_EQ(empty.result["error"], "invalid_input");
+}
+
+TEST_F(PreviewRawHelper, RefusesToRunWithoutLandlock) {
+    const auto run = runHelperAt(rawHelperPath(), syntheticRw2(128, 96, 1, twoToneJpeg(64, 48)), "still",
+                                 {"--size", "128", "--sandbox-test-no-landlock", "1"}, std::chrono::seconds(60));
+    EXPECT_EQ(run.exitCode, 5) << run.err;
+    EXPECT_EQ(run.result["error"], "sandbox_unavailable");
+    EXPECT_EQ(run.requests, 0u);   // not one byte of the RAW read
 }
 
 }

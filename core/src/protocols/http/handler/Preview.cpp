@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "preview/Plan.hpp"
 #include "preview/render/Service.hpp"
+#include "preview/render/Still.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "storage/Engine.hpp"
@@ -65,8 +66,9 @@ model::preview::Response preview(request&& req) {
         const auto params = access::parseQuery(std::string(req.target()));
         const auto caller = access::authenticate(req, params);
         const auto target = access::resolve(caller, params, access::Need::Preview, access::Expect::File);
+        // Photos, PDFs, camera RAWs and video posters: always a lossy JPEG, never the original bytes.
         const auto plan = preview::classify(*target.file);
-        if (plan.kind != preview::PreviewKind::RenderedImage)
+        if (!plan.thumbnail)
             return jsonError(req, status::unsupported_media_type, "unsupported",
                              "No server render for this file type; original bytes require download access");
 
@@ -132,6 +134,13 @@ model::preview::Response previewBatch(request&& req) {
             access::Target target;
         };
         std::vector<Pending> pending;
+        // Whether each still source can be made on this host, asked once per request (a few stat calls each).
+        std::unordered_map<int, bool> available;
+        const auto canMake = [&available](const preview::StillSource source) {
+            const auto key = static_cast<int>(source);
+            if (const auto it = available.find(key); it != available.end()) return it->second;
+            return available[key] = preview::render::stillAvailable(source);
+        };
         for (const auto& item : body.at("items")) {
             nlohmann::json out{{"size", size}};
             if (item.contains("key")) out["key"] = item.at("key");
@@ -185,8 +194,12 @@ model::preview::Response previewBatch(request&& req) {
                         out["status"] = "failed";   // invalid or over a limit: asking again won't help
                         break;
                     case preview::render::ThumbnailState::Missing:
-                        if (std::error_code ec; p.target.file->size_bytes > 0 &&
-                                                !std::filesystem::exists(p.target.file->backing_path, ec)) {
+                        if (!canMake(preview::classify(*p.target.file).still)) {
+                            // The helper this still needs (video poster, camera RAW) is not installed or can't run
+                            // confined here: final, never an endless `queued`.
+                            out["status"] = "unsupported";
+                        } else if (std::error_code ec; p.target.file->size_bytes > 0 &&
+                                                       !std::filesystem::exists(p.target.file->backing_path, ec)) {
                             out["status"] = "missing";  // remote-only: grid thumbnails never trigger a fetch
                         } else {
                             preview::render::enqueueThumbnails(p.target.engine, p.target.file);

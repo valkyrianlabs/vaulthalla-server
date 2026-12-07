@@ -112,12 +112,12 @@ Two more helper flags control the admin account: `--assign-user <linux-user>` cl
 
 ## Optional Preview Packages
 
-Two converter packages add previews that need heavy third-party libraries. `vaulthalla` only **Suggests** them, so a normal or lean install never pulls them in, and the core package installs and runs without Open CASCADE or FFmpeg's libraries:
+Two converter packages add previews that need heavy third-party libraries. `vaulthalla` **Recommends** `vaulthalla-preview-media`, so a default install gets video and camera RAW previews, and only **Suggests** `vaulthalla-preview-cad`. The core package installs and runs without either (`--no-install-recommends` leaves both out):
 
 | Package | Adds | Built on |
 | --- | --- | --- |
+| `vaulthalla-preview-media` | Video poster frames, used as the thumbnail and preview of every video; camera RAW previews and thumbnails (RW2, CR2, CR3, NEF, ARW, DNG, RAF, ORF and others); probing video and audio; **Convert for playback** for media the browser can't decode (H.264/AAC transcodes, including hardware encoders) | FFmpeg libraries, LibRaw |
 | `vaulthalla-preview-cad` | STEP and STP models in the web console's 3D viewer (converted to glTF on the server) | Open CASCADE |
-| `vaulthalla-preview-media` | Probing video and audio, poster frames, and **Convert for playback** for media the browser can't decode (H.264/AAC transcodes, including hardware encoders) | FFmpeg libraries |
 
 Install either or both at any time:
 
@@ -125,9 +125,9 @@ Install either or both at any time:
 sudo apt install vaulthalla-preview-cad vaulthalla-preview-media
 ```
 
-Each package installs one helper program under `/usr/lib/vaulthalla/helpers/` and must match the installed `vaulthalla` version exactly. No restart or configuration is needed. The daemon never loads these libraries itself: it runs the helper as a separate process for each conversion, hands it the file's bytes over a private channel (nothing decrypted is written to disk), and the helper sandboxes itself so it cannot open files for writing, reach the network or start programs. Memory, CPU-time, wall-clock and output limits come from `preview.derive.*` in [Configuration](/reference/configuration#rich-previews).
+Each package installs its helper programs under `/usr/lib/vaulthalla/helpers/` and must match the installed `vaulthalla` version exactly. No restart or configuration is needed. The daemon never loads these libraries itself: it runs the helper as a separate process for each conversion, hands it the file's bytes over a private channel (nothing decrypted is written to disk), and the helper sandboxes itself so it cannot open files for writing, reach the network or start programs. Memory, CPU-time, wall-clock and output limits come from `preview.derive.*` in [Configuration](/reference/configuration#rich-previews).
 
-Without the packages, STEP files are listed and downloadable but have no 3D preview, and browser-playable media still streams; the console explains that the converter isn't installed.
+Without the packages, STEP files are listed and downloadable but have no 3D preview, videos and camera RAWs show a file icon instead of a thumbnail, and browser-playable media still streams; the console explains that the converter isn't installed.
 
 :::callout[Hardware video encoding is unvalidated]{variant="warning"}
 `vaulthalla-preview-media` detects VAAPI, Intel Quick Sync and NVENC automatically (`preview.media.hwaccel: auto`) and falls back to software encoding (libx264) whenever a hardware encoder is missing or fails. The hardware paths have not yet been validated on real GPUs in this release; software encoding is the tested path.

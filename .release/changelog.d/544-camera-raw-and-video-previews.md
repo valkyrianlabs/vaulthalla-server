@@ -1,0 +1,5 @@
+- Preview camera RAW files (RW2, CR2/CR3, NEF, ARW, DNG, RAF, ORF and more) through the photo render path, from a new sandboxed LibRaw helper `vaulthalla-preview-raw` (embedded preview first, half-size decode as fallback, camera orientation applied). Classified by extension as well as MIME, so stored files qualify.
+- Give videos a thumbnail: the preview plan says `thumbnail: true` and the poster frame from `vaulthalla-preview-media` feeds the thumbnail and large-render routes. Posters read ranges only and never hydrate a remote video.
+- `/preview/batch` reports `unsupported` when the helper a still needs is missing or cannot run confined; helper failures are remembered like undecodable photos, transient ones for 30 seconds.
+- `vaulthalla` Recommends `vaulthalla-preview-media` (was Suggests); `vaulthalla-preview-media` ships `vaulthalla-preview-raw` and depends on LibRaw; Build-Depends gain `libraw-dev`.
+- Web console: offer Convert for playback when a video plays without a picture.

@@ -39,7 +39,8 @@ Build-Depends:
  libavformat-dev <!pkg.vaulthalla.nomedia>,
  libavutil-dev <!pkg.vaulthalla.nomedia>,
  libswresample-dev <!pkg.vaulthalla.nomedia>,
- libswscale-dev <!pkg.vaulthalla.nomedia>
+ libswscale-dev <!pkg.vaulthalla.nomedia>,
+ libraw-dev <!pkg.vaulthalla.nomedia>
 Standards-Version: 4.6.2
 Homepage: https://github.com/valkyrianlabs/vaulthalla-server
 #Vcs-Browser: https://salsa.debian.org/debian/vaulthalla
@@ -66,10 +67,10 @@ Recommends:
  python3-certbot-nginx,
  python3-certbot-dns-cloudflare,
  swtpm,
- swtpm-tools
-Suggests:
- vaulthalla-preview-cad,
+ swtpm-tools,
  vaulthalla-preview-media
+Suggests:
+ vaulthalla-preview-cad
 Description: Self-hosted cloud platform with native FUSE and S3 sync
  Vaulthalla is a modern self-hosted cloud storage platform designed as
  a high-performance alternative to Nextcloud. It features a C++ core
@@ -100,11 +101,14 @@ Depends:
  vaulthalla (= ${binary:Version}),
  ${shlibs:Depends},
  ${misc:Depends}
-Description: Vaulthalla video and audio preview converter
- Optional helper for the Vaulthalla daemon that probes media files and
- produces poster frames and browser-playable transcodes with FFmpeg's
- libraries.
+Description: Vaulthalla video, audio and camera RAW preview converters
+ Helpers for the Vaulthalla daemon: one probes media files and produces
+ video poster frames (the thumbnails of videos) and browser-playable
+ transcodes with FFmpeg's libraries; the other makes previews and thumbnails
+ of camera RAW photos (RW2, CR2, CR3, NEF, ARW, DNG, RAF, ORF and others)
+ with LibRaw. Recommended by vaulthalla.
  .
- The daemon runs it out of process under resource limits, Landlock and a
+ The daemon runs them out of process under resource limits, Landlock and a
  seccomp filter. Without this package media that browsers can play natively
- still streams; posters and transcodes are unavailable.
+ still streams, but videos and camera RAWs have no thumbnails or previews and
+ transcodes are unavailable.

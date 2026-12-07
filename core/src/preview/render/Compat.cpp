@@ -25,7 +25,7 @@ std::vector<uint8_t> image::resize_and_compress_buffer(const uint8_t* data, cons
                                                        const std::optional<std::string>& maxSize) {
     const auto target = boundedSize(maxSize);
     const auto limits = render::limitsFromConfig();
-    return render::encodeJpeg(render::fit(render::decodeImage({data, size}, target, limits), target));
+    return render::encodeJpeg(render::fit(render::decodePhoto({data, size}, target, limits), target));
 }
 
 std::vector<uint8_t> pdf::resize_and_compress_buffer(const uint8_t* data, const size_t size,

@@ -7,8 +7,9 @@ Comment:
  none of them: vaulthalla-preview-cad uses Open CASCADE (LGPL-2.1 with
  exception) and libseccomp (LGPL-2.1); vaulthalla-preview-media uses
  FFmpeg's libraries as built by the distribution (Ubuntu's libavcodec is
- GPL-2+ because it enables x264/x265) and libseccomp. GPL-2+ is compatible
- with the AGPL-3.0+ helpers that link it.
+ GPL-2+ because it enables x264/x265), LibRaw (LGPL-2.1 or CDDL-1.0, used
+ under the LGPL-2.1, by its camera RAW helper) and libseccomp. GPL-2+ and
+ LGPL-2.1 are compatible with the AGPL-3.0+ helpers that link them.
 
 Files: *
 Copyright:
