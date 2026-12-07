@@ -11,3 +11,5 @@ Parallel changes: add a file per change to .release/notes.d/ (and .release/chang
 instead of editing this file; `vlr prepare` appends them below this body. The title here
 is still required; the body may then be empty.
 -->
+# RAW and video previews, and unfinished upload cleanup for every vault
+

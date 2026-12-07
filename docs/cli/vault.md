@@ -441,7 +441,7 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `list` | `<vault>` | `ls` | read | List the vault's recovery recipients (revoked ones included), the key versions wrapped to each and the vault's recovery state (D2): whether a recipient or a current export covers it, or it is recovery_material_missing. |
-| `add` | `<vault>` | `enroll` | write | Enroll a recovery recipient on a vault: an X25519 public key from a recovery kit made on your own device (vh-recovery kit create, or Vaulthalla Desktop), or with --account-key the recovery key this server pinned for its linked account (vh cloud key status). |
+| `add` | `<vault>` | `enroll` | write | Enroll a recovery recipient on a vault: an X25519 public key from a recovery kit made on your own device (vh-recovery kit create), or with --account-key the recovery key this server pinned for its linked account (vh cloud key status). |
 | `revoke` | `<vault> <grant_id>` | `remove, rm` | destructive | Revoke a recovery recipient: no new envelopes are written for it. |
 
 ### `vh vault key recipient list`

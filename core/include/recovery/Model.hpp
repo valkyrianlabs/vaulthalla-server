@@ -198,8 +198,8 @@ struct ProviderVersioningState {
     // Null means this provider does not expose lifecycle cleanup. Zero explicitly turns off our rule.
     std::optional<unsigned int> abort_incomplete_multipart_days{};
     // Whether the bucket carries that setting, as Vaulthalla last confirmed it (#537): true = on the bucket, false = not
-    // yet (abort_incomplete_multipart_reason says why; the daemon applies it on its own once it can). Null with the
-    // days, or when Vaulthalla has no record of the bucket.
+    // yet (abort_incomplete_multipart_reason says why; the daemon applies it on its own once it can). Null only when
+    // the days are null.
     std::optional<bool> abort_incomplete_multipart_applied{};
     std::optional<std::string> abort_incomplete_multipart_reason{};
     bool supported{false};
