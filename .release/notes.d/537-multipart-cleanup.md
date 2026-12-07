@@ -1,1 +1,0 @@
-- Vault Recovery settings can cancel unfinished multipart uploads on S3, R2, and Backblaze B2 after a configurable number of days. Vaulthalla's default is seven days.

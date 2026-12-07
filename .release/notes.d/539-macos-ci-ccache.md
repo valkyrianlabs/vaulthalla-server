@@ -1,2 +1,0 @@
-- Self-hosted macOS CI builds keep the compiler cache inside each job, avoiding large archive transfers.
-- Server pull requests that affect native builds require macOS compilation. The macOS test suite and installer rehearsal can run on demand.

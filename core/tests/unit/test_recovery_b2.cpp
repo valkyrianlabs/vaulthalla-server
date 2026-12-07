@@ -512,6 +512,7 @@ TEST_F(RecoveryB2Test, AFailedCleanupIsRetriedOnlyAfterItsInterval) {
     const auto failed = rec::status(superUser, v.id);
     EXPECT_EQ(failed.provider.abort_incomplete_multipart_applied, false);
     EXPECT_TRUE(has({failed.provider.abort_incomplete_multipart_reason.value_or("")}, "the last attempt failed"));
+    EXPECT_TRUE(has({failed.provider.abort_incomplete_multipart_reason.value_or("")}, "tries again in about 6 hours"));
     EXPECT_TRUE(audited(v.bucket, "recovery.multipart_cleanup.reconcile"));
 
     const auto calls = callsOn(v.bucket);

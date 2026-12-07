@@ -1,1 +1,0 @@
-- Apply the EXIF orientation of JPEG originals to thumbnails and large renders (a bounded in-process Exif reader, no new dependency). The preview generator version goes to 4, so cached previews are regenerated once after the upgrade.
