@@ -116,7 +116,7 @@ Two converter packages add previews that need heavy third-party libraries. `vaul
 
 | Package | Adds | Built on |
 | --- | --- | --- |
-| `vaulthalla-preview-media` | Video poster frames, used as the thumbnail and preview of every video; camera RAW previews and thumbnails (RW2, CR2, CR3, NEF, ARW, DNG, RAF, ORF and others); probing video and audio; **Convert for playback** for media the browser can't decode (H.264/AAC transcodes, including hardware encoders) | FFmpeg libraries, LibRaw |
+| `vaulthalla-preview-media` | Video poster frames, used as the thumbnail and preview of every video; camera RAW previews, thumbnails and photo details (RW2, CR2, CR3, NEF, ARW, DNG, RAF, ORF and others); probing video and audio; **Convert for playback** for media the browser can't decode (H.264/AAC transcodes, including hardware encoders) | FFmpeg libraries, LibRaw |
 | `vaulthalla-preview-cad` | STEP and STP models in the web console's 3D viewer (converted to glTF on the server) | Open CASCADE |
 
 Install either or both at any time:

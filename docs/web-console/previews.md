@@ -48,6 +48,12 @@ RAW files show a preview and thumbnails like any photo, from the image the camer
 
 RAW files are read by a separate, sandboxed helper from the `vaulthalla-preview-media` package (built on LibRaw); the server itself never parses them. Without the package RAWs show a file icon and can be downloaded. A RAW larger than `http_preview_server.max_preview_size_mb` is not previewed.
 
+### Photo Details
+
+Photos and camera RAWs also have details: the size as displayed (after the camera's orientation) and, when the file records them, the camera make and model, the lens, the date and time taken (exactly as the camera wrote it, without a time zone), ISO, exposure time, aperture and focal length. Vaulthalla Desktop shows them in the Files info sidebar. They are fetched like any other derived artifact, from `GET /preview/derived?kind=image-meta-json` for files whose preview plan lists `image-meta-json`, made once per file version and cached encrypted, and they need only the **Preview** permission, like the preview itself.
+
+The server reads a JPEG's Exif itself with a bounded parser that looks only at the file's headers (never the image data); a RAW's details come from the same sandboxed helper as its preview. PNG, GIF, BMP and PNM files report only their size. The details never include a location (GPS), a serial number, or an owner's or artist's name: those fields are not read at all. A RAW's details need `vaulthalla-preview-media`, like its preview.
+
 ### Video And Audio
 
 Every video's thumbnail in the file list, grid and gallery is a poster frame taken about a tenth of the way in, made once per file version by the `vaulthalla-preview-media` helper and cached encrypted. The helper reads only the parts of the file it needs (the index, which may sit at the end of the file, and the frames around that point), never the whole video. Thumbnails of files that are only in cloud storage are never fetched for browsing; with `preview.media.remote: ranged` a poster requested directly reads only those parts, and with the default `hydrate` a cloud-only video gets no poster until it is stored locally.
@@ -81,7 +87,7 @@ A share link carries its own operations. The two that matter for previews:
 ::docs-table[What share link recipients can see]{kind="generic"}
 | Link allows | Recipients can see |
 | --- | --- |
-| Preview only | Image and camera RAW previews, PDF pages, and thumbnails including video posters (server-rendered JPEGs). Nothing else: no original bytes. |
+| Preview only | Image and camera RAW previews, PDF pages, and thumbnails including video posters (server-rendered JPEGs), and the photo details of images and RAWs. Nothing else: no original bytes. |
 | Download | Everything in the table above except editing: originals, SVG/WebP, video and audio, 3D models, STEP conversions, text and Markdown. |
 
 On a preview-only link, opening a video, model or text file shows "Preview not available with this link's permissions" with the file details; the browser never receives the original. The **Browse & download** preset grants both. Share links never allow editing text in place.

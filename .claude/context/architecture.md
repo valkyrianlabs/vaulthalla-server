@@ -2090,6 +2090,9 @@ hardware devices are opened only after the sandbox (Landlock is per-thread). Tru
 root-owned, non-group/world-writable helpers in such directories (canonical path checked and executed;
 `setTrustChecksForTesting(false)` in gtest_main, honoured only in testMode); `preview.derive.helper_dir` is
 read-only through `ops::config::validateSettings` (settings.update/CLI).
+The RAW helper's `meta` command reports photo details from LibRaw (`adjust_sizes_info_only` output size, make/model,
+lens, ISO, shutter, aperture, focal length, and the original date-time: `main` pins `TZ=UTC0` before the sandbox so
+LibRaw's mktime round-trips through gmtime_r as written).
 Tests: `test_derive_runner.cpp` (fake helper `core/tests/helpers/fake_derive_helper.cpp`),
 `test_preview_cad_helper.cpp` (real helper, skipped when not built), `test_preview_media_helper.cpp` (media helper
 over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test), `test_preview_stills.cpp` (plans,
@@ -2108,8 +2111,16 @@ over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test
   removal calls `Store::purgeVault` (`storage::Manager::removeVault`). The old path-keyed
   `Engine::{purge,move,copy}Thumbnails` helpers are gone; don't reintroduce path-keyed cache files.
 - `preview::derive::Queue` (`Queue.cpp`) sits in front of Runner + Store: `request(engine, file, kind)` never blocks
-  on conversion. Kind table (helper, command, args, generator version) is `queue_impl::kKinds`; bump a kind's
-  generator version when its output changes. Flow: kind known + listed in the file's `PreviewPlan::derived` (transcodes
+  on conversion. Kind table (helper, command, args, generator version, producer) is `queue_impl::kKinds`; bump a kind's
+  generator version when its output changes. **Photo details** (`image-meta-json`, producer `PhotoMeta`, plan entry on
+  every renderer-`image` plan, capability Preview like the photo itself): for stills the daemon decodes it writes the
+  document itself from `preview::render::readPhotoMeta` (`render/PhotoMeta.cpp`: JPEG marker walk over positioned
+  reads, only segment headers + the first Exif APP1 + the first SOFn, ≤ 4096 steps; IFD0 + Exif sub-IFD whitelist,
+  every offset checked, 64-byte printable-ASCII strings, zero-denominator rationals dropped; PNG/GIF/BMP/PNM size via
+  `render::imageDimensions` = stbi_info on the first 64 KiB), no helper needed; for camera RAWs it runs
+  `vaulthalla-preview-raw meta` (source capped at the photo size limit, report ≤ 64 KiB) and re-checks the report with
+  `photoMetaFromReport` (whitelist, types, ranges) before storing it. No location, serial or name field is ever read.
+  `jpegExifOrientation` is the same parser. Contract model `ImageMeta`. Flow: kind known + listed in the file's `PreviewPlan::derived` (transcodes
   not with `preview.media.transcode: off`, variant `v1`) else Unsupported → helper executable else Unavailable → `Store::lookup` Ready/Failed → in-flight key ⇒ Queued →
   `preview.derive.max_queue` pending ⇒ Busy → enqueue. `max_concurrency` `std::jthread` workers start lazily.
   A job re-checks the DB generation before opening, streams `openPlaintextReader` into the helper and the helper
@@ -2123,8 +2134,9 @@ over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test
   `<cacheRoot>/thumbnails`, orphan artifact dirs, temp files); `db::Janitor` runs `evictPeriodic()` every 15 min
   (LRU to `caching.max_size_mb`, idle expiry `caching.thumbnails.expiry_days`) independent of its DB sweep cadence;
   a finished key rotation (`sync::Local::handleVaultKeyRotation`) calls `Store::purgeRetiredKeys`.
-- Tests: `test_preview_store.cpp`, `test_derive_queue.cpp` (DB-backed, fake helper symlinked under both helper
-  names; real CAD helper when built).
+- Tests: `test_preview_store.cpp`, `test_derive_queue.cpp` (DB-backed, fake helper symlinked under every helper
+  name, `FAKE-META <report>` for the RAW helper's meta; real CAD helper when built), `test_preview_photo_meta.cpp`
+  (DB-free: Exif in both byte orders, malformed cases, the no-location guarantee, report re-check, plan entries).
 
 ### File recovery (`recovery/`)
 

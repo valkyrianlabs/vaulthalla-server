@@ -62,7 +62,8 @@ for archaeology, because parts of it are stale (for example, it says uploads sta
   same path with share scoping and one `max_downloads` unit per logical GET. A chunked AEAD at-rest format would only be needed for
   *authenticated* random access to remote-only objects (`preview.media.remote: ranged`).
 - **Preview ≠ Download.** The share op `preview` gets only lossy server renders (`/preview` JPEGs, PDF pages,
-  `poster-jpg`); `download` gets original bytes and full-fidelity derivatives (`/download`, `/download/content`
+  `poster-jpg`) and photo details (`/preview/derived` `image-meta-json`: size, camera, exposure; never location,
+  serials or names); `download` gets original bytes and full-fidelity derivatives (`/download`, `/download/content`
   inline media/models/text, SVG/WebP originals, `/preview/derived` `model-glb`/`transcode-*`/`probe-json`). The
   capability per file comes from the server's preview plan (`preview::classify`, `"requires"`); the web shows
   "Preview not available with this link's permissions" instead of fetching. Share editing (`PUT /upload/text`) is
