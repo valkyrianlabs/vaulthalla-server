@@ -90,6 +90,9 @@ name = "libmagic"
 name = "FFmpeg"
 
 [[stack.previews]]
+name = "LibRaw"
+
+[[stack.previews]]
 name = "Open CASCADE"
 
 [[stack.frontend]]
