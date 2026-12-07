@@ -9,9 +9,11 @@
 #include "preview/Plan.hpp"
 #include "preview/cache/Store.hpp"
 #include "preview/render/Raster.hpp"
+#include "preview/render/Still.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
 #include "storage/Engine.hpp"
+#include "storage/GcmFileReader.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <algorithm>
@@ -66,6 +68,74 @@ struct GateSlot {
 [[nodiscard]] bool isPdf(const fs::model::File& file) {
     return classify(file).renderer == "pdf";
 }
+
+// A helper still that failed for a transient reason (cancelled, protocol or internal trouble) is not tried again for
+// this generation for a short while, and the batch status reports it failed meanwhile: a grid polling the file must
+// not start the helper on every poll. Never persisted (the next window tries again).
+constexpr auto kTransientStillMemo = std::chrono::seconds(30);
+
+std::mutex& transientMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::unordered_map<std::string, std::chrono::steady_clock::time_point>& transientStillFailures() {
+    static std::unordered_map<std::string, std::chrono::steady_clock::time_point> memo;
+    return memo;
+}
+
+[[nodiscard]] std::string generationKey(const fs::model::File& file) {
+    return std::to_string(file.id) + ":" + storage::generationOf(file).sourceId();
+}
+
+[[nodiscard]] bool transientStillFailure(const fs::model::File& file) {
+    const std::scoped_lock lock(transientMutex());
+    auto& memo = transientStillFailures();
+    const auto it = memo.find(generationKey(file));
+    if (it == memo.end()) return false;
+    if (std::chrono::steady_clock::now() < it->second) return true;
+    memo.erase(it);
+    return false;
+}
+
+void rememberTransientStillFailure(const fs::model::File& file) {
+    const std::scoped_lock lock(transientMutex());
+    auto& memo = transientStillFailures();
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(memo, [now](const auto& entry) { return entry.second <= now; });
+    memo[generationKey(file)] = now + kTransientStillMemo;
+}
+
+// A video poster never hydrates the whole video (a 9 GB file for one frame): with preview.media.remote = hydrate a
+// remote-only video gets no poster (ContentUnavailable); with `ranged` the helper's range pulls are fetched as ranges.
+[[nodiscard]] storage::RemoteFetchPolicy stillRemotePolicy(const StillSource source,
+                                                           const storage::RemoteFetchPolicy remote) {
+    if (source != StillSource::VideoPoster) return remote;
+    return storage::resolveRemotePolicy(remote) == storage::RemoteFetchPolicy::Ranged ? storage::RemoteFetchPolicy::Ranged
+                                                                                      : storage::RemoteFetchPolicy::Off;
+}
+
+// Plaintext the caller already holds (an upload), served to a helper over the range-pull protocol.
+class SpanReader final : public storage::PlaintextReader {
+public:
+    SpanReader(const std::span<const uint8_t> bytes, storage::Generation generation)
+        : bytes_(bytes), generation_(std::move(generation)) {}
+
+    [[nodiscard]] uint64_t size() const override { return bytes_.size(); }
+
+    std::size_t read(const uint64_t offset, const std::span<uint8_t> out) override {
+        if (offset >= bytes_.size()) return 0;
+        const auto n = std::min<std::size_t>(out.size(), bytes_.size() - static_cast<std::size_t>(offset));
+        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(offset), n, out.begin());
+        return n;
+    }
+
+    [[nodiscard]] const storage::Generation& generation() const override { return generation_; }
+
+private:
+    std::span<const uint8_t> bytes_;
+    storage::Generation generation_;
+};
 
 [[nodiscard]] std::vector<uint32_t> thumbnailSizes() {
     auto sizes = config::Registry::get().caching.thumbnails.sizes;
@@ -270,6 +340,34 @@ struct OutputTail final : concurrency::Task {
     }
 };
 
+// A still made by a sandboxed helper (video poster, camera RAW preview), decoded and turned upright: the raster every
+// output of that file is scaled from. The helper pulls only the ranges it needs from the reader (a poster reads the
+// container index and one GOP, not the whole video).
+[[nodiscard]] Raster helperRaster(const std::shared_ptr<storage::Engine>& engine,
+                                  const std::shared_ptr<fs::model::File>& file, const StillSource source,
+                                  const uint32_t size, const uint32_t page, const storage::RemoteFetchPolicy remote,
+                                  const std::span<const uint8_t> plaintext, const Limits& limits) {
+    if (page != 0) throw InvalidInput("Images have a single page");
+    // The helper holds a RAW in memory, so RAWs keep the photo size limit; a video poster streams any size.
+    if (source == StillSource::CameraRaw && file->size_bytes > limits.maxSourceBytes)
+        throw LimitExceeded("File exceeds the preview size limit");
+    if (!stillAvailable(source)) throw ConverterUnavailable(std::string(stillHelper(source)) + " is not available");
+
+    HelperStill still;
+    if (!plaintext.empty() && plaintext.size() == file->size_bytes) {
+        SpanReader reader(plaintext, storage::generationOf(*file));
+        still = runStillHelper(source, reader, size);
+    } else {
+        const auto reader = engine->openPlaintextReader(
+            file, {.integrity = storage::IntegrityPolicy::FromConfig, .remote = stillRemotePolicy(source, remote)});
+        still = runStillHelper(source, *reader, size);
+    }
+    // The helper's own output: its size is bounded by the helper output cap, not by the source-size limit.
+    auto imageLimits = limits;
+    imageLimits.maxSourceBytes = std::max<uint64_t>(limits.maxSourceBytes, still.image.size());
+    return orient(decodeImage(still.image, size, imageLimits), still.orientation);
+}
+
 // One decode of `file` page `page` at `decodeSize`, then every output size (descending) resized down a chain from it,
 // encoded and cached. Returns the encoded output of `wanted` (if it is one of `outputs`).
 std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engine>& engine,
@@ -283,11 +381,14 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
     outputs.erase(std::unique(outputs.begin(), outputs.end()), outputs.end());
     const auto limits = limitsFromConfig();
     throwIfKnownBad(engine, *file);
+    const auto source = classify(*file).still;
+    if (source != StillSource::Decoded && transientStillFailure(*file))
+        throw std::runtime_error("The preview helper failed for this file moments ago; try again shortly");
 
     GateSlot slot(lane);
     std::vector<uint8_t> owned;
     std::span<const uint8_t> bytes = plaintext;
-    if (bytes.empty() || bytes.size() != file->size_bytes) {
+    if (source == StillSource::Decoded && (bytes.empty() || bytes.size() != file->size_bytes)) {
         owned = sourceBytes(engine, file, remote, limits);
         bytes = owned;
     }
@@ -295,7 +396,12 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
     Raster current;
     try {
         decodeCount.fetch_add(1, std::memory_order_relaxed);
-        current = fit(rasterize(*file, bytes, outputs.front(), page, limits, pageCount), outputs.front());
+        current = source == StillSource::Decoded
+                      ? rasterize(*file, bytes, outputs.front(), page, limits, pageCount)
+                      : helperRaster(engine, file, source, outputs.front(), page, remote, plaintext, limits);
+        current = fit(std::move(current), outputs.front());
+    } catch (const ConverterUnavailable&) {
+        throw;   // the host's state, not the file's
     } catch (const InvalidInput& e) {
         // A page past the end is the caller's mistake, not a property of the file.
         if (std::string_view(e.what()).find("page out of range") == std::string_view::npos &&
@@ -305,6 +411,12 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
         throw;
     } catch (const LimitExceeded& e) {
         rememberFailure(engine, *file, e);
+        std::fill(owned.begin(), owned.end(), uint8_t{0});
+        throw;
+    } catch (const storage::ContentUnavailable&) {
+        throw;   // policy refused the bytes before any helper ran
+    } catch (const std::exception&) {
+        if (source != StillSource::Decoded) rememberTransientStillFailure(*file);
         std::fill(owned.begin(), owned.end(), uint8_t{0});
         throw;
     }
@@ -422,7 +534,8 @@ std::vector<ThumbnailState> thumbnailStates(const std::shared_ptr<storage::Engin
     const auto status = cache::Store::status(keys);
     for (std::size_t i = 0; i < files.size(); ++i) {
         if (status[2 * i].status == cache::LookupStatus::Ready) out[i] = ThumbnailState::Ready;
-        else if (status[2 * i + 1].status == cache::LookupStatus::Failed) out[i] = ThumbnailState::Failed;
+        else if (status[2 * i + 1].status == cache::LookupStatus::Failed || transientStillFailure(*files[i]))
+            out[i] = ThumbnailState::Failed;
     }
     return out;
 }
@@ -433,7 +546,8 @@ Result render(const std::shared_ptr<storage::Engine>& engine, const std::shared_
     // One immutable snapshot for the whole render: the cache key and the reader must describe the same generation.
     // (Overwrites mutate the cached File in place; a key taken from it after reading could label old pixels as new.)
     const auto file = std::make_shared<fs::model::File>(*liveFile);
-    if (classify(*file).kind != PreviewKind::RenderedImage) throw InvalidInput("This file type has no server render");
+    // Photos and PDFs, and the helper stills of camera RAWs and videos (their poster frame).
+    if (!classify(*file).thumbnail) throw InvalidInput("This file type has no server render");
     request.size = normalizeSize(request.size);
 
     const auto started = std::chrono::steady_clock::now();
@@ -468,7 +582,7 @@ void generateThumbnails(const std::shared_ptr<storage::Engine>& engine, const st
                         const std::span<const uint8_t> plaintext) {
     if (!engine || !liveFile || liveFile->size_bytes == 0) return;
     const auto file = std::make_shared<fs::model::File>(*liveFile);  // see render(): key and bytes from one generation
-    if (!classify(*file).thumbnail) return;
+    if (const auto plan = classify(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto missing = missingThumbnails(engine, *file);
@@ -488,7 +602,9 @@ void generateThumbnails(const std::shared_ptr<storage::Engine>& engine, const st
 void enqueueThumbnails(const std::shared_ptr<storage::Engine>& engine, const std::shared_ptr<fs::model::File>& file,
                        const std::span<const uint8_t> plaintext) {
     try {
-        if (!engine || !file || !classify(*file).thumbnail || file->size_bytes == 0) return;
+        if (!engine || !file || file->size_bytes == 0) return;
+        // Without the helper a RAW or video still needs, there is nothing to queue (the batch reports `unsupported`).
+        if (const auto plan = classify(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
         static std::mutex queuedMutex;
         static std::unordered_set<std::string> queued;
         const auto key = flightKey(*file, 0);

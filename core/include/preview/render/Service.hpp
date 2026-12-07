@@ -12,7 +12,8 @@
 #include <stdexcept>
 #include <vector>
 
-// Cached lossy renders (JPEG) of RenderedImage files: grid thumbnails (caching.thumbnails.sizes, kind
+// Cached lossy renders (JPEG) of every file whose plan has a thumbnail (photos, PDFs, and the helper stills of camera
+// RAWs and videos, preview/render/Still.hpp): grid thumbnails (caching.thumbnails.sizes, kind
 // "thumbnail") and sheet/page renders (kind "render", variant "p<page>-s<size>"), all stored encrypted in
 // preview::cache::Store and keyed to the source generation. One decode per source generation and page at a time
 // (single flight); a decode emits every missing thumbnail size at or below what it renders. CPU work is bounded by

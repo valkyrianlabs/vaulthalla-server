@@ -71,6 +71,13 @@ option(
 )
 
 option(
+    'preview_raw',
+    type: 'feature',
+    value: 'auto',
+    description: 'Build the optional vaulthalla-preview-raw converter helper (camera RAW stills; needs LibRaw and libseccomp; ships in vaulthalla-preview-media)'
+)
+
+option(
     'fuse',
     type: 'feature',
     value: 'auto',

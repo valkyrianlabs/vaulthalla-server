@@ -211,6 +211,38 @@ Raster renderPdfPage(const std::span<const uint8_t> bytes, const uint32_t page, 
     return r;
 }
 
+Raster orient(Raster&& source, const int exifOrientation) {
+    if (exifOrientation < 2 || exifOrientation > 8 || source.width == 0 || source.height == 0) return std::move(source);
+    const std::size_t w = source.width, h = source.height;
+    const bool swap = exifOrientation >= 5;   // 5-8 turn the image a quarter
+    Raster out;
+    out.width = static_cast<uint32_t>(swap ? h : w);
+    out.height = static_cast<uint32_t>(swap ? w : h);
+    out.rgb.resize(w * h * 3);
+    const std::size_t ow = out.width, oh = out.height;
+    for (std::size_t dy = 0; dy < oh; ++dy) {
+        for (std::size_t dx = 0; dx < ow; ++dx) {
+            std::size_t sx = dx, sy = dy;
+            switch (exifOrientation) {
+                case 2: sx = w - 1 - dx; break;                         // mirrored
+                case 3: sx = w - 1 - dx; sy = h - 1 - dy; break;        // 180°
+                case 4: sy = h - 1 - dy; break;                         // mirrored vertically
+                case 5: sx = dy; sy = dx; break;                        // transposed
+                case 6: sx = dy; sy = h - 1 - dx; break;                // 90° clockwise
+                case 7: sx = w - 1 - dy; sy = h - 1 - dx; break;        // transversed
+                case 8: sx = w - 1 - dy; sy = dx; break;                // 90° counter-clockwise
+                default: break;
+            }
+            const auto* s = &source.rgb[(sy * w + sx) * 3];
+            auto* d = &out.rgb[(dy * ow + dx) * 3];
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+        }
+    }
+    return out;
+}
+
 Raster fit(Raster&& source, const uint32_t maxDim) {
     if (source.width == 0 || source.height == 0) throw InvalidInput("Empty raster");
     if (std::max(source.width, source.height) <= maxDim) return std::move(source);

@@ -53,6 +53,8 @@ namespace vh::preview::derive {
 
 inline constexpr std::string_view kCadHelper = "vaulthalla-preview-cad";
 inline constexpr std::string_view kMediaHelper = "vaulthalla-preview-media";
+// Camera RAW stills (LibRaw), shipped in the vaulthalla-preview-media package; run by preview::render (Still.hpp).
+inline constexpr std::string_view kRawHelper = "vaulthalla-preview-raw";
 
 inline constexpr int kRangeFd = 3;
 inline constexpr int kResultFd = 4;

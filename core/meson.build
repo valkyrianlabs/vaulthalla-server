@@ -226,7 +226,7 @@ test_deps = deps + dependency('gtest', required: true, main: false, include_type
 # ╭───────────────────────────── CONVERTER HELPERS ─────────────────────────────╮
 
 # Optional out-of-process preview converters (core/tools): their own targets and packages. The daemon never links
-# OCCT, libav* or libseccomp; preview::derive::Runner finds the helpers at runtime (preview.derive.helper_dir).
+# OCCT, libav*, LibRaw or libseccomp; preview::derive::Runner finds the helpers at runtime (preview.derive.helper_dir).
 subdir('tools')
 
 
@@ -328,6 +328,9 @@ if get_option('build_unit_tests')
     endif
     if is_variable('preview_media_helper')
         unit_test_helper_targets += preview_media_helper
+    endif
+    if is_variable('preview_raw_helper')
+        unit_test_helper_targets += preview_raw_helper
     endif
     unit_test_defines = [
         '-DVH_TEST_FAKE_HELPER="' + fake_derive_helper.full_path() + '"',

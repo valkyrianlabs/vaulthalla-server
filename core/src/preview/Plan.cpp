@@ -51,17 +51,36 @@ constexpr std::array<std::string_view, 8> kTextMimes{
 
 constexpr std::array<std::string_view, 3> kStepExts{".step", ".stp", ".p21"};
 
+// Camera RAW formats LibRaw reads. The extension decides for files libmagic can't tell apart: TIFF-based RAWs (NEF,
+// ARW, DNG, PEF, SRW...) sniff as image/tiff and RW2/CR3 as application/octet-stream, so files stored before RAW
+// previews existed are recognised by name without being written again.
+constexpr std::array<std::string_view, 18> kCameraRawExts{
+    ".rw2", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".raf", ".orf", ".pef", ".srw",
+    ".rwl", ".3fr", ".iiq", ".mrw"};
+
+// MIME types libmagic (or an uploader) gives camera RAWs: these are RAW whatever the name.
+constexpr std::array<std::string_view, 13> kCameraRawMimes{
+    "image/x-panasonic-rw2", "image/x-panasonic-raw", "image/x-canon-cr2", "image/x-canon-cr3", "image/x-canon-crw",
+    "image/x-nikon-nef", "image/x-nikon-nrw", "image/x-sony-arw", "image/x-adobe-dng", "image/x-fuji-raf",
+    "image/x-olympus-orf", "image/x-pentax-pef", "image/x-samsung-srw"};
+
 [[nodiscard]] PreviewPlan plan(const PreviewKind kind, std::string renderer, const Capability capability,
-                               const bool thumbnail = false, std::vector<std::string> derived = {}) {
+                               const bool thumbnail = false, std::vector<std::string> derived = {},
+                               const StillSource still = StillSource::None) {
     return PreviewPlan{
         .kind = kind,
         .renderer = std::move(renderer),
         .capability = capability,
         .thumbnail = thumbnail,
-        .derived = std::move(derived)
+        .derived = std::move(derived),
+        .still = still
     };
 }
 
+}
+
+bool isCameraRawExtension(const std::string_view extension) {
+    return std::ranges::find(kCameraRawExts, extension) != kCameraRawExts.end();
 }
 
 PreviewPlan classify(const fs::model::File& file) {
@@ -86,12 +105,21 @@ PreviewPlan classify(const std::string_view name, const std::optional<std::strin
 
     if (mime == "image/svg+xml" || ext == ".svg") return plan(PreviewKind::NativeMedia, "svg", Capability::Download);
     if (oneOf(mime, kNativeImageMimes)) return plan(PreviewKind::NativeMedia, "image-native", Capability::Download);
-    if (oneOf(mime, kRenderedImageMimes)) return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true);
-    if (mime == "application/pdf") return plan(PreviewKind::RenderedImage, "pdf", Capability::Preview, true);
+    if (oneOf(mime, kRenderedImageMimes))
+        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {}, StillSource::Decoded);
+    if (mime == "application/pdf")
+        return plan(PreviewKind::RenderedImage, "pdf", Capability::Preview, true, {}, StillSource::Decoded);
 
+    // A RAW renders like any photo (renderer "image": the same thumbnail and large-render routes); only the still
+    // comes from the sandboxed RAW helper. Content that sniffs as a decodable image (a JPEG named .dng) was taken above.
+    if (oneOf(mime, kCameraRawMimes) || oneOf(ext, kCameraRawExts))
+        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {}, StillSource::CameraRaw);
+
+    // The poster frame is the video's thumbnail and large render; playback stays on the original bytes (Download).
     if (mime.starts_with("video/"))
-        return plan(PreviewKind::NativeMedia, "video", Capability::Download, false,
-                    {"poster-jpg", "probe-json", "transcode-h264-720", "transcode-h264-1080", "transcode-h264-480"});
+        return plan(PreviewKind::NativeMedia, "video", Capability::Download, true,
+                    {"poster-jpg", "probe-json", "transcode-h264-720", "transcode-h264-1080", "transcode-h264-480"},
+                    StillSource::VideoPoster);
     if (mime.starts_with("audio/"))
         return plan(PreviewKind::NativeMedia, "audio", Capability::Download, false, {"probe-json", "transcode-h264-480"});
 
