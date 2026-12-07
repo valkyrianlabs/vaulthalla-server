@@ -851,7 +851,7 @@ static std::shared_ptr<CommandUsage> key_recipient_add(const std::weak_ptr<Comma
     cmd->aliases = {"add", "enroll"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Enroll a recovery recipient on a vault: an X25519 public key from a recovery kit made on your "
-                       "own device (vh-recovery kit create, or Vaulthalla Desktop), or with --account-key the recovery "
+                       "own device (vh-recovery kit create), or with --account-key the recovery "
                        "key this server pinned for its linked account (vh cloud key status). The daemon wraps every key "
                        "version the vault holds, and every future one at rotation, to it as KEV1 envelopes in the "
                        "vault's own bucket (a local vault: this server's database), so the vault can be recovered with "
