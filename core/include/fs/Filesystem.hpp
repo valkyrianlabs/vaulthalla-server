@@ -169,8 +169,6 @@ public:
     static std::shared_ptr<model::File> createFile(const NewFileContext& ctx);
     static std::pair<int, std::shared_ptr<model::Symlink>> createSymlink(const FuseCreateSymlinkContext& ctx);
 
-    static bool isPreviewable(const std::string& mimeType);
-
     // Serializes content replacement of one file across every writer (web/API overwrite, FUSE seal, key rotation).
     // Striped by file id; never held while taking mutex_.
     static std::mutex& contentWriteMutex(uint32_t fileId);
