@@ -28,6 +28,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -813,9 +814,10 @@ std::vector<uint8_t> twoToneJpeg(const int w, const int h) {
 // A synthetic Panasonic RW2: the "IIU" TIFF variant with one IFD carrying the sensor geometry (tags 2-7), CFA layout,
 // bit depth and compression, make and model, the orientation, an optional embedded JpgFromRaw (tag 0x2E) and the raw
 // data offset (tag 0x118), followed by zero-filled sensor data. Just what LibRaw's Panasonic parser needs; built here
-// so no camera sample is checked in.
+// so no camera sample is checked in. With `details`, also an Artist, an Exif sub-IFD (exposure 1/250 s, f/1.7, 25 mm,
+// lens, original date-time, body serial number) and a GPS IFD: what the meta command must report or leave out.
 std::vector<uint8_t> syntheticRw2(const uint16_t sensorW, const uint16_t sensorH, const uint16_t orientation,
-                                  const std::vector<uint8_t>& jpeg) {
+                                  const std::vector<uint8_t>& jpeg, const bool details = false) {
     struct Entry {
         uint16_t tag, type;
         uint32_t count;
@@ -845,6 +847,11 @@ std::vector<uint8_t> syntheticRw2(const uint16_t sensorW, const uint16_t sensorH
     text(0x0110, "DMC-GH4");
     shortTag(0x0112, orientation);
     entries.push_back({0x0118, 4, 1, {0, 0, 0, 0}});   // raw data offset, patched below
+    if (details) {
+        text(0x013b, "Jane Owner");                       // Artist
+        entries.push_back({0x8769, 4, 1, {0, 0, 0, 0}});   // Exif IFD offset, patched below
+        entries.push_back({0x8825, 4, 1, {0, 0, 0, 0}});   // GPS IFD offset, patched below
+    }
     std::ranges::sort(entries, {}, &Entry::tag);
 
     const uint32_t ifd = 8;
@@ -856,13 +863,15 @@ std::vector<uint8_t> syntheticRw2(const uint16_t sensorW, const uint16_t sensorH
     const auto n = le16(static_cast<uint16_t>(entries.size()));
     out.insert(out.end(), n.begin(), n.end());
     std::vector<uint8_t> payload;
-    std::size_t rawOffsetAt = 0;
+    std::size_t rawOffsetAt = 0, exifOffsetAt = 0, gpsOffsetAt = 0;
     for (const auto& e : entries) {
         const auto tag = le16(e.tag), type = le16(e.type);
         out.insert(out.end(), tag.begin(), tag.end());
         out.insert(out.end(), type.begin(), type.end());
         put32(out, e.count);
         if (e.tag == 0x0118) rawOffsetAt = out.size();
+        if (e.tag == 0x8769) exifOffsetAt = out.size();
+        if (e.tag == 0x8825) gpsOffsetAt = out.size();
         if (e.data.size() <= 4) {
             auto value = e.data;
             value.resize(4, 0);
@@ -875,6 +884,55 @@ std::vector<uint8_t> syntheticRw2(const uint16_t sensorW, const uint16_t sensorH
     }
     put32(out, 0);   // no next IFD
     out.insert(out.end(), payload.begin(), payload.end());
+    const auto patch = [&out](const std::size_t at, const uint32_t v) {
+        for (int i = 0; i < 4; ++i) out[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
+    };
+    // A sub-IFD at the end of `out`: its entries, then their out-of-line values.
+    const auto subIfd = [&](const std::vector<Entry>& sub) {
+        const auto base = static_cast<uint32_t>(out.size());
+        const uint32_t data = base + 2 + static_cast<uint32_t>(sub.size()) * 12 + 4;
+        std::vector<uint8_t> values;
+        const auto count = le16(static_cast<uint16_t>(sub.size()));
+        out.insert(out.end(), count.begin(), count.end());
+        for (const auto& e : sub) {
+            const auto tag = le16(e.tag), type = le16(e.type);
+            out.insert(out.end(), tag.begin(), tag.end());
+            out.insert(out.end(), type.begin(), type.end());
+            put32(out, e.count);
+            if (e.data.size() <= 4) {
+                auto value = e.data;
+                value.resize(4, 0);
+                out.insert(out.end(), value.begin(), value.end());
+            } else {
+                put32(out, data + static_cast<uint32_t>(values.size()));
+                values.insert(values.end(), e.data.begin(), e.data.end());
+                if (values.size() % 2) values.push_back(0);
+            }
+        }
+        put32(out, 0);
+        out.insert(out.end(), values.begin(), values.end());
+        return base;
+    };
+    if (details) {
+        const auto rational = [&put32](const uint16_t tag, const std::vector<std::pair<uint32_t, uint32_t>>& parts) {
+            std::vector<uint8_t> d;
+            for (const auto& [n, q] : parts) {
+                put32(d, n);
+                put32(d, q);
+            }
+            return Entry{tag, 5, static_cast<uint32_t>(parts.size()), d};
+        };
+        const auto ascii = [](const uint16_t tag, const std::string& v) {
+            std::vector<uint8_t> d(v.begin(), v.end());
+            d.push_back(0);
+            return Entry{tag, 2, static_cast<uint32_t>(d.size()), d};
+        };
+        patch(exifOffsetAt, subIfd({rational(0x829a, {{1, 250}}), rational(0x829d, {{17, 10}}),
+                                    ascii(0x9003, "2024:05:06 07:08:09"), rational(0x920a, {{25, 1}}),
+                                    ascii(0xa431, "BODY-SERIAL-0042"), ascii(0xa434, "LUMIX G 25/F1.7")}));
+        patch(gpsOffsetAt, subIfd({ascii(0x0001, "N"), rational(0x0002, {{48, 1}, {8, 1}, {0, 1}}), ascii(0x0003, "E"),
+                                   rational(0x0004, {{11, 1}, {34, 1}, {0, 1}})}));
+    }
     const auto rawOffset = static_cast<uint32_t>(out.size());
     for (int i = 0; i < 4; ++i) out[rawOffsetAt + static_cast<std::size_t>(i)] = static_cast<uint8_t>(rawOffset >> (8 * i));
     out.resize(out.size() + static_cast<std::size_t>(sensorW) * sensorH * 2, 0);
@@ -958,6 +1016,48 @@ TEST_F(PreviewRawHelper, WhatLibRawCannotReadIsUnsupportedAndEmptyInputInvalid) 
     const auto empty = rawStill({}, 256);
     EXPECT_EQ(empty.exitCode, 2) << empty.result.dump();
     EXPECT_EQ(empty.result["error"], "invalid_input");
+}
+
+// meta: the photo details LibRaw reads, as displayed (a quarter turn swaps width and height), and nothing that
+// locates or names anyone (the Artist, the body serial number and the GPS IFD stay out).
+TEST_F(PreviewRawHelper, MetaReportsTheCameraFactsAndNothingElse) {
+    const auto run = runHelperAt(rawHelperPath(), syntheticRw2(512, 384, 6, twoToneJpeg(160, 120), true), "meta", {},
+                                 std::chrono::seconds(60));
+    ASSERT_EQ(run.exitCode, 0) << run.err << run.result.dump();
+    const auto doc = nlohmann::json::parse(std::string(run.out.begin(), run.out.end()));
+    std::set<std::string> keys;
+    for (const auto& [k, v] : doc.items()) keys.insert(k);
+    EXPECT_EQ(keys, (std::set<std::string>{"width", "height", "make", "model", "lens", "taken_at", "iso",
+                                           "exposure_time", "f_number", "focal_length_mm"})) << doc.dump();
+    EXPECT_EQ(doc["width"], 384);
+    EXPECT_EQ(doc["height"], 512);
+    EXPECT_EQ(doc["make"], "Panasonic");
+    EXPECT_EQ(doc["model"], "DMC-GH4");
+    EXPECT_EQ(doc["lens"], "LUMIX G 25/F1.7");
+    EXPECT_EQ(doc["taken_at"], "2024:05:06 07:08:09");   // as written: no zone applied either way
+    EXPECT_EQ(doc["iso"], 200);
+    EXPECT_NEAR(doc["exposure_time"].get<double>(), 0.004, 1e-6);
+    EXPECT_NEAR(doc["f_number"].get<double>(), 1.7, 1e-5);
+    EXPECT_NEAR(doc["focal_length_mm"].get<double>(), 25.0, 1e-5);
+    const auto dump = doc.dump();
+    for (const char* secret : {"Jane", "SERIAL", "48"}) EXPECT_EQ(dump.find(secret), std::string::npos) << dump;
+    EXPECT_TRUE(run.result["sandbox"]["threads_denied"].get<bool>());
+
+    // Upright and without details: just the size.
+    const auto plain = runHelperAt(rawHelperPath(), syntheticRw2(128, 96, 1, {}), "meta", {}, std::chrono::seconds(60));
+    ASSERT_EQ(plain.exitCode, 0) << plain.err << plain.result.dump();
+    const auto small = nlohmann::json::parse(std::string(plain.out.begin(), plain.out.end()));
+    EXPECT_EQ(small["width"], 128);
+    EXPECT_EQ(small["height"], 96);
+    EXPECT_FALSE(small.contains("taken_at"));
+    EXPECT_FALSE(small.contains("lens"));
+
+    std::vector<uint8_t> noise(4096);
+    std::mt19937 rng(11);
+    for (auto& b : noise) b = static_cast<uint8_t>(rng());
+    const auto garbage = runHelperAt(rawHelperPath(), noise, "meta", {}, std::chrono::seconds(60));
+    EXPECT_EQ(garbage.exitCode, 4) << garbage.result.dump();
+    EXPECT_TRUE(garbage.out.empty());
 }
 
 TEST_F(PreviewRawHelper, RefusesToRunWithoutLandlock) {

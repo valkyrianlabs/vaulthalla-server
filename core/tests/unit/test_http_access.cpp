@@ -394,6 +394,36 @@ TEST_F(HttpAccessDbTest, PreviewNeverServesOriginalBytesAndContentNeedsRead) {
     EXPECT_EQ(statusOf(Router::route(get(inA("/download/content", "%2Fvec.svg"), verb::head))), status::forbidden);
 }
 
+// Photo details (/preview/derived?kind=image-meta-json): the same RBAC as the preview; derived in the daemon for a
+// JPEG, so queued once and then served as JSON.
+TEST_F(HttpAccessDbTest, PhotoDetailsFollowThePreviewRules) {
+    const auto url = inA("/preview/derived", "%2Fpic.jpg", "&kind=image-meta-json");
+    const auto settle = [&url] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        auto res = Router::route(get(url));
+        while (statusOf(res) == status::accepted && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            res = Router::route(get(url));
+        }
+        return res;
+    };
+
+    as(admin);
+    const auto ready = settle();
+    ASSERT_EQ(statusOf(ready), status::ok);
+    EXPECT_EQ(header(ready, "Content-Type"), "application/json");
+    EXPECT_EQ(nlohmann::json::parse(bodyOf(ready)), (nlohmann::json{{"width", 1600}, {"height", 1200}}));
+
+    as(reader);
+    EXPECT_EQ(statusOf(Router::route(get(url))), status::ok);
+    as(plain);
+    EXPECT_EQ(statusOf(Router::route(get(url))), status::forbidden);
+
+    as(admin);
+    EXPECT_EQ(statusOf(Router::route(get(inA("/preview/derived", "%2Fdoc.pdf", "&kind=image-meta-json")))),
+              status::unsupported_media_type);
+}
+
 TEST_F(HttpAccessDbTest, ContentServesRangesConditionalsAndHead) {
     as(admin);
     const auto url = inA("/download/content", "%2Fblob.bin");

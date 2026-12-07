@@ -9,6 +9,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
 #include "ops/FsChanges.hpp"
+#include "preview/render/PhotoMeta.hpp"
 
 #include <memory>
 #include <vector>
@@ -93,6 +94,24 @@ void checkFsModels(Checker& c) {
     gone.entry_type.reset();
     gone.parent_id.reset();
     c.check(ops::fs_changes::toJson(gone), "FsChange", "fs.changes.list changes[] (delete, unknown type)");
+
+    // /preview/derived?kind=image-meta-json: a camera's full set, and a PNG's size only.
+    preview::render::PhotoMeta photo;
+    photo.width = 4000;
+    photo.height = 6000;
+    photo.make = "Canon";
+    photo.model = "Canon EOS R5";
+    photo.lens = "RF24-105mm F4 L IS USM";
+    photo.takenAt = "2024:05:06 07:08:09";
+    photo.iso = 400;
+    photo.exposureTime = 0.004;
+    photo.fNumber = 4.0;
+    photo.focalLengthMm = 50.0;
+    c.check(json(photo), "ImageMeta", "image-meta-json (camera)");
+    preview::render::PhotoMeta png;
+    png.width = 640;
+    png.height = 480;
+    c.check(json(png), "ImageMeta", "image-meta-json (size only)");
 }
 
 }

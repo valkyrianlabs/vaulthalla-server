@@ -6,6 +6,8 @@
 #include "log/Registry.hpp"
 #include "preview/Plan.hpp"
 #include "preview/derive/Runner.hpp"
+#include "preview/render/PhotoMeta.hpp"
+#include "preview/render/Raster.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "vault/model/Vault.hpp"
@@ -39,6 +41,14 @@ constexpr auto kTransientFailureMemo = std::chrono::seconds(30);
 constexpr std::string_view kDefaultVariant = "v1";
 constexpr std::string_view kMaxTriangles = "2000000";
 constexpr std::string_view kPosterMaxWidth = "1280";
+// The RAW helper's photo-details report is a few hundred bytes; anything near this is not one.
+constexpr uint64_t kMaxPhotoReportBytes = 64 * 1024;
+
+enum class Producer {
+    Helper,      // the helper's output stream is the artifact
+    PhotoMeta    // the daemon writes the image-meta-json document: from its own bounded parser for the stills it
+                 // decodes (JPEG Exif, image headers), from the RAW helper's re-checked report for camera RAWs
+};
 
 struct KindSpec {
     std::string_view kind;
@@ -46,18 +56,26 @@ struct KindSpec {
     std::string_view command;
     uint32_t generatorVersion;   // bump when a helper's output for the same input changes: old artifacts go stale
     bool transcode;              // subject to preview.media.transcode
+    Producer producer;
 };
 
 // The one table of derived kinds: helper, command and generator version per kind. Which files a kind applies to is
 // the preview plan's business (PreviewPlan::derived).
-constexpr std::array<KindSpec, 6> kKinds{{
-    {"model-glb", kCadHelper, "convert-step", 1, false},
-    {"poster-jpg", kMediaHelper, "poster", 1, false},
-    {"probe-json", kMediaHelper, "probe", 1, false},
-    {"transcode-h264-480", kMediaHelper, "transcode", 1, true},
-    {"transcode-h264-720", kMediaHelper, "transcode", 1, true},
-    {"transcode-h264-1080", kMediaHelper, "transcode", 1, true},
+constexpr std::array<KindSpec, 7> kKinds{{
+    {"image-meta-json", kRawHelper, "meta", 1, false, Producer::PhotoMeta},
+    {"model-glb", kCadHelper, "convert-step", 1, false, Producer::Helper},
+    {"poster-jpg", kMediaHelper, "poster", 1, false, Producer::Helper},
+    {"probe-json", kMediaHelper, "probe", 1, false, Producer::Helper},
+    {"transcode-h264-480", kMediaHelper, "transcode", 1, true, Producer::Helper},
+    {"transcode-h264-720", kMediaHelper, "transcode", 1, true, Producer::Helper},
+    {"transcode-h264-1080", kMediaHelper, "transcode", 1, true, Producer::Helper},
 }};
+
+// A failure of the in-daemon producers, with the reason the helper protocol would have given.
+struct DeriveFailure : std::runtime_error {
+    std::string reason;
+    DeriveFailure(std::string why, const std::string& message) : std::runtime_error(message), reason(std::move(why)) {}
+};
 
 [[nodiscard]] const KindSpec* specFor(const std::string_view kind) {
     const auto it = std::ranges::find(kKinds, kind, &KindSpec::kind);
@@ -67,6 +85,13 @@ constexpr std::array<KindSpec, 6> kKinds{{
 [[nodiscard]] bool applicable(const KindSpec& spec, const fs::model::File& file) {
     const auto plan = classify(file);
     return std::ranges::find(plan.derived, spec.kind) != plan.derived.end();
+}
+
+// The helper a job for this file runs; empty when the daemon derives the kind itself (the details of a photo whose
+// still it decodes in process).
+[[nodiscard]] std::string_view jobHelper(const KindSpec& spec, const fs::model::File& file) {
+    if (spec.producer == Producer::PhotoMeta && classify(file).still != StillSource::CameraRaw) return {};
+    return spec.helper;
 }
 
 [[nodiscard]] std::vector<std::string> argsFor(const KindSpec& spec) {
@@ -101,8 +126,41 @@ struct Job {
     std::shared_ptr<fs::model::File> file;
     cache::ArtifactKey key;
     const KindSpec* spec{};
-    std::string id;   // key.canonical()
+    std::string_view helper;   // empty: produced in the daemon
+    std::string id;            // key.canonical()
 };
+
+// The image-meta-json document for this job's source. A still the daemon decodes is read in process (segment headers,
+// the Exif APP1 and the frame header of a JPEG; the first bytes of other formats); a camera RAW goes to the RAW
+// helper, whose report is untrusted output and is re-checked field by field before anything is stored.
+[[nodiscard]] std::string photoMetaDocument(const Job& job, storage::PlaintextReader& reader, Limits limits,
+                                            const std::stop_token& stop) {
+    if (job.helper.empty()) {
+        const auto meta = render::readPhotoMeta(
+            [&reader](const uint64_t offset, const std::span<uint8_t> out) { return reader.read(offset, out); },
+            reader.size());
+        return nlohmann::json(meta).dump();
+    }
+
+    // The RAW helper holds the whole source in memory: RAWs keep the photo size limit, as their stills do.
+    if (reader.size() > render::limitsFromConfig().maxSourceBytes)
+        throw DeriveFailure("limit_exceeded", "the RAW is larger than the preview size limit");
+    limits.maxOutputBytes = std::min(limits.maxOutputBytes, kMaxPhotoReportBytes);
+    std::string report;
+    RunRequest request;
+    request.executable = Runner::helperPath(job.helper);
+    request.command = std::string(job.spec->command);
+    request.input = &reader;
+    request.limits = limits;
+    request.sink = [&report](const std::span<const uint8_t> bytes) { report.append(bytes.begin(), bytes.end()); };
+    request.stop = stop;
+    const auto result = Runner::run(request);
+    if (!result.ok()) throw DeriveFailure(result.failureReason(), result.failureMessage());
+    const auto parsed = nlohmann::json::parse(report, nullptr, false);
+    const auto meta = parsed.is_discarded() ? std::nullopt : render::photoMetaFromReport(parsed);
+    if (!meta) throw DeriveFailure("protocol", "the RAW helper's report has no valid width and height");
+    return nlohmann::json(*meta).dump();
+}
 
 enum class Outcome { Completed, Failed, Discarded };
 
@@ -197,17 +255,29 @@ struct Queue::Impl {
                 job.file, {.integrity = storage::IntegrityPolicy::Strict, .remote = storage::RemoteFetchPolicy::Hydrate});
             writer.emplace(cache::Store::begin(job.engine, key, limits.maxOutputBytes));
 
-            RunRequest request;
-            request.executable = Runner::helperPath(job.spec->helper);
-            request.command = std::string(job.spec->command);
-            request.args = queue_impl::argsFor(*job.spec);
-            request.input = reader.get();
-            request.limits = limits;
-            request.sink = [&writer](const std::span<const uint8_t> bytes) { writer->write(bytes); };
-            request.stop = stop;
+            bool produced = false;
+            if (job.spec->producer == queue_impl::Producer::PhotoMeta) {
+                const auto document = queue_impl::photoMetaDocument(job, *reader, limits, stop);
+                writer->write(std::span(reinterpret_cast<const uint8_t*>(document.data()), document.size()));
+                produced = true;
+            } else {
+                RunRequest request;
+                request.executable = Runner::helperPath(job.helper);
+                request.command = std::string(job.spec->command);
+                request.args = queue_impl::argsFor(*job.spec);
+                request.input = reader.get();
+                request.limits = limits;
+                request.sink = [&writer](const std::span<const uint8_t> bytes) { writer->write(bytes); };
+                request.stop = stop;
 
-            const auto result = Runner::run(request);
-            if (result.ok()) {
+                const auto result = Runner::run(request);
+                produced = result.ok();
+                if (!produced) {
+                    reason = result.failureReason();
+                    message = result.failureMessage();
+                }
+            }
+            if (produced) {
                 // Commit only what was derived from the content the file still has.
                 if (!queue_impl::sourceStillCurrent(key)) {
                     writer->abort();
@@ -221,11 +291,15 @@ struct Queue::Impl {
                                              key.file_id, key.vault_id, artifact.size);
                 return queue_impl::Outcome::Completed;
             }
-            reason = result.failureReason();
-            message = result.failureMessage();
             // The helper refused to run unconfined (no Landlock/seccomp on this host; Runner logs it once): to the
             // caller that is the converter being unavailable, never a property of the file.
             if (reason == "sandbox_unavailable") reason = "converter_unavailable";
+        } catch (const queue_impl::DeriveFailure& e) {
+            reason = e.reason == "sandbox_unavailable" ? "converter_unavailable" : e.reason;
+            message = e.what();
+        } catch (const render::InvalidInput& e) {
+            reason = "invalid_input";   // the daemon's own photo-details parser: no image size in the bytes
+            message = e.what();
         } catch (const HelperUnavailable& e) {
             reason = "converter_unavailable";
             message = e.what();
@@ -303,10 +377,11 @@ DeriveResult Queue::request(const std::shared_ptr<storage::Engine>& engine,
         out.reason = "transcode_disabled";
         return out;
     }
-    if (!Runner::helperAvailable(spec->helper)) {
+    const auto helper = queue_impl::jobHelper(*spec, *file);
+    if (!helper.empty() && !Runner::helperAvailable(helper)) {
         out.status = DeriveStatus::Unavailable;
         out.reason = "converter_unavailable";
-        out.helper = std::string(spec->helper);
+        out.helper = std::string(helper);
         return out;
     }
 
@@ -346,7 +421,7 @@ DeriveResult Queue::request(const std::shared_ptr<storage::Engine>& engine,
             out.reason = it->second.first;
             if (out.reason == "converter_unavailable") {   // helper vanished, untrusted or without a sandbox
                 out.status = DeriveStatus::Unavailable;
-                out.helper = std::string(spec->helper);
+                out.helper = std::string(helper);
             } else {
                 out.status = DeriveStatus::Failed;
             }
@@ -367,7 +442,8 @@ DeriveResult Queue::request(const std::shared_ptr<storage::Engine>& engine,
 
     s.inflight.insert(id);
     s.pending.push_back(std::make_shared<queue_impl::Job>(
-        queue_impl::Job{.engine = engine, .file = snapshot, .key = key, .spec = spec, .id = std::move(id)}));
+        queue_impl::Job{.engine = engine, .file = snapshot, .key = key, .spec = spec, .helper = helper,
+                        .id = std::move(id)}));
     s.ensureWorkers();
     s.cv.notify_one();
     out.status = DeriveStatus::Queued;

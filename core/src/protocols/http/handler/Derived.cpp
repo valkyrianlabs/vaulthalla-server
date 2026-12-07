@@ -21,7 +21,7 @@ namespace {
 [[nodiscard]] std::string contentTypeFor(const std::string& kind) {
     if (kind == "model-glb") return "model/gltf-binary";
     if (kind == "poster-jpg") return "image/jpeg";
-    if (kind == "probe-json") return "application/json";
+    if (kind == "probe-json" || kind == "image-meta-json") return "application/json";
     if (kind.starts_with("transcode-")) return "video/mp4";
     return "application/octet-stream";
 }

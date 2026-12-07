@@ -10,6 +10,12 @@
 //                       halved while it stays at least N, already upright.
 //                    Result: {"format": "jpeg"|"ppm", "width", "height", "source": "embedded"|"decoded",
 //                    "orientation": EXIF 1-8 the daemon still has to apply (1 for decoded output)}.
+//   meta             photo details (derived kind image-meta-json), written to stdout as one JSON object and returned
+//                    as the result: "width"/"height" of the full image as displayed (LibRaw's output size after the
+//                    camera orientation) and, when known, "make", "model", "lens", "taken_at" (the original date-time
+//                    as the camera wrote it, "YYYY:MM:DD HH:MM:SS"), "iso", "exposure_time" (seconds), "f_number" and
+//                    "focal_length_mm". Nothing else: no GPS, serial numbers or names. The daemon re-checks the report
+//                    (preview/render/PhotoMeta.hpp) before storing it.
 //
 // Exit codes per common/protocol.hpp: unsupported (LibRaw does not know the format), invalid_input (corrupt or no
 // image at all), limit_exceeded (LibRaw's memory or size caps, or the input above the cap).
@@ -20,8 +26,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <span>
@@ -192,6 +202,60 @@ Still decoded(LibRaw& raw, const uint32_t size) {
     return still;
 }
 
+// A LibRaw text field: at most 64 bytes, up to the first NUL, printable ASCII only, trimmed; nullopt when empty.
+std::optional<std::string> text(const char* field, const std::size_t capacity) {
+    const std::size_t n = ::strnlen(field, std::min<std::size_t>(capacity, 64));
+    std::string out;
+    for (std::size_t i = 0; i < n; ++i)
+        if (field[i] >= 0x20 && field[i] <= 0x7E) out.push_back(field[i]);
+    const auto first = out.find_first_not_of(' ');
+    if (first == std::string::npos) return std::nullopt;
+    return out.substr(first, out.find_last_not_of(' ') - first + 1);
+}
+
+nlohmann::json metaCommand(const Args&, RangeClient& input, OutputSink& output) {
+    if (input.size() == 0) throw InvalidInput("empty input");
+    const auto data = input.readAll(kMaxInputBytes);
+
+    if (omp_set_num_threads) omp_set_num_threads(1);
+    const auto raw = std::make_unique<LibRaw>();
+    raw->imgdata.rawparams.max_raw_memory_mb = kMaxRawMemoryMb;
+    if (const int rc = raw->open_buffer(data.data(), data.size()); rc != LIBRAW_SUCCESS) fail(rc, "open");
+    // The output size: Fuji's 45° layouts and non-square pixels resolved, width and height swapped for a quarter turn.
+    if (const int rc = raw->adjust_sizes_info_only(); rc != LIBRAW_SUCCESS) fail(rc, "sizes");
+    const auto& sizes = raw->imgdata.sizes;
+    if (sizes.iwidth == 0 || sizes.iheight == 0) throw InvalidInput("no image size");
+
+    nlohmann::json doc{{"width", sizes.iwidth}, {"height", sizes.iheight}};
+    const auto put = [&doc](const char* key, std::optional<std::string> value) {
+        if (value) doc[key] = std::move(*value);
+    };
+    const auto& id = raw->imgdata.idata;
+    const auto& lens = raw->imgdata.lens;
+    const auto& other = raw->imgdata.other;
+    put("make", text(id.make, sizeof id.make));
+    put("model", text(id.model, sizeof id.model));
+    auto lensName = text(lens.Lens, sizeof lens.Lens);
+    if (!lensName) lensName = text(lens.makernotes.Lens, sizeof lens.makernotes.Lens);
+    put("lens", std::move(lensName));
+    if (other.iso_speed >= 1) doc["iso"] = static_cast<uint32_t>(std::lround(other.iso_speed));
+    if (other.shutter > 0) doc["exposure_time"] = other.shutter;
+    if (other.aperture > 0) doc["f_number"] = other.aperture;
+    if (other.focal_len > 0) doc["focal_length_mm"] = other.focal_len;
+    // LibRaw turns the camera's date-time into a time_t with mktime(); main() pinned the zone to UTC, so gmtime
+    // gives back the fields exactly as written, with no zone guessed.
+    if (other.timestamp > 0) {
+        std::tm tm{};
+        std::array<char, 32> when{};
+        if (::gmtime_r(&other.timestamp, &tm) && std::strftime(when.data(), when.size(), "%Y:%m:%d %H:%M:%S", &tm) == 19)
+            doc["taken_at"] = std::string(when.data(), 19);
+    }
+
+    const std::string body = doc.dump();
+    output.write(std::span(reinterpret_cast<const uint8_t*>(body.data()), body.size()));
+    return doc;
+}
+
 nlohmann::json stillCommand(const Args& args, RangeClient& input, OutputSink& output) {
     const auto size = static_cast<uint32_t>(std::clamp<uint64_t>(args.u64("size", 1024), 16, 8192));
     if (input.size() == 0) throw InvalidInput("empty input");
@@ -232,8 +296,13 @@ nlohmann::json stillCommand(const Args& args, RangeClient& input, OutputSink& ou
 
 int main(int argc, char** argv) {
     namespace h = vh::helpers;
+    // LibRaw converts EXIF date-times with mktime(): pinned to UTC (before the sandbox, so no zone file is looked
+    // for afterwards), meta's gmtime_r() round trip returns them as the camera wrote them.
+    ::setenv("TZ", "UTC0", 1);
+    ::tzset();
     return h::runMain(argc, argv, [](const h::Args& args, h::RangeClient& input, h::OutputSink& output) {
         if (args.command == "still") return h::raw::stillCommand(args, input, output);
+        if (args.command == "meta") return h::raw::metaCommand(args, input, output);
         throw h::Unsupported("unknown command '" + args.command + "'");
     }, [](const h::Args&) {
         h::sandbox::Options options;

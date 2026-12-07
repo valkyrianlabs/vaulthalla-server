@@ -12,11 +12,14 @@
 
 namespace vh::preview::derive {
 
-// Kinds produced by out-of-process helpers:
+// Derived kinds:
 //   model-glb                    vaulthalla-preview-cad   convert-step     (STEP/STP -> GLB)
 //   poster-jpg                   vaulthalla-preview-media poster           (video poster / audio cover art)
 //   probe-json                   vaulthalla-preview-media probe            (codec facts, browser direct-play)
 //   transcode-h264-{480,720,1080} vaulthalla-preview-media transcode       (fragmented MP4, H.264/AAC)
+//   image-meta-json              vaulthalla-preview-raw   meta             (photo details, preview/render/PhotoMeta.hpp;
+//                                                                          camera RAWs only: the daemon reads JPEG Exif
+//                                                                          and other stills' headers itself)
 enum class DeriveStatus {
     Ready,        // artifact available
     Queued,       // accepted (or already running); poll again after retryAfterSeconds
