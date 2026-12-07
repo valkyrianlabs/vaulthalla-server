@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '3b0e594a37c4278259906c5535358b39630b5a185973090bf68db121bbc2b06f'
+export const WS_MODELS_HASH = 'b1bebe5bc578afb3f765481cd7438d090a884ea1ca74e5653787f5048b221a96'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1732,6 +1732,8 @@ export interface WsModels {
     retention_mode: string
     retention_days: number | null
     abort_incomplete_multipart_days?: number | null
+    abort_incomplete_multipart_applied?: boolean | null
+    abort_incomplete_multipart_reason?: string | null
     foreign_noncurrent_rules: string[]
     effective_noncurrent_days: number | null
     vaulthalla_rules: string[]
