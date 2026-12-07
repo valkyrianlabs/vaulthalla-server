@@ -56,8 +56,11 @@ std::vector<WsModel> fsModels() {
          strArray("derived").opt().desc(
              "Derived artifact kinds the file can have (first = primary); absent when none. Each is fetched from "
              "GET /preview/derived?kind=<kind> (202 while queued): model-glb (STEP), poster-jpg, probe-json and "
-             "transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs: an ImageMeta document, "
-             "with the access of the preview itself). A node lists only kinds it knows (older ones never list image-meta-json); "
+             "transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs, with the access of the "
+             "preview itself: a JSON object with width and height in pixels as displayed, and when known make, model, "
+             "lens, taken_at as the camera wrote it (\"YYYY:MM:DD HH:MM:SS\", no time zone), iso, exposure_time in "
+             "seconds, f_number and focal_length_mm; never a location, a serial number or a person's name). A node "
+             "lists only kinds it knows (older ones never list image-meta-json); "
              "one whose helper is not installed answers 503 converter_unavailable.")}));
 
     auto entry = fsModelEntryBaseFields();
@@ -91,26 +94,6 @@ std::vector<WsModel> fsModels() {
          str("changed_at").desc("ISO-8601 UTC."),
          str("old_path").opt().desc("rename and move: the vault path before."),
          uinteger("old_parent_id").opt().nullable().desc("rename and move: the parent before.")}));
-
-    out.push_back(model("ImageMeta",
-        "Photo details: the body of GET /preview/derived?kind=image-meta-json for files whose preview plan lists "
-        "image-meta-json (preview::render::to_json(PhotoMeta), core/src/preview/render/PhotoMeta.cpp). Needs only the "
-        "preview capability. JPEG details come from Exif, camera RAWs from LibRaw (vaulthalla-preview-raw); PNG, GIF, "
-        "BMP and PNM carry only their size. Fields other than width and height are absent when unknown, and the "
-        "document never carries a location, a serial number or an owner's or artist's name. Strings are at most 64 "
-        "printable ASCII characters.",
-        {uinteger("width").desc("Pixels, as displayed: after the EXIF orientation."),
-         uinteger("height").desc("Pixels, as displayed: after the EXIF orientation."),
-         str("make").opt().desc("Camera maker."),
-         str("model").opt().desc("Camera model."),
-         str("lens").opt().desc("Lens model."),
-         str("taken_at").opt().desc(
-             "The original date-time exactly as the camera wrote it, \"YYYY:MM:DD HH:MM:SS\" (EXIF DateTimeOriginal): "
-             "camera-local time, no time zone."),
-         uinteger("iso").opt().desc("ISO sensitivity."),
-         number("exposure_time").opt().desc("Exposure time in seconds (1/250 s is 0.004)."),
-         number("f_number").opt().desc("Aperture as an f-number."),
-         number("focal_length_mm").opt().desc("Focal length in millimetres (not 35 mm equivalent).")}));
 
     out.push_back(model("FsEntryBase",
         "The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata): fs::model::to_json"

@@ -6485,95 +6485,6 @@
       "name": "IdentityCheckConfig"
     },
     {
-      "description": "Photo details: the body of GET /preview/derived?kind=image-meta-json for files whose preview plan lists image-meta-json (preview::render::to_json(PhotoMeta), core/src/preview/render/PhotoMeta.cpp). Needs only the preview capability. JPEG details come from Exif, camera RAWs from LibRaw (vaulthalla-preview-raw); PNG, GIF, BMP and PNM carry only their size. Fields other than width and height are absent when unknown, and the document never carries a location, a serial number or an owner's or artist's name. Strings are at most 64 printable ASCII characters.",
-      "fields": [
-        {
-          "description": "Pixels, as displayed: after the EXIF orientation.",
-          "minimum": 0,
-          "name": "width",
-          "required": true,
-          "types": [
-            "integer"
-          ]
-        },
-        {
-          "description": "Pixels, as displayed: after the EXIF orientation.",
-          "minimum": 0,
-          "name": "height",
-          "required": true,
-          "types": [
-            "integer"
-          ]
-        },
-        {
-          "description": "Camera maker.",
-          "name": "make",
-          "required": false,
-          "types": [
-            "string"
-          ]
-        },
-        {
-          "description": "Camera model.",
-          "name": "model",
-          "required": false,
-          "types": [
-            "string"
-          ]
-        },
-        {
-          "description": "Lens model.",
-          "name": "lens",
-          "required": false,
-          "types": [
-            "string"
-          ]
-        },
-        {
-          "description": "The original date-time exactly as the camera wrote it, \"YYYY:MM:DD HH:MM:SS\" (EXIF DateTimeOriginal): camera-local time, no time zone.",
-          "name": "taken_at",
-          "required": false,
-          "types": [
-            "string"
-          ]
-        },
-        {
-          "description": "ISO sensitivity.",
-          "minimum": 0,
-          "name": "iso",
-          "required": false,
-          "types": [
-            "integer"
-          ]
-        },
-        {
-          "description": "Exposure time in seconds (1/250 s is 0.004).",
-          "name": "exposure_time",
-          "required": false,
-          "types": [
-            "number"
-          ]
-        },
-        {
-          "description": "Aperture as an f-number.",
-          "name": "f_number",
-          "required": false,
-          "types": [
-            "number"
-          ]
-        },
-        {
-          "description": "Focal length in millimetres (not 35 mm equivalent).",
-          "name": "focal_length_mm",
-          "required": false,
-          "types": [
-            "number"
-          ]
-        }
-      ],
-      "name": "ImageMeta"
-    },
-    {
       "description": "A paired device's key-backup grant (#362, migration 130; MFA design note section 6.4): ops::backup_grants::toJson, core/src/ops/BackupGrants.cpp.",
       "fields": [
         {
@@ -8218,7 +8129,7 @@
           ]
         },
         {
-          "description": "Derived artifact kinds the file can have (first = primary); absent when none. Each is fetched from GET /preview/derived?kind=<kind> (202 while queued): model-glb (STEP), poster-jpg, probe-json and transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs: an ImageMeta document, with the access of the preview itself). A node lists only kinds it knows (older ones never list image-meta-json); one whose helper is not installed answers 503 converter_unavailable.",
+          "description": "Derived artifact kinds the file can have (first = primary); absent when none. Each is fetched from GET /preview/derived?kind=<kind> (202 while queued): model-glb (STEP), poster-jpg, probe-json and transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs, with the access of the preview itself: a JSON object with width and height in pixels as displayed, and when known make, model, lens, taken_at as the camera wrote it (\"YYYY:MM:DD HH:MM:SS\", no time zone), iso, exposure_time in seconds, f_number and focal_length_mm; never a location, a serial number or a person's name). A node lists only kinds it knows (older ones never list image-meta-json); one whose helper is not installed answers 503 converter_unavailable.",
           "items": "string",
           "name": "derived",
           "required": false,
@@ -26213,7 +26124,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "a7d62923280f541db66f9bed0095735c1406187d30f9896e25e7ccfdbbaf8abc",
+  "models_hash": "61ba99f1c95dd39c1992bec3fed4ebee8d0da9829cc8252ea4a28c3d9adbc054",
   "protocol": {
     "min": 1,
     "version": 1

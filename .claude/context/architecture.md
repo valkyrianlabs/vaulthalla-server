@@ -2120,7 +2120,7 @@ over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test
   `render::imageDimensions` = stbi_info on the first 64 KiB), no helper needed; for camera RAWs it runs
   `vaulthalla-preview-raw meta` (source capped at the photo size limit, report ≤ 64 KiB) and re-checks the report with
   `photoMetaFromReport` (whitelist, types, ranges) before storing it. No location, serial or name field is ever read.
-  `jpegExifOrientation` is the same parser. Contract model `ImageMeta`. Flow: kind known + listed in the file's `PreviewPlan::derived` (transcodes
+  `jpegExifOrientation` is the same parser. The JSON shape is described in `PreviewPlan.derived` (an HTTP body, so not a ws contract model). Flow: kind known + listed in the file's `PreviewPlan::derived` (transcodes
   not with `preview.media.transcode: off`, variant `v1`) else Unsupported → helper executable else Unavailable → `Store::lookup` Ready/Failed → in-flight key ⇒ Queued →
   `preview.derive.max_queue` pending ⇒ Busy → enqueue. `max_concurrency` `std::jthread` workers start lazily.
   A job re-checks the DB generation before opening, streams `openPlaintextReader` into the helper and the helper
