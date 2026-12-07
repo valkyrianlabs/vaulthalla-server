@@ -1,3 +1,42 @@
+vaulthalla (1.35.0-1) unstable; urgency=high
+
+  * Store externally managed linked-account roles in the existing vault role
+    catalog and refresh them through the mirror link.
+  * Apply each vault's unfinished multipart upload cleanup to existing managed
+    and adopted buckets from the maintenance pass, adopt a value already on the
+    owned rule into a still-default policy on the first pass, record what each
+    bucket carries (migration 183), and report it in recovery status
+    (`abort_incomplete_multipart_applied`,
+    `abort_incomplete_multipart_reason`).
+  * Store the unfinished multipart upload cleanup period per vault and apply it
+    through the provider's lifecycle API.
+  * Use a job-local compiler cache on self-hosted macOS CI runners.
+  * Gate native Server pull requests on the Linux test run and Apple clang
+    compilation.
+  * Preview camera RAW files (RW2, CR2/CR3, NEF, ARW, DNG, RAF, ORF and more)
+    through the photo render path, from a new sandboxed LibRaw helper
+    `vaulthalla-preview-raw` (embedded preview first, half-size decode as
+    fallback, camera orientation applied). Classified by extension as well as
+    MIME, so stored files qualify.
+  * Give videos a thumbnail: the preview plan says `thumbnail: true` and the
+    poster frame from `vaulthalla-preview-media` feeds the thumbnail and
+    large-render routes. Posters read ranges only and never hydrate a remote
+    video.
+  * `/preview/batch` reports `unsupported` when the helper a still needs is
+    missing or cannot run confined; helper failures are remembered like
+    undecodable photos, transient ones for 30 seconds.
+  * `vaulthalla` Recommends `vaulthalla-preview-media` (was Suggests);
+    `vaulthalla-preview-media` ships `vaulthalla-preview-raw` and depends on
+    LibRaw; Build-Depends gain `libraw-dev`.
+  * Web console: offer Convert for playback when a video plays without a
+    picture.
+  * Apply the EXIF orientation of JPEG originals to thumbnails and large
+    renders (a bounded in-process Exif reader, no new dependency). The preview
+    generator version goes to 4, so cached previews are regenerated once after
+    the upgrade.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Mon, 07 Dec 2026 17:27:02 +0000
+
 vaulthalla (1.34.2-1) unstable; urgency=high
 
   * Count multipart requests in sync estimates and give each upload its own

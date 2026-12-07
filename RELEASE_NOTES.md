@@ -1,5 +1,28 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.35.0 -->
+## 1.35.0 — RAW and video previews, and unfinished upload cleanup for every vault
+
+_Released 2026-12-07_
+
+- A vault’s core can grant an individual mirror account a vault role within the linked server’s existing permissions. Queued edits keep their submitter, and the core checks current permissions before accepting them.
+
+- Existing S3, R2 and Backblaze B2 vault buckets get the seven-day cleanup of unfinished uploads automatically after the upgrade, with no need to save the setting. Within about 15 minutes the server adds the vault's setting to Vaulthalla's own lifecycle rule, once per bucket, and leaves every other rule as it was. A bucket that already cancels unfinished uploads after a number of days you set with `vh upstream lifecycle --abort-multipart-days` keeps that value, and it becomes the vault's setting, unless you had changed the vault's setting from the default. A bucket needs to be managed or adopted by Vaulthalla, not protected, and its API key enabled for provider administration. Vault recovery status now says whether the setting is on the bucket and, if not, why. An upload still running when that many days have passed is cancelled by the provider and starts over on the next sync.
+
+- Vault Recovery settings can cancel unfinished multipart uploads on S3, R2, and Backblaze B2 after a configurable number of days. Vaulthalla's default is seven days.
+
+- Self-hosted macOS CI builds keep the compiler cache inside each job, avoiding large archive transfers.
+- Server pull requests that affect native builds require macOS compilation. The macOS test suite and installer rehearsal can run on demand.
+
+### Previews
+
+- **Camera RAW photos have previews and thumbnails.** Panasonic RW2, Canon CR2, CR3 and CRW, Nikon NEF and NRW, Sony ARW, SRF and SR2, DNG, Fujifilm RAF, Olympus ORF, Pentax PEF, Samsung SRW, Leica RWL, Hasselblad 3FR, Phase One IIQ and Minolta MRW show in the web console and Vaulthalla Desktop like any photo, upright in the camera's orientation. The server uses the preview the camera embedded and decodes the RAW (at half resolution) only when that is missing or too small. RAWs already stored get previews without being uploaded again. RAW files are parsed only by a sandboxed helper, never by the server itself.
+- **Videos have thumbnails.** Every video's poster frame is its thumbnail in the file list, grid and gallery, in the web console and Desktop. Making a poster reads only the parts of the file it needs, never the whole video, and browsing a folder of cloud-only videos downloads nothing.
+- **`vaulthalla` now recommends `vaulthalla-preview-media`**, so a default install gets video posters, camera RAW previews and Convert for playback. The package now carries a second helper, `vaulthalla-preview-raw`, built on LibRaw. Installs made with `--no-install-recommends`, or without the package, report these previews as unavailable instead of leaving thumbnails pending.
+- When a browser can play only the sound of a video (HEVC in Chrome or Firefox), the player now says so and offers Convert for playback.
+
+- **Photo previews are upright.** Thumbnails and large previews of JPEG photos now follow the photo's EXIF orientation, so portrait shots from phones and cameras no longer show sideways. Photo thumbnails, like every other cached preview, are rebuilt once after the upgrade, so expect a short burst of preview work as folders are browsed.
+
 <!-- vl-release:entry version=1.34.2 -->
 ## 1.34.2 — Reliable large-file sync
 
