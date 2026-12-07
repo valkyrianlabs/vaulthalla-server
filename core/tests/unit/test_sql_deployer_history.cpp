@@ -2612,6 +2612,15 @@ TEST_F(SqlDeployerHistoryDb, ReplicationLogMigration160IsAdditiveAndWritesNothin
                                         "vh_mirror_gate", "vh_mirror_gate_update"})
                 txn.exec(std::string("DROP TRIGGER IF EXISTS ") + trigger + " ON " + t);
         txn.exec("DROP TABLE IF EXISTS vault_replication_log, mirror_entry_hash, mirror_vault");
+        // Later migrations hang triggers off vh_mirror_ functions too (182: peer_vault_account_grant,
+        // mirror_vault_account_grant, vault_role); drop every trigger left on one before the functions.
+        txn.exec("DO $$ DECLARE t RECORD; BEGIN "
+                 "  FOR t IN SELECT tg.tgname, tg.tgrelid::regclass AS rel FROM pg_trigger tg "
+                 "           JOIN pg_proc p ON p.oid = tg.tgfoid "
+                 "           WHERE NOT tg.tgisinternal AND p.proname LIKE 'vh\\_mirror\\_%' "
+                 "             AND p.pronamespace = current_schema()::regnamespace LOOP "
+                 "    EXECUTE format('DROP TRIGGER %I ON %s', t.tgname, t.rel); "
+                 "  END LOOP; END $$");
         txn.exec("DO $$ DECLARE f RECORD; BEGIN "
                  "  FOR f IN SELECT p.oid::regprocedure AS sig, p.prokind FROM pg_proc p "
                  "           WHERE p.proname LIKE 'vh\\_mirror\\_%' AND p.pronamespace = current_schema()::regnamespace "
