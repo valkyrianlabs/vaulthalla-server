@@ -118,6 +118,8 @@ rc::Status fullStatus() {
     s.provider.retention_mode = "days";
     s.provider.retention_days = 30;
     s.provider.abort_incomplete_multipart_days = 7;
+    s.provider.abort_incomplete_multipart_applied = false;
+    s.provider.abort_incomplete_multipart_reason = "not applied yet: Vaulthalla applies it at its next maintenance pass";
     s.provider.foreign_noncurrent_rules = {"expire-old: 90"};
     s.provider.effective_noncurrent_days = 30;
     s.provider.vaulthalla_rules = {"vaulthalla-managed: prefix 'o/', old versions deleted 30 days after they stop being current"};

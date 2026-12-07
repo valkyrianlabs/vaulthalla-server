@@ -327,8 +327,13 @@ TEST_F(UpstreamParityTest, DestructiveLifecycleNeedsTheSameConsentOnBothSurfaces
     } catch (const ops::NeedsConfirmation& e) {
         EXPECT_EQ(e.code, up::DESTRUCTIVE_LIFECYCLE);
     }
-    EXPECT_TRUE(lifecycleOf(cliBucket).empty());
-    EXPECT_TRUE(lifecycleOf(wsBucket).empty());
+    // A new bucket carries only the vault's unfinished upload cleanup (#537): no expiration was written.
+    for (const auto& b : {cliBucket, wsBucket}) {
+        const auto rules = lifecycleOf(b);
+        ASSERT_EQ(rules.size(), 1u) << b;
+        EXPECT_FALSE(rules[0].expire_current_days) << b;
+        EXPECT_EQ(rules[0].abort_incomplete_multipart_days.value_or(0), 7u) << b;
+    }
 
     EXPECT_EQ(cli("upstream lifecycle " + k + " " + cliBucket + " --expire-days 30 --yes", superUser), 0);
     (void)WsUp::bucketLifecycleSet(json{{"api_key_id", keyId}, {"bucket", wsBucket}, {"expire_current_days", 30},

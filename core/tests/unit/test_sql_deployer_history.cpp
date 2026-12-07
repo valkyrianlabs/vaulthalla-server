@@ -1833,6 +1833,32 @@ TEST_F(SqlDeployerHistoryDb, MultipartCleanupMigration181DefaultsExistingPolicie
     });
 }
 
+TEST_F(SqlDeployerHistoryDb, MultipartCleanupMigration183StartsEveryBucketUnconfirmedAndIsIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "183_bucket_multipart_cleanup_applied.sql";
+        txn.exec("ALTER TABLE upstream_bucket DROP COLUMN IF EXISTS multipart_cleanup_applied_days, "
+                 "DROP COLUMN IF EXISTS multipart_cleanup_attempted_at, DROP COLUMN IF EXISTS multipart_cleanup_error");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto bucket = txn.exec("INSERT INTO upstream_bucket (provider, account_ref, bucket, ownership) VALUES "
+                                     "('backblaze-b2', 'migration-183', 'migration-183', 'managed') RETURNING id")
+                                .one_field_ref().as<int64_t>();
+
+        const auto report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir());
+        EXPECT_TRUE(applied(report, file));
+        const auto row = [&] {
+            return txn.exec("SELECT multipart_cleanup_applied_days IS NULL, multipart_cleanup_attempted_at IS NULL, "
+                            "multipart_cleanup_error IS NULL FROM upstream_bucket WHERE id = $1", pqxx::params{bucket})
+                .one_row();
+        };
+        EXPECT_TRUE(row()[0].as<bool>());
+        EXPECT_TRUE(row()[1].as<bool>());
+        EXPECT_TRUE(row()[2].as<bool>());
+        txn.exec("UPDATE upstream_bucket SET multipart_cleanup_applied_days = 7 WHERE id = $1", pqxx::params{bucket});
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_FALSE(row()[0].as<bool>()) << "re-running keeps what was confirmed";
+    });
+}
+
 TEST_F(SqlDeployerHistoryDb, RecoveryRecipientsMigrationIsAdditiveIdempotentAndCustomerOnly) {
     inRolledBackTxn([](pqxx::work& txn) {
         txn.exec("DROP TABLE IF EXISTS vault_key_envelope");
@@ -2586,6 +2612,15 @@ TEST_F(SqlDeployerHistoryDb, ReplicationLogMigration160IsAdditiveAndWritesNothin
                                         "vh_mirror_gate", "vh_mirror_gate_update"})
                 txn.exec(std::string("DROP TRIGGER IF EXISTS ") + trigger + " ON " + t);
         txn.exec("DROP TABLE IF EXISTS vault_replication_log, mirror_entry_hash, mirror_vault");
+        // Later migrations hang triggers off vh_mirror_ functions too (182: peer_vault_account_grant,
+        // mirror_vault_account_grant, vault_role); drop every trigger left on one before the functions.
+        txn.exec("DO $$ DECLARE t RECORD; BEGIN "
+                 "  FOR t IN SELECT tg.tgname, tg.tgrelid::regclass AS rel FROM pg_trigger tg "
+                 "           JOIN pg_proc p ON p.oid = tg.tgfoid "
+                 "           WHERE NOT tg.tgisinternal AND p.proname LIKE 'vh\\_mirror\\_%' "
+                 "             AND p.pronamespace = current_schema()::regnamespace LOOP "
+                 "    EXECUTE format('DROP TRIGGER %I ON %s', t.tgname, t.rel); "
+                 "  END LOOP; END $$");
         txn.exec("DO $$ DECLARE f RECORD; BEGIN "
                  "  FOR f IN SELECT p.oid::regprocedure AS sig, p.prokind FROM pg_proc p "
                  "           WHERE p.proname LIKE 'vh\\_mirror\\_%' AND p.pronamespace = current_schema()::regnamespace "

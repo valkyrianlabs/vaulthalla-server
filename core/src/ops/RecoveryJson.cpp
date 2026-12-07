@@ -175,6 +175,8 @@ void to_json(nlohmann::json& j, const ProviderVersioningState& v) {
          {"retention_mode", v.retention_mode},
          {"retention_days", rjOpt(v.retention_days)},
          {"abort_incomplete_multipart_days", rjOpt(v.abort_incomplete_multipart_days)},
+         {"abort_incomplete_multipart_applied", rjOpt(v.abort_incomplete_multipart_applied)},
+         {"abort_incomplete_multipart_reason", rjOpt(v.abort_incomplete_multipart_reason)},
          {"foreign_noncurrent_rules", v.foreign_noncurrent_rules},
          {"effective_noncurrent_days", rjOpt(v.effective_noncurrent_days)},
          {"vaulthalla_rules", v.vaulthalla_rules},

@@ -55,6 +55,21 @@ struct BucketVersioning {
     std::optional<unsigned int> retention_days;
     std::optional<std::time_t> retention_set_at;
     std::optional<uint32_t> retention_set_by;
+    // Unfinished multipart upload cleanup (#537, migration 183): the days last confirmed on the bucket's lifecycle rule
+    // (0: no cleanup action of ours; nullopt: never confirmed), the last attempt, and why it failed (nullopt: it didn't).
+    std::optional<unsigned int> multipart_cleanup_applied_days;
+    std::optional<std::time_t> multipart_cleanup_attempted_at;
+    std::optional<std::string> multipart_cleanup_error;
+};
+
+// A bucket bound to a vault whose confirmed multipart cleanup differs from the vault's configured value (#537).
+struct MultipartCleanupCandidate {
+    int64_t bucket_id = 0;
+    uint32_t vault_id = 0;
+    unsigned int configured_days = 0;
+    std::optional<unsigned int> applied_days;
+    std::optional<std::time_t> attempted_at;
+    std::optional<std::string> error;
 };
 
 class Bucket {
@@ -143,6 +158,17 @@ public:
     // The noncurrent retention Vaulthalla set: mode unset | days | indefinite | latest (days only with "days").
     static void recordRetention(int64_t id, const std::string& mode, std::optional<unsigned int> days,
                                 std::optional<uint32_t> userId);
+
+    // ---- unfinished multipart upload cleanup (#537) ----
+    // The bucket's lifecycle rule was confirmed to carry `days` (0: none of ours): applied = days, error cleared.
+    static void recordMultipartCleanupApplied(int64_t id, unsigned int days);
+    // An attempt failed: the error and the time are recorded, what was applied before stays.
+    static void recordMultipartCleanupFailed(int64_t id, const std::string& error);
+    // Nothing is known about the bucket's cleanup any more (detached: our rules were removed).
+    static void clearMultipartCleanup(int64_t id);
+    // Managed or adopted, unprotected, settled buckets bound to a live vault whose confirmed cleanup is not the vault's
+    // configured value (a vault without a policy row: `defaultDays`). Any provider: the caller filters.
+    [[nodiscard]] static std::vector<MultipartCleanupCandidate> listMultipartCleanupCandidates(unsigned int defaultDays);
 
     // creating/configuring rows untouched for longer than `olderThan` (crash recovery).
     [[nodiscard]] static std::vector<BucketModel> listStaleProvisioning(std::chrono::seconds olderThan);

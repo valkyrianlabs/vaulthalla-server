@@ -259,6 +259,26 @@ protected:
     }
 };
 
+// #537: a new AWS bucket starts with the vault's cleanup confirmed, and `vh upstream lifecycle` on a vault's bucket is
+// that vault's setting (maintenance never puts the old value back).
+TEST_F(RecoveryPolicyTest, LifecycleChangesOnAVaultsBucketBecomeTheVaultsCleanupSetting) {
+    const auto v = managedVault();
+    const auto created = rec::status(superUser, v.id);
+    EXPECT_EQ(created.provider.abort_incomplete_multipart_days, 7u);
+    EXPECT_EQ(created.provider.abort_incomplete_multipart_applied, true);
+
+    (void)up::setLifecycle(superUser, v.keyId, v.bucket, {.abort_incomplete_multipart_days = 3});
+    const auto changed = rec::status(superUser, v.id);
+    EXPECT_EQ(changed.provider.abort_incomplete_multipart_days, 3u);
+    EXPECT_EQ(changed.provider.abort_incomplete_multipart_applied, true);
+    const auto calls = callsOn(v.bucket);
+    (void)rec::reconcileMultipartCleanup(std::time(nullptr));
+    EXPECT_EQ(callsOn(v.bucket), calls);
+
+    EXPECT_THROW((void)up::setLifecycle(superUser, v.keyId, v.bucket, {.abort_incomplete_multipart_days = 400}),
+                 ops::Invalid);
+}
+
 TEST_F(RecoveryPolicyTest, EnablingNeedsTheDisclosureAndRecordsThePropagationWindow) {
     const auto v = managedVault();
     EXPECT_EQ(confirmationCode([&] { (void)rec::update(superUser, v.id, enableRequest(k30d, "")); }),

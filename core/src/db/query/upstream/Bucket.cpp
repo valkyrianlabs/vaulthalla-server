@@ -263,6 +263,10 @@ std::optional<BucketVersioning> Bucket::getVersioning(const int64_t id) {
         v.retention_set_at = epoch("retention_set_at");
         if (!row["noncurrent_retention_set_by"].is_null())
             v.retention_set_by = row["noncurrent_retention_set_by"].as<uint32_t>();
+        if (!row["multipart_cleanup_applied_days"].is_null())
+            v.multipart_cleanup_applied_days = row["multipart_cleanup_applied_days"].as<unsigned int>();
+        v.multipart_cleanup_attempted_at = epoch("multipart_cleanup_attempted_at");
+        if (!row["multipart_cleanup_error"].is_null()) v.multipart_cleanup_error = row["multipart_cleanup_error"].as<std::string>();
         return v;
     });
 }
@@ -291,6 +295,44 @@ void Bucket::recordRetention(const int64_t id, const std::string& mode, const st
     Transactions::exec("upstream::Bucket::recordRetention", [&](pqxx::work& txn) {
         txn.exec(pqxx::prepped{"upstream_bucket_retention_set"},
                  pqxx::params{id, mode, days ? std::make_optional(static_cast<int>(*days)) : std::nullopt, userId});
+    });
+}
+
+// ---- unfinished multipart upload cleanup (#537) ----
+
+void Bucket::recordMultipartCleanupApplied(const int64_t id, const unsigned int days) {
+    Transactions::exec("upstream::Bucket::recordMultipartCleanupApplied", [&](pqxx::work& txn) {
+        txn.exec(pqxx::prepped{"upstream_bucket_multipart_cleanup_applied"}, pqxx::params{id, static_cast<int>(days)});
+    });
+}
+
+void Bucket::recordMultipartCleanupFailed(const int64_t id, const std::string& error) {
+    Transactions::exec("upstream::Bucket::recordMultipartCleanupFailed", [&](pqxx::work& txn) {
+        txn.exec(pqxx::prepped{"upstream_bucket_multipart_cleanup_failed"}, pqxx::params{id, error});
+    });
+}
+
+void Bucket::clearMultipartCleanup(const int64_t id) {
+    Transactions::exec("upstream::Bucket::clearMultipartCleanup", [&](pqxx::work& txn) {
+        txn.exec(pqxx::prepped{"upstream_bucket_multipart_cleanup_clear"}, pqxx::params{id});
+    });
+}
+
+std::vector<MultipartCleanupCandidate> Bucket::listMultipartCleanupCandidates(const unsigned int defaultDays) {
+    return Transactions::read("upstream::Bucket::listMultipartCleanupCandidates", [&](pqxx::transaction_base& txn) {
+        const auto res = txn.exec(pqxx::prepped{"upstream_bucket_multipart_cleanup_candidates"},
+                                  pqxx::params{static_cast<int>(defaultDays)});
+        return mapRows(res, [](const pqxx::row_ref r) {
+            MultipartCleanupCandidate c;
+            c.bucket_id = r["id"].as<int64_t>();
+            c.vault_id = r["vault_id"].as<uint32_t>();
+            c.configured_days = r["configured_days"].as<unsigned int>();
+            if (!r["multipart_cleanup_applied_days"].is_null())
+                c.applied_days = r["multipart_cleanup_applied_days"].as<unsigned int>();
+            if (!r["attempted_at"].is_null()) c.attempted_at = static_cast<std::time_t>(r["attempted_at"].as<int64_t>());
+            if (!r["multipart_cleanup_error"].is_null()) c.error = r["multipart_cleanup_error"].as<std::string>();
+            return c;
+        });
     });
 }
 

@@ -10,6 +10,7 @@
 #include "db/query/upstream/WriteIntent.hpp"
 #include "log/Registry.hpp"
 #include "ops/BackupGrants.hpp"
+#include "ops/Recovery.hpp"
 #include "preview/cache/Maintenance.hpp"
 #include "protocols/http/upload/Resumable.hpp"
 #include "db/query/recovery/Plan.hpp"
@@ -71,6 +72,16 @@ void maintainRecovery(const bool sweepStores) {
                 r.orphans_removed, r.unreferenced_removed);
     } catch (const std::exception& e) {
         log::Registry::vaulthalla()->warn("[DBSweeper] Recovery maintenance failed: {}", e.what());
+    }
+    // Unfinished multipart upload cleanup (#537): existing buckets get the vault's setting without anyone saving it. A
+    // bucket already confirmed costs no request; a failed one waits for its retry interval.
+    try {
+        const auto r = vh::ops::recovery::reconcileMultipartCleanup(std::time(nullptr));
+        if (r.applied || r.failed)
+            log::Registry::vaulthalla()->info("[DBSweeper] Unfinished upload cleanup: {} bucket(s) brought to their vault's "
+                                              "setting, {} failed (retried later)", r.applied, r.failed);
+    } catch (const std::exception& e) {
+        log::Registry::vaulthalla()->warn("[DBSweeper] Unfinished upload cleanup failed: {}", e.what());
     }
 }
 
