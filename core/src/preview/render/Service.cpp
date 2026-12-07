@@ -30,8 +30,9 @@ namespace vh::preview::render {
 
 namespace {
 
-// 1 = the legacy plaintext pipeline; 2 = encrypted cache; 3 = fast-DCT/4:2:0 thumbnails, alpha over white.
-constexpr uint32_t kGeneratorVersion = 3;
+// 1 = the legacy plaintext pipeline; 2 = encrypted cache; 3 = fast-DCT/4:2:0 thumbnails, alpha over white;
+// 4 = JPEG originals turned upright by their EXIF orientation.
+constexpr uint32_t kGeneratorVersion = 4;
 constexpr uint64_t kKeepUploadBufferBytes = 64ull * 1024 * 1024;
 constexpr uint64_t kMaxArtifactBytes = 64ull * 1024 * 1024;
 constexpr auto kGateWait = std::chrono::seconds(20);
@@ -237,7 +238,7 @@ void storeQuietly(const std::shared_ptr<storage::Engine>& engine, const cache::A
         return raster;
     }
     if (page != 0) throw InvalidInput("Images have a single page");
-    return decodeImage(bytes, size, limits);
+    return decodePhoto(bytes, size, limits);
 }
 
 // A source that failed to decode (invalid, or over a limit) is not decoded again for this generation, whatever

@@ -50,6 +50,15 @@ public:
 [[nodiscard]] Raster renderPdfPage(std::span<const uint8_t> bytes, uint32_t page, uint32_t targetMaxDim,
                                    const Limits& limits, uint32_t& pageCount);
 
+// The EXIF orientation of a JPEG (tag 0x0112 in IFD0 of its first APP1 Exif segment), 1-8; 1 for anything else: not a
+// JPEG, no Exif, or a malformed segment. Reads untrusted bytes: every offset and length is checked against the
+// segment, and nothing is allocated.
+[[nodiscard]] int jpegExifOrientation(std::span<const uint8_t> bytes);
+
+// A photo original decoded in process (decodeImage), then turned upright by its EXIF orientation. Not for helper
+// stills: their helper reports the orientation still to apply.
+[[nodiscard]] Raster decodePhoto(std::span<const uint8_t> bytes, uint32_t targetMaxDim, const Limits& limits);
+
 // Applies an EXIF orientation (1-8: the transform that makes the stored pixels display upright). 1 and values
 // outside 1-8 return the raster unchanged.
 [[nodiscard]] Raster orient(Raster&& source, int exifOrientation);

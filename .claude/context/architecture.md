@@ -1819,7 +1819,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   thumbnail pool from the same raster while the task holds the flight (`OutputTail`), so a thumbnail request
   meanwhile waits instead of decoding again (`render::waitForFlightsForTesting` for tests). Two render gates of `clamp(cores/4,1,4)` slots each (interactive renders, background thumbnailing), so
   imports never hold the slots a viewer needs (`render::Busy` → 503 + Retry-After). Thumbnail-sized outputs (≤ 512)
-  use the fast IDCT and 4:2:0 chroma; images with alpha are composited over white (generator version 3). Uploads hand their in-memory plaintext to thumbnailing. A derived-cache outage
+  use the fast IDCT and 4:2:0 chroma; images with alpha are composited over white; JPEG originals are turned upright by their EXIF orientation (`render::decodePhoto`, bounded parser `jpegExifOrientation`; helper stills take the helper's orientation instead) (generator version 4). Uploads hand their in-memory plaintext to thumbnailing. A derived-cache outage
   degrades to uncached renders. Preview plans (`preview::classify`, file JSON `"preview"`, see `web-client.md`) decide
   which files render at all; `caching.thumbnails.formats` is no longer read.
 - **Helper stills** (`preview/render/Still.{hpp,cpp}`, #544/#545). `PreviewPlan::still` (server-internal, not in the
