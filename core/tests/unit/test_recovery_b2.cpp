@@ -24,6 +24,7 @@
 #include "ops/RecoveryJson.hpp"
 #include "ops/Upstream.hpp"
 #include "ops/Vaults.hpp"
+#include "protocols/shell/commands/recovery.hpp"
 #include "recovery/cost/Report.hpp"
 #include "recovery/provider/Capabilities.hpp"
 #include "recovery/provider/Policy.hpp"
@@ -404,6 +405,7 @@ TEST_F(RecoveryB2Test, MaintenanceGivesAnExistingBucketTheDefaultOnceAsTheSystem
     EXPECT_EQ(before.provider.abort_incomplete_multipart_days, 7u);
     EXPECT_EQ(before.provider.abort_incomplete_multipart_applied, false);
     EXPECT_TRUE(has({before.provider.abort_incomplete_multipart_reason.value_or("")}, "next maintenance pass"));
+    EXPECT_TRUE(has({protocols::shell::commands::recovery_cli::formatStatus(before)}, "Unfinished uploads: cancelled after 7 days, not on the bucket yet ("));
 
     (void)rec::reconcileMultipartCleanup(std::time(nullptr));
     const auto owned = rule(v.bucket, lifecycle::kOwnedRuleId);
@@ -416,6 +418,7 @@ TEST_F(RecoveryB2Test, MaintenanceGivesAnExistingBucketTheDefaultOnceAsTheSystem
     const auto after = rec::status(superUser, v.id);
     EXPECT_EQ(after.provider.abort_incomplete_multipart_applied, true);
     EXPECT_FALSE(after.provider.abort_incomplete_multipart_reason);
+    EXPECT_TRUE(has({protocols::shell::commands::recovery_cli::formatStatus(after)}, "Unfinished uploads: cancelled after 7 days, on the bucket"));
 
     const auto entries = db::query::upstream::Audit::list(v.bucket, 200);
     const auto entry = std::ranges::find_if(entries, [](const auto& r) { return r.action == "recovery.multipart_cleanup.reconcile"; });

@@ -628,6 +628,19 @@ std::string formatStatus(const model::Status& s) {
             << ", MFA delete: " << (p.mfa_delete ? (*p.mfa_delete ? "enabled" : "off") : "unknown") << "\n"
             << "    Checked: " << rcWhen(p.checked_at) << "\n";
     }
+    if (p.abort_incomplete_multipart_days) {
+        out << "    Unfinished uploads: "
+            << (*p.abort_incomplete_multipart_days ? "cancelled after " + std::to_string(*p.abort_incomplete_multipart_days) +
+                                                         " days"
+                                                   : std::string("not cleaned up by Vaulthalla"));
+        if (p.abort_incomplete_multipart_applied)
+            out << (*p.abort_incomplete_multipart_applied
+                        ? std::string(", on the bucket")
+                        : ", not on the bucket yet" +
+                              (p.abort_incomplete_multipart_reason ? " (" + *p.abort_incomplete_multipart_reason + ")"
+                                                                   : std::string{}));
+        out << "\n";
+    }
     for (const auto& w : p.warnings) out << "    Warning: " << w << "\n";
     if (!s.retained_key_versions.empty()) {
         out << "  Key versions recovery data still needs:";
