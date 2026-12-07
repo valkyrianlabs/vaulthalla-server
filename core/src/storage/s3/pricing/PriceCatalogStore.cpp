@@ -251,7 +251,8 @@ PriceCatalogProfileResult PriceCatalogStore::getProfile(
                     .signature_verified = false,
                     .age_seconds = std::nullopt,
                     .source = {},
-                    .error = "pricing catalog unavailable; remote refresh is disabled and no verified cache is available",
+                    .error = "prices unavailable: remote refresh is disabled "
+                             "(pricing.storage_rates_api.remote_refresh_enabled) and no price catalog is cached",
                     .profile = {}
                 };
             }
@@ -280,6 +281,10 @@ PriceCatalogProfileResult PriceCatalogStore::getProfile(
             }
         }
     }
+
+    // The catalog's age is the cached manifest's, read at every lookup: a long-lived store must not keep reporting
+    // the age it had when it last refreshed.
+    if (const auto age = catalogFileAgeSeconds(cachePath("manifest.json"))) catalog_.age_seconds = age;
 
     const auto profile = catalog_.lookup(target);
     if (!profile) {

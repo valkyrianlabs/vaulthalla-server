@@ -246,7 +246,8 @@ bucket: choosing `off`/`local_snapshots` does not suspend a bucket that is versi
   actor lacks configure + key Consume, or it is unmanaged without `accept_adoption`; else RETENTION_SHORTEN when the
   current history (recorded days/indefinite, B2 unset = indefinite) is longer than a day, then step-up data.destroy,
   then the write (audit `recovery.history.off`). Already 'latest': nothing sent.
-- Provider versioning on B2: same flow (disclosure token, unpriced, shortening, adoption), no PutBucketVersioning
+- Provider versioning on B2: same flow (disclosure token, priced from `backblaze-b2/global/standard` once the catalog
+  carries the B2 versioning block the fixed price bot publishes (#547; unpriced before), shortening, adoption), no PutBucketVersioning
   (`always_versioned`), `versioning_settles_at = now`, `applyRetention(…, polScope, polView)`.
 - New buckets: `ops::upstream::finishProvision` → `ops::recovery::detail::applyNewBucketHistory(actor, vault,
   Provision::keep_history)` on B2 for Create and CreateOrAdoptEmpty (nullopt = latest; days/indefinite = policy mode

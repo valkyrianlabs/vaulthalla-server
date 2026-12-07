@@ -135,7 +135,9 @@ std::string rcBucketLine(const model::CostReport& r) {
 
 std::string rcCatalogLine(const model::CostReport::Catalog& c) {
     std::ostringstream out;
-    out << "Price catalog: " << (c.version ? "version " + *c.version : std::string("none"));
+    // No catalog priced the report: there is nothing to call verified, unverified, current or stale.
+    if (!c.version && !c.source) return "Price catalog: none";
+    out << "Price catalog: " << (c.version ? "version " + *c.version : std::string("unversioned"));
     if (c.source) out << " from " << *c.source;
     out << "; " << (c.verified ? "signature verified" : "NOT verified");
     out << "; " << (c.stale ? "STALE" : "current");
