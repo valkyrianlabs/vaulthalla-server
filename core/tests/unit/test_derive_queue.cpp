@@ -21,6 +21,8 @@
 #include "vault/model/Vault.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <turbojpeg.h>
 
 #include <chrono>
 #include <filesystem>
@@ -45,6 +47,35 @@ std::string stringOf(const std::vector<uint8_t>& v) { return {v.begin(), v.end()
 std::vector<uint8_t> fileBytes(const std::filesystem::path& p) {
     std::ifstream in(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// A 32x24 JPEG whose Exif names the camera (big-endian TIFF: Make in IFD0, the original date-time in the Exif IFD)
+// and carries a GPS IFD pointer that must never be followed.
+std::string photoWithExif() {
+    std::vector<uint8_t> rgb(32 * 24 * 3, 100);
+    tjhandle tj = tjInitCompress();
+    unsigned char* buf = nullptr;
+    unsigned long size = 0;
+    tjCompress2(tj, rgb.data(), 32, 0, 24, TJPF_RGB, &buf, &size, TJSAMP_444, 90, 0);
+    const std::string jpeg(reinterpret_cast<const char*>(buf), size);
+    tjFree(buf);
+    tjDestroy(tj);
+    // MM, 42, IFD0 at 8: Make "PLAINCAM" (offset 50), ExifIFD -> 59, GPS -> 59 (would read the Exif IFD as GPS).
+    std::string tiff("MM\0\x2A\0\0\0\x08", 8);
+    tiff += std::string("\0\x03", 2);
+    tiff += std::string("\x01\x0F\0\x02\0\0\0\x09\0\0\0\x32", 12);
+    tiff += std::string("\x87\x69\0\x04\0\0\0\x01\0\0\0\x3B", 12);
+    tiff += std::string("\x88\x25\0\x04\0\0\0\x01\0\0\0\x3B", 12);
+    tiff += std::string("\0\0\0\0", 4);
+    tiff += std::string("PLAINCAM\0", 9);                               // at 50
+    tiff += std::string("\0\x01", 2);                                   // Exif IFD at 59: one entry
+    tiff += std::string("\x90\x03\0\x02\0\0\0\x14\0\0\0\x4D", 12);    // DateTimeOriginal at 77
+    tiff += std::string("\0\0\0\0", 4);
+    tiff += std::string("2023:01:02 03:04:05\0", 20);
+    const std::string app1 = std::string("Exif\0\0", 6) + tiff;
+    const auto len = app1.size() + 2;
+    return jpeg.substr(0, 2) + "\xFF\xE1" + static_cast<char>(len >> 8) + static_cast<char>(len & 0xFF) + app1 +
+           jpeg.substr(2);
 }
 
 }
@@ -79,6 +110,7 @@ protected:
         std::filesystem::create_directories(noHelpers);
         std::filesystem::create_symlink(VH_TEST_FAKE_HELPER, fakeHelpers / std::string(kCadHelper));
         std::filesystem::create_symlink(VH_TEST_FAKE_HELPER, fakeHelpers / std::string(kMediaHelper));
+        std::filesystem::create_symlink(VH_TEST_FAKE_HELPER, fakeHelpers / std::string(kRawHelper));
         configure([this](config::Config& c) {
             c.preview.derive.helper_dir = fakeHelpers;
             c.preview.derive.max_concurrency = 2;
@@ -373,6 +405,71 @@ TEST_F(DeriveQueueDbTest, KindsApplyOnlyToTheirSourcesAndTranscodesFollowConfig)
     ASSERT_EQ(probe.status, DeriveStatus::Ready) << probe.reason;
     EXPECT_TRUE(artifactText(*probe.artifact).starts_with("CMD probe --input-size"));
     EXPECT_EQ(Queue::instance().request(engine, song, "transcode-h264-480").status, DeriveStatus::Queued);
+}
+
+// Photo details: the daemon reads a JPEG's Exif itself (no helper needed, none installed here), seals the document
+// like every artifact, and keys it to the source generation.
+TEST_F(DeriveQueueDbTest, PhotoDetailsOfAJpegAreDerivedInTheDaemon) {
+    configure([this](config::Config& c) { c.preview.derive.helper_dir = noHelpers; });
+    auto photo = write("/photo.jpg", photoWithExif());
+    ASSERT_EQ(photo->mime_type.value_or(""), "image/jpeg");
+    EXPECT_EQ(Queue::instance().request(engine, photo, "image-meta-json").status, DeriveStatus::Queued);
+    const auto ready = settle(photo, "image-meta-json");
+    ASSERT_EQ(ready.status, DeriveStatus::Ready) << ready.reason;
+    const auto document = nlohmann::json::parse(artifactText(*ready.artifact));
+    EXPECT_EQ(document, (nlohmann::json{{"width", 32}, {"height", 24}, {"make", "PLAINCAM"},
+                                        {"taken_at", "2023:01:02 03:04:05"}}));
+    EXPECT_EQ(stringOf(fileBytes(ready.artifact->path)).find("PLAINCAM"), std::string::npos);   // sealed at rest
+
+    // A new generation gets its own document.
+    photo = write("/photo.jpg", photoWithExif().replace(photoWithExif().find("PLAINCAM"), 8, "OTHERCAM"), true);
+    const auto again = settle(photo, "image-meta-json");
+    ASSERT_EQ(again.status, DeriveStatus::Ready) << again.reason;
+    EXPECT_EQ(nlohmann::json::parse(artifactText(*again.artifact)).at("make"), "OTHERCAM");
+
+    // Bytes that aren't the image their type says: a deterministic failure, remembered for this generation.
+    auto bogus = write("/bogus.jpg", "not a jpeg at all");
+    bogus->mime_type = "image/jpeg";
+    const auto failed = settle(bogus, "image-meta-json");
+    ASSERT_EQ(failed.status, DeriveStatus::Failed);
+    EXPECT_EQ(failed.reason, "invalid_input");
+    EXPECT_EQ(cache::Store::lookup(engine, keyFor(*bogus, "image-meta-json")).status, cache::LookupStatus::Failed);
+
+    // Not a photo: not offered.
+    auto pdf = write("/doc.pdf", "%PDF-1.4\n");
+    pdf->mime_type = "application/pdf";
+    EXPECT_EQ(Queue::instance().request(engine, pdf, "image-meta-json").status, DeriveStatus::Unsupported);
+    auto clip = write("/clip.mp4", "not really a video");
+    clip->mime_type = "video/mp4";
+    EXPECT_EQ(Queue::instance().request(engine, clip, "image-meta-json").status, DeriveStatus::Unsupported);
+}
+
+// A camera RAW's details come from the RAW helper (the fake stands in), and its report is re-checked before it is
+// stored: unknown keys dropped, strings capped, a report without a size refused.
+TEST_F(DeriveQueueDbTest, PhotoDetailsOfARawComeFromTheHelperAndAreRechecked) {
+    const nlohmann::json report{{"width", 6000}, {"height", 4000}, {"make", "Panasonic"},
+                                {"model", std::string(90, 'M')}, {"iso", 200}, {"gps", {{"lat", 48.1}}},
+                                {"serial", "BODY-SERIAL"}};
+    const auto raw = write("/P1000123.RW2", "FAKE-META " + report.dump());
+    const auto ready = settle(raw, "image-meta-json");
+    ASSERT_EQ(ready.status, DeriveStatus::Ready) << ready.reason;
+    EXPECT_EQ(nlohmann::json::parse(artifactText(*ready.artifact)),
+              (nlohmann::json{{"width", 6000}, {"height", 4000}, {"make", "Panasonic"},
+                              {"model", std::string(64, 'M')}, {"iso", 200}}));
+
+    // Output that isn't a report (the fake's echo) is the helper misbehaving: transient, never cached.
+    const auto echo = write("/P1000124.RW2", "plain bytes");
+    const auto failed = settle(echo, "image-meta-json");
+    ASSERT_EQ(failed.status, DeriveStatus::Failed);
+    EXPECT_EQ(failed.reason, "protocol");
+    EXPECT_EQ(cache::Store::lookup(engine, keyFor(*echo, "image-meta-json")).status, cache::LookupStatus::Missing);
+
+    // Without the RAW helper a RAW's details are unavailable; a JPEG's still work.
+    configure([this](config::Config& c) { c.preview.derive.helper_dir = noHelpers; });
+    const auto other = write("/P1000125.RW2", "FAKE-META " + report.dump());
+    const auto unavailable = Queue::instance().request(engine, other, "image-meta-json");
+    EXPECT_EQ(unavailable.status, DeriveStatus::Unavailable);
+    EXPECT_EQ(unavailable.helper, std::string(kRawHelper));
 }
 
 TEST_F(DeriveQueueDbTest, TrashingAFileDropsItsArtifacts) {

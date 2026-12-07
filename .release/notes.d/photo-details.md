@@ -1,0 +1,3 @@
+## Previews
+
+- **Photos have details.** Photos and camera RAWs now report their size as displayed and, when the file records them, the camera, lens, date and time taken, ISO, exposure time, aperture and focal length, for Vaulthalla Desktop's Files info sidebar. They follow the preview's permission (a preview-only share link sees them too) and never include a location, a serial number or a person's name. The server reads a JPEG's Exif itself, looking only at the file's headers; a RAW's details come from the sandboxed RAW helper in `vaulthalla-preview-media`; PNG, GIF, BMP and PNM files report their size only.

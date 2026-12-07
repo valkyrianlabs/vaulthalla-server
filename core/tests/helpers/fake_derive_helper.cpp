@@ -207,10 +207,11 @@ int main(int argc, char** argv) {
     // follows the input's first line: "FAKE-INVALID" (invalid_input, exit 2), "FAKE-INTERNAL" (internal, exit 1),
     // "FAKE-CRASH" (SIGSEGV), "FAKE-NOSANDBOX" (sandbox_unavailable, exit 5), "FAKE-SLEEP <ms>" (pause, then
     // succeed), "FAKE-STILL <orientation>" (write the rest of the input, an image, as is and report that EXIF
-    // orientation: what the poster and RAW still commands hand the daemon); anything else succeeds. Success writes
+    // orientation: what the poster and RAW still commands hand the daemon), "FAKE-META <report>" (write the rest of
+    // the input, the RAW helper's photo-details report, as is); anything else succeeds. Success writes
     // "CMD <argv[1..]>\n" and then the whole input to stdout.
     if (command == "convert-step" || command == "poster" || command == "probe" || command == "transcode" ||
-        command == "still") {
+        command == "still" || command == "meta") {
         std::vector<uint8_t> input;
         for (uint64_t offset = 0; offset < inputSize;) {
             const auto chunk = pull(offset, 1u << 20);
@@ -237,6 +238,12 @@ int main(int argc, char** argv) {
             return 99;
         }
         if (head.starts_with("FAKE-SLEEP ")) ::usleep(static_cast<useconds_t>(std::strtoul(head.c_str() + 11, nullptr, 10) * 1000));
+        if (head.starts_with("FAKE-META ")) {
+            constexpr std::size_t skip = 10;
+            writeAll(1, input.data() + skip, input.size() - skip);
+            result({{"ok", true}});
+            return 0;
+        }
         if (head.starts_with("FAKE-STILL ")) {
             const auto newline = std::find(input.begin(), input.end(), uint8_t{'\n'});
             const auto skip = newline == input.end() ? input.size() : static_cast<std::size_t>(newline - input.begin()) + 1;

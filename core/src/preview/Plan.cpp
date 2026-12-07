@@ -105,15 +105,18 @@ PreviewPlan classify(const std::string_view name, const std::optional<std::strin
 
     if (mime == "image/svg+xml" || ext == ".svg") return plan(PreviewKind::NativeMedia, "svg", Capability::Download);
     if (oneOf(mime, kNativeImageMimes)) return plan(PreviewKind::NativeMedia, "image-native", Capability::Download);
+    // Photos carry their details (dimensions, camera, exposure) as a derived kind, with the same access as the preview.
     if (oneOf(mime, kRenderedImageMimes))
-        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {}, StillSource::Decoded);
+        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {"image-meta-json"},
+                    StillSource::Decoded);
     if (mime == "application/pdf")
         return plan(PreviewKind::RenderedImage, "pdf", Capability::Preview, true, {}, StillSource::Decoded);
 
     // A RAW renders like any photo (renderer "image": the same thumbnail and large-render routes); only the still
     // comes from the sandboxed RAW helper. Content that sniffs as a decodable image (a JPEG named .dng) was taken above.
     if (oneOf(mime, kCameraRawMimes) || oneOf(ext, kCameraRawExts))
-        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {}, StillSource::CameraRaw);
+        return plan(PreviewKind::RenderedImage, "image", Capability::Preview, true, {"image-meta-json"},
+                    StillSource::CameraRaw);
 
     // The poster frame is the video's thumbnail and large render; playback stays on the original bytes (Download).
     if (mime.starts_with("video/"))
@@ -149,7 +152,8 @@ std::string_view to_string(const Capability capability) {
 }
 
 std::optional<Capability> derivedKindCapability(const std::string_view kind) {
-    if (kind == "poster-jpg" || kind == "thumbnail" || kind == "render") return Capability::Preview;
+    if (kind == "poster-jpg" || kind == "image-meta-json" || kind == "thumbnail" || kind == "render")
+        return Capability::Preview;
     if (kind == "model-glb" || kind == "probe-json" || kind.starts_with("transcode-") || kind.starts_with("hls-"))
         return Capability::Download;
     return std::nullopt;

@@ -22,7 +22,8 @@ namespace vh::preview::cache {
 struct ArtifactKey {
     uint32_t vault_id{};
     uint32_t file_id{};
-    std::string kind;       // "thumbnail", "render", "model-glb", "poster-jpg", "probe-json", "transcode-…"
+    std::string kind;       // "thumbnail", "render", "model-glb", "poster-jpg", "probe-json", "image-meta-json",
+                            // "transcode-…"
     std::string variant;    // "128", "p0-s1024", "v1", …
     std::string source_id;
     uint32_t generator_version{1};

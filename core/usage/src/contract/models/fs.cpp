@@ -53,7 +53,15 @@ std::vector<WsModel> fsModels() {
          str("requires").oneOf({"preview", "download"})
              .desc("What the viewer must be allowed: lossy server renders (preview) or the original bytes (download)."),
          boolean("thumbnail").desc("Whether GET /preview can render a thumbnail."),
-         strArray("derived").opt().desc("Derived artifact kinds the file can have (first = primary); absent when none.")}));
+         strArray("derived").opt().desc(
+             "Derived artifact kinds the file can have (first = primary); absent when none. Each is fetched from "
+             "GET /preview/derived?kind=<kind> (202 while queued): model-glb (STEP), poster-jpg, probe-json and "
+             "transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs, with the access of the "
+             "preview itself: a JSON object with width and height in pixels as displayed, and when known make, model, "
+             "lens, taken_at as the camera wrote it (\"YYYY:MM:DD HH:MM:SS\", no time zone), iso, exposure_time in "
+             "seconds, f_number and focal_length_mm; never a location, a serial number or a person's name). A node "
+             "lists only kinds it knows (older ones never list image-meta-json); "
+             "one whose helper is not installed answers 503 converter_unavailable.")}));
 
     auto entry = fsModelEntryBaseFields();
     entry.push_back(str("type").oneOf({"file", "directory", "symlink"}));

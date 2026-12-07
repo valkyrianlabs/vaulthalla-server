@@ -8129,7 +8129,7 @@
           ]
         },
         {
-          "description": "Derived artifact kinds the file can have (first = primary); absent when none.",
+          "description": "Derived artifact kinds the file can have (first = primary); absent when none. Each is fetched from GET /preview/derived?kind=<kind> (202 while queued): model-glb (STEP), poster-jpg, probe-json and transcode-h264-* (video and audio), image-meta-json (photos and camera RAWs, with the access of the preview itself: a JSON object with width and height in pixels as displayed, and when known make, model, lens, taken_at as the camera wrote it (\"YYYY:MM:DD HH:MM:SS\", no time zone), iso, exposure_time in seconds, f_number and focal_length_mm; never a location, a serial number or a person's name). A node lists only kinds it knows (older ones never list image-meta-json); one whose helper is not installed answers 503 converter_unavailable.",
           "items": "string",
           "name": "derived",
           "required": false,
@@ -26124,7 +26124,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "b1bebe5bc578afb3f765481cd7438d090a884ea1ca74e5653787f5048b221a96",
+  "models_hash": "61ba99f1c95dd39c1992bec3fed4ebee8d0da9829cc8252ea4a28c3d9adbc054",
   "protocol": {
     "min": 1,
     "version": 1
