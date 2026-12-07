@@ -376,17 +376,19 @@ void polFillCleanupState(vh::recovery::ProviderVersioningState& p, const pol::Va
     if (auto gap = polCleanupGap(vb); !gap.empty()) {
         p.abort_incomplete_multipart_reason = std::move(gap);
     } else if (v && v->multipart_cleanup_error) {
-        const auto retry = v->multipart_cleanup_attempted_at.value_or(polNow()) +
+        // Status is computed when asked, so the wait is said as a duration: a client can't tell the server's time zone.
+        const auto now = polNow();
+        const auto retry = v->multipart_cleanup_attempted_at.value_or(now) +
                            std::chrono::duration_cast<std::chrono::seconds>(kMultipartCleanupRetry).count();
-        const std::time_t at = retry;
-        std::tm tm{};
-        char when[32] = "";
-        if (gmtime_r(&at, &tm)) (void)std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &tm);
+        const auto left = retry - now;
+        std::string when = "at its next maintenance pass";
+        if (left >= 5400) when = "in about " + std::to_string((left + 1800) / 3600) + " hours";
+        else if (left >= 3600) when = "in about an hour";
+        else if (left >= 120) when = "in about " + std::to_string((left + 30) / 60) + " minutes";
         p.abort_incomplete_multipart_reason = "the last attempt failed (" + *v->multipart_cleanup_error +
-                                              "); Vaulthalla tries again after " + when;
+                                              "); Vaulthalla tries again " + when;
     } else {
-        p.abort_incomplete_multipart_reason = "not applied yet: Vaulthalla applies it at its next maintenance pass "
-                                              "(within 15 minutes)";
+        p.abort_incomplete_multipart_reason = "Vaulthalla applies it at its next maintenance pass (within 15 minutes)";
     }
 }
 
