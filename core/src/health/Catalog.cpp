@@ -59,6 +59,8 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.degraded_vaults", "system.storage", "A vault's storage is degraded", "warning", true,
             {open("Open storage", kStorage)}),
+        cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
+            {open("Open storage", kStorage)}),
         cls("system.storage.no_vaults", "system.storage", "No vault storage is available", "warning", true,
             {open("Open storage", kStorage)}),
         cls("system.db.disconnected", "system.db", "The database is unreachable", "error", true,

@@ -90,6 +90,7 @@ to.
 | `system.fuse.error_rate_elevated` | Filesystem errors are elevated | warning | Health › Filesystem |
 | `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
 | `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
+| `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
 | `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
 | `system.db.disconnected` | The database is unreachable | error | Health › Storage |
 | `system.db.critical` | The database is in a critical state | error | Health › Storage |

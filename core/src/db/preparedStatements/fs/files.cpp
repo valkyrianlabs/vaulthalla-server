@@ -26,6 +26,9 @@ void vh::db::Connection::initPreparedFiles() const {
                    "    is_hidden = EXCLUDED.is_hidden, "
                    "    is_system = EXCLUDED.is_system, "
                    "    updated_at = NOW() "
+                   // Only for the backing file the row names: the new content of another one would leave the row
+                   // describing bytes that are not at its alias (no row returned: File::PathTaken).
+                   "  WHERE fs_entry.base32_alias IS NOT DISTINCT FROM EXCLUDED.base32_alias "
                    "  RETURNING id"
                    ") "
                    // object_uid ($19) only names a new row: an existing one keeps its uid (it never changes).

@@ -19,6 +19,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   `stats::model::addManagedPriceBotFindings`, only while the managed price bot is `needed` and `supported` (never on
   macOS). Unavailable: not installed, refused (untrusted, contract, usage, key) or `upgrade_refused`; crashing:
   `crash_finding` (3 crashes in a row); config_refused: refused with exit 78. Tests: `PriceBotStatus.*`.
+- **`system.storage.sync_failing`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming
+  the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
+  (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
+  their own). Tests: `FsColdCacheDbTest.*Sync*`.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.
