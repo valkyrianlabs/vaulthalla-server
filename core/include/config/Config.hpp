@@ -251,18 +251,17 @@ struct SyncConfig {
     ReplicasConfig replicas{};
 };
 
+// The price catalog source (#547). Prices are fetched as Ed25519-signed static artifacts and trusted only through keys
+// compiled into the server (storage/s3/pricing/PinnedKeys.cpp) or, for a self-hosted source, the key at
+// signature_public_key_path. Nothing unverified is ever used. fetch_enabled = false makes no request at all.
 struct StorageRatesApiConfig {
-    bool remote_refresh_enabled = false;  // @fact config:pricing.storage_rates_api.remote_refresh_enabled
+    bool fetch_enabled = true;  // @fact config:pricing.storage_rates_api.fetch_enabled
     std::string base_url = "https://storage-rates-api.vaulthalla.cloud";
     uint32_t timeout_ms = 5000;
-    uint32_t cache_ttl_seconds = 43200;
-    uint32_t refresh_interval_seconds = 43200;
-    bool fail_open = true;
-    bool signature_warning_only = true;
     std::optional<std::filesystem::path> signature_public_key_path;
     std::vector<std::string> fallback_artifact_base_urls;
-    bool prefer_full_catalog = true;
-    bool use_remote_estimator_for_debug = false;
+
+    bool operator==(const StorageRatesApiConfig&) const = default;
 };
 
 struct PricingConfig {

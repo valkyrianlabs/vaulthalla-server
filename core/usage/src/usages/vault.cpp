@@ -117,7 +117,7 @@ static const auto refreshIndexFlag = Flag::WithAliases("refresh_index",
                                                        "Refresh the remote index manifest before planning. Requires sync trigger permission and may issue S3 HEAD/GET requests.",
                                                        {"refresh-index", "refresh-remote-index"});
 static const auto refreshPricingFlag = Flag::WithAliases("refresh_pricing",
-                                                         "Refresh cached storage-rate profile and estimate data before pricing the dry-run.",
+                                                         "Ask for a price catalog fetch in the background now; this dry-run prices from the catalog already cached.",
                                                          {"refresh-pricing"});
 static const auto noPricingFlag = Flag::WithAliases("no_pricing",
                                                     "Skip storage-rate price estimates for this dry-run.",
@@ -1271,7 +1271,7 @@ static std::shared_ptr<CommandUsage> sync_dry_run(const std::weak_ptr<CommandUsa
         {"vh vault sync dry-run 42 --refresh-index",
          "Refresh the remote index manifest before planning; this may issue S3 HEAD/GET requests and requires sync trigger permission."},
         {"vh vault sync dry-run 42 --refresh-pricing",
-         "Refresh cached storage-rate profile data before showing the optional price estimate."}
+         "Ask for a price catalog fetch in the background, and show the estimate from the catalog already cached."}
     };
     return cmd;
 }

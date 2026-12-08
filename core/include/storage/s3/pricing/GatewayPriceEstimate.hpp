@@ -57,7 +57,6 @@ struct S3GatewayPriceEstimate {
     const vh::storage::CloudEngine& engine,
     const S3GatewayPriceEstimateRequest& request,
     PriceEstimateOptions options = {.mode = PriceEstimateMode::BudgetConservative},
-    IPriceBotClient* client = nullptr,
     IPriceCatalogStore* catalogStore = nullptr);
 
 } // namespace vh::storage::s3::pricing

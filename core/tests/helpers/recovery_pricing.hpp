@@ -1,8 +1,11 @@
 #pragma once
 
-// The signed price-bot catalog under core/test-assets/pricing/versioning (manifest + every profile + the Ed25519 public
-// key, as `price-bot publish` produced them) loaded through the real PriceCatalogStore: signatures verified, nothing
-// fetched. Shared by test_recovery_costs.cpp and test_recovery_policy.cpp.
+// The signed price catalog under core/test-assets/pricing/catalog: the manifest, every profile and their detached
+// Ed25519 signatures exactly as the C++ price bot publishes them (its tests/goldens/artifacts, current format: per-profile
+// expires_at and provenance.latest_attempt, no full_catalog or schemas), signed with the price bot's TEST-ONLY key,
+// whose public half is public-key.pem. Loaded through the real PriceCatalogStore as a self-hosted source's cache:
+// signatures verified, nothing fetched, at a fixed time inside the catalog's validity. Shared by the pricing and
+// recovery suites.
 
 #include "config/Config.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
@@ -17,9 +20,15 @@
 
 namespace vh::test_support::recovery_pricing {
 
-inline std::filesystem::path fixtureDir() { return std::filesystem::path(VH_TEST_ASSETS_DIR) / "pricing" / "versioning"; }
+inline std::filesystem::path fixtureDir() { return std::filesystem::path(VH_TEST_ASSETS_DIR) / "pricing" / "catalog"; }
 
-// A fresh copy of the artifacts (fresh mtimes: the cache isn't stale) in a private directory.
+// The fixture's publication (generated_at) and expiry (expires_at, 72 h later).
+inline storage::s3::pricing::PriceTime publishedAt() { return *storage::s3::pricing::parsePriceCatalogTime("2026-12-09T12:30:00Z"); }
+inline storage::s3::pricing::PriceTime expiresAt() { return *storage::s3::pricing::parsePriceCatalogTime("2026-12-12T12:30:00Z"); }
+// A fixed "now" half a day after publication: current, not due for a refresh.
+inline storage::s3::pricing::PriceTime validNow() { return publishedAt() + std::chrono::hours(12); }
+
+// A fresh copy of the artifacts in a private directory.
 inline std::filesystem::path copyFixture() {
     static std::atomic<unsigned> n{0};
     const auto dir = std::filesystem::temp_directory_path() /
@@ -30,37 +39,22 @@ inline std::filesystem::path copyFixture() {
     return dir;
 }
 
-// verified: the public key is configured and verification is strict. Without it the store still loads the artifacts
-// (warning-only, as the shipped configuration does) and reports them unverified.
-inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStore(const bool verified = true) {
-    const auto dir = copyFixture();
+// The fixture as a cache trusted through its configured key (pricing.storage_rates_api.signature_public_key_path), at
+// `now`. Fetching is off: no transport, nothing leaves the process.
+inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStoreAt(const std::filesystem::path& dir,
+                                                                              const storage::s3::pricing::PriceTime now) {
     config::StorageRatesApiConfig cfg;
-    cfg.remote_refresh_enabled = false;
-    cfg.cache_ttl_seconds = 365u * 24 * 3600;
-    cfg.refresh_interval_seconds = 365u * 24 * 3600;
-    cfg.signature_warning_only = !verified;
-    if (verified) cfg.signature_public_key_path = dir / "public-key.pem";
-    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, nullptr, dir);
+    cfg.fetch_enabled = false;
+    cfg.signature_public_key_path = dir / "public-key.pem";
+    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, storage::s3::pricing::PriceCatalogStoreDeps{
+        .transport = nullptr,
+        .cache_root = dir,
+        .clock = [now] { return now; },
+        .trust = storage::s3::pricing::priceCatalogTrustFor(cfg)});
 }
 
-// The Backblaze B2 artifacts under core/test-assets/pricing/backblaze-b2: the manifest, both B2 profiles and their
-// signatures exactly as the fixed price bot publishes them from the B2 pricing page as served on 2026-12-07 (server
-// #547), with that run's public key. Verified strictly, nothing fetched.
-inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> backblazeCatalogStore() {
-    static std::atomic<unsigned> n{0};
-    const auto dir = std::filesystem::temp_directory_path() /
-                     ("vh-recovery-pricing-b2-" + std::to_string(::getpid()) + "-" + std::to_string(n.fetch_add(1)));
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    std::filesystem::copy(std::filesystem::path(VH_TEST_ASSETS_DIR) / "pricing" / "backblaze-b2", dir,
-                          std::filesystem::copy_options::recursive);
-    config::StorageRatesApiConfig cfg;
-    cfg.remote_refresh_enabled = false;
-    cfg.cache_ttl_seconds = 365u * 24 * 3600;
-    cfg.refresh_interval_seconds = 365u * 24 * 3600;
-    cfg.signature_warning_only = false;
-    cfg.signature_public_key_path = dir / "public-key.pem";
-    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, nullptr, dir);
+inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStore() {
+    return catalogStoreAt(copyFixture(), validNow());
 }
 
 // A store with no catalog at all (every lookup fails: unpriced).
@@ -70,8 +64,9 @@ inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> emptyCatalogStor
                      ("vh-recovery-pricing-empty-" + std::to_string(::getpid()) + "-" + std::to_string(n.fetch_add(1)));
     std::filesystem::create_directories(dir);
     config::StorageRatesApiConfig cfg;
-    cfg.remote_refresh_enabled = false;
-    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, nullptr, dir);
+    cfg.fetch_enabled = false;
+    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, storage::s3::pricing::PriceCatalogStoreDeps{
+        .transport = nullptr, .cache_root = dir, .clock = {}, .trust = {}});
 }
 
 }

@@ -1,4 +1,5 @@
 #include "../helpers/db_suite.hpp"
+#include "../helpers/price_signing.hpp"
 #include "../helpers/s3_gateway.hpp"
 #include "../helpers/temp_dir.hpp"
 #include "db/query/rbac/role/Admin.hpp"
@@ -495,14 +496,36 @@ nlohmann::json gatewayRouteMeter(
     };
 }
 
+// The key the route tests' catalog is signed with; RouteBudgetConfig trusts it as a self-hosted source's key.
+std::filesystem::path gatewayRoutePriceKeyPath() { return vh::paths::getBackingPath() / "price-cache" / "route-test-key.pem"; }
+
+const vh::test_support::price_signing::TestSigner& gatewayRoutePriceSigner() {
+    static const vh::test_support::price_signing::TestSigner signer;
+    return signer;
+}
+
+// An ISO 8601 UTC time `offset` from now, as the price bot writes it.
+std::string gatewayRoutePriceTime(const std::chrono::seconds offset) {
+    const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now() + offset);
+    std::tm tm{};
+    gmtime_r(&t, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buf;
+}
+
 void seedAwsGatewayRoutePriceCatalog() {
     ensureWritableTestPathRoots();
+    const auto publishedAt = gatewayRoutePriceTime(std::chrono::seconds(0));
+    const auto expiresAt = gatewayRoutePriceTime(std::chrono::hours(72));
 
     const auto profile = nlohmann::json{
         {"schema_version", "1.0"},
         {"kind", "vaulthalla.rating_profile"},
         {"profile_id", "aws-s3/us-east-1/standard"},
         {"catalog_version", "gateway-route-fixture"},
+        {"generated_at", publishedAt},
+        {"expires_at", expiresAt},
         {"provider", {{"id", "aws-s3"}, {"display_name", "AWS S3"}, {"api_family", "s3-compatible"}}},
         {"scope", {{"region", "us-east-1"}, {"storage_class", "standard"}, {"currency", "USD"}}},
         {"confidence", {{"level", "high"}, {"score", "0.90"}, {"reasons", nlohmann::json::array()}, {"unknowns", nlohmann::json::array()}}},
@@ -532,7 +555,7 @@ void seedAwsGatewayRoutePriceCatalog() {
         {"schema_version", "1.0"},
         {"kind", "vaulthalla.price_manifest"},
         {"catalog_version", "gateway-route-fixture"},
-        {"generated_at", "2026-05-26T20:00:10Z"},
+        {"generated_at", publishedAt},
         {"profile_count", 1},
         {"profiles", nlohmann::json::array({{
             {"profile_id", "aws-s3/us-east-1/standard"},
@@ -544,17 +567,20 @@ void seedAwsGatewayRoutePriceCatalog() {
             {"sha256", vh::storage::s3::curl::sha256Hex(profileBody)},
             {"signature", href + ".sig"},
             {"confidence_level", "high"},
-            {"effective_at", "2026-05-26T20:00:10Z"}
+            {"effective_at", publishedAt},
+            {"expires_at", expiresAt}
         }})},
-        {"full_catalog", nlohmann::json::object()},
-        {"schemas", nlohmann::json::object()},
         {"integrity", {{"content_sha256", ""}, {"signature_alg", "Ed25519"}, {"signature_ref", "manifest.json.sig"}}}
     };
+    const auto manifestBody = manifest.dump();
 
+    const auto& signer = gatewayRoutePriceSigner();
     const auto cacheRoot = vh::paths::getBackingPath() / "price-cache" / "artifacts";
     std::filesystem::create_directories(cacheRoot / "profiles/aws-s3/us-east-1");
     std::ofstream(cacheRoot / href, std::ios::binary | std::ios::trunc) << profileBody;
-    std::ofstream(cacheRoot / "manifest.json", std::ios::binary | std::ios::trunc) << manifest.dump();
+    std::ofstream(cacheRoot / (href + ".sig"), std::ios::binary | std::ios::trunc) << signer.sign(profileBody);
+    std::ofstream(cacheRoot / "manifest.json", std::ios::binary | std::ios::trunc) << manifestBody;
+    std::ofstream(cacheRoot / "manifest.json.sig", std::ios::binary | std::ios::trunc) << signer.sign(manifestBody);
 }
 
 void ensureSeededRuntimeReady() {
@@ -1074,18 +1100,21 @@ void upsertGatewayObjectForDbTest(const std::uint32_t vaultId, const std::string
     });
 }
 
-// The route budget tests' config (SigV4, path style only, pricing without remote catalog refresh), restored when the
-// test ends.
+// The route budget tests' config (SigV4, path style only, pricing from the catalog seedAwsGatewayRoutePriceCatalog
+// signs, trusted as a self-hosted source's, never fetched), restored when the test ends.
 struct RouteBudgetConfig : s3gw::ConfigRestore {
     RouteBudgetConfig() : ConfigRestore(vh::config::Registry::get()) {
+        // The key exists before any store is built under this configuration (a store reads its trust once).
+        ensureWritableTestPathRoots();
+        std::filesystem::create_directories(gatewayRoutePriceKeyPath().parent_path());
+        std::ofstream(gatewayRoutePriceKeyPath(), std::ios::binary | std::ios::trunc) << gatewayRoutePriceSigner().publicPem();
         auto cfg = previous;
         cfg.s3_gateway.require_sigv4 = true;
         cfg.s3_gateway.allow_path_style = true;
         cfg.s3_gateway.allow_virtual_hosted_style = false;
         cfg.pricing.enabled = true;
-        cfg.pricing.storage_rates_api.remote_refresh_enabled = false;
-        cfg.pricing.storage_rates_api.signature_warning_only = true;
-        cfg.pricing.storage_rates_api.signature_public_key_path.reset();
+        cfg.pricing.storage_rates_api.fetch_enabled = false;
+        cfg.pricing.storage_rates_api.signature_public_key_path = gatewayRoutePriceKeyPath();
         vh::config::Registry::set(cfg);
     }
 };

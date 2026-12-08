@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '61ba99f1c95dd39c1992bec3fed4ebee8d0da9829cc8252ea4a28c3d9adbc054'
+export const WS_MODELS_HASH = '15710493f7faa3a948fea45481dda7a78e874902e6c64e3bfde64b53437e98e2'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1423,8 +1423,7 @@ export interface WsModels {
   }
   /**
    * One metered line of an estimate (LocalEstimator.cpp makeBreakdown). Quantities, rates and cost are
-   * decimal strings. (A daemon configured with pricing.storage_rates_api.use_remote_estimator_for_debug
-   * passes the remote estimator's lines through instead.)
+   * decimal strings.
    */
   'PriceEstimateBreakdownItem': {
     meter_key: string
@@ -2306,15 +2305,16 @@ export interface WsModels {
    * pricing.storage_rates_api.* (Config.cpp to_json(StorageRatesApiConfig)).
    */
   'StorageRatesApiConfig': {
-    remote_refresh_enabled: boolean
+    fetch_enabled?: boolean
     base_url: string
     timeout_ms: number
+    signature_public_key_path: string | null
+    fallback_artifact_base_urls: string[]
+    remote_refresh_enabled: boolean
     cache_ttl_seconds: number
     refresh_interval_seconds: number
     fail_open: boolean
     signature_warning_only: boolean
-    signature_public_key_path: string | null
-    fallback_artifact_base_urls: string[]
     prefer_full_catalog: boolean
     use_remote_estimator_for_debug: boolean
   }

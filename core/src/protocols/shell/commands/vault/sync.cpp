@@ -801,7 +801,8 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
         if (refreshIndex)
             out << "  Note: --refresh-index may refresh the remote index manifest before planning.\n";
         if (refreshPricing)
-            out << "  Note: --refresh-pricing may refresh cached storage-rate profile data before estimating.\n";
+            out << "  Note: --refresh-pricing asked for a price catalog fetch in the background; these figures use the "
+                   "catalog already cached.\n";
         out << "  Plan actions:\n"
             << "    Upload: " << countPlanActions(plan, ActionType::Upload) << "\n"
             << "    Download: " << countPlanActions(plan, ActionType::Download) << "\n"

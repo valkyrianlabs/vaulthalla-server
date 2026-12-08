@@ -3,11 +3,10 @@
 #include "storage/s3/pricing/PriceBotModels.hpp"
 
 #include <cstddef>
-#include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
-#include <vector>
 
 namespace vh::storage::s3::pricing {
 
@@ -15,25 +14,21 @@ inline constexpr const char* kCatalogSourceApi = "api";
 inline constexpr const char* kCatalogSourceFallback = "fallback";
 inline constexpr const char* kCatalogSourceDiskCache = "disk-cache";
 
-struct CatalogProfile {
-    RatingProfile profile;
-    bool stale{false};
-    std::string source{kCatalogSourceDiskCache};
-};
-
+// A verified price catalog: the signed manifest's identity and the signed profiles this node fetched (only those of
+// its upstreams' providers, never the whole catalog). Every profile in it verified under the trusted key set.
 class PriceCatalog final {
 public:
-    void clear();
     void put(RatingProfile profile);
 
     [[nodiscard]] std::optional<RatingProfile> lookup(const PriceProfileTarget& target) const;
-    [[nodiscard]] bool empty() const noexcept { return profiles_.empty(); }
+    [[nodiscard]] bool has(const PriceProfileTarget& target) const { return profiles_.contains(target.profileId()); }
+    [[nodiscard]] bool lists(const PriceProfileTarget& target) const { return listed.contains(target.profileId()); }
+    [[nodiscard]] bool empty() const noexcept { return profiles_.empty() && listed.empty(); }
     [[nodiscard]] std::size_t size() const noexcept { return profiles_.size(); }
 
     std::string catalog_version;
-    bool stale{false};
-    bool signature_verified{false};
-    std::optional<std::int64_t> age_seconds;
+    std::string generated_at;    // the manifest's publication time (ISO 8601 UTC)
+    std::set<std::string> listed;  // every profile id the manifest lists
     std::string source{kCatalogSourceDiskCache};
 
 private:
@@ -42,11 +37,9 @@ private:
 
 struct PriceCatalogRefreshResult {
     bool ok{false};
-    bool stale{false};
-    bool signature_verified{false};
-    std::optional<std::int64_t> age_seconds;
     std::string source;
     std::string error;
+    std::size_t requests{0};  // HTTP requests made
     PriceCatalog catalog;
 };
 

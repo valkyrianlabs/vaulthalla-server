@@ -1,96 +1,56 @@
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 
+#include "config/Registry.hpp"
+#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "storage/s3/curl/helpers.hpp"
 
 #include <algorithm>
-#include <chrono>
+#include <cstdio>
+#include <ctime>
 #include <fstream>
-#include <map>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
 #include <paths.h>
-#include <sodium.h>
+#include <set>
+#include <span>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace vh::storage::s3::pricing {
 namespace {
 
-std::string catalogTrimTrailingSlash(std::string value) {
+std::string pcsTrimTrailingSlash(std::string value) {
     while (!value.empty() && value.back() == '/') value.pop_back();
     return value;
 }
 
-std::string catalogTrimSignature(std::string signature) {
-    while (!signature.empty() && (
-        signature.back() == '\n' ||
-        signature.back() == '\r' ||
-        signature.back() == ' ' ||
-        signature.back() == '\t')) {
-        signature.pop_back();
-    }
-    return signature;
+std::string pcsJoinUrl(const std::string& baseUrl, const std::string& path) {
+    return pcsTrimTrailingSlash(baseUrl) + "/" + path;
 }
 
-std::string catalogReadFile(const std::filesystem::path& path) {
+std::string pcsPrimaryArtifactBaseUrl(const config::StorageRatesApiConfig& config) {
+    auto base = pcsTrimTrailingSlash(config.base_url.empty() ? std::string{kDefaultStorageRatesApiBaseUrl} : config.base_url);
+    if (base.ends_with("/v1/artifacts")) return base;
+    return base + "/v1/artifacts";
+}
+
+std::optional<std::string> pcsReadFile(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) return {};
+    if (!input) return std::nullopt;
     std::ostringstream out;
     out << input.rdbuf();
     return out.str();
 }
 
-bool catalogWriteFile(const std::filesystem::path& path, const std::string& payload) {
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output) return false;
-    output << payload;
-    return static_cast<bool>(output);
-}
-
-std::filesystem::path catalogSafeRelativePath(const std::string& artifactPath) {
-    std::filesystem::path out;
-    std::string segment;
-    const auto flush = [&] {
-        if (segment.empty() || segment == "." || segment == "..") {
-            segment.clear();
-            return;
-        }
-        for (auto& ch : segment) {
-            const bool ok =
-                (ch >= 'a' && ch <= 'z') ||
-                (ch >= 'A' && ch <= 'Z') ||
-                (ch >= '0' && ch <= '9') ||
-                ch == '-' || ch == '_' || ch == '.';
-            if (!ok) ch = '_';
-        }
-        out /= segment;
-        segment.clear();
-    };
-
-    for (const auto ch : artifactPath) {
-        if (ch == '/' || ch == '\\') flush();
-        else segment.push_back(ch);
-    }
-    flush();
-    return out;
-}
-
-bool catalogArtifactPathAllowed(const std::string& artifactPath) {
-    if (artifactPath.empty() || artifactPath.front() == '/' || artifactPath.contains('\\'))
-        return false;
+// A manifest href: relative, '/'-separated segments of [A-Za-z0-9._-], none "." or "..".
+bool pcsArtifactPathAllowed(const std::string& artifactPath) {
+    if (artifactPath.empty() || artifactPath.front() == '/') return false;
     std::string segment;
     const auto segmentOk = [](const std::string& value) {
         if (value.empty() || value == "." || value == "..") return false;
         return std::ranges::all_of(value, [](const char ch) {
-            return (ch >= 'a' && ch <= 'z') ||
-                (ch >= 'A' && ch <= 'Z') ||
-                (ch >= '0' && ch <= '9') ||
+            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
                 ch == '-' || ch == '_' || ch == '.';
         });
     };
@@ -105,456 +65,420 @@ bool catalogArtifactPathAllowed(const std::string& artifactPath) {
     return segmentOk(segment);
 }
 
-std::string catalogJoinUrl(const std::string& baseUrl, const std::string& path) {
-    auto base = catalogTrimTrailingSlash(baseUrl);
-    if (path.empty()) return base;
-    if (path.front() == '/') return base + path;
-    return base + "/" + path;
+std::string pcsReplyError(const HttpReply& reply) {
+    if (!reply.error.empty()) return reply.error;
+    return "HTTP " + std::to_string(reply.status);
 }
 
-std::string catalogPrimaryArtifactBaseUrl(const config::StorageRatesApiConfig& config) {
-    auto base = catalogTrimTrailingSlash(
-        config.base_url.empty() ? std::string{kDefaultStorageRatesApiBaseUrl} : config.base_url);
-    if (base.ends_with("/v1/artifacts")) return base;
-    return base + "/v1/artifacts";
+struct PcsManifestEntry {
+    std::string href;
+    std::string sha256;
+};
+
+struct PcsManifest {
+    PriceCatalog catalog;
+    std::map<std::string, PcsManifestEntry> entries;  // by profile id
+};
+
+// The verified manifest's bytes → its identity and profile list. Throws on a malformed manifest.
+PcsManifest pcsParseManifest(const std::string& payload) {
+    const auto manifest = nlohmann::json::parse(payload);
+    if (!manifest.is_object() || manifest.value("kind", "") != "vaulthalla.price_manifest")
+        throw std::runtime_error("invalid price manifest kind");
+    PcsManifest out;
+    out.catalog.catalog_version = manifest.value("catalog_version", "");
+    out.catalog.generated_at = manifest.value("generated_at", "");
+    const auto profiles = manifest.find("profiles");
+    if (profiles == manifest.end() || !profiles->is_array()) throw std::runtime_error("price manifest lists no profiles");
+    for (const auto& ref : *profiles) {
+        if (!ref.is_object()) throw std::runtime_error("malformed price manifest profile entry");
+        const auto id = ref.value("profile_id", "");
+        const auto href = ref.value("href", "");
+        const auto sha = ref.value("sha256", "");
+        if (id.empty() || href.empty() || sha.empty())
+            throw std::runtime_error("price manifest profile entry lacks profile_id, href or sha256");
+        if (!pcsArtifactPathAllowed(href)) throw std::runtime_error("price manifest profile entry has unsafe href: " + href);
+        out.catalog.listed.insert(id);
+        out.entries[id] = {.href = href, .sha256 = sha};
+    }
+    return out;
 }
 
-bool catalogVerifyEd25519Pem(
-    const std::filesystem::path& publicKeyPath,
-    const std::string& payload,
-    const std::string& signatureBase64,
-    std::string& error) {
-    if (sodium_init() < 0) {
-        error = "libsodium initialization failed";
-        return false;
-    }
-
-    std::vector<unsigned char> signature(crypto_sign_BYTES);
-    size_t signatureLen = 0;
-    if (sodium_base642bin(
-            signature.data(),
-            signature.size(),
-            signatureBase64.c_str(),
-            signatureBase64.size(),
-            nullptr,
-            &signatureLen,
-            nullptr,
-            sodium_base64_VARIANT_ORIGINAL) != 0 ||
-        signatureLen != crypto_sign_BYTES) {
-        error = "invalid Ed25519 signature encoding";
-        return false;
-    }
-
-    BIO* bio = BIO_new_file(publicKeyPath.string().c_str(), "r");
-    if (!bio) {
-        error = "unable to read Ed25519 public key";
-        return false;
-    }
-    EVP_PKEY* key = PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr);
-    BIO_free(bio);
-    if (!key) {
-        error = "unable to parse Ed25519 public key";
-        return false;
-    }
-
-    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-    if (!ctx) {
-        EVP_PKEY_free(key);
-        error = "unable to allocate OpenSSL verification context";
-        return false;
-    }
-
-    bool ok = false;
-    if (EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, key) != 1) {
-        error = "unable to initialize Ed25519 verifier";
-    } else {
-        const auto rc = EVP_DigestVerify(
-            ctx,
-            signature.data(),
-            signatureLen,
-            reinterpret_cast<const unsigned char*>(payload.data()),
-            payload.size());
-        if (rc == 1) ok = true;
-        else error = "Ed25519 signature verification failed";
-    }
-
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return ok;
+// A profile's bytes, verified by the caller → the profile, after checking them against the manifest entry.
+RatingProfile pcsParseProfile(const std::string& id, const PcsManifestEntry& entry, const std::string& payload) {
+    if (vh::storage::s3::curl::sha256Hex(payload) != entry.sha256)
+        throw std::runtime_error("profile hash mismatch: " + entry.href);
+    auto profile = RatingProfile::parse(nlohmann::json::parse(payload));
+    if (profile.profile_id != id) throw std::runtime_error("profile " + entry.href + " is not " + id);
+    return profile;
 }
 
-bool catalogFileFresh(const std::filesystem::path& path, const std::chrono::seconds maxAge) {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return false;
-    const auto modified = std::filesystem::last_write_time(path, ec);
-    if (ec) return false;
-    const auto now = std::filesystem::file_time_type::clock::now();
-    const auto age = now > modified ? now - modified : std::filesystem::file_time_type::duration::zero();
-    return age <= maxAge;
+std::vector<PriceProfileTarget> pcsUnique(std::vector<PriceProfileTarget> targets) {
+    std::vector<PriceProfileTarget> out;
+    std::set<std::string> seen;
+    for (auto& t : targets)
+        if (seen.insert(t.profileId()).second) out.push_back(std::move(t));
+    return out;
 }
 
-std::optional<std::int64_t> catalogFileAgeSeconds(const std::filesystem::path& path) {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return std::nullopt;
-    const auto modified = std::filesystem::last_write_time(path, ec);
-    if (ec) return std::nullopt;
-    const auto now = std::filesystem::file_time_type::clock::now();
-    const auto age = now > modified ? now - modified : std::filesystem::file_time_type::duration::zero();
-    return std::chrono::duration_cast<std::chrono::seconds>(age).count();
-}
-
-PriceCatalogRefreshResult catalogFailure(std::string source, std::string error) {
-    PriceCatalogRefreshResult result;
-    result.ok = false;
-    result.stale = false;
-    result.source = std::move(source);
-    result.error = std::move(error);
-    return result;
+std::span<const uint8_t> pcsBytes(const std::string& s) {
+    return {reinterpret_cast<const uint8_t*>(s.data()), s.size()};
 }
 
 } // namespace
 
+std::optional<PriceTime> parsePriceCatalogTime(const std::string& value) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0, consumed = 0;
+    if (value.size() != 20 ||
+        std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2dZ%n", &y, &mo, &d, &h, &mi, &s, &consumed) != 6 ||
+        consumed != 20)
+        return std::nullopt;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) return std::nullopt;
+    std::tm tm{};
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = s;
+    return std::chrono::system_clock::from_time_t(timegm(&tm));
+}
+
 PriceCatalogStore::PriceCatalogStore(config::StorageRatesApiConfig config)
-    : PriceCatalogStore(std::move(config), std::make_shared<CurlHttpTransport>()) {}
+    : PriceCatalogStore(config, PriceCatalogStoreDeps{
+        .transport = std::make_shared<CurlHttpTransport>(),
+        .cache_root = paths::getBackingPath() / "price-cache" / "artifacts",
+        .clock = {},
+        .trust = priceCatalogTrustFor(config)}) {}
 
-PriceCatalogStore::PriceCatalogStore(
-    config::StorageRatesApiConfig config,
-    std::shared_ptr<HttpTransport> transport)
-    : PriceCatalogStore(
-        std::move(config),
-        std::move(transport),
-        paths::getBackingPath() / "price-cache" / "artifacts") {}
-
-PriceCatalogStore::PriceCatalogStore(
-    config::StorageRatesApiConfig config,
-    std::shared_ptr<HttpTransport> transport,
-    std::filesystem::path cacheRoot)
+PriceCatalogStore::PriceCatalogStore(config::StorageRatesApiConfig config, PriceCatalogStoreDeps deps)
     : config_(std::move(config)),
-      transport_(std::move(transport)),
-      cacheRoot_(std::move(cacheRoot)) {}
+      transport_(std::move(deps.transport)),
+      cacheRoot_(std::move(deps.cache_root)),
+      clock_(deps.clock ? std::move(deps.clock) : PriceClock{[] { return std::chrono::system_clock::now(); }}),
+      trust_(std::move(deps.trust)) {}
 
-PriceCatalogProfileResult PriceCatalogStore::getProfile(
-    const PriceProfileTarget& target,
-    const bool forceRefresh) {
-    if (!hydrated_) {
-        const auto disk = hydrateFromDisk();
-        if (disk.ok) catalog_ = disk.catalog;
-        hydrated_ = true;
-    }
+PriceTime PriceCatalogStore::now() const { return clock_(); }
 
-    if (forceRefresh || catalog_.empty() || refreshDue()) {
-        if (!config_.remote_refresh_enabled) {
-            if (catalog_.empty()) {
-                return {
-                    .ok = false,
-                    .stale = false,
-                    .signature_verified = false,
-                    .age_seconds = std::nullopt,
-                    .source = {},
-                    .error = "prices unavailable: remote refresh is disabled "
-                             "(pricing.storage_rates_api.remote_refresh_enabled) and no price catalog is cached",
-                    .profile = {}
-                };
-            }
-            catalog_.stale = true;
-            catalog_.source = kCatalogSourceDiskCache;
+PriceCatalogProfileResult PriceCatalogStore::getProfile(const PriceProfileTarget& target, const bool refreshSoon) {
+    PriceCatalogProfileResult out;
+    std::function<void()> wake;
+    {
+        std::scoped_lock lock(mutex_);
+        hydrateLocked();
+        if (refreshSoon && config_.fetch_enabled) {
+            refreshRequested_ = true;
+            wake = wake_;
+        }
+
+        const auto profile = catalog_.lookup(target);
+        if (!profile) {
+            out.error = missingReasonLocked(target);
+            if (config_.fetch_enabled && trust_.usable() && wanted_.emplace(target.profileId(), target).second)
+                wake = wake_;
         } else {
-            const auto refreshed = refresh();
-            if (refreshed.ok) {
-                catalog_ = refreshed.catalog;
-            } else if (!catalog_.empty()) {
-                catalog_.stale = true;
-                catalog_.source = kCatalogSourceDiskCache;
-                log::Registry::storage()->warn(
-                    "[PriceCatalog] Refresh failed; using stale verified cache: {}",
-                    refreshed.error);
-            } else {
-                return {
-                    .ok = false,
-                    .stale = false,
-                    .signature_verified = false,
-                    .age_seconds = std::nullopt,
-                    .source = {},
-                    .error = refreshed.error.empty() ? "pricing catalog unavailable" : refreshed.error,
-                    .profile = {}
-                };
+            const auto now = clock_();
+            out.ok = true;
+            out.signature_verified = true;
+            out.source = catalog_.source;
+            out.profile = *profile;
+
+            if (const auto published = parsePriceCatalogTime(catalog_.generated_at))
+                out.age_seconds = std::max<std::int64_t>(
+                    0, std::chrono::duration_cast<std::chrono::seconds>(now - *published).count());
+
+            // Stats never fake health: prices past their stated validity are given, but never as current ones.
+            if (const auto expires = parsePriceCatalogTime(profile->expires_at); !expires) {
+                out.stale = true;
+                out.stale_reason = "the price catalog states no valid expiry, so its prices cannot be confirmed current";
+            } else if (now >= *expires) {
+                out.stale = true;
+                out.stale_reason = "the price catalog expired at " + profile->expires_at;
+            }
+
+            if (profile->latest_attempt_failed) {
+                std::string note = profile->provider_id + " prices last confirmed " +
+                    (profile->retrieved_at.empty() ? std::string("at an unknown time") : profile->retrieved_at);
+                if (!profile->failing_since.empty())
+                    note += ": the price bot has failed to check them since " + profile->failing_since;
+                out.notes.push_back(std::move(note));
             }
         }
     }
-
-    // The catalog's age is the cached manifest's, read at every lookup: a long-lived store must not keep reporting
-    // the age it had when it last refreshed.
-    if (const auto age = catalogFileAgeSeconds(cachePath("manifest.json"))) catalog_.age_seconds = age;
-
-    const auto profile = catalog_.lookup(target);
-    if (!profile) {
-        return {
-            .ok = false,
-            .stale = catalog_.stale,
-            .signature_verified = catalog_.signature_verified,
-            .age_seconds = catalog_.age_seconds,
-            .source = catalog_.source,
-            .error = "pricing profile not found in catalog: " + target.profileId(),
-            .profile = {}
-        };
-    }
-
-    return {
-        .ok = true,
-        .stale = catalog_.stale,
-        .signature_verified = catalog_.signature_verified,
-        .age_seconds = catalog_.age_seconds,
-        .source = catalog_.source,
-        .error = {},
-        .profile = *profile
-    };
+    if (wake) wake();
+    return out;
 }
 
-PriceCatalogRefreshResult PriceCatalogStore::refresh() {
-    // TODO: Prefer catalog/full.json.zst when Vaulthalla grows a small zstd
-    // dependency. For now, manifest + signed profiles keeps local estimation
-    // independent from /v1/estimate without widening core compression deps.
+std::string PriceCatalogStore::missingReasonLocked(const PriceProfileTarget& target) const {
+    const auto id = target.profileId();
+    if (!catalog_.listed.empty() && !catalog_.lists(target)) return "pricing profile not found in catalog: " + id;
+    if (!config_.fetch_enabled)
+        return "prices unavailable: fetching is turned off (pricing.storage_rates_api.fetch_enabled) and no cached "
+               "price catalog has " + id;
+    if (!trust_.usable()) return "prices unavailable: " + trust_.error;
+    if (!lastError_.empty())
+        return "prices unavailable for " + id + ": the last price catalog fetch failed (" + lastError_ + ")";
+    return "prices unavailable for " + id + ": the price catalog is being fetched in the background";
+}
+
+void PriceCatalogStore::hydrateLocked() {
+    if (hydrated_) return;
+    hydrated_ = true;
+
+    const auto manifestPayload = pcsReadFile(cachePath("manifest.json"));
+    const auto manifestSignature = pcsReadFile(cachePath("manifest.json.sig"));
+    if (!manifestPayload) return;
+
+    std::string error;
+    if (!manifestSignature || !verifyPriceArtifact(trust_, *manifestPayload, *manifestSignature, error)) {
+        log::Registry::storage()->warn("[PriceCatalog] Ignoring the cached price catalog: manifest {}",
+                                       manifestSignature ? error : std::string("signature missing"));
+        return;
+    }
+
+    PcsManifest manifest;
+    try {
+        manifest = pcsParseManifest(*manifestPayload);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[PriceCatalog] Ignoring the cached price catalog: {}", e.what());
+        return;
+    }
+
+    // Only the profiles this node fetched are cached; each is verified again and must match the manifest.
+    for (const auto& [id, entry] : manifest.entries) {
+        const auto payload = pcsReadFile(cachePath(entry.href));
+        if (!payload) continue;
+        const auto signature = pcsReadFile(cachePath(entry.href + ".sig"));
+        if (!signature || !verifyPriceArtifact(trust_, *payload, *signature, error)) {
+            log::Registry::storage()->warn("[PriceCatalog] Ignoring cached profile {}: {}", entry.href,
+                                           signature ? error : std::string("signature missing"));
+            continue;
+        }
+        try {
+            manifest.catalog.put(pcsParseProfile(id, entry, *payload));
+        } catch (const std::exception& e) {
+            log::Registry::storage()->warn("[PriceCatalog] Ignoring cached profile {}: {}", entry.href, e.what());
+        }
+    }
+
+    manifest.catalog.source = kCatalogSourceDiskCache;
+    catalog_ = std::move(manifest.catalog);
+}
+
+PriceCatalogRefreshResult PriceCatalogStore::refresh(const std::vector<PriceProfileTarget>& requested) {
+    PriceCatalogRefreshResult failure;
+    if (!config_.fetch_enabled) {
+        failure.error = "fetching is turned off (pricing.storage_rates_api.fetch_enabled)";
+        return failure;
+    }
+    if (!trust_.usable()) {
+        failure.error = trust_.error;
+        return failure;
+    }
+    if (!transport_) {
+        failure.error = "no transport";
+        return failure;
+    }
+
+    auto targets = requested;
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& [_, t] : wanted_) targets.push_back(t);
+    }
+    targets = pcsUnique(std::move(targets));
+    if (targets.empty()) {
+        failure.error = "no upstream needs prices";
+        return failure;
+    }
+
+    std::size_t requests = 0;
     std::string lastError;
     for (const auto& source : artifactSources()) {
-        auto result = refreshFromSource(source);
-        if (result.ok) {
-            result.catalog.source = source.label;
-            result.source = source.label;
-            return result;
+        auto attempt = refreshFromSource(source, targets);
+        requests += attempt.result.requests;
+        if (!attempt.result.ok) {
+            lastError = source.label + ": " + attempt.result.error;
+            log::Registry::storage()->warn("[PriceCatalog] Price catalog source {} failed: {}", source.base_url,
+                                           attempt.result.error);
+            continue;
         }
-        lastError = result.error;
-        log::Registry::storage()->warn(
-            "[PriceCatalog] Artifact source {} failed: {}",
-            source.label,
-            result.error);
+
+        writeCache(attempt.artifacts);
+        attempt.result.requests = requests;
+        std::scoped_lock lock(mutex_);
+        hydrated_ = true;
+        catalog_ = attempt.result.catalog;
+        lastError_.clear();
+        std::erase_if(wanted_, [&](const auto& kv) { return catalog_.has(kv.second) || !catalog_.lists(kv.second); });
+        return std::move(attempt.result);
     }
-    return catalogFailure({}, lastError.empty() ? "all artifact sources failed" : lastError);
+
+    failure.error = lastError.empty() ? "no price catalog source" : lastError;
+    failure.requests = requests;
+    std::scoped_lock lock(mutex_);
+    lastError_ = failure.error;
+    return failure;
 }
 
-PriceCatalogRefreshResult PriceCatalogStore::hydrateFromDisk() {
-    const auto manifestPath = cachePath("manifest.json");
-    const auto signaturePath = cachePath("manifest.json.sig");
-    std::error_code ec;
-    if (!std::filesystem::exists(manifestPath, ec))
-        return catalogFailure(kCatalogSourceDiskCache, "no cached manifest");
+PriceCatalogStore::SourceResult PriceCatalogStore::refreshFromSource(
+    const ArtifactSource& source,
+    const std::vector<PriceProfileTarget>& targets) const {
+    SourceResult out;
+    auto& result = out.result;
+    result.source = source.label;
 
-    const auto manifestPayload = catalogReadFile(manifestPath);
-    const auto manifestSignature = std::filesystem::exists(signaturePath, ec)
-        ? std::make_optional(catalogReadFile(signaturePath))
-        : std::optional<std::string>{};
-
-    auto loader = [&](const std::string& path) -> std::optional<Artifact> {
-        const auto payloadPath = cachePath(path);
-        if (!std::filesystem::exists(payloadPath, ec)) return std::nullopt;
-        const auto sigPath = cachePath(path + ".sig");
-        return Artifact{
-            .payload = catalogReadFile(payloadPath),
-            .signature = std::filesystem::exists(sigPath, ec)
-                ? std::make_optional(catalogReadFile(sigPath))
-                : std::optional<std::string>{},
-            .http_status = 200
-        };
+    // One artifact and its detached signature, verified. false with result.error set otherwise.
+    const auto fetchVerified = [&](const std::string& path, Artifact& artifact) {
+        const auto reply = transport_->get(pcsJoinUrl(source.base_url, path), config_.timeout_ms);
+        ++result.requests;
+        if (!reply.ok()) {
+            result.error = path + " fetch failed: " + pcsReplyError(reply);
+            return false;
+        }
+        const auto sig = transport_->get(pcsJoinUrl(source.base_url, path + ".sig"), config_.timeout_ms);
+        ++result.requests;
+        if (!sig.ok()) {
+            result.error = path + " signature unavailable: " + pcsReplyError(sig);
+            return false;
+        }
+        std::string error;
+        if (!verifyPriceArtifact(trust_, reply.body, sig.body, error)) {
+            result.error = path + " signature verification failed: " + error;
+            return false;
+        }
+        artifact = {.path = path, .payload = reply.body, .signature = sig.body};
+        return true;
     };
 
-    auto result = parseCatalogFromArtifacts(
-        manifestPayload,
-        manifestSignature,
-        kCatalogSourceDiskCache,
-        loader);
-    if (!result.ok) return result;
+    Artifact manifestArtifact;
+    if (!fetchVerified("manifest.json", manifestArtifact)) return out;
 
-    result.catalog.source = kCatalogSourceDiskCache;
-    result.catalog.stale = !catalogFileFresh(manifestPath, std::chrono::seconds(config_.cache_ttl_seconds));
-    result.catalog.signature_verified = config_.signature_public_key_path.has_value() && !config_.signature_warning_only;
-    result.catalog.age_seconds = catalogFileAgeSeconds(manifestPath);
-    result.stale = result.catalog.stale;
-    result.signature_verified = result.catalog.signature_verified;
-    result.age_seconds = result.catalog.age_seconds;
-    result.source = kCatalogSourceDiskCache;
-    return result;
+    PcsManifest manifest;
+    try {
+        manifest = pcsParseManifest(manifestArtifact.payload);
+    } catch (const std::exception& e) {
+        result.error = e.what();
+        return out;
+    }
+
+    for (const auto& target : targets) {
+        const auto entry = manifest.entries.find(target.profileId());
+        if (entry == manifest.entries.end()) continue;  // not published: lookups say so
+        Artifact artifact;
+        if (!fetchVerified(entry->second.href, artifact)) return out;
+        try {
+            manifest.catalog.put(pcsParseProfile(entry->first, entry->second, artifact.payload));
+        } catch (const std::exception& e) {
+            result.error = e.what();
+            return out;
+        }
+        out.artifacts.push_back(std::move(artifact));
+    }
+    out.artifacts.push_back(std::move(manifestArtifact));
+
+    manifest.catalog.source = source.label;
+    result.catalog = std::move(manifest.catalog);
+    result.ok = true;
+    return out;
 }
 
-bool PriceCatalogStore::refreshDue() const {
-    return !catalogFileFresh(cachePath("manifest.json"), std::chrono::seconds(config_.refresh_interval_seconds));
+PriceTime PriceCatalogStore::refreshDueAt(const std::vector<PriceProfileTarget>& targets,
+                                          const std::chrono::seconds interval,
+                                          const std::chrono::seconds expiryMargin) {
+    constexpr auto kDueNow = PriceTime::min();
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    const auto published = parsePriceCatalogTime(catalog_.generated_at);
+    if (catalog_.listed.empty() || !published) return kDueNow;
+
+    auto due = *published + interval;
+    for (const auto& target : targets) {
+        const auto profile = catalog_.lookup(target);
+        if (!profile) {
+            if (catalog_.lists(target)) return kDueNow;
+            continue;
+        }
+        const auto expires = parsePriceCatalogTime(profile->expires_at);
+        if (!expires) return kDueNow;
+        due = std::min(due, *expires - expiryMargin);
+    }
+    return due;
+}
+
+std::vector<PriceProfileTarget> PriceCatalogStore::wantedTargets() const {
+    std::scoped_lock lock(mutex_);
+    std::vector<PriceProfileTarget> out;
+    for (const auto& [_, t] : wanted_) out.push_back(t);
+    return out;
+}
+
+bool PriceCatalogStore::takeRefreshRequest() {
+    std::scoped_lock lock(mutex_);
+    return std::exchange(refreshRequested_, false);
+}
+
+void PriceCatalogStore::setWakeHook(std::function<void()> hook) {
+    std::scoped_lock lock(mutex_);
+    wake_ = std::move(hook);
+}
+
+std::string PriceCatalogStore::catalogGeneratedAt() {
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    return catalog_.generated_at;
 }
 
 std::vector<PriceCatalogStore::ArtifactSource> PriceCatalogStore::artifactSources() const {
     std::vector<ArtifactSource> sources;
-    sources.push_back({.base_url = catalogPrimaryArtifactBaseUrl(config_), .label = kCatalogSourceApi});
+    sources.push_back({.base_url = pcsPrimaryArtifactBaseUrl(config_), .label = kCatalogSourceApi});
     for (const auto& fallback : config_.fallback_artifact_base_urls) {
         if (fallback.empty()) continue;
-        sources.push_back({.base_url = catalogTrimTrailingSlash(fallback), .label = kCatalogSourceFallback});
+        sources.push_back({.base_url = pcsTrimTrailingSlash(fallback), .label = kCatalogSourceFallback});
     }
     return sources;
 }
 
-PriceCatalogRefreshResult PriceCatalogStore::refreshFromSource(const ArtifactSource& source) {
-    const auto manifest = fetchArtifact(source, "manifest.json");
-    if (!manifest)
-        return catalogFailure(source.label, "manifest fetch failed");
-
-    std::map<std::string, Artifact> fetchedProfiles;
-    auto loader = [&](const std::string& path) -> std::optional<Artifact> {
-        auto artifact = fetchArtifact(source, path);
-        if (artifact) fetchedProfiles[path] = *artifact;
-        return artifact;
-    };
-
-    auto result = parseCatalogFromArtifacts(
-        manifest->payload,
-        manifest->signature,
-        source.label,
-        loader);
-    if (!result.ok) return result;
-
-    writeArtifactCache("manifest.json", manifest->payload);
-    if (manifest->signature) writeArtifactCache("manifest.json.sig", *manifest->signature);
-    for (const auto& [href, artifact] : fetchedProfiles) {
-        writeArtifactCache(href, artifact.payload);
-        if (artifact.signature) writeArtifactCache(href + ".sig", *artifact.signature);
-    }
-
-    result.catalog.source = source.label;
-    result.source = source.label;
-    return result;
-}
-
-std::optional<PriceCatalogStore::Artifact> PriceCatalogStore::fetchArtifact(
-    const ArtifactSource& source,
-    const std::string& path) const {
-    const auto reply = transport_->perform(
-        {.method = "GET", .url = catalogJoinUrl(source.base_url, path), .body = "", .headers = {}},
-        config_.timeout_ms);
-    if (!reply.ok()) return std::nullopt;
-
-    const auto signatureReply = transport_->perform(
-        {.method = "GET", .url = catalogJoinUrl(source.base_url, path + ".sig"), .body = "", .headers = {}},
-        config_.timeout_ms);
-    return Artifact{
-        .payload = reply.body,
-        .signature = signatureReply.ok()
-            ? std::make_optional(signatureReply.body)
-            : std::optional<std::string>{},
-        .http_status = reply.status
-    };
-}
-
-PriceCatalogRefreshResult PriceCatalogStore::parseCatalogFromArtifacts(
-    const std::string& manifestPayload,
-    const std::optional<std::string>& manifestSignature,
-    const std::string& sourceLabel,
-    const std::function<std::optional<Artifact>(const std::string&)>& loader) const {
-    if (!verifyArtifact("manifest", manifestPayload, manifestSignature))
-        return catalogFailure(sourceLabel, "manifest signature verification failed");
-
-    nlohmann::json manifest;
-    try {
-        manifest = nlohmann::json::parse(manifestPayload);
-    } catch (const std::exception& e) {
-        return catalogFailure(sourceLabel, e.what());
-    }
-
-    if (manifest.value("kind", "") != "vaulthalla.price_manifest")
-        return catalogFailure(sourceLabel, "invalid price manifest kind");
-
-    PriceCatalog catalog;
-    catalog.catalog_version = manifest.value("catalog_version", "");
-    catalog.source = sourceLabel;
-    catalog.signature_verified = config_.signature_public_key_path.has_value() && !config_.signature_warning_only;
-    catalog.age_seconds = 0;
-
-    for (const auto& ref : manifest.value("profiles", nlohmann::json::array())) {
-        const auto href = ref.value("href", "");
-        if (href.empty())
-            return catalogFailure(sourceLabel, "manifest profile entry missing href");
-        if (!catalogArtifactPathAllowed(href))
-            return catalogFailure(sourceLabel, "manifest profile entry has unsafe href: " + href);
-
-        const auto artifact = loader(href);
-        if (!artifact)
-            return catalogFailure(sourceLabel, "profile fetch failed: " + href);
-
-        if (!verifyArtifact("profile " + href, artifact->payload, artifact->signature))
-            return catalogFailure(sourceLabel, "profile signature verification failed: " + href);
-
-        const auto expectedSha = ref.value("sha256", "");
-        if (!expectedSha.empty() && vh::storage::s3::curl::sha256Hex(artifact->payload) != expectedSha)
-            return catalogFailure(sourceLabel, "profile hash mismatch: " + href);
-
-        try {
-            catalog.put(RatingProfile::parse(nlohmann::json::parse(artifact->payload)));
-        } catch (const std::exception& e) {
-            return catalogFailure(sourceLabel, e.what());
-        }
-    }
-
-    return {
-        .ok = true,
-        .stale = false,
-        .signature_verified = catalog.signature_verified,
-        .age_seconds = catalog.age_seconds,
-        .source = sourceLabel,
-        .error = {},
-        .catalog = std::move(catalog)
-    };
-}
-
-bool PriceCatalogStore::verifyArtifact(
-    const std::string& label,
-    const std::string& payload,
-    const std::optional<std::string>& signatureBase64) const {
-    if (!config_.signature_public_key_path) {
-        if (config_.signature_warning_only) {
-            log::Registry::storage()->warn(
-                "[PriceCatalog] Signature verification is warning-only for {}: no Ed25519 public key path is configured",
-                label);
-        } else {
-            log::Registry::storage()->error(
-                "[PriceCatalog] Signature verification is strict for {} but no Ed25519 public key path is configured",
-                label);
-        }
-        return config_.signature_warning_only;
-    }
-
-    const auto signature = signatureBase64 ? catalogTrimSignature(*signatureBase64) : std::string{};
-    if (signature.empty()) {
-        if (config_.signature_warning_only) {
-            log::Registry::storage()->warn(
-                "[PriceCatalog] Signature verification is warning-only for {}: signature artifact is unavailable",
-                label);
-        } else {
-            log::Registry::storage()->error(
-                "[PriceCatalog] Signature verification failed for {}: signature artifact is unavailable",
-                label);
-        }
-        return config_.signature_warning_only;
-    }
-
-    std::string error;
-    if (catalogVerifyEd25519Pem(*config_.signature_public_key_path, payload, signature, error))
-        return true;
-
-    if (config_.signature_warning_only) {
-        log::Registry::storage()->warn(
-            "[PriceCatalog] Signature verification warning for {}: {}",
-            label,
-            error);
-        return true;
-    }
-
-    log::Registry::storage()->error(
-        "[PriceCatalog] Signature verification failed for {}: {}",
-        label,
-        error);
-    return false;
-}
-
 std::filesystem::path PriceCatalogStore::cachePath(const std::string& artifactPath) const {
-    return cacheRoot_ / catalogSafeRelativePath(artifactPath);
+    return cacheRoot_ / artifactPath;  // manifest hrefs are checked by pcsArtifactPathAllowed before they get here
 }
 
-void PriceCatalogStore::writeArtifactCache(const std::string& artifactPath, const std::string& payload) const {
-    catalogWriteFile(cachePath(artifactPath), payload);
+// Each file is replaced atomically, the manifest last; profiles no longer in the catalog are removed. A crash part way
+// leaves a manifest whose profiles don't all match it: those fail their hash check on the next start and are fetched
+// again, nothing unverified is ever loaded.
+void PriceCatalogStore::writeCache(const std::vector<Artifact>& artifacts) const {
+    std::set<std::filesystem::path> kept;
+    try {
+        for (const auto& artifact : artifacts) {
+            const auto path = cachePath(artifact.path);
+            std::filesystem::create_directories(path.parent_path());
+            vh::fs::ops::writeFileAtomic(path.string() + ".sig", pcsBytes(artifact.signature));
+            vh::fs::ops::writeFileAtomic(path, pcsBytes(artifact.payload));
+            kept.insert(path);
+            kept.insert(path.string() + ".sig");
+        }
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[PriceCatalog] Could not cache the price catalog under {}: {}",
+                                       cacheRoot_.string(), e.what());
+        return;
+    }
+
+    std::error_code ec;
+    const auto profilesDir = cacheRoot_ / "profiles";
+    if (!std::filesystem::exists(profilesDir, ec)) return;
+    std::vector<std::filesystem::path> stale;
+    for (auto it = std::filesystem::recursive_directory_iterator(profilesDir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec) && !kept.contains(it->path())) stale.push_back(it->path());
+    for (const auto& path : stale) std::filesystem::remove(path, ec);
+}
+
+std::shared_ptr<PriceCatalogStore> sharedPriceCatalog() {
+    static std::mutex mutex;
+    static std::shared_ptr<PriceCatalogStore> store;
+    const auto config = config::Registry::get().pricing.storage_rates_api;
+    std::scoped_lock lock(mutex);
+    if (!store || store->config() != config) store = std::make_shared<PriceCatalogStore>(config);
+    return store;
 }
 
 } // namespace vh::storage::s3::pricing

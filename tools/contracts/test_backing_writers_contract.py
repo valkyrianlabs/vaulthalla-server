@@ -81,8 +81,6 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ("core/src/protocols/shell/commands/helpers.cpp", "o_trunc"): (1, "CLI output files the operator names (exports)"),
     ("core/src/protocols/shell/commands/helpers.cpp", "write_open"): (1, "same open as above"),
     ("core/src/storage/s3/file.cpp", "ofstream"): (2, "Controller::downloadObject output path; no caller passes a backing path (hydrate streams into an O_TMPFILE and links it)"),
-    ("core/src/storage/s3/pricing/PriceBotClient.cpp", "ofstream"): (1, "price-cache artifacts"),
-    ("core/src/storage/s3/pricing/PriceCatalogStore.cpp", "ofstream"): (1, "price-cache catalog"),
     ("core/src/vault/Content.cpp", "o_trunc"): (3, "sealSourceToFile and resealFile destinations (#367): EncryptionManager's callers pass a content sidecar, a replaceFileAtomic temp or a restore temp, renamed over the backing file"),
     ("core/src/vault/Content.cpp", "write_open"): (3, "the same three opens; the read opens use O_RDONLY"),
     ("core/src/vault/PrefixSealer.cpp", "pwrite"): (1, "the resumable upload's sealed spool file (or its .resalt temp), never a backing file: the cursor checks the link count is 1 before writing"),

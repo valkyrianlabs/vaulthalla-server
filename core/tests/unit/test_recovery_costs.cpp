@@ -1,7 +1,7 @@
 // Provider versioning cost model (recovery.md "Costs"): golden decimal figures from the signed price-bot catalog
-// (core/test-assets/pricing/versioning, loaded through the real PriceCatalogStore with signature verification),
+// (core/test-assets/pricing/catalog, loaded through the real PriceCatalogStore with signature verification),
 // thin observations as ranges, illustrative scenarios without data, unpriced reports with no money at all, the
-// unverified-catalog flag, the IA minimum storage duration, and month-to-date from noncurrent byte-hours.
+// unverified-catalog flag (the model's; the store loads nothing unverified), the IA minimum storage duration, and month-to-date from noncurrent byte-hours.
 // DB-free: estimate() is a pure function of its inputs.
 
 #include "../helpers/recovery_pricing.hpp"
@@ -25,9 +25,8 @@ using vh::recovery::ProviderRetention;
 
 constexpr std::time_t kNow = 1792065600;   // 2026-10-15T12:00:00Z
 
-cost::CatalogInfo profileFor(const std::string& provider, const std::string& region, const std::string& storageClass,
-                             const bool verified = true) {
-    auto store = test_support::recovery_pricing::catalogStore(verified);
+cost::CatalogInfo profileFor(const std::string& provider, const std::string& region, const std::string& storageClass) {
+    auto store = test_support::recovery_pricing::catalogStore();
     const auto result = store->getProfile({.provider = provider, .region = region, .storage_class = storageClass});
     cost::CatalogInfo info;
     EXPECT_TRUE(result.ok) << result.error;
@@ -91,12 +90,8 @@ TEST(RecoveryCostCatalog, LoadsTheSignedFixtureThroughTheRealStore) {
         std::ofstream f(dir / "profiles/aws-s3/us-east-2/standard.json", std::ios::app);
         f << " ";
     }
-    config::StorageRatesApiConfig cfg;
-    cfg.signature_warning_only = false;
-    cfg.signature_public_key_path = dir / "public-key.pem";
-    cfg.cache_ttl_seconds = cfg.refresh_interval_seconds = 365u * 24 * 3600;
-    pricing::PriceCatalogStore tampered(cfg, nullptr, dir);
-    EXPECT_FALSE(tampered.getProfile({.provider = "aws-s3", .region = "us-east-2", .storage_class = "standard"}).ok);
+    const auto tampered = test_support::recovery_pricing::catalogStoreAt(dir, test_support::recovery_pricing::validNow());
+    EXPECT_FALSE(tampered->getProfile({.provider = "aws-s3", .region = "us-east-2", .storage_class = "standard"}).ok);
 }
 
 // Hand-computed: 10 days of 1 GB/day overwritten (10 objects/day, 24 manifest publishes/day), 1000 current objects
@@ -228,7 +223,7 @@ TEST(RecoveryCostModel, ProvidersWithoutVersioningAreUnpriced) {
 // measured bucket as the golden AWS case is priced at 0.00695 USD per GB-month:
 //   monthly   30 012 288 000 B × 0.00695 / 1e9  = 0.2085854016 USD → "0.20858540"
 TEST(RecoveryCostModel, BackblazeB2IsPricedFromThePublishedProfile) {
-    auto store = test_support::recovery_pricing::backblazeCatalogStore();
+    auto store = test_support::recovery_pricing::catalogStore();
     const auto result = store->getProfile({.provider = "backblaze-b2", .region = "global", .storage_class = "standard"});
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_TRUE(result.signature_verified);
@@ -254,7 +249,8 @@ TEST(RecoveryCostModel, BackblazeB2IsPricedFromThePublishedProfile) {
 
 TEST(RecoveryCostModel, AnUnverifiedCatalogIsFlagged) {
     auto in = baseInputs();
-    in.catalog = profileFor("aws-s3", "us-east-2", "standard", /*verified=*/false);
+    in.catalog = profileFor("aws-s3", "us-east-2", "standard");
+    in.catalog.verified = false;
     in.catalog.note = "no public key configured: signature not verified";
     in.usage = days(std::vector<uint64_t>(10, 1'000'000'000ull));
     in.retention = ProviderRetention{.indefinite = false, .days = 30};

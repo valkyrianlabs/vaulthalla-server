@@ -10,8 +10,8 @@
 // Gathering what the cost model needs for one vault (trusted: no authorization; ops::recovery authorizes).
 namespace vh::recovery::cost {
 
-// The rating profile for a target from the daemon's one shared catalog store (hydrated from the verified disk cache;
-// it refreshes from the price bot only when the configuration allows, never per request). Never throws.
+// The rating profile for a target from the daemon's one shared catalog (pricing::sharedPriceCatalog: verified, kept
+// current by PriceCatalogService in the background, never fetched per request). Never throws.
 [[nodiscard]] CatalogInfo lookupProfile(const storage::s3::pricing::PriceProfileTarget& target);
 
 // Tests: the store every lookup uses (nullptr restores the configured one).
