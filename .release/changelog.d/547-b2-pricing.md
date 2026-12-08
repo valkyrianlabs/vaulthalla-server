@@ -1,3 +1,0 @@
-- Price Backblaze B2 vaults: resolvePriceProfileTarget maps a B2 key (generic S3 profile) to the catalog profile backblaze-b2/global/standard; costProfileId and request-budget provider keys are unchanged (#547).
-- Mark estimates from a stale price catalog in the dry-run line and as the first unknown (carried into sync events).
-- Say why prices are unavailable, and print "Price catalog: none" in recovery cost reports priced from no catalog.

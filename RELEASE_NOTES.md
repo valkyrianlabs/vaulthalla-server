@@ -1,5 +1,61 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.36.0 -->
+## 1.36.0 — Storage prices from the server's own price bot, Backblaze B2 pricing, photo details and video posters
+
+_Released 2026-12-08_
+
+### Storage costs
+
+- **Backblaze B2 vaults get price estimates.** Recovery cost reports (`vh recovery costs`), sync dry runs and S3 gateway estimates said "no price profile exists for this provider or storage class" for every B2 vault: the server never mapped B2 to the price catalog. A B2 vault now resolves to the catalog's Backblaze B2 pay-as-you-go profile (`backblaze-b2/global/standard`; B2 prices are the same in every region). B2 Overdrive is a sales contract nothing on the bucket reveals, so it is never assumed. The figures need a price catalog that contains B2's versioning rules, which the price bot publishes from its next refresh. Request price budgets scoped to a provider still treat B2 as unsupported; budgets scoped globally now evaluate B2 requests from a real estimate instead of reporting them as unpriced.
+- **Unavailable and stale prices say so.** When no price catalog is available, the reason says why (for example `prices unavailable: a pricing source has not been chosen …`). A recovery cost report without a catalog prints `Price catalog: none` instead of `none; NOT verified; current`. An estimate priced from a stale catalog is marked STALE on its dry-run line and carries "priced from a stale price catalog: …; current provider prices may differ" as its first unknown (also in sync events). Unavailable estimates never carry an amount.
+
+- **You choose where prices come from.** A new setting, `pricing.source_policy`, decides which price sources the server may use: **Full Sovereignty** (`sovereign`: only price sources inside your trusted network, nothing from Vaulthalla Cloud, directly or through another server) or **Sovereignty with Cloud Fallback** (`sovereign_with_cloud_fallback`: Vaulthalla Cloud's signed price catalog is an additional source). Until you choose, the server fetches and uses no prices at all, and estimates say `a pricing source has not been chosen`. Choose with `vh pricing source set sovereign|cloud-fallback`, in the console (**Settings > Price catalog**), in `config.yaml` for unattended installs, or when you create your first S3 vault: `vh vault create` and `vh vault remote attach` ask on a terminal (Full Sovereignty is the default answer; `--pricing-source` answers in advance) and the console's new-vault form asks with Full Sovereignty selected. Scripts and API calls are never blocked; a health finding, **A pricing source has not been chosen**, stays until you choose. Choosing a source turns on no budget and no enforcement.
+- **One request, the same for everyone.** Under Cloud Fallback, a server with an S3, R2 or B2 vault and no current prices of its own fetches one signed file once a day, `https://storage-rates-api.vaulthalla.cloud/v1/catalog.bundle.json`. Every server asks for the same file, so the request says nothing about which providers, regions or vaults you use (the source still sees your address). A server with no S3 vault makes no request. Lookups never wait on the network.
+- **Full Sovereignty** gets its prices from the server's own price bot (see "The server runs its own price bot") and from any independent publisher you configure with `signature_public_key_path` (and `base_url`). It never contacts a `vaulthalla.cloud` address, and a catalog cached under Cloud Fallback is kept on disk but never used.
+- **`vh pricing status`** (ws `pricing.status`) shows the policy, whether pricing is turned off, the active catalog's publisher (its key id) and origin (`hosted` or `independent`), when it was published and expires, each provider's last confirmed prices and whether its last check failed, and whether prices are current, stale or unavailable, and why.
+- **Every price is verified, strictly.** Every file in the bundle must carry a valid Ed25519 signature under a public key built into the server (the hosted catalog) or the key at `signature_public_key_path` (your own publisher, then the only key trusted for `base_url`), each profile must match the manifest's hash, and the bundle must hold exactly the profiles the manifest lists. There is no warning-only mode, nothing fetched (the source's own `/v1/public-key` included) can add a key, a catalog older than the one cached from the same publisher is refused, and a failed fetch never replaces or removes the cached catalog.
+- **Redirects are not followed.** The price source must serve the bundle at the configured address itself, so a source cannot send the request to a host the policy forbids.
+- **Expired prices say so.** A catalog is valid for 72 hours from publication; fetching it again does not extend that. Past its expiry its figures are still shown, marked STALE with the reason, `the price catalog expired at …`, in dry runs, sync events, the API and recovery cost reports. When the publisher could not check a provider's prices, its last confirmed ones are used and the estimate says since when. Estimates are public list prices, not your invoice; an unknown cost is shown as unknown, never as zero.
+- **Turning pricing off.** `pricing.enabled: false` is an advanced administrative switch: no requests, no catalog used (cached ones stay on disk), every estimate says pricing is administratively disabled, and price budgets in `enforce` mode still refuse the work they can no longer price. Unrelated storage keeps working.
+- **`vh vault sync dry-run --refresh-pricing`** asks for a fetch in the background and prices the dry run from the catalog already cached.
+
+#### Breaking: pricing settings replaced
+
+Why: price acquisition is a trust decision that belongs to the operator (#547). The server used to consume prices only when opted in, verified signatures only when a key was configured, and could send usage to a remote estimator. It now uses one signed catalog, verified against built-in or configured keys, and only from the source the operator chose.
+
+Affected settings in `/etc/vaulthalla/config.yaml`:
+
+- New: `pricing.source_policy` (`sovereign` | `sovereign_with_cloud_fallback`; unset: not chosen, nothing fetched).
+- No longer read: `pricing.storage_rates_api.remote_refresh_enabled`, `cache_ttl_seconds`, `refresh_interval_seconds`, `fail_open`, `signature_warning_only`, `prefer_full_catalog`, `use_remote_estimator_for_debug`. There is no unverified mode and no remote estimator.
+- Unchanged: `pricing.enabled` (now the administrative switch), `base_url` (the bundle is fetched from `{base_url}/v1/catalog.bundle.json`), `timeout_ms`, `signature_public_key_path`, `fallback_artifact_base_urls` (mirrors serve the same bundle path).
+
+What to do:
+
+- Nothing, to stay offline: an upgraded server has no source chosen and contacts no price source until you choose one.
+- To get prices from the server's own price bot and nowhere else: `vh pricing source set sovereign`.
+- To also allow Vaulthalla Cloud's catalog as a fallback: `vh pricing source set cloud-fallback`.
+- If you run your own price publisher: set `signature_public_key_path` to its public key, point `base_url` at it (it must serve `/v1/catalog.bundle.json`), and choose either policy.
+- Delete the old keys whenever convenient; they are ignored. The settings API still reports them, with fixed values, for clients of protocol version 1.
+
+### Storage costs: the server runs its own price bot
+
+- **Every server has its own price source.** Vaulthalla Server now runs `vaulthalla-price-bot` (a new dependency, the `vaulthalla-price-bot` package) as a supervised child of `vaulthalla.service`. It fetches the official pricing of only the providers your S3, R2 and B2 vaults use, once a day, and publishes a signed price catalog the server verifies and uses like any other. It runs only while pricing is enabled, a pricing source is chosen (either one) and the server has an S3 vault the catalog prices; otherwise it is stopped. Installing or upgrading either package starts, enables and restarts nothing, and choosing a source still turns on no budget. Upgrade with `apt upgrade`, `apt full-upgrade` or `apt install vaulthalla`: a plain `apt-get upgrade` never installs a new package, so it holds `vaulthalla` back.
+- **Full Sovereignty now has prices out of the box.** Its prices come from the server's own price bot (and any independent publisher you configure), never from Vaulthalla Cloud.
+- **Cloud Fallback is a fallback.** Under Sovereignty with Cloud Fallback, Vaulthalla Cloud's catalog is fetched only while the server has no current catalog of its own, or its price bot is not installed, cannot run, is restarting or failed its latest cycle.
+- **A key that never leaves the server.** The price bot signs with an Ed25519 key the server generates on first need and seals like its other secrets (TPM2 or swtpm). It reaches the price bot only through an inherited pipe, no command exports it, and only this server trusts it. A sealed key that cannot be read is reported, never replaced.
+- **Confined.** The server runs only a price bot that sandboxes its own process (Landlock and seccomp) before it fetches or parses anything. One that cannot, because the host's kernel lacks them, fetches nothing, is not restarted, and is reported as unable to run.
+- **Supervised, not trusted blindly.** The executable must be owned by root and writable by no one else, and must speak runtime contract 1, or it is not started. Crashes restart it after a growing delay (5 seconds up to 10 minutes); a configuration error is not retried until something changes; a price bot that stops answering for a day and 3 hours is restarted; on shutdown it is stopped and never outlives the server. An upgrade of the price bot package is picked up without restarting the server, and an upgrade it cannot run keeps the running one and says so.
+- **`vh pricing status`** (ws `pricing.status`, additive `managed_bot`) and the console's **Settings > Price catalog** show the price bot's state (not installed, not needed, starting, running, backing off or refused, with the reason), its version and runtime contract, process id, last publish and last exit. New health findings: **This server's own price bot cannot run**, **…keeps crashing** and **…refused its configuration**.
+- **Turning pricing off** (`pricing.enabled: false`) also stops the price bot and keeps it stopped across restarts and upgrades.
+- **macOS:** the price bot is not packaged for macOS; a macOS server reports it as not installed and raises no finding for it.
+
+### Previews
+
+- **Photos have details.** Photos and camera RAWs now report their size as displayed and, when the file records them, the camera, lens, date and time taken, ISO, exposure time, aperture and focal length, for Vaulthalla Desktop's Files info sidebar. They follow the preview's permission (a preview-only share link sees them too) and never include a location, a serial number or a person's name. The server reads a JPEG's Exif itself, looking only at the file's headers; a RAW's details come from the sandboxed RAW helper in `vaulthalla-preview-media`; PNG, GIF, BMP and PNM files report their size only.
+
+- **Video posters are made when a video is uploaded.** A video's poster thumbnail used to be made only the first time something asked for it, so a freshly uploaded video showed a blank tile until it was viewed. Uploads now queue thumbnails for every file the server can make one for (photos, PDFs, camera RAWs named by extension, videos), on every upload path: the web console, the device lane Vaulthalla Desktop and Finder use, the S3 gateway and the mounted filesystem. Posters need `vaulthalla-preview-media`, as before.
+
 <!-- vl-release:entry version=1.35.0 -->
 ## 1.35.0 — RAW and video previews, and unfinished upload cleanup for every vault
 
