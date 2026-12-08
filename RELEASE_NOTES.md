@@ -1,5 +1,25 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.37.0 -->
+## 1.37.0 — An overwrite right after a start no longer leaves a file unreadable, and failing syncs are a health finding
+
+_Released 2026-12-08_
+
+### Files
+
+- **An overwrite shortly after the server starts no longer leaves a file unreadable.** Until a vault's first sync pass
+  after a start, a write over an existing file in a folder (S3 gateway, API) could be stored beside the file instead of
+  in it. The file then failed with `Content header failed authentication (generation_mismatch)`, and its vault's sync
+  failed on it every time. The new content was not lost, and neither was the previous version.
+- **If you have such a file,** write it again after upgrading: the new write replaces it and the vault syncs again.
+- **Two writers creating the same file at the same moment** no longer mix up their contents: one creates it, the other
+  overwrites it or is told it exists.
+
+### Health
+
+- **A vault that keeps failing to sync is now a health finding.** `vh health` and the console report an error naming
+  the vaults whose last three finished syncs all failed.
+
 <!-- vl-release:entry version=1.36.0 -->
 ## 1.36.0 — Storage prices from the server's own price bot, Backblaze B2 pricing, photo details and video posters
 
