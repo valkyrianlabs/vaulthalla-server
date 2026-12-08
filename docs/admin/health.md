@@ -117,7 +117,8 @@ to.
 The three price bot findings concern [the server's own price bot](/reference/configuration#managed-price-bot)
 and appear only while it is needed (pricing enabled, a source chosen, an S3 vault priced) and never on macOS:
 `price_bot_unavailable` when `vaulthalla-price-bot` is missing, not owned by root or writable by others, speaks another
-runtime contract (including an upgraded executable that cannot run, while the old one is kept), refused its arguments,
+runtime contract (including an upgraded executable that cannot run, while the old one is kept), does not or cannot confine
+itself (Landlock and seccomp), refused its arguments,
 or the server's price signing key cannot be read; `price_bot_crashing` after three crashes in a row (it keeps being
 restarted after a growing delay); `price_bot_config_refused` when it exited with a configuration error and waits for
 the executable or its configuration to change. `vh pricing status` gives the reason.

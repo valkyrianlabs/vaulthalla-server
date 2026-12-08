@@ -508,7 +508,7 @@ std::vector<WsModel> adminPricingSourceModels() {
         "are null.",
         {str("state").oneOf({"not_installed", "not_needed", "starting", "running", "backing_off", "refused"}),
          str("reason").nullable().desc("not_installed, backing_off, refused: why."),
-         str("refusal").nullable().oneOf({"untrusted", "contract", "usage", "configuration", "key"}),
+         str("refusal").nullable().oneOf({"untrusted", "contract", "usage", "configuration", "key", "sandbox"}),
          boolean("supported").desc("false where the price bot does not run (macOS)."), boolean("needed"),
          str("executable"), str("version").nullable(), integer("contract").nullable().desc("Its runtime contract."),
          str("bundle").nullable().desc("Its catalog bundle schema."), str("commit").nullable(),

@@ -77,6 +77,7 @@ std::optional<PriceBotContractInfo> parsePriceBotContract(const std::string_view
     info.bundle = *bundle;
     info.artifact_format = *format;
     info.version = *version;
+    info.sandbox = d::stringMember(doc, "sandbox").value_or("");
     if (const auto commit = doc.find("commit"); commit != doc.end() && commit->is_string())
         info.commit = commit->get<std::string>();
     if (const auto commands = doc.find("commands"); commands != doc.end() && commands->is_array())
@@ -92,6 +93,9 @@ std::string priceBotContractProblem(const PriceBotContractInfo& info) {
     if (info.bundle != "1" && !info.bundle.starts_with("1."))
         return "its catalog bundle schema " + info.bundle + " is not 1.x";
     if (std::ranges::find(info.commands, "run") == info.commands.end()) return "it has no run command";
+    if (info.sandbox.empty() || info.sandbox == "none")
+        return "it does not confine itself (its contract names no sandbox): this server runs only a price bot that "
+               "sandboxes its own process";
     return {};
 }
 
@@ -260,6 +264,13 @@ void PriceBotSupervisor::onExit(const PriceBotExit& exit, const PriceTime now) {
                                      "provider list; it is not restarted until the executable or the configuration "
                                      "changes",
                            .identity = child.identity, .fingerprint = child.fingerprint};
+    } else if (exit.code == 77) {
+        // Whatever the configuration: the same executable on the same kernel cannot confine itself next time either.
+        refusal_ = Refusal{.kind = "sandbox",
+                           .reason = "it could not confine itself on this host (exit 77): the kernel lacks Landlock or "
+                                     "seccomp, and it never fetches or parses unconfined; it is not restarted until the "
+                                     "executable changes or the server restarts",
+                           .identity = child.identity, .fingerprint = {}};
     } else if (exit.code == 75) {
         start_at_ = now + policy_.lock_backoff;
         backoff_reason_ = "another process holds its state directory's lock (exit 75)";

@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '84a8c1fbb89a490ac440dd421df02ae2ab3a3247c4cf27a81182e1c34cb1b48f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'ab3d0f8e8e8e1ad3c4ee2de410d9a2e1659b346eded8cf72b3b3e53ebc8d861f'
+export const WS_MODELS_HASH = '51cebb68c4d457c18ba8759efd1349d474bfce750f24e195b34972d0206568bd'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1503,7 +1503,7 @@ export interface WsModels {
   'PricingManagedBot': {
     state: 'not_installed' | 'not_needed' | 'starting' | 'running' | 'backing_off' | 'refused'
     reason: string | null
-    refusal: 'untrusted' | 'contract' | 'usage' | 'configuration' | 'key' | null
+    refusal: 'untrusted' | 'contract' | 'usage' | 'configuration' | 'key' | 'sandbox' | null
     supported: boolean
     needed: boolean
     executable: string
