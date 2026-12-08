@@ -80,6 +80,8 @@ struct PriceBotHealth {
 struct PriceBotExit {
     std::optional<int> code;
     std::optional<int> signal;
+
+    [[nodiscard]] bool operator==(const PriceBotExit&) const = default;
 };
 
 // `<executable> run` with exactly this environment (no other variable), the signing key on kPriceBotKeyFd.
