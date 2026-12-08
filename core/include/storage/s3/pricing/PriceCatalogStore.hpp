@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/Config.hpp"
+#include "storage/s3/pricing/PriceBotSupervisor.hpp"
 #include "storage/s3/pricing/PriceCatalog.hpp"
 #include "storage/s3/pricing/PriceCatalogBundle.hpp"
 #include "storage/s3/pricing/PriceCatalogTransport.hpp"
@@ -50,6 +51,10 @@ struct PriceCatalogStoreDeps {
     PriceClock clock;                          // null: the system clock
     PriceCatalogTrust hosted;                  // the pinned keys: catalogs verified under them are `hosted`
     PriceCatalogTrust independent;             // the configured key, if any: catalogs verified under it are `independent`
+    PriceCatalogTrust own;                     // the node publisher key: this node's own catalogs, `independent`
+    // The managed price bot's state (null: as before it has run). Decides whether Sovereignty with Cloud Fallback may
+    // fetch the hosted catalog, and words the reasons prices are unavailable.
+    std::function<ManagedPriceBotStatus()> managed_bot;
 };
 
 // One provider in a status report.
@@ -88,15 +93,19 @@ struct PriceSourceStatus {
     std::string active_prices_retrieved_at;
     std::vector<PriceProviderStatus> providers;
     std::vector<PriceCachedCatalogStatus> cached;
+    ManagedPriceBotStatus managed_bot;  // this node's own price source
 };
 
 // The node's price catalogs (#547): verified catalogs in memory, one per publisher, mirrored on disk under the cache
 // root and loaded from there once (verified again). Authorization is applied where a catalog is used: a lookup answers
 // only from the freshest catalog the source policy permits (selectFreshestCatalog), so a hosted catalog cached before
-// the operator chose Full Sovereignty is kept on disk and never used. Acquisition is one GET of the bundle from the
-// configured source (then its mirrors), made by PriceCatalogService only when the policy authorizes that source and
-// this node has an S3 upstream. Nothing that fails verification under the trusted keys is used, from the network or
-// from the disk cache, and a failed fetch never replaces or removes a cached catalog.
+// the operator chose Full Sovereignty is kept on disk and never used. Catalogs come from two places: the node's own
+// managed price bot (PriceBotService hands each release to acceptOwnCatalog, verified under the node publisher key),
+// and one GET of the bundle from the configured source (then its mirrors), made by PriceCatalogService only when the
+// policy authorizes that source, this node has an S3 upstream and, for the hosted catalog, the node has no current
+// catalog of its own or its price bot is failing (the hosted catalog is a fallback). Nothing that fails verification
+// under the trusted keys is used, from the network, the price bot or the disk cache, and a failed fetch never replaces
+// or removes a cached catalog.
 class PriceCatalogStore final : public IPriceCatalogStore {
 public:
     // Production: libcurl, <backing path>/price-cache/catalogs, the system clock, the pinned and configured keys.
@@ -107,10 +116,19 @@ public:
         const PriceProfileTarget& target,
         bool refreshSoon = false) override;
 
-    // Why no acquisition may be made now (disabled, undecided, no upstream needs prices, Full Sovereignty and the
-    // configured source is the hosted one, no usable key, no transport), or nullopt when it may. `needed`: this node
-    // has an S3 upstream.
-    [[nodiscard]] std::optional<std::string> acquisitionBlocked(bool needed) const;
+    // Why no fetch from the configured source may be made now (disabled, undecided, no upstream needs prices, Full
+    // Sovereignty and the configured source is the hosted one, no usable key, no transport, or the hosted catalog is
+    // not needed as a fallback: the node has a current catalog of its own and its price bot is not failing), or
+    // nullopt when it may. `needed`: this node has an S3 upstream.
+    [[nodiscard]] std::optional<std::string> acquisitionBlocked(bool needed);
+
+    // A release the node's own price bot published (its catalog.bundle.json, exact bytes): verified under the node
+    // publisher key exactly as a fetched bundle is verified (size, shape, every signature and hash), then stored as an
+    // `independent` catalog through writePriceCatalogCache, unless it is older than the cached catalog of the same
+    // publisher (rollback refused) or the policy permits no catalog at all. Never touches the network.
+    [[nodiscard]] PriceCatalogRefreshResult acceptOwnCatalog(const std::string& bundleBytes);
+    // The node publisher key this store trusts ("" when none).
+    [[nodiscard]] std::string ownKeyId() const;
 
     // Network (the background refresher only): GET {source}/v1/catalog.bundle.json from the configured source, then
     // each mirror, until one serves a bundle that verifies, is authorized and is not older than the cached catalog of
@@ -147,6 +165,8 @@ private:
     PriceClock clock_;
     PriceCatalogTrust hosted_;
     PriceCatalogTrust independent_;
+    PriceCatalogTrust own_;
+    std::function<ManagedPriceBotStatus()> managedBot_;
 
     mutable std::mutex mutex_;
     std::map<std::string, PriceCatalog> catalogs_;  // by publisher id
@@ -164,10 +184,17 @@ private:
     [[nodiscard]] const PriceCatalog* activeLocked() const;
     [[nodiscard]] const PriceCatalog* sourceCatalogLocked() const;
     [[nodiscard]] std::string unavailableReasonLocked() const;
+    [[nodiscard]] std::optional<std::string> acquisitionBlockedLocked(bool needed) const;
+    [[nodiscard]] bool hasCurrentIndependentLocked() const;
+    [[nodiscard]] ManagedPriceBotStatus managedBot() const;
+    // Stores a verified, authorized catalog unless it is older than the cached one of its publisher: whether it
+    // replaced the cached one, or nullopt with `error` set (rollback refused).
+    [[nodiscard]] std::optional<bool> adopt(const PriceCatalog& catalog, const PriceCatalogFiles& files,
+                                            const std::string& bundleBytes, std::string& error);
 };
 
 // The process's catalog store, shared by every estimate and refreshed by PriceCatalogService; rebuilt when
-// config.pricing changes.
+// config.pricing or the node publisher key (nodePublisherTrust) changes.
 [[nodiscard]] std::shared_ptr<PriceCatalogStore> sharedPriceCatalog();
 
 // Writes `files` (and the bundle's exact bytes, when given) as `publisherId`'s cached catalog under `cacheRoot`:

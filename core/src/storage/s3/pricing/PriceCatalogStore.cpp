@@ -4,6 +4,7 @@
 #include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "storage/s3/curl/helpers.hpp"
+#include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 
 #include <algorithm>
@@ -120,7 +121,9 @@ PriceCatalogStore::PriceCatalogStore(config::PricingConfig config)
         .cache_root = paths::getBackingPath() / "price-cache" / "catalogs",
         .clock = {},
         .hosted = pinnedPriceCatalogTrust(),
-        .independent = configuredPriceCatalogTrust(config.storage_rates_api)}) {}
+        .independent = configuredPriceCatalogTrust(config.storage_rates_api),
+        .own = nodePublisherTrust(),
+        .managed_bot = [] { return managedPriceBotStatus(); }}) {}
 
 PriceCatalogStore::PriceCatalogStore(config::PricingConfig config, PriceCatalogStoreDeps deps)
     : config_(std::move(config)),
@@ -128,7 +131,22 @@ PriceCatalogStore::PriceCatalogStore(config::PricingConfig config, PriceCatalogS
       cacheRoot_(std::move(deps.cache_root)),
       clock_(deps.clock ? std::move(deps.clock) : PriceClock{[] { return std::chrono::system_clock::now(); }}),
       hosted_(std::move(deps.hosted)),
-      independent_(std::move(deps.independent)) {}
+      independent_(std::move(deps.independent)),
+      own_(std::move(deps.own)),
+      managedBot_(std::move(deps.managed_bot)) {}
+
+std::string PriceCatalogStore::ownKeyId() const { return own_.key_ids.empty() ? std::string{} : own_.key_ids.front(); }
+
+ManagedPriceBotStatus PriceCatalogStore::managedBot() const { return managedBot_ ? managedBot_() : ManagedPriceBotStatus{}; }
+
+bool PriceCatalogStore::hasCurrentIndependentLocked() const {
+    const auto now = clock_();
+    for (const auto& [_, catalog] : catalogs_) {
+        if (catalog.origin != CatalogOrigin::Independent || !catalogOriginAuthorized(config_, catalog.origin)) continue;
+        if (const auto expires = catalog.expiresAt(); expires && now < *expires) return true;
+    }
+    return false;
+}
 
 PriceTime PriceCatalogStore::now() const { return clock_(); }
 
@@ -150,23 +168,36 @@ std::vector<PriceCatalogStore::ArtifactSource> PriceCatalogStore::artifactSource
     return sources;
 }
 
-std::optional<std::string> PriceCatalogStore::acquisitionBlocked(const bool needed) const {
+std::optional<std::string> PriceCatalogStore::acquisitionBlocked(const bool needed) {
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    return acquisitionBlockedLocked(needed);
+}
+
+std::optional<std::string> PriceCatalogStore::acquisitionBlockedLocked(const bool needed) const {
     if (auto blocker = pricingPolicyBlocker(config_)) return blocker;
     if (!needed) return std::string("no S3 upstream on this node needs prices");
-    if (!catalogOriginAuthorized(config_, remoteSourceOrigin(config_.storage_rates_api)))
-        return std::string(kNoIndependentSourceYetReason);
+    const auto origin = remoteSourceOrigin(config_.storage_rates_api);
+    if (!catalogOriginAuthorized(config_, origin))
+        return std::string("Full Sovereignty never uses the configured source, Vaulthalla Cloud's hosted catalog: this "
+                           "node's own price bot is its source");
     if (artifactSources().empty())
         return "the configured price source (" + config_.storage_rates_api.base_url +
                ") is Vaulthalla Cloud's, which Full Sovereignty never contacts";
     if (!sourceTrust().usable())
         return sourceTrust().error.empty() ? std::string("no price catalog signing key is trusted") : sourceTrust().error;
     if (!transport_) return std::string("no transport");
+    // Sovereignty with Cloud Fallback: the hosted catalog is fetched only while the node has no current catalog of its
+    // own, or its price bot is failing.
+    if (origin == CatalogOrigin::Hosted && hasCurrentIndependentLocked() && !managedPriceBotFailing(managedBot()))
+        return std::string("this node's own price bot provides current prices: the hosted catalog is fetched only "
+                           "while it cannot");
     return std::nullopt;
 }
 
 std::optional<PriceCatalog> PriceCatalogStore::verifyFiles(const PriceCatalogFiles& files, std::string& error) const {
     // The pinned set first: a hosted catalog stays hosted even under a configured copy of its key.
-    for (const auto* trust : {&hosted_, &independent_}) {
+    for (const auto* trust : {&hosted_, &independent_, &own_}) {
         if (!trust->usable()) continue;
         try {
             auto catalog = verifyPriceCatalogFiles(files, *trust);
@@ -228,9 +259,14 @@ const PriceCatalog* PriceCatalogStore::sourceCatalogLocked() const {
 }
 
 std::string PriceCatalogStore::unavailableReasonLocked() const {
-    if (auto blocked = acquisitionBlocked(true)) return "prices unavailable: " + *blocked;
-    if (!lastError_.empty()) return "prices unavailable: the last price catalog fetch failed (" + lastError_ + ")";
-    return "prices unavailable: the price catalog is being fetched in the background";
+    if (auto blocker = pricingPolicyBlocker(config_)) return "prices unavailable: " + *blocker;
+    const auto own = managedPriceBotUnavailableReason(managedBot());
+    // Full Sovereignty with the hosted catalog configured as the remote source: the node's own price bot is the source.
+    if (!catalogOriginAuthorized(config_, remoteSourceOrigin(config_.storage_rates_api))) return "prices unavailable: " + own;
+    if (auto blocked = acquisitionBlockedLocked(true)) return "prices unavailable: " + *blocked + "; " + own;
+    if (!lastError_.empty())
+        return "prices unavailable: the last price catalog fetch failed (" + lastError_ + "); " + own;
+    return "prices unavailable: the price catalog is being fetched in the background; " + own;
 }
 
 PriceCatalogProfileResult PriceCatalogStore::getProfile(const PriceProfileTarget& target, const bool refreshSoon) {
@@ -239,7 +275,7 @@ PriceCatalogProfileResult PriceCatalogStore::getProfile(const PriceProfileTarget
     {
         std::scoped_lock lock(mutex_);
         hydrateLocked();
-        const bool mayAcquire = !acquisitionBlocked(true);
+        const bool mayAcquire = !acquisitionBlockedLocked(true);
         if (refreshSoon && mayAcquire) {
             refreshRequested_ = true;
             wake = wake_;
@@ -334,35 +370,18 @@ PriceCatalogRefreshResult PriceCatalogStore::refresh(const bool needed) {
             continue;
         }
 
-        bool same = false;
-        {
-            std::scoped_lock lock(mutex_);
-            if (const auto cached = catalogs_.find(catalog.publisher_id); cached != catalogs_.end()) {
-                if (catalogOlderThan(catalog, cached->second)) {
-                    fail("refused an older catalog (generated " + catalog.generated_at + ", version " +
-                         catalog.catalog_version + ") than the cached one of the same publisher (generated " +
-                         cached->second.generated_at + ", version " + cached->second.catalog_version + ")");
-                    continue;
-                }
-                same = !catalogOlderThan(cached->second, catalog);
-            }
-        }
-
-        if (!same) {
-            try {
-                writePriceCatalogCache(cacheRoot_, catalog.publisher_id, files, reply.body);
-            } catch (const std::exception& e) {
-                log::Registry::storage()->warn("[PriceCatalog] Could not cache the price catalog under {}: {}",
-                                               cacheRoot_.string(), e.what());
-            }
+        std::string refused;
+        const auto changed = adopt(catalog, files, reply.body, refused);
+        if (!changed) {
+            fail(refused);
+            continue;
         }
 
         std::scoped_lock lock(mutex_);
-        if (!same) catalogs_[catalog.publisher_id] = catalog;
         lastError_.clear();
         auto result = std::move(failure);
         result.ok = true;
-        result.changed = !same;
+        result.changed = *changed;
         result.error.clear();
         result.source = source.label;
         result.catalog = std::move(catalog);
@@ -373,6 +392,72 @@ PriceCatalogRefreshResult PriceCatalogStore::refresh(const bool needed) {
     std::scoped_lock lock(mutex_);
     lastError_ = failure.error;
     return failure;
+}
+
+std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const PriceCatalogFiles& files,
+                                             const std::string& bundleBytes, std::string& error) {
+    bool same = false;
+    {
+        std::scoped_lock lock(mutex_);
+        if (const auto cached = catalogs_.find(catalog.publisher_id); cached != catalogs_.end()) {
+            if (catalogOlderThan(catalog, cached->second)) {
+                error = "refused an older catalog (generated " + catalog.generated_at + ", version " +
+                        catalog.catalog_version + ") than the cached one of the same publisher (generated " +
+                        cached->second.generated_at + ", version " + cached->second.catalog_version + ")";
+                return std::nullopt;
+            }
+            same = !catalogOlderThan(cached->second, catalog);
+        }
+    }
+    if (!same) {
+        try {
+            writePriceCatalogCache(cacheRoot_, catalog.publisher_id, files, bundleBytes);
+        } catch (const std::exception& e) {
+            log::Registry::storage()->warn("[PriceCatalog] Could not cache the price catalog under {}: {}",
+                                           cacheRoot_.string(), e.what());
+        }
+        std::scoped_lock lock(mutex_);
+        catalogs_[catalog.publisher_id] = catalog;
+    }
+    return !same;
+}
+
+PriceCatalogRefreshResult PriceCatalogStore::acceptOwnCatalog(const std::string& bundleBytes) {
+    PriceCatalogRefreshResult out;
+    out.source = kCatalogSourceManaged;
+    if (auto blocker = pricingPolicyBlocker(config_)) {
+        out.error = *blocker;
+        return out;
+    }
+    if (!own_.usable()) {
+        out.error = "this node's price catalog publisher key is not loaded";
+        return out;
+    }
+    if (bundleBytes.size() > kPriceCatalogBundleMaxBytes) {
+        out.error = "price catalog bundle larger than " + std::to_string(kPriceCatalogBundleMaxBytes) + " bytes";
+        return out;
+    }
+    {
+        std::scoped_lock lock(mutex_);
+        hydrateLocked();
+    }
+    PriceCatalogFiles files;
+    PriceCatalog catalog;
+    try {
+        files = unpackPriceCatalogBundle(bundleBytes);
+        catalog = verifyPriceCatalogFiles(files, own_);
+    } catch (const std::exception& e) {
+        out.error = e.what();
+        return out;
+    }
+    catalog.origin = CatalogOrigin::Independent;
+    catalog.source = kCatalogSourceManaged;
+    const auto changed = adopt(catalog, files, bundleBytes, out.error);
+    if (!changed) return out;
+    out.ok = true;
+    out.changed = *changed;
+    out.catalog = std::move(catalog);
+    return out;
 }
 
 PriceTime PriceCatalogStore::refreshDueAt(const std::chrono::seconds interval, const std::chrono::seconds expiryMargin) {
@@ -422,12 +507,13 @@ PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
     out.source_origin = remoteSourceOrigin(config_.storage_rates_api);
     const auto sources = artifactSources();
     out.source_url = sources.empty() ? std::string{} : sources.front().base_url + "/" + kPriceCatalogBundlePath;
-    const auto blocked = acquisitionBlocked(hasS3Upstream);
-    out.acquisition_active = !blocked;
-    out.acquisition_blocked = blocked.value_or("");
+    out.managed_bot = managedBot();
 
     std::scoped_lock lock(mutex_);
     hydrateLocked();
+    const auto blocked = acquisitionBlockedLocked(hasS3Upstream);
+    out.acquisition_active = !blocked;
+    out.acquisition_blocked = blocked.value_or("");
     if (lastAttemptAt_) out.last_attempt_at = pcsIso(*lastAttemptAt_);
     out.last_error = lastError_;
     const auto* active = activeLocked();
@@ -482,7 +568,10 @@ std::shared_ptr<PriceCatalogStore> sharedPriceCatalog() {
     static std::shared_ptr<PriceCatalogStore> store;
     const auto config = config::Registry::get().pricing;
     std::scoped_lock lock(mutex);
-    if (!store || store->config() != config) store = std::make_shared<PriceCatalogStore>(config);
+    const auto own = nodePublisherTrust();
+    const auto ownKey = own.key_ids.empty() ? std::string{} : own.key_ids.front();
+    if (!store || store->config() != config || store->ownKeyId() != ownKey)
+        store = std::make_shared<PriceCatalogStore>(config);
     return store;
 }
 

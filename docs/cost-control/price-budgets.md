@@ -92,7 +92,7 @@ Every catalog the server uses has a verified signature; there is no unverified c
 Choosing a pricing source turns on no budget, and a missing catalog never turns a configured budget off. When a budgeted operation (a sync run, a remote read, an S3 gateway request, a remote attach) can't be priced, each policy that applies to it does this:
 
 ::docs-table[Budget behaviour without current prices]{kind="generic"}
-| Mode | Current prices | Stale prices | Unavailable (no source chosen, no authorized catalog, nothing fetched yet) | Pricing administratively disabled |
+| Mode | Current prices | Stale prices | Unavailable (no source chosen, no authorized catalog, nothing fetched or published yet) | Pricing administratively disabled |
 | --- | --- | --- | --- | --- |
 | `off` | Not evaluated. | Not evaluated. | Not evaluated. | Not evaluated. |
 | `report` | Recorded. | Proceeds; recorded as a warning that the budget can't be evaluated, unless `--allow-stale-catalog` and the age limit let it be priced. | Proceeds; recorded as a warning that the budget can't be evaluated, with the reason. | Same as unavailable. |

@@ -932,6 +932,7 @@ DashboardCardSummary dashboardOverviewBuildPricingCatalog(const DashboardOvervie
         dashboardOverviewAddIssue(card, "system.pricing.catalog", "warning", "Pricing catalog health affects budget enforcement.", "catalog_issues");
     addPricingSourceFinding(card, vh::storage::s3::pricing::pricingSourceDecisionNeeded(
                                       vh::config::Registry::get().pricing, vh::storage::s3::pricing::nodeHasPricedUpstream()));
+    addManagedPriceBotFindings(card, vh::storage::s3::pricing::managedPriceBotStatus());
     return card;
 }
 
@@ -1321,6 +1322,31 @@ void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeed
                               "A pricing source has not been chosen: this server has S3 storage and makes no price "
                               "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s3::pricing::ManagedPriceBotStatus& bot) {
+    if (!bot.supported || !bot.needed) return;
+    const auto before = card.warnings.size();
+    const bool cannotRun = bot.state == "not_installed" ||
+                           (bot.state == "refused" && bot.refusal != "configuration") || !bot.upgrade_refused.empty();
+    if (cannotRun) {
+        const auto why = bot.state == "not_installed" || bot.state == "refused" ? bot.reason : bot.upgrade_refused;
+        dashboardOverviewAddIssue(card, "system.pricing.price_bot_unavailable", "warning",
+                                  "This server's own price bot cannot run" + (why.empty() ? std::string{} : ": " + why) +
+                                      ". Under Full Sovereignty this server has no prices until it can.");
+    }
+    if (bot.crash_finding)
+        dashboardOverviewAddIssue(card, "system.pricing.price_bot_crashing", "warning",
+                                  "This server's own price bot has crashed " + std::to_string(bot.consecutive_crashes) +
+                                      " times in a row" + (bot.reason.empty() ? std::string{} : " (" + bot.reason + ")") +
+                                      "; it is restarted after a growing delay.");
+    if (bot.state == "refused" && bot.refusal == "configuration")
+        dashboardOverviewAddIssue(card, "system.pricing.price_bot_config_refused", "warning",
+                                  "This server's own price bot refused its configuration (exit 78) and is not "
+                                  "restarted until the executable or its configuration changes.");
+    if (card.warnings.size() != before &&
+        (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown"))
+        card.severity = "warning";
 }
 
 }

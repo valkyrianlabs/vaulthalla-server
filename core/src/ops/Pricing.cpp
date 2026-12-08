@@ -276,6 +276,40 @@ namespace {
 
 nlohmann::json pricingNullIfEmpty(const std::string& value) { return value.empty() ? nlohmann::json(nullptr) : nlohmann::json(value); }
 
+nlohmann::json pricingOptionalTime(const std::optional<budget::PriceTime>& t) {
+    return t ? nlohmann::json(budget::formatPriceCatalogTime(*t)) : nlohmann::json(nullptr);
+}
+
+nlohmann::json pricingManagedBotJson(const budget::ManagedPriceBotStatus& b) {
+    nlohmann::json lastExit = nullptr;
+    if (b.last_exit) {
+        lastExit = {{"code", b.last_exit->code ? nlohmann::json(*b.last_exit->code) : nlohmann::json(nullptr)},
+                    {"signal", b.last_exit->signal ? nlohmann::json(*b.last_exit->signal) : nlohmann::json(nullptr)},
+                    {"description", budget::describePriceBotExit(*b.last_exit)},
+                    {"at", pricingOptionalTime(b.last_exit_at)},
+                    {"requested", b.last_exit_requested}};
+    }
+    return {{"state", b.state},
+            {"reason", pricingNullIfEmpty(b.reason)},
+            {"refusal", pricingNullIfEmpty(b.refusal)},
+            {"supported", b.supported},
+            {"needed", b.needed},
+            {"executable", b.executable},
+            {"version", pricingNullIfEmpty(b.version)},
+            {"contract", b.contract ? nlohmann::json(*b.contract) : nlohmann::json(nullptr)},
+            {"bundle", pricingNullIfEmpty(b.bundle)},
+            {"commit", b.commit ? nlohmann::json(*b.commit) : nlohmann::json(nullptr)},
+            {"pid", b.pid ? nlohmann::json(*b.pid) : nlohmann::json(nullptr)},
+            {"health_status", pricingNullIfEmpty(b.health_status)},
+            {"last_publish_at", pricingOptionalTime(b.last_publish_at)},
+            {"last_exit", lastExit},
+            {"next_start_at", pricingOptionalTime(b.next_start_at)},
+            {"consecutive_crashes", b.consecutive_crashes},
+            {"providers", b.providers},
+            {"upgrade_refused", pricingNullIfEmpty(b.upgrade_refused)},
+            {"publish_error", pricingNullIfEmpty(b.publish_error)}};
+}
+
 nlohmann::json pricingCachedJson(const budget::PriceCachedCatalogStatus& c) {
     return {{"publisher_id", c.publisher_id},
             {"origin", budget::toString(c.origin)},
@@ -316,7 +350,8 @@ nlohmann::json toJson(const budget::PriceSourceStatus& status) {
                              {"last_error", pricingNullIfEmpty(status.last_error)}}},
             {"active_catalog", active},
             {"providers", providers},
-            {"cached_catalogs", cached}};
+            {"cached_catalogs", cached},
+            {"managed_bot", pricingManagedBotJson(status.managed_bot)}};
 }
 
 }

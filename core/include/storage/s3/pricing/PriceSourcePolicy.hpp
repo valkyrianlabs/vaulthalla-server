@@ -19,12 +19,8 @@ namespace vh::storage::s3::pricing {
 inline constexpr std::string_view kPricingDisabledReason =
     "pricing is administratively disabled (pricing.enabled: false)";
 inline constexpr std::string_view kPricingSourceUndecidedReason =
-    "a pricing source has not been chosen (vh pricing source set sovereign|cloud-fallback, or the console's "
-    "Settings > Price catalog)";
-// INTERIM: Full Sovereignty with no independent publisher configured. The next change (the node's own supervised
-// scraper) removes this message: keep it here and nowhere else.
-inline constexpr std::string_view kNoIndependentSourceYetReason =
-    "no independent price source is available on this node yet";
+    "a pricing source has not been chosen (vh pricing source set sovereign|cloud-fallback, the console's "
+    "Settings > Price catalog, or Vaulthalla Desktop's Cost > Price Catalog)";
 
 // "undecided" | "sovereign" | "sovereign_with_cloud_fallback" (status and ws spelling; config.yaml leaves undecided unset).
 [[nodiscard]] std::string pricingPolicyName(config::PricingSourcePolicy policy);
@@ -40,7 +36,8 @@ inline constexpr std::string_view kNoIndependentSourceYetReason =
 // The reason no catalog may be used at all under `pricing` (disabled, undecided), or nullopt.
 [[nodiscard]] std::optional<std::string> pricingPolicyBlocker(const config::PricingConfig& pricing);
 
-// The origin of the configured remote source: independent when it has a configured key, hosted otherwise.
+// The origin of the configured remote source: independent when it has a configured key, hosted otherwise. (The node's
+// own price bot is not a remote source: its catalogs are independent, verified under the node publisher key.)
 [[nodiscard]] CatalogOrigin remoteSourceOrigin(const config::StorageRatesApiConfig& api);
 
 // Whether `url` is Vaulthalla Cloud's (a host under vaulthalla.cloud): Full Sovereignty never contacts one, whatever
@@ -59,8 +56,8 @@ struct CatalogFreshness {
 };
 
 // The freshest of several authorized catalogs: newest prices (retrieved_at), not newest publication; ties (and two
-// unknowns) by generated_at; an unknown time loses to any known one; then the first. nullopt for none. The next
-// changes add the node's own scraper and peers' catalogs as candidates.
+// unknowns) by generated_at; an unknown time loses to any known one; then the first. nullopt for none. The node's own
+// price bot's catalog is one candidate like any other.
 [[nodiscard]] std::optional<std::size_t> selectFreshestCatalog(std::span<const CatalogFreshness> candidates);
 
 // Rollback: whether `candidate` is older than `cached` from the same publisher (generated_at, then catalog_version).

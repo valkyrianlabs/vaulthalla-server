@@ -1,5 +1,7 @@
 #pragma once
 
+#include "storage/s3/pricing/PriceBotSupervisor.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -133,6 +135,15 @@ private:
 // (storage::s3::pricing::pricingSourceDecisionNeeded). Raises it, and the card's severity, when `decisionNeeded`.
 inline constexpr const char* kPricingSourceUndecidedFinding = "system.pricing.source_undecided";
 void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
+
+// Health classes for this node's own price bot (#547 change 4), on the price catalog card, raised only while it is
+// needed and where it can run (never on macOS):
+//   system.pricing.price_bot_unavailable    the executable is missing, untrusted or incompatible (including a replaced
+//                                           one that cannot run while the old one is kept), it refused its arguments,
+//                                           or the node publisher key cannot be read;
+//   system.pricing.price_bot_crashing       crash_finding: repeated crashes in a row;
+//   system.pricing.price_bot_config_refused it exited 78 (configuration) and is not restarted until something changes.
+void addManagedPriceBotFindings(DashboardCardSummary& card, const storage::s3::pricing::ManagedPriceBotStatus& bot);
 
 // Metric tones the dashboard cards share (exposed for tests). A value that was not measured is "unknown", never
 // "healthy": stats never fake health.

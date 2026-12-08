@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '84a8c1fbb89a490ac440dd421df02ae2ab3a3247c4cf27a81182e1c34cb1b48f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '5d0d7c528016012b85ff31ce2d0d9125602432f664febdbae84173eacd968403'
+export const WS_MODELS_HASH = 'ab3d0f8e8e8e1ad3c4ee2de410d9a2e1659b346eded8cf72b3b3e53ebc8d861f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1496,6 +1496,36 @@ export interface WsModels {
     storage_rates_api: WsModels['StorageRatesApiConfig']
   }
   /**
+   * This node's own price source (ops/Pricing.cpp): the vaulthalla-price-bot executable, run by the server as
+   * a supervised child while pricing is enabled, a source is chosen and an S3 upstream needs prices. Unknown
+   * values are null.
+   */
+  'PricingManagedBot': {
+    state: 'not_installed' | 'not_needed' | 'starting' | 'running' | 'backing_off' | 'refused'
+    reason: string | null
+    refusal: 'untrusted' | 'contract' | 'usage' | 'configuration' | 'key' | null
+    supported: boolean
+    needed: boolean
+    executable: string
+    version: string | null
+    contract: number | null
+    bundle: string | null
+    commit: string | null
+    pid: number | null
+    health_status: string | null
+    last_publish_at: string | null
+    last_exit: WsModels['PricingManagedBotExit'] | null
+    next_start_at: string | null
+    consecutive_crashes: number
+    providers: string[]
+    upgrade_refused: string | null
+    publish_error: string | null
+  }
+  /**
+   * How this node's price bot last ended (ops/Pricing.cpp).
+   */
+  'PricingManagedBotExit': { code: number | null; signal: number | null; description: string; at: string | null; requested: boolean }
+  /**
    * One provider of the active catalog (ops/Pricing.cpp).
    */
   'PricingProviderStatus': { provider: string; confirmed_at: string | null; last_check_failed: boolean; failing_since: string | null }
@@ -1530,6 +1560,7 @@ export interface WsModels {
     active_catalog: WsModels['PricingActiveCatalog'] | null
     providers: WsModels['PricingProviderStatus'][]
     cached_catalogs: WsModels['PricingCachedCatalog'][]
+    managed_bot: WsModels['PricingManagedBot']
   }
   /**
    * A user's public identity (identities::to_public_json, core/src/identities/User.cpp).

@@ -4,6 +4,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
+#include "storage/s3/pricing/PriceBotService.hpp"
 #include "storage/s3/pricing/PriceCatalogRefresher.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
@@ -43,9 +44,14 @@ bool nodeHasPricedUpstream() {
     return !upstreamPriceTargets(subjects).empty();
 }
 
-void notifyPricingConfigChanged() {
+void wakePriceCatalogService() {
     std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
     if (gRunningPriceCatalogService) gRunningPriceCatalogService->wakeNow();
+}
+
+void notifyPricingConfigChanged() {
+    wakePriceCatalogService();
+    wakePriceBotService();
 }
 
 std::vector<PriceProfileTarget> upstreamPriceTargets(const std::span<const PriceSubject> subjects) {

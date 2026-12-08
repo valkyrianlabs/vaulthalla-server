@@ -106,10 +106,21 @@ to.
 | `system.pricing.critical_alerts` | Critical budget alerts are waiting | error | Cost control |
 | `system.pricing.catalog` | The price catalog needs attention | warning | Cost control |
 | `system.pricing.source_undecided` | A pricing source has not been chosen | warning | Settings › Price catalog |
+| `system.pricing.price_bot_unavailable` | This server's own price bot cannot run | warning | Settings › Price catalog |
+| `system.pricing.price_bot_crashing` | This server's own price bot keeps crashing | warning | Settings › Price catalog |
+| `system.pricing.price_bot_config_refused` | This server's own price bot refused its configuration | warning | Settings › Price catalog |
 | `system.pricing.pending_overrides` | Budget override requests are waiting | warning | Cost control |
 
 `system.pricing.source_undecided` appears once per server while it has S3 storage and no
 [pricing source](/reference/configuration#pricing-source) is chosen; it clears when you choose one or turn pricing off.
+
+The three price bot findings concern [the server's own price bot](/reference/configuration#managed-price-bot)
+and appear only while it is needed (pricing enabled, a source chosen, an S3 vault priced) and never on macOS:
+`price_bot_unavailable` when `vaulthalla-price-bot` is missing, not owned by root or writable by others, speaks another
+runtime contract (including an upgraded executable that cannot run, while the old one is kept), refused its arguments,
+or the server's price signing key cannot be read; `price_bot_crashing` after three crashes in a row (it keeps being
+restarted after a growing delay); `price_bot_config_refused` when it exited with a configuration error and waits for
+the executable or its configuration to change. `vh pricing status` gives the reason.
 
 `system.operations.active_work` is normal work, not a fault. For what to do next, see
 [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),

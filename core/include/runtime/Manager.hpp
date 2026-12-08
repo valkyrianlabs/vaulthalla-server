@@ -32,7 +32,7 @@ namespace vh::notifications { class OperatorEmailService; }
 namespace vh::stats { class SnapshotService; }
 namespace vh::cloud { class StorageService; class RelayService; }
 namespace vh::peer { class LinkService; }
-namespace vh::storage::s3::pricing { class PriceCatalogService; }
+namespace vh::storage::s3::pricing { class PriceCatalogService; class PriceBotService; }
 
 namespace vh::runtime {
 
@@ -109,6 +109,7 @@ private:
     std::shared_ptr<peer::LinkService> peerLinkService;
     std::shared_ptr<stats::SnapshotService> statsSnapshotService;
     std::shared_ptr<storage::s3::pricing::PriceCatalogService> priceCatalogService;
+    std::shared_ptr<storage::s3::pricing::PriceBotService> priceBotService;
     std::shared_ptr<notifications::OperatorEmailService> operatorEmailService;
     std::shared_ptr<sync::events::Service> upstreamEventService;
     std::shared_ptr<audit::Trail> auditTrail;

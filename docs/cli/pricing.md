@@ -43,8 +43,9 @@ vh pricing budget ledger --limit 100
 ## `vh pricing source`
 
 `vh pricing source` (or `vh pricing source show`) prints the policy. `vh pricing source set` takes `sovereign` (Full
-Sovereignty: only price sources inside your trusted network, nothing from Vaulthalla Cloud) or `cloud-fallback`
-(Sovereignty with Cloud Fallback: Vaulthalla Cloud's signed price catalog is an additional source). Super admins only.
+Sovereignty: this server's own price bot and independent publishers you configure, nothing from Vaulthalla Cloud) or
+`cloud-fallback` (Sovereignty with Cloud Fallback: Vaulthalla Cloud's signed price catalog as well, fetched while this
+server has no current prices of its own). Super admins only.
 Choosing a source turns on no budget and no enforcement. Agents (MCP) cannot set it.
 
 ::docs-table[vh pricing source]{#vh-pricing-source-commands kind="commands" from="cli:pricing source" complete}
@@ -65,7 +66,10 @@ Prints the source policy, whether pricing is administratively disabled, whether 
 (or why not), the last fetch, the active catalog (its publisher's key id and origin, `hosted` or `independent`, when it
 was published and when it expires), each provider's last confirmed prices and whether its last check failed, every
 cached catalog and whether the policy permits it, and the plain state: `current`, `stale` or `unavailable`, with the
-reason.
+reason. Its last section is this server's own price bot ([Managed Price Bot](/reference/configuration#managed-price-bot)):
+its state (`not_installed`, `not_needed`, `starting`, `running`, `backing_off` or `refused`, with the reason), version
+and runtime contract, process id, the providers it covers, its last publish, how it last exited and when it is started
+again.
 
 ## `vh pricing budget`
 

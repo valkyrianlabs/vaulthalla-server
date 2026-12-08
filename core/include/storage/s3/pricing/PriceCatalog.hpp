@@ -16,16 +16,20 @@ namespace vh::storage::s3::pricing {
 inline constexpr const char* kCatalogSourceApi = "api";
 inline constexpr const char* kCatalogSourceFallback = "fallback";
 inline constexpr const char* kCatalogSourceDiskCache = "disk-cache";
+inline constexpr const char* kCatalogSourceManaged = "price-bot";  // this node's own managed price bot
 
 using PriceTime = std::chrono::system_clock::time_point;
 using PriceClock = std::function<PriceTime()>;
 
 // "2026-12-12T12:30:00Z" (UTC, as the price bot writes it). nullopt for anything else.
 [[nodiscard]] std::optional<PriceTime> parsePriceCatalogTime(const std::string& value);
+// The same form, whole seconds.
+[[nodiscard]] std::string formatPriceCatalogTime(PriceTime time);
 
 // Who published a catalog, by the trust its manifest verified under (#547). Hosted: the pinned keys of Vaulthalla
-// Cloud's price bot. Independent: a publisher of the operator's own (today the configured key; the node's own scraper
-// and its peers' scrapers in the next changes). Never read from the catalog itself: decided by which key verified it.
+// Cloud's price bot. Independent: a publisher of the operator's own (the configured key, and the node's own managed
+// price bot under the node publisher key; peers' price bots in a later change). Never read from the catalog itself:
+// decided by which key verified it.
 enum class CatalogOrigin { Hosted, Independent };
 
 [[nodiscard]] std::string toString(CatalogOrigin origin);  // "hosted" | "independent"

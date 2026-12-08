@@ -23,6 +23,15 @@ std::optional<PriceTime> parsePriceCatalogTime(const std::string& value) {
     return std::chrono::system_clock::from_time_t(timegm(&tm));
 }
 
+std::string formatPriceCatalogTime(const PriceTime time) {
+    const auto secs = std::chrono::system_clock::to_time_t(time);
+    std::tm tm{};
+    gmtime_r(&secs, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buf;
+}
+
 std::string toString(const CatalogOrigin origin) {
     return origin == CatalogOrigin::Independent ? "independent" : "hosted";
 }

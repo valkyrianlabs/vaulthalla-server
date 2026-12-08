@@ -85,7 +85,7 @@ a service after 500ms. Start order:
 
 ```
 FUSE → IdentityWatcher → SyncController → UpstreamEventService → DBJanitor → VaultRetentionService →
-PriceCatalogService → LogRotationService → StatsSnapshotService → OperatorEmailService → ConnectionLifecycleManager → ProtocolService →
+PriceCatalogService → PriceBotSupervisor → LogRotationService → StatsSnapshotService → OperatorEmailService → ConnectionLifecycleManager → ProtocolService →
 DeviceServer → CloudRelayService → S3GatewayService (+ ShellServer)
 ```
 
@@ -2448,16 +2448,46 @@ stage "Copy And Delete")
   SPKI (`priceKeyId`). **Authorization is applied at use** (`PriceCatalogStore::activeLocked`): only authorized cached
   catalogs are candidates, the freshest wins (`selectFreshestCatalog`: oldest provider `retrieved_at` per catalog,
   newest wins, ties by `generated_at`). Full Sovereignty never contacts a `*.vaulthalla.cloud` URL
-  (`isVaulthallaCloudUrl`) and refuses a catalog signed by a pinned key even under a configured copy of it. INTERIM
-  until the supervised local scraper: Full Sovereignty without a configured key has no source and says
-  `kNoIndependentSourceYetReason` (one constant: remove it there).
+  (`isVaulthallaCloudUrl`) and refuses a catalog signed by a pinned key even under a configured copy of it. Under Full
+  Sovereignty with the hosted source configured, the node's own price bot is the source: unavailable reasons describe
+  its state (`managedPriceBotUnavailableReason`).
+- **The node's own price bot** (#547 change 4, `PriceBotSupervisor.hpp`, `PriceBotHost.hpp`, `PriceBotService.hpp`,
+  `NodePublisherKey.hpp`): runtime service `PriceBotSupervisor` (after `PriceCatalogService`) runs
+  `/usr/bin/vaulthalla-price-bot run` (Debian package `vaulthalla-price-bot`; its side is the price bot
+  repo's `docs/runtime-contract.md`, contract 1) as a child while `pricing.enabled`, a policy is chosen and
+  `nodeHasPricedUpstream()`; stopped otherwise; an install or upgrade never starts it. `PriceBotSupervisor` is a pure
+  state machine (injected `PriceBotHost`, explicit `now`): `contract` checked once per executable identity (dev, inode,
+  size, mtime) and required to be contract 1 / bundle 1.x / has `run`; key (`PriceBotHost::signingKey`) and 0700 dirs
+  `<backing>/price-bot/{state,public}`; env exactly `PRICE_BOT_{STATE_DIR,PUBLIC_DIR,PROVIDERS,REFRESH_INTERVAL,
+  SIGNING_PRIVATE_KEY_FD=3}` (providers = this node's upstreams' only; a change restarts it). Exits: crash or
+  unrequested 0 → backoff 5 s doubling to 10 min (reset after a 10-min healthy run; 3 in a row = crash finding); 64/78
+  refused until the executable identity or the env/key fingerprint changes; 75 → 5 min. Hang: own-pid `health.json`
+  `updated_at` (or the start) older than 24 h + 3 h → SIGTERM, SIGKILL after 10 s, crash path. Replaced executable
+  while running: compatible → graceful restart; incompatible → `upgrade_refused`, child kept, no loop. Shutdown:
+  SIGTERM, 10 s, SIGKILL. `PriceBotProcessHost`: fork/exec like preview::derive::Runner (setsid, PDEATHSIG SIGKILL +
+  NO_NEW_PRIVS via `platform::child::armChild`, fds 0=/dev/null 1/2=the server's 3=key pipe, no shell, cleared env),
+  trust = `Runner::helperTrustProblem`; macOS probe = Missing (`supported` false, no findings). The key: Ed25519 seed
+  generated with `EVP_PKEY_Q_keygen` on first need, sealed by `crypto::secrets::KeyProvider` slot
+  `price_catalog_publisher` (`test_` in test mode), loaded (never created) at service start; an existing unreadable
+  one is reported (`refused: key`), never replaced; PKCS#8 PEM written whole into a pipe closed before fork. Trust:
+  `setNodePublisherTrust` → `PriceCatalogStoreDeps::own` (origin `independent`; `sharedPriceCatalog()` rebuilds when the
+  key id changes). Each new `current` release is read (`readPublishedBundle`, 16 MiB) and handed to
+  `PriceCatalogStore::acceptOwnCatalog` (verified under `own` only, rollback refused, `writePriceCatalogCache`, source
+  `price-bot`), once per release. Cloud fallback: `acquisitionBlockedLocked` blocks the hosted fetch while an authorized
+  independent catalog is unexpired and `!managedPriceBotFailing` (failing = not running/starting, or health
+  `failing`); the service wakes `PriceCatalogService` (`wakePriceCatalogService`) when that flips.
+  `notifyPricingConfigChanged` wakes both services. Status: `managedPriceBotStatus()` (process-wide, published each
+  tick) → `PriceSourceStatus::managed_bot` → ws `pricing.status.managed_bot` (`PricingManagedBot`), `vh pricing
+  status`, console Settings line. Opt-in boundary test: `VH_TEST_PRICE_BOT_BINARY=<built bot>
+  build/core/vh_unit_tests --gtest_filter='PriceBotRealBoundary*'` (run the binary directly: run_unit.sh clears the
+  environment).
 - Core: `PriceCatalogStore` holds one verified catalog per publisher in memory, mirrored under
   `<backing path>/price-cache/catalogs/<publisher id>/<generation>/` (verified files + the bundle's exact bytes,
   `catalog.bundle.json`; `current` names the generation and is replaced atomically last: `writePriceCatalogCache`), and
   re-verified when loaded (every listed profile present, nothing unlisted). Lookups (`getProfile`) never touch the
   network. `PriceCatalogService` (runtime service, own thread) runs `PriceCatalogRefresher::tick(store, needed, now)`
   (`needed` = `nodeHasPricedUpstream()`): nothing while `acquisitionBlocked(needed)` (disabled, undecided, no upstream,
-  source not authorized, no key); otherwise fetch when due (the source's catalog 24 h old, or within 12 h of its first
+  source not authorized, no key, hosted not needed as a fallback); otherwise fetch when due (the source's catalog 24 h old, or within 12 h of its first
   expiry), never while backing off (5 min doubling to 6 h after a failed or fruitless fetch). A bundle over 16 MiB, one
   that fails verification, an unauthorized one, or one older than the cached catalog of the same publisher
   (`catalogOlderThan`: `generated_at`, then `catalog_version`) is refused and the cache is untouched; re-fetching never

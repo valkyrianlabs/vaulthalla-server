@@ -9,6 +9,7 @@ import { formatDateTime } from '@/lib/format'
 import { PricingSourceChoice } from '@/features/pricing/PricingSourceChoice'
 import {
   choiceOf,
+  managedBotLine,
   PRICING_SOURCE_COPY,
   setPricingSource,
   statusLine,
@@ -25,6 +26,10 @@ const StatusFacts = ({ status }: { status: PricingSourceStatus }) => (
     <p className="flex flex-wrap items-center gap-2">
       <Badge tone={status.state === 'current' ? 'ok' : 'warn'}>{status.state}</Badge>
       <span className="text-fg-muted">{statusLine(status)}</span>
+    </p>
+    <p className="text-fg-subtle text-xs" data-testid="pricing-managed-bot">
+      {managedBotLine(status.managed_bot)}
+      {status.managed_bot.last_publish_at ? ` Last published ${when(status.managed_bot.last_publish_at)}.` : ''}
     </p>
     {status.disabled ?
       <p className="text-fg-subtle text-xs">Pricing is administratively disabled (pricing.enabled: false) in config.yaml.</p>

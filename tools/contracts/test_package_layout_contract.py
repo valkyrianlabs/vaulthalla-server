@@ -58,6 +58,14 @@ class PackageLayoutContractTests(unittest.TestCase):
         self.assertIn('LEGACY_SOURCE_LINE="deb [arch=${REPO_ARCH} signed-by=/usr/share/keyrings/vaulthalla.gpg] '
                       'https://apt.vaulthalla.sh ${REPO_DIST} ${REPO_COMPONENT}"', install_sh)
 
+    def test_maintainer_scripts_leave_the_price_bot_alone(self) -> None:
+        # The server runs vaulthalla-price-bot as its own supervised child (#547) and decides when it runs: installing
+        # or upgrading either package starts, enables and restarts nothing, so no maintainer script may start, stop or
+        # configure it.
+        for script in ("preinst", "postinst", "prerm", "postrm"):
+            self.assertNotIn("price-bot", self._read(f"debian/{script}"), script)
+            self.assertNotIn("price_bot", self._read(f"debian/{script}"), script)
+
     def test_nodejs_dependency_stays_installable_on_noble(self) -> None:
         # Next 16 wants >= 20.9, but noble ships 18.19; a version constraint would make
         # the package uninstallable there. Documented in README.Debian instead.
