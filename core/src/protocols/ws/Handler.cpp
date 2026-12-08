@@ -473,6 +473,9 @@ void Handler::registerPricingHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("pricing.budget.override.list", &handler::Pricing::overrideList);
     r->registerPayload("pricing.notifications.list", &handler::Pricing::notificationsList);
     r->registerPayload("pricing.notifications.ack", &handler::Pricing::notificationsAck);
+    r->registerSessionOnlyHandler("pricing.source.get", &handler::Pricing::sourceGet);
+    r->registerPayload("pricing.source.set", &handler::Pricing::sourceSet);
+    r->registerSessionOnlyHandler("pricing.status", &handler::Pricing::sourceStatus);
 }
 
 void Handler::registerS3GatewayHandlers(const std::shared_ptr<Router>& r) {

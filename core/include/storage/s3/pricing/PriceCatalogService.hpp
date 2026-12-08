@@ -12,16 +12,28 @@
 namespace vh::storage::s3::pricing {
 
 // The price catalog targets of these upstreams: one per provider/region/storage class that has a catalog profile.
-// Empty for a node with no S3 upstream, which then never contacts the price source.
+// Empty for a node with no S3 upstream, which then never contacts a price source. Only whether it is empty decides
+// anything: the request is the same bundle for every node.
 [[nodiscard]] std::vector<PriceProfileTarget> upstreamPriceTargets(std::span<const PriceSubject> subjects);
 
+// The running daemon's S3 upstreams (cloud engines with a provider profile). Empty outside the daemon.
+[[nodiscard]] std::vector<PriceSubject> nodePriceSubjects();
+// Whether this node has an S3 upstream that pricing covers (the acquisition need, the health finding).
+[[nodiscard]] bool nodeHasPricedUpstream();
+
+// After pricing settings change (ops::config): wakes the running service so a new policy applies at once.
+void notifyPricingConfigChanged();
+
 // Keeps the shared price catalog current on a thread of its own (PriceCatalogRefresher decides when), so no FUSE
-// request, database connection or request thread ever waits on the network for prices. Wakes early when a lookup
-// asks for a profile the catalog lacks or for a refresh.
+// request, database connection or request thread ever waits on the network for prices. Idle (no request, no
+// acquisition) while pricing is administratively disabled, the source policy is undecided or nothing needs prices.
+// Wakes early when a lookup asks for a refresh or the pricing settings change.
 class PriceCatalogService final : public concurrency::AsyncService {
 public:
     PriceCatalogService();
     ~PriceCatalogService() override;
+
+    void wakeNow();
 
 protected:
     void runLoop() override;

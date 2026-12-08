@@ -128,6 +128,12 @@ private:
     static DashboardOverview build(const DashboardOverviewRequest& request, bool full);
 };
 
+// Health class system.pricing.source_undecided (#547), on the price catalog card: one finding per node while no pricing
+// source is chosen, pricing is not administratively disabled and the node has an S3 upstream
+// (storage::s3::pricing::pricingSourceDecisionNeeded). Raises it, and the card's severity, when `decisionNeeded`.
+inline constexpr const char* kPricingSourceUndecidedFinding = "system.pricing.source_undecided";
+void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
+
 // Metric tones the dashboard cards share (exposed for tests). A value that was not measured is "unknown", never
 // "healthy": stats never fake health.
 namespace dashboard_tone {

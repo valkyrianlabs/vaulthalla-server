@@ -3,6 +3,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/CloudStorage.hpp"
 #include "ops/PeerPolicy.hpp"
+#include "ops/Pricing.hpp"
 #include "db/query/mirror/Detach.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "sync/vault_manifest/Replicas.hpp"
@@ -340,6 +341,8 @@ VaultPtr create(const Actor& actor, const Create& req) {
     if (!canCreateFor(actor, ownerId)) throw Denied("you do not have permission to create vaults for this owner");
     requireLocalOwner(*owner);
     if (req.name.empty()) throw Invalid("vault name is required");
+    if (req.pricing_source && req.type != VaultType::S3) throw Invalid("a pricing source answer only applies to S3 vaults");
+    ops::pricing::checkFirstUpstreamChoice(actor, req.pricing_source);
     if (db::query::vault::Vault::vaultExists(req.name, ownerId)) {
         // The name of a deleted vault stays reserved until its purge (#162).
         if (const auto deleted = db::query::vault::Deletion::findByName(req.name, ownerId);
@@ -436,6 +439,12 @@ VaultPtr create(const Actor& actor, const Create& req) {
         }
     }
     if (ticket.active()) (void)upstream::finishProvision(actor, ticket, vault->id, *req.s3->provision);
+    try {
+        (void)ops::pricing::applyFirstUpstreamChoice(actor, req.pricing_source);
+    } catch (const std::exception& e) {
+        log::Registry::audit()->warn("[ops::vaults] vault {} created; its pricing source answer was not recorded: {}",
+                                     vault->id, e.what());
+    }
     return vault;
 }
 

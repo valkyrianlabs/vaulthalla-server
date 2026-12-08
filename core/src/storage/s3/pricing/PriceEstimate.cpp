@@ -7,6 +7,7 @@
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/pricing/PriceBotUsage.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "sync/model/Action.hpp"
 
 #include <algorithm>
@@ -97,8 +98,10 @@ PriceEstimateReport estimatePlannedS3Sync(
     const PriceEstimateOptions options,
     IPriceCatalogStore* catalogStore) {
     const auto& pricing = config::Registry::get().pricing;
-    if (options.disabled || !pricing.enabled)
-        return PriceEstimateReport::unsupported("pricing disabled");
+    // The administrative switch: no estimate at all, never a zero. A configured enforce budget still refuses (it
+    // cannot be evaluated), so nothing fails open. options.disabled is one run's --no-pricing.
+    if (!pricing.enabled) return PriceEstimateReport::unsupported(std::string(kPricingDisabledReason));
+    if (options.disabled) return PriceEstimateReport::unsupported("pricing skipped for this run (--no-pricing)");
 
     const auto tier = options.storage_tier_override
         ? options.storage_tier_override

@@ -43,6 +43,8 @@
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceCatalogStore.hpp"
+#include "storage/s3/pricing/PriceCatalogTrust.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/Planner.hpp"
@@ -575,12 +577,11 @@ void seedAwsGatewayRoutePriceCatalog() {
     const auto manifestBody = manifest.dump();
 
     const auto& signer = gatewayRoutePriceSigner();
-    const auto cacheRoot = vh::paths::getBackingPath() / "price-cache" / "artifacts";
-    std::filesystem::create_directories(cacheRoot / "profiles/aws-s3/us-east-1");
-    std::ofstream(cacheRoot / href, std::ios::binary | std::ios::trunc) << profileBody;
-    std::ofstream(cacheRoot / (href + ".sig"), std::ios::binary | std::ios::trunc) << signer.sign(profileBody);
-    std::ofstream(cacheRoot / "manifest.json", std::ios::binary | std::ios::trunc) << manifestBody;
-    std::ofstream(cacheRoot / "manifest.json.sig", std::ios::binary | std::ios::trunc) << signer.sign(manifestBody);
+    const auto cacheRoot = vh::paths::getBackingPath() / "price-cache" / "catalogs";
+    vh::storage::s3::pricing::writePriceCatalogCache(
+        cacheRoot, vh::storage::s3::pricing::priceKeyId(signer.publicPem()),
+        {{href, profileBody}, {href + ".sig", signer.sign(profileBody)},
+         {"manifest.json", manifestBody}, {"manifest.json.sig", signer.sign(manifestBody)}});
 }
 
 void ensureSeededRuntimeReady() {
@@ -1101,7 +1102,7 @@ void upsertGatewayObjectForDbTest(const std::uint32_t vaultId, const std::string
 }
 
 // The route budget tests' config (SigV4, path style only, pricing from the catalog seedAwsGatewayRoutePriceCatalog
-// signs, trusted as a self-hosted source's, never fetched), restored when the test ends.
+// signs, trusted as an independent publisher's under Full Sovereignty), restored when the test ends.
 struct RouteBudgetConfig : s3gw::ConfigRestore {
     RouteBudgetConfig() : ConfigRestore(vh::config::Registry::get()) {
         // The key exists before any store is built under this configuration (a store reads its trust once).
@@ -1113,7 +1114,10 @@ struct RouteBudgetConfig : s3gw::ConfigRestore {
         cfg.s3_gateway.allow_path_style = true;
         cfg.s3_gateway.allow_virtual_hosted_style = false;
         cfg.pricing.enabled = true;
-        cfg.pricing.storage_rates_api.fetch_enabled = false;
+        // An independent publisher's catalog (the configured key) is authorized under Full Sovereignty; nothing is
+        // fetched (no S3 upstream the store is asked about makes a request in a test: base_url is never reached).
+        cfg.pricing.source_policy = vh::config::PricingSourcePolicy::Sovereign;
+        cfg.pricing.storage_rates_api.base_url = "https://price-source.invalid";
         cfg.pricing.storage_rates_api.signature_public_key_path = gatewayRoutePriceKeyPath();
         vh::config::Registry::set(cfg);
     }

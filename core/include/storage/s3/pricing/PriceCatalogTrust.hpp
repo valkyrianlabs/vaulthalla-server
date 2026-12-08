@@ -2,6 +2,7 @@
 
 #include "config/Config.hpp"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,14 +18,27 @@ namespace vh::storage::s3::pricing {
 // Who a catalog source is trusted through. No key means nothing from the source is accepted (fails closed).
 struct PriceCatalogTrust {
     std::vector<std::string> keys_pem;  // Ed25519 public keys, PEM (SubjectPublicKeyInfo)
+    std::vector<std::string> key_ids;   // priceKeyId of each, in the same order
     std::string origin;                 // "pinned key" | "configured key <path>": for logs and errors
     std::string error;                  // why keys_pem is empty
 
     [[nodiscard]] bool usable() const noexcept { return !keys_pem.empty(); }
+    [[nodiscard]] bool hasKey(const std::string& keyId) const;
 };
 
-// pricing.storage_rates_api.signature_public_key_path, when set, is the only key trusted (a self-hosted source);
-// otherwise the pinned set is. An unreadable configured key or an empty pinned set yields no key and a reason.
+// A publisher's stable id: the lowercase hex SHA-256 of its public key's DER SubjectPublicKeyInfo. "" for a PEM that
+// is not a public key.
+[[nodiscard]] std::string priceKeyId(const std::string& keyPem);
+
+// The pinned set (the hosted catalog's keys). Empty with a reason when this build pins none.
+[[nodiscard]] PriceCatalogTrust pinnedPriceCatalogTrust(std::span<const std::string_view> pinned = pinnedPriceCatalogKeys());
+
+// The key at pricing.storage_rates_api.signature_public_key_path (an independent publisher of the operator's own).
+// Empty when none is configured; empty with a reason when it cannot be read.
+[[nodiscard]] PriceCatalogTrust configuredPriceCatalogTrust(const config::StorageRatesApiConfig& config);
+
+// The trust of the configured remote source: the configured key when one is set (it is then the only key that source
+// is trusted through), otherwise the pinned set.
 [[nodiscard]] PriceCatalogTrust priceCatalogTrustFor(
     const config::StorageRatesApiConfig& config,
     std::span<const std::string_view> pinned = pinnedPriceCatalogKeys());
@@ -32,7 +46,15 @@ struct PriceCatalogTrust {
 // Trust in exactly these PEM keys (tests: the price bot's TEST-ONLY public key).
 [[nodiscard]] PriceCatalogTrust priceCatalogTrustFromPem(std::vector<std::string> keysPem, std::string origin);
 
-// Ed25519 verification of a detached, base64 signature over the exact bytes, under any key of `trust`.
+// Ed25519 verification of a detached, base64 signature over the exact bytes, under any key of `trust`: the id of the
+// key that verified it, or nullopt with `error` set.
+[[nodiscard]] std::optional<std::string> verifyPriceArtifactKey(
+    const PriceCatalogTrust& trust,
+    const std::string& payload,
+    const std::string& signatureBase64,
+    std::string& error);
+
+// The same, as a yes or no.
 [[nodiscard]] bool verifyPriceArtifact(
     const PriceCatalogTrust& trust,
     const std::string& payload,

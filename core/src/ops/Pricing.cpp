@@ -1,6 +1,10 @@
 #include "ops/Pricing.hpp"
 
+#include "ops/Config.hpp"
 #include "ops/S3Gateway.hpp"
+#include "config/Registry.hpp"
+#include "storage/s3/pricing/PriceCatalogService.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/User.hpp"
@@ -220,6 +224,99 @@ Status status(const Actor& actor, const Filter& filter, const uint32_t limit) {
     out.ledger = budget::PriceBudgetService{}.listLedger(std::clamp<uint32_t>(limit, 1, 500), filter.vault_id,
                                                          filter.gateway_credential_id);
     return out;
+}
+
+
+SourceSetting source(const Actor& actor) {
+    requireActor(actor);
+    const auto& pricing = vh::config::Registry::get().pricing;
+    return {.policy = pricing.source_policy, .disabled = !pricing.enabled};
+}
+
+SourceSetting setSource(const Actor& actor, const vh::config::PricingSourcePolicy policy) {
+    const auto saved = ops::config::setPricingSourcePolicy(actor, policy);
+    return {.policy = saved.pricing.source_policy, .disabled = !saved.pricing.enabled};
+}
+
+budget::PriceSourceStatus sourceStatus(const Actor& actor) {
+    requireActor(actor);
+    return budget::sharedPriceCatalog()->status(budget::nodeHasPricedUpstream());
+}
+
+vh::config::PricingSourcePolicy policyChoice(const std::string& value) {
+    const auto policy = budget::parsePricingPolicyChoice(value);
+    if (!policy) throw Invalid("pricing source must be sovereign or cloud-fallback, got '" + value + "'");
+    return *policy;
+}
+
+void checkFirstUpstreamChoice(const Actor& actor, const std::optional<vh::config::PricingSourcePolicy>& choice) {
+    if (!choice) return;
+    requireActor(actor);
+    if (*choice == vh::config::PricingSourcePolicy::Undecided)
+        throw Invalid("choose sovereign or cloud-fallback as the pricing source");
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may choose the pricing source");
+}
+
+bool applyFirstUpstreamChoice(const Actor& actor, const std::optional<vh::config::PricingSourcePolicy>& choice) {
+    checkFirstUpstreamChoice(actor, choice);
+    if (!choice || vh::config::Registry::get().pricing.source_policy != vh::config::PricingSourcePolicy::Undecided)
+        return false;
+    (void)ops::config::setPricingSourcePolicy(actor, *choice);
+    return true;
+}
+
+nlohmann::json toJson(const SourceSetting& setting) {
+    return {{"policy", budget::pricingPolicyName(setting.policy)},
+            {"label", budget::pricingPolicyLabel(setting.policy)},
+            {"decided", setting.policy != vh::config::PricingSourcePolicy::Undecided},
+            {"disabled", setting.disabled}};
+}
+
+namespace {
+
+nlohmann::json pricingNullIfEmpty(const std::string& value) { return value.empty() ? nlohmann::json(nullptr) : nlohmann::json(value); }
+
+nlohmann::json pricingCachedJson(const budget::PriceCachedCatalogStatus& c) {
+    return {{"publisher_id", c.publisher_id},
+            {"origin", budget::toString(c.origin)},
+            {"catalog_version", pricingNullIfEmpty(c.catalog_version)},
+            {"generated_at", pricingNullIfEmpty(c.generated_at)},
+            {"authorized", c.authorized},
+            {"active", c.active}};
+}
+
+}
+
+nlohmann::json toJson(const budget::PriceSourceStatus& status) {
+    nlohmann::json providers = nlohmann::json::array();
+    for (const auto& p : status.providers)
+        providers.push_back({{"provider", p.provider},
+                             {"confirmed_at", pricingNullIfEmpty(p.confirmed_at)},
+                             {"last_check_failed", p.last_check_failed},
+                             {"failing_since", pricingNullIfEmpty(p.failing_since)}});
+    nlohmann::json cached = nlohmann::json::array();
+    for (const auto& c : status.cached) cached.push_back(pricingCachedJson(c));
+    nlohmann::json active = nullptr;
+    if (status.active) {
+        active = pricingCachedJson(*status.active);
+        active["expires_at"] = pricingNullIfEmpty(status.active_expires_at);
+        active["prices_retrieved_at"] = pricingNullIfEmpty(status.active_prices_retrieved_at);
+    }
+    return {{"policy", budget::pricingPolicyName(status.policy)},
+            {"label", budget::pricingPolicyLabel(status.policy)},
+            {"disabled", status.disabled},
+            {"state", status.state},
+            {"reason", pricingNullIfEmpty(status.reason)},
+            {"has_s3_upstream", status.has_s3_upstream},
+            {"acquisition", {{"active", status.acquisition_active},
+                             {"blocked_reason", pricingNullIfEmpty(status.acquisition_blocked)},
+                             {"source_url", pricingNullIfEmpty(status.source_url)},
+                             {"source_origin", budget::toString(status.source_origin)},
+                             {"last_attempt_at", pricingNullIfEmpty(status.last_attempt_at)},
+                             {"last_error", pricingNullIfEmpty(status.last_error)}}},
+            {"active_catalog", active},
+            {"providers", providers},
+            {"cached_catalogs", cached}};
 }
 
 }

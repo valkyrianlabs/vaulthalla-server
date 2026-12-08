@@ -10,6 +10,8 @@
 #include "db/query/vault/Vault.hpp"
 #include "identities/User.hpp"
 #include "ops/Error.hpp"
+#include "ops/Pricing.hpp"
+#include "log/Registry.hpp"
 #include "rbac/permission/admin/Keys.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
@@ -254,6 +256,7 @@ Status attach(const Actor& actor, const AttachRequest& request) {
     if (request.api_key_id == 0) throw Invalid("an API key is required (--api-key)");
     if (request.bucket.empty()) throw Invalid("a bucket is required (--bucket)");
     d::requireAttach(actor, vault, request.api_key_id);
+    ops::pricing::checkFirstUpstreamChoice(actor, request.pricing_source);
     vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.attach");   // remote sync runs on the core only
     d::refuseManaged(*vault);
     std::string why;
@@ -327,6 +330,12 @@ Status attach(const Actor& actor, const AttachRequest& request) {
                                   "publish {}); the vault stays local until the cutover",
                                   actor->name(), resumed ? "resumed" : "started", vault->id, request.api_key_id,
                                   publish));
+    try {
+        (void)ops::pricing::applyFirstUpstreamChoice(actor, request.pricing_source);
+    } catch (const std::exception& e) {
+        log::Registry::audit()->warn("[ops::vault_remote] attach of vault {} started; its pricing source answer was "
+                                     "not recorded: {}", vault->id, e.what());
+    }
     return d::statusOf(*vault);
 }
 

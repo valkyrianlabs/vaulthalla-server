@@ -272,7 +272,10 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                         uinteger("api_key_id").min(1).gen(gen::ref("api_key", {"id"})).desc("The API key that reaches the bucket."),
                         str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).desc("An empty bucket no vault holds."),
                         str("storage_tier").opt().nullable().desc("Provider-local storage tier for the uploads."),
-                        boolean("accept_unpriced").opt().desc("Start even when the cost can't be priced.")},
+                        boolean("accept_unpriced").opt().desc("Start even when the cost can't be priced."),
+                        str("pricing_source").opt().nullable().oneOf({"sovereign", "cloud-fallback",
+                                                                      "sovereign_with_cloud_fallback"})
+                            .desc("Super admins: the pricing source answer (#547), as for storage.vault.add.")},
             .response = modelFields("VaultRemoteStatus"),
             .refusal_codes = remoteRefusals({"key_rotation_running", "key_salvage_running", "legacy_content",
                                              "key_version_missing", "key_version_unattested",

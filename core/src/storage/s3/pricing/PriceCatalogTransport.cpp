@@ -16,7 +16,7 @@ struct PriceArtifactSink {
 size_t priceArtifactWrite(const char* ptr, const size_t size, const size_t nmemb, void* userdata) {
     auto* sink = static_cast<PriceArtifactSink*>(userdata);
     const auto bytes = size * nmemb;
-    if (sink->body.size() + bytes > kPriceArtifactMaxBytes) {
+    if (sink->body.size() + bytes > kPriceCatalogBundleMaxBytes) {
         sink->truncated = true;
         return 0;  // aborts the transfer (CURLE_WRITE_ERROR)
     }
@@ -50,7 +50,7 @@ HttpReply CurlHttpTransport::get(const std::string& url, const std::uint32_t tim
     curl_easy_cleanup(curl);
 
     std::string error;
-    if (sink.truncated) error = "artifact larger than " + std::to_string(kPriceArtifactMaxBytes) + " bytes";
+    if (sink.truncated) error = "price catalog bundle larger than " + std::to_string(kPriceCatalogBundleMaxBytes) + " bytes";
     else if (code != CURLE_OK) error = curl_easy_strerror(code);
     return {.status = status, .body = std::move(sink.body), .error = std::move(error)};
 }

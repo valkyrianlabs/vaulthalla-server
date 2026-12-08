@@ -181,7 +181,8 @@ CommandResult attachCmd(const CommandCall& call) {
         const auto status = vrops::attach(
             call.user, {.vault_id = lookup.ptr->id, .api_key_id = *keyId, .bucket = *bucket,
                         .storage_tier = optVal(call, std::vector<std::string>{"storage-tier", "storage-class"}),
-                        .accept_unpriced = hasFlag(call, "accept-unpriced")});
+                        .accept_unpriced = hasFlag(call, "accept-unpriced"),
+                        .pricing_source = pricingSourceAnswer(call)});
         if (json) return ok(vrops::toJson(status).dump(4));
         return ok("Attach started: the vault's files are uploaded in the background while it stays in use.\n" +
                   statusText(status) + "Follow it with: vh vault remote status " + std::to_string(status.vault_id) + "\n");

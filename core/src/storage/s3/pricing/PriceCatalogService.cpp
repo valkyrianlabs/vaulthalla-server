@@ -8,12 +8,17 @@
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
 
+#include <atomic>
 #include <set>
 
 namespace vh::storage::s3::pricing {
 namespace {
 
-std::vector<PriceSubject> priceServiceUpstreams() {
+std::atomic<PriceCatalogService*> gRunningPriceCatalogService{nullptr};
+
+} // namespace
+
+std::vector<PriceSubject> nodePriceSubjects() {
     std::vector<PriceSubject> subjects;
     const auto& manager = runtime::Deps::get().storageManager;
     if (!manager) return subjects;
@@ -25,7 +30,14 @@ std::vector<PriceSubject> priceServiceUpstreams() {
     return subjects;
 }
 
-} // namespace
+bool nodeHasPricedUpstream() {
+    const auto subjects = nodePriceSubjects();
+    return !upstreamPriceTargets(subjects).empty();
+}
+
+void notifyPricingConfigChanged() {
+    if (auto* service = gRunningPriceCatalogService.load()) service->wakeNow();
+}
 
 std::vector<PriceProfileTarget> upstreamPriceTargets(const std::span<const PriceSubject> subjects) {
     std::vector<PriceProfileTarget> targets;
@@ -39,7 +51,13 @@ std::vector<PriceProfileTarget> upstreamPriceTargets(const std::span<const Price
 
 PriceCatalogService::PriceCatalogService() : AsyncService("PriceCatalogService") {}
 
-PriceCatalogService::~PriceCatalogService() { stop(); }
+PriceCatalogService::~PriceCatalogService() {
+    PriceCatalogService* self = this;
+    gRunningPriceCatalogService.compare_exchange_strong(self, nullptr);
+    stop();
+}
+
+void PriceCatalogService::wakeNow() { wake(); }
 
 void PriceCatalogService::wake() {
     {
@@ -52,27 +70,28 @@ void PriceCatalogService::wake() {
 void PriceCatalogService::onStop() { wake(); }
 
 void PriceCatalogService::runLoop() {
+    gRunningPriceCatalogService.store(this);
     PriceCatalogRefresher refresher;
     std::shared_ptr<PriceCatalogStore> store;
     while (!shouldStop()) {
-        // Rebuilt when pricing.storage_rates_api changes; the off switch (fetch_enabled) applies at once.
+        // Rebuilt when config.pricing changes (policy, switch, source): the change applies at the next pass.
         if (const auto current = sharedPriceCatalog(); current != store) {
             if (store) store->setWakeHook({});
             store = current;
             store->setWakeHook([this] { wake(); });
+            refresher = PriceCatalogRefresher{};  // a new policy or source starts without the old one's backoff
         }
 
         PriceCatalogRefresher::Tick tick;
         try {
-            const auto subjects = priceServiceUpstreams();
-            tick = refresher.tick(*store, upstreamPriceTargets(subjects), std::chrono::system_clock::now());
+            tick = refresher.tick(*store, nodeHasPricedUpstream(), std::chrono::system_clock::now());
         } catch (const std::exception& e) {
             log::Registry::storage()->warn("[PriceCatalogService] Refresh pass failed: {}", e.what());
             tick.next = std::chrono::system_clock::now() + refresher.policy().first_backoff;
         }
         if (tick.fetched) {
-            if (tick.ok) log::Registry::storage()->info("[PriceCatalogService] Price catalog {} fetched ({} requests)",
-                                                        store->catalogGeneratedAt(), tick.requests);
+            if (tick.ok) log::Registry::storage()->info("[PriceCatalogService] Price catalog fetched ({} requests); "
+                                                        "active catalog {}", tick.requests, store->activeGeneratedAt());
             else log::Registry::storage()->warn("[PriceCatalogService] Price catalog fetch failed ({} requests): {}",
                                                 tick.requests, tick.error);
         }
@@ -82,6 +101,8 @@ void PriceCatalogService::runLoop() {
         woken_ = false;
     }
     if (store) store->setWakeHook({});
+    PriceCatalogService* self = this;
+    gRunningPriceCatalogService.compare_exchange_strong(self, nullptr);
 }
 
 } // namespace vh::storage::s3::pricing

@@ -2,6 +2,7 @@
 
 #include "config/Config.hpp"
 #include "storage/s3/pricing/PriceCatalog.hpp"
+#include "storage/s3/pricing/PriceCatalogBundle.hpp"
 #include "storage/s3/pricing/PriceCatalogTransport.hpp"
 #include "storage/s3/pricing/PriceCatalogTrust.hpp"
 
@@ -18,12 +19,9 @@
 
 namespace vh::storage::s3::pricing {
 
-using PriceTime = std::chrono::system_clock::time_point;
-using PriceClock = std::function<PriceTime()>;
-
 struct PriceCatalogProfileResult {
     bool ok{false};
-    // Past the catalog's expires_at (or stating none): the figures are still given, never as current prices.
+    // Past the profile's expires_at (or stating none): the figures are still given, never as current prices.
     bool stale{false};
     std::string stale_reason;  // "the price catalog expired at …"
     bool signature_verified{false};
@@ -48,47 +46,93 @@ public:
 
 struct PriceCatalogStoreDeps {
     std::shared_ptr<HttpTransport> transport;  // null: nothing can be fetched
-    std::filesystem::path cache_root;
+    std::filesystem::path cache_root;          // one directory per publisher (see writePriceCatalogCache)
     PriceClock clock;                          // null: the system clock
-    PriceCatalogTrust trust;
+    PriceCatalogTrust hosted;                  // the pinned keys: catalogs verified under them are `hosted`
+    PriceCatalogTrust independent;             // the configured key, if any: catalogs verified under it are `independent`
 };
 
-// The node's price catalog (#547): verified artifacts in memory, mirrored on disk under the cache root and loaded
-// from there once (verified again). Lookups answer from memory only; PriceCatalogService fetches in the background,
-// the manifest plus the profiles of this node's upstreams' providers, nothing else. Nothing that fails verification
-// under the trusted keys is used, from the network or from the disk cache.
+// One provider in a status report.
+struct PriceProviderStatus {
+    std::string provider;
+    std::string confirmed_at;       // the oldest provenance.retrieved_at among its profiles ("" when unknown)
+    bool last_check_failed{false};  // any of its profiles: the publisher's latest check failed
+    std::string failing_since;
+};
+
+// A cached catalog in a status report.
+struct PriceCachedCatalogStatus {
+    std::string publisher_id;
+    CatalogOrigin origin{CatalogOrigin::Hosted};
+    std::string catalog_version;
+    std::string generated_at;
+    bool authorized{false};  // the source policy permits using it
+    bool active{false};      // the one estimates use
+};
+
+// `vh pricing status` / ws pricing.status: the policy, the switch, the active catalog and the plain state.
+struct PriceSourceStatus {
+    config::PricingSourcePolicy policy{config::PricingSourcePolicy::Undecided};
+    bool disabled{false};               // pricing.enabled is false
+    std::string state{"unavailable"};   // "current" | "stale" | "unavailable"
+    std::string reason;                 // why stale or unavailable ("" when current)
+    bool has_s3_upstream{false};
+    bool acquisition_active{false};     // this node may fetch from the configured source now
+    std::string acquisition_blocked;    // why not ("" when it may)
+    std::string source_url;             // the configured source's bundle URL
+    CatalogOrigin source_origin{CatalogOrigin::Hosted};
+    std::string last_attempt_at;        // ISO 8601 UTC, "" when none since the daemon started
+    std::string last_error;
+    std::optional<PriceCachedCatalogStatus> active;
+    std::string active_expires_at;      // the earliest expires_at among its profiles
+    std::string active_prices_retrieved_at;
+    std::vector<PriceProviderStatus> providers;
+    std::vector<PriceCachedCatalogStatus> cached;
+};
+
+// The node's price catalogs (#547): verified catalogs in memory, one per publisher, mirrored on disk under the cache
+// root and loaded from there once (verified again). Authorization is applied where a catalog is used: a lookup answers
+// only from the freshest catalog the source policy permits (selectFreshestCatalog), so a hosted catalog cached before
+// the operator chose Full Sovereignty is kept on disk and never used. Acquisition is one GET of the bundle from the
+// configured source (then its mirrors), made by PriceCatalogService only when the policy authorizes that source and
+// this node has an S3 upstream. Nothing that fails verification under the trusted keys is used, from the network or
+// from the disk cache, and a failed fetch never replaces or removes a cached catalog.
 class PriceCatalogStore final : public IPriceCatalogStore {
 public:
-    // Production: libcurl, <backing path>/price-cache/artifacts, the system clock, priceCatalogTrustFor(config).
-    explicit PriceCatalogStore(config::StorageRatesApiConfig config);
-    PriceCatalogStore(config::StorageRatesApiConfig config, PriceCatalogStoreDeps deps);
+    // Production: libcurl, <backing path>/price-cache/catalogs, the system clock, the pinned and configured keys.
+    explicit PriceCatalogStore(config::PricingConfig config);
+    PriceCatalogStore(config::PricingConfig config, PriceCatalogStoreDeps deps);
 
     [[nodiscard]] PriceCatalogProfileResult getProfile(
         const PriceProfileTarget& target,
         bool refreshSoon = false) override;
 
-    // Network (the background refresher only): the manifest, then each profile of `targets` (and of what lookups
-    // asked for) that the manifest lists, every artifact verified and hashed against the manifest, from the primary
-    // source and then the fallbacks. All or nothing: the catalog and its disk cache change only to a fully verified
-    // catalog. Makes no request when fetching is off or no key is trusted.
-    [[nodiscard]] PriceCatalogRefreshResult refresh(const std::vector<PriceProfileTarget>& targets);
+    // Why no acquisition may be made now (disabled, undecided, no upstream needs prices, Full Sovereignty and the
+    // configured source is the hosted one, no usable key, no transport), or nullopt when it may. `needed`: this node
+    // has an S3 upstream.
+    [[nodiscard]] std::optional<std::string> acquisitionBlocked(bool needed) const;
 
-    // When `targets` next need a fetch: PriceTime::min() (already due) when one the catalog could provide is missing,
-    // or there is no catalog;
-    // otherwise when the catalog turns `interval` old, or comes within `expiryMargin` of a needed profile's expiry.
-    [[nodiscard]] PriceTime refreshDueAt(const std::vector<PriceProfileTarget>& targets,
-                                         std::chrono::seconds interval,
-                                         std::chrono::seconds expiryMargin);
+    // Network (the background refresher only): GET {source}/v1/catalog.bundle.json from the configured source, then
+    // each mirror, until one serves a bundle that verifies, is authorized and is not older than the cached catalog of
+    // the same publisher (rollback refused). Makes no request at all when acquisitionBlocked(needed).
+    [[nodiscard]] PriceCatalogRefreshResult refresh(bool needed);
 
-    // Targets lookups found missing (a vault being configured, a remote attach), fetched with the next refresh.
-    [[nodiscard]] std::vector<PriceProfileTarget> wantedTargets() const;
+    // When the configured source next needs a fetch: PriceTime::min() (due) when no catalog of its publisher is
+    // cached; otherwise when that catalog turns `interval` old, or comes within `expiryMargin` of its first expiry.
+    [[nodiscard]] PriceTime refreshDueAt(std::chrono::seconds interval, std::chrono::seconds expiryMargin);
+
     // Whether a lookup asked for a refresh since the last call.
     [[nodiscard]] bool takeRefreshRequest();
     // Called, without blocking, when a lookup wants a fetch: wakes the background refresher.
     void setWakeHook(std::function<void()> hook);
 
-    [[nodiscard]] const config::StorageRatesApiConfig& config() const noexcept { return config_; }
-    [[nodiscard]] std::string catalogGeneratedAt();
+    [[nodiscard]] PriceSourceStatus status(bool hasS3Upstream);
+
+    // The cached bundle of a publisher, byte for byte as fetched (a later change relays it to peers unchanged).
+    [[nodiscard]] std::optional<std::filesystem::path> cachedBundlePath(const std::string& publisherId);
+
+    [[nodiscard]] const config::PricingConfig& config() const noexcept { return config_; }
+    [[nodiscard]] std::string activeGeneratedAt();
     [[nodiscard]] PriceTime now() const;
 
 private:
@@ -97,45 +141,42 @@ private:
         std::string label;
     };
 
-    struct Artifact {
-        std::string path;
-        std::string payload;
-        std::string signature;
-    };
-
-    struct SourceResult {
-        PriceCatalogRefreshResult result;
-        std::vector<Artifact> artifacts;  // what to cache, manifest last
-    };
-
-    config::StorageRatesApiConfig config_;
+    config::PricingConfig config_;
     std::shared_ptr<HttpTransport> transport_;
     std::filesystem::path cacheRoot_;
     PriceClock clock_;
-    PriceCatalogTrust trust_;
+    PriceCatalogTrust hosted_;
+    PriceCatalogTrust independent_;
 
     mutable std::mutex mutex_;
-    PriceCatalog catalog_;
+    std::map<std::string, PriceCatalog> catalogs_;  // by publisher id
     bool hydrated_{false};
-    std::map<std::string, PriceProfileTarget> wanted_;
     bool refreshRequested_{false};
     std::string lastError_;
+    std::optional<PriceTime> lastAttemptAt_;
     std::function<void()> wake_;
 
-    void hydrateLocked();
-    [[nodiscard]] std::string missingReasonLocked(const PriceProfileTarget& target) const;
+    [[nodiscard]] const PriceCatalogTrust& sourceTrust() const;
     [[nodiscard]] std::vector<ArtifactSource> artifactSources() const;
-    [[nodiscard]] SourceResult refreshFromSource(const ArtifactSource& source,
-                                                 const std::vector<PriceProfileTarget>& targets) const;
-    [[nodiscard]] std::filesystem::path cachePath(const std::string& artifactPath) const;
-    void writeCache(const std::vector<Artifact>& artifacts) const;
+    // The verified catalog in `files`, its origin decided by which trust verified it (the pinned set first).
+    [[nodiscard]] std::optional<PriceCatalog> verifyFiles(const PriceCatalogFiles& files, std::string& error) const;
+    void hydrateLocked();
+    [[nodiscard]] const PriceCatalog* activeLocked() const;
+    [[nodiscard]] const PriceCatalog* sourceCatalogLocked() const;
+    [[nodiscard]] std::string unavailableReasonLocked() const;
 };
 
-// The process's catalog, shared by every estimate and refreshed by PriceCatalogService; rebuilt when
-// pricing.storage_rates_api changes.
+// The process's catalog store, shared by every estimate and refreshed by PriceCatalogService; rebuilt when
+// config.pricing changes.
 [[nodiscard]] std::shared_ptr<PriceCatalogStore> sharedPriceCatalog();
 
-// "2026-12-12T12:30:00Z" (UTC, as the price bot writes it). nullopt for anything else.
-[[nodiscard]] std::optional<PriceTime> parsePriceCatalogTime(const std::string& value);
+// Writes `files` (and the bundle's exact bytes, when given) as `publisherId`'s cached catalog under `cacheRoot`:
+// <cacheRoot>/<publisherId>/<generation>/… then <cacheRoot>/<publisherId>/current naming the generation, replaced
+// atomically, then older generations removed. A crash part way leaves the previous catalog current. Throws on I/O
+// failure (the previous catalog is then still current).
+void writePriceCatalogCache(const std::filesystem::path& cacheRoot,
+                            const std::string& publisherId,
+                            const PriceCatalogFiles& files,
+                            const std::optional<std::string>& bundleBytes = std::nullopt);
 
 } // namespace vh::storage::s3::pricing

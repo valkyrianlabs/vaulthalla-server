@@ -14,16 +14,17 @@ struct HttpReply {
     [[nodiscard]] bool ok() const noexcept { return status >= 200 && status < 300 && error.empty(); }
 };
 
-// GET of one price-catalog artifact. The source serves static files only (#547): the manifest, profiles and their
-// detached signatures. Tests replace it with a fake; nothing else reaches the network.
+// GET of the price catalog bundle (#547): the source serves one static file, the same for every node. Tests replace it
+// with a fake; nothing else reaches the network.
 class HttpTransport {
 public:
     virtual ~HttpTransport() = default;
     [[nodiscard]] virtual HttpReply get(const std::string& url, std::uint32_t timeoutMs) = 0;
 };
 
-// An artifact larger than this is refused before it is read in full: the whole catalog is a few hundred KiB.
-inline constexpr std::size_t kPriceArtifactMaxBytes = 4u * 1024u * 1024u;
+// A bundle larger than this is refused before it is read in full (the transport stops reading) and again by the store
+// whatever the transport returned: the whole catalog is a few hundred KiB.
+inline constexpr std::size_t kPriceCatalogBundleMaxBytes = 16u * 1024u * 1024u;
 
 class CurlHttpTransport final : public HttpTransport {
 public:

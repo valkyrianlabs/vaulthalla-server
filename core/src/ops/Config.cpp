@@ -16,6 +16,7 @@
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/pricing/PriceCatalogService.hpp"
 
 #include <algorithm>
 #include <array>
@@ -85,6 +86,7 @@ Config commit(const Config& next, const bool restartGateway = false) {
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
+    const auto pricingWas = vh::config::Registry::get().pricing;
     next.save();
     vh::config::Registry::set(next);
     // Share principals cached under the old switches (HTTP access, 15 s) must not outlive them.
@@ -97,6 +99,13 @@ Config commit(const Config& next, const bool restartGateway = false) {
         // Only a daemon that runs the gateway restarts it; elsewhere the change applies on the next start.
         if (runtime.getS3GatewayService()) runtime.restartService("S3GatewayService");
         log::Registry::audit()->info("[ops::config] s3_gateway.enabled -> {}", next.s3_gateway.enabled);
+    }
+    // The price catalog service picks up a new source policy, switch or source at once (#547).
+    if (next.pricing != pricingWas) {
+        log::Registry::audit()->info("[ops::config] pricing: enabled {} -> {}, source_policy '{}' -> '{}'", pricingWas.enabled,
+                                     next.pricing.enabled, vh::config::pricingSourcePolicyToString(pricingWas.source_policy),
+                                     vh::config::pricingSourcePolicyToString(next.pricing.source_policy));
+        vh::storage::s3::pricing::notifyPricingConfigChanged();
     }
     // The device listener rebinds in place (remote connections on/off); nothing else restarts.
     if (nlohmann::json(next.device_server) != deviceServerWas) {
@@ -212,6 +221,17 @@ Config setDeviceRemote(const Actor& actor, const bool enabled) {
     if (enabled && !next.device_server.remote)
         auth::stepup::require(auth::stepup::Family::DeviceTrust, std::string("device.remote.enable"));
     next.device_server.remote = enabled;
+    return commit(next);
+}
+
+Config setPricingSourcePolicy(const Actor& actor, const vh::config::PricingSourcePolicy policy) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may choose the pricing source");
+    if (policy == vh::config::PricingSourcePolicy::Undecided)
+        throw Invalid("choose sovereign or cloud-fallback; a pricing source cannot be un-chosen");
+    auto next = vh::config::Registry::get();
+    if (next.pricing.source_policy == policy) return next;
+    next.pricing.source_policy = policy;
     return commit(next);
 }
 

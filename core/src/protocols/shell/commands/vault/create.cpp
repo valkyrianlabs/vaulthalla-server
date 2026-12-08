@@ -1,5 +1,6 @@
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/commands/helpers.hpp"
 #include "runtime/Deps.hpp"
 #include "config/Registry.hpp"
 
@@ -204,6 +205,7 @@ namespace vh::protocols::shell::commands::vault {
             req.sync.conflict_policy = conflictStr;
             s3.encrypt_upstream = io->confirm("Enable upstream encryption? (yes/no) [yes]", false);
             req.s3 = s3;
+            req.pricing_source = pricingSourceAnswer(call);
         }
 
         auto interval = io->prompt("Enter sync interval (e.g. 30s, 10m, 1h) [15m] --help for details:", "15m");
@@ -246,6 +248,10 @@ namespace vh::protocols::shell::commands::vault {
                                              .storage_tier = optVal(call, std::vector<std::string>{"storage-tier", "storage-class"}),
                                              .encrypt_upstream = encryptFromFlags(call),
                                              .provision = provision};
+                // Asked on a terminal while no pricing source is chosen (#547); never blocks a scripted create.
+                req.pricing_source = pricingSourceAnswer(call);
+            } else if (optVal(call, "pricing-source")) {
+                return invalid("vault create: --pricing-source only applies to S3 vaults");
             }
         } catch (const ops::Error& e) {
             return invalid("vault create: " + std::string(e.what()));

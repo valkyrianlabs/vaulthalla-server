@@ -7,10 +7,12 @@
 #include "config/Config.hpp"
 #include "email/DeliveryHistory.hpp"
 #include "ops/Audit.hpp"
+#include "ops/Pricing.hpp"
 #include "protocols/ws/handler/Email.hpp"
 #include "storage/s3/pricing/LocalEstimator.hpp"
 #include "storage/s3/pricing/PriceBotModels.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -253,7 +255,7 @@ void checkEstimates(Checker& c) {
     c.check(json(report), "PriceEstimateReport", "local catalog estimate with a minimum monthly line");
     c.check(json(pricing::PriceEstimateReport::unavailable(target, "catalog unreachable")), "PriceEstimateReport",
             "unavailable estimate");
-    c.check(json(pricing::PriceEstimateReport::unsupported("pricing disabled")), "PriceEstimateReport",
+    c.check(json(pricing::PriceEstimateReport::unsupported(std::string(pricing::kPricingDisabledReason))), "PriceEstimateReport",
             "unsupported provider");
 }
 
@@ -264,6 +266,7 @@ void checkSettings(Checker& c) {
     c.check(json(cfg), "Settings", "built-in defaults");
 
     // Every optional member set (placeholder values only; no secrets are part of the settings document).
+    cfg.pricing.source_policy = config::PricingSourcePolicy::SovereignWithCloudFallback;
     cfg.pricing.storage_rates_api.signature_public_key_path = "/etc/vaulthalla/pricing.pub";
     cfg.pricing.storage_rates_api.fallback_artifact_base_urls = {"https://rates.example.com"};
     cfg.email.provider = config::EmailProviderKind::Ses;
@@ -358,9 +361,50 @@ void checkAudit(Checker& c) {
 
 }
 
+namespace vh::test_contract_models_admin {
+
+// ops/Pricing.cpp toJson: an empty status (nothing cached) and one with every member set.
+void checkPricingSource(Checker& c) {
+    c.check(ops::pricing::toJson(ops::pricing::SourceSetting{}), "PricingSource", "undecided");
+    c.check(ops::pricing::toJson(ops::pricing::SourceSetting{.policy = config::PricingSourcePolicy::Sovereign,
+                                                             .disabled = true}),
+            "PricingSource", "sovereign, disabled");
+
+    pricing::PriceSourceStatus empty;
+    empty.reason = "prices unavailable: a pricing source has not been chosen";
+    empty.acquisition_blocked = empty.reason;
+    c.check(ops::pricing::toJson(empty), "PricingSourceStatus", "nothing cached");
+
+    pricing::PriceSourceStatus full;
+    full.policy = config::PricingSourcePolicy::SovereignWithCloudFallback;
+    full.state = "current";
+    full.has_s3_upstream = true;
+    full.acquisition_active = true;
+    full.source_url = "https://storage-rates-api.vaulthalla.cloud/v1/catalog.bundle.json";
+    full.last_attempt_at = "2026-12-09T12:40:00Z";
+    full.last_error = "fallback: bundle fetch failed: HTTP 503";
+    const pricing::PriceCachedCatalogStatus cached{.publisher_id = std::string(64, 'a'),
+                                                   .origin = pricing::CatalogOrigin::Hosted,
+                                                   .catalog_version = "20261209T120000Z",
+                                                   .generated_at = "2026-12-09T12:30:00Z",
+                                                   .authorized = true,
+                                                   .active = true};
+    full.active = cached;
+    full.active_expires_at = "2026-12-12T12:30:00Z";
+    full.active_prices_retrieved_at = "2026-12-07T12:00:00Z";
+    full.providers = {{.provider = "cloudflare-r2", .confirmed_at = "2026-12-07T12:00:00Z", .last_check_failed = true,
+                       .failing_since = "2026-12-08T12:00:00Z"},
+                      {.provider = "ceph", .confirmed_at = "", .last_check_failed = false, .failing_since = ""}};
+    full.cached = {cached};
+    c.check(ops::pricing::toJson(full), "PricingSourceStatus", "every member set");
+}
+
+}
+
 namespace vh::test::contract_models {
 
 void checkAdminModels(Checker& c) {
+    test_contract_models_admin::checkPricingSource(c);
     test_contract_models_admin::checkAudit(c);
     test_contract_models_admin::checkBudgets(c);
     test_contract_models_admin::checkEstimates(c);

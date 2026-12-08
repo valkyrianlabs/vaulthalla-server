@@ -24,6 +24,10 @@ Config setGatewayEnabled(const Actor& actor, bool enabled);
 // daemon's network exposure; there is no device permission, D3). The device listener rebinds at once.
 Config setDeviceRemote(const Actor& actor, bool enabled);
 
+// pricing.source_policy (`vh pricing source set`, ws pricing.source.set, the first-S3-upstream question): super
+// admins only. Undecided is not a choice (Invalid). Persists in config.yaml; the catalog service applies it at once.
+Config setPricingSourcePolicy(const Actor& actor, vh::config::PricingSourcePolicy policy);
+
 // Refuses an invalid document (throws ops::Invalid) without touching anything. preview.derive.helper_dir is
 // read-only: a document that changes it is invalid (config.yaml only).
 void validateSettings(const nlohmann::json& settings);

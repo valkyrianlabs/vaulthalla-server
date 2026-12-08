@@ -1,8 +1,12 @@
 #include "storage/s3/pricing/PriceCatalogTrust.hpp"
 
+#include "storage/s3/curl/helpers.hpp"
+
+#include <algorithm>
 #include <fstream>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/x509.h>
 #include <sodium.h>
 #include <sstream>
 #include <utility>
@@ -62,53 +66,81 @@ bool priceTrustVerifyOne(const std::string& keyPem,
 
 } // namespace
 
+bool PriceCatalogTrust::hasKey(const std::string& keyId) const {
+    return !keyId.empty() && std::ranges::find(key_ids, keyId) != key_ids.end();
+}
+
+std::string priceKeyId(const std::string& keyPem) {
+    BIO* bio = BIO_new_mem_buf(keyPem.data(), static_cast<int>(keyPem.size()));
+    if (!bio) return {};
+    EVP_PKEY* key = PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr);
+    BIO_free(bio);
+    if (!key) return {};
+    unsigned char* der = nullptr;
+    const int len = i2d_PUBKEY(key, &der);
+    EVP_PKEY_free(key);
+    if (len <= 0 || !der) return {};
+    const std::string bytes(reinterpret_cast<const char*>(der), static_cast<std::size_t>(len));
+    OPENSSL_free(der);
+    return vh::storage::s3::curl::sha256Hex(bytes);
+}
+
 PriceCatalogTrust priceCatalogTrustFromPem(std::vector<std::string> keysPem, std::string origin) {
     PriceCatalogTrust trust;
     trust.keys_pem = std::move(keysPem);
+    for (const auto& pem : trust.keys_pem) trust.key_ids.push_back(priceKeyId(pem));
     trust.origin = std::move(origin);
     if (trust.keys_pem.empty()) trust.error = "no price catalog signing key";
     return trust;
 }
 
-PriceCatalogTrust priceCatalogTrustFor(const config::StorageRatesApiConfig& config,
-                                       const std::span<const std::string_view> pinned) {
-    if (config.signature_public_key_path) {
-        const auto& path = *config.signature_public_key_path;
-        PriceCatalogTrust trust;
-        trust.origin = "configured key " + path.string();
-        std::ifstream input(path, std::ios::binary);
-        std::ostringstream pem;
-        if (input) pem << input.rdbuf();
-        if (!input || pem.str().empty()) {
-            trust.error = "the configured price catalog key (pricing.storage_rates_api.signature_public_key_path = " +
-                          path.string() + ") cannot be read";
-            return trust;
-        }
-        trust.keys_pem.push_back(pem.str());
-        return trust;
-    }
-
-    PriceCatalogTrust trust;
-    trust.origin = "pinned key";
+PriceCatalogTrust pinnedPriceCatalogTrust(const std::span<const std::string_view> pinned) {
+    std::vector<std::string> pems;
     for (const auto line : pinned)
-        trust.keys_pem.push_back("-----BEGIN PUBLIC KEY-----\n" + std::string(line) + "\n-----END PUBLIC KEY-----\n");
-    if (trust.keys_pem.empty())
-        trust.error = "this build pins no price catalog signing key, so the hosted catalog cannot be verified; a "
-                      "self-hosted source needs pricing.storage_rates_api.signature_public_key_path";
+        pems.push_back("-----BEGIN PUBLIC KEY-----\n" + std::string(line) + "\n-----END PUBLIC KEY-----\n");
+    auto trust = priceCatalogTrustFromPem(std::move(pems), "pinned key");
+    if (!trust.usable())
+        trust.error = "this build pins no price catalog signing key, so the hosted catalog cannot be verified; an "
+                      "independent source needs pricing.storage_rates_api.signature_public_key_path";
     return trust;
 }
 
-bool verifyPriceArtifact(const PriceCatalogTrust& trust,
-                         const std::string& payload,
-                         const std::string& signatureBase64,
-                         std::string& error) {
+PriceCatalogTrust configuredPriceCatalogTrust(const config::StorageRatesApiConfig& config) {
+    PriceCatalogTrust trust;
+    if (!config.signature_public_key_path) {
+        trust.error = "no independent price catalog key is configured (pricing.storage_rates_api.signature_public_key_path)";
+        return trust;
+    }
+    const auto& path = *config.signature_public_key_path;
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream pem;
+    if (input) pem << input.rdbuf();
+    if (!input || pem.str().empty()) {
+        trust.origin = "configured key " + path.string();
+        trust.error = "the configured price catalog key (pricing.storage_rates_api.signature_public_key_path = " +
+                      path.string() + ") cannot be read";
+        return trust;
+    }
+    return priceCatalogTrustFromPem({pem.str()}, "configured key " + path.string());
+}
+
+PriceCatalogTrust priceCatalogTrustFor(const config::StorageRatesApiConfig& config,
+                                       const std::span<const std::string_view> pinned) {
+    if (config.signature_public_key_path) return configuredPriceCatalogTrust(config);
+    return pinnedPriceCatalogTrust(pinned);
+}
+
+std::optional<std::string> verifyPriceArtifactKey(const PriceCatalogTrust& trust,
+                                                  const std::string& payload,
+                                                  const std::string& signatureBase64,
+                                                  std::string& error) {
     if (!trust.usable()) {
         error = trust.error.empty() ? "no price catalog signing key" : trust.error;
-        return false;
+        return std::nullopt;
     }
     if (sodium_init() < 0) {
         error = "libsodium initialization failed";
-        return false;
+        return std::nullopt;
     }
 
     const auto encoded = priceTrustTrimmed(signatureBase64);
@@ -119,17 +151,25 @@ bool verifyPriceArtifact(const PriceCatalogTrust& trust,
                           nullptr, sodium_base64_VARIANT_ORIGINAL) != 0 ||
         signatureLen != crypto_sign_BYTES) {
         error = "invalid Ed25519 signature encoding";
-        return false;
+        return std::nullopt;
     }
     signature.resize(signatureLen);
 
-    for (const auto& key : trust.keys_pem) {
+    for (std::size_t i = 0; i < trust.keys_pem.size(); ++i) {
         std::string keyError;
-        if (priceTrustVerifyOne(key, payload, signature, keyError)) return true;
+        if (priceTrustVerifyOne(trust.keys_pem[i], payload, signature, keyError))
+            return i < trust.key_ids.size() ? trust.key_ids[i] : priceKeyId(trust.keys_pem[i]);
         error = keyError;
     }
     error = "no " + trust.origin + " verifies the signature (" + error + ")";
-    return false;
+    return std::nullopt;
+}
+
+bool verifyPriceArtifact(const PriceCatalogTrust& trust,
+                         const std::string& payload,
+                         const std::string& signatureBase64,
+                         std::string& error) {
+    return verifyPriceArtifactKey(trust, payload, signatureBase64, error).has_value();
 }
 
 } // namespace vh::storage::s3::pricing

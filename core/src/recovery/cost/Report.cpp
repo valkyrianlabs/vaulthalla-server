@@ -12,6 +12,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "storage/s3/provider/admin/Admin.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "vault/model/APIKey.hpp"
@@ -170,7 +171,7 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
 
     // Price profile.
     if (!config::Registry::get().pricing.enabled) {
-        in.unpriced_reason = "pricing is disabled in the configuration";
+        in.unpriced_reason = std::string(pricing::kPricingDisabledReason);
         return in;
     }
     if (!engine) {

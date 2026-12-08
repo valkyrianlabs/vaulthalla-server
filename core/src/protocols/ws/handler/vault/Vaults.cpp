@@ -1,4 +1,5 @@
 #include "protocols/ws/handler/vault/Vaults.hpp"
+#include "ops/Pricing.hpp"
 #include "vault/model/APIKey.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
@@ -172,6 +173,10 @@ json Vaults::add(const json &payload, const std::shared_ptr<Session> &session) {
                 ? std::make_optional(vh::ops::upstream::provisionFromJson(payload.at("provision")))
                 : std::nullopt
         };
+
+    // The first S3 upstream's pricing source answer (#547): only when the console asked the question.
+    if (const auto answer = vaultPayloadField<std::string>(payload, "pricing_source"))
+        req.pricing_source = vh::ops::pricing::policyChoice(*answer);
 
     const auto vault = vh::ops::vaults::create(session->user, req);
     return {{"vault", *vault}};
