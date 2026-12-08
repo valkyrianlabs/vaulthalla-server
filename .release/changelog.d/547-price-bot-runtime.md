@@ -3,4 +3,4 @@
 - Verify each release the managed price bot publishes under the node key exactly as a fetched bundle and cache it as an independent catalog (rollback refused) (#547).
 - Sovereignty with Cloud Fallback fetches the hosted catalog only while the node has no current independent catalog or its price bot is failing; remove the interim "no independent price source" reason (#547).
 - Add managed_bot to vh pricing status and ws pricing.status, and health finding classes system.pricing.price_bot_unavailable, system.pricing.price_bot_crashing and system.pricing.price_bot_config_refused (#547).
-- Depend on vaulthalla-price-bot; maintainer scripts do not start, stop or configure it (#547).
+- Maintainer scripts do not start, stop or configure vaulthalla-price-bot (#547).

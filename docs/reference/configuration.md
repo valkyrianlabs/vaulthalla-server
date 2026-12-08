@@ -358,7 +358,7 @@ A catalog cached while Cloud Fallback was chosen stays on disk under Full Sovere
 
 ### Managed Price Bot
 
-Under either choice the server runs its own price source: `vaulthalla-price-bot` (`/usr/bin/vaulthalla-price-bot`, from the `vaulthalla-price-bot` package, which `vaulthalla` depends on). It runs as a child of `vaulthalla.service` only while pricing is enabled, a source is chosen and the server has an S3 vault the catalog prices; otherwise it is stopped and not started. Installing or upgrading either package starts, enables and restarts nothing.
+Under either choice the server runs its own price source: `vaulthalla-price-bot` (`/usr/bin/vaulthalla-price-bot`, from the `vaulthalla-price-bot` package). It runs as a child of `vaulthalla.service` only while pricing is enabled, a source is chosen and the server has an S3 vault the catalog prices; otherwise it is stopped and not started. Installing or upgrading either package starts, enables and restarts nothing.
 
 - **What it fetches.** Only the official pricing of the providers your S3 vaults use (`PRICE_BOT_PROVIDERS`), once a day. When that set changes, the price bot is restarted with the new one.
 - **Its key.** It signs what it publishes with an Ed25519 key the server generates on first need and seals like its other secrets (TPM2 or the managed swtpm; slot `price_catalog_publisher`). The key reaches the price bot only through an inherited pipe, never a file, and no command exports it. Only this server trusts it, as an `independent` publisher. If the sealed key exists but cannot be read, the server says so and never replaces it.
