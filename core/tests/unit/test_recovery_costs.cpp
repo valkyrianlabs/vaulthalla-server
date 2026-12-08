@@ -223,6 +223,35 @@ TEST(RecoveryCostModel, ProvidersWithoutVersioningAreUnpriced) {
     EXPECT_NE(r.unpriced_reason.value_or("").find("versioning"), std::string::npos) << r.unpriced_reason.value_or("");
 }
 
+// Server #547: B2 vaults showed "no price profile exists for this provider or storage class". The B2 profile the price
+// bot publishes now carries B2's versioning rules (old versions bill at the storage rate, no minimums), so the same
+// measured bucket as the golden AWS case is priced at 0.00695 USD per GB-month:
+//   monthly   30 012 288 000 B × 0.00695 / 1e9  = 0.2085854016 USD → "0.20858540"
+TEST(RecoveryCostModel, BackblazeB2IsPricedFromThePublishedProfile) {
+    auto store = test_support::recovery_pricing::backblazeCatalogStore();
+    const auto result = store->getProfile({.provider = "backblaze-b2", .region = "global", .storage_class = "standard"});
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.signature_verified);
+
+    auto in = baseInputs();
+    in.provider = "backblaze-b2";
+    in.region = "global";
+    in.catalog.profile = result.profile;
+    in.catalog.verified = result.signature_verified;
+    in.catalog.source = result.source;
+    in.usage = days(std::vector<uint64_t>(10, 1'000'000'000ull));
+    in.retention = ProviderRetention{.indefinite = false, .days = 30};
+    const auto r = cost::estimate(in);
+
+    ASSERT_TRUE(r.priced) << r.unpriced_reason.value_or("");
+    EXPECT_EQ(r.currency.value_or(""), "USD");
+    EXPECT_EQ(r.confidence, "high");
+    ASSERT_TRUE(r.pre_activation_monthly.expected);
+    EXPECT_EQ(r.pre_activation_monthly.expected->amount, "0.20858540");
+    ASSERT_TRUE(r.current.monthly_storage);
+    EXPECT_EQ(r.current.monthly_storage->amount, "0.69500000");
+}
+
 TEST(RecoveryCostModel, AnUnverifiedCatalogIsFlagged) {
     auto in = baseInputs();
     in.catalog = profileFor("aws-s3", "us-east-2", "standard", /*verified=*/false);

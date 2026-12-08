@@ -43,6 +43,26 @@ inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStore(con
     return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, nullptr, dir);
 }
 
+// The Backblaze B2 artifacts under core/test-assets/pricing/backblaze-b2: the manifest, both B2 profiles and their
+// signatures exactly as the fixed price bot publishes them from the B2 pricing page as served on 2026-12-07 (server
+// #547), with that run's public key. Verified strictly, nothing fetched.
+inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> backblazeCatalogStore() {
+    static std::atomic<unsigned> n{0};
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("vh-recovery-pricing-b2-" + std::to_string(::getpid()) + "-" + std::to_string(n.fetch_add(1)));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy(std::filesystem::path(VH_TEST_ASSETS_DIR) / "pricing" / "backblaze-b2", dir,
+                          std::filesystem::copy_options::recursive);
+    config::StorageRatesApiConfig cfg;
+    cfg.remote_refresh_enabled = false;
+    cfg.cache_ttl_seconds = 365u * 24 * 3600;
+    cfg.refresh_interval_seconds = 365u * 24 * 3600;
+    cfg.signature_warning_only = false;
+    cfg.signature_public_key_path = dir / "public-key.pem";
+    return std::make_shared<storage::s3::pricing::PriceCatalogStore>(cfg, nullptr, dir);
+}
+
 // A store with no catalog at all (every lookup fails: unpriced).
 inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> emptyCatalogStore() {
     static std::atomic<unsigned> n{0};

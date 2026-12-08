@@ -8,6 +8,7 @@
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
+#include "../helpers/recovery_pricing.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "storage/CloudEngine.hpp"
 #include "sync/model/Action.hpp"
@@ -405,6 +406,100 @@ TEST(S3PricingTest, ResolvesProviderTierAndRegionMappings) {
 
     const auto generic = vh::storage::s3::provider::resolve(S3Provider::Other);
     EXPECT_FALSE(resolvePriceProfileTarget(generic, priceKey(S3Provider::Other), std::nullopt));
+}
+
+// Server #547: a B2 vault resolved to no price profile at all, so every estimate said "S3 provider has no price-bot
+// profile". B2 runs as a generic S3-compatible profile; the key names the provider, and B2's published rates are one
+// global pay-as-you-go profile whatever the bucket's region.
+TEST(S3PricingTest, ResolvesBackblazeB2ToTheGlobalStandardProfile) {
+    using vh::vault::model::S3Provider;
+    using vh::storage::s3::pricing::resolvePriceProfileTarget;
+
+    const auto b2 = vh::storage::s3::provider::resolve(S3Provider::BackblazeB2);
+    const auto target = resolvePriceProfileTarget(b2, priceKey(S3Provider::BackblazeB2, "us-west-004"), std::nullopt);
+    ASSERT_TRUE(target);
+    EXPECT_EQ("backblaze-b2/global/standard", target->profileId());
+    EXPECT_FALSE(b2->costProfileId()) << "request budgets keep treating B2 as generic";
+    EXPECT_FALSE(resolvePriceProfileTarget(b2, nullptr, std::nullopt)) << "without a key nothing names the provider";
+
+    // Other generic providers still have no catalog mapping.
+    const auto wasabi = vh::storage::s3::provider::resolve(S3Provider::Wasabi);
+    EXPECT_FALSE(resolvePriceProfileTarget(wasabi, priceKey(S3Provider::Wasabi), std::nullopt));
+}
+
+TEST(S3PricingTest, BackblazeB2PlannedSyncIsPricedFromThePublishedArtifacts) {
+    using namespace vh::storage::s3::pricing;
+    using vh::vault::model::S3Provider;
+
+    auto store = vh::test_support::recovery_pricing::backblazeCatalogStore();
+    vh::sync::model::S3CostEstimate planned;
+    planned.put_requests = 1000;
+    planned.get_requests = 500;
+    planned.planned_body_download_bytes = 5'000'000'000ull;
+
+    const auto report = estimatePlannedS3Sync(
+        PriceSubject{
+            .profile = vh::storage::s3::provider::resolve(S3Provider::BackblazeB2),
+            .key = priceKey(S3Provider::BackblazeB2, "us-west-004"),
+            .tier = std::nullopt},
+        planned, {}, nullptr, store.get());
+
+    ASSERT_TRUE(report.supported) << report.unavailable_reason;
+    ASSERT_TRUE(report.available) << report.unavailable_reason;
+    EXPECT_FALSE(report.stale);
+    EXPECT_TRUE(report.catalog_verified);
+    EXPECT_EQ("backblaze-b2/global/standard", report.price_profile_id);
+    EXPECT_EQ("USD", report.currency);
+    // Requests are free Class A/B/C; 5 GB downloaded with no stored bytes in the plan is billable egress at 0.01/GB.
+    EXPECT_EQ("0.05000000", report.estimated_cost);
+}
+
+namespace {
+
+class StaleCatalogStore final : public vh::storage::s3::pricing::IPriceCatalogStore {
+public:
+    vh::storage::s3::pricing::PriceCatalogProfileResult getProfile(
+        const vh::storage::s3::pricing::PriceProfileTarget&,
+        bool) override {
+        vh::storage::s3::pricing::PriceCatalogProfileResult result;
+        result.ok = true;
+        result.stale = true;
+        result.age_seconds = 3 * 24 * 3600;
+        result.source = "disk-cache";
+        result.profile = vh::storage::s3::pricing::RatingProfile::parse(r2StandardProfile());
+        return result;
+    }
+};
+
+}
+
+// A figure priced from a catalog that could not be refreshed is never shown as current.
+TEST(S3PricingTest, StaleCatalogEstimatesSaySoWhereverTheyAreShown) {
+    using namespace vh::storage::s3::pricing;
+    using vh::vault::model::S3Provider;
+
+    StaleCatalogStore store;
+    vh::sync::model::S3CostEstimate planned;
+    planned.put_requests = 2'000'000;
+    const auto report = estimatePlannedS3Sync(
+        PriceSubject{
+            .profile = vh::storage::s3::provider::resolve(S3Provider::CloudflareR2),
+            .key = priceKey(S3Provider::CloudflareR2, "auto"),
+            .tier = std::nullopt},
+        planned, {}, nullptr, &store);
+
+    ASSERT_TRUE(report.available) << report.unavailable_reason;
+    EXPECT_TRUE(report.stale);
+    ASSERT_FALSE(report.unknowns.empty());
+    EXPECT_NE(std::string::npos, report.unknowns.front().find("stale price catalog (fetched 72 hours ago)"));
+
+    const auto dryRun = formatPriceEstimateForDryRun(report);
+    EXPECT_NE(std::string::npos, dryRun.find("(STALE: from a price catalog that could not be refreshed"));
+
+    auto event = std::make_shared<vh::sync::model::Event>();
+    event->applyS3PriceEstimate(report);
+    const nlohmann::json encoded = event;
+    EXPECT_NE(std::string::npos, encoded.at("s3_price_unknowns").at(0).get<std::string>().find("stale"));
 }
 
 TEST(S3PricingTest, GatewayEstimateUsesRequestStorageClassOverride) {

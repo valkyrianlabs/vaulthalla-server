@@ -19,6 +19,14 @@ namespace {
 constexpr const char* kStorageForecastUnknown =
     "storage-at-rest monthly forecast omitted; estimate covers planned requests/transfers only";
 
+// A figure priced from a catalog that could not be refreshed is never passed off as current: the note travels with
+// the estimate into sync events, dry runs and the API.
+std::string staleCatalogNote(const std::optional<std::int64_t>& ageSeconds) {
+    std::string note = "priced from a stale price catalog";
+    if (ageSeconds) note += " (fetched " + std::to_string(*ageSeconds / 3600) + " hours ago)";
+    return note + "; current provider prices may differ";
+}
+
 void appendIfMissing(std::vector<std::string>& values, const std::string& value) {
     if (std::ranges::find(values, value) == values.end()) values.push_back(value);
 }
@@ -66,6 +74,7 @@ PriceEstimateReport reportFromEstimate(
     report.free_tiers_applied = estimate.free_tiers_applied;
     report.unknowns = estimate.unknowns;
     appendIfMissing(report.unknowns, kStorageForecastUnknown);
+    if (stale) report.unknowns.insert(report.unknowns.begin(), staleCatalogNote(report.catalog_age_seconds));
     report.breakdown = estimate.breakdown;
     return report;
 }
@@ -223,7 +232,9 @@ std::string formatPriceEstimateForDryRun(
         return out.str();
     }
 
-    out << "    Estimated cost: " << report.estimated_cost << ' ' << report.currency << "\n"
+    out << "    Estimated cost: " << report.estimated_cost << ' ' << report.currency
+        << (report.stale ? " (STALE: from a price catalog that could not be refreshed; not current prices)" : "")
+        << "\n"
         << "    Profile: " << report.price_profile_id << "\n"
         << "    Catalog: " << (report.catalog_version.empty() ? "unknown" : report.catalog_version) << "\n"
         << "    Catalog source: " << (report.catalog_source.empty() ? "unknown" : report.catalog_source) << "\n"

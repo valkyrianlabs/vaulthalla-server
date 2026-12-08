@@ -2437,6 +2437,12 @@ stage "Copy And Delete")
 - Config: `pricing.storage_rates_api` (`base_url: https://storage-rates-api.vaulthalla.cloud`,
   `remote_refresh_enabled: false` in the shipped config, `fail_open: true`, 12h cache/refresh). A local dev price bot
   runs on `127.0.0.1:36933`.
+- Profile resolution (`PriceProfileResolver`): AWS → `aws-s3/<key region>/{standard,standard-ia}`, R2 →
+  `cloudflare-r2/global/{standard,infrequent-access}`, Backblaze B2 → `backblaze-b2/global/standard` (#547: B2 is a
+  generic provider profile with no `costProfileId`, so the key's provider names it; Overdrive is never assumed).
+  `costProfileId` stays the request-budget provider key: provider-scoped budgets still treat B2 as unsupported.
+  Other generic providers have no mapping yet. An estimate from a stale catalog carries "priced from a stale price
+  catalog …" as its first unknown and a STALE dry-run line; unavailable estimates serialize a null amount.
 - Alerts live in `operator_notification` (severity `info < warning < error < critical`, the 094 CHECK; ranked by
   `priceBudgetNotificationSeverityRank`). ws `pricing.notifications.list` returns the page (`limit`, newest first) plus
   `summary: {open_count, worst_severity|null}` over every OPEN (unacknowledged, unexpired) alert the caller can see,
