@@ -34,7 +34,9 @@ public:
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool& operator=(const ThreadPool&) = delete;
 
-    void submit(std::shared_ptr<Task> task);
+    // Queues `task`. False once stop was requested: the task is dropped (destroyed, never run), and a caller with a
+    // way to do the work itself can do so.
+    bool submit(std::shared_ptr<Task> task);
 
     // Phase one: refuse new work, drop queued tasks and wake every idle worker. Never blocks.
     void requestStop();

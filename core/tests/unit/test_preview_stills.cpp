@@ -7,6 +7,7 @@
 // vaulthalla-preview-media and vaulthalla-preview-raw: no libav or LibRaw involved, one short process per still.
 #include "../helpers/db_suite.hpp"
 
+#include "concurrency/ThreadPoolManager.hpp"
 #include "config/Config.hpp"
 #include "config/Registry.hpp"
 #include "fs/Filesystem.hpp"
@@ -64,6 +65,12 @@ std::vector<uint8_t> twoToneJpeg(const int w, const int h) {
     tjFree(buf);
     tjDestroy(tj);
     return out;
+}
+
+// An ISO BMFF `ftyp` box (brand isom), which is all libmagic needs to call the bytes video/mp4, in front of `marker`
+// (the fake helper drops the box before reading its marker).
+std::string isoMedia(const std::string& marker) {
+    return std::string("\0\0\0\x18" "ftyp" "isom" "\0\0\x02\0" "isom" "iso2", 24) + marker;
 }
 
 bool reddish(const std::array<uint8_t, 3>& p) { return p[0] > 150 && p[2] < 100; }
@@ -176,6 +183,7 @@ protected:
     std::shared_ptr<storage::Engine> engine;
     config::Config original;
     std::filesystem::path fakeHelpers, noHelpers;
+    bool poolsWereRunning = false;
 
     static void SetUpTestSuite() {
         if (setUpDbSuite("test_preview_stills")) admin = superUser;
@@ -187,6 +195,10 @@ protected:
         Suite::SetUp();
         if (IsSkipped()) return;
         original = config::Registry::get();
+        // No thumbnail pool unless a test starts one: what an upload queues (enqueueThumbnails) would otherwise race
+        // the states these tests read, depending on which suite of this process left the pools running.
+        poolsWereRunning = concurrency::ThreadPoolManager::instance().running();
+        concurrency::ThreadPoolManager::instance().shutdown();
         render::resetStillHelperStateForTesting();
         fakeHelpers = root / ("helpers_" + tag());
         noHelpers = root / ("nohelpers_" + tag());
@@ -204,6 +216,9 @@ protected:
     void TearDown() override {
         if (skipTests) return;
         (void)render::waitForFlightsForTesting();
+        auto& pools = concurrency::ThreadPoolManager::instance();
+        if (poolsWereRunning) pools.init();   // fresh, as the suite found them
+        else pools.shutdown();                // stopped pools refuse work, which the render service does itself
         render::resetStillHelperStateForTesting();
         config::Registry::set(original);
     }
@@ -281,6 +296,34 @@ TEST_F(PreviewStillsDbTest, AVideoPosterIsTheThumbnailAndOneHelperRunFillsEveryS
     // Audio has no poster thumbnail.
     const auto song = write("/song.mp3", "FAKE-STILL 1\n", twoToneJpeg(32, 32), "audio/mpeg");
     EXPECT_THROW((void)render::render(engine, song, {.size = 128, .page = 0}), render::InvalidInput);
+}
+
+// desktop#35: an upload queues its thumbnails by the preview plan, with nothing asking for them. A MIME gate in front of
+// the queue let only image/*, application/* and PDFs through, so videos, and RAWs libmagic files under something else
+// (a CR3 is an ISO BMFF file and sniffs as video/mp4), had no thumbnail until a client requested one.
+TEST_F(PreviewStillsDbTest, AnUploadQueuesThumbnailsByThePlanWhateverLibmagicCalledTheFile) {
+    concurrency::ThreadPoolManager::instance().init();   // the daemon's pools; TearDown puts back what SetUp found
+    const auto clip = write("/clip.mp4", isoMedia("FAKE-STILL 1\n"), twoToneJpeg(640, 360));
+    const auto shot = write("/IMG_0001.CR3", isoMedia("FAKE-STILL 6\n"), twoToneJpeg(96, 48));
+    EXPECT_EQ(clip->mime_type.value_or(""), "video/mp4");
+    EXPECT_EQ(shot->mime_type.value_or(""), "video/mp4");
+    ASSERT_EQ(classify(*clip).still, StillSource::VideoPoster);
+    ASSERT_EQ(classify(*shot).still, StillSource::CameraRaw);
+
+    // Covers the queued tasks too, so this returns once both uploads' thumbnails are done (or failed).
+    ASSERT_TRUE(render::waitForFlightsForTesting());
+    for (const auto size : {128u, 256u, 512u}) {
+        SCOPED_TRACE(size);
+        EXPECT_EQ(state(clip, size), render::ThumbnailState::Ready);
+        EXPECT_EQ(state(shot, size), render::ThumbnailState::Ready);
+    }
+    const auto poster = thumbnail(clip, 256);
+    EXPECT_EQ(poster.width, 256u);
+    EXPECT_EQ(poster.height, 144u);
+    const auto raw = thumbnail(shot);   // upright: the 96x48 still turned 90° clockwise
+    EXPECT_EQ(raw.width, 48u);
+    EXPECT_EQ(raw.height, 96u);
+    EXPECT_TRUE(reddish(at(raw, 24, 10))) << int(at(raw, 24, 10)[0]);
 }
 
 TEST_F(PreviewStillsDbTest, WithoutTheHelperNothingIsQueuedOrRememberedAndInstallingItHelps) {

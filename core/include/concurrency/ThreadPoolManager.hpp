@@ -98,6 +98,9 @@ public:
         else log::Registry::runtime()->info("[ThreadPoolManager] Thread pools stopped.");
     }
 
+    // Between init() and shutdown(). After shutdown() the pools stay behind, stopped: they refuse new work.
+    [[nodiscard]] bool running() const { return running_.load(); }
+
     std::shared_ptr<ThreadPool>& fusePool() { return fuse_; }
     // A pass's operations (sync::Local::push, key rotation). Never a pass itself: see syncPassPool().
     std::shared_ptr<ThreadPool>& syncPool() { return sync_; }

@@ -41,13 +41,14 @@ void ThreadPool::workerLoop(const std::shared_ptr<State>& state, const std::shar
     state->exited.notify_all();
 }
 
-void ThreadPool::submit(std::shared_ptr<Task> task) {
+bool ThreadPool::submit(std::shared_ptr<Task> task) {
     {
         std::scoped_lock lock(state_->mutex);
-        if (state_->stopping) return;  // shutting down: the task (and its promise) is dropped
+        if (state_->stopping) return false;  // shutting down: the task (and its promise) is dropped
         state_->queue.push(std::move(task));
     }
     state_->work.notify_one();
+    return true;
 }
 
 void ThreadPool::requestStop() {

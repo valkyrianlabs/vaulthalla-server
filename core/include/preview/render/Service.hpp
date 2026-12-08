@@ -62,7 +62,8 @@ enum class ThumbnailState { Ready, Missing, Failed };
 
 // Source decodes performed so far (tests: single flight, shared decodes).
 [[nodiscard]] uint64_t decodesForTesting();
-// Waits (bounded) until no decode or deferred output is in flight; false on timeout.
+// Waits (bounded) until no decode or deferred output is in flight and no queued thumbnail task (enqueueThumbnails)
+// is pending; false on timeout.
 [[nodiscard]] bool waitForFlightsForTesting(std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
 // Renders every missing configured thumbnail size from ONE decode, downscaling along a chain (largest first).
