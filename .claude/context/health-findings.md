@@ -14,6 +14,11 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   `/settings#pricing`): one per node while `pricing.source_policy` is unset, `pricing.enabled` is true and the node has a
   priced S3 upstream (`pricingSourceDecisionNeeded`); raised by `stats::model::addPricingSourceFinding` (the literal
   stays in `DashboardOverview.cpp` for the coverage test). Cleared by choosing a source or by the administrative switch.
+- **`system.pricing.price_bot_unavailable` / `.price_bot_crashing` / `.price_bot_config_refused`** (#547 change 4,
+  card `system.pricing_catalog`, warning, notify, remedy `/settings#pricing`): from `managedPriceBotStatus()` via
+  `stats::model::addManagedPriceBotFindings`, only while the managed price bot is `needed` and `supported` (never on
+  macOS). Unavailable: not installed, refused (untrusted, contract, usage, key) or `upgrade_refused`; crashing:
+  `crash_finding` (3 crashes in a row); config_refused: refused with exit 78. Tests: `PriceBotStatus.*`.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.

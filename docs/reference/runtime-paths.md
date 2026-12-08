@@ -44,6 +44,9 @@ Use this reference when backing up, troubleshooting, or verifying package layout
 | `/mnt/vaulthalla` | FUSE filesystem mount. |
 | `/usr/share/vaulthalla/psql` | Packaged SQL schema and migration assets. |
 | `/usr/lib/vaulthalla/helpers` | Optional preview converter helpers from `vaulthalla-preview-cad` and `vaulthalla-preview-media` (`preview.derive.helper_dir`). |
+| `/usr/bin/vaulthalla-price-bot` | The server's own price bot, from the `vaulthalla-price-bot` package; run by `vaulthalla.service` as a child ([Managed Price Bot](/reference/configuration#managed-price-bot)). |
+| `/var/lib/vaulthalla/price-bot` | The price bot's `state/` and `public/` (its signed releases and `health.json`), mode 0700. Rebuilt by the price bot when lost. |
+| `/var/lib/vaulthalla/price-cache/catalogs` | Verified price catalogs, one directory per publisher. |
 | `/usr/share/vaulthalla-web` | Packaged web runtime. |
 | `/var/cache/vaulthalla-web` | Web runtime cache. |
 
@@ -79,7 +82,9 @@ Use `sudo vh setup nginx` and `sudo vh teardown nginx` instead of editing manage
 | `/run/vaulthalla-swtpm/swtpm.sock` | Software TPM command socket (`0600`, in a `0700` directory of the `vaulthalla` account); the control channel is `swtpm.sock.ctrl` beside it. The software TPM opens no network port. |
 
 Sealed key blobs are stored in Vaulthalla state. Treat TPM and sealed key state as sensitive backup material.
-The device listener's key is one of them (`.sealed_device_tls.blob`); its public certificate sits beside it as
+The price bot's signing key is another (`.sealed_price_catalog_publisher.blob`): losing it only means the server
+generates a new one and its price bot publishes again under it. The device listener's key is one of them
+(`.sealed_device_tls.blob`); its public certificate sits beside it as
 `device_server_certificate.pem` (in `…/state` on macOS). Losing the key means every paired Desktop has to pair again
 (see [Paired Devices](/admin/devices)).
 

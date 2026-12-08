@@ -328,7 +328,7 @@ Cost estimates for S3, R2 and Backblaze B2 vaults (price budgets, recovery cost 
 ::docs-table[Pricing]{#pricing-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `pricing.enabled` | `true` | The advanced administrative switch. `false`: no price catalog is fetched or used. |
+| `pricing.enabled` | `true` | The advanced administrative switch. `false`: no price catalog is fetched or used, and the server's own price bot does not run. |
 | `pricing.source_policy` | — | Where the server may get prices from: `sovereign` or `sovereign_with_cloud_fallback`. Unset: not chosen yet. |
 
 The other `pricing.storage_rates_api` keys:
@@ -349,18 +349,32 @@ The other `pricing.storage_rates_api` keys:
 | Value | Choice | Prices come from |
 | --- | --- | --- |
 | unset | Not chosen yet | Nowhere. Nothing is fetched or used, and estimates say a pricing source has not been chosen. |
-| `sovereign` | Full Sovereignty | Only price sources inside your trusted network. No prices from Vaulthalla Cloud, directly or through another server. |
-| `sovereign_with_cloud_fallback` | Sovereignty with Cloud Fallback | Your trusted network, and Vaulthalla Cloud's signed price catalog as an additional source. |
+| `sovereign` | Full Sovereignty | This server's own price bot, and any independent publisher you configure. No prices from Vaulthalla Cloud, directly or through another server. |
+| `sovereign_with_cloud_fallback` | Sovereignty with Cloud Fallback | The same, and Vaulthalla Cloud's signed price catalog while this server has no current prices of its own. |
 
 Every install starts with no choice, and so does a server upgraded from a release without this setting: it does not start contacting anything. The server asks when the first S3 vault is created or a remote is attached: `vh vault create` and `vh vault remote attach` ask on a terminal (Full Sovereignty is the default answer, `--pricing-source sovereign|cloud-fallback` answers in advance), and the console's new-vault form asks with Full Sovereignty selected. Scripts and API calls are never blocked: the vault is created, nothing is chosen, and the health finding **A pricing source has not been chosen** stays until you choose. Choose or change it any time with `vh pricing source set sovereign|cloud-fallback`, in the console (**Settings > Price catalog**), or in `config.yaml` for unattended installs. Only super admins choose, and choosing a source turns on no budget and no enforcement.
 
-Until the server can run its own price scraper (a coming change), Full Sovereignty has a price source only when you run an independent publisher and set `signature_public_key_path` (and `base_url`) to it; otherwise estimates say "no independent price source is available on this node yet". A catalog cached while Cloud Fallback was chosen stays on disk under Full Sovereignty and is never used.
+A catalog cached while Cloud Fallback was chosen stays on disk under Full Sovereignty and is never used.
 
-`vh pricing status` (ws `pricing.status`) shows the policy, the active catalog (its publisher's key id and whether it is `hosted` or `independent`), when it was published and expires, each provider's last confirmed prices, and whether prices are current, stale or unavailable, and why.
+### Managed Price Bot
+
+Under either choice the server runs its own price source: `vaulthalla-price-bot` (`/usr/bin/vaulthalla-price-bot`, from the `vaulthalla-price-bot` package, which `vaulthalla` depends on). It runs as a child of `vaulthalla.service` only while pricing is enabled, a source is chosen and the server has an S3 vault the catalog prices; otherwise it is stopped and not started. Installing or upgrading either package starts, enables and restarts nothing.
+
+- **What it fetches.** Only the official pricing of the providers your S3 vaults use (`PRICE_BOT_PROVIDERS`), once a day. When that set changes, the price bot is restarted with the new one.
+- **Its key.** It signs what it publishes with an Ed25519 key the server generates on first need and seals like its other secrets (TPM2 or the managed swtpm; slot `price_catalog_publisher`). The key reaches the price bot only through an inherited pipe, never a file, and no command exports it. Only this server trusts it, as an `independent` publisher. If the sealed key exists but cannot be read, the server says so and never replaces it.
+- **What the server uses.** Each release the price bot publishes is verified under that key exactly like a fetched catalog (every signature and hash, the 16 MiB limit, an older catalog refused) and cached beside the others. It then competes like any catalog: the freshest prices the policy permits win.
+- **Where it lives.** `<data directory>/price-bot/state` and `…/public` (`/var/lib/vaulthalla/price-bot` on Linux), mode 0700, owned by the `vaulthalla` account.
+- **Supervision.** The executable must be a root-owned regular file that neither group nor others can write, in directories only root can write; its `contract` must be runtime contract 1 with a catalog bundle of schema 1.x, or it is not started. A crash restarts it after 5 seconds, doubling to 10 minutes (reset after 10 minutes of healthy running). A configuration or usage refusal (exit 78 or 64) is not retried until the executable or its configuration changes. Another process holding its lock (exit 75) is retried after 5 minutes. A price bot whose `health.json` has not been updated for a day and 3 hours is stopped and restarted. A package upgrade while it runs is picked up without restarting the server: when the new executable is compatible the price bot is restarted on it, otherwise the running one is kept and the problem reported. On server shutdown it gets SIGTERM and, after 10 seconds, SIGKILL; it never outlives the server.
+- **Fallback.** Under Sovereignty with Cloud Fallback, the hosted catalog is fetched only while the server has no current catalog of its own, or its price bot is not installed, cannot run, is restarting after a stop or failed its latest cycle.
+- **macOS.** The price bot is not packaged for macOS: a macOS server reports it as not installed, and under Full Sovereignty has prices only from an independent publisher you configure.
+
+`vh pricing status` shows its state (not installed, not needed, starting, running, backing off or refused, with the reason), its version and runtime contract, its process id, when it last published and how it last exited. The health findings **This server's own price bot cannot run**, **…keeps crashing** and **…refused its configuration** are raised while it is needed.
+
+`vh pricing status` (ws `pricing.status`) shows the policy, the active catalog (its publisher's key id and whether it is `hosted` or `independent`), when it was published and expires, each provider's last confirmed prices, this server's own price bot, and whether prices are current, stale or unavailable, and why.
 
 ### What A Fetch Reveals
 
-The server fetches only when its policy allows the configured source and it has an S3 vault the catalog prices; otherwise it makes no request at all. It then fetches one file once a day, `{base_url}/v1/catalog.bundle.json`, the same file for every server: the request carries nothing about your providers, regions, vaults or usage. The source sees your server's address. Full Sovereignty never asks a `vaulthalla.cloud` price source, however it is configured.
+The server fetches only when its policy allows the configured source and it has an S3 vault the catalog prices (and, for the hosted catalog, only while it has no current catalog of its own); otherwise it makes no request at all. It then fetches one file once a day, `{base_url}/v1/catalog.bundle.json`, the same file for every server: the request carries nothing about your providers, regions, vaults or usage. The source sees your server's address. Full Sovereignty never asks a `vaulthalla.cloud` price source, however it is configured.
 
 ### Verification And Expiry
 
@@ -370,7 +384,7 @@ A catalog is valid for 72 hours from publication; fetching it again does not ext
 
 ### Turning Pricing Off
 
-`pricing.enabled: false` is an administrative switch, not one of the choices above: the price catalog service stays idle and makes no request, cached catalogs stay on disk but are not used, and every estimate says pricing is administratively disabled. Unrelated storage keeps working, and price budgets in `enforce` mode refuse the work they can no longer price (see [Price Budgets](/cost-control/price-budgets#when-prices-are-unavailable)). The setting lives in `config.yaml`, so it survives restarts and upgrades.
+`pricing.enabled: false` is an administrative switch, not one of the choices above: the price catalog service stays idle and makes no request, the server's own price bot is stopped and not started again, cached catalogs stay on disk but are not used, and every estimate says pricing is administratively disabled. Unrelated storage keeps working, and price budgets in `enforce` mode refuse the work they can no longer price (see [Price Budgets](/cost-control/price-budgets#when-prices-are-unavailable)). The setting lives in `config.yaml`, so it survives restarts and upgrades.
 
 If you enforce price budgets, review catalog freshness policy and verification requirements in [Price Budgets](/cost-control/price-budgets).
 

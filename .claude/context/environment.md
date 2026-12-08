@@ -38,7 +38,8 @@ The dev infrastructure is on the maintainer's home Proxmox server. All VMs are o
   The website is the likely receiver of `pmdocs push` (`DOCS_SYNC_ENDPOINT`).
 - `vaulthalla_price_bot`: the price bot's DB (provider sources, price meters/tiers/profiles, fetch runs,
   publish records). It's used by `/srv/vaulthalla-price-bot` on the dev VM (`DB_HOST=10.0.0.20`). The vaulthalla
-  daemon never connects to it directly; it only consumes the price bot's signed published artifacts over HTTP.
+  daemon never connects to it directly; it only consumes the price bot's signed published artifacts over HTTP. (Since
+  #547 change 4 each daemon also runs its own `vaulthalla-price-bot` as a child: architecture.md, S3 pricing.)
 - Other DBs (`ah`, `uri`, `portfolio`, `payload_*`, `mollie_jayne_hair_co`, …) belong to unrelated projects.
 - **Uptime coupling:** PostgreSQL here came up at 2026-09-30 20:34 UTC, after the price bot started on dev (19:35 UTC).
   Price bot behavior while its DB is unavailable hasn't been checked.
