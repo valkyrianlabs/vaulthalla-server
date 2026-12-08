@@ -8,13 +8,21 @@
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
 
-#include <atomic>
+#include <mutex>
 #include <set>
 
 namespace vh::storage::s3::pricing {
 namespace {
 
-std::atomic<PriceCatalogService*> gRunningPriceCatalogService{nullptr};
+// The running service, for notifyPricingConfigChanged. The mutex is held across the wake, so the service cannot be
+// destroyed between the lookup and the call.
+std::mutex gRunningPriceCatalogServiceMutex;
+PriceCatalogService* gRunningPriceCatalogService{nullptr};
+
+void pcsvClearRunning(const PriceCatalogService* service) {
+    std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+    if (gRunningPriceCatalogService == service) gRunningPriceCatalogService = nullptr;
+}
 
 } // namespace
 
@@ -36,7 +44,8 @@ bool nodeHasPricedUpstream() {
 }
 
 void notifyPricingConfigChanged() {
-    if (auto* service = gRunningPriceCatalogService.load()) service->wakeNow();
+    std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+    if (gRunningPriceCatalogService) gRunningPriceCatalogService->wakeNow();
 }
 
 std::vector<PriceProfileTarget> upstreamPriceTargets(const std::span<const PriceSubject> subjects) {
@@ -52,8 +61,7 @@ std::vector<PriceProfileTarget> upstreamPriceTargets(const std::span<const Price
 PriceCatalogService::PriceCatalogService() : AsyncService("PriceCatalogService") {}
 
 PriceCatalogService::~PriceCatalogService() {
-    PriceCatalogService* self = this;
-    gRunningPriceCatalogService.compare_exchange_strong(self, nullptr);
+    pcsvClearRunning(this);
     stop();
 }
 
@@ -70,7 +78,10 @@ void PriceCatalogService::wake() {
 void PriceCatalogService::onStop() { wake(); }
 
 void PriceCatalogService::runLoop() {
-    gRunningPriceCatalogService.store(this);
+    {
+        std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+        gRunningPriceCatalogService = this;
+    }
     PriceCatalogRefresher refresher;
     std::shared_ptr<PriceCatalogStore> store;
     while (!shouldStop()) {
@@ -101,8 +112,7 @@ void PriceCatalogService::runLoop() {
         woken_ = false;
     }
     if (store) store->setWakeHook({});
-    PriceCatalogService* self = this;
-    gRunningPriceCatalogService.compare_exchange_strong(self, nullptr);
+    pcsvClearRunning(this);
 }
 
 } // namespace vh::storage::s3::pricing
