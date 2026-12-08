@@ -94,7 +94,7 @@ curl -fsSL https://apt.vaulthalla.sh/install.sh | bash
 ```
 
 :::callout[The Valkyrian Labs repository is required]{variant="info"}
-Vaulthalla depends on libraries that are built for it and published only in this repository (PDFium as `libpdfium<branch>`, for example `libpdfium8059`, and the static `libpqxx-vh-dev` SDK). Installing a downloaded `.deb` without the repository configured leaves those dependencies unresolved.
+Vaulthalla depends on libraries that are built for it and published only in this repository (PDFium as `libpdfium<branch>`, for example `libpdfium8059`, and the static `libpqxx-vh-dev` SDK), and on `vaulthalla-price-bot`, its own price source, published there too. Installing a downloaded `.deb` without the repository configured leaves those dependencies unresolved.
 :::
 
 ## Install Profiles
