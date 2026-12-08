@@ -355,7 +355,9 @@ bool Router::isScopedDeviceForbidden(const std::string_view command) {
     // Credential requests and their sealed answers are never an agent's (design/core/lockbox.md, property 7).
     if (isLockboxCommand(command)) return true;
     constexpr std::array exact{std::string_view{"vault.keys.export"}, std::string_view{"vault.keys.export.confirm"},
-                               std::string_view{"vault.keys.import"}, std::string_view{"device.scope.set"}};
+                               std::string_view{"vault.keys.import"}, std::string_view{"device.scope.set"},
+                               // Where the server may get prices from is the operator's trust decision (#547).
+                               std::string_view{"pricing.source.set"}};
     return containsCommand(exact, command);
 }
 

@@ -100,7 +100,12 @@ std::vector<WsCommandUsage> vaultCommands() {
                     boolean("encrypt_upstream").opt(),
                     vaultSyncPatch(),
                     boolean("accept_encryption_waiver").opt(),
-                    vaultProvision()},
+                    vaultProvision(),
+                    str("pricing_source").opt().nullable().oneOf({"sovereign", "cloud-fallback",
+                                                                  "sovereign_with_cloud_fallback"})
+                        .desc("S3 vaults, super admins: the answer to the pricing source question (#547), asked while "
+                              "pricing.source.get says undecided. Recorded only while undecided; absent never blocks "
+                              "the creation.")},
         .response = {vaultObject()},
         .refusal_codes = capabilityRefusals(),
         .confirmations = {{.code = "encryption_waiver",

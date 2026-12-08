@@ -22,6 +22,10 @@ struct Pricing {
     static json overrideList(const json& payload, const std::shared_ptr<Session>& session);
     static json notificationsList(const json& payload, const std::shared_ptr<Session>& session);
     static json notificationsAck(const json& payload, const std::shared_ptr<Session>& session);
+    // The pricing source policy (#547): ops::pricing source / setSource / sourceStatus.
+    static json sourceGet(const std::shared_ptr<Session>& session);
+    static json sourceSet(const json& payload, const std::shared_ptr<Session>& session);
+    static json sourceStatus(const std::shared_ptr<Session>& session);
 };
 
 }

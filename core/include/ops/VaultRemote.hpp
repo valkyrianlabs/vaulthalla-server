@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/Fwd.hpp"
 #include "ops/Actor.hpp"
 #include "vault/RemoteAttach.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -69,6 +70,8 @@ struct AttachRequest {
     std::string bucket;
     std::optional<std::string> storage_tier;
     bool accept_unpriced{false};
+    // The first S3 upstream's pricing source answer (#547), as for ops::vaults::Create.
+    std::optional<vh::config::PricingSourcePolicy> pricing_source{};
 };
 // Refusals: Denied, NotFound, Invalid, Conflict (an attach already runs, the bucket is another vault's or reserved, a
 // failed attach names another bucket), and Refused with one of: key_rotation_running, key_salvage_running,

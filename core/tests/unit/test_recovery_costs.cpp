@@ -87,7 +87,7 @@ TEST(RecoveryCostCatalog, LoadsTheSignedFixtureThroughTheRealStore) {
 
     const auto dir = test_support::recovery_pricing::copyFixture();
     {
-        std::ofstream f(dir / "profiles/aws-s3/us-east-2/standard.json", std::ios::app);
+        std::ofstream f(test_support::recovery_pricing::cachedFixtureFile(dir, "profiles/aws-s3/us-east-2/standard.json"), std::ios::app);
         f << " ";
     }
     const auto tampered = test_support::recovery_pricing::catalogStoreAt(dir, test_support::recovery_pricing::validNow());

@@ -1,22 +1,33 @@
-// The hosted price catalog (#547 phase 4): the current artifact format (the C++ price bot's goldens, signed with its
-// TEST-ONLY key), strict Ed25519 verification under pinned or configured keys with no trust on first use, expiry
-// (expired = STALE, with the reason), a provider whose latest check failed, fetching only for this node's upstreams,
-// the off switch, and the refresh schedule with capped backoff. An injected clock and a fake transport serving the
-// fixture: no sockets, no sleeps, no threads.
+// The price catalog under the pricing source policy (#547): one signed bundle per fetch (the same request for every
+// node), strict Ed25519 verification of everything in it under pinned or configured keys with no trust on first use,
+// authorization where a catalog is used (undecided: nothing; Full Sovereignty: never the hosted catalog; Cloud
+// Fallback: either), rollback refused, the administrative switch, expiry (expired = STALE, with the reason), a provider
+// whose latest check failed, selection among authorized catalogs, the health finding and the ws/CLI payloads. An
+// injected clock and a fake transport serving the fixture: no sockets, no sleeps, no threads.
 
 #include "../helpers/price_signing.hpp"
 #include "../helpers/recovery_pricing.hpp"
 
+#include "config/Config.hpp"
+#include "config/Registry.hpp"
+#include "config/config_yaml.hpp"
+#include "ops/Pricing.hpp"
+#include "stats/model/DashboardOverview.hpp"
+#include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceCatalogBundle.hpp"
 #include "storage/s3/pricing/PriceCatalogRefresher.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 #include "storage/s3/pricing/PriceCatalogTrust.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "sync/model/Action.hpp"
 #include "vault/model/APIKey.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <atomic>
@@ -35,9 +46,10 @@ namespace vh::test_price_catalog {
 namespace pricing = storage::s3::pricing;
 namespace fixture = test_support::recovery_pricing;
 using namespace std::chrono_literals;
+using Policy = config::PricingSourcePolicy;
 
 constexpr const char* kBase = "https://rates.test";
-constexpr const char* kArtifacts = "https://rates.test/v1/artifacts/";
+constexpr const char* kBundleUrl = "https://rates.test/v1/catalog.bundle.json";
 
 std::string readFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -46,24 +58,20 @@ std::string readFile(const std::filesystem::path& path) {
     return out.str();
 }
 
-// Serves the fixture directory under kArtifacts; `overrides` replace a file's bytes (tampering), `missing` 404s.
+std::string fixtureBundle() { return readFile(fixture::fixtureDir().parent_path() / "catalog.bundle.json"); }
+
+// Serves `bundle` at {kBase}/v1/catalog.bundle.json and nothing else; records every URL asked for.
 class FixtureTransport final : public pricing::HttpTransport {
 public:
     std::vector<std::string> urls;
-    std::map<std::string, std::string> overrides;  // artifact path -> body
-    std::vector<std::string> missing;              // artifact paths answered 404
+    std::string bundle = fixtureBundle();
     bool down{false};
 
     pricing::HttpReply get(const std::string& url, std::uint32_t) override {
         urls.push_back(url);
         if (down) return {.status = 0, .body = "", .error = "Could not resolve host"};
-        if (!url.starts_with(kArtifacts)) return {.status = 404, .body = "", .error = ""};
-        const auto path = url.substr(std::string(kArtifacts).size());
-        if (std::ranges::find(missing, path) != missing.end()) return {.status = 404, .body = "", .error = ""};
-        if (const auto it = overrides.find(path); it != overrides.end()) return {.status = 200, .body = it->second, .error = ""};
-        const auto file = fixture::fixtureDir() / path;
-        if (!std::filesystem::exists(file)) return {.status = 404, .body = "", .error = ""};
-        return {.status = 200, .body = readFile(file), .error = ""};
+        if (url != kBundleUrl) return {.status = 404, .body = "", .error = ""};
+        return {.status = 200, .body = bundle, .error = ""};
     }
 };
 
@@ -76,26 +84,31 @@ std::filesystem::path freshDir(const std::string& tag) {
     return dir;
 }
 
-pricing::PriceCatalogTrust testKeyTrust() {
-    return pricing::priceCatalogTrustFromPem({readFile(fixture::fixtureDir() / "public-key.pem")}, "pinned key");
+pricing::PriceCatalogTrust testKeyTrust(const std::string& origin = "pinned key") {
+    return pricing::priceCatalogTrustFromPem({fixture::fixturePublicKeyPem()}, origin);
 }
 
 // A freshly generated Ed25519 public key (PEM): not the key the fixture is signed with.
 std::string otherKeyPem() { return test_support::price_signing::TestSigner{}.publicPem(); }
 
+// The fixture's key plays the pinned (hosted) key; the policy defaults to Cloud Fallback.
 struct Harness {
     std::shared_ptr<FixtureTransport> transport = std::make_shared<FixtureTransport>();
     std::shared_ptr<pricing::PriceTime> now = std::make_shared<pricing::PriceTime>(fixture::validNow());
     std::filesystem::path cache = freshDir("cache");
-    config::StorageRatesApiConfig cfg = [] {
-        config::StorageRatesApiConfig c;
-        c.base_url = kBase;
+    config::PricingConfig cfg = [] {
+        config::PricingConfig c;
+        c.source_policy = Policy::SovereignWithCloudFallback;
+        c.storage_rates_api.base_url = kBase;
         return c;
     }();
+    pricing::PriceCatalogTrust hosted = testKeyTrust();
+    pricing::PriceCatalogTrust independent;
 
-    std::shared_ptr<pricing::PriceCatalogStore> store(pricing::PriceCatalogTrust trust = testKeyTrust()) {
+    std::shared_ptr<pricing::PriceCatalogStore> store() {
         return std::make_shared<pricing::PriceCatalogStore>(cfg, pricing::PriceCatalogStoreDeps{
-            .transport = transport, .cache_root = cache, .clock = [n = now] { return *n; }, .trust = std::move(trust)});
+            .transport = transport, .cache_root = cache, .clock = [n = now] { return *n; }, .hosted = hosted,
+            .independent = independent});
     }
 };
 
@@ -114,17 +127,52 @@ pricing::PriceSubject b2Upstream() {
             .tier = std::nullopt};
 }
 
+pricing::PriceSubject awsUpstream() {
+    return {.profile = storage::s3::provider::resolve(vault::model::S3Provider::AWS),
+            .key = keyFor(vault::model::S3Provider::AWS, "us-east-2"),
+            .tier = std::nullopt};
+}
+
+// The fixture's files re-signed by `signer` with the manifest's generated_at / catalog_version replaced: a catalog of
+// another publisher (or of the same one at another time) whose profiles still match the manifest.
+pricing::PriceCatalogFiles resigned(const test_support::price_signing::TestSigner& signer,
+                                    const std::string& generatedAt = "2026-12-09T12:30:00Z",
+                                    const std::string& catalogVersion = "20261209T120000Z") {
+    auto files = fixture::fixtureFiles();
+    auto& manifest = files.at("manifest.json");
+    const auto replace = [&](const std::string& from, const std::string& to) {
+        const auto at = manifest.find(from);
+        ASSERT_NE(at, std::string::npos) << from;
+        manifest.replace(at, from.size(), to);
+    };
+    replace("\"generated_at\":\"2026-12-09T12:30:00Z\"", "\"generated_at\":\"" + generatedAt + "\"");
+    replace("\"catalog_version\":\"20261209T120000Z\"", "\"catalog_version\":\"" + catalogVersion + "\"");
+    for (auto& [path, bytes] : files)
+        if (!path.ends_with(".sig")) files.at(path + ".sig") = signer.sign(bytes);
+    return files;
+}
+
 // ---- format and verification ---------------------------------------------------------------------------------------
 
-TEST(PriceCatalog, CurrentFormatGoldensVerifyUnderTheTestKey) {
+TEST(PriceCatalog, TheFixtureBundleIsExactlyTheFixtureFiles) {
+    EXPECT_EQ(pricing::unpackPriceCatalogBundle(fixtureBundle()), fixture::fixtureFiles())
+        << "core/test-assets/pricing/make_bundle.py rebuilds it";
+}
+
+TEST(PriceCatalog, OneBundleRequestVerifiesEveryProfileUnderTheKey) {
     Harness h;
     auto store = h.store();
-    const auto result = store->refresh({kB2, kR2});
+    const auto result = store->refresh(/*needed=*/true);
     ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_EQ(result.requests, 6u) << "manifest and two profiles, each with its signature";
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(result.requests, 1u);
+    EXPECT_EQ(h.transport->urls, std::vector<std::string>{kBundleUrl});
     EXPECT_EQ(result.catalog.generated_at, "2026-12-09T12:30:00Z");
     EXPECT_EQ(result.catalog.listed.size(), 22u);
-    EXPECT_EQ(result.catalog.size(), 2u);
+    EXPECT_EQ(result.catalog.size(), 22u) << "the whole catalog, never a per-provider selection";
+    EXPECT_EQ(result.catalog.publisher_id, fixture::fixturePublisherId());
+    EXPECT_EQ(result.catalog.publisher_id.size(), 64u);
+    EXPECT_EQ(result.catalog.origin, pricing::CatalogOrigin::Hosted);
 
     const auto b2 = store->getProfile(kB2);
     ASSERT_TRUE(b2.ok) << b2.error;
@@ -133,81 +181,457 @@ TEST(PriceCatalog, CurrentFormatGoldensVerifyUnderTheTestKey) {
     EXPECT_EQ(b2.source, "api");
     EXPECT_EQ(b2.profile.expires_at, "2026-12-12T12:30:00Z");
     EXPECT_EQ(b2.age_seconds, 12 * 3600);
-    EXPECT_TRUE(b2.notes.empty());
+    EXPECT_TRUE(store->getProfile(kR2).ok);
+
+    // The bundle's exact bytes are cached (a later change relays them unchanged), and a restarted node loads the
+    // verified catalog without a request.
+    const auto bundlePath = store->cachedBundlePath(result.catalog.publisher_id);
+    ASSERT_TRUE(bundlePath);
+    EXPECT_EQ(readFile(*bundlePath), fixtureBundle());
+    h.transport->urls.clear();
+    const auto cached = h.store()->getProfile(kB2);
+    ASSERT_TRUE(cached.ok) << cached.error;
+    EXPECT_EQ(cached.source, "disk-cache");
+    EXPECT_TRUE(h.transport->urls.empty());
 }
 
-TEST(PriceCatalog, ATamperedProfileIsRejected) {
-    Harness h;
-    const auto href = "profiles/backblaze-b2/global/standard.json";
-    auto body = readFile(fixture::fixtureDir() / href);
-    body.replace(body.find("0.00695"), 7, "0.00001");
-    h.transport->overrides[href] = body;
-    auto store = h.store();
-    const auto result = store->refresh({kB2});
-    EXPECT_FALSE(result.ok);
-    EXPECT_NE(result.error.find("signature verification failed"), std::string::npos) << result.error;
-    EXPECT_FALSE(store->getProfile(kB2).ok) << "nothing unverified is used";
+TEST(PriceCatalog, TheRequestIsTheSameWhateverTheUpstreams) {
+    const std::vector<pricing::PriceSubject> b2Only{b2Upstream()};
+    const std::vector<pricing::PriceSubject> awsAndB2{awsUpstream(), b2Upstream()};
+    std::vector<std::vector<std::string>> asked;
+    for (const auto& upstreams : {b2Only, awsAndB2}) {
+        Harness h;
+        auto store = h.store();
+        pricing::PriceCatalogRefresher refresher;
+        const auto tick = refresher.tick(*store, !pricing::upstreamPriceTargets(upstreams).empty(), *h.now);
+        ASSERT_TRUE(tick.fetched && tick.ok) << tick.error;
+        asked.push_back(h.transport->urls);
+    }
+    EXPECT_EQ(asked[0], std::vector<std::string>{kBundleUrl});
+    EXPECT_EQ(asked[0], asked[1]) << "nothing in the request depends on the node's providers";
 }
 
-TEST(PriceCatalog, ATamperedManifestIsRejected) {
+TEST(PriceCatalog, ANodeWithNoUpstreamMakesNoRequest) {
+    EXPECT_TRUE(pricing::upstreamPriceTargets({}).empty());
+    const std::vector<pricing::PriceSubject> generic{
+        {.profile = storage::s3::provider::resolve(vault::model::S3Provider::Other),
+         .key = keyFor(vault::model::S3Provider::Other, "us-east-1"), .tier = std::nullopt}};
+    EXPECT_TRUE(pricing::upstreamPriceTargets(generic).empty()) << "a provider the catalog doesn't price needs nothing";
+
     Harness h;
-    auto body = readFile(fixture::fixtureDir() / "manifest.json");
-    body.replace(body.find("2026-12-12T12:30:00Z"), 20, "2027-12-12T12:30:00Z");
-    h.transport->overrides["manifest.json"] = body;
     auto store = h.store();
-    const auto result = store->refresh({kB2});
-    EXPECT_FALSE(result.ok);
-    EXPECT_NE(result.error.find("manifest.json signature verification failed"), std::string::npos) << result.error;
-    EXPECT_EQ(result.requests, 2u) << "no profile is fetched under an unverified manifest";
+    pricing::PriceCatalogRefresher refresher;
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE(refresher.tick(*store, /*needed=*/false, *h.now).fetched);
+        *h.now += 1h;
+    }
+    EXPECT_EQ(store->refresh(false).requests, 0u);
+    EXPECT_TRUE(h.transport->urls.empty());
 }
 
-TEST(PriceCatalog, AMissingSignatureIsRejected) {
-    Harness h;
-    h.transport->missing = {"profiles/backblaze-b2/global/standard.json.sig"};
-    auto store = h.store();
-    const auto result = store->refresh({kB2});
-    EXPECT_FALSE(result.ok);
-    EXPECT_NE(result.error.find("signature unavailable"), std::string::npos) << result.error;
+// ---- a bundle that must be refused, and the cached catalog it must not touch ----------------------------------------
 
-    Harness m;
-    m.transport->missing = {"manifest.json.sig"};
-    EXPECT_FALSE(m.store()->refresh({kB2}).ok);
+struct RejectCase {
+    std::string name;
+    std::string body;
+    std::string expect;
+};
+
+TEST(PriceCatalog, ABadBundleIsRejectedAndTheCachedCatalogStays) {
+    const auto files = fixture::fixtureFiles();
+    const auto href = std::string("profiles/backblaze-b2/global/standard.json");
+    std::vector<RejectCase> cases;
+    {
+        auto f = files;
+        f.at(href).replace(f.at(href).find("0.00695"), 7, "0.00001");
+        cases.push_back({"tampered profile", pricing::packPriceCatalogBundle(f), href + " signature verification failed"});
+    }
+    {
+        auto f = files;
+        f.erase(href);
+        f.erase(href + ".sig");
+        cases.push_back({"missing listed profile", pricing::packPriceCatalogBundle(f), href + " is missing"});
+    }
+    {
+        auto f = files;
+        f.emplace("profiles/extra/global/standard.json", "{}");
+        cases.push_back({"unlisted file", pricing::packPriceCatalogBundle(f), "unlisted file in the price catalog"});
+    }
+    {
+        auto f = files;
+        auto& m = f.at("manifest.json");
+        m.replace(m.find("2026-12-12T12:30:00Z"), 20, "2027-12-12T12:30:00Z");
+        cases.push_back({"bad manifest signature", pricing::packPriceCatalogBundle(f),
+                         "manifest.json signature verification failed"});
+    }
+    cases.push_back({"oversize", std::string(pricing::kPriceCatalogBundleMaxBytes + 1, ' '), "larger than"});
+    cases.push_back({"not a bundle", R"({"kind":"vaulthalla.price_manifest","files":{}})", "not a price catalog bundle"});
+    cases.push_back({"unsafe path", R"({"kind":"vaulthalla.price_catalog_bundle","schema_version":"1.0","files":{"../x":""}})",
+                     "unsafe path"});
+
+    for (const auto& c : cases) {
+        Harness h;
+        auto store = h.store();
+        ASSERT_TRUE(store->refresh(true).ok) << c.name;
+        const auto before = readFile(h.cache / fixture::fixturePublisherId() / "current");
+
+        h.transport->bundle = c.body;
+        const auto result = store->refresh(true);
+        EXPECT_FALSE(result.ok) << c.name;
+        EXPECT_NE(result.error.find(c.expect), std::string::npos) << c.name << ": " << result.error;
+
+        const auto b2 = store->getProfile(kB2);
+        ASSERT_TRUE(b2.ok) << c.name << ": " << b2.error;
+        EXPECT_EQ(b2.profile.raw.dump().find("0.00001"), std::string::npos) << c.name;
+        EXPECT_EQ(readFile(h.cache / fixture::fixturePublisherId() / "current"), before) << c.name;
+        EXPECT_TRUE(h.store()->getProfile(kB2).ok) << c.name << ": the disk cache is intact";
+    }
 }
 
 TEST(PriceCatalog, ASignatureByAnotherKeyIsRejected) {
     Harness h;
-    auto store = h.store(pricing::priceCatalogTrustFromPem({otherKeyPem()}, "pinned key"));
-    const auto result = store->refresh({kB2});
+    h.hosted = pricing::priceCatalogTrustFromPem({otherKeyPem()}, "pinned key");
+    auto store = h.store();
+    const auto result = store->refresh(true);
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.error.find("no pinned key verifies the signature"), std::string::npos) << result.error;
+    EXPECT_FALSE(store->getProfile(kB2).ok);
 
-    // Nor is a disk cache signed by another key: the same fixture on disk, trusted through a different key.
-    const auto cached = fixture::copyFixture();
-    config::StorageRatesApiConfig cfg;
-    cfg.fetch_enabled = false;
-    pricing::PriceCatalogStore other(cfg, {.transport = nullptr, .cache_root = cached, .clock = {},
-                                           .trust = pricing::priceCatalogTrustFromPem({otherKeyPem()}, "pinned key")});
-    EXPECT_FALSE(other.getProfile(kB2).ok);
+    // Nor is a disk cache signed by another key loaded.
+    Harness other;
+    other.cache = fixture::copyFixture();
+    other.hosted = pricing::priceCatalogTrustFromPem({otherKeyPem()}, "pinned key");
+    EXPECT_FALSE(other.store()->getProfile(kB2).ok);
 }
 
-// ---- pinned keys ---------------------------------------------------------------------------------------------------
+// ---- rollback ------------------------------------------------------------------------------------------------------
+
+TEST(PriceCatalog, AnOlderCatalogFromTheSamePublisherIsRefused) {
+    const test_support::price_signing::TestSigner signer;
+    Harness h;
+    h.hosted = pricing::priceCatalogTrustFromPem({signer.publicPem()}, "pinned key");
+    auto store = h.store();
+
+    h.transport->bundle = pricing::packPriceCatalogBundle(resigned(signer, "2026-12-09T12:30:00Z", "20261209T120000Z"));
+    ASSERT_TRUE(store->refresh(true).ok);
+
+    // The same catalog again: accepted, nothing replaced.
+    const auto again = store->refresh(true);
+    EXPECT_TRUE(again.ok) << again.error;
+    EXPECT_FALSE(again.changed);
+
+    // Published earlier: refused.
+    h.transport->bundle = pricing::packPriceCatalogBundle(resigned(signer, "2026-12-08T12:30:00Z", "20261208T120000Z"));
+    auto rollback = store->refresh(true);
+    EXPECT_FALSE(rollback.ok);
+    EXPECT_NE(rollback.error.find("refused an older catalog"), std::string::npos) << rollback.error;
+    EXPECT_EQ(store->activeGeneratedAt(), "2026-12-09T12:30:00Z");
+
+    // Same publication time, an earlier catalog_version: refused too.
+    h.transport->bundle = pricing::packPriceCatalogBundle(resigned(signer, "2026-12-09T12:30:00Z", "20261209T110000Z"));
+    EXPECT_FALSE(store->refresh(true).ok);
+
+    // A restarted node keeps refusing it: the cached catalog is the newer one.
+    EXPECT_FALSE(h.store()->refresh(true).ok);
+
+    // Newer: accepted.
+    h.transport->bundle = pricing::packPriceCatalogBundle(resigned(signer, "2026-12-10T12:30:00Z", "20261210T120000Z"));
+    const auto newer = store->refresh(true);
+    EXPECT_TRUE(newer.ok && newer.changed) << newer.error;
+    EXPECT_EQ(store->activeGeneratedAt(), "2026-12-10T12:30:00Z");
+}
+
+TEST(PriceCatalog, ARefetchNeverExtendsValidity) {
+    Harness h;
+    auto store = h.store();
+    ASSERT_TRUE(store->refresh(true).ok);
+    *h.now = fixture::expiresAt() + 1h;
+    ASSERT_TRUE(store->refresh(true).ok) << "the same catalog served again";
+    const auto lookup = store->getProfile(kB2);
+    ASSERT_TRUE(lookup.ok);
+    EXPECT_TRUE(lookup.stale) << "staleness is the profile's own expires_at, not when it was fetched";
+}
+
+// ---- the source policy ---------------------------------------------------------------------------------------------
+
+TEST(PriceCatalogPolicy, UndecidedAcquiresNothingAndUsesNothing) {
+    Harness h;
+    h.cfg.source_policy = Policy::Undecided;
+    h.cache = fixture::copyFixture();  // a catalog already on disk, verifiable under the hosted key
+    h.hosted = testKeyTrust();
+    auto store = h.store();
+    pricing::PriceCatalogRefresher refresher;
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched);
+    EXPECT_EQ(store->refresh(true).requests, 0u);
+    EXPECT_FALSE(store->getProfile(kB2, /*refreshSoon=*/true).ok);
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched) << "a lookup's refresh request changes nothing";
+    EXPECT_TRUE(h.transport->urls.empty());
+
+    sync::model::S3CostEstimate planned;
+    planned.put_requests = 10;
+    const auto report = pricing::estimatePlannedS3Sync(b2Upstream(), planned, {}, store.get());
+    EXPECT_FALSE(report.available);
+    EXPECT_TRUE(report.supported);
+    EXPECT_TRUE(report.estimated_cost.empty());
+    EXPECT_NE(report.unavailable_reason.find("a pricing source has not been chosen"), std::string::npos)
+        << report.unavailable_reason;
+    EXPECT_TRUE(nlohmann::json(report).at("estimated_cost").is_null()) << "unknown is never zero";
+
+    const auto status = store->status(true);
+    EXPECT_EQ(status.state, "unavailable");
+    EXPECT_FALSE(status.acquisition_active);
+    EXPECT_NE(status.reason.find("a pricing source has not been chosen"), std::string::npos);
+}
+
+TEST(PriceCatalogPolicy, FullSovereigntyNeverContactsOrUsesTheHostedCatalog) {
+    Harness h;
+    h.cfg.source_policy = Policy::Sovereign;
+    h.cache = fixture::copyFixture();  // cached while Cloud Fallback was chosen: hosted
+    auto store = h.store();
+    pricing::PriceCatalogRefresher refresher;
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched);
+    EXPECT_EQ(store->refresh(true).requests, 0u);
+    EXPECT_TRUE(h.transport->urls.empty());
+
+    const auto lookup = store->getProfile(kB2);
+    EXPECT_FALSE(lookup.ok) << "a cached hosted catalog is never used under Full Sovereignty";
+    EXPECT_NE(lookup.error.find(pricing::kNoIndependentSourceYetReason), std::string::npos) << lookup.error;
+
+    const auto status = store->status(true);
+    EXPECT_FALSE(status.active);
+    ASSERT_EQ(status.cached.size(), 1u);
+    EXPECT_EQ(status.cached[0].origin, pricing::CatalogOrigin::Hosted);
+    EXPECT_FALSE(status.cached[0].authorized);
+    EXPECT_EQ(status.state, "unavailable");
+    EXPECT_NE(status.reason.find("no independent price source is available on this node yet"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(h.cache / fixture::fixturePublisherId())) << "kept on disk";
+
+    // Choosing Cloud Fallback authorizes it again, without a fetch.
+    Harness fallback = h;
+    fallback.cfg.source_policy = Policy::SovereignWithCloudFallback;
+    EXPECT_TRUE(fallback.store()->getProfile(kB2).ok);
+}
+
+TEST(PriceCatalogPolicy, FullSovereigntyUsesAnIndependentPublisher) {
+    Harness h;
+    h.cfg.source_policy = Policy::Sovereign;
+    h.cfg.storage_rates_api.signature_public_key_path = fixture::fixtureDir() / "public-key.pem";
+    h.hosted = pricing::priceCatalogTrustFromPem({otherKeyPem()}, "pinned key");
+    h.independent = testKeyTrust("configured key");
+    auto store = h.store();
+    const auto result = store->refresh(true);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.catalog.origin, pricing::CatalogOrigin::Independent);
+    EXPECT_TRUE(store->getProfile(kB2).ok);
+
+    // An independent key never makes Vaulthalla Cloud's host acceptable under Full Sovereignty.
+    Harness cloud = h;
+    cloud.transport = std::make_shared<FixtureTransport>();
+    cloud.cache = freshDir("cloud");
+    cloud.cfg.storage_rates_api.base_url = "https://storage-rates-api.vaulthalla.cloud";
+    auto refused = cloud.store();
+    EXPECT_EQ(refused->refresh(true).requests, 0u);
+    EXPECT_NE(refused->acquisitionBlocked(true).value_or("").find("Vaulthalla Cloud"), std::string::npos);
+    EXPECT_TRUE(cloud.transport->urls.empty());
+
+    // A catalog signed by a pinned (hosted) key stays hosted even when the same key is configured: refused.
+    Harness laundered = h;
+    laundered.transport = std::make_shared<FixtureTransport>();
+    laundered.cache = freshDir("laundered");
+    laundered.hosted = testKeyTrust();
+    const auto launderedResult = laundered.store()->refresh(true);
+    EXPECT_FALSE(launderedResult.ok);
+    EXPECT_NE(launderedResult.error.find("not authorized"), std::string::npos) << launderedResult.error;
+}
+
+TEST(PriceCatalogPolicy, Authorization) {
+    config::PricingConfig p;
+    using O = pricing::CatalogOrigin;
+    EXPECT_FALSE(pricing::catalogOriginAuthorized(p, O::Hosted));
+    EXPECT_FALSE(pricing::catalogOriginAuthorized(p, O::Independent));
+    p.source_policy = Policy::Sovereign;
+    EXPECT_FALSE(pricing::catalogOriginAuthorized(p, O::Hosted));
+    EXPECT_TRUE(pricing::catalogOriginAuthorized(p, O::Independent));
+    p.source_policy = Policy::SovereignWithCloudFallback;
+    EXPECT_TRUE(pricing::catalogOriginAuthorized(p, O::Hosted));
+    EXPECT_TRUE(pricing::catalogOriginAuthorized(p, O::Independent));
+    p.enabled = false;
+    EXPECT_FALSE(pricing::catalogOriginAuthorized(p, O::Hosted));
+    EXPECT_FALSE(pricing::catalogOriginAuthorized(p, O::Independent));
+
+    EXPECT_TRUE(pricing::isVaulthallaCloudUrl("https://storage-rates-api.vaulthalla.cloud/"));
+    EXPECT_TRUE(pricing::isVaulthallaCloudUrl("HTTPS://Vaulthalla.Cloud:443/v1"));
+    EXPECT_FALSE(pricing::isVaulthallaCloudUrl("https://rates.example.com"));
+    EXPECT_FALSE(pricing::isVaulthallaCloudUrl("https://notvaulthalla.cloud"));
+    EXPECT_FALSE(pricing::isVaulthallaCloudUrl("https://vaulthalla.cloud.example.com"));
+
+    EXPECT_EQ(pricing::parsePricingPolicyChoice("cloud-fallback"), Policy::SovereignWithCloudFallback);
+    EXPECT_EQ(pricing::parsePricingPolicyChoice("Sovereign"), Policy::Sovereign);
+    EXPECT_FALSE(pricing::parsePricingPolicyChoice("undecided"));
+    EXPECT_FALSE(pricing::parsePricingPolicyChoice("off"));
+}
+
+// ---- the administrative switch -------------------------------------------------------------------------------------
+
+pricing::PriceBudgetPreflightRequest budgetRequest(const std::string& provider, const bool supported,
+                                                   pricing::PriceEstimateReport estimate) {
+    pricing::PriceBudgetPreflightRequest request;
+    request.vault_id = 1;
+    request.provider_key = provider;
+    request.provider_supported = supported;
+    request.estimate = std::move(estimate);
+    return request;
+}
+
+struct PricingRegistryGuard {
+    config::Config previous = config::Registry::get();
+    explicit PricingRegistryGuard(const config::PricingConfig& pricing) {
+        auto next = previous;
+        next.pricing = pricing;
+        config::Registry::set(next);
+    }
+    ~PricingRegistryGuard() { config::Registry::set(previous); }
+};
+
+TEST(PriceCatalogPolicy, TheAdministrativeSwitchStopsEverythingAndBudgetsDoNotFailOpen) {
+    Harness h;
+    h.cfg.enabled = false;
+    h.cache = fixture::copyFixture();
+    auto store = h.store();
+    pricing::PriceCatalogRefresher refresher;
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched);
+    EXPECT_EQ(store->refresh(true).requests, 0u);
+    const auto lookup = store->getProfile(kB2, true);
+    EXPECT_FALSE(lookup.ok) << "a cached catalog is not presented as active pricing";
+    EXPECT_NE(lookup.error.find(pricing::kPricingDisabledReason), std::string::npos) << lookup.error;
+    EXPECT_TRUE(h.transport->urls.empty());
+    EXPECT_TRUE(std::filesystem::exists(h.cache / fixture::fixturePublisherId())) << "kept on disk";
+    const auto status = store->status(true);
+    EXPECT_TRUE(status.disabled);
+    EXPECT_FALSE(status.active);
+
+    auto disabled = h.cfg;
+    const PricingRegistryGuard guard(disabled);
+    sync::model::S3CostEstimate planned;
+    planned.put_requests = 10;
+    const auto report = pricing::estimatePlannedS3Sync(b2Upstream(), planned,
+                                                       {.mode = pricing::PriceEstimateMode::BudgetConservative},
+                                                       fixture::catalogStore().get());
+    EXPECT_FALSE(report.available);
+    EXPECT_EQ(report.unavailable_reason, pricing::kPricingDisabledReason);
+
+    pricing::PriceBudgetPolicy enforce;
+    enforce.scope = pricing::PriceBudgetScope::Global;
+    enforce.mode = pricing::PriceBudgetMode::Enforce;
+    enforce.max_monthly_cost = "10";
+    const auto request = budgetRequest("backblaze-b2", false, report);
+    const auto issue = pricing::priceBudgetEstimateIssue(enforce, request);
+    ASSERT_TRUE(issue);
+    EXPECT_NE(issue->find(pricing::kPricingDisabledReason), std::string::npos) << *issue;
+    EXPECT_TRUE(pricing::priceBudgetIssueBlocks(pricing::PriceBudgetMode::Enforce)) << "enforce never fails open";
+    EXPECT_FALSE(pricing::priceBudgetIssueBlocks(pricing::PriceBudgetMode::Warn));
+    EXPECT_FALSE(pricing::priceBudgetIssueBlocks(pricing::PriceBudgetMode::Report));
+}
+
+TEST(PriceCatalogPolicy, BudgetsCannotBeEvaluatedWithoutACurrentEstimate) {
+    pricing::PriceBudgetPolicy enforce;
+    enforce.scope = pricing::PriceBudgetScope::Vault;
+    enforce.mode = pricing::PriceBudgetMode::Enforce;
+    enforce.max_run_cost = "1";
+    enforce.require_verified_catalog = true;
+    enforce.allow_stale_catalog = false;
+    const pricing::PriceProfileTarget target = kB2;
+    for (const auto& reason : {std::string(pricing::kPricingSourceUndecidedReason),
+                               std::string(pricing::kNoIndependentSourceYetReason)}) {
+        const auto request =
+            budgetRequest("aws-s3", true, pricing::PriceEstimateReport::unavailable(target, "prices unavailable: " + reason));
+        EXPECT_TRUE(pricing::priceBudgetEstimateIssue(enforce, request)) << reason;
+    }
+
+    // Stale figures from an authorized catalog: refused unless the policy allows a stale catalog.
+    sync::model::S3CostEstimate planned;
+    planned.put_requests = 10;
+    const auto stale = pricing::estimatePlannedS3Sync(
+        awsUpstream(), planned, {.mode = pricing::PriceEstimateMode::BudgetConservative},
+        fixture::catalogStoreAt(fixture::copyFixture(), fixture::expiresAt() + 1h).get());
+    ASSERT_TRUE(stale.available) << stale.unavailable_reason;
+    ASSERT_TRUE(stale.stale);
+    const auto request = budgetRequest("aws-s3", true, stale);
+    EXPECT_TRUE(pricing::priceBudgetEstimateIssue(enforce, request));
+    enforce.allow_stale_catalog = true;
+    enforce.max_catalog_age_seconds = 7 * 24 * 3600;
+    EXPECT_FALSE(pricing::priceBudgetEstimateIssue(enforce, request));
+}
+
+// ---- selection among authorized catalogs ---------------------------------------------------------------------------
+
+TEST(PriceCatalogPolicy, TheFreshestPricesWinNotTheNewestPublication) {
+    const auto t = [](const char* s) { return pricing::parsePriceCatalogTime(s); };
+    using C = pricing::CatalogFreshness;
+    EXPECT_FALSE(pricing::selectFreshestCatalog({}));
+
+    const std::vector<C> byPrices{
+        {.publisher_id = "republished", .prices_retrieved_at = t("2026-12-07T00:00:00Z"), .generated_at = t("2026-12-10T00:00:00Z")},
+        {.publisher_id = "scraped", .prices_retrieved_at = t("2026-12-09T00:00:00Z"), .generated_at = t("2026-12-09T01:00:00Z")}};
+    EXPECT_EQ(pricing::selectFreshestCatalog(byPrices), 1u);
+
+    const std::vector<C> tie{
+        {.publisher_id = "a", .prices_retrieved_at = t("2026-12-09T00:00:00Z"), .generated_at = t("2026-12-09T01:00:00Z")},
+        {.publisher_id = "b", .prices_retrieved_at = t("2026-12-09T00:00:00Z"), .generated_at = t("2026-12-09T02:00:00Z")}};
+    EXPECT_EQ(pricing::selectFreshestCatalog(tie), 1u);
+
+    const std::vector<C> unknown{
+        {.publisher_id = "unknown", .prices_retrieved_at = std::nullopt, .generated_at = t("2026-12-10T00:00:00Z")},
+        {.publisher_id = "known", .prices_retrieved_at = t("2026-11-01T00:00:00Z"), .generated_at = t("2026-11-01T00:00:00Z")}};
+    EXPECT_EQ(pricing::selectFreshestCatalog(unknown), 1u) << "an unknown time loses to any known one";
+
+    const std::vector<C> same{{.publisher_id = "first", .prices_retrieved_at = std::nullopt, .generated_at = std::nullopt},
+                              {.publisher_id = "second", .prices_retrieved_at = std::nullopt, .generated_at = std::nullopt}};
+    EXPECT_EQ(pricing::selectFreshestCatalog(same), 0u);
+
+    // The fixture's freshness is its oldest provider check (R2's failed check: 2026-12-07T12:00:00Z).
+    const auto catalog = pricing::verifyPriceCatalogFiles(fixture::fixtureFiles(), testKeyTrust());
+    EXPECT_EQ(catalog.pricesRetrievedAt(), t("2026-12-07T12:00:00Z"));
+    EXPECT_EQ(catalog.expiresAt(), fixture::expiresAt());
+}
+
+TEST(PriceCatalogPolicy, AStoreUsesTheFreshestAuthorizedCatalog) {
+    const test_support::price_signing::TestSigner hostedSigner;
+    const test_support::price_signing::TestSigner independentSigner;
+    Harness h;
+    h.cache = freshDir("two");
+    h.hosted = pricing::priceCatalogTrustFromPem({hostedSigner.publicPem()}, "pinned key");
+    h.independent = pricing::priceCatalogTrustFromPem({independentSigner.publicPem()}, "configured key");
+    // Same prices (same retrieved_at), the independent one published later: it wins the tie.
+    pricing::writePriceCatalogCache(h.cache, pricing::priceKeyId(hostedSigner.publicPem()),
+                                    resigned(hostedSigner, "2026-12-09T12:30:00Z"));
+    pricing::writePriceCatalogCache(h.cache, pricing::priceKeyId(independentSigner.publicPem()),
+                                    resigned(independentSigner, "2026-12-09T13:30:00Z", "20261209T130000Z"));
+    auto store = h.store();
+    EXPECT_EQ(store->activeGeneratedAt(), "2026-12-09T13:30:00Z");
+    const auto status = store->status(true);
+    ASSERT_TRUE(status.active);
+    EXPECT_EQ(status.active->origin, pricing::CatalogOrigin::Independent);
+    EXPECT_EQ(status.cached.size(), 2u);
+}
+
+// ---- pinned and configured keys ------------------------------------------------------------------------------------
 
 TEST(PriceCatalog, AnEmptyPinnedSetFailsClosed) {
-    config::StorageRatesApiConfig cfg;  // the hosted source, no configured key
-    const auto trust = pricing::priceCatalogTrustFor(cfg, {});
+    const auto trust = pricing::pinnedPriceCatalogTrust({});
     EXPECT_FALSE(trust.usable());
     EXPECT_NE(trust.error.find("pins no price catalog signing key"), std::string::npos) << trust.error;
 
     Harness h;
-    auto store = h.store(trust);
-    const auto result = store->refresh({kB2});
+    h.hosted = trust;
+    auto store = h.store();
+    const auto result = store->refresh(true);
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.requests, 0u) << "nothing that could not be verified is fetched";
     EXPECT_TRUE(h.transport->urls.empty());
     const auto lookup = store->getProfile(kB2);
     EXPECT_FALSE(lookup.ok);
     EXPECT_NE(lookup.error.find("pins no price catalog signing key"), std::string::npos) << lookup.error;
-    EXPECT_TRUE(store->wantedTargets().empty());
 }
 
 TEST(PriceCatalog, AConfiguredKeyReplacesThePinnedSet) {
@@ -218,7 +642,9 @@ TEST(PriceCatalog, AConfiguredKeyReplacesThePinnedSet) {
     ASSERT_TRUE(trust.usable());
     ASSERT_EQ(trust.keys_pem.size(), 1u);
     EXPECT_EQ(trust.keys_pem.front(), readFile(*cfg.signature_public_key_path));
+    EXPECT_EQ(trust.key_ids.front(), fixture::fixturePublisherId());
     EXPECT_EQ(trust.origin, "configured key " + cfg.signature_public_key_path->string());
+    EXPECT_EQ(pricing::remoteSourceOrigin(cfg), pricing::CatalogOrigin::Independent);
 
     cfg.signature_public_key_path = "/nonexistent/price-key.pem";
     const auto unreadable = pricing::priceCatalogTrustFor(cfg, pinned);
@@ -228,6 +654,8 @@ TEST(PriceCatalog, AConfiguredKeyReplacesThePinnedSet) {
     const auto hosted = pricing::priceCatalogTrustFor(cfg, pinned);
     ASSERT_EQ(hosted.keys_pem.size(), 1u);
     EXPECT_TRUE(hosted.keys_pem.front().starts_with("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA"));
+    EXPECT_EQ(pricing::remoteSourceOrigin(cfg), pricing::CatalogOrigin::Hosted);
+    EXPECT_EQ(pricing::priceKeyId("not a key"), "");
 }
 
 // Fails until the hosted catalog's production key is added to core/src/storage/s3/pricing/PinnedKeys.cpp.
@@ -248,6 +676,9 @@ TEST(PriceCatalogPinnedKeys, TheShippedSetVerifiesWhatTheHostedBotPublished) {
     const auto trust = pricing::priceCatalogTrustFor(config::StorageRatesApiConfig{}, pricing::pinnedPriceCatalogKeys());
     std::string error;
     EXPECT_TRUE(pricing::verifyPriceArtifact(trust, manifest, signature, error)) << error;
+    const auto keyId = pricing::verifyPriceArtifactKey(trust, manifest, signature, error);
+    ASSERT_TRUE(keyId);
+    EXPECT_TRUE(pricing::pinnedPriceCatalogTrust().hasKey(*keyId));
 
     auto tampered = manifest;
     tampered.back() = tampered.back() == '}' ? ' ' : '}';
@@ -275,6 +706,10 @@ TEST(PriceCatalog, AnExpiredCatalogIsStaleWithTheReason) {
               "hours ago); current provider prices may differ");
     EXPECT_NE(pricing::formatPriceEstimateForDryRun(report).find("STALE"), std::string::npos);
 
+    const auto status = store->status(true);
+    EXPECT_EQ(status.state, "stale");
+    EXPECT_EQ(status.reason, "the price catalog expired at 2026-12-12T12:30:00Z");
+
     // Exactly at expiry it is no longer current; just before, it is.
     EXPECT_TRUE(fixture::catalogStoreAt(fixture::copyFixture(), fixture::expiresAt())->getProfile(kB2).stale);
     EXPECT_FALSE(fixture::catalogStoreAt(fixture::copyFixture(), fixture::expiresAt() - 1s)->getProfile(kB2).stale);
@@ -299,6 +734,14 @@ TEST(PriceCatalog, AProviderWhoseLatestCheckFailedSaysSinceWhen) {
         planned, {}, store.get());
     ASSERT_TRUE(report.available) << report.unavailable_reason;
     EXPECT_NE(std::ranges::find(report.unknowns, r2.notes.front()), report.unknowns.end());
+
+    const auto status = store->status(true);
+    EXPECT_EQ(status.state, "current");
+    const auto it = std::ranges::find(status.providers, std::string("cloudflare-r2"), &pricing::PriceProviderStatus::provider);
+    ASSERT_NE(it, status.providers.end());
+    EXPECT_TRUE(it->last_check_failed);
+    EXPECT_EQ(it->confirmed_at, "2026-12-07T12:00:00Z");
+    EXPECT_EQ(it->failing_since, "2026-12-08T12:00:00Z");
 }
 
 TEST(PriceCatalog, ReadsOnlyUtcCatalogTimes) {
@@ -308,57 +751,9 @@ TEST(PriceCatalog, ReadsOnlyUtcCatalogTimes) {
     EXPECT_EQ(pricing::parsePriceCatalogTime("2026-12-12T12:30:00Z"), fixture::expiresAt());
 }
 
-// ---- what is fetched, and when -------------------------------------------------------------------------------------
+// ---- when ----------------------------------------------------------------------------------------------------------
 
-TEST(PriceCatalog, ANodeWithNoUpstreamMakesNoRequest) {
-    EXPECT_TRUE(pricing::upstreamPriceTargets({}).empty());
-    const std::vector<pricing::PriceSubject> generic{
-        {.profile = storage::s3::provider::resolve(vault::model::S3Provider::Other),
-         .key = keyFor(vault::model::S3Provider::Other, "us-east-1"), .tier = std::nullopt}};
-    EXPECT_TRUE(pricing::upstreamPriceTargets(generic).empty()) << "a provider the catalog doesn't price asks nothing";
-
-    Harness h;
-    auto store = h.store();
-    pricing::PriceCatalogRefresher refresher;
-    for (int i = 0; i < 3; ++i) {
-        const auto tick = refresher.tick(*store, {}, *h.now);
-        EXPECT_FALSE(tick.fetched);
-        *h.now += 1h;
-    }
-    EXPECT_TRUE(h.transport->urls.empty());
-}
-
-TEST(PriceCatalog, OneB2UpstreamFetchesTheManifestAndOnlyItsProfile) {
-    const std::vector<pricing::PriceSubject> upstreams{b2Upstream(), b2Upstream()};
-    const auto targets = pricing::upstreamPriceTargets(upstreams);
-    ASSERT_EQ(targets.size(), 1u);
-    EXPECT_EQ(targets.front().profileId(), "backblaze-b2/global/standard");
-
-    Harness h;
-    auto store = h.store();
-    pricing::PriceCatalogRefresher refresher;
-    const auto tick = refresher.tick(*store, targets, *h.now);
-    ASSERT_TRUE(tick.fetched);
-    ASSERT_TRUE(tick.ok) << tick.error;
-    EXPECT_EQ(h.transport->urls, (std::vector<std::string>{
-        "https://rates.test/v1/artifacts/manifest.json",
-        "https://rates.test/v1/artifacts/manifest.json.sig",
-        "https://rates.test/v1/artifacts/profiles/backblaze-b2/global/standard.json",
-        "https://rates.test/v1/artifacts/profiles/backblaze-b2/global/standard.json.sig"}));
-    EXPECT_FALSE(store->getProfile(kR2).ok) << "no other provider's profile was fetched";
-
-    // The disk cache holds what was fetched, and a restarted node loads it verified, without a request.
-    config::StorageRatesApiConfig offline = h.cfg;
-    offline.fetch_enabled = false;
-    pricing::PriceCatalogStore restarted(offline, {.transport = nullptr, .cache_root = h.cache,
-                                                   .clock = [n = h.now] { return *n; }, .trust = testKeyTrust()});
-    const auto cached = restarted.getProfile(kB2);
-    ASSERT_TRUE(cached.ok) << cached.error;
-    EXPECT_EQ(cached.source, "disk-cache");
-    EXPECT_FALSE(std::filesystem::exists(h.cache / "profiles/cloudflare-r2"));
-}
-
-TEST(PriceCatalog, ALookupNeverFetchesButWakesTheRefresher) {
+TEST(PriceCatalog, ALookupNeverFetches) {
     Harness h;
     auto store = h.store();
     int woken = 0;
@@ -368,36 +763,13 @@ TEST(PriceCatalog, ALookupNeverFetchesButWakesTheRefresher) {
     EXPECT_NE(miss.error.find("being fetched in the background"), std::string::npos) << miss.error;
     EXPECT_TRUE(h.transport->urls.empty()) << "a lookup never waits on the network";
     EXPECT_EQ(woken, 1);
-    ASSERT_EQ(store->wantedTargets().size(), 1u);
 
-    // The next pass fetches what the lookup asked for, though no upstream names it.
     pricing::PriceCatalogRefresher refresher;
-    const auto tick = refresher.tick(*store, {}, *h.now);
-    ASSERT_TRUE(tick.fetched && tick.ok) << tick.error;
-    EXPECT_TRUE(store->getProfile(kR2).ok);
-    EXPECT_TRUE(store->wantedTargets().empty());
-
+    ASSERT_TRUE(refresher.tick(*store, true, *h.now).ok);
     // refreshSoon (vh vault sync dry-run --refresh-pricing) asks for a fetch and answers from the cache.
     EXPECT_TRUE(store->getProfile(kR2, /*refreshSoon=*/true).ok);
     EXPECT_EQ(woken, 2);
-    const auto forced = refresher.tick(*store, {kR2}, *h.now);
-    EXPECT_TRUE(forced.fetched) << "asked for, though not due";
-}
-
-TEST(PriceCatalog, TheOffSwitchMakesNoRequest) {
-    Harness h;
-    h.cfg.fetch_enabled = false;
-    auto store = h.store();
-    pricing::PriceCatalogRefresher refresher;
-    const auto tick = refresher.tick(*store, {kB2}, *h.now);
-    EXPECT_FALSE(tick.fetched);
-    const auto direct = store->refresh({kB2});
-    EXPECT_FALSE(direct.ok);
-    EXPECT_EQ(direct.requests, 0u);
-    const auto lookup = store->getProfile(kB2, /*refreshSoon=*/true);
-    EXPECT_NE(lookup.error.find("pricing.storage_rates_api.fetch_enabled"), std::string::npos) << lookup.error;
-    EXPECT_FALSE(refresher.tick(*store, {kB2}, *h.now).fetched);
-    EXPECT_TRUE(h.transport->urls.empty());
+    EXPECT_TRUE(refresher.tick(*store, true, *h.now).fetched) << "asked for, though not due";
 }
 
 TEST(PriceCatalog, RefreshFollowsAgeAndExpiryAndBacksOffOnFailure) {
@@ -407,83 +779,174 @@ TEST(PriceCatalog, RefreshFollowsAgeAndExpiryAndBacksOffOnFailure) {
     pricing::PriceCatalogRefresher refresher(policy);
     const auto published = fixture::publishedAt();
 
-    // First pass: no catalog, fetched at once. Next due when the catalog turns 24 h old (before expiry - 12 h).
-    auto tick = refresher.tick(*store, {kB2}, *h.now);
+    auto tick = refresher.tick(*store, true, *h.now);
     ASSERT_TRUE(tick.fetched && tick.ok) << tick.error;
+    EXPECT_EQ(tick.requests, 1u);
     EXPECT_EQ(tick.next, std::min(*h.now + policy.idle_poll, published + 24h));
-    EXPECT_EQ(store->refreshDueAt({kB2}, policy.interval, policy.expiry_margin), published + 24h);
+    EXPECT_EQ(store->refreshDueAt(policy.interval, policy.expiry_margin), published + 24h);
 
-    // Not due: no request, however often it is asked.
     h.transport->urls.clear();
     *h.now = published + 23h;
-    EXPECT_FALSE(refresher.tick(*store, {kB2}, *h.now).fetched);
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched);
     EXPECT_TRUE(h.transport->urls.empty());
 
     // Due, but the source has not republished: the same catalog comes back, so it backs off 5, 10, 20 min ...
     *h.now = published + 24h;
-    tick = refresher.tick(*store, {kB2}, *h.now);
+    tick = refresher.tick(*store, true, *h.now);
     EXPECT_TRUE(tick.fetched && tick.ok);
     EXPECT_EQ(tick.next, *h.now + 5min);
     *h.now += 4min;
-    EXPECT_FALSE(refresher.tick(*store, {kB2}, *h.now).fetched);
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now).fetched);
     *h.now += 1min;
-    tick = refresher.tick(*store, {kB2}, *h.now);
+    tick = refresher.tick(*store, true, *h.now);
     EXPECT_TRUE(tick.fetched);
     EXPECT_EQ(tick.next, *h.now + 10min);
 
-    // The source goes down: every attempt fails, the last good catalog keeps answering (current until it expires,
-    // then STALE), and the retries double up to the 6 h cap. Between attempts the refresher only looks again.
     h.transport->down = true;
     std::vector<std::chrono::minutes> gaps;
     auto lastAttempt = *h.now;
     for (int passes = 0; gaps.size() < 8 && passes < 500; ++passes) {
         *h.now = tick.next;
-        tick = refresher.tick(*store, {kB2}, *h.now);
+        tick = refresher.tick(*store, true, *h.now);
         if (!tick.fetched) continue;
         EXPECT_FALSE(tick.ok);
         gaps.push_back(std::chrono::duration_cast<std::chrono::minutes>(*h.now - lastAttempt));
         lastAttempt = *h.now;
     }
     EXPECT_EQ(gaps, (std::vector<std::chrono::minutes>{10min, 20min, 40min, 80min, 160min, 320min, 360min, 360min}));
-    // Still down past the catalog's expiry: the last good catalog keeps answering, now STALE.
     *h.now = fixture::expiresAt() + 1h;
     const auto during = store->getProfile(kB2);
     ASSERT_TRUE(during.ok) << "the last good catalog is kept";
     EXPECT_TRUE(during.stale);
-    EXPECT_EQ(during.stale_reason, "the price catalog expired at 2026-12-12T12:30:00Z");
 
-    // Back up with the same catalog: still due (expired), so it keeps backing off rather than looping.
     h.transport->down = false;
-    tick = refresher.tick(*store, {kB2}, *h.now);
+    tick = refresher.tick(*store, true, *h.now);
     EXPECT_TRUE(tick.fetched && tick.ok) << tick.error;
-    EXPECT_FALSE(refresher.tick(*store, {kB2}, *h.now + 1min).fetched);
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now + 1min).fetched);
 }
 
 TEST(PriceCatalog, RefreshIsDueNearExpiryEvenWhenRecent) {
     Harness h;
     auto store = h.store();
-    ASSERT_TRUE(store->refresh({kB2}).ok);
-    // A policy whose interval is longer than the catalog's validity: the expiry margin decides.
-    const auto due = store->refreshDueAt({kB2}, std::chrono::hours(100), std::chrono::hours(12));
-    EXPECT_EQ(due, fixture::expiresAt() - 12h);
-    // A needed profile the manifest lists but the cache lacks is due at once.
-    EXPECT_EQ(store->refreshDueAt({kB2, kR2}, std::chrono::hours(24), std::chrono::hours(12)), pricing::PriceTime::min());
-    // One the manifest doesn't list never makes it due.
+    EXPECT_EQ(store->refreshDueAt(24h, 12h), pricing::PriceTime::min()) << "nothing cached: due";
+    ASSERT_TRUE(store->refresh(true).ok);
+    EXPECT_EQ(store->refreshDueAt(std::chrono::hours(100), std::chrono::hours(12)), fixture::expiresAt() - 12h);
     const pricing::PriceProfileTarget unknown{.provider = "nowhere", .region = "global", .storage_class = "standard"};
-    EXPECT_EQ(store->refreshDueAt({kB2, unknown}, std::chrono::hours(100), std::chrono::hours(12)), fixture::expiresAt() - 12h);
     EXPECT_NE(store->getProfile(unknown).error.find("not found in catalog"), std::string::npos);
 }
 
-TEST(PriceCatalog, AFailedSourceFallsBackToAMirrorUnderTheSameKeys) {
+TEST(PriceCatalog, AFailedSourceFallsBackToAMirrorOfTheSameBundle) {
     Harness h;
-    h.cfg.base_url = "https://primary.test";
-    h.cfg.fallback_artifact_base_urls = {"https://rates.test/v1/artifacts"};
+    h.cfg.storage_rates_api.base_url = "https://primary.test";
+    h.cfg.storage_rates_api.fallback_artifact_base_urls = {"https://rates.test/"};
     auto store = h.store();
-    const auto result = store->refresh({kB2});
+    const auto result = store->refresh(true);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.source, "fallback");
-    EXPECT_EQ(h.transport->urls.front(), "https://primary.test/v1/artifacts/manifest.json");
-    EXPECT_EQ(result.requests, 5u);
+    EXPECT_EQ(h.transport->urls, (std::vector<std::string>{"https://primary.test/v1/catalog.bundle.json", kBundleUrl}));
+    EXPECT_EQ(result.requests, 2u);
+}
+
+// ---- configuration -------------------------------------------------------------------------------------------------
+
+TEST(PriceCatalogConfig, SourcePolicyRoundTripsAndUnsetIsUndecided) {
+    config::PricingConfig p;
+    EXPECT_EQ(p.source_policy, Policy::Undecided);
+    auto j = nlohmann::json(p);
+    EXPECT_TRUE(j.at("source_policy").is_null());
+    EXPECT_FALSE(j.at("storage_rates_api").contains("fetch_enabled"));
+    EXPECT_FALSE(j.at("storage_rates_api").at("remote_refresh_enabled").get<bool>()) << "undecided contacts nothing";
+
+    j["source_policy"] = "sovereign_with_cloud_fallback";
+    auto back = j.get<config::PricingConfig>();
+    EXPECT_EQ(back.source_policy, Policy::SovereignWithCloudFallback);
+    EXPECT_TRUE(nlohmann::json(back).at("storage_rates_api").at("remote_refresh_enabled").get<bool>());
+    back.source_policy = Policy::Sovereign;
+    EXPECT_FALSE(nlohmann::json(back).at("storage_rates_api").at("remote_refresh_enabled").get<bool>())
+        << "Full Sovereignty never contacts the hosted source";
+
+    // A settings update without the key leaves it unchanged; null resets it to undecided.
+    config::PricingConfig current;
+    current.source_policy = Policy::Sovereign;
+    nlohmann::json{{"enabled", true}}.get_to(current);
+    EXPECT_EQ(current.source_policy, Policy::Sovereign);
+    nlohmann::json{{"source_policy", nullptr}}.get_to(current);
+    EXPECT_EQ(current.source_policy, Policy::Undecided);
+    EXPECT_THROW(nlohmann::json({{"source_policy", "off"}}).get<config::PricingConfig>(), std::invalid_argument);
+
+    // config.yaml: unset or empty is undecided; the two choices round-trip.
+    EXPECT_EQ(YAML::Load("enabled: true").as<config::PricingConfig>().source_policy, Policy::Undecided);
+    EXPECT_EQ(YAML::Load("source_policy:").as<config::PricingConfig>().source_policy, Policy::Undecided);
+    EXPECT_EQ(YAML::Load("source_policy: sovereign").as<config::PricingConfig>().source_policy, Policy::Sovereign);
+    EXPECT_THROW((void)YAML::Load("source_policy: maybe").as<config::PricingConfig>(), std::exception);
+    config::PricingConfig yamlBack;
+    yamlBack.source_policy = Policy::SovereignWithCloudFallback;
+    const auto node = YAML::convert<config::PricingConfig>::encode(yamlBack);
+    EXPECT_EQ(node.as<config::PricingConfig>().source_policy, Policy::SovereignWithCloudFallback);
+    EXPECT_TRUE(YAML::convert<config::PricingConfig>::encode(config::PricingConfig{})["source_policy"].IsNull());
+}
+
+// ---- the health finding --------------------------------------------------------------------------------------------
+
+TEST(PriceCatalogHealth, TheSourceFindingIsRaisedAndCleared) {
+    config::PricingConfig p;
+    EXPECT_TRUE(pricing::pricingSourceDecisionNeeded(p, true));
+    EXPECT_FALSE(pricing::pricingSourceDecisionNeeded(p, false)) << "no S3 upstream: nothing to decide yet";
+
+    stats::model::DashboardCardSummary raised;
+    raised.severity = "healthy";
+    stats::model::addPricingSourceFinding(raised, pricing::pricingSourceDecisionNeeded(p, true));
+    ASSERT_EQ(raised.warnings.size(), 1u);
+    EXPECT_EQ(raised.warnings[0].code, "system.pricing.source_undecided");
+    EXPECT_EQ(raised.severity, "warning");
+
+    for (const auto& decided : {Policy::Sovereign, Policy::SovereignWithCloudFallback}) {
+        p.source_policy = decided;
+        stats::model::DashboardCardSummary card;
+        card.severity = "healthy";
+        stats::model::addPricingSourceFinding(card, pricing::pricingSourceDecisionNeeded(p, true));
+        EXPECT_TRUE(card.warnings.empty()) << "cleared once a source is chosen";
+        EXPECT_EQ(card.severity, "healthy");
+    }
+    p.source_policy = Policy::Undecided;
+    p.enabled = false;
+    EXPECT_FALSE(pricing::pricingSourceDecisionNeeded(p, true)) << "cleared by the administrative switch";
+}
+
+// ---- ws and CLI payloads -------------------------------------------------------------------------------------------
+
+TEST(PriceCatalogPayloads, SourceAndStatusJson) {
+    const auto undecided = ops::pricing::toJson(ops::pricing::SourceSetting{});
+    EXPECT_EQ(undecided.at("policy"), "undecided");
+    EXPECT_EQ(undecided.at("label"), "Not chosen");
+    EXPECT_FALSE(undecided.at("decided").get<bool>());
+    EXPECT_FALSE(undecided.at("disabled").get<bool>());
+    const auto sovereign = ops::pricing::toJson(ops::pricing::SourceSetting{.policy = Policy::Sovereign});
+    EXPECT_EQ(sovereign.at("policy"), "sovereign");
+    EXPECT_EQ(sovereign.at("label"), "Full Sovereignty");
+    EXPECT_EQ(ops::pricing::policyChoice("cloud-fallback"), Policy::SovereignWithCloudFallback);
+    EXPECT_THROW((void)ops::pricing::policyChoice("undecided"), ops::Invalid);
+
+    auto store = fixture::catalogStore();
+    const auto json = ops::pricing::toJson(store->status(true));
+    EXPECT_EQ(json.at("policy"), "sovereign");
+    EXPECT_EQ(json.at("state"), "current");
+    EXPECT_TRUE(json.at("reason").is_null());
+    EXPECT_FALSE(json.at("acquisition").at("active").get<bool>()) << "the fixture store has no transport";
+    EXPECT_EQ(json.at("acquisition").at("source_origin"), "independent");
+    const auto& active = json.at("active_catalog");
+    EXPECT_EQ(active.at("publisher_id"), fixture::fixturePublisherId());
+    EXPECT_EQ(active.at("origin"), "independent");
+    EXPECT_EQ(active.at("generated_at"), "2026-12-09T12:30:00Z");
+    EXPECT_EQ(active.at("expires_at"), "2026-12-12T12:30:00Z");
+    EXPECT_TRUE(active.at("active").get<bool>());
+    EXPECT_EQ(json.at("cached_catalogs").size(), 1u);
+    EXPECT_FALSE(json.at("providers").empty());
+
+    const auto empty = ops::pricing::toJson(fixture::emptyCatalogStore()->status(false));
+    EXPECT_EQ(empty.at("state"), "unavailable");
+    EXPECT_TRUE(empty.at("active_catalog").is_null());
+    EXPECT_TRUE(empty.at("reason").is_string());
 }
 
 }  // namespace vh::test_price_catalog

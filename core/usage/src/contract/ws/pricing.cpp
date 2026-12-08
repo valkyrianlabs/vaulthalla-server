@@ -156,6 +156,36 @@ std::vector<WsCommandUsage> pricingCommands() {
         {object("notification", "PriceBudgetNotification")},
         {"denied", "invalid", "not_found", "unauthorized"}));
 
+    // ---- the pricing source policy (#547; ops::pricing source/setSource/sourceStatus) ----
+    {
+        auto cmd = pricingCommand("pricing.source.get",
+        "The pricing source policy: undecided (not chosen yet: nothing is acquired and estimates say so), sovereign "
+        "(Full Sovereignty: only publishers inside the operator's trusted network, never Vaulthalla Cloud) or "
+        "sovereign_with_cloud_fallback (the hosted signed catalog is an additional authorized source); and whether "
+        "pricing is administratively disabled. Any signed-in user.",
+        {}, {object("source", "PricingSource")}, {"unauthorized"});
+        cmd.input = "none";
+        out.push_back(std::move(cmd));
+    }
+
+    out.push_back(pricingCommand("pricing.source.set",
+        "Choose the pricing source policy (super admins). Choosing enables no budget and no enforcement. Persists in "
+        "config.yaml; the catalog service applies it at once.",
+        {str("policy").oneOf({"sovereign", "cloud-fallback", "sovereign_with_cloud_fallback"}).desc(
+            "cloud-fallback and sovereign_with_cloud_fallback are the same choice.")},
+        {object("source", "PricingSource")}, {"denied", "invalid", "unauthorized"}));
+
+    {
+        auto cmd = pricingCommand("pricing.status",
+        "The price catalog's state on this node: the policy, the administrative switch, acquisition (whether this node "
+        "may fetch, from where, the last attempt), the active catalog (publisher id, origin, publication, expiry), each "
+        "provider's last confirmed prices, every cached catalog and whether the policy permits it, and the plain state "
+        "(current, stale, unavailable) with the reason. Any signed-in user.",
+        {}, {object("status", "PricingSourceStatus")}, {"unauthorized"});
+        cmd.input = "none";
+        out.push_back(std::move(cmd));
+    }
+
     return out;
 }
 

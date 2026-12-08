@@ -299,17 +299,21 @@ std::vector<WsModel> adminSettingsModels() {
                                       "default.")}));
 
     out.push_back(model("PricingConfig", "pricing.* (Config.cpp to_json(PricingConfig)).",
-        {boolean("enabled"), object("storage_rates_api", "StorageRatesApiConfig")}));
+        {boolean("enabled").desc("false: the advanced administrative switch (no acquisition, no requests, cached "
+                                 "catalogs kept but not used; enforce budgets still refuse)."),
+         str("source_policy").opt().nullable().oneOf({"sovereign", "sovereign_with_cloud_fallback"}).desc(
+             "Where prices may come from (#547); null: not chosen yet, so nothing is acquired. Always present in "
+             "answers; absent from a settings update: unchanged."),
+         object("storage_rates_api", "StorageRatesApiConfig")}));
     out.push_back(model("StorageRatesApiConfig",
         "pricing.storage_rates_api.* (Config.cpp to_json(StorageRatesApiConfig)).",
-        {boolean("fetch_enabled").opt().desc("false: never contact a price source (estimates use only a cached "
-                                             "catalog). Absent from older clients' settings updates: on."),
-         str("base_url"), uinteger("timeout_ms"),
-         str("signature_public_key_path").nullable().desc("A self-hosted source's Ed25519 public key (PEM), trusted "
-                                                          "instead of the keys pinned in the server."),
+        {str("base_url").desc("The remote source: GET {base_url}/v1/catalog.bundle.json."), uinteger("timeout_ms"),
+         str("signature_public_key_path").nullable().desc("An independent publisher's Ed25519 public key (PEM), "
+                                                          "trusted instead of the keys pinned in the server."),
          strArray("fallback_artifact_base_urls"),
          // Protocol v1 members that are no longer settings (#547): fixed values out, ignored in.
-         boolean("remote_refresh_enabled").desc("Same as fetch_enabled. Ignored on update."),
+         boolean("remote_refresh_enabled").desc("Whether the source policy lets this node contact the configured "
+                                                "source. Ignored on update."),
          uinteger("cache_ttl_seconds").desc("Always 86400. Ignored on update."),
          uinteger("refresh_interval_seconds").desc("Always 86400: the catalog is fetched daily. Ignored on update."),
          boolean("fail_open").desc("Always true: an unavailable estimate never blocks work unless a price budget "
@@ -466,8 +470,53 @@ WsModel adminEmailDeliveryRecord() {
 
 }
 
+// ---- the pricing source policy (ops/Pricing.cpp toJson) -----------------------------------------------------------
+
+namespace {
+
+std::vector<WsModel> adminPricingSourceModels() {
+    const std::vector<std::string> policies{"undecided", "sovereign", "sovereign_with_cloud_fallback"};
+    const auto cached = [](const bool active) {
+        std::vector<WsField> f{str("publisher_id").desc("Hex SHA-256 of the publisher key's DER SubjectPublicKeyInfo."),
+                               str("origin").oneOf({"hosted", "independent"}),
+                               str("catalog_version").nullable(), str("generated_at").nullable(),
+                               boolean("authorized").desc("The source policy permits using it."),
+                               boolean("active").desc("The catalog estimates use.")};
+        if (active) {
+            f.push_back(str("expires_at").nullable().desc("The earliest expiry among its profiles."));
+            f.push_back(str("prices_retrieved_at").nullable().desc("The oldest provider price check among its profiles."));
+        }
+        return f;
+    };
+    std::vector<WsModel> out;
+    out.push_back(model("PricingSource", "pricing.source.get / .set (ops/Pricing.cpp toJson(SourceSetting)).",
+        {str("policy").oneOf(policies), str("label").desc("Full Sovereignty | Sovereignty with Cloud Fallback | Not chosen."),
+         boolean("decided"), boolean("disabled").desc("pricing.enabled is false (the administrative switch).")}));
+    out.push_back(model("PricingCachedCatalog", "A cached price catalog (ops/Pricing.cpp).", cached(false)));
+    out.push_back(model("PricingActiveCatalog", "The catalog estimates use (ops/Pricing.cpp).", cached(true)));
+    out.push_back(model("PricingProviderStatus", "One provider of the active catalog (ops/Pricing.cpp).",
+        {str("provider"), str("confirmed_at").nullable().desc("The oldest retrieved_at among its profiles."),
+         boolean("last_check_failed"), str("failing_since").nullable()}));
+    out.push_back(model("PricingSourceStatus",
+        "pricing.status (ops/Pricing.cpp toJson(PriceSourceStatus)): state is current, stale or unavailable, with "
+        "the plain reason when not current.",
+        {str("policy").oneOf(policies), str("label"), boolean("disabled"),
+         str("state").oneOf({"current", "stale", "unavailable"}), str("reason").nullable(),
+         boolean("has_s3_upstream"),
+         object("acquisition", "", {boolean("active"), str("blocked_reason").nullable(), str("source_url").nullable(),
+                                    str("source_origin").oneOf({"hosted", "independent"}),
+                                    str("last_attempt_at").nullable(), str("last_error").nullable()}),
+         object("active_catalog", "PricingActiveCatalog").nullable(),
+         objectArray("providers", "PricingProviderStatus"),
+         objectArray("cached_catalogs", "PricingCachedCatalog")}));
+    return out;
+}
+
+}
+
 std::vector<WsModel> adminModels() {
     auto out = adminBudgetModels();
+    for (auto& m : adminPricingSourceModels()) out.push_back(std::move(m));
     for (auto& m : adminSettingsModels()) out.push_back(std::move(m));
     out.push_back(adminEmailDeliveryRecord());
     return out;

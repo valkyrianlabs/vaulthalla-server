@@ -129,14 +129,65 @@ static std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& p
     return cmd;
 }
 
+static const auto policyPos = Positional::WithAliases(
+    "policy", "sovereign (Full Sovereignty) or cloud-fallback (Sovereignty with Cloud Fallback)", {"source"});
+
+static std::shared_ptr<CommandUsage> sourceShow(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = baseUsage(parent);
+    cmd->aliases = {"show", "get"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "Show where this server may get storage prices from (also `vh pricing source`).";
+    cmd->examples = {{"vh pricing source", "Show the pricing source policy."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sourceSet(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = baseUsage(parent);
+    cmd->aliases = {"set"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description =
+        "Choose where this server may get storage prices from (super admins). sovereign: Full Sovereignty, only "
+        "price sources inside your trusted network, nothing from Vaulthalla Cloud. cloud-fallback: Sovereignty with "
+        "Cloud Fallback, Vaulthalla Cloud's signed price catalog is an additional source. Choosing enables no budget "
+        "and no enforcement.";
+    cmd->positionals = {policyPos};
+    cmd->examples = {{"vh pricing source set sovereign", "Full Sovereignty."},
+                     {"vh pricing source set cloud-fallback", "Sovereignty with Cloud Fallback."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> source(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = baseUsage(parent);
+    cmd->aliases = {"source"};
+    cmd->description = "Show or choose the pricing source policy.";
+    cmd->subcommands = {sourceShow(cmd->weak_from_this()), sourceSet(cmd->weak_from_this())};
+    cmd->examples = {{"vh pricing source", "Show it."}, {"vh pricing source set sovereign", "Choose Full Sovereignty."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> status(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = baseUsage(parent);
+    cmd->aliases = {"status"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description =
+        "Show the price catalog's state: the source policy, whether pricing is administratively disabled, the active "
+        "catalog's publisher and origin, when it was published and expires, each provider's last confirmed prices, "
+        "and whether prices are current, stale or unavailable, and why.";
+    cmd->examples = {{"vh pricing status", "Show the price catalog's state."}};
+    return cmd;
+}
+
 std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
     const auto book = std::make_shared<CommandBook>();
     book->title = "Pricing Commands";
     book->root = baseUsage(parent);
     book->root->aliases = {"pricing", "price"};
-    book->root->description = "Manage S3 pricing estimates and price budget policies.";
-    book->root->subcommands = {budget(book->root->weak_from_this())};
+    book->root->description = "Manage the pricing source, S3 price estimates and price budget policies.";
+    book->root->subcommands = {source(book->root->weak_from_this()), status(book->root->weak_from_this()),
+                               budget(book->root->weak_from_this())};
     book->root->examples = {
+        {"vh pricing source set sovereign", "Choose Full Sovereignty as the pricing source."},
+        {"vh pricing status", "Show the price catalog's state."},
         {"vh pricing budget list", "List S3 price budget policies."},
         {"vh pricing budget set-provider cloudflare-r2 --mode enforce --max-monthly 25", "Set a provider S3 price budget."}
     };

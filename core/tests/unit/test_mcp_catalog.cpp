@@ -156,7 +156,7 @@ TEST(McpCatalog, ExclusionListIsExactlyTheAgreedOne) {
                                             "vault key recipient add",
                                             "vault key recipient revoke", "vault read-grant recipient add",
                                             "vault read-grant recipient remove", "vault remote attach",
-                                            "vault remote detach", "vault remote access", "health ack",
+                                            "vault remote detach", "vault remote access", "pricing source set", "health ack",
                                             "health silence", "health unsilence", "secrets export",
                                             "secrets update",
                                             "secrets master rotate", "secrets master finalize",

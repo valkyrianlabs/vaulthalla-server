@@ -30,6 +30,7 @@ constexpr auto kOperations = "/health/activity#operation-queue";
 constexpr auto kSpend = "/cost#spend";
 constexpr auto kCostAlerts = "/cost#budget-alerts";
 constexpr auto kOverrides = "/cost#overrides";
+constexpr auto kPricingSettings = "/settings#pricing";
 
 std::vector<FindingClass> build() {
     // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. A warning that
@@ -88,6 +89,10 @@ std::vector<FindingClass> build() {
             true, {open("Review cost alerts", kCostAlerts)}),
         cls("system.pricing.catalog", "system.pricing_catalog", "The price catalog needs attention", "warning", true,
             {open("Review cost alerts", kCostAlerts)}),
+        // One per node (#547): an S3 upstream and no pricing source chosen; cleared by choosing one or by the
+        // administrative switch. Waits on a person, so it notifies.
+        cls("system.pricing.source_undecided", "system.pricing_catalog", "A pricing source has not been chosen",
+            "warning", true, {open("Choose a pricing source", kPricingSettings)}),
         cls("system.pricing.pending_overrides", "system.pricing_overrides", "Budget override requests are waiting",
             "warning", true, {open("Review override requests", kOverrides)}),
     };

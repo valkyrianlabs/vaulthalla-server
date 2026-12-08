@@ -75,7 +75,7 @@ Who may set what, on the CLI and in the web console alike:
 
 ## Catalog Freshness
 
-Price estimates depend on the signed price catalog the server fetches once a day ([Pricing And Storage Rates](/reference/configuration#pricing-and-storage-rates)). A catalog is current for 72 hours from publication; after that it is stale, and estimates from it are marked STALE. Policy options decide what a policy does with a stale catalog (`--max-catalog-age` is in seconds since publication):
+Price estimates depend on the signed price catalog of the [pricing source](/reference/configuration#pricing-source) you chose. Estimates are public list prices, not your invoice. A catalog is current for 72 hours from publication; after that it is stale, and estimates from it are marked STALE. Policy options decide what a policy does with a stale catalog (`--max-catalog-age` is in seconds since publication, so with a 72-hour catalog `--allow-stale-catalog` only helps together with a `--max-catalog-age` above 259200):
 
 ```bash
 vh pricing budget set-global \
@@ -86,6 +86,20 @@ vh pricing budget set-global \
 ```
 
 Every catalog the server uses has a verified signature; there is no unverified catalog to allow. Leave out `--allow-stale-catalog` on enforcement policies when stale pricing would be unacceptable.
+
+## When Prices Are Unavailable
+
+Choosing a pricing source turns on no budget, and a missing catalog never turns a configured budget off. When a budgeted operation (a sync run, a remote read, an S3 gateway request, a remote attach) can't be priced, each policy that applies to it does this:
+
+::docs-table[Budget behaviour without current prices]{kind="generic"}
+| Mode | Current prices | Stale prices | Unavailable (no source chosen, no authorized catalog, nothing fetched yet) | Pricing administratively disabled |
+| --- | --- | --- | --- | --- |
+| `off` | Not evaluated. | Not evaluated. | Not evaluated. | Not evaluated. |
+| `report` | Recorded. | Proceeds; recorded as a warning that the budget can't be evaluated, unless `--allow-stale-catalog` and the age limit let it be priced. | Proceeds; recorded as a warning that the budget can't be evaluated, with the reason. | Same as unavailable. |
+| `warn` | Warns when a limit would be exceeded. | As `report`. | As `report`. | Same as unavailable. |
+| `enforce` | Blocks work that would exceed a limit (an approved override lets one run through). | Blocked, unless `--allow-stale-catalog` and the age limit let it be priced. | Blocked: a sync stalls with the reason, a gateway request or remote read is refused. An override does not apply. | Same as unavailable. |
+
+Work no budget applies to is never blocked for want of prices.
 
 ## Status And Ledger
 

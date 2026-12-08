@@ -126,6 +126,13 @@ class AllowedWordingTests(unittest.TestCase):
         text = "Sealed vaults are planned.\n\nYour files are end-to-end encrypted.\n"
         self.assertEqual(rule_ids(text), ["end-to-end"])
 
+    def test_vaulthalla_cloud_as_a_price_source_is_not_a_recovery_claim(self) -> None:
+        self.assertEqual(rule_ids("Vaulthalla Cloud's signed price catalog is an additional source."), [])
+        self.assertEqual(rule_ids("No prices come from Vaulthalla Cloud, directly or through another server."), [])
+        # Still a claim once the sentence is about keys, recovery or an account.
+        self.assertIn("cloud-recovery", rule_ids("Vaulthalla Cloud prices include key recovery."))
+        self.assertIn("cloud-recovery", rule_ids("Your vaulthalla.cloud pricing account holds your keys."))
+
     def test_a_negation_or_planned_in_another_sentence_does_not_count(self) -> None:
         self.assertEqual(
             rule_ids("Vaulthalla Cloud Assisted Recovery is available today. Sealed vaults are planned."),

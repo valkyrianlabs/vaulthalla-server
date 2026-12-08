@@ -16,7 +16,7 @@ struct PriceArtifactSink {
 size_t priceArtifactWrite(const char* ptr, const size_t size, const size_t nmemb, void* userdata) {
     auto* sink = static_cast<PriceArtifactSink*>(userdata);
     const auto bytes = size * nmemb;
-    if (sink->body.size() + bytes > kPriceArtifactMaxBytes) {
+    if (sink->body.size() + bytes > kPriceCatalogBundleMaxBytes) {
         sink->truncated = true;
         return 0;  // aborts the transfer (CURLE_WRITE_ERROR)
     }
@@ -35,9 +35,9 @@ HttpReply CurlHttpTransport::get(const std::string& url, const std::uint32_t tim
     PriceArtifactSink sink;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https,http");
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https,http");
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L);
+    // Redirects are never followed: the source policy authorizes the configured host, and a redirect would let that
+    // host send the request somewhere the policy forbids (Full Sovereignty never contacts Vaulthalla Cloud).
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeoutMs));
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(timeoutMs));
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -50,7 +50,7 @@ HttpReply CurlHttpTransport::get(const std::string& url, const std::uint32_t tim
     curl_easy_cleanup(curl);
 
     std::string error;
-    if (sink.truncated) error = "artifact larger than " + std::to_string(kPriceArtifactMaxBytes) + " bytes";
+    if (sink.truncated) error = "price catalog bundle larger than " + std::to_string(kPriceCatalogBundleMaxBytes) + " bytes";
     else if (code != CURLE_OK) error = curl_easy_strerror(code);
     return {.status = status, .body = std::move(sink.body), .error = std::move(error)};
 }

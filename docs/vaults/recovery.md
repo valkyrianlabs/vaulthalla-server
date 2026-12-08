@@ -613,8 +613,9 @@ $0.00.
 
 ### The Price Catalog
 
-Prices come from the signed price catalog, the same one [price budgets](/cost-control/price-budgets#catalog-freshness)
-use. The report shows the catalog version and age, whether its signature was verified, and whether it is stale. An
+Prices come from the signed price catalog of the [pricing source](/reference/configuration#pricing-source) you chose,
+the same one [price budgets](/cost-control/price-budgets#catalog-freshness) use. With no source chosen, or pricing
+turned off, the report says it cannot be priced and why. The report shows the catalog version and age, whether its signature was verified, and whether it is stale. An
 unverified or stale catalog lowers the confidence and says so.
 
 ### Alerts

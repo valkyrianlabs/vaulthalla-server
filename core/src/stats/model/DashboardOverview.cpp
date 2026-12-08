@@ -17,6 +17,9 @@
 #include "stats/model/SystemHealth.hpp"
 #include "stats/model/ThreadPoolStats.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceCatalogService.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
+#include "config/Registry.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -927,6 +930,8 @@ DashboardCardSummary dashboardOverviewBuildPricingCatalog(const DashboardOvervie
     dashboardOverviewAddMetric(card, "unsupported", "Unsupported", dashboardOverviewFormatCount(unsupported), unsupported == 0 ? "healthy" : "warning", unsupported);
     if (issues > 0)
         dashboardOverviewAddIssue(card, "system.pricing.catalog", "warning", "Pricing catalog health affects budget enforcement.", "catalog_issues");
+    addPricingSourceFinding(card, vh::storage::s3::pricing::pricingSourceDecisionNeeded(
+                                      vh::config::Registry::get().pricing, vh::storage::s3::pricing::nodeHasPricedUpstream()));
     return card;
 }
 
@@ -1304,6 +1309,18 @@ void to_json(nlohmann::json& j, const DashboardOverview& overview) {
         {"sections", overview.sections},
         {"cards", overview.cards},
     };
+}
+
+}
+
+namespace vh::stats::model {
+
+void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeeded) {
+    if (!decisionNeeded) return;
+    dashboardOverviewAddIssue(card, "system.pricing.source_undecided", "warning",
+                              "A pricing source has not been chosen: this server has S3 storage and makes no price "
+                              "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
+    if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
 
 }

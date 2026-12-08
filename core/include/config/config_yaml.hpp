@@ -574,7 +574,6 @@ template<>
 struct convert<StorageRatesApiConfig> {
     static Node encode(const StorageRatesApiConfig& rhs) {
         Node node;
-        node["fetch_enabled"] = rhs.fetch_enabled;
         node["base_url"] = rhs.base_url;
         node["timeout_ms"] = rhs.timeout_ms;
         node["signature_public_key_path"] = rhs.signature_public_key_path
@@ -586,7 +585,6 @@ struct convert<StorageRatesApiConfig> {
 
     static bool decode(const Node& node, StorageRatesApiConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.fetch_enabled = node["fetch_enabled"].as<bool>(true);
         rhs.base_url = node["base_url"].as<std::string>("https://storage-rates-api.vaulthalla.cloud");
         rhs.timeout_ms = std::max(static_cast<uint32_t>(100), node["timeout_ms"].as<uint32_t>(5000));
         if (node["signature_public_key_path"] && !node["signature_public_key_path"].IsNull())
@@ -603,6 +601,9 @@ struct convert<PricingConfig> {
     static Node encode(const PricingConfig& rhs) {
         Node node;
         node["enabled"] = rhs.enabled;
+        node["source_policy"] = rhs.source_policy == PricingSourcePolicy::Undecided
+            ? Node(NodeType::Null)
+            : Node(pricingSourcePolicyToString(rhs.source_policy));
         node["storage_rates_api"] = rhs.storage_rates_api;
         return node;
     }
@@ -610,6 +611,10 @@ struct convert<PricingConfig> {
     static bool decode(const Node& node, PricingConfig& rhs) {
         if (!node.IsMap()) return false;
         rhs.enabled = node["enabled"].as<bool>(true);
+        // Unset (absent or empty) is undecided: the state of every install until the operator chooses.
+        rhs.source_policy = node["source_policy"] && !node["source_policy"].IsNull()
+            ? pricingSourcePolicyFromString(node["source_policy"].as<std::string>())
+            : PricingSourcePolicy::Undecided;
         if (node["storage_rates_api"]) rhs.storage_rates_api = node["storage_rates_api"].as<StorageRatesApiConfig>();
         return true;
     }

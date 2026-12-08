@@ -323,33 +323,54 @@ Existing vaults keep their own settings; change them with `vh vault sync set` or
 
 ## Pricing And Storage Rates
 
-Cost estimates for S3, R2 and Backblaze B2 vaults (price budgets, recovery cost reports, sync dry runs) are computed on the server from a signed price catalog:
+Cost estimates for S3, R2 and Backblaze B2 vaults (price budgets, recovery cost reports, sync dry runs) are computed on the server from a signed price catalog. Estimates are public list prices, not your invoice: they leave out negotiated discounts, account-wide free tiers and taxes.
 
 ::docs-table[Pricing]{#pricing-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `pricing.enabled` | `true` | Estimate provider costs for price budgets. |
-| `pricing.storage_rates_api.fetch_enabled` | `true` | Fetch the price catalog. `false`: never contact a price source. |
+| `pricing.enabled` | `true` | The advanced administrative switch. `false`: no price catalog is fetched or used. |
+| `pricing.source_policy` | — | Where the server may get prices from: `sovereign` or `sovereign_with_cloud_fallback`. Unset: not chosen yet. |
 
 The other `pricing.storage_rates_api` keys:
 
 ::docs-table[Price catalog source]{kind="fields"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `base_url` | Valkyrian Labs' hosted price bot | Where the catalog is fetched from: the hosted price bot (the shipped `config.yaml` names it), or your own. |
+| `base_url` | Valkyrian Labs' hosted price bot | The remote source: the server fetches `{base_url}/v1/catalog.bundle.json`. |
 | `timeout_ms` | `5000` | Timeout of each request. |
-| `signature_public_key_path` | unset | The Ed25519 public key (PEM) of a self-hosted price bot. When set, it is the only key trusted. |
-| `fallback_artifact_base_urls` | `[]` | Mirrors of the same signed catalog, tried in order when `base_url` fails. |
+| `signature_public_key_path` | unset | The Ed25519 public key (PEM) of an independent price publisher you run. When set, it is the only key `base_url` is trusted through, and its catalogs are `independent`. |
+| `fallback_artifact_base_urls` | `[]` | Mirrors of the same signed bundle, tried in order when `base_url` fails. |
+
+### Pricing Source
+
+`pricing.source_policy` decides which publishers' catalogs the server may fetch and use:
+
+::docs-table[Pricing source policy]{kind="generic"}
+| Value | Choice | Prices come from |
+| --- | --- | --- |
+| unset | Not chosen yet | Nowhere. Nothing is fetched or used, and estimates say a pricing source has not been chosen. |
+| `sovereign` | Full Sovereignty | Only price sources inside your trusted network. No prices from Vaulthalla Cloud, directly or through another server. |
+| `sovereign_with_cloud_fallback` | Sovereignty with Cloud Fallback | Your trusted network, and Vaulthalla Cloud's signed price catalog as an additional source. |
+
+Every install starts with no choice, and so does a server upgraded from a release without this setting: it does not start contacting anything. The server asks when the first S3 vault is created or a remote is attached: `vh vault create` and `vh vault remote attach` ask on a terminal (Full Sovereignty is the default answer, `--pricing-source sovereign|cloud-fallback` answers in advance), and the console's new-vault form asks with Full Sovereignty selected. Scripts and API calls are never blocked: the vault is created, nothing is chosen, and the health finding **A pricing source has not been chosen** stays until you choose. Choose or change it any time with `vh pricing source set sovereign|cloud-fallback`, in the console (**Settings > Price catalog**), or in `config.yaml` for unattended installs. Only super admins choose, and choosing a source turns on no budget and no enforcement.
+
+Until the server can run its own price scraper (a coming change), Full Sovereignty has a price source only when you run an independent publisher and set `signature_public_key_path` (and `base_url`) to it; otherwise estimates say "no independent price source is available on this node yet". A catalog cached while Cloud Fallback was chosen stays on disk under Full Sovereignty and is never used.
+
+`vh pricing status` (ws `pricing.status`) shows the policy, the active catalog (its publisher's key id and whether it is `hosted` or `independent`), when it was published and expires, each provider's last confirmed prices, and whether prices are current, stale or unavailable, and why.
 
 ### What A Fetch Reveals
 
-The server fetches the catalog once a day in the background, and only for the providers it has S3 vaults on: a server without one makes no request at all, and one with only Backblaze B2 vaults asks only for B2's prices. Each fetch tells the price source your server's IP address and which providers (and, for AWS, which regions and storage classes) it uses. To avoid that, set `fetch_enabled: false`, or run your own price bot and point `base_url` and `signature_public_key_path` at it.
+The server fetches only when its policy allows the configured source and it has an S3 vault the catalog prices; otherwise it makes no request at all. It then fetches one file once a day, `{base_url}/v1/catalog.bundle.json`, the same file for every server: the request carries nothing about your providers, regions, vaults or usage. The source sees your server's address. Full Sovereignty never asks a `vaulthalla.cloud` price source, however it is configured.
 
 ### Verification And Expiry
 
-Every catalog file carries a detached Ed25519 signature. The hosted catalog is trusted only through public keys built into the server; a self-hosted one only through `signature_public_key_path`. A file that doesn't verify is never used, and nothing fetched (the source's own `/v1/public-key` included) can add a key. Without a usable key no prices are fetched, and estimates say why.
+The bundle holds the catalog's exact signed files: a manifest, every profile and their detached Ed25519 signatures. The manifest must verify under a key built into the server (the hosted catalog) or, when set, `signature_public_key_path`, and every profile must verify under the same key and match the manifest's hash. The bundle must hold every profile the manifest lists and nothing else, and may not exceed 16 MiB. Nothing fetched (the source's own `/v1/public-key` included) can add a key. A catalog older than the one cached from the same publisher is refused. A bundle that fails any check never replaces or removes the cached catalog. The verified files and the bundle's exact bytes are cached under the server's data directory, one directory per publisher.
 
-A catalog is valid for 72 hours from publication. Past that, estimates still give figures, marked **STALE** with the reason (`the price catalog expired at …`). When a provider's latest price check failed at the source, its last confirmed prices are used and the estimate says since when (`… prices last confirmed …`). With `fetch_enabled: false`, estimates use only a catalog already cached, and say so when there is none.
+A catalog is valid for 72 hours from publication; fetching it again does not extend that. Past its expiry, estimates still give figures, marked **STALE** with the reason (`the price catalog expired at …`). When a provider's latest price check failed at the source, its last confirmed prices are used and the estimate says since when (`… prices last confirmed …`). A cost that cannot be estimated is shown as unknown, never as zero.
+
+### Turning Pricing Off
+
+`pricing.enabled: false` is an administrative switch, not one of the choices above: the price catalog service stays idle and makes no request, cached catalogs stay on disk but are not used, and every estimate says pricing is administratively disabled. Unrelated storage keeps working, and price budgets in `enforce` mode refuse the work they can no longer price (see [Price Budgets](/cost-control/price-budgets#when-prices-are-unavailable)). The setting lives in `config.yaml`, so it survives restarts and upgrades.
 
 If you enforce price budgets, review catalog freshness policy and verification requirements in [Price Budgets](/cost-control/price-budgets).
 

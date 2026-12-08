@@ -351,4 +351,22 @@ json Pricing::notificationsAck(const json& payload, const std::shared_ptr<Sessio
     return {{"notification", service.acknowledgeNotification(id, session->user->id)}};
 }
 
+json Pricing::sourceGet(const std::shared_ptr<Session>& session) {
+    if (!session || !session->user) throw std::runtime_error("User not authenticated");
+    return {{"source", ops::pricing::toJson(ops::pricing::source(session->user))}};
+}
+
+json Pricing::sourceSet(const json& payload, const std::shared_ptr<Session>& session) {
+    if (!session || !session->user) throw std::runtime_error("User not authenticated");
+    if (!payload.is_object() || !payload.contains("policy") || !payload.at("policy").is_string())
+        throw ::vh::ops::Invalid("policy is required: sovereign or cloud-fallback");
+    const auto policy = ops::pricing::policyChoice(payload.at("policy").get<std::string>());
+    return {{"source", ops::pricing::toJson(ops::pricing::setSource(session->user, policy))}};
+}
+
+json Pricing::sourceStatus(const std::shared_ptr<Session>& session) {
+    if (!session || !session->user) throw std::runtime_error("User not authenticated");
+    return {{"status", ops::pricing::toJson(ops::pricing::sourceStatus(session->user))}};
+}
+
 }

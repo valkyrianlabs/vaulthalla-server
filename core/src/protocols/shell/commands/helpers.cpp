@@ -1,5 +1,12 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/types.hpp"
+#include "protocols/shell/SocketIO.hpp"
+#include "protocols/shell/util/argsHelpers.hpp"
+#include "config/Registry.hpp"
+#include "identities/User.hpp"
+#include "ops/Error.hpp"
+#include "ops/Pricing.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "runtime/Deps.hpp"
 #include "UsageManager.hpp"
 #include "CommandUsage.hpp"
@@ -68,6 +75,29 @@ void writePrivateFile(const std::string& path, const std::string_view content) {
 void restrictToOwner(const std::string& path) {
     if (::chmod(path.c_str(), 0600) != 0)
         throw std::runtime_error("failed to restrict permissions on " + path + ": " + std::strerror(errno));
+}
+
+std::optional<vh::config::PricingSourcePolicy> pricingSourceAnswer(const CommandCall& call) {
+    if (const auto given = optVal(call, "pricing-source")) {
+        if (AgentCallScope::active())
+            throw vh::ops::Invalid("choosing the pricing source is not available to agents");
+        return vh::ops::pricing::policyChoice(*given);
+    }
+    const auto& pricing = vh::config::Registry::get().pricing;
+    if (!call.io || AgentCallScope::active() || !call.user || !call.user->isSuperAdmin() || !pricing.enabled ||
+        pricing.source_policy != vh::config::PricingSourcePolicy::Undecided)
+        return std::nullopt;
+    const auto answer = call.io->prompt(
+        "This server has not chosen where it may get storage prices from (cost estimates for S3 storage).\n"
+        "  1) Full Sovereignty: only price sources inside your trusted network; nothing from Vaulthalla Cloud.\n"
+        "  2) Sovereignty with Cloud Fallback: Vaulthalla Cloud's signed price catalog is an additional source.\n"
+        "Choosing enables no budget and no enforcement; change it later with `vh pricing source set`.\n"
+        "Pricing source (1/2) [1]:",
+        "1");
+    if (answer == "2" || vh::storage::s3::pricing::parsePricingPolicyChoice(answer) ==
+                             vh::config::PricingSourcePolicy::SovereignWithCloudFallback)
+        return vh::config::PricingSourcePolicy::SovereignWithCloudFallback;
+    return vh::config::PricingSourcePolicy::Sovereign;
 }
 
 }

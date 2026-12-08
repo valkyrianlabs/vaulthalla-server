@@ -1,7 +1,11 @@
 #pragma once
 
+#include "config/Config.hpp"
 #include "ops/Actor.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceCatalogStore.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -60,5 +64,31 @@ bool disablePolicy(const Actor& actor, Scope scope, const std::optional<std::str
 [[nodiscard]] std::vector<storage::s3::pricing::PriceBudgetLedgerEntry> ledger(const Actor& actor, const Filter& filter,
                                                                               uint32_t limit);
 [[nodiscard]] Status status(const Actor& actor, const Filter& filter, uint32_t limit);
+
+
+// ---- the pricing source policy (#547): `vh pricing source|status`, ws pricing.source.* / pricing.status ----
+
+struct SourceSetting {
+    vh::config::PricingSourcePolicy policy{vh::config::PricingSourcePolicy::Undecided};
+    bool disabled{false};  // pricing.enabled is false (the advanced administrative switch)
+};
+
+// Any signed-in user may read the setting and the status (no secrets: policy, publisher ids, times).
+[[nodiscard]] SourceSetting source(const Actor& actor);
+// Super admins only (ops::config::setPricingSourcePolicy). Undecided is refused.
+SourceSetting setSource(const Actor& actor, vh::config::PricingSourcePolicy policy);
+[[nodiscard]] storage::s3::pricing::PriceSourceStatus sourceStatus(const Actor& actor);
+
+// The first S3 upstream's question (vault create, remote attach). `choice` is the caller's answer, if it gave one:
+// checkFirstUpstreamChoice refuses an answer from anyone but a super admin (before anything changes);
+// applyFirstUpstreamChoice records it while the policy is still undecided (true) and otherwise changes nothing.
+// Callers that give no answer are never blocked: the policy stays undecided and the health finding asks.
+void checkFirstUpstreamChoice(const Actor& actor, const std::optional<vh::config::PricingSourcePolicy>& choice);
+bool applyFirstUpstreamChoice(const Actor& actor, const std::optional<vh::config::PricingSourcePolicy>& choice);
+// "sovereign" | "cloud-fallback" | "sovereign_with_cloud_fallback" → the policy; Invalid otherwise.
+[[nodiscard]] vh::config::PricingSourcePolicy policyChoice(const std::string& value);
+
+[[nodiscard]] nlohmann::json toJson(const SourceSetting& setting);
+[[nodiscard]] nlohmann::json toJson(const storage::s3::pricing::PriceSourceStatus& status);
 
 }

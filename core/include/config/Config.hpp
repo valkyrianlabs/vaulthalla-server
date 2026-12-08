@@ -251,11 +251,17 @@ struct SyncConfig {
     ReplicasConfig replicas{};
 };
 
-// The price catalog source (#547). Prices are fetched as Ed25519-signed static artifacts and trusted only through keys
-// compiled into the server (storage/s3/pricing/PinnedKeys.cpp) or, for a self-hosted source, the key at
-// signature_public_key_path. Nothing unverified is ever used. fetch_enabled = false makes no request at all.
+// Where prices may come from (#547, revised direction 2026-12-08). Undecided is every install's state until the operator
+// chooses: no acquisition of any kind. Sovereign ("Full Sovereignty"): only publishers inside the operator's trusted
+// network (today a configured independent source; the node's own scraper and peers come next), never Vaulthalla Cloud.
+// SovereignWithCloudFallback: the hosted signed catalog is an additional authorized source.
+enum class PricingSourcePolicy { Undecided, Sovereign, SovereignWithCloudFallback };
+
+// The remote price catalog source (#547): one signed bundle, GET {base_url}/v1/catalog.bundle.json (mirrors: the same
+// path under each fallback base URL). Trusted only through keys compiled into the server (storage/s3/pricing/
+// PinnedKeys.cpp: the hosted catalog) or, for an independent publisher of the operator's own, the key at
+// signature_public_key_path. Nothing unverified is ever used. Whether it is contacted at all is pricing.source_policy's.
 struct StorageRatesApiConfig {
-    bool fetch_enabled = true;  // @fact config:pricing.storage_rates_api.fetch_enabled
     std::string base_url = "https://storage-rates-api.vaulthalla.cloud";
     uint32_t timeout_ms = 5000;
     std::optional<std::filesystem::path> signature_public_key_path;
@@ -265,8 +271,12 @@ struct StorageRatesApiConfig {
 };
 
 struct PricingConfig {
+    // false: the advanced administrative switch. No acquisition, no requests, cached catalogs kept but not used.
     bool enabled = true;  // @fact config:pricing.enabled
+    PricingSourcePolicy source_policy = PricingSourcePolicy::Undecided;  // @fact config:pricing.source_policy default=null
     StorageRatesApiConfig storage_rates_api;
+
+    bool operator==(const PricingConfig&) const = default;
 };
 
 struct DBSweeperConfig {
@@ -638,6 +648,10 @@ std::string logFilePathsToString(LogFilePaths mode);
 LogFilePaths logFilePathsFromString(std::string_view value);
 std::string previewTranscodeModeToString(PreviewTranscodeMode mode);
 PreviewTranscodeMode previewTranscodeModeFromString(std::string_view value);
+// "sovereign" | "sovereign_with_cloud_fallback"; Undecided is "" (null in YAML and JSON). The parser takes "" as
+// Undecided and throws std::invalid_argument on anything else it doesn't know.
+std::string pricingSourcePolicyToString(PricingSourcePolicy policy);
+PricingSourcePolicy pricingSourcePolicyFromString(std::string_view value);
 void to_json(nlohmann::json& j, const Config& c);
 void to_json(nlohmann::json& j, const TransferConfig& c);
 void from_json(const nlohmann::json& j, TransferConfig& c);

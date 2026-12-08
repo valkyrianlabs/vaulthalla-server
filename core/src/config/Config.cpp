@@ -703,6 +703,24 @@ Config& Config::operator=(Config&&) noexcept = default;
         throw std::invalid_argument("preview.media.transcode must be off|on_demand, got '" + v + "'");
     }
 
+    std::string pricingSourcePolicyToString(const PricingSourcePolicy policy) {
+        switch (policy) {
+            case PricingSourcePolicy::Sovereign: return "sovereign";
+            case PricingSourcePolicy::SovereignWithCloudFallback: return "sovereign_with_cloud_fallback";
+            case PricingSourcePolicy::Undecided: break;
+        }
+        return "";
+    }
+
+    PricingSourcePolicy pricingSourcePolicyFromString(const std::string_view value) {
+        const auto v = lowercasePreviewValue(value);
+        if (v.empty()) return PricingSourcePolicy::Undecided;
+        if (v == "sovereign") return PricingSourcePolicy::Sovereign;
+        if (v == "sovereign_with_cloud_fallback") return PricingSourcePolicy::SovereignWithCloudFallback;
+        throw std::invalid_argument("pricing.source_policy must be sovereign|sovereign_with_cloud_fallback or unset, got '" +
+                                    v + "'");
+    }
+
     void to_json(nlohmann::json &j, const PreviewMediaConfig &c) {
         j = {
             {"integrity", previewIntegrityModeToString(c.integrity)},
@@ -936,7 +954,6 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     void to_json(nlohmann::json &j, const StorageRatesApiConfig &c) {
         j = {
-            {"fetch_enabled", c.fetch_enabled},
             {"base_url", c.base_url},
             {"timeout_ms", c.timeout_ms},
             {"signature_public_key_path", c.signature_public_key_path
@@ -945,7 +962,8 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"fallback_artifact_base_urls", c.fallback_artifact_base_urls},
             // ws protocol v1 freezes these members of the settings document (core/usage/protocol/v1.json). They are
             // no longer settings (#547): each reports the fixed behaviour, and from_json ignores them.
-            {"remote_refresh_enabled", c.fetch_enabled},
+            // remote_refresh_enabled is filled in by to_json(PricingConfig), which knows the source policy.
+            {"remote_refresh_enabled", false},
             {"cache_ttl_seconds", 86400u},
             {"refresh_interval_seconds", 86400u},
             {"fail_open", true},
@@ -956,7 +974,6 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void from_json(const nlohmann::json &j, StorageRatesApiConfig &c) {
-        c.fetch_enabled = j.value("fetch_enabled", true);
         c.base_url = j.value("base_url", std::string("https://storage-rates-api.vaulthalla.cloud"));
         c.timeout_ms = std::max(100u, j.value("timeout_ms", 5000u));
         if (j.contains("signature_public_key_path") && !j.at("signature_public_key_path").is_null())
@@ -969,12 +986,26 @@ Config& Config::operator=(Config&&) noexcept = default;
     void to_json(nlohmann::json &j, const PricingConfig &c) {
         j = {
             {"enabled", c.enabled},
+            {"source_policy", c.source_policy == PricingSourcePolicy::Undecided
+                ? nlohmann::json(nullptr)
+                : nlohmann::json(pricingSourcePolicyToString(c.source_policy))},
             {"storage_rates_api", c.storage_rates_api}
         };
+        // Whether the configured remote source may be contacted: the hosted catalog (no configured key) only under
+        // Cloud Fallback, an independent publisher (a configured key) under either choice; never while undecided or
+        // administratively disabled. The rule itself is storage/s3/pricing/PriceSourcePolicy.cpp's.
+        const bool independent = c.storage_rates_api.signature_public_key_path.has_value();
+        j["storage_rates_api"]["remote_refresh_enabled"] =
+            c.enabled && (c.source_policy == PricingSourcePolicy::SovereignWithCloudFallback ||
+                          (independent && c.source_policy == PricingSourcePolicy::Sovereign));
     }
 
     void from_json(const nlohmann::json &j, PricingConfig &c) {
         c.enabled = j.value("enabled", true);
+        // Absent: unchanged (settings.update merges onto the current settings); null: undecided.
+        if (const auto it = j.find("source_policy"); it != j.end())
+            c.source_policy = it->is_null() ? PricingSourcePolicy::Undecided
+                                            : pricingSourcePolicyFromString(it->get<std::string>());
         if (j.contains("storage_rates_api")) j.at("storage_rates_api").get_to(c.storage_rates_api);
     }
 

@@ -10,6 +10,8 @@
 #include "protocols/shell/util/runOp.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
+#include "config/Config.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -231,11 +233,95 @@ CommandResult handleBudget(const CommandCall& call) {
     return invalid(call.constructFullArgs(), "pricing budget: unknown subcommand: '" + std::string(sub) + "'");
 }
 
+// ---- the pricing source policy (#547) ----
+
+std::string renderPricingSource(const vh::ops::pricing::SourceSetting& s) {
+    std::ostringstream out;
+    out << "Pricing source: " << vh::storage::s3::pricing::pricingPolicyLabel(s.policy) << " ("
+        << vh::storage::s3::pricing::pricingPolicyName(s.policy) << ")\n";
+    if (s.policy == vh::config::PricingSourcePolicy::Undecided)
+        out << "  Nothing is acquired and estimates say so until you choose: vh pricing source set sovereign|cloud-fallback\n";
+    if (s.disabled) out << "  Pricing is administratively disabled (pricing.enabled: false): no catalog is fetched or used.\n";
+    return out.str();
+}
+
+std::string pricingDashIfEmpty(const std::string& value) { return value.empty() ? "-" : value; }
+
+std::string renderPricingStatus(const vh::storage::s3::pricing::PriceSourceStatus& s) {
+    namespace p = vh::storage::s3::pricing;
+    std::ostringstream out;
+    out << "Pricing source:   " << p::pricingPolicyLabel(s.policy) << " (" << p::pricingPolicyName(s.policy) << ")\n"
+        << "Administratively disabled: " << boolText(s.disabled) << "\n"
+        << "State:            " << s.state << (s.reason.empty() ? "" : " (" + s.reason + ")") << "\n"
+        << "S3 upstream:      " << boolText(s.has_s3_upstream) << "\n"
+        << "Acquisition:      " << (s.acquisition_active ? "active, " + pricingDashIfEmpty(s.source_url) + " (" +
+                                                               p::toString(s.source_origin) + ")"
+                                                         : "none: " + s.acquisition_blocked) << "\n";
+    if (!s.last_attempt_at.empty())
+        out << "Last fetch:       " << s.last_attempt_at << (s.last_error.empty() ? ", ok" : ", failed: " + s.last_error) << "\n";
+    if (s.active) {
+        out << "\nActive catalog\n"
+            << "  Publisher:      " << s.active->publisher_id << " (" << p::toString(s.active->origin) << ")\n"
+            << "  Version:        " << pricingDashIfEmpty(s.active->catalog_version) << "\n"
+            << "  Generated:      " << pricingDashIfEmpty(s.active->generated_at) << "\n"
+            << "  Expires:        " << pricingDashIfEmpty(s.active_expires_at) << "\n"
+            << "  Prices checked: " << pricingDashIfEmpty(s.active_prices_retrieved_at) << " (oldest provider)\n";
+        Table table({{"Provider", Align::Left, 4, 24, false, false},
+                     {"Confirmed", Align::Left, 9, 22, false, false},
+                     {"Last check", Align::Left, 6, 40, false, true}});
+        for (const auto& pr : s.providers)
+            table.add_row({pr.provider, pricingDashIfEmpty(pr.confirmed_at),
+                           pr.last_check_failed ? "failed" + (pr.failing_since.empty() ? std::string{} : " since " + pr.failing_since)
+                                                : "ok"});
+        out << "\n" << table.render();
+    } else {
+        out << "\nNo catalog is active.\n";
+    }
+    if (!s.cached.empty()) {
+        out << "\nCached catalogs\n";
+        for (const auto& c : s.cached)
+            out << "  " << c.publisher_id << "  " << p::toString(c.origin) << "  generated " << pricingDashIfEmpty(c.generated_at)
+                << (c.active ? "  active" : c.authorized ? "  authorized" : "  not authorized by the source policy") << "\n";
+    }
+    return out.str();
+}
+
+CommandResult handleSourceShow(const CommandCall& call) {
+    return runOp("pricing source", [&] { return vh::ops::pricing::source(call.user); },
+                 [](const vh::ops::pricing::SourceSetting& s) { return renderPricingSource(s); });
+}
+
+CommandResult handleSourceSet(const CommandCall& call) {
+    const auto usage = resolveUsage({"pricing", "source", "set"});
+    validatePositionals(call, usage);
+    // The pricing trust boundary is the operator's to choose (the MCP catalog excludes this command too).
+    if (AgentCallScope::active()) return invalid("pricing source set: choosing the pricing source is not available to agents");
+    return runOp("pricing source", [&] {
+        return vh::ops::pricing::setSource(call.user, vh::ops::pricing::policyChoice(call.positionals[0]));
+    }, [](const vh::ops::pricing::SourceSetting& s) { return "Saved.\n" + renderPricingSource(s); });
+}
+
+CommandResult handleSource(const CommandCall& call) {
+    if (hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
+    if (call.positionals.empty()) return handleSourceShow(call);
+    const auto [sub, subcall] = descend(call);
+    if (isCommandMatch({"pricing", "source", "show"}, sub)) return handleSourceShow(subcall);
+    if (isCommandMatch({"pricing", "source", "set"}, sub)) return handleSourceSet(subcall);
+    return invalid(call.constructFullArgs(), "pricing source: unknown subcommand: '" + std::string(sub) + "'");
+}
+
+CommandResult handlePricingStatus(const CommandCall& call) {
+    return runOp("pricing status", [&] { return vh::ops::pricing::sourceStatus(call.user); },
+                 [](const vh::storage::s3::pricing::PriceSourceStatus& s) { return renderPricingStatus(s); });
+}
+
 CommandResult handlePricing(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h"))
         return usage(call.constructFullArgs());
 
     const auto [sub, subcall] = descend(call);
+    if (isCommandMatch({"pricing", "source"}, sub)) return handleSource(subcall);
+    if (isCommandMatch({"pricing", "status"}, sub)) return handlePricingStatus(subcall);
     if (isCommandMatch({"pricing", "budget"}, sub)) return handleBudget(subcall);
     return invalid(call.constructFullArgs(), "pricing: unknown subcommand: '" + std::string(sub) + "'");
 }

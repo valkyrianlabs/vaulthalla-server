@@ -107,6 +107,15 @@ struct PriceBudgetPreflightRequest {
     std::optional<std::string> usage_source{};
 };
 
+// Why `policy` cannot be evaluated against `request.estimate` (an unsupported provider, no estimate at all, a
+// non-budget estimate, an unverified or stale catalog the policy refuses, another currency), or nullopt when it can.
+// Pure: the preflight's per-policy rule.
+[[nodiscard]] std::optional<std::string> priceBudgetEstimateIssue(const PriceBudgetPolicy& policy,
+                                                                  const PriceBudgetPreflightRequest& request);
+// Whether a policy that cannot be evaluated blocks the operation (enforce) or only warns (report, warn). Off policies
+// are skipped before this. A configured monetary limit never fails open.
+[[nodiscard]] bool priceBudgetIssueBlocks(PriceBudgetMode mode);
+
 struct PriceBudgetLedgerEntry {
     std::uint32_t id{0};
     std::uint32_t policy_id{0};

@@ -209,6 +209,14 @@ static const GroupedOptions s3ProvisionOpts("S3 Bucket Provisioning (administrat
                                                 acceptAdoptionFlag
                                             });
 
+// The first S3 upstream's pricing source answer (#547): super admins, recorded only while no source is chosen. On a
+// terminal the question is asked (Full Sovereignty is the default answer); without one nothing is asked or blocked.
+static const auto pricingSourceOpt = Optional::Single(
+    "pricing_source",
+    "Where this server may get storage prices from, while not chosen yet: sovereign (Full Sovereignty, the default "
+    "answer when asked) or cloud-fallback (Sovereignty with Cloud Fallback). Super admins.",
+    "pricing-source", "policy");
+
 static const GroupedOptions s3VaultOpts("S3 Vault Options", {
                                             apiKeyOpt,
                                             s3BucketOpt,
@@ -218,7 +226,8 @@ static const GroupedOptions s3VaultOpts("S3 Vault Options", {
                                             enableS3Encryption,
                                             disableS3Encryption,
                                             acceptOverwriteWaiver,
-                                            acceptDecryptionWaiver
+                                            acceptDecryptionWaiver,
+                                            pricingSourceOpt
                                         });
 static const GroupedOptions s3VaultChangeOpts("S3 Vault Options", {
                                                   apiKeyOpt,
@@ -1035,7 +1044,7 @@ static std::shared_ptr<CommandUsage> remote_attach(const std::weak_ptr<CommandUs
                          .withGen("id", contract::gen::ref("api_key", {"id"})),
                      Option::Single("s3_bucket", "The empty bucket the vault's content goes to", "bucket", "name")
                          .withGen("name", contract::gen::pattern("vh-test-{a}{a}{a}{9}{9}"))};
-    cmd->optional = {owner, s3StorageTierOpt};
+    cmd->optional = {owner, s3StorageTierOpt, pricingSourceOpt};
     cmd->optional_flags = {jsonFlag,
                            Flag::Alias("accept_unpriced", "Start even when the cost can't be priced", "accept-unpriced")};
     cmd->examples = {

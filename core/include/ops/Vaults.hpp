@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/Fwd.hpp"
 #include "ops/Actor.hpp"
 #include "ops/Upstream.hpp"
 #include "db/model/ListQueryParams.hpp"
@@ -71,6 +72,9 @@ struct Create {
     std::optional<S3Spec> s3{};
     SyncPatch sync{};
     bool accept_waiver = false;                      // see NeedsConfirmation "encryption_waiver"
+    // The answer to the first S3 upstream's pricing source question (#547), if the caller asked it: recorded while
+    // the policy is undecided (super admins only); absent never blocks creation.
+    std::optional<vh::config::PricingSourcePolicy> pricing_source{};
 };
 
 // Patch semantics: an absent field is unchanged.

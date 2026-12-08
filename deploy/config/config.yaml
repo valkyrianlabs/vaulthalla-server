@@ -166,26 +166,36 @@ sync:
 
 
 # === 💸 PRICING ESTIMATES ===
-# S3/R2/B2 cost estimates are computed locally from a signed price catalog. Price-budget enforcement is opt-in
-# through explicit report/warn/enforce policies, and fails closed when a policy needs a current catalog that is
-# not available.
+# S3/R2/B2 cost estimates are computed locally from a signed price catalog. They are public list prices, not your
+# invoice. Price budgets are opt-in (vh pricing budget ...); choosing a pricing source enables none of them.
 #
-# The catalog is fetched from storage_rates_api.base_url (Valkyrian Labs' hosted price bot by default) once a day,
-# and only for the providers this node has S3 upstreams for: a node without one makes no request. A fetch reveals
-# this node's address and which providers (and AWS regions) it uses to the source. Set fetch_enabled: false to make
-# no request at all (estimates then use only a catalog already cached), or point base_url at a self-hosted price bot
-# and set signature_public_key_path to its public key.
+# source_policy: where this server may get prices from. Unset (the default, and every upgraded install) means not
+# chosen yet: nothing is fetched or used, estimates say a pricing source has not been chosen, and a health finding
+# asks once the server has S3 storage. Choose with `vh pricing source set`, the console (Settings > Price catalog),
+# when the first S3 vault is created, or here for unattended installs:
+#   sovereign                       Full Sovereignty: only price sources inside your trusted network (an independent
+#                                   publisher you configure below); nothing from Vaulthalla Cloud, directly or through
+#                                   another server.
+#   sovereign_with_cloud_fallback   Sovereignty with Cloud Fallback: Vaulthalla Cloud's signed catalog is an
+#                                   additional source.
 #
-# Every artifact must carry a valid Ed25519 signature under a key compiled into the server (or, when set, the key
-# at signature_public_key_path): there is no unverified mode. A catalog past its expiry is still used, marked STALE.
+# A server with an S3 vault and a source its policy allows fetches one file once a day,
+# {base_url}/v1/catalog.bundle.json: the same file for every server, so the request says nothing about your providers
+# (the source still sees your address). Every file in it must verify under a key compiled into the server (the hosted
+# catalog) or, when set, the key at signature_public_key_path (an independent publisher of yours, the only key then
+# trusted for base_url). There is no unverified mode. A catalog past its expiry is still used, marked STALE; an older
+# catalog than the one cached from the same publisher is refused.
+#
+# enabled: false is the advanced administrative switch: no requests, no catalog used (cached ones stay on disk),
+# estimates say pricing is disabled, and enforce-mode budgets refuse the work they can no longer price.
 pricing:
   enabled: true
+  source_policy:                          # sovereign | sovereign_with_cloud_fallback; unset: not chosen yet
   storage_rates_api:
-    fetch_enabled: true                   # false: never contact a price source
     base_url: https://storage-rates-api.vaulthalla.cloud
     timeout_ms: 5000
-    signature_public_key_path:            # self-hosted source only: its Ed25519 public key (PEM)
-    fallback_artifact_base_urls: []       # mirrors of the same signed artifacts, tried in order
+    signature_public_key_path:            # an independent publisher's Ed25519 public key (PEM)
+    fallback_artifact_base_urls: []       # mirrors serving the same signed bundle, tried in order
 
 
 # === ⚙️ SERVICE SETTINGS ===

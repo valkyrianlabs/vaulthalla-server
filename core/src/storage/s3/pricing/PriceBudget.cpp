@@ -983,6 +983,32 @@ std::string formatGatewayBudgetDenialForS3(
     return out.str();
 }
 
+std::optional<std::string> priceBudgetEstimateIssue(const PriceBudgetPolicy& policy,
+                                                    const PriceBudgetPreflightRequest& request) {
+    if (!request.provider_supported && policy.scope != PriceBudgetScope::Global &&
+        !(request.synthetic && isGatewayCredentialScope(policy.scope)))
+        return "price budget cannot be evaluated: provider is unsupported for local S3 pricing";
+    // No estimate (pricing administratively disabled, no source chosen, no authorized catalog, a fetch failed): the
+    // policy cannot be evaluated, which an enforce policy treats as a refusal. Never a zero, never a pass.
+    if (!request.estimate.supported || !request.estimate.available)
+        return "price budget cannot be evaluated: " + request.estimate.unavailable_reason;
+    if (request.estimate.estimate_mode != kBudgetMode || request.estimate.free_tier_policy != kBudgetFreeTierPolicy)
+        return "price budget cannot be evaluated from a non-budget-conservative estimate";
+    if (policy.require_verified_catalog && !request.estimate.catalog_verified)
+        return "price budget cannot be evaluated: verified pricing catalog is required";
+    if (request.estimate.stale && !policy.allow_stale_catalog)
+        return "price budget cannot be evaluated: pricing catalog is stale";
+    if (request.estimate.stale && policy.allow_stale_catalog && policy.max_catalog_age_seconds &&
+        request.estimate.catalog_age_seconds && *request.estimate.catalog_age_seconds > *policy.max_catalog_age_seconds)
+        return "price budget cannot be evaluated: stale pricing catalog is older than policy max age";
+    if (normalizePriceBudgetCurrency(request.estimate.currency) != normalizePriceBudgetCurrency(policy.currency))
+        return "price budget currency mismatch: estimate is " + request.estimate.currency + ", policy is " +
+            policy.currency;
+    return std::nullopt;
+}
+
+bool priceBudgetIssueBlocks(const PriceBudgetMode mode) { return mode == PriceBudgetMode::Enforce; }
+
 PriceBudgetDecision PriceBudgetService::preflight(const PriceBudgetPreflightRequest& request) const {
     return db::Transactions::exec("PriceBudgetService::preflight", [&](pqxx::work& txn) {
         PriceBudgetDecision decision;
@@ -1014,31 +1040,9 @@ PriceBudgetDecision PriceBudgetService::preflight(const PriceBudgetPreflightRequ
             const auto mode = policy.mode;
             if (mode == PriceBudgetMode::Off) continue;
 
-            auto policyIssue = std::optional<std::string>{};
-            if (!request.provider_supported && policy.scope != PriceBudgetScope::Global &&
-                !(request.synthetic && isGatewayCredentialScope(policy.scope)))
-                policyIssue = "price budget cannot be evaluated: provider is unsupported for local S3 pricing";
-            else if (!request.estimate.supported)
-                policyIssue = "price budget cannot be evaluated: " + request.estimate.unavailable_reason;
-            else if (!request.estimate.available)
-                policyIssue = "price budget cannot be evaluated: " + request.estimate.unavailable_reason;
-            else if (request.estimate.estimate_mode != kBudgetMode ||
-                     request.estimate.free_tier_policy != kBudgetFreeTierPolicy)
-                policyIssue = "price budget cannot be evaluated from a non-budget-conservative estimate";
-            else if (policy.require_verified_catalog && !request.estimate.catalog_verified)
-                policyIssue = "price budget cannot be evaluated: verified pricing catalog is required";
-            else if (request.estimate.stale && !policy.allow_stale_catalog)
-                policyIssue = "price budget cannot be evaluated: pricing catalog is stale";
-            else if (request.estimate.stale && policy.allow_stale_catalog &&
-                     policy.max_catalog_age_seconds && request.estimate.catalog_age_seconds &&
-                     *request.estimate.catalog_age_seconds > *policy.max_catalog_age_seconds)
-                policyIssue = "price budget cannot be evaluated: stale pricing catalog is older than policy max age";
-            else if (normalizePriceBudgetCurrency(request.estimate.currency) != normalizePriceBudgetCurrency(policy.currency))
-                policyIssue = "price budget currency mismatch: estimate is " + request.estimate.currency +
-                    ", policy is " + policy.currency;
-
+            const auto policyIssue = priceBudgetEstimateIssue(policy, request);
             if (policyIssue) {
-                if (mode == PriceBudgetMode::Enforce) setBlocked(decision, policy, *policyIssue);
+                if (priceBudgetIssueBlocks(mode)) setBlocked(decision, policy, *policyIssue);
                 else appendWarning(decision, policy, *policyIssue);
                 continue;
             }

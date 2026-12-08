@@ -1,4 +1,5 @@
 #include "protocols/ws/handler/vault/Keys.hpp"
+#include "ops/Pricing.hpp"
 
 #include "ops/Cloud.hpp"
 #include "ops/CloudKeys.hpp"
@@ -193,10 +194,15 @@ json VaultKeys::remoteAttach(const json& payload, const std::shared_ptr<Session>
         if (!payload.at("accept_unpriced").is_boolean()) throw ops::Invalid("accept_unpriced must be a boolean");
         acceptUnpriced = payload.at("accept_unpriced").get<bool>();
     }
+    std::optional<vh::config::PricingSourcePolicy> pricingSource;
+    if (payload.contains("pricing_source") && !payload.at("pricing_source").is_null()) {
+        if (!payload.at("pricing_source").is_string()) throw ops::Invalid("pricing_source must be a string");
+        pricingSource = ops::pricing::policyChoice(payload.at("pricing_source").get<std::string>());
+    }
     return ops::vault_remote::toJson(ops::vault_remote::attach(
         actorOf(session), {.vault_id = vaultId, .api_key_id = payload.at("api_key_id").get<unsigned int>(),
                            .bucket = payload.at("bucket").get<std::string>(), .storage_tier = tier,
-                           .accept_unpriced = acceptUnpriced}));
+                           .accept_unpriced = acceptUnpriced, .pricing_source = pricingSource}));
 }
 
 json VaultKeys::remoteDetach(const json& payload, const std::shared_ptr<Session>& session) {

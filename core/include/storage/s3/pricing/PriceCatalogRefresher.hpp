@@ -5,7 +5,6 @@
 #include <chrono>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace vh::storage::s3::pricing {
 
@@ -32,11 +31,12 @@ public:
         PriceTime next;  // look again no later than this
     };
 
-    // One decision at `now` for the catalog `upstreamTargets` (plus what lookups asked for) need: nothing at all
-    // when fetching is off or nothing needs prices; otherwise a fetch when due (or asked for), never while backing
-    // off after a failure. A failed fetch keeps the last good catalog and retries after a capped, doubling backoff;
-    // so does a fetch that brought nothing newer (the source has not republished yet).
-    [[nodiscard]] Tick tick(PriceCatalogStore& store, const std::vector<PriceProfileTarget>& upstreamTargets, PriceTime now);
+    // One decision at `now`. `needed`: this node has an S3 upstream. Nothing at all while the store says no acquisition
+    // may be made (administratively disabled, undecided, no upstream, the source not authorized, no key); otherwise a
+    // fetch when due (or asked for), never while backing off after a failure. A failed fetch keeps the cached catalog
+    // and retries after a capped, doubling backoff; so does a fetch that brought nothing newer (the source has not
+    // republished yet).
+    [[nodiscard]] Tick tick(PriceCatalogStore& store, bool needed, PriceTime now);
 
     [[nodiscard]] const PriceRefreshPolicy& policy() const noexcept { return policy_; }
 

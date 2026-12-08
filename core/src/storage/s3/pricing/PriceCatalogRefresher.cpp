@@ -7,39 +7,35 @@ namespace vh::storage::s3::pricing {
 PriceCatalogRefresher::PriceCatalogRefresher(const PriceRefreshPolicy policy)
     : policy_(policy), backoff_(policy.first_backoff) {}
 
-PriceCatalogRefresher::Tick PriceCatalogRefresher::tick(PriceCatalogStore& store,
-                                                       const std::vector<PriceProfileTarget>& upstreamTargets,
-                                                       const PriceTime now) {
+PriceCatalogRefresher::Tick PriceCatalogRefresher::tick(PriceCatalogStore& store, const bool needed, const PriceTime now) {
     Tick out;
     out.next = now + policy_.idle_poll;
 
-    auto targets = upstreamTargets;
-    for (auto& t : store.wantedTargets()) targets.push_back(std::move(t));
     const bool forced = store.takeRefreshRequest();
-    if (!store.config().fetch_enabled || targets.empty()) return out;
+    if (store.acquisitionBlocked(needed)) return out;
 
     if (!forced) {
         if (retryAt_ && now < *retryAt_) {
             out.next = std::min(out.next, *retryAt_);
             return out;
         }
-        const auto due = store.refreshDueAt(targets, policy_.interval, policy_.expiry_margin);
+        const auto due = store.refreshDueAt(policy_.interval, policy_.expiry_margin);
         if (now < due) {
             out.next = std::min(out.next, due);
             return out;
         }
     }
 
-    const auto result = store.refresh(targets);
+    const auto result = store.refresh(needed);
     out.fetched = true;
     out.ok = result.ok;
     out.error = result.error;
     out.requests = result.requests;
 
     // Fetched, and nothing is due any more: back on the normal schedule. Failed, or still due (the source has not
-    // republished yet, or an artifact the manifest lists is missing): back off.
+    // republished yet): back off.
     if (result.ok) {
-        if (const auto due = store.refreshDueAt(targets, policy_.interval, policy_.expiry_margin); due > now) {
+        if (const auto due = store.refreshDueAt(policy_.interval, policy_.expiry_margin); due > now) {
             retryAt_.reset();
             backoff_ = policy_.first_backoff;
             out.next = std::min(out.next, due);
