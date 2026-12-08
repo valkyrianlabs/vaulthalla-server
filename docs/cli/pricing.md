@@ -1,7 +1,7 @@
 ---
 title: vh pricing
 navTitle: pricing
-description: Reference for vh pricing budget - global, provider and vault price budget policies for S3 sync, their status and ledger.
+description: Reference for vh pricing - the pricing source policy, the price catalog's status, and global, provider and vault price budget policies for S3 sync.
 order: 131
 status: published
 tags:
@@ -11,11 +11,16 @@ tags:
 
 # vh pricing
 
-`vh pricing budget` sets the opt-in price budgets that S3 sync checks before work that costs money. Scopes are global,
-provider and vault; modes are `off`, `report`, `warn` and `enforce`. Price budgets are separate from request budgets.
-See [Price Budgets](/cost-control/price-budgets).
+`vh pricing source` shows or chooses where this server may get storage prices from, and `vh pricing status` shows the
+price catalog's state. `vh pricing budget` sets the opt-in price budgets that S3 sync checks before work that costs
+money. Scopes are global, provider and vault; modes are `off`, `report`, `warn` and `enforce`. Price budgets are
+separate from request budgets. See [Pricing Source](/reference/configuration#pricing-source) and
+[Price Budgets](/cost-control/price-budgets).
 
 ```bash
+vh pricing source
+vh pricing source set sovereign
+vh pricing status
 vh pricing budget set-global --mode warn --max-daily 5 --currency USD
 vh pricing budget set-provider aws-s3 --mode enforce --max-run 1 --max-daily 10
 vh pricing budget set-vault <vault> --mode report --max-run 0.25
@@ -31,7 +36,36 @@ vh pricing budget ledger --limit 100
 ::docs-table[vh pricing]{#vh-pricing-commands kind="commands" from="cli:pricing" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
+| `source` |  |  |  | Show or choose the pricing source policy. |
+| `status` |  |  | read | Show the price catalog's state. |
 | `budget` |  | `budgets` |  | Manage opt-in S3 price budget policies. |
+
+## `vh pricing source`
+
+`vh pricing source` (or `vh pricing source show`) prints the policy. `vh pricing source set` takes `sovereign` (Full
+Sovereignty: only price sources inside your trusted network, nothing from Vaulthalla Cloud) or `cloud-fallback`
+(Sovereignty with Cloud Fallback: Vaulthalla Cloud's signed price catalog is an additional source). Super admins only.
+Choosing a source turns on no budget and no enforcement. Agents (MCP) cannot set it.
+
+::docs-table[vh pricing source]{#vh-pricing-source-commands kind="commands" from="cli:pricing source" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `show` |  | `get` | read | Show where this server may get storage prices from (also `vh pricing source`). |
+| `set` | `<policy>` |  | write | Choose where this server may get storage prices from (super admins). |
+
+### `vh pricing source set`
+
+::usage[vh pricing source set <policy>]
+
+## `vh pricing status`
+
+::usage[vh pricing status]
+
+Prints the source policy, whether pricing is administratively disabled, whether this server may fetch and from where
+(or why not), the last fetch, the active catalog (its publisher's key id and origin, `hosted` or `independent`, when it
+was published and when it expires), each provider's last confirmed prices and whether its last check failed, every
+cached catalog and whether the policy permits it, and the plain state: `current`, `stale` or `unavailable`, with the
+reason.
 
 ## `vh pricing budget`
 

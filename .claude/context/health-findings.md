@@ -10,6 +10,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   worth interrupting someone (`notifies`: every error; a warning only when it is not normal work, so not
   `system.operations.active_work`), and remedies. A new code without a catalog entry fails
   `HealthCatalog.CoversEveryCodeTheCardsRaise`.
+- **`system.pricing.source_undecided`** (#547, card `system.pricing_catalog`, warning, notifies, remedy
+  `/settings#pricing`): one per node while `pricing.source_policy` is unset, `pricing.enabled` is true and the node has a
+  priced S3 upstream (`pricingSourceDecisionNeeded`); raised by `stats::model::addPricingSourceFinding` (the literal
+  stays in `DashboardOverview.cpp` for the coverage test). Cleared by choosing a source or by the administrative switch.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.

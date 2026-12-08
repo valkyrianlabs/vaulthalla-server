@@ -106,6 +106,8 @@ Without `--sync-strategy` or `--on-sync-conflict`, a new S3/R2 vault takes `vaul
 and `vaults.s3.default_remote_conflict_policy` from [config.yaml](/reference/configuration#vault-defaults).
 `--on-sync-conflict` has different values for local and S3 vaults, listed under each group below.
 
+While this server has no [pricing source](/reference/configuration#pricing-source) chosen, an S3 vault created on a terminal by a super admin asks for one (Full Sovereignty is the default answer); `--pricing-source sovereign|cloud-fallback` answers in advance. Without a terminal nothing is asked and nothing is blocked.
+
 ::docs-table[vh vault create]{kind="options" from="cli:vault create" complete}
 | Option | Aliases | Type | Default | Required | Group | Summary | fact |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -132,6 +134,7 @@ and `vaults.s3.default_remote_conflict_policy` from [config.yaml](/reference/con
 | `--no-encrypt` |  | `flag` |  | no | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |
 | `--accept-overwrite-waiver` |  | `flag` |  | no | S3 Vault Options | Acknowledge the risks of enabling encryption on an upstream s3 bucket with existing files. |  |
 | `--accept-decryption-waiver` |  | `flag` |  | no | S3 Vault Options | Acknowledge the risks of disabling encryption on an upstream s3 bucket with existing encrypted files. |  |
+| `--pricing-source` |  | `policy` |  | no | S3 Vault Options | Where this server may get storage prices from, while not chosen yet: sovereign (Full Sovereignty, the default answer when asked) or cloud-fallback (Sovereignty with Cloud Fallback). Super admins. |  |
 
 ## `vh vault delete`
 
@@ -576,7 +579,7 @@ vh vault remote detach <vault> --confirm <vault name>
 
 ### `vh vault remote attach`
 
-::usage[vh vault remote attach <vault> --api-key name|id --bucket <name> [--owner id|name] [--storage-tier <tier>] [--json] [--accept-unpriced]]
+::usage[vh vault remote attach <vault> --api-key name|id --bucket <name> [--owner id|name] [--storage-tier <tier>] [--pricing-source <policy>] [--json] [--accept-unpriced]]
 
 ::docs-table[vh vault remote attach]{kind="options" from="cli:vault remote attach" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -586,6 +589,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--storage-tier` | `--storage-class` | `tier` |  | no | Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear. |
 | `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+| `--pricing-source` |  | `policy` |  | no | Where this server may get storage prices from, while not chosen yet: sovereign (Full Sovereignty, the default answer when asked) or cloud-fallback (Sovereignty with Cloud Fallback). Super admins. |
 | `--accept-unpriced` |  | `flag` |  | no | Start even when the cost can't be priced. |
 
 ### `vh vault remote detach`

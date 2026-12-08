@@ -105,7 +105,11 @@ to.
 | `system.pricing.vault_overage` | A vault is heading over budget | warning | Cost control |
 | `system.pricing.critical_alerts` | Critical budget alerts are waiting | error | Cost control |
 | `system.pricing.catalog` | The price catalog needs attention | warning | Cost control |
+| `system.pricing.source_undecided` | A pricing source has not been chosen | warning | Settings › Price catalog |
 | `system.pricing.pending_overrides` | Budget override requests are waiting | warning | Cost control |
+
+`system.pricing.source_undecided` appears once per server while it has S3 storage and no
+[pricing source](/reference/configuration#pricing-source) is chosen; it clears when you choose one or turn pricing off.
 
 `system.operations.active_work` is normal work, not a fault. For what to do next, see
 [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),

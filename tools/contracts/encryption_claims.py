@@ -35,6 +35,12 @@ _I = re.IGNORECASE
 SEALED = r"\bsealed[- ]vaults?\b"
 NEGATED = r"\b(not|isn't|aren't|wasn't|never|no|nor|neither|without|cannot|can't|doesn't|don't)\b"
 PLANNED = r"\b(planned|not (yet )?(implemented|available|offered)|isn't (yet )?(implemented|available|offered)|future)\b"
+# A sentence about where storage prices come from (#547: Vaulthalla Cloud's signed price catalog is a pricing source the
+# operator may allow) that says nothing about recovery, custody, keys or accounts: not a recovery claim.
+PRICE_SOURCE = (
+    r"^(?![\s\S]*\b(recover\w*|restor\w*|custod\w*|escrow\w*|keys?|accounts?|subscri\w*|payments?)\b)"
+    r"[\s\S]*\b(prices?|pricing|price catalog)\b"
+)
 NAME_CAVEAT = (
     r"\bnames?\b[^.]{0,60}\b(visible|exposed|readable|see|sees)\b"
     r"|\bvisible to (the|your) (bucket|storage|provider)"
@@ -175,7 +181,7 @@ RULES: tuple[Rule, ...] = (
         ),
         "Vaulthalla Cloud Assisted and Custodial Recovery (Tiers B and C) are planned and not implemented: never "
         "describe them as available, and never tie an account, payment or managed storage to custody (spec 05 §3.1)",
-        allow_in_sentence=(_rx(PLANNED), _rx(NEGATED + r"[^.]{0,40}\bescrow")),
+        allow_in_sentence=(_rx(PLANNED), _rx(NEGATED + r"[^.]{0,40}\bescrow"), _rx(PRICE_SOURCE)),
     ),
     Rule(
         "custody-tie",
