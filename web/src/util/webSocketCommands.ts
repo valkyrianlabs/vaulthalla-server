@@ -295,6 +295,8 @@ export interface WebSocketCommandMap {
           // 'existing' binds `bucket` as before. Refusals with data.code 'upstream_adoption' (resend with
           // provision.accept_adoption).
           provision?: Provision
+          // #547: the pricing source question's answer (super admins, while pricing.source.get says undecided).
+          pricing_source?: 'sovereign' | 'cloud-fallback' | 'sovereign_with_cloud_fallback' | null
         })
     response: { vault: LocalDiskVault | S3Vault }
   }
@@ -640,6 +642,11 @@ export interface WebSocketCommandMap {
     // `summary` always covers every open alert in scope, whatever `limit` and `include_acknowledged` are.
     response: { notifications: PriceNotification[]; summary: PriceNotificationSummary }
   }
+
+  // The pricing source policy (#547): where this server may get storage prices from, and the catalog's state.
+  'pricing.source.get': WsContract['pricing.source.get']
+  'pricing.source.set': WsContract['pricing.source.set']
+  'pricing.status': WsContract['pricing.status']
 
   'pricing.notifications.ack': {
     payload: { notification_id: number; vault_id?: number | null }

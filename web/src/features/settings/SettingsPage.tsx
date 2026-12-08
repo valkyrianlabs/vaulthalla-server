@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { api } from '@/lib/session'
 import type { Payload } from '@/lib/ws/client'
@@ -18,6 +19,11 @@ import { SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/sc
 import { SettingField, genericDef, validate } from '@/features/settings/fields'
 import { getAt, isObject, leafPaths, mergePatch, setAt, type Json, type JsonObject } from '@/features/settings/patch'
 
+const PricingSourcePanel = dynamic(
+  () => import('@/features/pricing/PricingSourcePanel').then(m => m.PricingSourcePanel),
+  { ssr: false },
+)
+
 interface Block {
   path: string[]
   label?: string
@@ -31,7 +37,11 @@ const blocksFor = (section: SectionDef, value: Json | undefined): Block[] => {
   for (const group of section.groups ?? [])
     blocks.push({ path: [section.key, ...group.key.split('.')], label: group.label, fields: group.fields })
   if (isObject(value)) {
-    const known = new Set([...section.fields.map(f => f.key), ...(section.groups ?? []).map(g => g.key.split('.')[0])])
+    const known = new Set([
+      ...section.fields.map(f => f.key),
+      ...(section.groups ?? []).map(g => g.key.split('.')[0]),
+      ...(section.hiddenKeys ?? []),
+    ])
     const extra = Object.entries(value)
       .filter(([key]) => !known.has(key))
       .map(([key, v]) => genericDef(key, v))
@@ -172,6 +182,12 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
                 </Link>
               </Button>
             : <div className="space-y-5">
+                {section.key === 'pricing' ?
+                  <div>
+                    <h3 className="text-fg-muted mb-3 text-[13px] font-semibold tracking-wide uppercase">Pricing source</h3>
+                    <PricingSourcePanel />
+                  </div>
+                : null}
                 {section.warning ?
                   <p className="rounded-control border-warn-line bg-warn-soft text-warn flex items-start gap-2 border px-3 py-2 text-sm">
                     <TriangleExclamationIcon className="mt-0.5 size-4 shrink-0" aria-hidden />

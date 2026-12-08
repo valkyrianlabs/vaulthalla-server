@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c448d6eb643e24b187e0137e7161863e8fa3d335ca3bb97c21d401e05b5a02f8'
+export const WS_CONTRACT_HASH = '84a8c1fbb89a490ac440dd421df02ae2ab3a3247c4cf27a81182e1c34cb1b48f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '15710493f7faa3a948fea45481dda7a78e874902e6c64e3bfde64b53437e98e2'
+export const WS_MODELS_HASH = '5d0d7c528016012b85ff31ce2d0d9125602432f664febdbae84173eacd968403'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1464,9 +1464,73 @@ export interface WsModels {
    */
   'PriceProfileTarget': { provider: string; region: string; storage_class: string; profile_id: string }
   /**
+   * The catalog estimates use (ops/Pricing.cpp).
+   */
+  'PricingActiveCatalog': {
+    publisher_id: string
+    origin: 'hosted' | 'independent'
+    catalog_version: string | null
+    generated_at: string | null
+    authorized: boolean
+    active: boolean
+    expires_at: string | null
+    prices_retrieved_at: string | null
+  }
+  /**
+   * A cached price catalog (ops/Pricing.cpp).
+   */
+  'PricingCachedCatalog': {
+    publisher_id: string
+    origin: 'hosted' | 'independent'
+    catalog_version: string | null
+    generated_at: string | null
+    authorized: boolean
+    active: boolean
+  }
+  /**
    * pricing.* (Config.cpp to_json(PricingConfig)).
    */
-  'PricingConfig': { enabled: boolean; storage_rates_api: WsModels['StorageRatesApiConfig'] }
+  'PricingConfig': {
+    enabled: boolean
+    source_policy?: 'sovereign' | 'sovereign_with_cloud_fallback' | null
+    storage_rates_api: WsModels['StorageRatesApiConfig']
+  }
+  /**
+   * One provider of the active catalog (ops/Pricing.cpp).
+   */
+  'PricingProviderStatus': { provider: string; confirmed_at: string | null; last_check_failed: boolean; failing_since: string | null }
+  /**
+   * pricing.source.get / .set (ops/Pricing.cpp toJson(SourceSetting)).
+   */
+  'PricingSource': {
+    policy: 'undecided' | 'sovereign' | 'sovereign_with_cloud_fallback'
+    label: string
+    decided: boolean
+    disabled: boolean
+  }
+  /**
+   * pricing.status (ops/Pricing.cpp toJson(PriceSourceStatus)): state is current, stale or unavailable, with
+   * the plain reason when not current.
+   */
+  'PricingSourceStatus': {
+    policy: 'undecided' | 'sovereign' | 'sovereign_with_cloud_fallback'
+    label: string
+    disabled: boolean
+    state: 'current' | 'stale' | 'unavailable'
+    reason: string | null
+    has_s3_upstream: boolean
+    acquisition: {
+      active: boolean
+      blocked_reason: string | null
+      source_url: string | null
+      source_origin: 'hosted' | 'independent'
+      last_attempt_at: string | null
+      last_error: string | null
+    }
+    active_catalog: WsModels['PricingActiveCatalog'] | null
+    providers: WsModels['PricingProviderStatus'][]
+    cached_catalogs: WsModels['PricingCachedCatalog'][]
+  }
   /**
    * A user's public identity (identities::to_public_json, core/src/identities/User.cpp).
    */
@@ -2305,7 +2369,6 @@ export interface WsModels {
    * pricing.storage_rates_api.* (Config.cpp to_json(StorageRatesApiConfig)).
    */
   'StorageRatesApiConfig': {
-    fetch_enabled?: boolean
     base_url: string
     timeout_ms: number
     signature_public_key_path: string | null
@@ -8960,6 +9023,34 @@ export interface WsContract {
     }
   }
   /**
+   * The pricing source policy: undecided (not chosen yet: nothing is acquired and estimates say so),
+   * sovereign (Full Sovereignty: only publishers inside the operator's trusted network, never Vaulthalla
+   * Cloud) or sovereign_with_cloud_fallback (the hosted signed catalog is an additional authorized source);
+   * and whether pricing is administratively disabled. Any signed-in user.
+   */
+  'pricing.source.get': {
+    payload: null
+    response: { source: WsModels['PricingSource'] }
+  }
+  /**
+   * Choose the pricing source policy (super admins). Choosing enables no budget and no enforcement. Persists
+   * in config.yaml; the catalog service applies it at once.
+   */
+  'pricing.source.set': {
+    payload: { policy: 'sovereign' | 'cloud-fallback' | 'sovereign_with_cloud_fallback' }
+    response: { source: WsModels['PricingSource'] }
+  }
+  /**
+   * The price catalog's state on this node: the policy, the administrative switch, acquisition (whether this
+   * node may fetch, from where, the last attempt), the active catalog (publisher id, origin, publication,
+   * expiry), each provider's last confirmed prices, every cached catalog and whether the policy permits it,
+   * and the plain state (current, stale, unavailable) with the reason. Any signed-in user.
+   */
+  'pricing.status': {
+    payload: null
+    response: { status: WsModels['PricingSourceStatus'] }
+  }
+  /**
    * The vault's recovery cost panel: versioning surcharge (separate from current object storage), recovery
    * operations, what is not modelled, ranges, basis and catalog freshness. Unknown money is null.
    */
@@ -10545,6 +10636,7 @@ export interface WsContract {
         events_prefix?: string | null
         accept_adoption?: boolean | null
       } | null
+      pricing_source?: 'sovereign' | 'cloud-fallback' | 'sovereign_with_cloud_fallback' | null
     }
     response: { vault: WsModels['Vault'] }
   }
@@ -11317,6 +11409,7 @@ export interface WsContract {
       bucket: string
       storage_tier?: string | null
       accept_unpriced?: boolean
+      pricing_source?: 'sovereign' | 'cloud-fallback' | 'sovereign_with_cloud_fallback' | null
     }
     response: {
       vault_id: number
@@ -11665,6 +11758,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'pricing.budget.status',
   'pricing.notifications.ack',
   'pricing.notifications.list',
+  'pricing.source.get',
+  'pricing.source.set',
+  'pricing.status',
   'recovery.costs',
   'recovery.inspect',
   'recovery.list',

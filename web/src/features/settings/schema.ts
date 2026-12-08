@@ -44,6 +44,8 @@ export interface SectionDef {
   warning?: string
   // Managed on another page.
   managedAt?: { href: string; label: string }
+  // Keys of the section a dedicated control on this page edits (not shown as generic fields).
+  hiddenKeys?: string[]
   fields: FieldDef[]
   groups?: GroupDef[]
 }
@@ -395,25 +397,33 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'pricing',
     label: 'Price catalog',
-    description: 'S3 price estimates used by cost control.',
-    fields: [{ key: 'enabled', label: 'Price estimates', type: bool }],
+    description: 'Where this server may get storage prices from, for cost estimates and budgets.',
+    hiddenKeys: ['source_policy'],
+    fields: [
+      {
+        key: 'enabled',
+        label: 'Pricing (advanced)',
+        hint: 'Off stops the price catalog entirely: nothing is fetched, cached catalogs are kept but not used, and enforced budgets still refuse what they cannot price.',
+        changeWarning: 'Turning this off removes every cost estimate; enforced budgets then refuse budgeted work.',
+        type: bool,
+      },
+    ],
     groups: [
       {
         key: 'storage_rates_api',
-        label: 'Price catalog source',
+        label: 'Remote catalog source',
         fields: [
           {
-            key: 'fetch_enabled',
-            label: 'Fetch prices',
-            hint: 'Once a day, only for the providers of this server’s S3 vaults. The source sees this server’s address and those providers.',
-            type: bool,
+            key: 'base_url',
+            label: 'Catalog URL',
+            hint: 'One signed file, the same for every server: {URL}/v1/catalog.bundle.json. Contacted only when the pricing source allows it.',
+            type: { kind: 'text', mono: true },
           },
-          { key: 'base_url', label: 'Catalog URL', type: { kind: 'text', mono: true } },
           { key: 'timeout_ms', label: 'Request timeout', type: int('ms', 100) },
           {
             key: 'signature_public_key_path',
-            label: 'Self-hosted signing key',
-            hint: 'A self-hosted price bot’s public key. Not set: only the keys built into the server are trusted.',
+            label: 'Independent publisher key',
+            hint: 'The public key of a price publisher you run. Not set: only the hosted catalog’s built-in keys are trusted.',
             type: { kind: 'optionalText', mono: true, placeholder: 'Not set' },
           },
           {

@@ -13,7 +13,7 @@ import { notify } from '@/components/ui/Toast'
 import { CloudIcon, HardDriveIcon, KeySkeletonIcon } from '@/components/ui/icons'
 import { api, useSession } from '@/lib/session'
 import { invalidate } from '@/lib/query'
-import { useCan, useIsAdmin } from '@/lib/permissions'
+import { isSuperAdminUser, useCan, useIsAdmin } from '@/lib/permissions'
 import { cn } from '@/util/cn'
 import { useCredentials, useUserNames, VAULT_CREATE } from '@/features/vaults/hooks'
 import type { VaultType } from '@/features/vaults/model'
@@ -37,6 +37,8 @@ import {
   provisionPayload,
 } from '@/features/vaults/BucketProvisionFields'
 import { UPSTREAM_CODES, type BucketMode } from '@/models/upstream'
+import { PricingSourceChoice } from '@/features/pricing/PricingSourceChoice'
+import { usePricingSource, type PricingChoice } from '@/features/pricing/source'
 
 interface NewVaultValues {
   type: VaultType
@@ -149,6 +151,13 @@ const NewVaultForm = () => {
     if (type === 's3' && !apiKeyId && credentials.data?.length === 1) setValue('api_key_id', String(credentials.data[0].api_key_id))
   }, [type, apiKeyId, credentials.data, setValue])
 
+  // The pricing source question (#547): asked here while no source is chosen, of super admins (the only ones who may
+  // answer it), with Full Sovereignty preselected. Anyone else's S3 vault is created without it.
+  const superAdmin = isSuperAdminUser(me)
+  const pricingSource = usePricingSource(type === 's3' && superAdmin)
+  const askPricing = type === 's3' && superAdmin && pricingSource.data?.decided === false && !pricingSource.data.disabled
+  const [pricingChoice, setPricingChoice] = React.useState<PricingChoice>('sovereign')
+
   const [submitError, setSubmitError] = React.useState<unknown>(null)
   const managed = useNewVaultManagedStorage()
   const [managedChoice, setManagedChoice] = React.useState<boolean | null>(null)
@@ -179,6 +188,7 @@ const NewVaultForm = () => {
             sync: syncPayload(values.sync),
             ...(accept ? { accept_encryption_waiver: true } : {}),
             ...(provision ? { provision } : {}),
+            ...(askPricing ? { pricing_source: pricingChoice } : {}),
           })
         })
       const res =
@@ -193,6 +203,7 @@ const NewVaultForm = () => {
               }))
             : await sendS3(false)
       await invalidate('storage.vault.list', 'stats.system.storage')
+      if (askPricing) await invalidate('pricing.source.get', 'pricing.status')
       notify.success(`Vault “${common.name}” created`)
       const id = (res.vault as { id?: number } | undefined)?.id
       if (id && values.type === 'local' && managed.shown) {
@@ -304,6 +315,11 @@ const NewVaultForm = () => {
                 checked={encrypt}
                 onCheckedChange={value => setValue('encrypt_upstream', value)}
               />
+              {askPricing ? (
+                <div className="border-t border-line pt-4">
+                  <PricingSourceChoice value={pricingChoice} onChange={setPricingChoice} testId="new-vault-pricing-source" />
+                </div>
+              ) : null}
             </div>
           ) : null}
         </Panel>
