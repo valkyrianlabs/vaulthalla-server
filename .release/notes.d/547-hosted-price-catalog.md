@@ -23,6 +23,7 @@ Affected settings in `/etc/vaulthalla/config.yaml`:
 What to do:
 
 - Nothing, to stay offline: an upgraded server has no source chosen and contacts no price source until you choose one.
-- To get prices from Vaulthalla Cloud: `vh pricing source set cloud-fallback`.
+- To get prices from the server's own price bot and nowhere else: `vh pricing source set sovereign`.
+- To also allow Vaulthalla Cloud's catalog as a fallback: `vh pricing source set cloud-fallback`.
 - If you run your own price publisher: set `signature_public_key_path` to its public key, point `base_url` at it (it must serve `/v1/catalog.bundle.json`), and choose either policy.
 - Delete the old keys whenever convenient; they are ignored. The settings API still reports them, with fixed values, for clients of protocol version 1.

@@ -11,3 +11,5 @@ Parallel changes: add a file per change to .release/notes.d/ (and .release/chang
 instead of editing this file; `vlr prepare` appends them below this body. The title here
 is still required; the body may then be empty.
 -->
+# Storage prices from the server's own price bot, Backblaze B2 pricing, photo details and video posters
+
