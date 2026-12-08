@@ -19,8 +19,8 @@ namespace vh::storage::s3::pricing {
 inline constexpr std::string_view kPricingDisabledReason =
     "pricing is administratively disabled (pricing.enabled: false)";
 inline constexpr std::string_view kPricingSourceUndecidedReason =
-    "a pricing source has not been chosen (vh pricing source set sovereign|cloud-fallback, or the console's "
-    "Settings > Price catalog)";
+    "a pricing source has not been chosen (vh pricing source set sovereign|cloud-fallback, the console's "
+    "Settings > Price catalog, or Vaulthalla Desktop's Cost > Price Catalog)";
 
 // "undecided" | "sovereign" | "sovereign_with_cloud_fallback" (status and ws spelling; config.yaml leaves undecided unset).
 [[nodiscard]] std::string pricingPolicyName(config::PricingSourcePolicy policy);

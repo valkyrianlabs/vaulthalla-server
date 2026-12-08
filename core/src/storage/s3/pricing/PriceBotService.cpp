@@ -6,6 +6,8 @@
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
 
+#include <paths.h>
+
 #include <algorithm>
 #include <set>
 #include <thread>
@@ -124,10 +126,13 @@ void PriceBotService::runLoop() {
         PriceBotSupervisorPolicy policy;
         policy.state_dir = host_->stateDir();
         policy.public_dir = host_->publicDir();
-        supervisor_ = std::make_unique<PriceBotSupervisor>(*host_, policy, d::kSupported);
+        // Test instances never run it: a harness or unit-test daemon must not start an installed price bot, which
+        // would fetch provider pages. PriceBotSupervisor is tested with a fake host, the process host by an opt-in test.
+        const bool supported = d::kSupported && !paths::testMode;
+        supervisor_ = std::make_unique<PriceBotSupervisor>(*host_, policy, supported);
         // An existing key is loaded now (never created here), so the node's cached catalogs verify whether or not the
         // price bot runs. One that cannot be read is reported when the price bot is next needed.
-        if (d::kSupported) {
+        if (supported) {
             try {
                 if (auto key = loadNodePublisherKey(false)) host_->adoptKey(std::move(key));
             } catch (const std::exception& e) {
