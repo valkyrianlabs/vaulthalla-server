@@ -396,7 +396,34 @@ void checkPricingSource(Checker& c) {
                        .failing_since = "2026-12-08T12:00:00Z"},
                       {.provider = "ceph", .confirmed_at = "", .last_check_failed = false, .failing_since = ""}};
     full.cached = {cached};
+    auto& bot = full.managed_bot;
+    bot.state = "backing_off";
+    bot.reason = "it crashed (signal 11 (Segmentation fault))";
+    bot.refusal = "contract";
+    bot.needed = true;
+    bot.contract = 1;
+    bot.bundle = "1.0";
+    bot.version = "0.1.0";
+    bot.commit = "0123abcd";
+    bot.pid = 4242;
+    bot.health_status = "degraded";
+    bot.last_publish_at = pricing::parsePriceCatalogTime("2026-12-09T12:30:00Z");
+    bot.last_exit = pricing::PriceBotExit{.code = std::nullopt, .signal = 11};
+    bot.last_exit_at = pricing::parsePriceCatalogTime("2026-12-09T12:35:00Z");
+    bot.next_start_at = pricing::parsePriceCatalogTime("2026-12-09T12:35:05Z");
+    bot.consecutive_crashes = 1;
+    bot.providers = {"aws-s3", "backblaze-b2"};
+    bot.upgrade_refused = "the replaced executable cannot run: it implements runtime contract 2";
+    bot.publish_error = "Ed25519 signature verification failed";
     c.check(ops::pricing::toJson(full), "PricingSourceStatus", "every member set");
+
+    auto refused = full;
+    refused.managed_bot.state = "refused";
+    refused.managed_bot.refusal = "configuration";
+    refused.managed_bot.pid.reset();
+    refused.managed_bot.last_exit = pricing::PriceBotExit{.code = 78, .signal = std::nullopt};
+    refused.managed_bot.next_start_at.reset();
+    c.check(ops::pricing::toJson(refused), "PricingSourceStatus", "price bot refused its configuration");
 }
 
 }

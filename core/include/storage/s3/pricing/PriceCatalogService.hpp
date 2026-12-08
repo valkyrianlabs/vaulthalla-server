@@ -21,8 +21,11 @@ namespace vh::storage::s3::pricing {
 // Whether this node has an S3 upstream that pricing covers (the acquisition need, the health finding).
 [[nodiscard]] bool nodeHasPricedUpstream();
 
-// After pricing settings change (ops::config): wakes the running service so a new policy applies at once.
+// After pricing settings change (ops::config): wakes the running catalog service and the price bot supervisor
+// (PriceBotService) so a new policy applies at once.
 void notifyPricingConfigChanged();
+// Wakes only the running catalog service (the price bot supervisor, when its state as a price source changed).
+void wakePriceCatalogService();
 
 // Keeps the shared price catalog current on a thread of its own (PriceCatalogRefresher decides when), so no FUSE
 // request, database connection or request thread ever waits on the network for prices. Idle (no request, no

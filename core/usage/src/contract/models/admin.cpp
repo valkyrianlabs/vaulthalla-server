@@ -497,6 +497,29 @@ std::vector<WsModel> adminPricingSourceModels() {
     out.push_back(model("PricingProviderStatus", "One provider of the active catalog (ops/Pricing.cpp).",
         {str("provider"), str("confirmed_at").nullable().desc("The oldest retrieved_at among its profiles."),
          boolean("last_check_failed"), str("failing_since").nullable()}));
+    out.push_back(model("PricingManagedBotExit", "How this node's price bot last ended (ops/Pricing.cpp).",
+        {integer("code").nullable().desc("Its exit status (0 stopped, 64 usage, 75 lock held, 78 configuration, "
+                                         "other: a crash); null when it ended by a signal."),
+         integer("signal").nullable(), str("description").desc("exit N | signal N (name)."),
+         str("at").nullable(), boolean("requested").desc("The server asked for that stop.")}));
+    out.push_back(model("PricingManagedBot",
+        "This node's own price source (ops/Pricing.cpp): the vaulthalla-price-bot executable, run by the server as a "
+        "supervised child while pricing is enabled, a source is chosen and an S3 upstream needs prices. Unknown values "
+        "are null.",
+        {str("state").oneOf({"not_installed", "not_needed", "starting", "running", "backing_off", "refused"}),
+         str("reason").nullable().desc("not_installed, backing_off, refused: why."),
+         str("refusal").nullable().oneOf({"untrusted", "contract", "usage", "configuration", "key"}),
+         boolean("supported").desc("false where the price bot does not run (macOS)."), boolean("needed"),
+         str("executable"), str("version").nullable(), integer("contract").nullable().desc("Its runtime contract."),
+         str("bundle").nullable().desc("Its catalog bundle schema."), str("commit").nullable(),
+         integer("pid").nullable(), str("health_status").nullable().desc("starting | ok | degraded | failing, from "
+                                                                          "its health.json."),
+         str("last_publish_at").nullable(), object("last_exit", "PricingManagedBotExit").nullable(),
+         str("next_start_at").nullable().desc("backing_off: when it is started again."),
+         uinteger("consecutive_crashes"),
+         strArray("providers").desc("The providers it covers: those of this node's S3 upstreams only."),
+         str("upgrade_refused").nullable().desc("A replaced executable that cannot run; the running one is kept."),
+         str("publish_error").nullable().desc("Why its newest published catalog was refused.")}));
     out.push_back(model("PricingSourceStatus",
         "pricing.status (ops/Pricing.cpp toJson(PriceSourceStatus)): state is current, stale or unavailable, with "
         "the plain reason when not current.",
@@ -508,7 +531,8 @@ std::vector<WsModel> adminPricingSourceModels() {
                                     str("last_attempt_at").nullable(), str("last_error").nullable()}),
          object("active_catalog", "PricingActiveCatalog").nullable(),
          objectArray("providers", "PricingProviderStatus"),
-         objectArray("cached_catalogs", "PricingCachedCatalog")}));
+         objectArray("cached_catalogs", "PricingCachedCatalog"),
+         object("managed_bot", "PricingManagedBot").desc("This node's own price bot.")}));
     return out;
 }
 

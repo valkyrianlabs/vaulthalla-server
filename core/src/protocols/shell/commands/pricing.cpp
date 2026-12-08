@@ -247,6 +247,33 @@ std::string renderPricingSource(const vh::ops::pricing::SourceSetting& s) {
 
 std::string pricingDashIfEmpty(const std::string& value) { return value.empty() ? "-" : value; }
 
+std::string renderManagedPriceBot(const vh::storage::s3::pricing::ManagedPriceBotStatus& b) {
+    namespace p = vh::storage::s3::pricing;
+    const auto time = [](const std::optional<p::PriceTime>& t) { return t ? p::formatPriceCatalogTime(*t) : std::string("-"); };
+    std::ostringstream out;
+    out << "\nThis node's price bot (" << b.executable << ")\n"
+        << "  State:          " << b.state << (b.reason.empty() ? "" : ": " + b.reason) << "\n";
+    if (!b.version.empty() || b.contract)
+        out << "  Version:        " << pricingDashIfEmpty(b.version) << " (runtime contract "
+            << (b.contract ? std::to_string(*b.contract) : std::string("-")) << ", bundle " << pricingDashIfEmpty(b.bundle)
+            << ")\n";
+    if (b.pid) out << "  Pid:            " << *b.pid << (b.health_status.empty() ? "" : ", health " + b.health_status) << "\n";
+    if (!b.providers.empty()) {
+        std::string providers;
+        for (const auto& provider : b.providers) providers += (providers.empty() ? "" : ", ") + provider;
+        out << "  Providers:      " << providers << "\n";
+    }
+    out << "  Last publish:   " << time(b.last_publish_at) << "\n";
+    if (b.last_exit)
+        out << "  Last exit:      " << p::describePriceBotExit(*b.last_exit) << " at " << time(b.last_exit_at)
+            << (b.last_exit_requested ? " (asked for)" : "") << "\n";
+    if (b.next_start_at) out << "  Next start:     " << time(b.next_start_at) << "\n";
+    if (b.consecutive_crashes > 0) out << "  Crashes:        " << b.consecutive_crashes << " in a row\n";
+    if (!b.upgrade_refused.empty()) out << "  Upgrade:        " << b.upgrade_refused << "\n";
+    if (!b.publish_error.empty()) out << "  Refused publish: " << b.publish_error << "\n";
+    return out.str();
+}
+
 std::string renderPricingStatus(const vh::storage::s3::pricing::PriceSourceStatus& s) {
     namespace p = vh::storage::s3::pricing;
     std::ostringstream out;
@@ -283,6 +310,7 @@ std::string renderPricingStatus(const vh::storage::s3::pricing::PriceSourceStatu
             out << "  " << c.publisher_id << "  " << p::toString(c.origin) << "  generated " << pricingDashIfEmpty(c.generated_at)
                 << (c.active ? "  active" : c.authorized ? "  authorized" : "  not authorized by the source policy") << "\n";
     }
+    out << renderManagedPriceBot(s.managed_bot);
     return out.str();
 }
 

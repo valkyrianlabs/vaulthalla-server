@@ -93,7 +93,9 @@ inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStoreAt(c
         .cache_root = dir,
         .clock = [now] { return now; },
         .hosted = {},
-        .independent = storage::s3::pricing::configuredPriceCatalogTrust(cfg.storage_rates_api)});
+        .independent = storage::s3::pricing::configuredPriceCatalogTrust(cfg.storage_rates_api),
+        .own = {},
+        .managed_bot = {}});
 }
 
 inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> catalogStore() {
@@ -108,7 +110,7 @@ inline std::shared_ptr<storage::s3::pricing::PriceCatalogStore> emptyCatalogStor
     std::filesystem::create_directories(dir);
     return std::make_shared<storage::s3::pricing::PriceCatalogStore>(fixturePricingConfig(),
         storage::s3::pricing::PriceCatalogStoreDeps{.transport = nullptr, .cache_root = dir, .clock = {}, .hosted = {},
-                                                    .independent = {}});
+                                                    .independent = {}, .own = {}, .managed_bot = {}});
 }
 
 }

@@ -6,6 +6,7 @@
 #include "identities/Manager.hpp"
 #include "log/Registry.hpp"
 #include "log/RotationService.hpp"
+#include "storage/s3/pricing/PriceBotService.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "mirror/Sequencer.hpp"
 #include "mirror/follow/Follower.hpp"
@@ -63,6 +64,7 @@ constexpr std::array kBaseStartOrder{
     "RemoteAttachService",
     "CloudStorageService",
     "PriceCatalogService",
+    "PriceBotSupervisor",
     "LogRotationService",
     "StatsSnapshotService",
     "OperatorEmailService",
@@ -96,6 +98,7 @@ constexpr std::array kBaseStopOrder{
     "FsChangeNotifier",
     "OperatorEmailService",
     "StatsSnapshotService",
+    "PriceBotSupervisor",
     "PriceCatalogService",
     "CloudStorageService",
     "RemoteAttachService",
@@ -138,6 +141,7 @@ Manager::Manager()
       peerLinkService(std::make_shared<peer::LinkService>()),
       statsSnapshotService(std::make_shared<stats::SnapshotService>()),
       priceCatalogService(std::make_shared<storage::s3::pricing::PriceCatalogService>()),
+      priceBotService(std::make_shared<storage::s3::pricing::PriceBotService>()),
       operatorEmailService(std::make_shared<notifications::OperatorEmailService>()),
       upstreamEventService(std::make_shared<sync::events::Service>()),
       auditTrail(audit::Trail::instance()) {
@@ -161,6 +165,7 @@ Manager::Manager()
     services_["PeerLinks"] = peerLinkService;
     services_["StatsSnapshotService"] = statsSnapshotService;
     services_["PriceCatalogService"] = priceCatalogService;
+    services_["PriceBotSupervisor"] = priceBotService;
     services_["OperatorEmailService"] = operatorEmailService;
     services_["UpstreamEventService"] = upstreamEventService;
     services_["FsChangeNotifier"] = protocols::ws::ChangeNotifier::instance();

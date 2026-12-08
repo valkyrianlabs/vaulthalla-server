@@ -9715,6 +9715,232 @@
       "name": "PricingConfig"
     },
     {
+      "description": "This node's own price source (ops/Pricing.cpp): the vaulthalla-price-bot executable, run by the server as a supervised child while pricing is enabled, a source is chosen and an S3 upstream needs prices. Unknown values are null.",
+      "fields": [
+        {
+          "enum": [
+            "not_installed",
+            "not_needed",
+            "starting",
+            "running",
+            "backing_off",
+            "refused"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "not_installed, backing_off, refused: why.",
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "untrusted",
+            "contract",
+            "usage",
+            "configuration",
+            "key"
+          ],
+          "name": "refusal",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "false where the price bot does not run (macOS).",
+          "name": "supported",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "needed",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "executable",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "version",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Its runtime contract.",
+          "name": "contract",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Its catalog bundle schema.",
+          "name": "bundle",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "commit",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "pid",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "starting | ok | degraded | failing, from its health.json.",
+          "name": "health_status",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "last_publish_at",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "model": "PricingManagedBotExit",
+          "name": "last_exit",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "backing_off: when it is started again.",
+          "name": "next_start_at",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "consecutive_crashes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The providers it covers: those of this node's S3 upstreams only.",
+          "items": "string",
+          "name": "providers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "A replaced executable that cannot run; the running one is kept.",
+          "name": "upgrade_refused",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why its newest published catalog was refused.",
+          "name": "publish_error",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "PricingManagedBot"
+    },
+    {
+      "description": "How this node's price bot last ended (ops/Pricing.cpp).",
+      "fields": [
+        {
+          "description": "Its exit status (0 stopped, 64 usage, 75 lock held, 78 configuration, other: a crash); null when it ended by a signal.",
+          "name": "code",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "signal",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "exit N | signal N (name).",
+          "name": "description",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "at",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The server asked for that stop.",
+          "name": "requested",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "name": "PricingManagedBotExit"
+    },
+    {
       "description": "One provider of the active catalog (ops/Pricing.cpp).",
       "fields": [
         {
@@ -9932,6 +10158,15 @@
           "required": true,
           "types": [
             "array"
+          ]
+        },
+        {
+          "description": "This node's own price bot.",
+          "model": "PricingManagedBot",
+          "name": "managed_bot",
+          "required": true,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -26502,7 +26737,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "5d0d7c528016012b85ff31ce2d0d9125602432f664febdbae84173eacd968403",
+  "models_hash": "ab3d0f8e8e8e1ad3c4ee2de410d9a2e1659b346eded8cf72b3b3e53ebc8d861f",
   "protocol": {
     "min": 1,
     "version": 1

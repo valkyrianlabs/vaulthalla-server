@@ -146,10 +146,10 @@ static std::shared_ptr<CommandUsage> sourceSet(const std::weak_ptr<CommandUsage>
     cmd->aliases = {"set"};
     cmd->effect = CommandEffect::Write;
     cmd->description =
-        "Choose where this server may get storage prices from (super admins). sovereign: Full Sovereignty, only "
-        "price sources inside your trusted network, nothing from Vaulthalla Cloud. cloud-fallback: Sovereignty with "
-        "Cloud Fallback, Vaulthalla Cloud's signed price catalog is an additional source. Choosing enables no budget "
-        "and no enforcement.";
+        "Choose where this server may get storage prices from (super admins). sovereign: Full Sovereignty, this "
+        "server's own price bot and independent publishers you configure, nothing from Vaulthalla Cloud. "
+        "cloud-fallback: Sovereignty with Cloud Fallback, Vaulthalla Cloud's signed price catalog while this server "
+        "has no current prices of its own. Choosing enables no budget and no enforcement.";
     cmd->positionals = {policyPos};
     cmd->examples = {{"vh pricing source set sovereign", "Full Sovereignty."},
                      {"vh pricing source set cloud-fallback", "Sovereignty with Cloud Fallback."}};
@@ -172,6 +172,7 @@ static std::shared_ptr<CommandUsage> status(const std::weak_ptr<CommandUsage>& p
     cmd->description =
         "Show the price catalog's state: the source policy, whether pricing is administratively disabled, the active "
         "catalog's publisher and origin, when it was published and expires, each provider's last confirmed prices, "
+        "this server's own price bot (its state, version, runtime contract, process id, last publish and last exit), "
         "and whether prices are current, stale or unavailable, and why.";
     cmd->examples = {{"vh pricing status", "Show the price catalog's state."}};
     return cmd;

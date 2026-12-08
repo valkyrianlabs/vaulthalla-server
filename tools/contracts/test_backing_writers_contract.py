@@ -80,6 +80,7 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ("core/src/protocols/http/upload/Resumable.cpp", "truncate"): (1, "cuts the sealed spool file back to its durable prefix on resume (link count checked to be 1 first)"),
     ("core/src/protocols/shell/commands/helpers.cpp", "o_trunc"): (1, "CLI output files the operator names (exports)"),
     ("core/src/protocols/shell/commands/helpers.cpp", "write_open"): (1, "same open as above"),
+    ("core/src/storage/s3/pricing/PriceBotHost.cpp", "write_open"): (2, "/dev/null, the price bot child's standard descriptors (#547)"),
     ("core/src/storage/s3/file.cpp", "ofstream"): (2, "Controller::downloadObject output path; no caller passes a backing path (hydrate streams into an O_TMPFILE and links it)"),
     ("core/src/vault/Content.cpp", "o_trunc"): (3, "sealSourceToFile and resealFile destinations (#367): EncryptionManager's callers pass a content sidecar, a replaceFileAtomic temp or a restore temp, renamed over the backing file"),
     ("core/src/vault/Content.cpp", "write_open"): (3, "the same three opens; the read opens use O_RDONLY"),

@@ -93,6 +93,14 @@ std::vector<FindingClass> build() {
         // administrative switch. Waits on a person, so it notifies.
         cls("system.pricing.source_undecided", "system.pricing_catalog", "A pricing source has not been chosen",
             "warning", true, {open("Choose a pricing source", kPricingSettings)}),
+        // This node's own price bot (#547 change 4), one each per node while it is needed. Each waits on a person.
+        cls("system.pricing.price_bot_unavailable", "system.pricing_catalog", "This server's own price bot cannot run",
+            "warning", true, {open("Open the price catalog", kPricingSettings)}),
+        cls("system.pricing.price_bot_crashing", "system.pricing_catalog", "This server's own price bot keeps crashing",
+            "warning", true, {open("Open the price catalog", kPricingSettings)}),
+        cls("system.pricing.price_bot_config_refused", "system.pricing_catalog",
+            "This server's own price bot refused its configuration", "warning", true,
+            {open("Open the price catalog", kPricingSettings)}),
         cls("system.pricing.pending_overrides", "system.pricing_overrides", "Budget override requests are waiting",
             "warning", true, {open("Review override requests", kOverrides)}),
     };

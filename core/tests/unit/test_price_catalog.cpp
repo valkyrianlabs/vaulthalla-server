@@ -104,11 +104,13 @@ struct Harness {
     }();
     pricing::PriceCatalogTrust hosted = testKeyTrust();
     pricing::PriceCatalogTrust independent;
+    pricing::PriceCatalogTrust own;  // the node publisher key
+    std::shared_ptr<pricing::ManagedPriceBotStatus> bot = std::make_shared<pricing::ManagedPriceBotStatus>();
 
     std::shared_ptr<pricing::PriceCatalogStore> store() {
         return std::make_shared<pricing::PriceCatalogStore>(cfg, pricing::PriceCatalogStoreDeps{
             .transport = transport, .cache_root = cache, .clock = [n = now] { return *n; }, .hosted = hosted,
-            .independent = independent});
+            .independent = independent, .own = own, .managed_bot = [b = bot] { return *b; }});
     }
 };
 
@@ -393,9 +395,10 @@ TEST(PriceCatalogPolicy, FullSovereigntyNeverContactsOrUsesTheHostedCatalog) {
     EXPECT_EQ(store->refresh(true).requests, 0u);
     EXPECT_TRUE(h.transport->urls.empty());
 
+    h.bot->state = "not_installed";
     const auto lookup = store->getProfile(kB2);
     EXPECT_FALSE(lookup.ok) << "a cached hosted catalog is never used under Full Sovereignty";
-    EXPECT_NE(lookup.error.find(pricing::kNoIndependentSourceYetReason), std::string::npos) << lookup.error;
+    EXPECT_NE(lookup.error.find("this node's own price bot is not installed"), std::string::npos) << lookup.error;
 
     const auto status = store->status(true);
     EXPECT_FALSE(status.active);
@@ -403,7 +406,9 @@ TEST(PriceCatalogPolicy, FullSovereigntyNeverContactsOrUsesTheHostedCatalog) {
     EXPECT_EQ(status.cached[0].origin, pricing::CatalogOrigin::Hosted);
     EXPECT_FALSE(status.cached[0].authorized);
     EXPECT_EQ(status.state, "unavailable");
-    EXPECT_NE(status.reason.find("no independent price source is available on this node yet"), std::string::npos);
+    EXPECT_NE(status.reason.find("this node's own price bot is not installed"), std::string::npos) << status.reason;
+    EXPECT_NE(status.acquisition_blocked.find("own price bot is its source"), std::string::npos);
+    EXPECT_EQ(status.managed_bot.state, "not_installed");
     EXPECT_TRUE(std::filesystem::exists(h.cache / fixture::fixturePublisherId())) << "kept on disk";
 
     // Choosing Cloud Fallback authorizes it again, without a fetch.
@@ -541,8 +546,10 @@ TEST(PriceCatalogPolicy, BudgetsCannotBeEvaluatedWithoutACurrentEstimate) {
     enforce.require_verified_catalog = true;
     enforce.allow_stale_catalog = false;
     const pricing::PriceProfileTarget target = kB2;
+    pricing::ManagedPriceBotStatus notInstalled;
+    notInstalled.state = "not_installed";
     for (const auto& reason : {std::string(pricing::kPricingSourceUndecidedReason),
-                               std::string(pricing::kNoIndependentSourceYetReason)}) {
+                               pricing::managedPriceBotUnavailableReason(notInstalled)}) {
         const auto request =
             budgetRequest("aws-s3", true, pricing::PriceEstimateReport::unavailable(target, "prices unavailable: " + reason));
         EXPECT_TRUE(pricing::priceBudgetEstimateIssue(enforce, request)) << reason;
@@ -947,6 +954,116 @@ TEST(PriceCatalogPayloads, SourceAndStatusJson) {
     EXPECT_EQ(empty.at("state"), "unavailable");
     EXPECT_TRUE(empty.at("active_catalog").is_null());
     EXPECT_TRUE(empty.at("reason").is_string());
+}
+
+// ---- the node's own price bot (#547 change 4) -----------------------------------------------------------------------
+
+// The fixture re-signed by `signer` (playing the node publisher key) as the bundle the node's price bot would publish.
+std::string ownBundle(const test_support::price_signing::TestSigner& signer,
+                      const std::string& generatedAt = "2026-12-09T12:30:00Z",
+                      const std::string& catalogVersion = "20261209T120000Z") {
+    return pricing::packPriceCatalogBundle(resigned(signer, generatedAt, catalogVersion));
+}
+
+TEST(PriceCatalogOwnBot, ItsReleaseIsVerifiedUnderTheNodeKeyAndUsedUnderFullSovereignty) {
+    const test_support::price_signing::TestSigner node;
+    Harness h;
+    h.cfg.source_policy = Policy::Sovereign;
+    h.own = pricing::priceCatalogTrustFromPem({node.publicPem()}, "node publisher key");
+    h.bot->state = "running";
+    h.bot->health_status = "ok";
+    auto store = h.store();
+
+    const auto result = store->acceptOwnCatalog(ownBundle(node));
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(result.catalog.origin, pricing::CatalogOrigin::Independent);
+    EXPECT_EQ(result.catalog.publisher_id, pricing::priceKeyId(node.publicPem()));
+    const auto lookup = store->getProfile(kB2);
+    ASSERT_TRUE(lookup.ok) << lookup.error;
+    EXPECT_EQ(lookup.source, "price-bot");
+    EXPECT_TRUE(h.transport->urls.empty()) << "Full Sovereignty never fetches the hosted catalog";
+    EXPECT_EQ(store->status(true).state, "current");
+    EXPECT_TRUE(store->acceptOwnCatalog(ownBundle(node)).ok) << "the same release again changes nothing";
+    EXPECT_FALSE(store->acceptOwnCatalog(ownBundle(node)).changed);
+
+    // Cached like a fetched catalog (the bundle's exact bytes), and verified again under the node key after a restart.
+    const auto bundlePath = store->cachedBundlePath(result.catalog.publisher_id);
+    ASSERT_TRUE(bundlePath);
+    EXPECT_EQ(readFile(*bundlePath), ownBundle(node));
+    const auto restarted = h.store()->getProfile(kB2);
+    ASSERT_TRUE(restarted.ok) << restarted.error;
+    EXPECT_EQ(restarted.source, "disk-cache");
+    Harness noKey = h;
+    noKey.own = {};
+    EXPECT_FALSE(noKey.store()->getProfile(kB2).ok) << "nothing verifies without the key";
+
+    // Rollback refused; another key refused; a malformed bundle refused; the cached catalog stays.
+    const auto older = store->acceptOwnCatalog(ownBundle(node, "2026-12-08T12:30:00Z", "20261208T120000Z"));
+    EXPECT_FALSE(older.ok);
+    EXPECT_NE(older.error.find("refused an older catalog"), std::string::npos) << older.error;
+    const test_support::price_signing::TestSigner stranger;
+    EXPECT_FALSE(store->acceptOwnCatalog(ownBundle(stranger)).ok);
+    EXPECT_FALSE(store->acceptOwnCatalog(fixtureBundle()).ok) << "the hosted key is not the node key";
+    EXPECT_FALSE(store->acceptOwnCatalog("{\"files\":{}}").ok);
+    EXPECT_TRUE(store->getProfile(kB2).ok);
+    const auto newer = store->acceptOwnCatalog(ownBundle(node, "2026-12-10T12:30:00Z", "20261210T120000Z"));
+    ASSERT_TRUE(newer.ok) << newer.error;
+    EXPECT_TRUE(newer.changed);
+}
+
+TEST(PriceCatalogOwnBot, NothingIsStoredOrUsedWhilePricingIsOffOrUndecided) {
+    const test_support::price_signing::TestSigner node;
+    for (const bool disabled : {true, false}) {
+        Harness h;
+        h.own = pricing::priceCatalogTrustFromPem({node.publicPem()}, "node publisher key");
+        if (disabled) h.cfg.enabled = false;
+        else h.cfg.source_policy = Policy::Undecided;
+        const auto result = h.store()->acceptOwnCatalog(ownBundle(node));
+        EXPECT_FALSE(result.ok);
+        EXPECT_NE(result.error.find(disabled ? pricing::kPricingDisabledReason : pricing::kPricingSourceUndecidedReason),
+                  std::string::npos)
+            << result.error;
+        EXPECT_FALSE(std::filesystem::exists(h.cache / pricing::priceKeyId(node.publicPem())));
+    }
+}
+
+TEST(PriceCatalogOwnBot, CloudFallbackFetchesTheHostedCatalogOnlyWhileTheOwnSourceCannotServe) {
+    const test_support::price_signing::TestSigner node;
+    Harness h;  // Cloud Fallback, the hosted source configured
+    h.own = pricing::priceCatalogTrustFromPem({node.publicPem()}, "node publisher key");
+    h.bot->state = "running";
+    h.bot->health_status = "ok";
+    auto store = h.store();
+
+    // No catalog of its own yet: the hosted catalog is fetched.
+    EXPECT_FALSE(store->acquisitionBlocked(true));
+    ASSERT_TRUE(store->refresh(true).ok);
+    EXPECT_EQ(h.transport->urls.size(), 1u);
+
+    // A current catalog of its own and a working price bot: the hosted catalog is not fetched.
+    ASSERT_TRUE(store->acceptOwnCatalog(ownBundle(node, "2026-12-09T13:30:00Z", "20261209T130000Z")).ok);
+    const auto blocked = store->acquisitionBlocked(true);
+    ASSERT_TRUE(blocked);
+    EXPECT_NE(blocked->find("fetched only while it cannot"), std::string::npos) << *blocked;
+    pricing::PriceCatalogRefresher refresher;
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now + 30h).fetched);
+    EXPECT_EQ(h.transport->urls.size(), 1u);
+    EXPECT_TRUE(store->getProfile(kB2).ok);
+
+    // The price bot fails (backing off, refused, not installed, or its cycle failing): the hosted catalog again.
+    for (const auto* state : {"backing_off", "refused", "not_installed"}) {
+        h.bot->state = state;
+        EXPECT_FALSE(store->acquisitionBlocked(true)) << state;
+    }
+    h.bot->state = "running";
+    h.bot->health_status = "failing";
+    EXPECT_FALSE(store->acquisitionBlocked(true));
+    h.bot->health_status = "ok";
+
+    // Its own catalog has expired: the hosted catalog again.
+    *h.now = fixture::expiresAt() + 2h;
+    EXPECT_FALSE(store->acquisitionBlocked(true));
 }
 
 }  // namespace vh::test_price_catalog
