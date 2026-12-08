@@ -134,6 +134,18 @@ int main(int argc, char** argv) {
         if (const auto* configPath = std::getenv("VH_PATH_TO_CONFIG")) {
             vh::paths::configPath = configPath;
         }
+        // The process works on its own copy of the config file. Any command a suite runs may save it (settings, the
+        // pricing source, the gateway and remote switches; DeviceApprovalsDb runs every ws command), and a save to
+        // the tree's deploy/config/config.yaml broke the suites that read the shipped file, in this process and in
+        // every other shard running beside it. The environment names the copy too: every suite's enableTestMode
+        // reads the path from there again.
+        if (std::error_code ec; privateTmp && fs::is_regular_file(vh::paths::configPath, ec)) {
+            const auto copy = *privateTmp / "config.yaml";
+            fs::copy_file(vh::paths::configPath, copy, fs::copy_options::overwrite_existing);
+            fs::permissions(copy, fs::perms::owner_read | fs::perms::owner_write);
+            vh::paths::configPath = copy;
+            ::setenv("VH_PATH_TO_CONFIG", copy.c_str(), 1);
+        }
         vh::config::Registry::init();
         vh::log::Registry::init();
 

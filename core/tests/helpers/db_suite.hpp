@@ -21,6 +21,7 @@
 #include "identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "rbac/Mirrored.hpp"
+#include "recovery/local/Versions.hpp"
 #include "runtime/Deps.hpp"
 #include "seed/include/init_db_tables.hpp"
 #include "seed/include/seed_db.hpp"
@@ -55,6 +56,9 @@ inline void resetIdKeyedState(const bool seeded = true) {
     // Vaults held as another server's copy, by vault id (rbac::mirrored): a fresh schema holds none.
     vh::rbac::mirrored::resetForTesting();
     vh::mirror::access::resetForTesting();   // and their write gate (mirror::access)
+    // Local recovery policies cached by vault id: a vault of the new schema would keep the policy of the dropped
+    // one's (OpaqueLayoutTest's local versioning made RecoverySmartCacheTest retain local history, 2026-12-08).
+    vh::recovery::local::invalidateAllPolicies();
     auto& deps = vh::runtime::Deps::get();
     deps.fsCache = seeded ? std::make_shared<vh::fs::cache::Registry>() : nullptr;
     if (deps.storageManager) deps.storageManager->initStorageEngines();
