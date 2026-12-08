@@ -9303,7 +9303,7 @@
       "name": "PriceBudgetWindowCheck"
     },
     {
-      "description": "One metered line of an estimate (LocalEstimator.cpp makeBreakdown). Quantities, rates and cost are decimal strings. (A daemon configured with pricing.storage_rates_api.use_remote_estimator_for_debug passes the remote estimator's lines through instead.)",
+      "description": "One metered line of an estimate (LocalEstimator.cpp makeBreakdown). Quantities, rates and cost are decimal strings.",
       "fields": [
         {
           "name": "meter_key",
@@ -14835,8 +14835,9 @@
       "description": "pricing.storage_rates_api.* (Config.cpp to_json(StorageRatesApiConfig)).",
       "fields": [
         {
-          "name": "remote_refresh_enabled",
-          "required": true,
+          "description": "false: never contact a price source (estimates use only a cached catalog). Absent from older clients' settings updates: on.",
+          "name": "fetch_enabled",
+          "required": false,
           "types": [
             "boolean"
           ]
@@ -14857,36 +14858,7 @@
           ]
         },
         {
-          "minimum": 0,
-          "name": "cache_ttl_seconds",
-          "required": true,
-          "types": [
-            "integer"
-          ]
-        },
-        {
-          "minimum": 0,
-          "name": "refresh_interval_seconds",
-          "required": true,
-          "types": [
-            "integer"
-          ]
-        },
-        {
-          "name": "fail_open",
-          "required": true,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
-          "name": "signature_warning_only",
-          "required": true,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
+          "description": "A self-hosted source's Ed25519 public key (PEM), trusted instead of the keys pinned in the server.",
           "name": "signature_public_key_path",
           "required": true,
           "types": [
@@ -14903,6 +14875,49 @@
           ]
         },
         {
+          "description": "Same as fetch_enabled. Ignored on update.",
+          "name": "remote_refresh_enabled",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Always 86400. Ignored on update.",
+          "minimum": 0,
+          "name": "cache_ttl_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Always 86400: the catalog is fetched daily. Ignored on update.",
+          "minimum": 0,
+          "name": "refresh_interval_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Always true: an unavailable estimate never blocks work unless a price budget policy requires it. Ignored on update.",
+          "name": "fail_open",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Always false: every artifact must verify. Ignored on update.",
+          "name": "signature_warning_only",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Always false: there is no full catalog. Ignored on update.",
           "name": "prefer_full_catalog",
           "required": true,
           "types": [
@@ -14910,6 +14925,7 @@
           ]
         },
         {
+          "description": "Always false: estimates are local. Ignored on update.",
           "name": "use_remote_estimator_for_debug",
           "required": true,
           "types": [
@@ -26124,7 +26140,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "61ba99f1c95dd39c1992bec3fed4ebee8d0da9829cc8252ea4a28c3d9adbc054",
+  "models_hash": "15710493f7faa3a948fea45481dda7a78e874902e6c64e3bfde64b53437e98e2",
   "protocol": {
     "min": 1,
     "version": 1

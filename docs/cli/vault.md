@@ -678,7 +678,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--refresh-index` | `--refresh-remote-index` | `flag` |  | Refresh the remote index manifest before planning. Requires sync trigger permission and may issue S3 HEAD/GET requests. |
-| `--refresh-pricing` |  | `flag` |  | Refresh cached storage-rate profile and estimate data before pricing the dry-run. |
+| `--refresh-pricing` |  | `flag` |  | Ask for a price catalog fetch in the background now; this dry-run prices from the catalog already cached. |
 | `--no-pricing` |  | `flag` |  | Skip storage-rate price estimates for this dry-run. |
 
 ### `vh vault sync reconcile`

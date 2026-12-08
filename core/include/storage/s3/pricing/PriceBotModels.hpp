@@ -48,6 +48,11 @@ struct RatingProfile {
     std::string region;
     std::string storage_class;
     std::string confidence_level;
+    std::string generated_at;
+    std::string expires_at;           // empty: the profile states no expiry (read as expired)
+    std::string retrieved_at;         // provenance.retrieved_at: when the provider's rates were last fetched
+    bool latest_attempt_failed{false};  // provenance.latest_attempt.status == "failed": rates are the last good ones
+    std::string failing_since;        // provenance.latest_attempt.failing_since
     nlohmann::json raw;
 
     [[nodiscard]] static RatingProfile parse(const nlohmann::json& payload);

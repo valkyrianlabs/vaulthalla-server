@@ -29,7 +29,6 @@ namespace pricing = storage::s3::pricing;
 
 struct CostCatalogState {
     std::mutex mutex;
-    std::shared_ptr<pricing::IPriceCatalogStore> store;
     std::shared_ptr<pricing::IPriceCatalogStore> testStore;
 };
 
@@ -73,13 +72,13 @@ std::time_t costMonthStart(const std::time_t now) {
 CatalogInfo lookupProfile(const pricing::PriceProfileTarget& target) {
     CatalogInfo info;
     try {
-        auto& s = costCatalog();
-        std::scoped_lock lock(s.mutex);
-        auto store = s.testStore;
-        if (!store) {
-            if (!s.store) s.store = std::make_shared<pricing::PriceCatalogStore>(config::Registry::get().pricing.storage_rates_api);
-            store = s.store;
+        std::shared_ptr<pricing::IPriceCatalogStore> store;
+        {
+            auto& s = costCatalog();
+            std::scoped_lock lock(s.mutex);
+            store = s.testStore;
         }
+        if (!store) store = pricing::sharedPriceCatalog();
         const auto result = store->getProfile(target);
         info.verified = result.signature_verified;
         info.stale = result.stale;
@@ -90,9 +89,10 @@ CatalogInfo lookupProfile(const pricing::PriceProfileTarget& target) {
             return info;
         }
         info.profile = result.profile;
-        if (!info.verified)
-            info.note = "the price catalog's signature was not verified (no public key configured, or verification is "
-                        "warning-only)";
+        // Why the figures are stale, and any provider whose latest price check failed, travel with the report.
+        std::string note = result.stale_reason;
+        for (const auto& n : result.notes) note += (note.empty() ? "" : "; ") + n;
+        if (!note.empty()) info.note = std::move(note);
     } catch (const std::exception& e) {
         info.profile.reset();
         info.error = std::string("pricing catalog unavailable: ") + e.what();

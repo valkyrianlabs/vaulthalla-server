@@ -1,6 +1,5 @@
 #pragma once
 
-#include "storage/s3/pricing/PriceBotClient.hpp"
 #include "storage/s3/pricing/PriceBotModels.hpp"
 #include "storage/s3/provider/Provider.hpp"
 #include "storage/s3/provider/StorageTier.hpp"
@@ -18,7 +17,7 @@ namespace vh::storage::s3::pricing {
 class IPriceCatalogStore;
 
 struct PriceEstimateOptions {
-    bool force_refresh{false};
+    bool force_refresh{false};  // ask the background refresher for a fetch now; this estimate uses what is cached
     bool disabled{false};
     PriceEstimateMode mode{PriceEstimateMode::Reporting};
     std::optional<provider::StorageTier> storage_tier_override{std::nullopt};
@@ -36,14 +35,12 @@ struct PriceSubject {
     const PriceSubject& subject,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     PriceEstimateOptions options = {},
-    IPriceBotClient* client = nullptr,
     IPriceCatalogStore* catalogStore = nullptr);
 
 [[nodiscard]] PriceEstimateReport estimatePlannedS3Sync(
     const vh::storage::CloudEngine& engine,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     PriceEstimateOptions options = {},
-    IPriceBotClient* client = nullptr,
     IPriceCatalogStore* catalogStore = nullptr);
 
 [[nodiscard]] std::string formatPriceEstimateForLog(const PriceEstimateReport& report);

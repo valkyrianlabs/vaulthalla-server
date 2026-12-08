@@ -1,4 +1,3 @@
-#include "storage/s3/pricing/PriceBotClient.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/pricing/PriceBotModels.hpp"
@@ -6,7 +5,6 @@
 #include "storage/s3/pricing/GatewayPriceEstimate.hpp"
 #include "storage/s3/pricing/LocalEstimator.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
-#include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
 #include "../helpers/recovery_pricing.hpp"
 #include "storage/s3/provider/Registry.hpp"
@@ -16,40 +14,14 @@
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 
-#include <filesystem>
-#include <fstream>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <paths.h>
-#include <queue>
-#include <sodium.h>
-#include <chrono>
-#include <stdexcept>
-#include <system_error>
 #include <vector>
 
 namespace {
 
 nlohmann::json r2StandardProfile();
 nlohmann::json r2InfrequentAccessProfile();
-
-class FakeTransport final : public vh::storage::s3::pricing::HttpTransport {
-public:
-    std::queue<vh::storage::s3::pricing::HttpReply> replies;
-    std::vector<vh::storage::s3::pricing::HttpRequest> requests;
-
-    vh::storage::s3::pricing::HttpReply perform(
-        const vh::storage::s3::pricing::HttpRequest& request,
-        std::uint32_t) override {
-        requests.push_back(request);
-        if (replies.empty()) return {.status = 500, .body = "", .error = ""};
-        auto reply = replies.front();
-        replies.pop();
-        return reply;
-    }
-};
 
 class RecordingCatalogStore final : public vh::storage::s3::pricing::IPriceCatalogStore {
 public:
@@ -68,82 +40,6 @@ public:
                 : r2StandardProfile());
         return result;
     }
-};
-
-class Ed25519TestKey {
-public:
-    Ed25519TestKey()
-        : publicKeyPath_(std::filesystem::temp_directory_path() /
-              ("vh_s3_pricing_ed25519_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".pem")) {
-        if (sodium_init() < 0) throw std::runtime_error("libsodium initialization failed");
-
-        EVP_PKEY_CTX* keygen = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
-        if (!keygen) throw std::runtime_error("failed to allocate Ed25519 keygen context");
-        if (EVP_PKEY_keygen_init(keygen) != 1 || EVP_PKEY_keygen(keygen, &key_) != 1) {
-            EVP_PKEY_CTX_free(keygen);
-            throw std::runtime_error("failed to generate Ed25519 test key");
-        }
-        EVP_PKEY_CTX_free(keygen);
-
-        BIO* bio = BIO_new(BIO_s_mem());
-        if (!bio) throw std::runtime_error("failed to allocate PEM buffer");
-        if (PEM_write_bio_PUBKEY(bio, key_) != 1) {
-            BIO_free(bio);
-            throw std::runtime_error("failed to encode Ed25519 public key");
-        }
-        char* data = nullptr;
-        const auto len = BIO_get_mem_data(bio, &data);
-        std::ofstream output(publicKeyPath_, std::ios::binary | std::ios::trunc);
-        output.write(data, len);
-        BIO_free(bio);
-        if (!output) throw std::runtime_error("failed to write Ed25519 public key");
-    }
-
-    ~Ed25519TestKey() {
-        if (key_) EVP_PKEY_free(key_);
-        std::error_code ec;
-        std::filesystem::remove(publicKeyPath_, ec);
-    }
-
-    [[nodiscard]] const std::filesystem::path& publicKeyPath() const {
-        return publicKeyPath_;
-    }
-
-    [[nodiscard]] std::string sign(const std::string& payload) const {
-        EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-        if (!ctx) throw std::runtime_error("failed to allocate Ed25519 signing context");
-
-        size_t signatureLen = 0;
-        if (EVP_DigestSignInit(ctx, nullptr, nullptr, nullptr, key_) != 1 ||
-            EVP_DigestSign(ctx, nullptr, &signatureLen,
-                reinterpret_cast<const unsigned char*>(payload.data()), payload.size()) != 1) {
-            EVP_MD_CTX_free(ctx);
-            throw std::runtime_error("failed to size Ed25519 signature");
-        }
-
-        std::vector<unsigned char> signature(signatureLen);
-        if (EVP_DigestSign(ctx, signature.data(), &signatureLen,
-                reinterpret_cast<const unsigned char*>(payload.data()), payload.size()) != 1) {
-            EVP_MD_CTX_free(ctx);
-            throw std::runtime_error("failed to sign payload");
-        }
-        EVP_MD_CTX_free(ctx);
-        signature.resize(signatureLen);
-
-        std::string encoded(sodium_base64_encoded_len(signature.size(), sodium_base64_VARIANT_ORIGINAL), '\0');
-        sodium_bin2base64(
-            encoded.data(),
-            encoded.size(),
-            signature.data(),
-            signature.size(),
-            sodium_base64_VARIANT_ORIGINAL);
-        if (!encoded.empty() && encoded.back() == '\0') encoded.pop_back();
-        return encoded;
-    }
-
-private:
-    EVP_PKEY* key_{nullptr};
-    std::filesystem::path publicKeyPath_;
 };
 
 std::shared_ptr<vh::vault::model::APIKey> priceKey(
@@ -274,32 +170,6 @@ nlohmann::json awsStandardIaProfile() {
     return profile;
 }
 
-nlohmann::json manifestForProfile(const nlohmann::json& profile, const std::string& href) {
-    const auto payload = profile.dump();
-    return {
-        {"schema_version", "1.0"},
-        {"kind", "vaulthalla.price_manifest"},
-        {"catalog_version", profile.value("catalog_version", "fixture-catalog")},
-        {"generated_at", "2026-05-26T20:00:10Z"},
-        {"profile_count", 1},
-        {"profiles", nlohmann::json::array({{
-            {"profile_id", profile.value("profile_id", "")},
-            {"provider", profile.at("provider").at("id")},
-            {"region", profile.at("scope").at("region")},
-            {"storage_class", profile.at("scope").at("storage_class")},
-            {"currency", profile.at("scope").at("currency")},
-            {"href", href},
-            {"sha256", vh::storage::s3::curl::sha256Hex(payload)},
-            {"signature", href + ".sig"},
-            {"confidence_level", "high"},
-            {"effective_at", "2026-05-26T20:00:10Z"}
-        }})},
-        {"full_catalog", nlohmann::json::object()},
-        {"schemas", nlohmann::json::object()},
-        {"integrity", {{"content_sha256", ""}, {"signature_alg", "Ed25519"}, {"signature_ref", "manifest.json.sig"}}}
-    };
-}
-
 nlohmann::json minimalEstimate(const std::string& cost = "0.01234567") {
     return {
         {"estimated_cost", cost},
@@ -319,48 +189,6 @@ nlohmann::json budgetEstimate(const std::string& cost = "0.12345678") {
     estimate["free_tiers_applied"] = false;
     return estimate;
 }
-
-vh::config::StorageRatesApiConfig testPricingConfig() {
-    vh::config::StorageRatesApiConfig cfg;
-    cfg.remote_refresh_enabled = true;
-    cfg.base_url = "http://price-bot.test";
-    cfg.timeout_ms = 100;
-    cfg.cache_ttl_seconds = 86400;
-    cfg.signature_warning_only = true;
-    cfg.signature_public_key_path.reset();
-    return cfg;
-}
-
-vh::config::StorageRatesApiConfig strictPricingConfig(const std::filesystem::path& publicKeyPath) {
-    auto cfg = testPricingConfig();
-    cfg.signature_warning_only = false;
-    cfg.signature_public_key_path = publicKeyPath;
-    return cfg;
-}
-
-void clearPriceCache() {
-    std::filesystem::remove_all(vh::paths::getBackingPath() / "price-cache");
-}
-
-class PriceCachePathGuard {
-public:
-    PriceCachePathGuard()
-        : oldBackingPath_(vh::paths::backingPath),
-          root_(std::filesystem::temp_directory_path() /
-              ("vh_s3_pricing_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
-        vh::paths::backingPath = root_;
-        std::filesystem::create_directories(root_);
-    }
-
-    ~PriceCachePathGuard() {
-        vh::paths::backingPath = oldBackingPath_;
-        std::filesystem::remove_all(root_);
-    }
-
-private:
-    std::filesystem::path oldBackingPath_;
-    std::filesystem::path root_;
-};
 
 } // namespace
 
@@ -431,7 +259,7 @@ TEST(S3PricingTest, BackblazeB2PlannedSyncIsPricedFromThePublishedArtifacts) {
     using namespace vh::storage::s3::pricing;
     using vh::vault::model::S3Provider;
 
-    auto store = vh::test_support::recovery_pricing::backblazeCatalogStore();
+    auto store = vh::test_support::recovery_pricing::catalogStore();
     vh::sync::model::S3CostEstimate planned;
     planned.put_requests = 1000;
     planned.get_requests = 500;
@@ -442,7 +270,7 @@ TEST(S3PricingTest, BackblazeB2PlannedSyncIsPricedFromThePublishedArtifacts) {
             .profile = vh::storage::s3::provider::resolve(S3Provider::BackblazeB2),
             .key = priceKey(S3Provider::BackblazeB2, "us-west-004"),
             .tier = std::nullopt},
-        planned, {}, nullptr, store.get());
+        planned, {}, store.get());
 
     ASSERT_TRUE(report.supported) << report.unavailable_reason;
     ASSERT_TRUE(report.available) << report.unavailable_reason;
@@ -464,6 +292,7 @@ public:
         vh::storage::s3::pricing::PriceCatalogProfileResult result;
         result.ok = true;
         result.stale = true;
+        result.stale_reason = "the price catalog expired at 2026-12-12T12:30:00Z";
         result.age_seconds = 3 * 24 * 3600;
         result.source = "disk-cache";
         result.profile = vh::storage::s3::pricing::RatingProfile::parse(r2StandardProfile());
@@ -473,7 +302,7 @@ public:
 
 }
 
-// A figure priced from a catalog that could not be refreshed is never shown as current.
+// A figure priced from an expired catalog is never shown as current.
 TEST(S3PricingTest, StaleCatalogEstimatesSaySoWhereverTheyAreShown) {
     using namespace vh::storage::s3::pricing;
     using vh::vault::model::S3Provider;
@@ -486,15 +315,17 @@ TEST(S3PricingTest, StaleCatalogEstimatesSaySoWhereverTheyAreShown) {
             .profile = vh::storage::s3::provider::resolve(S3Provider::CloudflareR2),
             .key = priceKey(S3Provider::CloudflareR2, "auto"),
             .tier = std::nullopt},
-        planned, {}, nullptr, &store);
+        planned, {}, &store);
 
     ASSERT_TRUE(report.available) << report.unavailable_reason;
     EXPECT_TRUE(report.stale);
     ASSERT_FALSE(report.unknowns.empty());
-    EXPECT_NE(std::string::npos, report.unknowns.front().find("stale price catalog (fetched 72 hours ago)"));
+    EXPECT_EQ(report.unknowns.front(),
+              "priced from a stale price catalog: the price catalog expired at 2026-12-12T12:30:00Z (published 72 "
+              "hours ago); current provider prices may differ");
 
     const auto dryRun = formatPriceEstimateForDryRun(report);
-    EXPECT_NE(std::string::npos, dryRun.find("(STALE: from a price catalog that could not be refreshed"));
+    EXPECT_NE(std::string::npos, dryRun.find("(STALE: from an expired price catalog; not current prices)"));
 
     auto event = std::make_shared<vh::sync::model::Event>();
     event->applyS3PriceEstimate(report);
@@ -530,7 +361,6 @@ TEST(S3PricingTest, GatewayEstimateUsesRequestStorageClassOverride) {
             .storage_class = "STANDARD_IA"
         },
         {.mode = PriceEstimateMode::BudgetConservative},
-        nullptr,
         &catalog);
 
     ASSERT_EQ(1u, catalog.targets.size());
@@ -704,334 +534,6 @@ TEST(S3PricingTest, LocalEstimatorAppliesMinimumObjectSizeRetrievalMinimumAndOpe
     EXPECT_TRUE(std::ranges::any_of(result.breakdown, [](const nlohmann::json& item) {
         return item.value("meter_key", "") == "minimum_duration_penalty";
     }));
-}
-
-TEST(S3PricingTest, ClientUsesStaleProfileCacheWhenNetworkFails) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = minimalProfile("aws-s3", "us-east-1", "standard").dump(), .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(testPricingConfig(), transport);
-    const auto fresh = client.getProfile("aws-s3", "us-east-1", "standard", true);
-    ASSERT_TRUE(fresh.ok) << fresh.error;
-    EXPECT_FALSE(fresh.stale);
-
-    auto failingTransport = std::make_shared<FakeTransport>();
-    failingTransport->replies.push({.status = 500, .body = "{}", .error = ""});
-    vh::storage::s3::pricing::PriceBotClient failingClient(testPricingConfig(), failingTransport);
-    const auto stale = failingClient.getProfile("aws-s3", "us-east-1", "standard", true);
-    ASSERT_TRUE(stale.ok) << stale.error;
-    EXPECT_TRUE(stale.stale);
-    EXPECT_EQ("aws-s3/us-east-1/standard", stale.value.profile_id);
-}
-
-TEST(S3PricingTest, ClientReturnsUnavailableWithoutCacheOnHttpFailure) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 404, .body = R"({"detail":"profile not found"})", .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(testPricingConfig(), transport);
-    const auto result = client.getProfile("aws-s3", "us-east-1", "standard", true);
-    EXPECT_FALSE(result.ok);
-    EXPECT_EQ(404, result.http_status);
-    EXPECT_NE(std::string::npos, result.error.find("HTTP 404"));
-}
-
-TEST(S3PricingTest, ClientStrictVerificationUsesRawManifestArtifactEndpoint) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    const Ed25519TestKey key;
-
-    const auto manifestBody = nlohmann::json{
-        {"schema_version", "1.0"},
-        {"kind", "vaulthalla.price_manifest"},
-        {"profiles", nlohmann::json::array()}
-    }.dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = manifestBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(manifestBody) + "\n", .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(strictPricingConfig(key.publicKeyPath()), transport);
-    const auto result = client.getManifest(true);
-    ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_EQ("vaulthalla.price_manifest", result.value.at("kind"));
-
-    ASSERT_EQ(2u, transport->requests.size());
-    EXPECT_EQ("GET", transport->requests[0].method);
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/manifest.json", transport->requests[0].url);
-    EXPECT_EQ("GET", transport->requests[1].method);
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/manifest.json.sig", transport->requests[1].url);
-}
-
-TEST(S3PricingTest, ClientStrictVerificationSucceedsForRawProfileAndCachedSignature) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    const Ed25519TestKey key;
-
-    const auto profileBody = minimalProfile("aws-s3", "us-east-1", "standard").dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = profileBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(profileBody) + "\n", .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(strictPricingConfig(key.publicKeyPath()), transport);
-    const auto fresh = client.getProfile("aws-s3", "us-east-1", "standard", true);
-    ASSERT_TRUE(fresh.ok) << fresh.error;
-    EXPECT_FALSE(fresh.stale);
-    EXPECT_EQ("aws-s3/us-east-1/standard", fresh.value.profile_id);
-
-    ASSERT_EQ(2u, transport->requests.size());
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/profiles/aws-s3/us-east-1/standard.json", transport->requests[0].url);
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/profiles/aws-s3/us-east-1/standard.json.sig", transport->requests[1].url);
-
-    auto cachedTransport = std::make_shared<FakeTransport>();
-    vh::storage::s3::pricing::PriceBotClient cachedClient(strictPricingConfig(key.publicKeyPath()), cachedTransport);
-    const auto cached = cachedClient.getProfile("aws-s3", "us-east-1", "standard", false);
-    ASSERT_TRUE(cached.ok) << cached.error;
-    EXPECT_TRUE(cachedTransport->requests.empty());
-    EXPECT_EQ("aws-s3/us-east-1/standard", cached.value.profile_id);
-}
-
-TEST(S3PricingTest, ClientStrictVerificationFailsWhenRawProfileBytesAreModified) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    const Ed25519TestKey key;
-
-    const auto signedBody = minimalProfile("aws-s3", "us-east-1", "standard").dump();
-    auto modifiedProfile = minimalProfile("aws-s3", "us-east-1", "standard");
-    modifiedProfile["catalog_version"] = "tampered-catalog";
-    const auto modifiedBody = modifiedProfile.dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = modifiedBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(signedBody), .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(strictPricingConfig(key.publicKeyPath()), transport);
-    const auto result = client.getProfile("aws-s3", "us-east-1", "standard", true);
-    EXPECT_FALSE(result.ok);
-    EXPECT_EQ("signature verification failed", result.error);
-}
-
-TEST(S3PricingTest, ClientDoesNotTreatEstimateResponsesAsSignedArtifacts) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    const Ed25519TestKey key;
-    vh::storage::s3::pricing::UsageInput usage;
-    usage.provider_operation_counts["PutObject"] = "10";
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = minimalEstimate("0.06000000").dump(), .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(strictPricingConfig(key.publicKeyPath()), transport);
-    const auto result = client.estimate("aws-s3", "us-east-1", "standard", usage, true);
-    ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_EQ("0.06000000", result.value.estimated_cost);
-
-    ASSERT_EQ(1u, transport->requests.size());
-    EXPECT_EQ("POST", transport->requests[0].method);
-    EXPECT_EQ("http://price-bot.test/v1/estimate", transport->requests[0].url);
-}
-
-TEST(S3PricingTest, ClientSendsBudgetConservativeEstimateOptions) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    vh::storage::s3::pricing::UsageInput usage;
-    usage.provider_operation_counts["PutObject"] = "10";
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = budgetEstimate("0.06000000").dump(), .error = ""});
-
-    vh::storage::s3::pricing::PriceBotClient client(testPricingConfig(), transport);
-    const auto result = client.estimate(
-        "aws-s3",
-        "us-east-1",
-        "standard",
-        usage,
-        true,
-        vh::storage::s3::pricing::PriceEstimateMode::BudgetConservative);
-    ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_EQ("budget_conservative", result.value.estimate_mode);
-    EXPECT_EQ("ignore_account_wide_free_tiers", result.value.free_tier_policy);
-    ASSERT_TRUE(result.value.free_tiers_applied.has_value());
-    EXPECT_FALSE(*result.value.free_tiers_applied);
-
-    ASSERT_EQ(1u, transport->requests.size());
-    const auto body = nlohmann::json::parse(transport->requests[0].body);
-    ASSERT_TRUE(body.contains("options"));
-    EXPECT_EQ("budget_conservative", body.at("options").at("mode"));
-    EXPECT_FALSE(body.at("options").at("apply_free_tiers"));
-}
-
-TEST(S3PricingTest, CatalogStoreFetchesPrimaryArtifactsAndHydratesProfile) {
-    const Ed25519TestKey key;
-    const auto profile = r2StandardProfile();
-    const auto profileBody = profile.dump();
-    const auto manifestBody = manifestForProfile(
-        profile,
-        "profiles/cloudflare-r2/global/standard.json").dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = manifestBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(manifestBody), .error = ""});
-    transport->replies.push({.status = 200, .body = profileBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(profileBody), .error = ""});
-
-    const auto cacheRoot = std::filesystem::temp_directory_path() /
-        ("vh_catalog_primary_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    vh::storage::s3::pricing::PriceCatalogStore store(strictPricingConfig(key.publicKeyPath()), transport, cacheRoot);
-    const auto result = store.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_FALSE(result.stale);
-    EXPECT_EQ("api", result.source);
-    EXPECT_EQ("cloudflare-r2/global/standard", result.profile.profile_id);
-
-    ASSERT_EQ(4u, transport->requests.size());
-    EXPECT_EQ("GET", transport->requests[0].method);
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/manifest.json", transport->requests[0].url);
-    EXPECT_EQ("http://price-bot.test/v1/artifacts/profiles/cloudflare-r2/global/standard.json", transport->requests[2].url);
-    std::filesystem::remove_all(cacheRoot);
-}
-
-TEST(S3PricingTest, CatalogStoreDoesNotCallUpstreamWhenRemoteRefreshDisabled) {
-    auto cfg = testPricingConfig();
-    cfg.remote_refresh_enabled = false;
-
-    auto transport = std::make_shared<FakeTransport>();
-    const auto cacheRoot = std::filesystem::temp_directory_path() /
-        ("vh_catalog_no_refresh_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    vh::storage::s3::pricing::PriceCatalogStore store(cfg, transport, cacheRoot);
-    const auto result = store.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    EXPECT_FALSE(result.ok);
-    EXPECT_NE(std::string::npos, result.error.find("remote refresh is disabled"));
-    EXPECT_TRUE(transport->requests.empty());
-    std::filesystem::remove_all(cacheRoot);
-}
-
-TEST(S3PricingTest, CatalogStoreFallsBackWhenPrimaryArtifactSourceFails) {
-    const Ed25519TestKey key;
-    auto cfg = strictPricingConfig(key.publicKeyPath());
-    cfg.fallback_artifact_base_urls = {"http://mirror.test/v1"};
-    const auto profile = r2StandardProfile();
-    const auto profileBody = profile.dump();
-    const auto manifestBody = manifestForProfile(
-        profile,
-        "profiles/cloudflare-r2/global/standard.json").dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 503, .body = "", .error = ""});
-    transport->replies.push({.status = 200, .body = manifestBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(manifestBody), .error = ""});
-    transport->replies.push({.status = 200, .body = profileBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(profileBody), .error = ""});
-
-    const auto cacheRoot = std::filesystem::temp_directory_path() /
-        ("vh_catalog_fallback_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    vh::storage::s3::pricing::PriceCatalogStore store(cfg, transport, cacheRoot);
-    const auto result = store.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    ASSERT_TRUE(result.ok) << result.error;
-    EXPECT_EQ("fallback", result.source);
-    ASSERT_EQ(5u, transport->requests.size());
-    EXPECT_EQ("http://mirror.test/v1/manifest.json", transport->requests[1].url);
-    std::filesystem::remove_all(cacheRoot);
-}
-
-TEST(S3PricingTest, CatalogStoreUsesStaleVerifiedDiskCacheWhenRefreshFails) {
-    const Ed25519TestKey key;
-    const auto cacheRoot = std::filesystem::temp_directory_path() /
-        ("vh_catalog_stale_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    const auto profile = r2StandardProfile();
-    const auto profileBody = profile.dump();
-    const auto manifestBody = manifestForProfile(
-        profile,
-        "profiles/cloudflare-r2/global/standard.json").dump();
-
-    {
-        auto transport = std::make_shared<FakeTransport>();
-        transport->replies.push({.status = 200, .body = manifestBody, .error = ""});
-        transport->replies.push({.status = 200, .body = key.sign(manifestBody), .error = ""});
-        transport->replies.push({.status = 200, .body = profileBody, .error = ""});
-        transport->replies.push({.status = 200, .body = key.sign(profileBody), .error = ""});
-        vh::storage::s3::pricing::PriceCatalogStore store(strictPricingConfig(key.publicKeyPath()), transport, cacheRoot);
-        ASSERT_TRUE(store.getProfile({"cloudflare-r2", "global", "standard"}, true).ok);
-    }
-
-    auto failingTransport = std::make_shared<FakeTransport>();
-    failingTransport->replies.push({.status = 503, .body = "", .error = ""});
-    auto cfg = strictPricingConfig(key.publicKeyPath());
-    cfg.refresh_interval_seconds = 60;
-    vh::storage::s3::pricing::PriceCatalogStore failingStore(cfg, failingTransport, cacheRoot);
-    const auto stale = failingStore.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    ASSERT_TRUE(stale.ok) << stale.error;
-    EXPECT_TRUE(stale.stale);
-    EXPECT_EQ("disk-cache", stale.source);
-    EXPECT_EQ("cloudflare-r2/global/standard", stale.profile.profile_id);
-    std::filesystem::remove_all(cacheRoot);
-}
-
-TEST(S3PricingTest, CatalogStoreRejectsCorruptProfileSignatureAndReportsMissingProfile) {
-    const Ed25519TestKey key;
-    const auto profile = r2StandardProfile();
-    const auto profileBody = profile.dump();
-    const auto manifestBody = manifestForProfile(
-        profile,
-        "profiles/cloudflare-r2/global/standard.json").dump();
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = manifestBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(manifestBody), .error = ""});
-    transport->replies.push({.status = 200, .body = profileBody, .error = ""});
-    transport->replies.push({.status = 200, .body = key.sign(profileBody + "tampered"), .error = ""});
-
-    const auto cacheRoot = std::filesystem::temp_directory_path() /
-        ("vh_catalog_corrupt_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    vh::storage::s3::pricing::PriceCatalogStore corruptStore(strictPricingConfig(key.publicKeyPath()), transport, cacheRoot);
-    const auto corrupt = corruptStore.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    EXPECT_FALSE(corrupt.ok);
-    EXPECT_NE(std::string::npos, corrupt.error.find("signature"));
-
-    auto emptyManifest = manifestForProfile(profile, "profiles/cloudflare-r2/global/standard.json");
-    emptyManifest["profiles"] = nlohmann::json::array();
-    emptyManifest["profile_count"] = 0;
-    const auto emptyManifestBody = emptyManifest.dump();
-    auto missingTransport = std::make_shared<FakeTransport>();
-    missingTransport->replies.push({.status = 200, .body = emptyManifestBody, .error = ""});
-    missingTransport->replies.push({.status = 200, .body = key.sign(emptyManifestBody), .error = ""});
-    const auto missingCacheRoot = cacheRoot.string() + "_missing";
-    vh::storage::s3::pricing::PriceCatalogStore missingStore(
-        strictPricingConfig(key.publicKeyPath()),
-        missingTransport,
-        missingCacheRoot);
-    const auto missing = missingStore.getProfile({"cloudflare-r2", "global", "standard"}, true);
-    EXPECT_FALSE(missing.ok);
-    EXPECT_NE(std::string::npos, missing.error.find("not found"));
-    std::filesystem::remove_all(cacheRoot);
-    std::filesystem::remove_all(missingCacheRoot);
-}
-
-TEST(S3PricingTest, ClientUsesStaleEstimateCacheWhenNetworkFails) {
-    const PriceCachePathGuard cacheGuard;
-    clearPriceCache();
-    vh::storage::s3::pricing::UsageInput usage;
-    usage.provider_operation_counts["PutObject"] = "10";
-
-    auto transport = std::make_shared<FakeTransport>();
-    transport->replies.push({.status = 200, .body = minimalEstimate("0.05000000").dump(), .error = ""});
-    vh::storage::s3::pricing::PriceBotClient client(testPricingConfig(), transport);
-    const auto fresh = client.estimate("aws-s3", "us-east-1", "standard", usage, true);
-    ASSERT_TRUE(fresh.ok) << fresh.error;
-    EXPECT_EQ("0.05000000", fresh.value.estimated_cost);
-
-    auto failingTransport = std::make_shared<FakeTransport>();
-    failingTransport->replies.push({.status = 0, .body = "", .error = "timeout"});
-    vh::storage::s3::pricing::PriceBotClient failingClient(testPricingConfig(), failingTransport);
-    const auto stale = failingClient.estimate("aws-s3", "us-east-1", "standard", usage, true);
-    ASSERT_TRUE(stale.ok) << stale.error;
-    EXPECT_TRUE(stale.stale);
-    EXPECT_EQ("0.05000000", stale.value.estimated_cost);
 }
 
 TEST(S3PricingTest, EventJsonIncludesPriceEstimateFields) {

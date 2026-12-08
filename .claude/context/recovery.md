@@ -500,13 +500,14 @@ Implementation (`recovery/local/Backlog.*`, `storage/CloudEngineBacklog.cpp`, `r
   UTC month, B = known noncurrent bytes; no growth term when suspended). Recovery per GB = egress + retrieval + GET +
   PUT; per object = COPY + HEAD (+ IA retrieval of an average version). Phase `active` = bucket Enabled and mode
   provider_versioning. Unpriced (no profile, pricing disabled, versioning block unsupported, unknown billing rule, no
-  versioning block on a non-AWS profile) → every money field null. Catalog: one shared `PriceCatalogStore`
-  (`cost::lookupProfile`), refreshed only as the configuration allows.
+  versioning block on a non-AWS profile) → every money field null. Catalog: the shared `PriceCatalogStore`
+  (`cost::lookupProfile` → `pricing::sharedPriceCatalog()`), kept current by `PriceCatalogService`; its stale reason and
+  provider notes become the report's catalog note.
 - **Alerts.** `cost::noteAlert`: one `operator_notification` per vault per UTC day (`run_uuid` =
   `recovery_versioning_cost:<vault>:<day>`, refreshed in place, expires after 2 days), when `projected_monthly` exceeds
   the threshold; evaluated by costs(), the disclosure and the hourly tick (`evaluateAlerts`: vaults with a threshold).
-- Tests: `RecoveryCost*` (golden decimals from the signed fixture `core/test-assets/pricing/versioning`, all 24
-  profiles because the signed manifest lists them), `RecoveryDisclosureToken*`, `RecoveryManifestRule*`,
+- Tests: `RecoveryCost*` (golden decimals from the signed fixture `core/test-assets/pricing/catalog`: the C++ price
+  bot's goldens, TEST-ONLY key, read at a fixed time inside their validity), `RecoveryDisclosureToken*`, `RecoveryManifestRule*`,
   `RecoveryUsageLedger*` (DB-free); `RecoveryPolicyTest*`, `RecoveryUsageDbTest*` (DB).
 
 ## Surfaces (CLI, ws)

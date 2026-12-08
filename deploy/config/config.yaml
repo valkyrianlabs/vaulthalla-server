@@ -166,26 +166,26 @@ sync:
 
 
 # === 💸 PRICING ESTIMATES ===
-# Uses signed storage-rate artifacts for local S3 request/tier-aware estimates.
-# Price-budget enforcement is opt-in through explicit report/warn/enforce policies.
-# Catalog lookup remains local by default, and enforcement fails closed when a
-# policy requires verified or fresh catalog data that is not available.
-# Remote artifact refresh is disabled by default so a fresh install does not
-# call upstream price services unless the operator opts in.
+# S3/R2/B2 cost estimates are computed locally from a signed price catalog. Price-budget enforcement is opt-in
+# through explicit report/warn/enforce policies, and fails closed when a policy needs a current catalog that is
+# not available.
+#
+# The catalog is fetched from storage_rates_api.base_url (Valkyrian Labs' hosted price bot by default) once a day,
+# and only for the providers this node has S3 upstreams for: a node without one makes no request. A fetch reveals
+# this node's address and which providers (and AWS regions) it uses to the source. Set fetch_enabled: false to make
+# no request at all (estimates then use only a catalog already cached), or point base_url at a self-hosted price bot
+# and set signature_public_key_path to its public key.
+#
+# Every artifact must carry a valid Ed25519 signature under a key compiled into the server (or, when set, the key
+# at signature_public_key_path): there is no unverified mode. A catalog past its expiry is still used, marked STALE.
 pricing:
   enabled: true
   storage_rates_api:
-    remote_refresh_enabled: false
+    fetch_enabled: true                   # false: never contact a price source
     base_url: https://storage-rates-api.vaulthalla.cloud
     timeout_ms: 5000
-    cache_ttl_seconds: 43200
-    refresh_interval_seconds: 43200
-    fail_open: true
-    signature_warning_only: true
-    signature_public_key_path:
-    fallback_artifact_base_urls: []
-    prefer_full_catalog: true
-    use_remote_estimator_for_debug: false
+    signature_public_key_path:            # self-hosted source only: its Ed25519 public key (PEM)
+    fallback_artifact_base_urls: []       # mirrors of the same signed artifacts, tried in order
 
 
 # === ⚙️ SERVICE SETTINGS ===

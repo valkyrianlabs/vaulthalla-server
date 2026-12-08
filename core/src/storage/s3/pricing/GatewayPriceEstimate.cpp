@@ -103,7 +103,6 @@ S3GatewayPriceEstimate estimateGatewayS3Request(
     const vh::storage::CloudEngine& engine,
     const S3GatewayPriceEstimateRequest& request,
     PriceEstimateOptions options,
-    IPriceBotClient* client,
     IPriceCatalogStore* catalogStore) {
     if (options.mode != PriceEstimateMode::BudgetConservative)
         options.mode = PriceEstimateMode::BudgetConservative;
@@ -118,7 +117,7 @@ S3GatewayPriceEstimate estimateGatewayS3Request(
         options.storage_tier_override = resolution.resolved;
     }
 
-    return fromReport(estimatePlannedS3Sync(engine, usageFor(request), options, client, catalogStore));
+    return fromReport(estimatePlannedS3Sync(engine, usageFor(request), options, catalogStore));
 }
 
 } // namespace vh::storage::s3::pricing

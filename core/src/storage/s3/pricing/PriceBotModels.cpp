@@ -55,6 +55,16 @@ RatingProfile RatingProfile::parse(const nlohmann::json& payload) {
     if (payload.contains("confidence") && payload.at("confidence").is_object())
         profile.confidence_level = payload.at("confidence").value("level", "");
 
+    profile.generated_at = optionalStringField(payload, "generated_at");
+    profile.expires_at = optionalStringField(payload, "expires_at");
+    if (const auto p = payload.find("provenance"); p != payload.end() && p->is_object()) {
+        profile.retrieved_at = optionalStringField(*p, "retrieved_at");
+        if (const auto a = p->find("latest_attempt"); a != p->end() && a->is_object()) {
+            profile.latest_attempt_failed = optionalStringField(*a, "status") == "failed";
+            profile.failing_since = optionalStringField(*a, "failing_since");
+        }
+    }
+
     if (profile.profile_id.empty() || profile.provider_id.empty() ||
         profile.region.empty() || profile.storage_class.empty())
         throw std::invalid_argument("price-bot rating profile is missing required identity fields");

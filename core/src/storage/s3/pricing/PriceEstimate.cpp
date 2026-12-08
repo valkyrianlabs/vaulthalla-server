@@ -19,11 +19,12 @@ namespace {
 constexpr const char* kStorageForecastUnknown =
     "storage-at-rest monthly forecast omitted; estimate covers planned requests/transfers only";
 
-// A figure priced from a catalog that could not be refreshed is never passed off as current: the note travels with
-// the estimate into sync events, dry runs and the API.
-std::string staleCatalogNote(const std::optional<std::int64_t>& ageSeconds) {
+// A figure priced from an expired catalog is never passed off as current: the note travels with the estimate into
+// sync events, dry runs and the API.
+std::string staleCatalogNote(const std::string& reason, const std::optional<std::int64_t>& ageSeconds) {
     std::string note = "priced from a stale price catalog";
-    if (ageSeconds) note += " (fetched " + std::to_string(*ageSeconds / 3600) + " hours ago)";
+    if (!reason.empty()) note += ": " + reason;
+    if (ageSeconds) note += " (published " + std::to_string(*ageSeconds / 3600) + " hours ago)";
     return note + "; current provider prices may differ";
 }
 
@@ -45,25 +46,22 @@ bool budgetConservativeResponseMatchesRequest(const EstimateResult& result) {
 
 PriceEstimateReport reportFromEstimate(
     const PriceProfileTarget& target,
-    const RatingProfile& profile,
+    const PriceCatalogProfileResult& catalog,
     const EstimateResult& estimate,
-    const PriceEstimateMode requestedMode,
-    const bool stale,
-    const bool catalogVerified,
-    std::optional<std::int64_t> catalogAgeSeconds,
-    std::string catalogSource) {
+    const PriceEstimateMode requestedMode) {
+    const auto& profile = catalog.profile;
     PriceEstimateReport report;
     report.available = true;
     report.supported = true;
-    report.stale = stale;
+    report.stale = catalog.stale;
     report.target = target;
     report.estimated_cost = estimate.estimated_cost;
     report.currency = estimate.currency;
     report.price_profile_id = profile.profile_id;
     report.catalog_version = profile.catalog_version;
-    report.catalog_source = std::move(catalogSource);
-    report.catalog_verified = catalogVerified;
-    report.catalog_age_seconds = catalogAgeSeconds;
+    report.catalog_source = catalog.source.empty() ? kCatalogSourceDiskCache : catalog.source;
+    report.catalog_verified = catalog.signature_verified;
+    report.catalog_age_seconds = catalog.age_seconds;
     report.confidence_level = estimate.confidence_level.empty()
         ? profile.confidence_level
         : estimate.confidence_level;
@@ -74,7 +72,9 @@ PriceEstimateReport reportFromEstimate(
     report.free_tiers_applied = estimate.free_tiers_applied;
     report.unknowns = estimate.unknowns;
     appendIfMissing(report.unknowns, kStorageForecastUnknown);
-    if (stale) report.unknowns.insert(report.unknowns.begin(), staleCatalogNote(report.catalog_age_seconds));
+    for (const auto& note : catalog.notes) appendIfMissing(report.unknowns, note);
+    if (catalog.stale)
+        report.unknowns.insert(report.unknowns.begin(), staleCatalogNote(catalog.stale_reason, report.catalog_age_seconds));
     report.breakdown = estimate.breakdown;
     return report;
 }
@@ -85,21 +85,18 @@ PriceEstimateReport estimatePlannedS3Sync(
     const vh::storage::CloudEngine& engine,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     const PriceEstimateOptions options,
-    IPriceBotClient* client,
     IPriceCatalogStore* catalogStore) {
     return estimatePlannedS3Sync(
         PriceSubject{engine.s3ProviderProfile(), engine.s3ApiKey(), engine.resolvedStorageTier()},
-        s3Estimate, options, client, catalogStore);
+        s3Estimate, options, catalogStore);
 }
 
 PriceEstimateReport estimatePlannedS3Sync(
     const PriceSubject& subject,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     const PriceEstimateOptions options,
-    IPriceBotClient* client,
     IPriceCatalogStore* catalogStore) {
     const auto& pricing = config::Registry::get().pricing;
-    const auto& cfg = pricing.storage_rates_api;
     if (options.disabled || !pricing.enabled)
         return PriceEstimateReport::unsupported("pricing disabled");
 
@@ -118,84 +115,31 @@ PriceEstimateReport estimatePlannedS3Sync(
         ratedEstimate.put_requests += ratedEstimate.multipart_retry_requests;
     const auto usage = toPriceBotUsageInput(ratedEstimate, tier);
 
-    if (!cfg.use_remote_estimator_for_debug) {
-        PriceCatalogStore ownedStore(cfg);
-        auto& store = catalogStore ? *catalogStore : static_cast<IPriceCatalogStore&>(ownedStore);
-        const auto profileResult = store.getProfile(*target, options.force_refresh);
-        if (!profileResult.ok) {
-            log::Registry::sync()->warn(
-                "[PriceCatalog] Profile unavailable for {}: {}",
-                target->profileId(),
-                profileResult.error);
-            return unavailableFromTarget(target, profileResult.error);
-        }
-
-        const auto estimateResult = LocalEstimator{}.estimate(
-            profileResult.profile,
-            usage,
-            {.mode = options.mode, .apply_free_tiers = options.mode != PriceEstimateMode::BudgetConservative});
-        if (options.mode == PriceEstimateMode::BudgetConservative &&
-            !budgetConservativeResponseMatchesRequest(estimateResult)) {
-            return unavailableFromTarget(
-                target,
-                "local estimator did not return a budget-conservative free-tier policy");
-        }
-
-        return reportFromEstimate(
-            *target,
-            profileResult.profile,
-            estimateResult,
-            options.mode,
-            profileResult.stale,
-            profileResult.signature_verified,
-            profileResult.age_seconds,
-            profileResult.source.empty() ? kCatalogSourceDiskCache : profileResult.source);
-    }
-
-    PriceBotClient ownedClient(cfg);
-    auto& priceClient = client ? *client : static_cast<IPriceBotClient&>(ownedClient);
-
-    const auto profileResult = priceClient.getProfile(
-        target->provider,
-        target->region,
-        target->storage_class,
-        options.force_refresh);
+    // Resolution and estimates are local, from the verified catalog; the lookup never waits on the network.
+    std::shared_ptr<PriceCatalogStore> shared;
+    if (!catalogStore) shared = sharedPriceCatalog();
+    auto& store = catalogStore ? *catalogStore : static_cast<IPriceCatalogStore&>(*shared);
+    const auto profileResult = store.getProfile(*target, options.force_refresh);
     if (!profileResult.ok) {
         log::Registry::sync()->warn(
-            "[PriceBot] Profile unavailable for {}: {}",
+            "[PriceCatalog] Profile unavailable for {}: {}",
             target->profileId(),
             profileResult.error);
         return unavailableFromTarget(target, profileResult.error);
     }
 
-    const auto estimateResult = priceClient.estimate(
-        profileResult.value.raw,
+    const auto estimateResult = LocalEstimator{}.estimate(
+        profileResult.profile,
         usage,
-        options.force_refresh,
-        options.mode);
-    if (!estimateResult.ok) {
-        log::Registry::sync()->warn(
-            "[PriceBot] Estimate unavailable for {}: {}",
-            target->profileId(),
-            estimateResult.error);
-        return unavailableFromTarget(target, estimateResult.error);
-    }
+        {.mode = options.mode, .apply_free_tiers = options.mode != PriceEstimateMode::BudgetConservative});
     if (options.mode == PriceEstimateMode::BudgetConservative &&
-        !budgetConservativeResponseMatchesRequest(estimateResult.value)) {
+        !budgetConservativeResponseMatchesRequest(estimateResult)) {
         return unavailableFromTarget(
             target,
-            "price-bot did not return a budget-conservative free-tier policy");
+            "local estimator did not return a budget-conservative free-tier policy");
     }
 
-    return reportFromEstimate(
-        *target,
-        profileResult.value,
-        estimateResult.value,
-        options.mode,
-        profileResult.stale || estimateResult.stale,
-        true,
-        std::nullopt,
-        "remote-estimator");
+    return reportFromEstimate(*target, profileResult, estimateResult, options.mode);
 }
 
 std::string formatPriceEstimateForLog(const PriceEstimateReport& report) {
@@ -233,7 +177,7 @@ std::string formatPriceEstimateForDryRun(
     }
 
     out << "    Estimated cost: " << report.estimated_cost << ' ' << report.currency
-        << (report.stale ? " (STALE: from a price catalog that could not be refreshed; not current prices)" : "")
+        << (report.stale ? " (STALE: from an expired price catalog; not current prices)" : "")
         << "\n"
         << "    Profile: " << report.price_profile_id << "\n"
         << "    Catalog: " << (report.catalog_version.empty() ? "unknown" : report.catalog_version) << "\n"

@@ -1,4 +1,3 @@
 - Price Backblaze B2 vaults: resolvePriceProfileTarget maps a B2 key (generic S3 profile) to the catalog profile backblaze-b2/global/standard; costProfileId and request-budget provider keys are unchanged (#547).
-- Mark estimates from a stale price catalog in the dry-run line and as the first unknown (carried into sync events); report the cached manifest's age at every catalog lookup.
-- Name pricing.storage_rates_api.remote_refresh_enabled in the "prices unavailable" reason, and print "Price catalog: none" in recovery cost reports priced from no catalog.
-- Add the signed Backblaze B2 artifacts published by the fixed price bot as test assets (core/test-assets/pricing/backblaze-b2).
+- Mark estimates from a stale price catalog in the dry-run line and as the first unknown (carried into sync events).
+- Say why prices are unavailable, and print "Price catalog: none" in recovery cost reports priced from no catalog.

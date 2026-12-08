@@ -2,13 +2,6 @@
 
 namespace vh::storage::s3::pricing {
 
-void PriceCatalog::clear() {
-    profiles_.clear();
-    catalog_version.clear();
-    stale = false;
-    source = kCatalogSourceDiskCache;
-}
-
 void PriceCatalog::put(RatingProfile profile) {
     if (catalog_version.empty()) catalog_version = profile.catalog_version;
     profiles_[profile.profile_id] = std::move(profile);

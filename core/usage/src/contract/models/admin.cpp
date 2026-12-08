@@ -125,8 +125,7 @@ std::vector<WsModel> adminBudgetModels() {
 
     out.push_back(model("PriceEstimateBreakdownItem",
         "One metered line of an estimate (LocalEstimator.cpp makeBreakdown). Quantities, rates and cost are decimal "
-        "strings. (A daemon configured with pricing.storage_rates_api.use_remote_estimator_for_debug passes the "
-        "remote estimator's lines through instead.)",
+        "strings.",
         {str("meter_key"), str("quantity"), str("billable_quantity"), str("unit"), str("rate"), str("rate_unit"),
          str("cost"), strArray("notes")}));
 
@@ -303,10 +302,21 @@ std::vector<WsModel> adminSettingsModels() {
         {boolean("enabled"), object("storage_rates_api", "StorageRatesApiConfig")}));
     out.push_back(model("StorageRatesApiConfig",
         "pricing.storage_rates_api.* (Config.cpp to_json(StorageRatesApiConfig)).",
-        {boolean("remote_refresh_enabled"), str("base_url"), uinteger("timeout_ms"), uinteger("cache_ttl_seconds"),
-         uinteger("refresh_interval_seconds"), boolean("fail_open"), boolean("signature_warning_only"),
-         str("signature_public_key_path").nullable(), strArray("fallback_artifact_base_urls"),
-         boolean("prefer_full_catalog"), boolean("use_remote_estimator_for_debug")}));
+        {boolean("fetch_enabled").opt().desc("false: never contact a price source (estimates use only a cached "
+                                             "catalog). Absent from older clients' settings updates: on."),
+         str("base_url"), uinteger("timeout_ms"),
+         str("signature_public_key_path").nullable().desc("A self-hosted source's Ed25519 public key (PEM), trusted "
+                                                          "instead of the keys pinned in the server."),
+         strArray("fallback_artifact_base_urls"),
+         // Protocol v1 members that are no longer settings (#547): fixed values out, ignored in.
+         boolean("remote_refresh_enabled").desc("Same as fetch_enabled. Ignored on update."),
+         uinteger("cache_ttl_seconds").desc("Always 86400. Ignored on update."),
+         uinteger("refresh_interval_seconds").desc("Always 86400: the catalog is fetched daily. Ignored on update."),
+         boolean("fail_open").desc("Always true: an unavailable estimate never blocks work unless a price budget "
+                                   "policy requires it. Ignored on update."),
+         boolean("signature_warning_only").desc("Always false: every artifact must verify. Ignored on update."),
+         boolean("prefer_full_catalog").desc("Always false: there is no full catalog. Ignored on update."),
+         boolean("use_remote_estimator_for_debug").desc("Always false: estimates are local. Ignored on update.")}));
 
     out.push_back(model("ServicesConfig", "services.* (Config.cpp to_json(ServicesConfig)).",
         {object("db_sweeper", "DBSweeperConfig"),

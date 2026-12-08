@@ -323,13 +323,33 @@ Existing vaults keep their own settings; change them with `vh vault sync set` or
 
 ## Pricing And Storage Rates
 
-Pricing configuration controls whether price-budget checks can estimate provider costs:
+Cost estimates for S3, R2 and Backblaze B2 vaults (price budgets, recovery cost reports, sync dry runs) are computed on the server from a signed price catalog:
 
 ::docs-table[Pricing]{#pricing-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `pricing.enabled` | `true` | Estimate provider costs for price budgets. |
-| `pricing.storage_rates_api.remote_refresh_enabled` | `false` | Refresh the price catalog from the storage rates API. Opt-in. |
+| `pricing.storage_rates_api.fetch_enabled` | `true` | Fetch the price catalog. `false`: never contact a price source. |
+
+The other `pricing.storage_rates_api` keys:
+
+::docs-table[Price catalog source]{kind="fields"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `base_url` | Valkyrian Labs' hosted price bot | Where the catalog is fetched from: the hosted price bot (the shipped `config.yaml` names it), or your own. |
+| `timeout_ms` | `5000` | Timeout of each request. |
+| `signature_public_key_path` | unset | The Ed25519 public key (PEM) of a self-hosted price bot. When set, it is the only key trusted. |
+| `fallback_artifact_base_urls` | `[]` | Mirrors of the same signed catalog, tried in order when `base_url` fails. |
+
+### What A Fetch Reveals
+
+The server fetches the catalog once a day in the background, and only for the providers it has S3 vaults on: a server without one makes no request at all, and one with only Backblaze B2 vaults asks only for B2's prices. Each fetch tells the price source your server's IP address and which providers (and, for AWS, which regions and storage classes) it uses. To avoid that, set `fetch_enabled: false`, or run your own price bot and point `base_url` and `signature_public_key_path` at it.
+
+### Verification And Expiry
+
+Every catalog file carries a detached Ed25519 signature. The hosted catalog is trusted only through public keys built into the server; a self-hosted one only through `signature_public_key_path`. A file that doesn't verify is never used, and nothing fetched (the source's own `/v1/public-key` included) can add a key. Without a usable key no prices are fetched, and estimates say why.
+
+A catalog is valid for 72 hours from publication. Past that, estimates still give figures, marked **STALE** with the reason (`the price catalog expired at …`). When a provider's latest price check failed at the source, its last confirmed prices are used and the estimate says since when (`… prices last confirmed …`). With `fetch_enabled: false`, estimates use only a catalog already cached, and say so when there is none.
 
 If you enforce price budgets, review catalog freshness policy and verification requirements in [Price Budgets](/cost-control/price-budgets).
 
