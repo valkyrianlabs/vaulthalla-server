@@ -202,6 +202,29 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     );
 
     // ---------------------------------------
+    // Vaults whose last $1 finished runs all failed
+    // ---------------------------------------
+    conn_->prepare("sync_event.vaults_failing",
+        R"SQL(
+            SELECT v.id
+            FROM vault v
+            JOIN sync s ON s.vault_id = v.id AND s.enabled
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'error') AS failed
+                FROM (
+                    SELECT e.status
+                    FROM sync_event e
+                    WHERE e.vault_id = v.id AND e.status IN ('success', 'error')
+                    ORDER BY e.timestamp_begin DESC, e.id DESC
+                    LIMIT $1
+                ) last
+            ) r
+            WHERE v.is_active AND v.deleted_at IS NULL AND r.runs = $1 AND r.failed = r.runs
+            ORDER BY v.id
+        )SQL"
+    );
+
+    // ---------------------------------------
     // READ by UUID
     // ---------------------------------------
     conn_->prepare("sync_event.read_by_uuid",

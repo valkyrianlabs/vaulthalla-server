@@ -179,6 +179,15 @@ void Event::heartbeat(const EventPtr& event) {
     });
 }
 
+std::vector<unsigned int> Event::vaultsFailing() {
+    return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
+        std::vector<unsigned int> out;
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns}))
+            out.push_back(row[0].as<unsigned int>());
+        return out;
+    });
+}
+
 void Event::purgeOld() {
     const auto& syncConfig = config::Registry::get().sync;
 

@@ -1122,7 +1122,21 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     if (!std::filesystem::exists(f->backing_path))
         throw std::runtime_error("[Filesystem] Failed to create real file at: " + f->backing_path.string());
 
-    f->id = db::query::fs::File::upsertFile(f);
+    try {
+        f->id = db::query::fs::File::upsertFile(f);
+    } catch (const db::query::fs::File::PathTaken&) {
+        // Created by someone else since the check above. Our backing file belongs to no row: it goes, and the write is
+        // what it would have been a moment later, a refused create or an overwrite.
+        std::error_code ec;
+        std::filesystem::remove(f->backing_path, ec);
+        if (!ctx.overwrite)
+            throw std::filesystem::filesystem_error("[Filesystem] Cannot create file at path, it already exists",
+                                                    ctx.fuse_path, std::make_error_code(std::errc::file_exists));
+        // A sealed writer runs once (it may consume what it commits).
+        if (ctx.sealed || !cache->entryExists(ctx.fuse_path))
+            throw ContentConflict("The file was created while it was being saved");
+        return createFileImpl(ctx);
+    }
     cache->cacheEntry(f);
 
     if (f->size_bytes > 0)
@@ -1215,7 +1229,13 @@ Filesystem::createFileImpl(const FuseCreateFileContext& ctx) {
         }
 
         f->content_hash = hash::blake2b(f->backing_path);
-        f->id = db::query::fs::File::upsertFile(f);
+        try {
+            f->id = db::query::fs::File::upsertFile(f);
+        } catch (const db::query::fs::File::PathTaken&) {
+            std::error_code ec;
+            std::filesystem::remove(f->backing_path, ec);
+            return {-EEXIST, nullptr};
+        }
         cache->cacheEntry(f);
 
         log::Registry::fs()->debug("[Filesystem::createFile] Successfully created file at path: {}", log::path(path));

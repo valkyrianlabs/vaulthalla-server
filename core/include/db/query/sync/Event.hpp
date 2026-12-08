@@ -19,6 +19,11 @@ public:
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);
 
+    // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id. A pass that is running, or
+    // one a budget stopped (stalled, a finding of its own), changes nothing.
+    static constexpr unsigned int kFailingRuns = 3;
+    static std::vector<unsigned int> vaultsFailing();
+
     static void purgeOld();
 };
 

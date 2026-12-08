@@ -4,6 +4,7 @@
 #include "db/query/stats/OperationStats.hpp"
 #include "db/query/stats/RetentionStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
+#include "db/query/sync/Event.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -595,6 +596,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     if (stats.vaultCountTotal == 0) {
         dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.", "vaults");
     }
+    addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
 
     return card;
 }
@@ -1322,6 +1324,18 @@ void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeed
                               "A pricing source has not been chosen: this server has S3 storage and makes no price "
                               "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds) {
+    if (vaultIds.empty()) return;
+    std::string ids;
+    for (std::size_t i = 0; i < vaultIds.size(); ++i)
+        ids += (i == 0 ? "" : i + 1 == vaultIds.size() ? " and " : ", ") + std::to_string(vaultIds[i]);
+    dashboardOverviewAddIssue(card, "system.storage.sync_failing", "error",
+                              (vaultIds.size() == 1 ? "Vault " + ids + " has" : "Vaults " + ids + " have") +
+                                  " failed every recent sync. Changes may not be reaching the upstream storage.",
+                              "vaults");
+    card.severity = "error";
 }
 
 void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s3::pricing::ManagedPriceBotStatus& bot) {

@@ -136,6 +136,9 @@ private:
 inline constexpr const char* kPricingSourceUndecidedFinding = "system.pricing.source_undecided";
 void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
 
+// system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
+void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);
+
 // Health classes for this node's own price bot (#547 change 4), on the price catalog card, raised only while it is
 // needed and where it can run (never on macOS):
 //   system.pricing.price_bot_unavailable    the executable is missing, untrusted or incompatible (including a replaced

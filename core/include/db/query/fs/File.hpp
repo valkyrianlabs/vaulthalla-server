@@ -4,6 +4,7 @@
 #include <ctime>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <optional>
@@ -27,6 +28,12 @@ class File {
 public:
     File() = default;
 
+    // upsertFile: another entry, with a backing file of its own, is already at the path. Nothing was changed.
+    struct PathTaken final : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+
+    // Records a file whose content is at its own backing file (base32_alias). Throws PathTaken.
     static unsigned int upsertFile(const FilePtr& file);
 
     static void updateFile(const FilePtr& file);

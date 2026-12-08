@@ -30,7 +30,10 @@ public:
 
     void cacheEntry(const std::shared_ptr<fs::model::Entry>& entry, bool isFirstSeeding = false);
     void updateEntry(const std::shared_ptr<fs::model::Entry>& entry);
-    [[nodiscard]] bool entryExists(const std::filesystem::path& absPath) const;
+    // Whether something is at this path, cached or not: a miss asks the database (and caches the answer). Files and
+    // symlinks below the top level are not cached at startup, so the cache alone can't say that a path is free. Throws
+    // when the database can't answer.
+    [[nodiscard]] bool entryExists(const std::filesystem::path& absPath);
     std::shared_ptr<fs::model::Entry> getEntryFromInode(Inode ino) const;
 
     void evictIno(Inode ino);
@@ -69,7 +72,11 @@ private:
     void linkChild(unsigned int id, const std::optional<unsigned int>& parentId);
     void unlinkChild(unsigned int id);
 
+    // The entry at `path` from the database (cached on the way), nullptr when there is none. Throws on a database error.
+    std::shared_ptr<fs::model::Entry> loadEntry(const std::filesystem::path& path);
+
     void initRoot();
+    // Caches every directory. Files and symlinks below the top level are cached when first looked up.
     void restoreCache();
 };
 

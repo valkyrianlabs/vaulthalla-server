@@ -76,7 +76,9 @@ unsigned int File::upsertFile(const FilePtr& file) {
         auto p = upsertFileParams(txn, file);   // before the delete: a rewritten file keeps its object uid
         if (file->inode) txn.exec(pqxx::prepped{"delete_fs_entry_by_inode"}, file->inode);
 
-        const auto stored = txn.exec(pqxx::prepped{"upsert_file_full"}, p).one_row();
+        const auto rows = txn.exec(pqxx::prepped{"upsert_file_full"}, p);
+        if (rows.empty()) throw PathTaken("Another entry is already at the file's path");
+        const auto stored = rows.one_row();
         const auto fileId = stored["fs_entry_id"].as<unsigned int>();
         file->object_uid = vh::crypto::id::fromUuid(stored["object_uid"].as<std::string>());
         txn.exec(

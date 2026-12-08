@@ -125,56 +125,65 @@ std::shared_ptr<Entry> Registry::getEntry(const std::filesystem::path& absPath) 
         }
     }
 
-    stats_->record_miss();
-    ScopedOpTimer timer(stats_.get());
-
     try {
-        std::optional<std::pair<unsigned int, std::filesystem::path>> vaultPath;
-        {
-            std::shared_lock lock(mutex_);
-            std::shared_ptr<Entry> bestVaultRoot;
-            for (const auto& [_, candidate] : idToEntry_) {
-                if (!candidate || !candidate->vault_id || candidate->path != "/") continue;
-                if (candidate->fuse_path.empty() || !pathContains(candidate->fuse_path, path)) continue;
-                if (!bestVaultRoot || candidate->fuse_path.string().size() > bestVaultRoot->fuse_path.string().size())
-                    bestVaultRoot = candidate;
-            }
-
-            if (bestVaultRoot) {
-                const auto rel = path == bestVaultRoot->fuse_path
-                    ? std::filesystem::path{"/"}
-                    : makeAbsolute(path.lexically_relative(bestVaultRoot->fuse_path));
-                vaultPath.emplace(static_cast<unsigned int>(*bestVaultRoot->vault_id), rel);
-            }
-        }
-
-        if (!vaultPath) {
-            log::Registry::storage()->debug("[FSCache] No vault root found for path: {}", log::path(path));
-            return nullptr;
-        }
-
-        auto entry = db::query::fs::Entry::getFSEntryByPath(vaultPath->first, vaultPath->second);
-
-        if (entry) {
-            if (entry->inode) cacheEntry(entry);
-            else {
-                entry->inode = assignInode(entry->fuse_path.empty() ? path : entry->fuse_path);
-                db::query::fs::Entry::updateFSEntry(entry);
-                cacheEntry(entry);
-            }
-        } else {
-            log::Registry::storage()->debug(
-                "[FSCache] No entry found for path: {} (vault_id: {}, rel_path: {})",
-                log::path(path),
-                vaultPath->first,
-                log::path(vaultPath->second));
-        }
-
-        return entry;
+        return loadEntry(path);
     } catch (const std::exception& e) {
         log::Registry::storage()->error("[FSCache] Error retrieving entry for path {}: {}", log::path(path), e.what());
         return nullptr;
     }
+}
+
+std::shared_ptr<Entry> Registry::loadEntry(const std::filesystem::path& path) {
+    stats_->record_miss();
+    ScopedOpTimer timer(stats_.get());
+
+    std::optional<std::pair<unsigned int, std::filesystem::path>> vaultPath;
+    {
+        std::shared_lock lock(mutex_);
+        std::shared_ptr<Entry> bestVaultRoot;
+        for (const auto& [_, candidate] : idToEntry_) {
+            if (!candidate || !candidate->vault_id || candidate->path != "/") continue;
+            if (candidate->fuse_path.empty() || !pathContains(candidate->fuse_path, path)) continue;
+            if (!bestVaultRoot || candidate->fuse_path.string().size() > bestVaultRoot->fuse_path.string().size())
+                bestVaultRoot = candidate;
+        }
+
+        if (bestVaultRoot) {
+            const auto rel = path == bestVaultRoot->fuse_path
+                ? std::filesystem::path{"/"}
+                : makeAbsolute(path.lexically_relative(bestVaultRoot->fuse_path));
+            vaultPath.emplace(static_cast<unsigned int>(*bestVaultRoot->vault_id), rel);
+        }
+    }
+
+    if (!vaultPath) {
+        log::Registry::storage()->debug("[FSCache] No vault root found for path: {}", log::path(path));
+        return nullptr;
+    }
+
+    auto entry = db::query::fs::Entry::getFSEntryByPath(vaultPath->first, vaultPath->second);
+    if (!entry) {
+        log::Registry::storage()->debug(
+            "[FSCache] No entry found for path: {} (vault_id: {}, rel_path: {})",
+            log::path(path),
+            vaultPath->first,
+            log::path(vaultPath->second));
+        return nullptr;
+    }
+
+    {
+        // Cached meanwhile by another lookup or a write: that instance is the current one (writers compare instances).
+        std::shared_lock lock(mutex_);
+        if (const auto it = pathToEntry_.find(path); it != pathToEntry_.end() && it->second && it->second->id == entry->id)
+            return it->second;
+    }
+
+    if (!entry->inode) {
+        entry->inode = assignInode(entry->fuse_path.empty() ? path : entry->fuse_path);
+        db::query::fs::Entry::updateFSEntry(entry);
+    }
+    cacheEntry(entry);
+    return entry;
 }
 
 std::shared_ptr<Entry> Registry::getEntry(const Inode ino) {
@@ -279,10 +288,13 @@ void Registry::decrementInodeRef(const Inode ino, const uint64_t nlookup) {
     evictIno(ino);
 }
 
-bool Registry::entryExists(const std::filesystem::path& absPath) const {
+bool Registry::entryExists(const std::filesystem::path& absPath) {
     const auto path = makeAbsolute(absPath);
-    std::shared_lock lock(mutex_);
-    return pathToEntry_.contains(path);
+    {
+        std::shared_lock lock(mutex_);
+        if (pathToEntry_.contains(path)) return true;
+    }
+    return loadEntry(path) != nullptr;
 }
 
 std::shared_ptr<Entry> Registry::getEntryFromInode(const Inode ino) const {
