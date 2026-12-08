@@ -37,7 +37,7 @@ using Kind = pricing::PriceBotProbe::Kind;
 
 constexpr const char* kContractLine =
     R"({"artifact_format":"1.0","bundle":"1.0","commands":["run","refresh","publish","validate","check-sources",)"
-    R"("keygen","contract"],"commit":"0123abcd","contract":1,"version":"0.1.0"})";
+    R"("keygen","contract"],"commit":"0123abcd","contract":1,"sandbox":"landlock+seccomp","version":"0.1.0"})";
 
 const pricing::PriceTime kT0 = *pricing::parsePriceCatalogTime("2026-12-09T12:00:00Z");
 
@@ -167,6 +167,38 @@ TEST(PriceBotContract, ParsesTheContractLineAndAcceptsContractOneBundleOneX) {
         error);
     ASSERT_TRUE(noCommit) << error;
     EXPECT_FALSE(noCommit->commit) << "unknown is null, never a value";
+
+    // A price bot that does not confine itself is not run: no sandbox member, or "none".
+    EXPECT_EQ(info->sandbox, "landlock+seccomp");
+    EXPECT_EQ(noCommit->sandbox, "");
+    EXPECT_NE(pricing::priceBotContractProblem(*noCommit).find("does not confine itself"), std::string::npos);
+    auto unconfined = *info;
+    unconfined.sandbox = "none";
+    EXPECT_NE(pricing::priceBotContractProblem(unconfined).find("does not confine itself"), std::string::npos);
+}
+
+TEST(PriceBotSupervisor, ABotThatCannotConfineItselfIsRefusedUntilTheExecutableChanges) {
+    Rig r;
+    (void)r.tick();
+    r.host.exitWith(77);
+    for (int i = 1; i < 30; ++i) (void)r.at(std::chrono::minutes(i));
+    EXPECT_EQ(r.host.spawns.size(), 1u) << "no restart loop on 77";
+    EXPECT_EQ(r.state(), "refused");
+    EXPECT_EQ(r.sup.status().refusal, "sandbox");
+    EXPECT_EQ(r.sup.status().last_exit->code, 77);
+
+    // Another provider set changes nothing: the kernel is the same.
+    (void)r.at(31min, wanted({"aws-s3"}));
+    (void)r.at(40min, wanted({"aws-s3"}));
+    EXPECT_EQ(r.host.spawns.size(), 1u);
+    EXPECT_EQ(r.sup.status().refusal, "sandbox");
+
+    // It is a "cannot run" finding, not a configuration one.
+    stats::model::DashboardCardSummary card;
+    card.severity = "healthy";
+    stats::model::addManagedPriceBotFindings(card, r.sup.status());
+    ASSERT_EQ(card.warnings.size(), 1u);
+    EXPECT_EQ(card.warnings.front().code, "system.pricing.price_bot_unavailable");
 }
 
 TEST(PriceBotContract, ParsesHealthJsonAndLeavesUnknownsUnset) {
@@ -482,7 +514,8 @@ TEST(PriceBotSupervisor, ACompatibleReplacementRestartsTheChildGracefully) {
     (void)r.tick();
     r.host.probeResult.identity = {.device = 1, .inode = 200, .size = 5000, .mtime_ns = 9};
     r.host.contractOutput =
-        R"({"artifact_format":"1.0","bundle":"1.1","commands":["run","contract"],"commit":null,"contract":1,"version":"0.2.0"})";
+        R"({"artifact_format":"1.0","bundle":"1.1","commands":["run","contract"],"commit":null,"contract":1,)"
+        R"("sandbox":"landlock+seccomp","version":"0.2.0"})";
     (void)r.at(2s);
     EXPECT_EQ(r.host.signalsOf(SIGTERM), 1);
     EXPECT_EQ(r.host.contractRuns, 2);

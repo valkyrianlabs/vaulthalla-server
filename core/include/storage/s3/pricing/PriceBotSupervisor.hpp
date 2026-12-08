@@ -56,12 +56,13 @@ struct PriceBotContractInfo {
     std::string version;
     std::optional<std::string> commit;
     std::vector<std::string> commands;
+    std::string sandbox;  // how `run` confines itself ("landlock+seccomp"; "none" or "" when it does not)
 };
 
 // The line parsed, or nullopt with `error` set (not one JSON object, a member missing or of the wrong type).
 [[nodiscard]] std::optional<PriceBotContractInfo> parsePriceBotContract(std::string_view line, std::string& error);
 // Why this server must not run an executable that printed `info` ("" when it may): contract 1, a bundle of schema 1.x,
-// and a `run` command.
+// a `run` command, and a `run` that confines itself (the child parses pages from the network under the server's user).
 [[nodiscard]] std::string priceBotContractProblem(const PriceBotContractInfo& info);
 
 // health.json, as far as the supervisor reads it. Every member is optional: unknown is never a value.
@@ -142,7 +143,7 @@ struct ManagedPriceBotStatus {
     // not_installed | not_needed | starting | running | backing_off | refused
     std::string state{"not_needed"};
     std::string reason;             // not_installed, backing_off, refused: why ("" otherwise)
-    std::string refusal;            // refused: untrusted | contract | usage | configuration | key ("" otherwise)
+    std::string refusal;            // refused: untrusted | contract | usage | configuration | key | sandbox ("" otherwise)
     bool supported{true};           // false where the price bot does not run (macOS)
     bool needed{false};
     std::string executable{kPriceBotExecutable};

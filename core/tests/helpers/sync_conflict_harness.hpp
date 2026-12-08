@@ -3,8 +3,7 @@
 // Shared by test_sync_conflicts.cpp and test_ops_parity_conflicts.cpp (#187): an in-memory bucket (fake S3
 // controller) and a DB-backed fixture that makes remote vaults, runs real sync passes inline and builds conflicts.
 
-#include "mirror/access/Access.hpp"
-#include "rbac/Mirrored.hpp"
+#include "db_suite.hpp"
 #include "config/Config.hpp"
 #include "config/Registry.hpp"
 #include "db/Transactions.hpp"
@@ -25,8 +24,6 @@
 #include "rbac/permission/vault/sync/Action.hpp"
 #include "rbac/role/Vault.hpp"
 #include "runtime/Deps.hpp"
-#include "seed/include/init_db_tables.hpp"
-#include "seed/include/seed_db.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -262,16 +259,13 @@ protected:
         std::filesystem::create_directories(paths::backingPath);
         std::filesystem::create_directories(paths::mountPath);
 
-        db::Transactions::init();
-        db::seed::nuke_and_recreate_schema_public();
-        db::Transactions::dbPool_->initPreparedStatements();
-        seed::seed_database();
-        // A fresh schema holds no vault as another server's copy: an earlier suite's held vault ids (rbac::mirrored)
-        // would otherwise resolve this schema's vaults of the same ids from a grant that isn't theirs.
-        vh::rbac::mirrored::resetForTesting();
-        vh::mirror::access::resetForTesting();
+        // A fresh seeded schema and every id-keyed process state reset with it (db_suite.hpp): vault ids restart in
+        // each suite, so an earlier suite's state by vault id (held mirrors, cached local recovery policies, ...)
+        // would otherwise apply to this schema's vaults of the same ids.
+        ::vh::test::db::freshSchema();
         runtime::Deps::init();
         fs::Filesystem::init(runtime::Deps::get().storageManager);
+        ::vh::test::db::resetIdKeyedState();   // the first suite of a process has no storage manager before Deps::init
         superUser = vh::identities::manager().userByName("admin");
     }
 

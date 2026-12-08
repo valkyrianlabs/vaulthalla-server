@@ -2457,7 +2457,8 @@ stage "Copy And Delete")
   repo's `docs/runtime-contract.md`, contract 1) as a child while `pricing.enabled`, a policy is chosen and
   `nodeHasPricedUpstream()`; stopped otherwise; an install or upgrade never starts it. `PriceBotSupervisor` is a pure
   state machine (injected `PriceBotHost`, explicit `now`): `contract` checked once per executable identity (dev, inode,
-  size, mtime) and required to be contract 1 / bundle 1.x / has `run`; key (`PriceBotHost::signingKey`) and 0700 dirs
+  size, mtime) and required to be contract 1 / bundle 1.x / has `run` / `sandbox` neither missing nor `none` (it confines itself; exit 77
+  = could not, refusal `sandbox`, held until the executable identity changes); key (`PriceBotHost::signingKey`) and 0700 dirs
   `<backing>/price-bot/{state,public}`; env exactly `PRICE_BOT_{STATE_DIR,PUBLIC_DIR,PROVIDERS,REFRESH_INTERVAL,
   SIGNING_PRIVATE_KEY_FD=3}` (providers = this node's upstreams' only; a change restarts it). Exits: crash or
   unrequested 0 → backoff 5 s doubling to 10 min (reset after a 10-min healthy run; 3 in a row = crash finding); 64/78

@@ -4,3 +4,4 @@
 - Sovereignty with Cloud Fallback fetches the hosted catalog only while the node has no current independent catalog or its price bot is failing; remove the interim "no independent price source" reason (#547).
 - Add managed_bot to vh pricing status and ws pricing.status, and health finding classes system.pricing.price_bot_unavailable, system.pricing.price_bot_crashing and system.pricing.price_bot_config_refused (#547).
 - Maintainer scripts do not start, stop or configure vaulthalla-price-bot (#547).
+- Require the managed price bot to confine itself: its contract must name a sandbox, and exit 77 (could not confine itself) is a refusal (`sandbox`) held until the executable changes (#547).

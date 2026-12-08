@@ -9747,7 +9747,8 @@
             "contract",
             "usage",
             "configuration",
-            "key"
+            "key",
+            "sandbox"
           ],
           "name": "refusal",
           "required": true,
@@ -26737,7 +26738,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "ab3d0f8e8e8e1ad3c4ee2de410d9a2e1659b346eded8cf72b3b3e53ebc8d861f",
+  "models_hash": "51cebb68c4d457c18ba8759efd1349d474bfce750f24e195b34972d0206568bd",
   "protocol": {
     "min": 1,
     "version": 1
