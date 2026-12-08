@@ -209,7 +209,8 @@ int main(int argc, char** argv) {
     // succeed), "FAKE-STILL <orientation>" (write the rest of the input, an image, as is and report that EXIF
     // orientation: what the poster and RAW still commands hand the daemon), "FAKE-META <report>" (write the rest of
     // the input, the RAW helper's photo-details report, as is); anything else succeeds. Success writes
-    // "CMD <argv[1..]>\n" and then the whole input to stdout.
+    // "CMD <argv[1..]>\n" and then the whole input to stdout. An ISO BMFF `ftyp` box in front of all that (what
+    // libmagic needs to call the bytes video/mp4) is dropped first: an upload carries a marker and sniffs as a video.
     if (command == "convert-step" || command == "poster" || command == "probe" || command == "transcode" ||
         command == "still" || command == "meta") {
         std::vector<uint8_t> input;
@@ -218,6 +219,12 @@ int main(int argc, char** argv) {
             if (chunk.empty()) break;
             input.insert(input.end(), chunk.begin(), chunk.end());
             offset += chunk.size();
+        }
+        if (input.size() >= 8 && std::memcmp(input.data() + 4, "ftyp", 4) == 0) {
+            const std::size_t box = (std::size_t{input[0]} << 24) | (std::size_t{input[1]} << 16) |
+                                    (std::size_t{input[2]} << 8) | std::size_t{input[3]};
+            if (box >= 8 && box <= input.size())
+                input.erase(input.begin(), input.begin() + static_cast<std::ptrdiff_t>(box));
         }
         const std::string head(input.begin(), input.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(input.size(), 64)));
         if (head.starts_with("FAKE-INVALID")) {

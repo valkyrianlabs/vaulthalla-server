@@ -1835,9 +1835,11 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   invalid/unsupported/crashed/timeout/limit → remembered like a bad photo (`failed`); cancelled/protocol/internal →
   memoized 30 s in memory (batch `failed`, no helper start meanwhile). A poster never hydrates: remote policy
   `hydrate` becomes `off` for video stills (remote-only videos get no poster), `ranged` stays ranged (the helper's
-  range pulls: moov + one GOP). RAW sources keep the photo size limit (the helper holds them in memory). Upload-time
-  thumbnailing (`Filesystem::isPreviewable`) covers RAWs (image/*, application/*) but not `video/*`: videos get their
-  poster on first view (batch `queued`).
+  range pulls: moov + one GOP). RAW sources keep the photo size limit (the helper holds them in memory). Every upload
+  path queues thumbnails by the plan (`render::enqueueThumbnails`: `classify()` + helper availability, no MIME gate),
+  so videos and RAWs get theirs at upload, whatever libmagic called them (desktop#35). A thumbnail task unqueues when
+  it is destroyed, run or dropped by a stopped pool; `ThreadPool::submit` returns false on refusal, and an
+  `OutputTail` it refuses is finished inline. `waitForFlightsForTesting` also waits for queued thumbnail tasks.
 - **Derive queue** (`preview::derive::Queue`, HTTP `/preview/derived`): bounded (`preview.derive.max_queue`),
   `max_concurrency` workers, deduplicated per artifact key, feeding `Runner` (below) into a `Store::Writer`.
 

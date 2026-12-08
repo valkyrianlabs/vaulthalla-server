@@ -1051,7 +1051,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
         if (f->parent_id) runtime::Deps::get().fsCache->refreshDirStats(*f->parent_id);
 
         // The new IV is a new source generation: earlier thumbnails no longer match it and are regenerated.
-        if (f->size_bytes > 0 && f->mime_type && isPreviewable(*f->mime_type))
+        if (f->size_bytes > 0)
             preview::render::enqueueThumbnails(engine, f, ctx.buffer);
 
         return f;
@@ -1125,7 +1125,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     f->id = db::query::fs::File::upsertFile(f);
     cache->cacheEntry(f);
 
-    if (f->size_bytes > 0 && f->mime_type && isPreviewable(*f->mime_type))
+    if (f->size_bytes > 0)
         preview::render::enqueueThumbnails(engine, f, ctx.buffer);
 
     log::Registry::fs()->debug("Successfully created file at path: {}", log::path(ctx.path));
@@ -1785,7 +1785,7 @@ int Filesystem::handleRename(const RenameContext& ctx) {
             f->mime_type = Magic::get_mime_type_from_buffer(buffer);
             f->content_hash = hash::blake2b(entry->backing_path);
 
-            if (f->size_bytes > 0 && f->mime_type && isPreviewable(*f->mime_type))
+            if (f->size_bytes > 0)
                 preview::render::enqueueThumbnails(ctx.engine, f, buffer);
 
             updateFile(ctx.txn, f);
@@ -1875,9 +1875,4 @@ bool Filesystem::canFastPath(const std::shared_ptr<Entry>& entry, const std::sha
     if (entry->isDirectory()) return false;
     const auto file = std::static_pointer_cast<File>(entry);
     return file->vault_id == engine->vault->id;
-}
-
-bool Filesystem::isPreviewable(const std::string& mimeType) {
-    if (mimeType == "image/svg+xml" || mimeType == "image/webp") return false;
-    return mimeType.starts_with("image") || mimeType.starts_with("application") || mimeType.contains("pdf");
 }

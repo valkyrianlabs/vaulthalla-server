@@ -278,6 +278,18 @@ std::unordered_map<std::string, std::shared_future<void>>& flights() {
     return std::to_string(file.id) + ":" + storage::generationOf(file).sourceId() + ":p" + std::to_string(page);
 }
 
+// Thumbnail tasks queued and not yet finished, by flight key (enqueueThumbnails). Never destroyed: a pool stopped at
+// exit drops its queued tasks after function-local statics are gone, and each dropped task still unqueues itself.
+struct QueuedThumbnails {
+    std::mutex mutex;
+    std::unordered_set<std::string> keys;
+};
+
+QueuedThumbnails& queuedThumbnails() {
+    static auto* const queued = new QueuedThumbnails;
+    return *queued;
+}
+
 class Flight {
 public:
     // Leader when no flight for `key` is running; otherwise holds the running one's future.
@@ -442,8 +454,8 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
                     tail->raster = std::move(current);
                     tail->pageCount = pageCount;
                     tail->flight = deferSmallerUnder;
-                    pool->submit(std::move(tail));
-                    return result;
+                    if (pool->submit(tail)) return result;
+                    current = std::move(tail->raster);   // a stopped pool: finish the smaller sizes here
                 }
             }
         }
@@ -455,7 +467,6 @@ struct ThumbnailTask final : concurrency::Task {
     std::shared_ptr<storage::Engine> engine;
     std::shared_ptr<fs::model::File> file;
     std::vector<uint8_t> plaintext;
-    std::string dedupeKey;
 
     void operator()() override {
         try {
@@ -499,8 +510,8 @@ bool waitForFlightsForTesting(const std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline) {
         {
-            std::scoped_lock lock(flightMutex());
-            if (flights().empty()) return true;
+            std::scoped_lock lock(flightMutex(), queuedThumbnails().mutex);
+            if (flights().empty() && queuedThumbnails().keys.empty()) return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -606,40 +617,37 @@ void enqueueThumbnails(const std::shared_ptr<storage::Engine>& engine, const std
         if (!engine || !file || file->size_bytes == 0) return;
         // Without the helper a RAW or video still needs, there is nothing to queue (the batch reports `unsupported`).
         if (const auto plan = classify(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
-        static std::mutex queuedMutex;
-        static std::unordered_set<std::string> queued;
         const auto key = flightKey(*file, 0);
         {
-            std::scoped_lock lock(queuedMutex);
-            if (!queued.insert(key).second) return;   // already queued (a running decode is joined via its flight)
+            std::scoped_lock lock(queuedThumbnails().mutex);
+            // Already queued (a running decode is joined via its flight).
+            if (!queuedThumbnails().keys.insert(key).second) return;
         }
+        // Unqueues when it is destroyed: after it ran, or when it never runs (no pool, a stopped pool, a pool stopped
+        // with it still queued, a throw below). A key left behind would keep that generation from ever queueing again.
+        struct Unqueue final : concurrency::Task {
+            std::string key;
+            std::shared_ptr<ThumbnailTask> inner;
+            void operator()() override { (*inner)(); }
+            ~Unqueue() override {
+                std::scoped_lock lock(queuedThumbnails().mutex);
+                queuedThumbnails().keys.erase(key);
+            }
+        };
+        auto wrapped = std::make_shared<Unqueue>();
+        wrapped->key = key;
+
         auto task = std::make_shared<ThumbnailTask>();
         task->engine = engine;
         // Snapshot now: the plaintext handed in belongs to this generation, and the file may be overwritten before
         // the task runs (thumbnails of old bytes must never be stored under a newer source id).
         task->file = std::make_shared<fs::model::File>(*file);
-        task->dedupeKey = key;
         if (!plaintext.empty() && plaintext.size() == file->size_bytes && plaintext.size() <= kKeepUploadBufferBytes)
             task->plaintext.assign(plaintext.begin(), plaintext.end());
-
-        struct Unqueue final : concurrency::Task {
-            std::shared_ptr<ThumbnailTask> inner;
-            void operator()() override {
-                (*inner)();
-                std::scoped_lock lock(queuedMutex);
-                queued.erase(inner->dedupeKey);
-            }
-        };
-        auto wrapped = std::make_shared<Unqueue>();
         wrapped->inner = std::move(task);
 
-        const auto pool = concurrency::ThreadPoolManager::instance().thumbPool();
-        if (!pool) {
-            std::scoped_lock lock(queuedMutex);
-            queued.erase(key);
-            return;
-        }
-        pool->submit(wrapped);
+        if (const auto pool = concurrency::ThreadPoolManager::instance().thumbPool())
+            (void)pool->submit(std::move(wrapped));
     } catch (const std::exception& e) {
         log::Registry::thumb()->error("[Render] Failed to enqueue thumbnails: {}", e.what());
     }
