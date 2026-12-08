@@ -46,9 +46,9 @@ udev `/usr/lib/udev/rules.d/60-vaulthalla-tpm.rules` (only one; `dh_installudev`
 No static libs or headers ship (`debian/not-installed` satisfies `dh_missing --fail-missing`).
 `vh setup nginx --certbot-dns-cloudflare <credentials>` installs `/etc/letsencrypt/renewal-hooks/deploy/vaulthalla-nginx-reload.sh`.
 
-`debian/control`: Depends `adduser nodejs openssl fuse3 gpg python3 vaulthalla-archive-keyring`. `vaulthalla-price-bot`
-(#547: the server runs it as a supervised child) becomes a hard Depends once it is published in the repository; no
-maintainer script starts, stops or configures it (`test_maintainer_scripts_leave_the_price_bot_alone`). `nodejs` stays unversioned: Next 16 wants
+`debian/control`: Depends `adduser nodejs openssl fuse3 gpg python3 vaulthalla-archive-keyring vaulthalla-price-bot`
+(the last since #547 change 4: the server runs it as a supervised child; no maintainer script starts, stops or
+configures it, `test_depends_include_price_bot_and_maintainer_scripts_leave_it_alone`). `nodejs` stays unversioned: Next 16 wants
 >= 20.9, but noble ships 18.19. Recommends: `postgresql nginx swtpm swtpm-tools certbot python3-certbot-nginx
 python3-certbot-dns-cloudflare vaulthalla-preview-media`. Suggests: `vaulthalla-preview-cad`. Build-Depends mirror `core/meson.build` pkg-config deps (verified with
 `dpkg-checkbuilddeps` on the dev VM; the CI image `ci/Containerfile` must carry the same packages).

@@ -2453,7 +2453,7 @@ stage "Copy And Delete")
   its state (`managedPriceBotUnavailableReason`).
 - **The node's own price bot** (#547 change 4, `PriceBotSupervisor.hpp`, `PriceBotHost.hpp`, `PriceBotService.hpp`,
   `NodePublisherKey.hpp`): runtime service `PriceBotSupervisor` (after `PriceCatalogService`) runs
-  `/usr/bin/vaulthalla-price-bot run` (Debian package `vaulthalla-price-bot`; its side is the price bot
+  `/usr/bin/vaulthalla-price-bot run` (Debian package `vaulthalla-price-bot`, a hard Depends; its side is the price bot
   repo's `docs/runtime-contract.md`, contract 1) as a child while `pricing.enabled`, a policy is chosen and
   `nodeHasPricedUpstream()`; stopped otherwise; an install or upgrade never starts it. `PriceBotSupervisor` is a pure
   state machine (injected `PriceBotHost`, explicit `now`): `contract` checked once per executable identity (dev, inode,

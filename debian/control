@@ -57,6 +57,7 @@ Depends:
  gpg,
  python3,
  vaulthalla-archive-keyring,
+ vaulthalla-price-bot,
  ${shlibs:Depends},
  ${misc:Depends}
 Recommends:
