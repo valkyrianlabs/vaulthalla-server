@@ -75,7 +75,7 @@ Who may set what, on the CLI and in the web console alike:
 
 ## Catalog Freshness
 
-Price estimates depend on pricing catalog data. Policy options can control catalog freshness:
+Price estimates depend on the signed price catalog the server fetches once a day ([Pricing And Storage Rates](/reference/configuration#pricing-and-storage-rates)). A catalog is current for 72 hours from publication; after that it is stale, and estimates from it are marked STALE. Policy options decide what a policy does with a stale catalog (`--max-catalog-age` is in seconds since publication):
 
 ```bash
 vh pricing budget set-global \
@@ -85,7 +85,7 @@ vh pricing budget set-global \
   --max-catalog-age 43200
 ```
 
-Use stricter catalog verification for enforcement policies when stale pricing would be unacceptable.
+Every catalog the server uses has a verified signature; there is no unverified catalog to allow. Leave out `--allow-stale-catalog` on enforcement policies when stale pricing would be unacceptable.
 
 ## Status And Ledger
 

@@ -85,7 +85,7 @@ a service after 500ms. Start order:
 
 ```
 FUSE → IdentityWatcher → SyncController → UpstreamEventService → DBJanitor → VaultRetentionService →
-LogRotationService → StatsSnapshotService → OperatorEmailService → ConnectionLifecycleManager → ProtocolService →
+PriceCatalogService → LogRotationService → StatsSnapshotService → OperatorEmailService → ConnectionLifecycleManager → ProtocolService →
 DeviceServer → CloudRelayService → S3GatewayService (+ ShellServer)
 ```
 
@@ -2430,15 +2430,33 @@ stage "Copy And Delete")
 - Rationale history: `history/stats-dashboard.md`.
 
 **S3 pricing / cost estimates** (`core/{include,src}/storage/s3/pricing/`)
-- Prices come from the **price bot**, a separate repo (`github.com/valkyrianlabs/vaulthalla-price-bot`, checked out at
-  `/srv/vaulthalla-price-bot`, DB `vaulthalla_price_bot` on dev-db). It fetches official provider pricing, normalizes it,
-  and publishes **Ed25519-signed** artifacts (`price-bot publish` / `mirror-artifacts`), served under `/v1/artifacts/`.
-- Core `PriceBotClient` fetches `/v1/artifacts/manifest.json` plus the artifacts, verifies signatures with libsodium
-  (`verifyEd25519Pem`), and caches under `<backing path>/price-cache`. `PriceCatalogStore` tries the primary source,
-  then `fallback_artifact_base_urls`. `PriceEstimate` feeds price budgets (`091`–`094_s3_price_*.sql`).
-- Config: `pricing.storage_rates_api` (`base_url: https://storage-rates-api.vaulthalla.cloud`,
-  `remote_refresh_enabled: false` in the shipped config, `fail_open: true`, 12h cache/refresh). A local dev price bot
-  runs on `127.0.0.1:36933`.
+- Prices come from the **price bot**, a separate repo (`github.com/valkyrianlabs/vaulthalla-price-bot`, C++ since the
+  #547 port; Python reference tagged). It fetches official provider pricing, normalizes it, and publishes static
+  **Ed25519-signed** artifacts: `manifest.json` (+`.sig`) and `profiles/<provider>/<region>/<class>.json` (+`.sig`),
+  each profile with `expires_at` (publish + 72 h) and `provenance.{retrieved_at, latest_attempt.{status,
+  failing_since}}`. No `full_catalog`, `schemas` or POST endpoints. Hosted at `https://storage-rates-api.vaulthalla.cloud`
+  (`/v1/artifacts/...`), republished every 24 h even when a provider's fetch fails (its last good profile, marked failed).
+- Core (#547 phase 4): `PriceCatalogStore` holds the verified catalog in memory, mirrored under
+  `<backing path>/price-cache/artifacts` (written by `fs::ops::writeFileAtomic`, manifest last) and re-verified when
+  loaded. Lookups (`getProfile`) never touch the network; a miss is remembered (`wantedTargets`) and wakes
+  `PriceCatalogService` (runtime service, own thread), which runs `PriceCatalogRefresher::tick`: fetch only when due
+  (catalog 24 h old, or within 12 h of a needed profile's expiry, or a listed needed profile missing), never while backing
+  off (5 min doubling to 6 h after a failed or fruitless fetch), and only the manifest plus the profiles of the node's
+  S3 upstreams (`upstreamPriceTargets` over the CloudEngines) and wanted targets. No upstream or
+  `fetch_enabled: false` → zero requests. One process-wide store: `sharedPriceCatalog()` (rebuilt when
+  `pricing.storage_rates_api` changes); `estimatePlannedS3Sync` and `recovery::cost::lookupProfile` use it.
+- Trust (`PriceCatalogTrust`): keys pinned in `core/src/storage/s3/pricing/PinnedKeys.cpp` (base64 SPKI lines), or only
+  `signature_public_key_path` when set (self-hosted). Empty set → fail closed (no request, lookups say why). Every
+  artifact verified (`verifyPriceArtifact`, OpenSSL EVP Ed25519) and profiles hash-checked against the manifest. No
+  warning-only mode, no TOFU (`/v1/public-key` is never read). `PriceCatalogPinnedKeys.TheShippedSetIsNotEmpty` guards
+  the list.
+- Expiry: past `expires_at` (or none stated) → `stale` with `stale_reason` "the price catalog expired at …"; figures are
+  still given. A profile whose `latest_attempt` failed adds a note "<provider> prices last confirmed <retrieved_at>…".
+  Both go into the estimate's unknowns (stale note first) and the recovery report's catalog note. `catalog_age_seconds`
+  counts from the manifest's `generated_at`.
+- Config: `pricing.storage_rates_api` = `fetch_enabled` (true), `base_url`, `timeout_ms`, `signature_public_key_path`,
+  `fallback_artifact_base_urls` (mirrors, same trust). The settings JSON still carries the protocol-v1 members
+  (`remote_refresh_enabled` = fetch_enabled, the rest fixed values), ignored on input.
 - Profile resolution (`PriceProfileResolver`): AWS → `aws-s3/<key region>/{standard,standard-ia}`, R2 →
   `cloudflare-r2/global/{standard,infrequent-access}`, Backblaze B2 → `backblaze-b2/global/standard` (#547: B2 is a
   generic provider profile with no `costProfileId`, so the key's provider names it; Overdrive is never assumed).
@@ -2450,8 +2468,8 @@ stage "Copy And Delete")
   `summary: {open_count, worst_severity|null}` over every OPEN (unacknowledged, unexpired) alert the caller can see,
   from one `GROUP BY vault_id` aggregate (`PriceBudgetService::summarizeOpenNotifications`) filtered by the same vault
   visibility as the rows, so it never depends on `limit` (#172). The console bell reads its badge from it.
-- Invariant: never trust unsigned or unverified price artifacts. Estimates are guidance and `fail_open`; enforcement modes act on
-  them, so a pricing outage must not wedge sync.
+- Invariant: never trust unsigned or unverified price artifacts. Estimates are guidance (an unavailable one never blocks
+  work); enforcement modes act on them, so a pricing outage must not wedge sync.
 
 **S3 cost safety** (sync + S3 gateway + remote-only reads)
 - Request budgets (LIST/HEAD/GET/PUT/COPY/DELETE/bytes) and price budgets (`off|report|warn|enforce`,

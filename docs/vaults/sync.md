@@ -148,7 +148,7 @@ Default dry-run is local-index-only. It reads local state and the local remote i
 | Option | Type | Default | Summary |
 | --- | --- | --- | --- |
 | `--refresh-index`, `--refresh-remote-index` | `flag` | | Refresh the remote index first. Use it only when you intentionally allow S3 work. |
-| `--refresh-pricing` | `flag` | | Refresh the price catalog before estimating. |
+| `--refresh-pricing` | `flag` | | Ask for a price catalog fetch in the background now. The dry-run prices from the catalog already cached. |
 | `--no-pricing` | `flag` | | Skip price estimates. |
 
 Dry-run output is the safest way to compare request budgets, price budgets, and planned body downloads before real sync work starts.
