@@ -236,6 +236,24 @@ TEST(PriceCatalogPinnedKeys, TheShippedSetIsNotEmpty) {
         << "no hosted price catalog key is pinned: every node would refuse the hosted catalog";
 }
 
+// A manifest the hosted price bot published on 2026-12-08, as served: the pinned set must verify it, so a typo in a
+// pinned key (or dropping the key production signs with) fails here and not on every node.
+TEST(PriceCatalogPinnedKeys, TheShippedSetVerifiesWhatTheHostedBotPublished) {
+    const auto sample = std::filesystem::path(VH_TEST_ASSETS_DIR) / "pricing" / "hosted-sample";
+    const auto manifest = readFile(sample / "manifest.json");
+    const auto signature = readFile(sample / "manifest.json.sig");
+    ASSERT_FALSE(manifest.empty());
+    ASSERT_FALSE(signature.empty());
+
+    const auto trust = pricing::priceCatalogTrustFor(config::StorageRatesApiConfig{}, pricing::pinnedPriceCatalogKeys());
+    std::string error;
+    EXPECT_TRUE(pricing::verifyPriceArtifact(trust, manifest, signature, error)) << error;
+
+    auto tampered = manifest;
+    tampered.back() = tampered.back() == '}' ? ' ' : '}';
+    EXPECT_FALSE(pricing::verifyPriceArtifact(trust, tampered, signature, error));
+}
+
 // ---- expiry and provenance -----------------------------------------------------------------------------------------
 
 TEST(PriceCatalog, AnExpiredCatalogIsStaleWithTheReason) {

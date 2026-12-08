@@ -12,6 +12,7 @@ namespace vh::storage::s3::pricing {
 // signed by it any more. With no entry the hosted source is refused (fail closed), and PriceCatalogPinnedKeys fails.
 std::span<const std::string_view> pinnedPriceCatalogKeys() {
     static const std::vector<std::string_view> keys{
+        "MCowBQYDK2VwAyEA3V23Tj9xc0SVd5kqgF+Rm6Q4EeVhlTUm2AeRCfrxIhc=",  // hosted price bot, pinned 2026-12-08
     };
     return keys;
 }
