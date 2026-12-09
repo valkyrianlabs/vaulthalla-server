@@ -19,11 +19,14 @@ import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 // Pending and purged-with-key deletions (#162); only for accounts that may delete vaults.
 const DeletedVaults = dynamic(() => import('@/features/vaults/DeletedVaults'), { ssr: false })
+// Opaque vaults hosted here as ciphertext only (#553): read-outs for super admins; in no other list.
+const HostedOpaqueVaults = dynamic(() => import('@/features/vaults/opaque/HostedOpaqueVaults'), { ssr: false })
 
 export const VaultsPage = () => {
   const vaults = useVaultList()
   const canCreate = useCan(VAULT_CREATE)
   const canRemove = useCan(VAULT_REMOVE)
+  const isSuperAdmin = useCan({ superAdmin: true })
   const credentials = useCredentials()
   const { names } = useUserNames()
   const storage = useStorageOverview()
@@ -159,6 +162,7 @@ export const VaultsPage = () => {
         }
       </QueryState>
       {canRemove ? <DeletedVaults /> : null}
+      {isSuperAdmin ? <HostedOpaqueVaults /> : null}
     </>
   )
 }

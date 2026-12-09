@@ -42,6 +42,11 @@ struct StorageBackendStats {
     std::uint64_t degradedVaultCount = 0;
     std::uint64_t errorVaultCount = 0;
     std::vector<StorageVaultBackendStats> vaults;
+    // The opaque vaults hosted here (#553): no engine, so not in `vaults`, but their ciphertext is on this server's
+    // disk. How many and the bytes they take, as recorded; set by snapshot() only (null for one vault, or when the
+    // database could not say).
+    std::optional<std::uint64_t> opaqueVaultCount;
+    std::optional<std::uint64_t> opaqueStorageBytes;
     std::uint64_t checkedAt = 0;
 
     static StorageBackendStats snapshot();

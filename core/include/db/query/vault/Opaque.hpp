@@ -53,6 +53,14 @@ public:
         uint64_t manifest_bytes{};
     };
     [[nodiscard]] static Usage usage(uint32_t vaultId);
+
+    // Every opaque vault together: how many, and their objects' and manifest generations' bytes.
+    struct Totals {
+        uint64_t vault_count{};
+        uint64_t object_bytes{};
+        uint64_t manifest_bytes{};
+    };
+    [[nodiscard]] static Totals totals();
 };
 
 }

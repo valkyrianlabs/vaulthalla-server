@@ -248,7 +248,13 @@ std::vector<WsModel> statsSystemModels() {
         {str("overall_status"), statsUint("vault_count_total"), statsUint("local_vault_count"),
          statsUint("s3_vault_count"), statsUint("active_vault_count"), statsUint("inactive_vault_count"),
          statsUint("degraded_vault_count"), statsUint("error_vault_count"),
-         objectArray("vaults", "StorageVaultBackendStats"), statsCheckedAt()}));
+         objectArray("vaults", "StorageVaultBackendStats"),
+         statsNullable(statsUint("opaque_vault_count")).desc(
+             "The opaque vaults hosted here (#553), which have no backend and are not in vaults. Null for one vault's "
+             "figures or when unknown."),
+         statsNullable(statsUint("opaque_storage_bytes")).desc(
+             "The bytes their objects and manifest generations take here, as recorded. Null as opaque_vault_count."),
+         statsCheckedAt()}));
 
     out.push_back(model("RetentionStats",
         "Retention (trash, sync events, audit log, cache) figures, one vault or the system (core/src/stats/model/"

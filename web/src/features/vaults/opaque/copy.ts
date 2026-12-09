@@ -1,0 +1,27 @@
+// Every sentence of the console's opaque vault view (#553): vaults this server hosts as ciphertext only, for a key owner
+// elsewhere. In one place so the working term "opaque vault" can be renamed in one pass (#555) and copy.test.ts can
+// hold it to what the server can do with one: show its read-outs and dump it. Pure (no React).
+
+export const OPAQUE_COPY = {
+  title: 'Opaque vaults',
+  description:
+    'Hosted here as ciphertext only, for a key owner elsewhere. This server holds no keys for them: it can show what they take and dump them, nothing else.',
+  dumpHint: 'To save one for its key owner, run this on the server:',
+  dumpCommandLabel: 'Copy dump command',
+
+  storage: 'Stored',
+  objects: 'Objects',
+  keyOwner: 'Key owner',
+  keyFingerprint: 'Key fingerprint',
+  lastGeneration: 'Last generation',
+  vaultUid: 'Vault uid',
+
+  objectCount: (objects: number, staged: number) =>
+    staged > 0 ? `${objects} (${staged} not in a manifest generation yet)` : String(objects),
+  noGeneration: 'None yet',
+  generation: (n: number, when: string) => `${n}, received ${when}`,
+  node: (id: string) => `Node ${id}`,
+} as const
+
+export const allCopy = (): string[] =>
+  Object.values(OPAQUE_COPY).flatMap(v => (typeof v === 'string' ? [v] : []))

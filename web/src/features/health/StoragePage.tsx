@@ -82,6 +82,8 @@ const StorageBody = ({ stats }: { stats: Raw }) => (
       <StatTile label="Degraded" value={int(stats.degraded_vault_count)} />
       <StatTile label="In error" value={int(stats.error_vault_count)} />
       <StatTile label="Local / S3" value={pair(stats.local_vault_count, stats.s3_vault_count)} />
+      {/* Opaque vaults (#553) have no backend, so no row below; their ciphertext is on this server's disk all the same. */}
+      <StatTile label="Opaque vaults" value={int(stats.opaque_vault_count)} hint={bytes(stats.opaque_storage_bytes) ?? undefined} />
     </StatGrid>
     <DataTable rows={list(stats.vaults)} columns={vaultColumns} rowKey={v => String(v.vault_id)} empty="No vaults are configured." />
     <p className="text-xs text-fg-subtle">Provider operation counts and latency are not instrumented yet.</p>

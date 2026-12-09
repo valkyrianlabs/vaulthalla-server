@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '84a8c1fbb89a490ac440dd421df02ae2ab3a3247c4cf27a81182e1c34cb1b48f'
+export const WS_CONTRACT_HASH = 'c1fa97e90e571ec5aa855f9b68723263ac8c2e8670c0a0e8108cc5900858964d'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '51cebb68c4d457c18ba8759efd1349d474bfce750f24e195b34972d0206568bd'
+export const WS_MODELS_HASH = 'b753af01e47c4391fa1d545be64cc7004ea74406e7bbca5cb0c9ce8e9902d48a'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1114,6 +1114,28 @@ export interface WsModels {
     accept_all: boolean
     keep_removed: boolean
     mirror_all: boolean
+  }
+  /**
+   * One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).
+   */
+  'OpaqueVaultGeneration': { generation: number; parent_hash: string | null; hash: string; size: number; received_at: number }
+  /**
+   * Who holds an opaque vault's keys, as that owner stated it (vault::opaque::KeyOwner to_json).
+   */
+  'OpaqueVaultKeyOwner': { node_id: string; key_fingerprint: string }
+  /**
+   * Everything this server can say about an opaque vault it hosts (vault::opaque::Readout to_json).
+   */
+  'OpaqueVaultReadout': {
+    vault_id: number
+    vault_uid: string
+    display_name: string
+    key_owner: WsModels['OpaqueVaultKeyOwner']
+    storage_bytes: number
+    object_count: number
+    staged_count: number
+    last_generation: WsModels['OpaqueVaultGeneration'] | null
+    created_at: number
   }
   /**
    * Filesystem operation queue and share upload figures, one vault or the system
@@ -2394,6 +2416,8 @@ export interface WsModels {
     degraded_vault_count: number
     error_vault_count: number
     vaults: WsModels['StorageVaultBackendStats'][]
+    opaque_vault_count: number | null
+    opaque_storage_bytes: number | null
     checked_at: number
   }
   /**
@@ -11230,6 +11254,23 @@ export interface WsContract {
     }
   }
   /**
+   * One opaque vault's read-outs. Refused (not_found) when vault_id is not an opaque vault hosted here. Super
+   * admins only.
+   */
+  'vault.opaque.get': {
+    payload: { vault_id: number }
+    response: { opaque_vault: WsModels['OpaqueVaultReadout'] }
+  }
+  /**
+   * The opaque vaults this server hosts (ciphertext only, for a key owner elsewhere), each with its
+   * read-outs: display name, storage used, object count, key owner, last manifest generation. They are in no
+   * other vault list and every other vault command refuses one (opaque_vault). Super admins only.
+   */
+  'vault.opaque.list': {
+    payload: null
+    response: { opaque_vaults: WsModels['OpaqueVaultReadout'][] }
+  }
+  /**
    * Rebuild a vault on this instance from its bucket and the customer's recovery material (#371, spec 03 §6):
    * a recovery kit (its seed unwraps the vault's KEV1 envelopes) and/or a key export. A key version is
    * restored only when its original node's attestation verifies against an attestation key the material pins
@@ -11949,6 +11990,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.layout.cleanup',
   'vault.layout.migrate',
   'vault.layout.status',
+  'vault.opaque.get',
+  'vault.opaque.list',
   'vault.recover',
   'vault.recovery.disclosure',
   'vault.recovery.status',

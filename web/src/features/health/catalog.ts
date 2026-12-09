@@ -102,7 +102,7 @@ export const CATALOG: CatalogCard[] = [
     title: 'Storage backends',
     description: 'Local and S3 vault backends and free-space posture.',
     href: '/health/storage#storage-backend',
-    priority: ['vaults', 'problem', 'backend_errors', 'degraded', 'inactive', 'healthy', 'local', 's3', 'providers'],
+    priority: ['vaults', 'problem', 'backend_errors', 'degraded', 'inactive', 'healthy', 'local', 's3', 'opaque', 'opaque_bytes', 'providers'],
     visual: { kind: 'stack', keys: [['local', 'Local'], ['s3', 'S3'], ['inactive', 'Inactive']] },
   }),
   card({

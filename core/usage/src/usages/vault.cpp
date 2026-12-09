@@ -1565,6 +1565,69 @@ static std::shared_ptr<CommandUsage> vault_identity(const std::weak_ptr<CommandU
     return cmd;
 }
 
+// Opaque vaults (#553, epic #552): vaults this server hosts as ciphertext only, for a key owner elsewhere. Their
+// read-outs and the dump are all there is; every other command refuses one (exit 77, opaque_vault).
+static const auto opaqueVaultPos = Positional::WithAliases(
+    "vault", "The opaque vault's number on this server (vh vault opaque list)", {"vault", "id"},
+    contract::gen::pattern("{9}"));
+
+static std::shared_ptr<CommandUsage> opaque_list(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"list", "ls"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "List the opaque vaults this server hosts: each one's display name, storage used, object "
+                       "count, key owner and last manifest generation. This server holds no keys for them and can't "
+                       "read their contents. Super admins only.";
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault opaque list", "The opaque vaults hosted here."},
+                     {"vh vault opaque list --json", "The same, as JSON (ws vault.opaque.list's rows)."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> opaque_info(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"info", "show", "get"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "Show one opaque vault's read-outs: display name, the owner's vault uid, storage used, object "
+                       "count (and how many no manifest generation names yet), the key owner's node id and key "
+                       "fingerprint, and the last manifest generation with when it arrived. Super admins only.";
+    cmd->positionals = {opaqueVaultPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault opaque info 12", "The read-outs of opaque vault 12."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> opaque_dump(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"dump"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description =
+        "Stream the whole opaque vault as ciphertext to a local file (or - for stdout): one tar archive of every "
+        "object, every encrypted manifest generation and an index (vault.json) with their sizes and BLAKE2b-256 "
+        "hashes. Nothing is written on the server. Extracted, the archive plus the key owner's keys restores the vault "
+        "without this server; held bytes that no longer match their record are included as they are and marked "
+        "damaged in the index. Writes from the key owner wait while it runs. Super admins only, never an agent; "
+        "audited.";
+    cmd->positionals = {opaqueVaultPos, Positional::Alias("dest", "The local file to write, or - for stdout", "dest",
+                                                          contract::gen::constant("-"))};
+    cmd->examples = {{"vh vault opaque dump 12 ./vault-12.tar", "Save opaque vault 12 as ./vault-12.tar."},
+                     {"vh vault opaque dump 12 - | ssh backup 'cat > vault-12.tar'",
+                      "Stream it straight to another host."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> vault_opaque(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"opaque"};
+    cmd->description = "Opaque vaults: vaults this server hosts as ciphertext only, for a key owner elsewhere. It can "
+                       "show their read-outs and dump them; every other command refuses one.";
+    cmd->examples = {{"vh vault opaque list", "The opaque vaults hosted here."},
+                     {"vh vault opaque dump 12 ./vault-12.tar", "Save opaque vault 12 as ciphertext."}};
+    cmd->subcommands = {opaque_list(cmd->weak_from_this()), opaque_info(cmd->weak_from_this()),
+                        opaque_dump(cmd->weak_from_this())};
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"vault", "v"};
@@ -1594,6 +1657,7 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
     const auto recoveryCmd = recovery_book::vaultRecovery(cmd->weak_from_this());
     const auto readGrantCmd = read_grant(cmd->weak_from_this());
     const auto identityCmd = vault_identity(cmd->weak_from_this());
+    const auto opaqueCmd = vault_opaque(cmd->weak_from_this());
 
     // ---- helpers to pluck children by alias from a parent we just built ----
     auto findChild = [](const std::shared_ptr<CommandUsage>& parentCmd, std::string_view alias)
@@ -1752,7 +1816,8 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
         syncCmd,
         recoveryCmd,
         readGrantCmd,
-        identityCmd
+        identityCmd,
+        opaqueCmd
     };
 
     return cmd;

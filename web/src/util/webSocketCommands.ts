@@ -1198,6 +1198,10 @@ export interface WebSocketCommandMap {
   // A vault's identity check and its S3 gateway / share link allowances (features/vaults/identity).
   'vault.identity.status': WsContract['vault.identity.status']
   'vault.identity.set': WsContract['vault.identity.set']
+  // Opaque vaults hosted here as ciphertext only (#553; features/vaults/opaque): read-outs for super admins. The dump
+  // is CLI-only (`vh vault opaque dump`).
+  'vault.opaque.list': WsContract['vault.opaque.list']
+  'vault.opaque.get': WsContract['vault.opaque.get']
   'vault.keys.status': WsContract['vault.keys.status']
   'vault.keys.export': WsContract['vault.keys.export']
   'vault.keys.export.confirm': WsContract['vault.keys.export.confirm']

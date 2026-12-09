@@ -44,6 +44,7 @@ static CommandResult handle_vault(const CommandCall& call) {
     if (isVaultMatch("recovery", sub)) return handle_vault_recovery(subcall);
     if (isVaultMatch("read-grant", sub)) return handle_vault_read_grant(subcall);
     if (isVaultMatch("identity", sub)) return handle_vault_identity(subcall);
+    if (isVaultMatch("opaque", sub)) return handle_vault_opaque(subcall);
 
     return invalid(call.constructFullArgs(), "Unknown vault subcommand: '" + std::string(sub) + "'");
 }

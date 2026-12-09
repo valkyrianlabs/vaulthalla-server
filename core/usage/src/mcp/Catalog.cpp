@@ -89,6 +89,8 @@ const std::vector<Exclusion>& exclusions() {
         {{"teardown"}, "installation and lifecycle commands need root and a human at the terminal"},
         {{"fs", "get"}, "file bytes have no channel over MCP yet"},
         {{"fs", "put"}, "file bytes have no channel over MCP yet"},
+        {{"vault", "opaque", "dump"}, "what leaves an opaque vault is a person's decision (and file bytes have no "
+                                      "channel over MCP)"},
         // Client-side commands: they only mean something to the vh binary itself.
         {{"mcp"}, "this is the MCP server itself"},
         {{"skill"}, "agent setup is done by the human"},

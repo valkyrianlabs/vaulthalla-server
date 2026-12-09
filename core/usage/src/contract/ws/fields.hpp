@@ -95,5 +95,6 @@ std::vector<WsCommandUsage> mirrorLeaveCommands();
 std::vector<WsCommandUsage> mirrorRelinkCommands();
 std::vector<WsCommandUsage> vaultKeyCommands();
 std::vector<WsCommandUsage> lockboxCommands();
+std::vector<WsCommandUsage> opaqueVaultCommands();
 
 }

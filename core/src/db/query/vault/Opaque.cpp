@@ -229,4 +229,15 @@ Opaque::Usage Opaque::usage(const uint32_t vaultId) {
     });
 }
 
+Opaque::Totals Opaque::totals() {
+    return Transactions::exec("Opaque::totals", [](pqxx::work& txn) {
+        const auto row = txn.exec("SELECT (SELECT COUNT(*) FROM opaque_vault), "
+                                  "(SELECT COALESCE(SUM(size_bytes), 0) FROM opaque_object), "
+                                  "(SELECT COALESCE(SUM(size_bytes), 0) FROM opaque_manifest_generation)")
+                             .one_row();
+        return Totals{.vault_count = row[0].as<uint64_t>(), .object_bytes = row[1].as<uint64_t>(),
+                      .manifest_bytes = row[2].as<uint64_t>()};
+    });
+}
+
 }

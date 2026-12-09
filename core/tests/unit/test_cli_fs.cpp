@@ -134,6 +134,19 @@ TEST(CliTransferProtocol, TheClientPlansTheLocalSideLikeTheDaemonParses) {
     EXPECT_FALSE(tx::planLocal({"fs", "put", "42", "a", "/a", "-o", "x"}).error.empty());
     EXPECT_EQ(tx::planLocal({"fs", "ls", "42", "/"}).kind, Kind::None);
     EXPECT_EQ(tx::planLocal({"vault", "get", "42"}).kind, Kind::None);
+
+    // `vh vault opaque dump <vault> <dest|->` (#553): the archive is written by the client.
+    plan = tx::planLocal({"vault", "opaque", "dump", "12", "./vault-12.tar"});
+    EXPECT_EQ(plan.kind, Kind::Get);
+    EXPECT_EQ(plan.local, "./vault-12.tar");
+    EXPECT_TRUE(plan.error.empty());
+    plan = tx::planLocal({"v", "opaque", "dump", "12", "-"});
+    EXPECT_EQ(plan.kind, Kind::Get);
+    EXPECT_TRUE(plan.local.empty());
+    EXPECT_TRUE(plan.explicitStdout);
+    EXPECT_FALSE(tx::planLocal({"vault", "opaque", "dump", "12"}).error.empty());
+    EXPECT_EQ(tx::planLocal({"vault", "opaque", "list"}).kind, Kind::None);
+    EXPECT_EQ(tx::planLocal({"vault", "opaque", "info", "12"}).kind, Kind::None);
 }
 
 // ---------------------------------------------------------------------------------------- handlers, DB-backed ----

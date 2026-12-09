@@ -1,7 +1,8 @@
 #pragma once
 
-// `vh fs get` / `vh fs put`: file bytes over the CLI socket (#229). Header-only, so the `vh` client (built from
-// main/cli.cpp alone) and the daemon share one definition of the frames, the limits and the codec.
+// `vh fs get` / `vh fs put`: file bytes over the CLI socket (#229), also `vh mirror save` and `vh vault opaque dump`.
+// Header-only, so the `vh` client (built from main/cli.cpp alone) and the daemon share one definition of the frames,
+// the limits and the codec.
 //
 // The bytes ride in the socket's existing frames (4-byte big-endian length + JSON), never a second channel:
 //
@@ -158,6 +159,17 @@ namespace detail {
         for (std::size_t i = 2; i < argv.size(); ++i)
             if (!detail::isFlag(argv[i])) positionals.push_back(argv[i]);
         if (positionals.size() != 2) { plan.error = "usage: vh mirror save <id> <dest|->"; return plan; }
+        plan.explicitStdout = positionals[1] == "-";
+        plan.local = positionals[1] == "-" ? std::string{} : positionals[1];
+        return plan;
+    }
+    // `vh vault opaque dump <vault> <dest|->`: an opaque vault's archive, written by the client (#553).
+    if (argv.size() >= 3 && (argv[0] == "vault" || argv[0] == "v") && argv[1] == "opaque" && argv[2] == "dump") {
+        plan.kind = LocalPlan::Kind::Get;
+        std::vector<std::string> positionals;
+        for (std::size_t i = 3; i < argv.size(); ++i)
+            if (!detail::isFlag(argv[i])) positionals.push_back(argv[i]);
+        if (positionals.size() != 2) { plan.error = "usage: vh vault opaque dump <vault> <dest|->"; return plan; }
         plan.explicitStdout = positionals[1] == "-";
         plan.local = positionals[1] == "-" ? std::string{} : positionals[1];
         return plan;
