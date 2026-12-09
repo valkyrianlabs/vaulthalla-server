@@ -71,7 +71,7 @@ std::string reasonText(const std::string& reason, const nlohmann::json& details)
         std::string who = "a Mac";
         if (details.is_object() && details.contains("name") && details["name"].is_string())
             who = "the Mac \"" + details["name"].get<std::string>() + "\"";
-        return who + " holds this vault (Desktop-only): a server can't join it; restore it to move it";
+        return who + " holds this vault and owns its keys: a server can't join it; restore it to move it";
     }
     if (reason == "unplaced") return "no server holds the vault: restore it (vh vault recover --from-cloud) instead of joining";
     if (reason == "replica_limit") {

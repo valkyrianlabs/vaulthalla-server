@@ -10,9 +10,9 @@
 #include <vector>
 
 // The gate of an opaque vault (#553, part of #552; .claude/context/opaque-vaults.md): a vault this node hosts as
-// ciphertext only, for a key owner elsewhere. It has no keys, no file tree, no engine; everything but its read-outs,
-// its dump and its owner's instructions (vault/opaque/Store.hpp) is refused with one typed refusal, `Refused` below
-// (code "opaque_vault"), which every surface maps the same way:
+// ciphertext only, for a key owner elsewhere. It has no usable keys, no file tree, no engine; everything but its
+// read-outs, its dump and its owner's instructions (vault/opaque/Store.hpp) is refused with one typed refusal,
+// `Refused` below (code "opaque_vault"), which every surface maps the same way:
 //
 //   ws      ERROR {code: "opaque_vault"} (the generic ops::Refused mapping, protocols/ws/core/Refusal.hpp)
 //   CLI     exit 77 (EX_NOPERM) with "<command>: opaque_vault: ..." (protocols/shell/Router.cpp)

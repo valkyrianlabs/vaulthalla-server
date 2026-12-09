@@ -1019,8 +1019,8 @@ share links bypass the identity check and are not recommended for protected vaul
 
 ## `vh vault opaque`
 
-An opaque vault is one this server hosts as ciphertext only, for a key owner elsewhere: it holds no keys for it and
-can't read its contents. All this server can do with one is show its read-outs and dump it; every other command
+An opaque vault is one this server hosts as ciphertext only, for a key owner elsewhere: it holds no usable keys for it
+and can't read its contents. All this server can do with one is show its read-outs and dump it; every other command
 refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins only. Accepting
 an opaque copy a linked server offers (`vh mirror opaque accept`, see [vh mirror](/cli/mirror#vh-mirror-opaque))
 creates one here; it holds what its key owner publishes to it (after every change there): the vault's encrypted

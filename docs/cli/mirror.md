@@ -62,7 +62,7 @@ for what each state means and the way out.
 | `switch` | `<vault>` |  | write | Move a mirrored vault's core role to the other server by agreement, asked on either server: the core stops taking changes (the vault is read-only on both servers for moments), the mirror applies its last change with the same digest and nothing pending, then the roles swap in the next term. |
 | `takeover` | `<vault>` |  | write | On a mirror whose core is gone or cannot be reached: take over as the vault's core. |
 | `relink` | `<vault>` | `reconnect` | write | Mirror a vault again with a linked server that holds it too since a mirror between them ended (detached, the core ended it or the servers were unlinked, an old core rejoining or forked after a take over), and resolve how the two trees drifted. |
-| `opaque` |  |  |  | Opaque copies: a linked server holds one of this server's vaults as ciphertext only, with no keys, names or paths. |
+| `opaque` |  |  |  | Opaque copies: a linked server holds one of this server's vaults as ciphertext only, with no usable keys, names or paths. |
 
 ## `vh mirror add`
 
@@ -274,7 +274,7 @@ for what each state means and the way out.
 ## `vh mirror opaque`
 
 An opaque copy is one of this server's vaults held by a linked server as ciphertext only: the other server would hold
-its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, and never its keys, file
+its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, and no usable keys, file
 names or paths. This server stays the vault's key owner. The vault's owner, a super admin, or an admin whose role holds
 "Offer vaults as opaque copies" (`admin.mirror.offer_opaque`) with the right to edit the vault and assign its vault
 roles offers it; a super admin on the other server accepts or declines. Nothing accepts an opaque copy on its own.
@@ -305,7 +305,7 @@ offered a keyed mirror of it too (`opaque_already_held`).
 ::docs-table[vh mirror opaque]{#vh-mirror-opaque-commands kind="commands" from="cli:mirror opaque" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
-| `offer` | `<vault>` |  | write | Offer one of this server's vaults to a linked server as an opaque copy: it will hold the vault's ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. |
+| `offer` | `<vault>` |  | write | Offer one of this server's vaults to a linked server as an opaque copy: it will hold the vault's ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, and no usable keys, names or paths. |
 | `cancel` | `<link>` |  | destructive | On the core: end an opaque copy offer the other server has not accepted yet; it goes there too once that server is told. |
 | `end` | `<link>` |  | destructive | On the core: end an accepted opaque copy, whatever state its publishing is in (current, behind or failed, a copy that rolled back or diverged included) and whether or not its vault still exists. |
 | `remove` | `<link>` | `rm` | destructive | On the server that holds an opaque copy: delete it and everything of it, whatever its state (linked, ended and kept, or left behind by an unlink). |

@@ -161,10 +161,10 @@ meson.override_dependency('nlohmann_json',
     declare_dependency(include_directories: include_directories('vendor'), version: '3.12.0'))
 vl_keykit_dep = dependency('vl-keykit', version: '>=0.5.0', fallback: ['vl-keykit', 'vl_keykit_dep'])
 
-# The vault format (VHF1, object keys, the encrypted manifest: Valkyrian Labs, AGPL-3.0-or-later; shared with the
-# Desktop-only engine and the portal's reader; design/core/vault-format-library.md), statically linked from the commit
-# pinned in subprojects/vl-vaultfmt.wrap, whose tarball is committed under subprojects/packagecache/ like vl-keykit's.
-# It builds against the vl-keykit and the vendored nlohmann/json above. Its golden vectors are the ones in
+# The vault format (VHF1, object keys, the encrypted manifest: Valkyrian Labs, AGPL-3.0-or-later; shared with
+# Desktop's vault engine and the portal's reader; design/core/vault-format-library.md), statically linked from the
+# commit pinned in subprojects/vl-vaultfmt.wrap, whose tarball is committed under subprojects/packagecache/ like
+# vl-keykit's. It builds against the vl-keykit and the vendored nlohmann/json above. Its golden vectors are the ones in
 # design/encryption/vectors/ (test_vaultfmt_vectors checks the copy). Fuzzed in its own CI.
 vl_vaultfmt_dep = dependency('vl-vaultfmt', version: '>=0.4.0', fallback: ['vl-vaultfmt', 'vl_vaultfmt_dep'])
 

@@ -1630,8 +1630,8 @@ static std::shared_ptr<CommandUsage> opaque_list(const std::weak_ptr<CommandUsag
     cmd->aliases = {"list", "ls"};
     cmd->effect = CommandEffect::Read;
     cmd->description = "List the opaque vaults this server hosts: each one's display name, storage used, object "
-                       "count, key owner and last manifest generation. This server holds no keys for them and can't "
-                       "read their contents. Super admins only.";
+                       "count, key owner and last manifest generation. This server holds no usable keys for them and "
+                       "can't read their contents. Super admins only.";
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh vault opaque list", "The opaque vaults hosted here."},
                      {"vh vault opaque list --json", "The same, as JSON (ws vault.opaque.list's rows)."}};

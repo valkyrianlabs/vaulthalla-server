@@ -55,7 +55,8 @@ test('vaults are listed by name, then number', () => {
 })
 
 test('the copy promises read-outs and the dump, nothing a keyless server cannot do', () => {
-  assert.match(OPAQUE_COPY.description, /holds no keys/)
+  assert.match(OPAQUE_COPY.description, /holds no usable keys/)
+  for (const text of allCopy()) assert.doesNotMatch(text, /sealed vault/i, 'the superseded term')
   for (const text of allCopy()) {
     assert.doesNotMatch(text, /\b(open|browse|preview|share|decrypt|restore|delete|remove)\b/i, text)
   }
