@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <utility>
 
 namespace vh::db::query::fs {
@@ -35,15 +37,55 @@ Change changeFrom(const pqxx::row_ref row) {
 
 }
 
+namespace change_log_observer {
+
+std::mutex& mutex() {
+    static std::mutex m;
+    return m;
+}
+std::shared_ptr<const ChangeLog::Observer>& current() {
+    static std::shared_ptr<const ChangeLog::Observer> o;
+    return o;
+}
+
+}
+
+void ChangeLog::setObserver(Observer observer) {
+    std::scoped_lock lock(change_log_observer::mutex());
+    change_log_observer::current() =
+        observer ? std::make_shared<const Observer>(std::move(observer)) : std::shared_ptr<const Observer>{};
+}
+
+bool ChangeLog::hasObserver() {
+    std::scoped_lock lock(change_log_observer::mutex());
+    return static_cast<bool>(change_log_observer::current());
+}
+
+void ChangeLog::notifyResealed(const uint32_t vaultId) {
+    std::shared_ptr<const Observer> observer;
+    {
+        std::scoped_lock lock(change_log_observer::mutex());
+        observer = change_log_observer::current();
+    }
+    if (!observer) return;
+    Sequenced s;
+    s.vaults.push_back({.vault_id = vaultId, .revision = 0});
+    (*observer)(s);
+}
+
 Sequenced ChangeLog::sequence() {
     Sequenced out;
     std::map<uint32_t, uint64_t> vaults;
     for (;;) {
         // The revision row's lock serializes sequencers; READ COMMITTED gives each statement a snapshot taken after it.
         const auto batch = Transactions::exec("fs::ChangeLog::sequence", [&](pqxx::work& txn) -> uint64_t {
-            // Nothing pending (the common case for a poller): no row lock taken, nothing written.
-            if (!txn.exec("SELECT EXISTS (SELECT 1 FROM fs_change_log WHERE revision IS NULL)").one_field().as<bool>()) {
-                out.revision = txn.exec("SELECT rev FROM fs_change_revision WHERE id = 1").one_field().as<uint64_t>();
+            // Nothing pending (the common case for a poller): one statement (the revision row by its key and an EXISTS
+            // on the pending rows' partial index), no row lock taken, nothing written.
+            const auto idle = txn.exec("SELECT rev, EXISTS (SELECT 1 FROM fs_change_log WHERE revision IS NULL) "
+                                       "FROM fs_change_revision WHERE id = 1")
+                                  .one_row();
+            if (!idle[1].as<bool>()) {
+                out.revision = idle[0].as<uint64_t>();
                 return 0;
             }
             const auto base = txn.exec("SELECT rev FROM fs_change_revision WHERE id = 1 FOR UPDATE").one_field().as<uint64_t>();
@@ -78,6 +120,14 @@ Sequenced ChangeLog::sequence() {
     out.vaults.reserve(vaults.size());
     for (const auto& [vaultId, revision] : vaults) out.vaults.push_back({.vault_id = vaultId, .revision = revision});
     std::ranges::sort(out.resets, {}, &Sequenced::Reset::revision);
+    if (out.numbered > 0) {
+        std::shared_ptr<const Observer> observer;
+        {
+            std::scoped_lock lock(change_log_observer::mutex());
+            observer = change_log_observer::current();
+        }
+        if (observer) (*observer)(out);
+    }
     return out;
 }
 

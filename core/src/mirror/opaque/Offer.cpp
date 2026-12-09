@@ -2,6 +2,7 @@
 
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Wire.hpp"
 
 #include "audit/Trail.hpp"
@@ -428,6 +429,7 @@ json answerReceived(const vh::peer::Record& from, const json& payload) {
                                    {"reason", moved->reason ? json(*moved->reason) : json(nullptr)}}},
                       fmt::format("[opaque mirror] linked server {} {} the opaque copy of vault {}", peerLabel(from),
                                   decision == "accepted" ? "accepted" : "declined", moved->vault_id.value_or(0)));
+    if (moved && moved->state == "linked") PublishService::instance()->linksChanged();   // its first publish
     const auto now = moved ? *moved : *L::byId(found->id);
     return wire::reply(wire::kAnswer, {{"state", now.state}});
 }

@@ -123,11 +123,16 @@ std::size_t ChangeNotifier::sessionCount() const {
 }
 
 void ChangeNotifier::tick() {
+    bool subscribed = false;
     {
         std::scoped_lock lock(mutex_);
-        if (subscriptions_.empty()) return;
+        subscribed = !subscriptions_.empty();
     }
+    // The journal's in-process observer (the opaque copies' publisher) wakes on what a pass numbers, so the journal
+    // is sequenced while one is set even with nobody subscribed.
+    if (!subscribed && !db::query::fs::ChangeLog::hasObserver()) return;
     apply(db::query::fs::ChangeLog::sequence());
+    if (!subscribed) return;
     const auto now = std::chrono::steady_clock::now();
     const bool all = now >= nextRevalidate_;
     if (all) nextRevalidate_ = now + kRevalidateInterval;

@@ -1,10 +1,11 @@
-# Opaque copies: the offer handshake, the object lane and the publisher (#554 slices B+C, D and E, epic #552)
+# Opaque copies: the offer handshake, the object lane and the publisher (#554 slices B+C, D, E and E2, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
 handshake: after it, an accepted offer leaves an **empty** opaque vault on the host and a `linked` row on both servers.
 Slice D adds the object lane the bytes travel on ("The object lane" below); slice E the publisher that sends them ("The
-publisher"). Plan of record: the last comment on #554 (slices A to H).
+publisher"); slice E2 the service that runs it after every change ("The publisher service"). Plan of record: the last
+comment on #554 (slices A to H).
 
 ## Tables (migration 186)
 
@@ -201,18 +202,27 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   (`peer.opaque.delete`, 1000 a message).
 - **Refusals and states** (`opaque_link_publish`): never (`nothing_published` when the chain is empty) | publishing |
   current | behind (`host_busy` with `not_before` = now + Retry-After: not asked again before it, no wait or spin;
-  `peer_link_down`; `host_unreachable`; `content_changed`) | failed (`legacy_content`, `opaque_bucket_only_files`, `opaque_keys_unavailable`,
-  `opaque_not_linked`, `host_chain_diverged`, `generation_refused` after 3 re-reads, `object_conflict`, `host_refused`,
-  `publish_error`). A refused generation (out_of_order, conflict, stale, not staged) re-reads the host's head and
-  objects and retries from there; replay counts as committed. The real lane holds one `peer::Transfers` Background slot
+  `peer_link_down`; `host_unreachable`; `content_changed`; `generation_refused`: refused again after one re-read;
+  `publish_error`: this server could not publish; `opaque_keys_unavailable`: no engine or keys loaded yet) | failed
+  (needs a person, never retried on its own: `legacy_content`, `opaque_bucket_only_files`, `opaque_not_linked`,
+  `peer_revoked` (the peer row revoked here, or the lane's 403 `peer_revoked`), `host_copy_missing` (the wire's or the
+  lane's `not_found`: the host removed the copy, or holds none for our key), `host_chain_diverged`, `object_conflict`,
+  `host_refused`). `publisher::retried(reason)` is the one list; `finish` turns any stop into behind or failed by it
+  and stamps `behind_since` (migration 188) when the copy stops being current, clearing it when current. A refused
+  generation (out_of_order, conflict, stale, not staged) re-reads the host's head and objects and retries from there
+  once per call (`kRereads` = 1), then backs off (the service); replay counts as committed. The real lane holds one `peer::Transfers` Background slot
   for the delivery and gives each request its own deadline (`LinkLane`).
 - **Surfaces:** `ops::opaque_mirrors::sync(actor, ref, background)` (the offer's rule; `opaque_not_linked` for a row not
-  accepted), CLI `vh mirror opaque sync <link>` (waits; prints the row with its publish lines), ws `mirror.opaque.sync`
-  (runs on a `peer::Transfers::spawn` thread, `publishInBackground`, answering the row with publish state
-  publishing), `toJson` `publish` (`publisher::statusJson`, model `OpaqueCopyPublish`: state, reason, detail,
-  generation, chain_generation, published_at, objects/bytes sent and held, retention, incomplete_through, not_before,
-  history "not_included"), `vh mirror opaque info` text, the console panel's publish line and Sync now
-  (`features/mirrors/opaque`). `checkVault` (offer) refuses `opaque_bucket_only_files` too.
+  accepted; through `PublishService::active()->syncNow` while the service runs, else as below), CLI
+  `vh mirror opaque sync <link>` (waits; prints the row with its publish lines), ws `mirror.opaque.sync` (the service's
+  syncNow without waiting, or without it a `peer::Transfers::spawn` thread, `publishInBackground`; answers the row with
+  publish state publishing), `toJson` `publish` (`publisher::statusJson`, model `OpaqueCopyPublish`: state, reason,
+  detail, generation, chain_generation, published_at, objects/bytes sent and held, retention, incomplete_through,
+  not_before, next_attempt_at (behind only), attempts, behind_since, history "not_included"), `vh mirror opaque info`
+  text (the next attempt line, or "not retried on its own" for failed), the console panel's publish line, next
+  attempt, last error, the failed note and Sync now (`features/mirrors/opaque`, sentences in `copy.ts`). `checkVault`
+  (offer) refuses `opaque_bucket_only_files` too. `publishChain(vault, links, now)` is the chain step alone (a refusal
+  recorded on each given link not being delivered, `try_lock` on its delivery mutex); `publish` = it + `deliver`.
 - Tests: `OpaquePublisherDbTest.*` (`test_opaque_publisher_db.cpp`: both ends in one database, the wire seam to
   `Hosted.hpp` and the lane seam (`setLaneForTesting`) to the lane's handler functions via
   `tests/helpers/opaque_lane.hpp`, uids mapped; create/overwrite/rename/delete/empty/3 MiB in chunks byte for byte,
@@ -223,17 +233,85 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   `OpaqueMirrorWire.ThePublishersInstructionsCarryOnlyIdsNumbersAndHashes`,
   `SqlDeployerHistoryDb.OpaquePublisherMigration187IsAdditiveAndIdempotent`.
 
+
+## The publisher service (#554 slice E2)
+
+`mirror/opaque/PublishService.hpp`, runtime service `OpaqueCopyPublisher` (after MirrorFollower; stopped before it and
+before PeerLinks, whose transfer threads its jobs run on). After a vault with accepted copies changes, publishes it to
+each copy without anyone syncing.
+
+- **Woken by the journal**, no polling of its own: `db::query::fs::ChangeLog::setObserver` (one in-process observer of
+  every sequencing pass that numbered something, whoever ran it: the ws change push, the janitor, `fs.changes.list`)
+  is set by the running daemon instance while this server has accepted copies; `protocols::ws::ChangeNotifier::tick`
+  sequences while an observer is set even with no session subscribed (250 ms, a cheap read when nothing is pending).
+  The encrypted-upstream publisher is *not* woken that way: it is `sync::Controller`'s Cloud pass, scheduled by
+  `requestSync` from ops/upload paths (2 s quiet, 30 s cap, `kWriteQuiet`/`kWriteMaxDelay`) and its periodic
+  interval; FUSE writes reach it only through the periodic pass. The journal covers every write path (FUSE seal,
+  uploads, ws, sync downloads, keyed-mirror apply) but not key rotation re-encryption (not journaled, migration 170).
+  Re-seals the journal does not record reach the same observer through `ChangeLog::notifyResealed(vault)` (a pass
+  naming the vault at revision 0; no client is told): a key rotation pass that re-sealed anything
+  (`sync::rotation::PassDeps::resealed`, wired by `rotation::passDeps`, which `sync::Local` uses), and at start the
+  sidecar recovery and the at-rest repair (`Local::repairAtRestOnce`). Paths that rewrite stored files, as checked
+  against the files trigger (migrations 115, 170: a new IV under the same key version is journaled, a new IV with a new
+  key version or a content hash under `vh.key_rotation` is not): format conversion and the layout migration re-seal
+  under the same key version (journaled); cache hydration (`CloudRemoteRead`) can record a remote generation with
+  another key version unjournaled, but only for cache vaults, which copies refuse (`opaque_bucket_only_files`). One
+  publish per settle: the notification goes through the debounce.
+- **Link up** (`peer::LinkService::setLinkUpObserver`, called from `adopt` when a hello's connection is kept; set and
+  cleared with the journal observer): each copy on that server that is behind for `peer_link_down` or
+  `host_unreachable` is due at once (a busy host's `not_before` holds), its count kept; at most one such retry until a
+  scheduled attempt has run (`wake_used`), so a flapping link costs at most twice the normal schedule.
+  The loop otherwise sleeps until the next due time; the accepted rows are read at start, on `linksChanged()` (an
+  offer accepted on the core, `answerReceived`) and every 5 min. Idle sequencing cost: `ChangeLog::sequence()` with
+  nothing pending is one statement in one transaction (the revision row by key plus `EXISTS` on the pending rows'
+  partial index), every 250 ms while the observer is set.
+- **Schedule** (`PublishPolicy`): a change makes the vault due 2 s later, later changes move it up to 30 s after the
+  first (sync::Controller's window). One chain publish per vault at a time; one delivery per link at a time; a link's
+  delivery waits while its vault's chain publishes; links are delivered independently (each job on a
+  `peer::Transfers::spawn` thread), so a slow or down peer holds back no other. A chain publish may run while another
+  link of the vault is being delivered; a link whose delivery overlapped a fresh generation (`chain_moved`, or the
+  report's `chain_head` past its head) is delivered again at once.
+- **Retries:** a retried reason backs off `backoff(n)` = min(cap, 30 s * 2^(n-1)) less up to a quarter by jitter
+  (`[0.75, 1)` of it from the injected random; 23, 45, 90, 180, 360, 675 s at jitter 0; cap 15 min), never before a
+  busy host's `not_before`; `content_changed` owes the vault a new chain publish after 2 s for the first 3 in a row,
+  then backs off; a chain refusal that is retried (`opaque_keys_unavailable`, `publish_error`) owes the vault after
+  the backoff. A failed reason (needs a person) stops the link (`needs_person`) until a manual sync. A success
+  (current, or never: nothing to publish) resets the count. The count and the next attempt are on the row
+  (`opaque_link_publish.attempts`, `next_attempt_at`, migration 188; only `OpaqueLinkPublish::schedule` writes them).
+- **Start:** every link is new to the service, so every vault with copies publishes its chain at once (an unchanged
+  vault commits nothing), and each copy that lacks the head or is not current is delivered (busy hosts' Retry-After
+  holds; the persisted backoff does not delay a restart; the count carries on). A failed row stays stopped.
+- **Manual sync** (`syncNow(link, wait)`): clears needs_person, marks the link forced (backoff skipped), owes the vault
+  a chain publish now and marks the row publishing; while the link is being delivered nothing new starts until that
+  delivery ends, then the chain and the link run once more. `wait`: until a delivery that started after the call
+  ended (or the chain was refused, or the service stopped). The CLI waits; ws does not.
+- **Injected** (`PublishService(backend, clock, random, runner, policy)`): `PublishBackend` (the daemon's
+  `databaseBackend()`: `OpaqueLinks`, `publisher::publishChain|deliver|markPublishing`, `OpaqueLinkPublish::schedule`),
+  the clock (seconds), jitter, the runner. Tests drive `tick()` by hand; only the running daemon instance sets the
+  journal observer; `setActiveForTesting` routes `ops::opaque_mirrors::sync` to a test instance.
+- **Health:** `system.storage.opaque_copy_behind` (`.claude/context/health-findings.md`): failed copies at once as an
+  error, copies behind more than 24 h as a warning.
+- **Tests:** `OpaquePublishServiceTest.*` and `OpaqueCopyBehindFinding.*` (`test_opaque_publish_service.cpp`, DB-free:
+  fake backend, clock, jitter 0, inline or queued runner: resume on start, one debounced publish, burst and cap, two
+  copies one down, a slow copy, each failure class's exact schedule, needs-person classes never retried, no spin over
+  a simulated day, manual sync during a publish / on a failed copy / past a backoff, a link coming up and a flapping
+  link, the observers' lifecycle, the finding; `OpaquePublishServiceThread.*` starts and stops the real thread);
+  `OpaquePublisherDbTest.TheService*` and `.ACopyBehindForADay*` (`test_opaque_publisher_db.cpp`: the database backend
+  through the wire and lane seams, woken by `ChangeLog::sequence` through `ChangeNotifier::tick`, the capture check
+  over everything sent; a key rotation published once though not journaled; the journal sequenced only while there
+  are copies); `SqlDeployerHistoryDb.OpaquePublisherRetryMigration188IsAdditiveAndIdempotent`.
+
 ## Not built (later slices of #554)
 
-Publishing in the background after changes (a service woken like the encrypted-upstream publisher; E2), recovery and
-replay detection (F), removing an
+Recovery and replay detection, the chain check on link-up (F), removing an
 accepted copy, link teardown, adoption after a re-pair, vault deletion's remove-or-keep (G), the console's offer dialog
 and user guide (H).
 
 ## Known limits
 
 - The object lane makes one connection per request (Connection: close), as the keyed sealed lane does, so every object
-  costs a TLS handshake; not measured yet.
+  costs a TLS handshake. Measured in the fake (2026-12-09): a first publish of 1,000 small files made 1,002 lane
+  requests, so 1,002 TLS connections (1,000 contents, 1 segment, 1 generation), plus 3 instructions on the link's ws.
 - A generation's introduced-ids list is at most 32 MiB (about a million ids): the publisher introduces the rest of a
   larger upload in later generations, so those objects stay staged on the host until then.
 - A copy catching up gets intermediate generations whose content objects this server no longer holds (a file

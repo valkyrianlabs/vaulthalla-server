@@ -51,7 +51,7 @@ using json = nlohmann::json;
 
 constexpr std::chrono::seconds kWireTimeout{30};
 constexpr std::chrono::hours kRequestDeadline{2};   // one object's request; stalls end sooner (ioTimeout)
-constexpr unsigned kRereads = 3;                    // refusals re-read and retried per call
+constexpr unsigned kRereads = 1;                    // a refusal re-reads the head and retries once per call
 
 std::mutex& seamMutex() {
     static std::mutex m;
@@ -149,6 +149,9 @@ Answer ask(const OpaqueLink& link, const std::string_view command, const json& p
     const auto error = a->value("error", code);
     if (code == vh::vault::opaque::kBusy)
         return {std::nullopt, Stop{std::string(kBehind), std::string(kHostBusy), error}};
+    if (code == "not_found")   // the host answers alike for a copy it removed and one that is not ours
+        return {std::nullopt, Stop{std::string(kFailed), std::string(kCopyMissing),
+                                   fmt::format("{}: the server holds no copy of this vault for this server", command)}};
     return {std::nullopt, Stop{std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {}", command, error)}};
 }
 
@@ -334,6 +337,13 @@ private:
             case lane::Outcome::Conflict:
                 return {std::string(kFailed), std::string(kObjectConflict),
                         what + ": the copy holds that id with other facts"};
+            case lane::Outcome::Refused:
+                if (r.code == "not_found")
+                    return {std::string(kFailed), std::string(kCopyMissing),
+                            what + ": the server holds no copy of this vault for this server"};
+                if (r.code == "peer_revoked")
+                    return {std::string(kFailed), std::string(kPeerRevoked), what + ": the server revoked this link"};
+                return {std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {} {}", what, r.code, r.error)};
             default:
                 return {std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {} {}", what, r.code, r.error)};
         }
@@ -530,22 +540,33 @@ private:
     bool skipped_{false};   // the generation being sent names an object the copy goes without
 };
 
-void finish(Report& report, const std::optional<Stop>& stop) {
+// The state a stop leaves: never stays never; otherwise behind when the reason is retried, failed when it needs a person.
+// behind_since is stamped when the copy stops being current and cleared when it is current again.
+void finish(Report& report, const std::optional<Stop>& stop, const std::time_t now) {
     auto& s = report.state;
     if (!stop) {
         s.state = std::string(kCurrent);
         s.reason.reset();
         s.detail.reset();
         s.not_before.reset();
+        s.behind_since.reset();
     } else {
-        s.state = stop->state;
-        s.reason = stop->reason == "reread" ? std::string(kGenerationRefused) : stop->reason;
+        const auto reason = stop->reason == "reread" ? std::string(kGenerationRefused) : stop->reason;
+        s.state = stop->state == kNever ? std::string(kNever) : std::string(retried(reason) ? kBehind : kFailed);
+        s.reason = reason;
         s.detail = stop->detail;
         s.not_before = stop->not_before;
+        if (s.state == kNever) s.behind_since.reset();
+        else if (!s.behind_since) s.behind_since = now;
     }
     P::save(s);
 }
 
+}
+
+bool retried(const std::string_view reason) {
+    return reason == kHostBusy || reason == kLinkDown || reason == kHostUnreachable || reason == kContentChanged ||
+           reason == kGenerationRefused || reason == kPublishError || reason == chain::kKeysUnavailable;
 }
 
 void setLaneForTesting(LaneFactory factory) {
@@ -574,18 +595,23 @@ Report deliver(const OpaqueLink& link, const std::time_t now) {
     std::scoped_lock lock(*mutex);
     report.state = P::get(link.id);
     const auto peer = link.vault_id ? db::query::peer::Peers::byId(link.peer_id) : std::nullopt;
-    if (link.side != "core" || link.state != "linked" || !link.vault_id || !peer || peer->revoked()) {
-        finish(report, Stop{std::string(kFailed), std::string(kNotLinked),
-                            "this is not an accepted opaque copy of a vault here"});
+    if (peer && peer->revoked() && link.side == "core" && link.state == "linked") {
+        finish(report, Stop{std::string(kFailed), std::string(kPeerRevoked), "the link to the server was revoked"}, now);
         return report;
     }
+    if (link.side != "core" || link.state != "linked" || !link.vault_id || !peer) {
+        finish(report, Stop{std::string(kFailed), std::string(kNotLinked),
+                            "this is not an accepted opaque copy of a vault here"}, now);
+        return report;
+    }
+    report.chain_head = C::head(*link.vault_id);
     if (report.state.not_before && now < *report.state.not_before) {   // a busy host's Retry-After: not asked again
         finish(report, Stop{std::string(kBehind), std::string(kHostBusy),
-                            report.state.detail.value_or("the copy is busy"), report.state.not_before});
+                            report.state.detail.value_or("the copy is busy"), report.state.not_before}, now);
         return report;
     }
     if (!wire::transport().upSince || !wire::transport().upSince(link.peer_id)) {
-        finish(report, Stop{std::string(kBehind), std::string(kLinkDown), "the link to the server is down"});
+        finish(report, Stop{std::string(kBehind), std::string(kLinkDown), "the link to the server is down"}, now);
         return report;
     }
     // The real lane takes one of the link's transfer slots for the whole delivery, as every peer transfer does.
@@ -595,13 +621,14 @@ Report deliver(const OpaqueLink& link, const std::time_t now) {
                                           std::chrono::steady_clock::now() + std::chrono::seconds(60));
         if (!slot) {
             finish(report, Stop{std::string(kBehind), std::string(kHostUnreachable),
-                                "no transfer slot to the server came free"});
+                                "no transfer slot to the server came free"}, now);
             return report;
         }
     }
     std::optional<Stop> stop;
     try {
         report.state.state = std::string(kPublishing);
+        if (!report.state.behind_since) report.state.behind_since = now;
         P::save(report.state);
         Delivery d(link, *peer, report, now);
         stop = d.run();
@@ -610,7 +637,8 @@ Report deliver(const OpaqueLink& link, const std::time_t now) {
                                      link.vault_id.value_or(0), e.what());
         stop = Stop{std::string(kFailed), std::string(kPublishError), e.what()};
     }
-    finish(report, stop);
+    finish(report, stop, now);
+    report.chain_head = C::head(*link.vault_id);
     try {
         chain::prune(*link.vault_id);
     } catch (const std::exception& e) {
@@ -619,25 +647,61 @@ Report deliver(const OpaqueLink& link, const std::time_t now) {
     return report;
 }
 
+ChainReport publishChain(const uint32_t vaultId, const std::vector<OpaqueLink>& links, const std::time_t now) {
+    using namespace opaque_publisher_detail;
+    ChainReport out;
+    std::optional<Stop> stop;
+    try {
+        const auto p = chain::publish(vaultId);
+        out.head = p.head;
+        out.fresh = p.fresh;
+        return out;
+    } catch (const ops::Refused& e) {
+        stop = Stop{std::string(kFailed), e.code, e.what()};
+    } catch (const std::exception& e) {
+        log::Registry::sync()->error("[opaque] Vault {}: the opaque chain could not be published: {}", vaultId, e.what());
+        stop = Stop{std::string(kFailed), std::string(kPublishError), e.what()};
+    }
+    out.refused = stop->reason;
+    try {
+        out.head = C::head(vaultId);
+    } catch (const std::exception&) {
+    }
+    for (const auto& link : links) {
+        // A link being delivered right now records its own outcome; the refusal reaches it at the next publish.
+        const auto mutex = linkMutex(link.id);
+        std::unique_lock lock(*mutex, std::try_to_lock);
+        if (!lock.owns_lock()) continue;
+        Report report;
+        report.state = P::get(link.id);
+        finish(report, stop, now);
+    }
+    return out;
+}
+
+void markPublishing(const uint32_t linkId, const std::time_t now) {
+    using namespace opaque_publisher_detail;
+    const auto mutex = linkMutex(linkId);
+    std::unique_lock lock(*mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return;   // a delivery is under way: it is publishing already
+    auto s = P::get(linkId);
+    s.state = std::string(kPublishing);
+    if (!s.behind_since) s.behind_since = now;
+    P::save(s);
+}
+
 Report publish(const OpaqueLink& link, const std::time_t now) {
     using namespace opaque_publisher_detail;
     bool fresh = false;
     if (link.side == "core" && link.state == "linked" && link.vault_id) {
-        try {
-            fresh = chain::publish(*link.vault_id).fresh;
-        } catch (const ops::Refused& e) {
+        const auto c = publishChain(*link.vault_id, {link}, now);
+        if (c.refused) {
             Report report;
             report.state = P::get(link.id);
-            finish(report, Stop{std::string(kFailed), e.code, e.what()});
-            return report;
-        } catch (const std::exception& e) {
-            log::Registry::sync()->error("[opaque] Vault {}: the opaque chain could not be published: {}",
-                                         *link.vault_id, e.what());
-            Report report;
-            report.state = P::get(link.id);
-            finish(report, Stop{std::string(kFailed), std::string(kPublishError), e.what()});
+            report.chain_head = c.head;
             return report;
         }
+        fresh = c.fresh;
     }
     auto report = deliver(link, now);
     report.chain_published = fresh;
@@ -657,9 +721,7 @@ bool publishInBackground(const OpaqueLink& link) {
     }
     const auto links = vh::peer::linkService();
     if (!links || links->transfers().stopping()) return false;
-    auto state = P::get(link.id);
-    state.state = std::string(kPublishing);
-    P::save(state);
+    markPublishing(link.id, std::time(nullptr));
     return links->transfers().spawn([link] { (void)publish(link, std::time(nullptr)); });
 }
 
@@ -689,6 +751,9 @@ nlohmann::json statusJson(const OpaqueLink& link, const db::query::mirror::LinkP
             {"retention", s.retention_sent.value_or(link.retention)},
             {"incomplete_through", opt(s.incomplete_through)},
             {"not_before", time(s.not_before)},
+            {"next_attempt_at", s.state == kBehind ? time(s.next_attempt_at) : json(nullptr)},
+            {"attempts", s.attempts},
+            {"behind_since", time(s.behind_since)},
             {"history", "not_included"}};
 }
 

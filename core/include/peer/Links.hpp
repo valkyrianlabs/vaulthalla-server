@@ -143,6 +143,13 @@ public:
     // A row changed (linked, endpoints): look again now instead of at the next tick.
     void wake();
 
+    // One in-process observer of a link coming up: a peer.hello answered or received and its connection kept (either
+    // end dialled). The opaque copies' publisher retries copies left behind by the link (mirror/opaque/PublishService).
+    // Called on the io thread outside this service's lock: it must not block. Empty clears it.
+    using LinkUpObserver = std::function<void(uint32_t peerId)>;
+    static void setLinkUpObserver(LinkUpObserver observer);
+    [[nodiscard]] static bool hasLinkUpObserver();
+
     // A request to a linked server over its kept connection (after peer.hello), waiting at most `timeout` for the
     // answer frame ({status, data, error}). For threads that may block: never this service's io threads, which deliver
     // the answer. nullopt when not connected, when the connection ended, or when no answer came in time.

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "db/query/mirror/OpaqueChain.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -144,6 +146,13 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
 
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);
+
+// system.storage.opaque_copy_behind (#554 slice E2): one finding per node listing the accepted opaque copies on this
+// server's core side that need attention (db::query::mirror::OpaqueLinkPublish::behindSince): each failed one (a reason
+// that needs a person) at once, as an error; each only behind or publishing (still retried) once that has lasted more
+// than kOpaqueCopyBehindAfter, as a warning. Cleared once each is current again.
+inline constexpr std::chrono::hours kOpaqueCopyBehindAfter{24};
+void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::BehindLink>& links);
 
 // Health classes for this node's own price bot (#547 change 4), on the price catalog card, raised only while it is
 // needed and where it can run (never on macOS):

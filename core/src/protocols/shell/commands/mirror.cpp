@@ -817,6 +817,16 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
                            p["reason"].is_string() ? " (" + p["reason"].get<std::string>() + ")" : std::string());
         if (p["detail"].is_string() && state != "current") out += ": " + p["detail"].get<std::string>();
         out += "\n";
+        // The publisher service's schedule (#554 slice E2): when it tries again, or that it waits on a person.
+        if (p["next_attempt_at"].is_number())
+            out += fmt::format("  next attempt at {} ({} failed attempt(s) in a row{})\n",
+                               p["next_attempt_at"].get<int64_t>(), num(p["attempts"]),
+                               p["behind_since"].is_number()
+                                   ? fmt::format(", not current since {}", p["behind_since"].get<int64_t>())
+                                   : std::string());
+        else if (state == "failed")
+            out += fmt::format("  not retried on its own: vh mirror opaque sync {} tries again once the cause is fixed\n",
+                               l.id);
         out += fmt::format("  generation {} of {} sent{}; {} object(s), {} byte(s) sent; copy holds {} object(s), {} "
                            "byte(s); keeps {} generation(s)\n",
                            num(p["generation"]), num(p["chain_generation"]),
@@ -885,7 +895,8 @@ CommandResult handleOpaque(const CommandCall& call) {
                       [&](const opaque_mirrors::OpaqueLink& l) {
                           return fmt::format("Offered vault {} to linked server {} as an opaque copy (link {}, keep {} "
                                              "manifest generation(s)). A super admin there accepts or declines it "
-                                             "(vh mirror opaque info {}); once accepted, vh mirror opaque sync {} publishes to it.\n",
+                                             "(vh mirror opaque info {}); once accepted, this server publishes to it "
+                                             "(at once, then after every change; vh mirror opaque sync {} for now).\n",
                                              *vault, l.peer_id, l.id, l.retention, *vault, l.id);
                       });
     }

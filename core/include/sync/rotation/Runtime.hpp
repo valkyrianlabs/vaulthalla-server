@@ -3,7 +3,9 @@
 #include "sync/rotation/Rotation.hpp"
 #include "storage/Fwd.hpp"
 
+#include <functional>
 #include <memory>
+#include <vector>
 
 namespace vh::sync::rotation {
 
@@ -11,6 +13,13 @@ namespace vh::sync::rotation {
 // the fs cache (so FUSE decrypts with the committed IV), FUSE working copies (busy files are deferred) and, for
 // cloud vaults, the cloud engine (objects carry their own IV/version as metadata).
 [[nodiscard]] Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine);
+
+// The pass a sync pass runs for the vault (sync::Local): sidecar recovery, the files on an older key version, the
+// remote index for a cloud vault, finish, and `resealed` telling the journal's observer that the vault's ciphertext was
+// re-sealed (db::query::fs::ChangeLog::notifyResealed; rotation is not journaled). `rotateAll`: the daemon's runs the
+// files on the sync pool; tests run them inline.
+[[nodiscard]] PassDeps passDeps(const std::shared_ptr<storage::Engine>& engine, std::shared_ptr<const Deps> deps,
+                                std::function<BatchResult(const std::vector<FileSP>&)> rotateAll);
 
 // Resolves every `*.vh-rotate` sidecar under the vault's backing tree against the files table. Run at the start of
 // every rotation pass and once per vault per daemon start.

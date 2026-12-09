@@ -11,6 +11,7 @@
 #include "mirror/Sequencer.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/copy/Copy.hpp"
+#include "mirror/opaque/PublishService.hpp"
 #include "mirror/start/BackgroundContents.hpp"
 #include "mirror/start/Start.hpp"
 #include "rbac/Mirrored.hpp"
@@ -78,6 +79,7 @@ constexpr std::array kBaseStartOrder{
     "MirrorContents",
     "MirrorCopies",
     "MirrorFollower",
+    "OpaqueCopyPublisher",
     "CloudRelayService",
     "S3GatewayService"
 };
@@ -85,6 +87,7 @@ constexpr std::array kBaseStartOrder{
 constexpr std::array kBaseStopOrder{
     "S3GatewayService",
     "CloudRelayService",
+    "OpaqueCopyPublisher",
     "MirrorFollower",
     "MirrorCopies",
     "MirrorContents",
@@ -176,6 +179,7 @@ Manager::Manager()
     services_["MirrorStarter"] = vh::mirror::start::Service::instance();
     services_["MirrorContents"] = vh::mirror::start::BackgroundContents::instance();
     services_["MirrorCopies"] = vh::mirror::copy::Service::instance();
+    services_["OpaqueCopyPublisher"] = vh::mirror::opaque::PublishService::instance();
 
     // A test instance serves `vh` only on a private socket (VH_TEST_CLI_SOCKET), never the system one.
     if (!paths::testMode || paths::testCliSocket) {

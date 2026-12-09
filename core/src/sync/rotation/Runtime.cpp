@@ -3,6 +3,7 @@
 #include "fs/Filesystem.hpp"
 
 #include "crypto/util/encrypt.hpp"
+#include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/cache/Registry.hpp"
@@ -128,6 +129,25 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
     return remote;
 }
 
+}
+
+PassDeps passDeps(const std::shared_ptr<storage::Engine>& engine, std::shared_ptr<const Deps> deps,
+                  std::function<BatchResult(const std::vector<FileSP>&)> rotateAll) {
+    const auto em = engine->encryptionManager;
+    const auto vaultId = engine->vault->id;
+    PassDeps pass;
+    pass.inProgress = [em] { return em && em->rotation_in_progress(); };
+    pass.keyVersion = [em] { return em->get_key_version(); };
+    pass.recover = [engine, deps] { return recoverVault(engine, *deps); };
+    pass.pending = [vaultId](const unsigned int keyVersion) {
+        return db::query::fs::File::getFilesOlderThanKeyVersion(vaultId, keyVersion);
+    };
+    pass.rotateAll = std::move(rotateAll);
+    if (engine->type() == storage::StorageType::Cloud)
+        pass.reconcile = [engine, em] { reconcileRemoteIndex(engine, em->get_key_version()); };
+    pass.finish = [em] { em->finish_key_rotation(); };
+    pass.resealed = [vaultId] { db::query::fs::ChangeLog::notifyResealed(vaultId); };
+    return pass;
 }
 
 Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine) {

@@ -45,6 +45,10 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   host_unreachable: C.reasonUnreachable,
   nothing_published: C.reasonNothing,
   content_changed: C.reasonContentChanged,
+  generation_refused: C.reasonGenerationRefused,
+  publish_error: C.reasonPublishError,
+  host_copy_missing: C.reasonCopyMissing,
+  peer_revoked: C.reasonPeerRevoked,
 }
 // The sentence after the state: a known reason in words, any other as its code.
 export const publishReason = (p: Pick<OpaquePublish, 'reason'>): string | null =>
@@ -57,6 +61,14 @@ export const incompleteNote = (p: Pick<OpaquePublish, 'incomplete_through' | 'ge
       C.incompleteAll(p.incomplete_through)
     : C.incompleteFrom(p.incomplete_through)
 }
+// The publisher service's schedule (#554 slice E2): when it tries a copy that is behind again (null when nothing is
+// scheduled), the last error of one that is behind or failed, and whether it waits on a person (failed: never retried
+// until Sync now).
+export const nextAttemptOf = (p: Pick<OpaquePublish, 'state' | 'next_attempt_at'>): number | null =>
+  p.state === 'behind' ? (p.next_attempt_at ?? null) : null
+export const lastErrorOf = (p: Pick<OpaquePublish, 'state' | 'detail'>): string | null =>
+  (p.state === 'behind' || p.state === 'failed') && p.detail ? C.lastError(p.detail) : null
+export const waitsOnPerson = (p: Pick<OpaquePublish, 'state'>): boolean => p.state === 'failed'
 export const publishOf = (link: Pick<OpaqueLink, 'side' | 'state' | 'publish'>): OpaquePublish | null =>
   link.side === 'core' && link.state === 'linked' && link.publish ? link.publish : null
 

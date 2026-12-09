@@ -24,7 +24,9 @@
 //    dropped with one last event carrying "subscribed": false. A vault behind an identity check (auth/identity/Gate.hpp)
 //    is followed on RBAC alone, and each of its events goes out only to a session identity verified at that moment.
 //  - When: while any session is subscribed, the service sequences the journal every kPollInterval (a cheap read when
-//    nothing is pending) and turns what was numbered into events, so out-of-band writes are pushed too.
+//    nothing is pending) and turns what was numbered into events, so out-of-band writes are pushed too. It also
+//    sequences while the journal has an in-process observer (db::query::fs::ChangeLog::setObserver: the opaque copies'
+//    publisher, while this server has accepted copies), with or without a subscriber.
 //  - Backpressure: events are coalesced per session and vault (the newest revision wins) and held while the session
 //    has kMaxQueuedFrames or more frames waiting to be written, so a slow consumer costs at most one pending entry
 //    per subscribed vault (at most kMaxVaults) and never grows its write queue past the bound by events.

@@ -67,9 +67,14 @@ void checkOpaqueVaultModels(Checker& c) {
         linked,
         {.link_id = 4, .state = "behind", .reason = "host_busy", .detail = "generation 3: the copy is busy (a dump)",
          .head_generation = 2, .incomplete_through = 1, .retention_sent = 4, .reconciled = true, .objects_sent = 12, .bytes_sent = 40960,
-         .published_at = 1800000300, .not_before = 1800000330},
+         .published_at = 1800000300, .not_before = 1800000330, .behind_since = 1800000290, .attempts = 2,
+         .next_attempt_at = 1800000390},
         {.objects = 12, .bytes = 40960}, 3);
     c.check(busy, "OpaqueCopyPublish", "a copy behind a busy host");
+    EXPECT_EQ(busy.at("next_attempt_at"), 1800000390);
+    EXPECT_EQ(busy.at("attempts"), 2);
+    EXPECT_EQ(busy.at("behind_since"), 1800000290);
+    EXPECT_TRUE(never.at("next_attempt_at").is_null());
     auto withPublish = om::toJson(linked, peer);
     withPublish["publish"] = busy;
     c.check(withPublish, "OpaqueMirrorLink", "mirror.opaque.get links[] (core, linked, publishing)");

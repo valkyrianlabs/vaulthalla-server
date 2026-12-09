@@ -11,6 +11,7 @@
 #include "fs/model/file/Trashed.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/ops/file.hpp"
+#include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/File.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "fs/Filesystem.hpp"
@@ -409,16 +410,19 @@ void Local::repairAtRestOnce() const {
     }
 
     // Settle what an interrupted key rotation left behind (`<backing>.vh-rotate`) before anything reads those files.
+    bool resealed = false;
     if (engine->encryptionManager) {
         try {
-            (void)rotation::recoverVault(engine, rotation::runtimeDeps(engine));
+            resealed = rotation::recoverVault(engine, rotation::runtimeDeps(engine)).promoted > 0;
         } catch (const std::exception& e) {
             log::Registry::sync()->error("[FSTask] Key rotation sidecar recovery failed for vault '{}': {}",
                                          engine->vault->id, e.what());
         }
     }
 
-    (void)fs::Filesystem::repairAtRest(engine);
+    resealed = fs::Filesystem::repairAtRest(engine).encrypted > 0 || resealed;
+    // Neither is journaled (the plaintext did not change): the vault's opaque copies are told directly.
+    if (resealed) db::query::fs::ChangeLog::notifyResealed(engine->vault->id);
 }
 
 namespace {
@@ -466,20 +470,9 @@ void Local::handleVaultKeyRotation() {
 
         const auto vaultId = engine->vault->id;
         const auto deps = std::make_shared<const rotation::Deps>(rotation::runtimeDeps(engine));
-
-        rotation::PassDeps pass;
-        pass.inProgress = [&em] { return em->rotation_in_progress(); };
-        pass.keyVersion = [&em] { return em->get_key_version(); };
-        pass.recover = [this, &deps] { return rotation::recoverVault(engine, *deps); };
-        pass.pending = [vaultId](const unsigned int keyVersion) {
-            return db::query::fs::File::getFilesOlderThanKeyVersion(vaultId, keyVersion);
-        };
-        pass.rotateAll = [&deps](const std::vector<std::shared_ptr<File>>& files) {
+        const auto pass = rotation::passDeps(engine, deps, [deps](const std::vector<std::shared_ptr<File>>& files) {
             return rotateFilesOnSyncPool(deps, files);
-        };
-        if (engine->type() == StorageType::Cloud)
-            pass.reconcile = [this, &em] { rotation::reconcileRemoteIndex(engine, em->get_key_version()); };
-        pass.finish = [&em] { em->finish_key_rotation(); };
+        });
 
         const auto result = rotation::runPass(pass);
         if (result.status == rotation::PassStatus::Idle) return;

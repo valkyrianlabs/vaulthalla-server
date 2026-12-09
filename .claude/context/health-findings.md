@@ -23,6 +23,14 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.opaque_copy_behind`** (#554 slice E2, card `system.storage`, max severity error, notifies, remedy
+  `/linked-servers/mirrors#opaque-copies`): one per node listing every accepted opaque copy on this server's core side
+  (vault id, link id, and the reason of a failed one) that needs attention (`db::query::mirror::OpaqueLinkPublish::
+  behindSince`, `addOpaqueCopyBehindFinding`): every failed one (a reason that needs a person) at once, as an error;
+  every one only behind or publishing (still retried) once `opaque_link_publish.behind_since` (migration 188) is more
+  than `stats::model::kOpaqueCopyBehindAfter` (24 h, a constant, no config key) ago, as a warning. One finding, error
+  if any listed copy failed. Cleared when each is current again (`behind_since` NULL). Tests: `OpaqueCopyBehindFinding.*` (DB-free),
+  `OpaquePublisherDbTest.ACopyBehindForADayRaisesTheHealthFindingAndCurrentClearsIt`.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.

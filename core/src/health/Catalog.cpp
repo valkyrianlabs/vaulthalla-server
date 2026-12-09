@@ -31,6 +31,7 @@ constexpr auto kSpend = "/cost#spend";
 constexpr auto kCostAlerts = "/cost#budget-alerts";
 constexpr auto kOverrides = "/cost#overrides";
 constexpr auto kPricingSettings = "/settings#pricing";
+constexpr auto kMirrors = "/linked-servers/mirrors#opaque-copies";
 
 std::vector<FindingClass> build() {
     // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. A warning that
@@ -61,6 +62,10 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
             {open("Open storage", kStorage)}),
+        // #554 slice E2: accepted opaque copies (this server is the key owner) not current for more than a day; a
+        // warning while publishing is retried, an error once one waits on a person.
+        cls("system.storage.opaque_copy_behind", "system.storage", "An opaque copy has fallen behind", "error", true,
+            {open("Open mirrored vaults", kMirrors)}),
         cls("system.storage.no_vaults", "system.storage", "No vault storage is available", "warning", true,
             {open("Open storage", kStorage)}),
         cls("system.db.disconnected", "system.db", "The database is unreachable", "error", true,

@@ -396,8 +396,9 @@ std::shared_ptr<CommandUsage> mirrorAll(const std::weak_ptr<CommandUsage>& paren
 const auto linkPos = Positional::WithAliases("link", "The offer's or link's number here (vh mirror opaque list) or its uid",
                                              {"link"}, contract::gen::pattern("{9}"));
 
-const char* const kPublishNote = " An accepted copy gets the vault's ciphertext and encrypted manifest when it is synced "
-                               "(vh mirror opaque sync); version and snapshot history are not sent.";
+const char* const kPublishNote = " An accepted copy gets the vault's ciphertext and encrypted manifest in the background "
+                               "after every change, or at once with vh mirror opaque sync; version and snapshot history "
+                               "are not sent.";
 
 std::shared_ptr<CommandUsage> opaqueOffer(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
@@ -440,7 +441,9 @@ std::shared_ptr<CommandUsage> opaqueInfo(const std::weak_ptr<CommandUsage>& pare
     cmd->description = std::string("Show one vault's opaque copies on this server, its core: every offer and link, "
                                    "its state, what it states the other server holds, and for an accepted copy how "
                                    "publishing goes (never published, publishing, current, behind or failed with the "
-                                   "reason; the last generation sent and when; objects and bytes sent).") + kPublishNote;
+                                   "reason; the last generation sent and when; objects and bytes sent; when a copy "
+                                   "that is behind is tried again, or that a failed one waits on a person).") +
+                       kPublishNote;
     cmd->positionals = {vaultPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror opaque info 3", "Vault 3's opaque copies."}};
@@ -457,7 +460,9 @@ std::shared_ptr<CommandUsage> opaqueSync(const std::weak_ptr<CommandUsage>& pare
                        "to the vault's recovery recipients). The copy is told the retention, and objects no generation "
                        "it keeps names are deleted there. Only ids, sizes, hashes and ciphertext cross: no names, paths "
                        "or usable keys. A busy copy (being dumped) is left until it asks to be retried; a link that is "
-                       "down leaves it behind. Version and snapshot history are not sent. The same people as offer.";
+                       "down leaves it behind. Version and snapshot history are not sent. The publisher service does "
+                       "the same after every change; this runs it now (after a publish already under way, never beside "
+                       "it), skips its backoff and retries a failed copy. Waits until it ends. The same people as offer.";
     cmd->positionals = {linkPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror opaque sync 5", "Publish vault changes to opaque copy 5 now."}};

@@ -1,12 +1,12 @@
 // Every sentence of the console's opaque copies (#554): a vault offered to a linked server, which holds it as
 // ciphertext only. In one place so the working term "opaque copy" can be renamed in one pass (#555) and model.test.ts
-// can hold it to what is built: the offer handshake and publishing (sync now; no version or snapshot history). Pure
-// (no React).
+// can hold it to what is built: the offer handshake and publishing (in the background after changes, and sync now; no
+// version or snapshot history). Pure (no React).
 
 export const OPAQUE_MIRROR_COPY = {
   title: 'Opaque copies',
   description:
-    'A linked server holds a vault as ciphertext only: no keys, names or paths. The vault’s key owner offers it; a super admin on the other server accepts; the key owner then publishes the vault’s encrypted files and manifest to it.',
+    'A linked server holds a vault as ciphertext only: no keys, names or paths. The vault’s key owner offers it; a super admin on the other server accepts; the key owner then publishes the vault’s encrypted files and manifest to it, and again after every change.',
   pendingTitle: 'Opaque copies offered to this server',
   pendingDescription: 'A linked server asks this server to hold one of its vaults as ciphertext only. Nothing is accepted on its own.',
   linksTitle: 'Offers and links',
@@ -69,12 +69,20 @@ export const OPAQUE_MIRROR_COPY = {
   lastPublished: (when: string) => `last published ${when}`,
   sent: (objects: number, bytes: string) => `${objects} object${objects === 1 ? '' : 's'}, ${bytes} sent`,
   retryAfter: (when: string) => `retries ${when}`,
+  nextAttempt: (when: string, attempts: number) =>
+    `next attempt ${when}${attempts > 1 ? ` (${attempts} failed in a row)` : ''}`,
+  lastError: (detail: string) => `Last error: ${detail}`,
+  needsPerson: 'Not retried on its own: fix the cause, then Sync now.',
   history: 'Version and snapshot history are not included: the copy holds the vault’s current files only.',
   reasonHostBusy: 'the copy is busy (being dumped there)',
   reasonLinkDown: 'the link to the server is down',
   reasonUnreachable: 'the server did not answer',
   reasonNothing: 'nothing to publish yet',
-  reasonContentChanged: 'content changed while it was sent; sync again',
+  reasonContentChanged: 'content changed while it was sent; publishing again',
+  reasonGenerationRefused: 'the server refused a generation; retrying',
+  reasonPublishError: 'this server could not publish; retrying',
+  reasonCopyMissing: 'the server no longer holds the copy',
+  reasonPeerRevoked: 'the link to the server was revoked',
   incompleteFrom: (through: number) =>
     `Generations up to ${through} on the copy lack content this server no longer had when they were sent: only generation ${through + 1} and later are restorable in full from it.`,
   incompleteAll: (through: number) =>

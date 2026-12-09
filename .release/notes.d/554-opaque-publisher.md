@@ -9,6 +9,5 @@
   without them, and `info` says from which generation on the copy is restorable in full); it is told how many generations to keep, and objects none of those
   generations name are deleted there. `vh mirror opaque info <vault>` shows how publishing goes for each copy (never
   published, publishing, up to date, behind or failed, with the reason; the last generation sent and when; objects and
-  bytes sent). Version and snapshot history are not sent in this release, and publishing runs when you sync: nothing
-  publishes in the background yet. A vault with the cache sync strategy, whose files may exist only in its bucket, can't
+  bytes sent). Version and snapshot history are not sent in this release. A vault with the cache sync strategy, whose files may exist only in its bucket, can't
   be offered or published to an opaque copy (`opaque_bucket_only_files`).

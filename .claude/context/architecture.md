@@ -89,6 +89,9 @@ PriceCatalogService → PriceBotSupervisor → LogRotationService → StatsSnaps
 DeviceServer → CloudRelayService → S3GatewayService (+ ShellServer)
 ```
 
+The mirror services follow DeviceServer: PeerLinks → MirrorStarter → MirrorContents → MirrorCopies → MirrorFollower →
+OpaqueCopyPublisher (#554 slice E2, `.claude/context/opaque-mirror.md` "The publisher service"); `kBaseStartOrder` in
+`Manager.cpp` is the full list (the block above predates several services), and `vh status` lists every one.
 Stop order is the reverse, with the ShellServer stopped right after ProtocolService.
 ShellServer is not created in test mode (`paths::testMode`).
 

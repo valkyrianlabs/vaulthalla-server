@@ -15,17 +15,20 @@ import {
   incompleteNote,
   OPAQUE_READS,
   PUBLISH_TEXT,
+  lastErrorOf,
+  nextAttemptOf,
   publishOf,
   publishReason,
   serverName,
   sideSentence,
   STATE_TEXT,
+  waitsOnPerson,
   type OpaqueLink,
 } from './model'
 
 // Opaque copies (#554; ws mirror.opaque.*): the offers linked servers made this server (Accept or Decline, the boundary
 // stated) and the open offers and links on either side (Cancel for one this server made that is not accepted yet; for
-// an accepted copy this server is the key owner of, how publishing goes and Sync now). Offering is
+// an accepted copy this server is the key owner of, how publishing goes, when it is tried again and Sync now). Offering is
 // `vh mirror opaque offer` for now. Shown only while one is open. Every sentence is in copy.ts.
 const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
   const [error, setError] = useState<{ error: unknown; fallback: string } | null>(null)
@@ -78,6 +81,8 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
     const action = actionFor(l)
     const publish = publishOf(l)
     const reason = publish ? publishReason(publish) : null
+    const next = publish ? nextAttemptOf(publish) : null
+    const lastError = publish ? lastErrorOf(publish) : null
     return (
       <li className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0" data-testid="opaque-copy">
         <div className="min-w-0">
@@ -105,8 +110,14 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
                 {publish.generation != null ? <span className="tabular">{C.generation(publish.generation, publish.chain_generation)}</span> : null}
                 {publish.published_at != null ? <span>{C.lastPublished(formatRelative(publish.published_at))}</span> : null}
                 {publish.objects_sent ? <span className="tabular">{C.sent(publish.objects_sent, formatBytes(publish.bytes_sent))}</span> : null}
-                {publish.not_before != null ? <span>{C.retryAfter(formatRelative(publish.not_before))}</span> : null}
+                {next != null ?
+                  <span data-testid={`opaque-copy-next-${l.id}`}>{C.nextAttempt(formatRelative(next), publish.attempts)}</span>
+                : publish.not_before != null ?
+                  <span>{C.retryAfter(formatRelative(publish.not_before))}</span>
+                : null}
               </p>
+              {lastError ? <p className="mt-1 break-words text-xs text-fg-muted" data-testid={`opaque-copy-error-${l.id}`}>{lastError}</p> : null}
+              {waitsOnPerson(publish) ? <p className="mt-1 text-xs text-danger">{C.needsPerson}</p> : null}
               <p className="mt-1 text-xs text-fg-muted">{C.history}</p>
               {incompleteNote(publish) ? <p className="mt-1 text-xs text-warn" data-testid={`opaque-copy-incomplete-${l.id}`}>{incompleteNote(publish)}</p> : null}
             </>
