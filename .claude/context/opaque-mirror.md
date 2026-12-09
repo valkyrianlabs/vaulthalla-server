@@ -293,8 +293,11 @@ each copy without anyone syncing.
   `host_chain_diverged` verdict stops it as a failed reason does (`needs_person`, the count up, no next attempt).
   Then each copy on that server that is behind for `peer_link_down` or `host_unreachable` is due at once (a busy
   host's `not_before` holds), its count kept; at most one such retry until a scheduled attempt has run (`wake_used`),
-  so a flapping link costs at most twice the normal deliveries (and one check per link-up).
-  The loop otherwise sleeps until the next due time; the accepted rows are read at start, on `linksChanged()` (an
+  so a flapping link costs at most twice the normal deliveries (and one check per link-up). Each check logs one debug
+  line (`replay check on link-up: <verdict>`).
+  The loop otherwise sleeps until the next due time, and every job's end (chain, delivery, check) wakes it to look
+  again (before the two-daemon drill found it, a chain publish's or delivery's end only notified the loop without
+  waking it, so the copies it made due waited for the 5-minute refresh); the accepted rows are read at start, on `linksChanged()` (an
   offer accepted on the core, `answerReceived`) and every 5 min. Idle sequencing cost: `ChangeLog::sequence()` with
   nothing pending is one statement in one transaction (the revision row by key plus `EXISTS` on the pending rows'
   partial index), every 250 ms while the observer is set.
@@ -325,7 +328,9 @@ each copy without anyone syncing.
   journal observer; `setActiveForTesting` routes `ops::opaque_mirrors::sync` to a test instance.
 - **Health:** `system.storage.opaque_copy_behind` (`.claude/context/health-findings.md`): failed copies at once as an
   error, copies behind more than 24 h as a warning.
-- **Tests:** `OpaquePublishServiceTest.*` and `OpaqueCopyBehindFinding.*` (`test_opaque_publish_service.cpp`, DB-free:
+- **Tests:** `OpaquePublishServiceThread.AJobEndingWhileTheLoopWaitsStartsWhatItMadeDue` (the real loop, jobs on
+  their own threads: a chain's and a delivery's end start what they made due), `OpaquePublishServiceTest.*` and
+  `OpaqueCopyBehindFinding.*` (`test_opaque_publish_service.cpp`, DB-free:
   fake backend, clock, jitter 0, inline or queued runner: resume on start, one debounced publish, burst and cap, two
   copies one down, a slow copy, each failure class's exact schedule, needs-person classes never retried, no spin over
   a simulated day, manual sync during a publish / on a failed copy / past a backoff, a link coming up and a flapping
@@ -483,6 +488,25 @@ backend: the row failed, the record kept, nothing sent, the finding at once, a m
   restore, remove; who may and the step-ups; CLI, ws and models), `SqlDeployerHistoryDb.OpaqueTeardownMigration190*`,
   `OpaqueMirrorWire.*`, `PeerRouting.*`, `UsageContract.*`, `ContractModels.*`.
 
+## Proven on real daemons (`vhh drill opaque`, 2026-12-09)
+
+Two private daemons linked by the real pairing, over the real device listener, TLS 1.3 pin, link service and process
+restarts, plus a third that never linked (`.claude/context/testing.md`, "Opaque copy drill"). It showed, 49 checks in
+about 100 s with 300 files: an offer, its pending row with the boundary and the acceptance; the publisher service
+delivering a first copy about 4 s after the offer with no manual sync, the host holding exactly the objects the head
+names (301 contents for 301 non-empty files, none for the empty one, a segment and an envelope) and no file or folder
+name or content marker anywhere in its backing store, database dump or logs; the gate's `opaque_vault` (exit 77) for
+`vh fs ls|get` and `vh vault delete`; one lane connection per delivery or recovery (the first delivery 304 requests over
+1 connection, the whole run 1,236 requests over 7, nothing resent); changes as new generations on their own, objects
+past the copy's retention deleted there; a host killed and back (behind for a transport reason, current again, the
+replay check logged on link-up before the delivery); a host rolled back with its rows and directory gives
+`host_chain_rolled_back`, nothing sent, the finding and a manual sync still failed; end with remove and a new offer
+published afresh from generation 1; a dump recovered canonically on a server that never linked (the tree by content
+hash); a purge with the copy kept and a salvage recovery over the link on the owner's own server; the host's removal
+(`host_removed`, `opaque_copy_removed`); an unlink leaving the host's copy closed. Defect found and fixed: the service's
+loop slept through the wake-up of a finished job (above, "Link up"). Nothing the drill showed contradicts this record
+otherwise.
+
 ## Not built (later slices of #554)
 
 Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
@@ -494,7 +518,8 @@ built), the console's offer and recovery dialogs and user guide (H).
 - The object lane keeps one connection per delivery or recovery, up to the host's 1,000 requests a connection
   (`kMaxRequestsPerConnection`). Measured in the fake (2026-12-09, `HandlerTransport` applying the session's keep rule):
   a first publish of 1,000 small files made 1,002 lane requests (1,000 contents, 1 segment, 1 generation) over 2
-  connections, where it had made 1,002 (plus 3 instructions on the link's ws either way). An answer given before a
+  connections, where it had made 1,002 (plus 3 instructions on the link's ws either way). Between two real daemons
+  (`vhh drill opaque`, 2026-12-09): 304 requests over 1 connection for a first publish of 301 files, nothing resent. An answer given before a
   PUT's body (already_held, a refusal, a replayed generation) closes the connection, so each such answer costs the next
   request a new connection; a pause of more than 20 s between requests (hashing a large file,
   waiting on a ws instruction) costs one new connection. The keyed sealed lane still makes one connection per request.

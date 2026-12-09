@@ -1,8 +1,8 @@
 // The opaque copies' publisher service (#554 slice E2; mirror/opaque/PublishService.hpp), DB-free: its schedule against
 // a fake backend, an injected clock (a number the test moves), a fixed jitter and an inline or queued runner. No
-// threads, waits or timers. Covered: resume on start without a change, a change published once after the quiet period,
-// a burst capped at the window, two copies with one down, a slow copy holding back no other, the exact retry schedule
-// of each failure class (link down, busy host with Retry-After, refused generation, content changed, keys not loaded),
+// threads, waits or timers, but in OpaquePublishServiceThread.* (the real loop). Covered: resume on start without a
+// change, a change published once after the quiet period, a burst capped at the window, two copies with one down, a
+// slow copy holding back no other, the exact retry schedule of each failure class (link down, busy host with Retry-After, refused generation, content changed, keys not loaded),
 // the failures that need a person never retried, nothing spinning over a simulated day, a manual sync during a
 // publish, on a failed copy and past a backoff, a chain that moves during a delivery, and the health finding. Slice F:
 // a link coming up runs the replay check before any delivery; a host that rolled back stops that copy for a person.
@@ -25,8 +25,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -772,6 +774,62 @@ TEST(OpaquePublishServiceThread, StartsAndStopsPromptlyWithNothingDueAndWithACop
         EXPECT_FALSE(db::query::fs::ChangeLog::hasObserver());
         EXPECT_FALSE(vh::peer::LinkService::hasLinkUpObserver());
     }
+}
+
+// The real loop with jobs on threads of their own, as the daemon runs it (found by `vhh drill opaque`, 2026-12-09): a
+// chain publish that ends while the loop waits makes its copies due, and their delivery starts then, not at the next
+// 5-minute refresh. The same for a delivery that leaves the copy due again (the chain moved on meanwhile).
+TEST(OpaquePublishServiceThread, AJobEndingWhileTheLoopWaitsStartsWhatItMadeDue) {
+    struct Backend final : PublishBackend {
+        std::mutex m;
+        std::vector<std::string> calls;
+        std::promise<void> delivered, again;
+        int deliveries{0};
+        std::vector<PublishLink> links() override {
+            return {{.link_id = 1, .vault_id = 10, .peer_id = 100, .state = "never"}};
+        }
+        PublishChain publishChain(uint32_t, std::time_t) override {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));   // ends while the loop waits
+            std::scoped_lock lock(m);
+            calls.push_back("chain");
+            return {.head = 1, .fresh = true};
+        }
+        PublishDelivered deliver(uint32_t, std::time_t) override {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            std::scoped_lock lock(m);
+            calls.push_back("deliver");
+            // The first delivery finds the chain moved on (head 2): the copy is due again at once.
+            if (++deliveries == 1) {
+                delivered.set_value();
+                return {.state = "current", .head = 1, .chain_head = 2};
+            }
+            if (deliveries == 2) again.set_value();
+            return {.state = "current", .head = 2, .chain_head = 2};
+        }
+        PublishDelivered check(uint32_t, std::time_t) override { return {}; }
+        void schedule(uint32_t, uint32_t, std::optional<std::time_t>) override {}
+        void markPublishing(uint32_t, std::time_t) override {}
+    };
+    auto backend = std::make_shared<Backend>();
+    auto first = backend->delivered.get_future();
+    auto second = backend->again.get_future();
+    std::mutex threadsMutex;
+    std::vector<std::thread> threads;
+    const auto service = std::make_shared<PublishService>(
+        backend, [] { return kStart; }, [] { return 0.0; },
+        [&](std::function<void()> job) {
+            std::scoped_lock lock(threadsMutex);
+            threads.emplace_back(std::move(job));
+            return true;
+        });
+    service->start();
+    EXPECT_EQ(first.wait_for(std::chrono::seconds(10)), std::future_status::ready)
+        << "the chain's end made the copy due; the loop must not sleep until its refresh";
+    EXPECT_EQ(second.wait_for(std::chrono::seconds(10)), std::future_status::ready)
+        << "a delivery that left the copy behind the chain's head delivers again at once";
+    service->stop();
+    std::scoped_lock lock(threadsMutex);
+    for (auto& t : threads) t.join();
 }
 
 // ===================================================================================================== health finding
