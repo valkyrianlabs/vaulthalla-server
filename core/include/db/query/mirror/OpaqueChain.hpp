@@ -1,0 +1,135 @@
+#pragma once
+
+#include "crypto/id/ObjectUid.hpp"
+
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The key-owning core's side of its opaque copies (migration 187; mirror/opaque/Chain.hpp, Publisher.hpp): the vault's
+// one opaque manifest chain (its generations' sealed roots, the objects they name) and, per opaque link, what the
+// hosting server holds. Trusted primitives: callers authorize. Nothing here leaves this server by itself; what the
+// publisher sends is ids, sizes, hashes, numbers and the ciphertext.
+namespace vh::db::query::mirror {
+
+using ObjectId = vh::crypto::id::ObjectUid;
+
+struct ChainGeneration {
+    uint64_t generation{};
+    std::string root_sha256{};                // the manifest's own chain hash (a root's prev)
+    std::string hash{};                       // BLAKE2b-256 of the sealed root: what the host's parent_hash names
+    std::optional<std::string> parent_hash{};
+    uint64_t size{};
+    std::vector<uint8_t> bytes{};             // only when asked for
+    std::time_t published_at{};
+};
+
+enum class ChainObjectKind { Content, Segment, Envelope };
+[[nodiscard]] std::string to_string(ChainObjectKind kind);
+
+struct ChainObject {
+    ObjectId id{};
+    ChainObjectKind kind{ChainObjectKind::Content};
+    uint64_t size{};
+    std::optional<std::string> hash{};          // BLAKE2b-256 once computed
+    std::optional<std::string> generation{};    // content: the VHF1 salt, hex
+    std::optional<ObjectId> file_uid{};         // content: the file whose current generation it was
+    std::optional<uint64_t> first_generation{}, last_generation{};
+};
+
+// One object a newly committed generation names (recordNamed).
+struct NamedObject {
+    ObjectId id{};
+    ChainObjectKind kind{ChainObjectKind::Content};
+    uint64_t size{};
+    std::optional<std::string> generation{};
+    std::optional<ObjectId> file_uid{};
+};
+
+// The content object's backing file as the catalog has it now.
+struct ContentFile {
+    std::filesystem::path path{};
+    std::string generation_b64{};   // files.encryption_iv
+    uint64_t plaintext_size{};
+    uint32_t key_version{};         // files.encrypted_with_key_version
+};
+
+class OpaqueChain {
+public:
+    [[nodiscard]] static std::optional<uint64_t> head(uint32_t vaultId);
+    // An S3 vault whose sync strategy is cache: its files' bytes may exist only in the bucket.
+    [[nodiscard]] static bool bucketOnlyFiles(uint32_t vaultId);
+    [[nodiscard]] static std::optional<ChainGeneration> generation(uint32_t vaultId, uint64_t generation,
+                                                                   bool withBytes);
+    // The next generation: committed only while the head is `expectedHead` (nullopt: none yet), in one transaction
+    // under the chain row's lock; nullopt when the head moved. Its parent hash is the head's.
+    [[nodiscard]] static std::optional<ChainGeneration> commitRoot(uint32_t vaultId,
+                                                                   const std::optional<uint64_t>& expectedHead,
+                                                                   const std::vector<uint8_t>& bytes);
+    // A segment written for the next root (no generation names it until recordNamed).
+    static void stageSegment(uint32_t vaultId, const ObjectId& sid, const std::vector<uint8_t>& bytes);
+    [[nodiscard]] static std::optional<std::vector<uint8_t>> objectBytes(uint32_t vaultId, const ObjectId& id);
+    [[nodiscard]] static std::vector<ObjectId> segments(uint32_t vaultId);
+    static void removeObject(uint32_t vaultId, const ObjectId& id);
+    // `generation` names exactly `named`: new ones start at it, ones named again are named in the head, ones it no
+    // longer names end at generation - 1, staged segments it does not name go.
+    static void recordNamed(uint32_t vaultId, uint64_t generation, const std::vector<NamedObject>& named);
+    // The objects `generation` names that the link does not hold yet.
+    [[nodiscard]] static std::vector<ChainObject> missingFor(uint32_t vaultId, uint64_t generation, uint32_t linkId);
+    static void setObjectHash(uint32_t vaultId, const ObjectId& id, const std::string& hash);
+    static void setObjectBytes(uint32_t vaultId, const ObjectId& id, const std::vector<uint8_t>& bytes);
+    [[nodiscard]] static std::optional<ContentFile> contentFile(uint32_t vaultId, const ObjectId& fileUid);
+    // Drops the generations before `from` (never the head) and the objects no generation from `from` on names.
+    static void prune(uint32_t vaultId, uint64_t from);
+    // The oldest generation a linked core link of the vault may still need: per link with a head, the oldest the host
+    // can retain (head - retention + 1); the head when no link has one.
+    [[nodiscard]] static std::optional<uint64_t> keepFrom(uint32_t vaultId);
+};
+
+struct LinkPublish {
+    uint32_t link_id{};
+    std::string state{"never"};   // never | publishing | current | behind | failed
+    std::optional<std::string> reason{}, detail{};
+    std::optional<uint64_t> head_generation{};
+    // The newest generation the host holds that names objects it was not sent (nullopt: every one it holds is whole).
+    std::optional<uint64_t> incomplete_through{};
+    std::optional<uint32_t> retention_sent{};
+    bool reconciled{false};
+    uint64_t objects_sent{}, bytes_sent{};
+    std::optional<std::time_t> published_at{}, not_before{};
+};
+
+struct LinkObject {
+    ObjectId id{};
+    uint64_t seq{};
+    uint64_t size{};
+    std::string hash{};
+    bool held{false};
+    bool introduced{false};
+};
+
+class OpaqueLinkPublish {
+public:
+    [[nodiscard]] static LinkPublish get(uint32_t linkId);
+    static void save(const LinkPublish& state);
+    [[nodiscard]] static std::optional<LinkObject> object(uint32_t linkId, const ObjectId& id);
+    // Recorded before the bytes are sent (held false), so a retry resends with the same sequence number.
+    static void intend(uint32_t linkId, const LinkObject& object);
+    static void markHeld(uint32_t linkId, const ObjectId& id);
+    static void markIntroduced(uint32_t linkId, const std::vector<ObjectId>& ids);
+    // What the host listed: held, introduced when a generation names it there.
+    static void seed(uint32_t linkId, const std::vector<LinkObject>& objects);
+    [[nodiscard]] static std::vector<ObjectId> heldNotIntroduced(uint32_t linkId, std::size_t limit);
+    // Held objects no generation from `oldestRetained` on names (or no kept generation at all).
+    [[nodiscard]] static std::vector<ObjectId> deletable(uint32_t linkId, uint32_t vaultId, uint64_t oldestRetained);
+    static void forget(uint32_t linkId, const std::vector<ObjectId>& ids);
+    struct Held {
+        uint64_t objects{}, bytes{};
+    };
+    [[nodiscard]] static Held held(uint32_t linkId);
+};
+
+}

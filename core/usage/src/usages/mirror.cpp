@@ -391,13 +391,13 @@ std::shared_ptr<CommandUsage> mirrorAll(const std::weak_ptr<CommandUsage>& paren
 }
 
 
-// ---- vh mirror opaque ... (#554 slice B+C): offering a vault as an opaque copy; no data flows yet
+// ---- vh mirror opaque ... (#554 slices B+C, E): offering a vault as an opaque copy, and publishing to it
 
 const auto linkPos = Positional::WithAliases("link", "The offer's or link's number here (vh mirror opaque list) or its uid",
                                              {"link"}, contract::gen::pattern("{9}"));
 
-const char* const kNoDataYet = " No data flows to an opaque copy yet: an accepted offer leaves an empty opaque vault "
-                               "on the other server.";
+const char* const kPublishNote = " An accepted copy gets the vault's ciphertext and encrypted manifest when it is synced "
+                               "(vh mirror opaque sync); version and snapshot history are not sent.";
 
 std::shared_ptr<CommandUsage> opaqueOffer(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
@@ -410,7 +410,7 @@ std::shared_ptr<CommandUsage> opaqueOffer(const std::weak_ptr<CommandUsage>& par
                                    "(nothing accepts it on its own). --retention: the manifest generations the copy "
                                    "is asked to keep (default: vaults.opaque.retained_generations, 5). The vault's "
                                    "owner, super admins, or an admin role with \"Offer vaults as opaque copies\" and "
-                                   "the right to edit the vault and assign its vault roles.") + kNoDataYet;
+                                   "the right to edit the vault and assign its vault roles.") + kPublishNote;
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("to", "The linked server to offer it to", "to", "server")};
     cmd->optional = {Optional::ManyToOne("retention", "Manifest generations the copy keeps (1 to 1000)", {"retention"},
@@ -438,10 +438,29 @@ std::shared_ptr<CommandUsage> opaqueInfo(const std::weak_ptr<CommandUsage>& pare
     cmd->effect = CommandEffect::Read;
     cmd->aliases = {"info", "status", "show"};
     cmd->description = std::string("Show one vault's opaque copies on this server, its core: every offer and link, "
-                                   "its state and what it states the other server holds.") + kNoDataYet;
+                                   "its state, what it states the other server holds, and for an accepted copy how "
+                                   "publishing goes (never published, publishing, current, behind or failed with the "
+                                   "reason; the last generation sent and when; objects and bytes sent).") + kPublishNote;
     cmd->positionals = {vaultPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror opaque info 3", "Vault 3's opaque copies."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueSync(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"sync", "publish"};
+    cmd->description = "Sync now, on the core: the vault's encrypted manifest takes a new generation when the vault "
+                       "changed, then the accepted copy gets every generation it lacks, each after the objects it names "
+                       "(the vault's encrypted files as they are at rest, manifest segments, recovery envelopes wrapped "
+                       "to the vault's recovery recipients). The copy is told the retention, and objects no generation "
+                       "it keeps names are deleted there. Only ids, sizes, hashes and ciphertext cross: no names, paths "
+                       "or usable keys. A busy copy (being dumped) is left until it asks to be retried; a link that is "
+                       "down leaves it behind. Version and snapshot history are not sent. The same people as offer.";
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque sync 5", "Publish vault changes to opaque copy 5 now."}};
     return cmd;
 }
 
@@ -474,7 +493,7 @@ std::shared_ptr<CommandUsage> opaqueAccept(const std::weak_ptr<CommandUsage>& pa
     cmd->description = std::string("Accept an opaque copy offer: checked again (the key fingerprint against the key "
                                    "pinned when the servers were linked, the vault's uid, space), then an empty opaque "
                                    "vault is created here for the other server. This server holds ciphertext only, no "
-                                   "keys. Super admins only.") + kNoDataYet;
+                                   "keys. Super admins only.") + kPublishNote;
     cmd->positionals = {linkPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror opaque accept 5", "Accept opaque copy offer 5."}};
@@ -497,12 +516,14 @@ std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) 
     cmd->aliases = {"opaque"};
     cmd->description = std::string("Opaque copies: a linked server holds one of this server's vaults as ciphertext "
                                    "only, with no keys, names or paths. This server stays the vault's key owner.") +
-                       kNoDataYet;
+                       kPublishNote;
     cmd->examples = {{"vh mirror opaque offer <vault> --to <server>", "On the key owner: offer a vault."},
                      {"vh mirror opaque pending", "On the other server: offers waiting."},
-                     {"vh mirror opaque accept <link>", "Accept one."}};
+                     {"vh mirror opaque accept <link>", "Accept one."},
+                     {"vh mirror opaque sync <link>", "On the key owner: publish to an accepted copy now."}};
     cmd->subcommands = {opaqueOffer(cmd->weak_from_this()),  opaqueCancel(cmd->weak_from_this()),
-                        opaqueInfo(cmd->weak_from_this()),   opaqueList(cmd->weak_from_this()),
+                        opaqueInfo(cmd->weak_from_this()),   opaqueSync(cmd->weak_from_this()),
+                        opaqueList(cmd->weak_from_this()),
                         opaquePending(cmd->weak_from_this()), opaqueAccept(cmd->weak_from_this()),
                         opaqueDecline(cmd->weak_from_this())};
     return cmd;

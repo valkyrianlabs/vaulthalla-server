@@ -1,0 +1,118 @@
+#include "mirror/opaque/Hosted.hpp"
+
+#include "log/Registry.hpp"
+#include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Wire.hpp"
+#include "ops/Error.hpp"
+#include "vault/opaque/Store.hpp"
+
+#include <vl/keykit/uid.hpp>
+
+#include <algorithm>
+
+namespace vh::mirror::opaque {
+
+namespace opaque_hosted_detail {
+
+namespace store = vh::vault::opaque;
+
+constexpr const char* kNotYours = "no opaque copy with that uid is held here for this server";
+
+store::ObjectId idOf(const json& v) { return *vl::keykit::fromBase32(v.get<std::string>()); }
+
+// The opaque vault the caller owns, or the one not_found every other case gets.
+store::Record ownedBy(const vh::peer::Record& from, const json& payload) {
+    const auto record = store::find(idOf(payload.at("vault_uid")));
+    if (!record || record->owner.node_id != from.node_id) throw ops::NotFound(kNotYours);
+    if (!isPinnedFingerprint(from, record->owner.key_fingerprint)) {
+        log::Registry::sync()->warn("[OpaqueHosted] vault {}: refused linked server {}: its pinned attestation keys are "
+                                    "not the key owner's",
+                                    record->vault_id, from.id);
+        throw ops::NotFound(kNotYours);
+    }
+    return *record;
+}
+
+// A store call, its refusals re-said without local ids.
+template <class F>
+auto carried(F&& f) -> decltype(f()) {
+    try {
+        return f();
+    } catch (const store::GenerationRefused& e) {
+        throw ops::Refused(e.code, "the manifest generation does not follow the head held here");
+    } catch (const ops::Refused& e) {
+        if (e.code == store::kOwnerMismatch) throw ops::NotFound(kNotYours);
+        if (e.code == store::kBusy) throw ops::Refused(e.code, "the opaque copy is being dumped here: try again later");
+        throw ops::Refused(e.code, "the opaque copy refused the instruction");
+    } catch (const ops::NotFound&) {
+        throw ops::NotFound(kNotYours);
+    }
+}
+
+}
+
+json objectsReceived(const vh::peer::Record& from, const json& payload) {
+    using namespace opaque_hosted_detail;
+    const auto& p = wire::parse(wire::kObjects, payload);
+    const auto record = ownedBy(from, p);
+    if (p.contains("after_seq") != p.contains("after_id"))
+        throw ops::Invalid("peer.opaque.objects: after_seq and after_id go together");
+    std::optional<store::ObjectCursor> after;
+    if (p.contains("after_seq")) after = store::ObjectCursor{p.at("after_seq").get<uint64_t>(), idOf(p.at("after_id"))};
+    const auto limit = static_cast<uint32_t>(
+        std::clamp<uint64_t>(p.value("limit", uint64_t{wire::kMaxListEntries}), 1, wire::kMaxListEntries));
+    const auto page = carried([&] { return store::listObjects(record.vault_id, from.node_id, after, limit); });
+    json objects = json::array();
+    for (const auto& o : page.objects) {
+        json e{{"id", vl::keykit::toBase32(o.id)}, {"seq", o.seq}, {"size", o.size}, {"hash", o.hash}};
+        if (o.generation) e["generation"] = *o.generation;
+        objects.push_back(std::move(e));
+    }
+    json out{{"objects", std::move(objects)}};
+    if (page.next) {
+        out["next_seq"] = page.next->seq;
+        out["next_id"] = vl::keykit::toBase32(page.next->id);
+    }
+    return wire::reply(wire::kObjects, out);
+}
+
+json generationsReceived(const vh::peer::Record& from, const json& payload) {
+    using namespace opaque_hosted_detail;
+    const auto& p = wire::parse(wire::kGenerations, payload);
+    const auto record = ownedBy(from, p);
+    const auto list = carried([&] { return store::listGenerations(record.vault_id, from.node_id); });
+    json gens = json::array();
+    // Retention is at most 1000 generations, the list's bound: the newest ones when a lowered ceiling has not pruned yet.
+    const auto skip = list.size() > wire::kMaxListEntries ? list.size() - wire::kMaxListEntries : 0;
+    for (std::size_t i = skip; i < list.size(); ++i) {
+        const auto& g = list[i];
+        json e{{"generation", g.generation}, {"hash", g.hash}, {"size", g.size}};
+        if (g.parent_hash) e["parent_hash"] = *g.parent_hash;
+        gens.push_back(std::move(e));
+    }
+    const auto fresh = store::record(record.vault_id);
+    return wire::reply(wire::kGenerations, {{"generations", std::move(gens)},
+                                            {"retention", fresh.retention.owner},
+                                            {"effective", fresh.retention.effective}});
+}
+
+json deleteReceived(const vh::peer::Record& from, const json& payload) {
+    using namespace opaque_hosted_detail;
+    const auto& p = wire::parse(wire::kDelete, payload);
+    const auto record = ownedBy(from, p);
+    std::vector<store::ObjectId> ids;
+    for (const auto& id : p.at("ids")) ids.push_back(idOf(id));
+    const auto result = carried([&] { return store::applyDeletion(record.vault_id, from.node_id, ids); });
+    return wire::reply(wire::kDelete, {{"deleted", result.deleted.size()}, {"unknown", result.unknown.size()}});
+}
+
+json retentionReceived(const vh::peer::Record& from, const json& payload) {
+    using namespace opaque_hosted_detail;
+    const auto& p = wire::parse(wire::kRetention, payload);
+    const auto record = ownedBy(from, p);
+    const auto keep = p.at("retention").get<uint32_t>();
+    const auto r = carried([&] { return store::setRetention(record.vault_id, from.node_id, keep); });
+    return wire::reply(wire::kRetention, {{"retention", r.owner}, {"effective", r.effective}});
+}
+
+}

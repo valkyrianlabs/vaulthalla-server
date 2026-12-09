@@ -138,3 +138,4 @@ current    a06863368a583f8ce604c8f6d5c96d6a8adbcac39a7b43799179eb10b1842b2b  183
 current    c66967262dc103de27191d76cb60542046e836681e05687eb8908bcca37de156  184_opaque_vaults.sql  unreleased
 current    c46b386daa4b38e8111ad0c3ce133ef91ec57ebe777a1f440710f93d1ee9b2b1  185_opaque_host_store.sql  unreleased
 current    c3c4ee8c09dbfa8ce5ffb2467c7532e1a54f21ee79ae88d689c6b8abd612cd0b  186_opaque_mirror_offer.sql  unreleased
+current    456d8312f6e7193450d98bf8fc05ee1d994e51455b78fd5ece5c9ca1a9d07842  187_opaque_publisher.sql  unreleased

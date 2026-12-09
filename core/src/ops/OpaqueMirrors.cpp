@@ -5,6 +5,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <ctime>
 
 namespace vh::ops::opaque_mirrors {
 
@@ -134,6 +136,28 @@ OpaqueLink cancel(const Actor& actor, const std::string& ref) {
     return vh::mirror::opaque::cancelOnCore(link, actor->id, actor->name());
 }
 
+OpaqueLink sync(const Actor& actor, const std::string& ref, const bool background) {
+    using namespace ops_opaque_mirrors_detail;
+    requireActor(actor);
+    const auto link = linkByRef(ref);
+    if (link.side != "core") {
+        requireSuperAdmin(actor, "publish an opaque copy");
+        throw Invalid("that is a copy this server holds for another server: only its key owner publishes to it");
+    }
+    if (!link.vault_id) {
+        requireSuperAdmin(actor, "publish an opaque copy whose vault is gone");
+        throw Refused(std::string(vh::mirror::opaque::publisher::kNotLinked), "the vault of that copy is gone");
+    }
+    const auto vault = liveVault(*link.vault_id);
+    requireOfferer(actor, vault, link.peer_id, "publish a vault to its opaque copy");
+    if (link.state != "linked")
+        throw Refused(std::string(vh::mirror::opaque::publisher::kNotLinked),
+                      "that offer has not been accepted (state " + link.state + "): nothing is published to it");
+    if (background && vh::mirror::opaque::publisher::publishInBackground(link)) return link;
+    (void)vh::mirror::opaque::publisher::publish(link, std::time(nullptr));
+    return L::byId(link.id).value_or(link);
+}
+
 std::vector<OpaqueLink> status(const Actor& actor, const uint32_t vaultId) {
     using namespace ops_opaque_mirrors_detail;
     requireActor(actor);
@@ -179,7 +203,11 @@ nlohmann::json boundaryJson() {
             {"never", {"keys", "names", "paths"}}};
 }
 
-nlohmann::json toJson(const OpaqueLink& l) { return toJson(l, db::query::peer::Peers::byId(l.peer_id)); }
+nlohmann::json toJson(const OpaqueLink& l) {
+    auto j = toJson(l, db::query::peer::Peers::byId(l.peer_id));
+    if (l.side == "core") j["publish"] = vh::mirror::opaque::publisher::statusJson(l);
+    return j;
+}
 
 nlohmann::json toJson(const OpaqueLink& l, const std::optional<vh::peer::Record>& p) {
     using nlohmann::json;
@@ -213,7 +241,8 @@ nlohmann::json toJson(const OpaqueLink& l, const std::optional<vh::peer::Record>
             {"expires_at", static_cast<int64_t>(l.expires_at)},
             {"linked_at", time(l.linked_at)},
             {"finished_at", time(l.finished_at)},
-            {"boundary", boundaryJson()}};
+            {"boundary", boundaryJson()},
+            {"publish", nullptr}};
 }
 
 }

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '2ddad0b74d05b68bcbc833d3dec02d03a6f0471155fd09e40cf4f7063e06b9f7'
+export const WS_CONTRACT_HASH = 'e849bac919c7adc10ae0d93d8beb0f1510d12f55a38eb3cc2439ba3ebb419229'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'fee197bf663ca551f1ca98791442a893cb31d8ddbc2d1a1b1fcb70be570d14df'
+export const WS_MODELS_HASH = '7e466d170513aee606846aa58ea85ac7033400f2e51f468b70584ad074a05f7d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1121,9 +1121,31 @@ export interface WsModels {
    */
   'OpaqueCopyBoundary': { version: string; holds: string[]; never: string[] }
   /**
+   * How publishing to an accepted opaque copy goes, on its core (#554 slice E;
+   * mirror::opaque::publisher::statusJson). The copy holds the vault's current files only: version and
+   * snapshot history are not sent, and a generation is restorable in full from the copy only past
+   * incomplete_through.
+   */
+  'OpaqueCopyPublish': {
+    state: 'never' | 'publishing' | 'current' | 'behind' | 'failed'
+    reason: string | null
+    detail: string | null
+    generation: number | null
+    chain_generation: number | null
+    published_at: number | null
+    objects_sent: number
+    bytes_sent: number
+    objects_held: number
+    bytes_held: number
+    retention: number
+    incomplete_through: number | null
+    not_before: number | null
+    history: 'not_included'
+  }
+  /**
    * An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554;
    * ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that
-   * holds it as ciphertext only. No data flows to an opaque copy yet.
+   * holds it as ciphertext only.
    */
   'OpaqueMirrorLink': {
     id: number
@@ -1151,6 +1173,7 @@ export interface WsModels {
     linked_at: number | null
     finished_at: number | null
     boundary: WsModels['OpaqueCopyBoundary']
+    publish: WsModels['OpaqueCopyPublish'] | null
   }
   /**
    * One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).
@@ -7023,7 +7046,8 @@ export interface WsContract {
   /**
    * Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists,
    * opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked
-   * server's node id and checked key fingerprint, and the core is told. No data flows to it yet.
+   * server's node id and checked key fingerprint, and the core is told; the core then publishes to it
+   * (mirror.opaque.sync).
    */
   'mirror.opaque.accept': {
     payload: { link: number | string }
@@ -7064,12 +7088,14 @@ export interface WsContract {
   /**
    * Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its
    * ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys,
-   * names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there. Every
-   * precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable,
-   * opaque_already_held, legacy_content, peer_not_linked, peer_link_down, opaque_not_supported. A super admin
-   * there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of
-   * admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console
-   * asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.
+   * names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there
+   * (mirror.opaque.sync publishes to it). Every precondition refuses with its own code: opaque_not_key_owner,
+   * vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files
+   * (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down,
+   * opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a
+   * super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign
+   * for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as
+   * vault.remote.attach does.
    */
   'mirror.opaque.offer': {
     payload: { vault_id: number; peer: string; retention?: number }
@@ -7081,6 +7107,20 @@ export interface WsContract {
   'mirror.opaque.pending': {
     payload: null
     response: { offers: WsModels['OpaqueMirrorLink'][] }
+  }
+  /**
+   * Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault changed,
+   * then the accepted copy gets every generation it lacks, oldest first, each after the objects it names (the
+   * vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery envelopes); retention reaches it
+   * and objects no generation it keeps names are deleted there. Only ids, sizes, hashes, numbers and
+   * ciphertext cross. What happened is the row's `publish` (current, behind with host_busy, peer_link_down or
+   * host_unreachable, failed with a typed reason): a host or link that is down is a state, not an error. It
+   * runs in the background: the answer is the row with publish.state publishing; mirror.opaque.get shows how
+   * it ended. No version or snapshot history is sent. The same people as mirror.opaque.offer.
+   */
+  'mirror.opaque.sync': {
+    payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
   }
   /**
    * Offers linked servers made this server that wait for a super admin's answer.
@@ -8781,6 +8821,38 @@ export interface WsContract {
     response: { cancelled: boolean; state?: string }
   }
   /**
+   * The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains
+   * names; answers how many went and how many were not held.
+   */
+  'peer.opaque.delete': {
+    payload: { vault_uid: string; ids: string[] }
+    response: { deleted: number; unknown: number }
+  }
+  /**
+   * The core lists the manifest generations its opaque copy retains, oldest first (the last is the head),
+   * with the retention the owner stated and the one in effect there.
+   */
+  'peer.opaque.generations': {
+    payload: { vault_uid: string }
+    response: {
+      generations: { generation: number; hash: string; size: number; parent_hash?: string }[]
+      retention: number
+      effective: number
+    }
+  }
+  /**
+   * The core lists what its opaque copy holds, by sequence number then id, at most 1000 a page (after_seq
+   * with after_id: the page after that one). next_seq and next_id when there is more.
+   */
+  'peer.opaque.objects': {
+    payload: { vault_uid: string; after_seq?: number; after_id?: string; limit?: number }
+    response: {
+      objects: { id: string; seq: number; size: number; hash: string; generation?: number }[]
+      next_seq?: number
+      next_id?: string
+    }
+  }
+  /**
    * The core offers a vault as an opaque copy: the link's id, the vault's uid, its display name, size, the
    * manifest generations to keep, the SHA-256 of the core's attestation key and the boundary (opaque.v1:
    * ciphertext, sizes, hashes, display name, owner node id and key fingerprint; never keys, names or paths).
@@ -8799,6 +8871,15 @@ export interface WsContract {
       boundary: string
     }
     response: { link_uid: string; state: 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed' }
+  }
+  /**
+   * The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps the
+   * smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy while it is
+   * being dumped.
+   */
+  'peer.opaque.retention': {
+    payload: { vault_uid: string; retention: number }
+    response: { retention: number; effective: number }
   }
   /**
    * Reveal nonce_a; it must match the commitment (else the request is deleted: invalid). The request is then
@@ -11898,6 +11979,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.opaque.list',
   'mirror.opaque.offer',
   'mirror.opaque.pending',
+  'mirror.opaque.sync',
   'mirror.pending',
   'mirror.relink.accept',
   'mirror.relink.apply',
@@ -11952,7 +12034,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.mirror.tree',
   'peer.opaque.answer',
   'peer.opaque.cancel',
+  'peer.opaque.delete',
+  'peer.opaque.generations',
+  'peer.opaque.objects',
   'peer.opaque.offer',
+  'peer.opaque.retention',
   'peer.pair.confirm',
   'peer.pair.request',
   'peer.pair.status',

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allCopy, OPAQUE_MIRROR_COPY as C } from './copy.ts'
-import { actionFor, openLinks, sideSentence, STATE_TEXT, type OpaqueLink } from './model.ts'
+import { actionFor, incompleteNote, openLinks, PUBLISH_TEXT, publishOf, publishReason, sideSentence, STATE_TEXT, type OpaqueLink } from './model.ts'
 
 const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   id: 4,
@@ -29,6 +29,7 @@ const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   linked_at: null,
   finished_at: null,
   boundary: { version: 'opaque.v1', holds: ['ciphertext'], never: ['keys', 'names', 'paths'] },
+  publish: null,
   ...over,
 })
 
@@ -40,10 +41,10 @@ test('the side reads as who holds what', () => {
   assert.equal(sideSentence(link({ peer: null })), `offered to ${C.unnamedServer}`)
 })
 
-test('a host answers a pending offer; a core cancels one not accepted; a linked copy has no action yet', () => {
+test('a host answers a pending offer; a core cancels one not accepted and syncs one accepted', () => {
   assert.equal(actionFor(link({ side: 'host', state: 'pending' })), 'answer')
   assert.equal(actionFor(link({ side: 'core', state: 'offered' })), 'cancel')
-  assert.equal(actionFor(link({ state: 'linked' })), null)
+  assert.equal(actionFor(link({ state: 'linked' })), 'sync')
   assert.equal(actionFor(link({ side: 'host', state: 'linked' })), null)
   assert.equal(actionFor(link({ state: 'declined' })), null)
 })
@@ -54,9 +55,45 @@ test('the panel lists open rows newest first', () => {
   for (const s of Object.keys(STATE_TEXT)) assert.ok(STATE_TEXT[s as OpaqueLink['state']].label.length > 0)
 })
 
-test('the copy states the boundary and that no data flows yet', () => {
+const publish = (over: Partial<NonNullable<OpaqueLink['publish']>> = {}): NonNullable<OpaqueLink['publish']> => ({
+  state: 'current',
+  reason: null,
+  detail: null,
+  generation: 3,
+  chain_generation: 3,
+  published_at: 1_800_000_100,
+  objects_sent: 12,
+  bytes_sent: 4096,
+  objects_held: 12,
+  bytes_held: 4096,
+  retention: 5,
+  incomplete_through: null,
+  not_before: null,
+  history: 'not_included',
+  ...over,
+})
+
+test('publishing shows on the core of an accepted copy only, with its reason in words', () => {
+  assert.equal(publishOf(link({ state: 'linked', publish: publish() }))?.state, 'current')
+  assert.equal(publishOf(link({ state: 'offered', publish: publish() })), null)
+  assert.equal(publishOf(link({ side: 'host', state: 'linked', publish: null })), null)
+  assert.equal(publishReason(publish({ state: 'behind', reason: 'host_busy' })), C.reasonHostBusy)
+  assert.equal(publishReason(publish({ state: 'failed', reason: 'host_chain_diverged' })), 'host_chain_diverged')
+  assert.equal(publishReason(publish()), null)
+  for (const s of Object.keys(PUBLISH_TEXT))
+    assert.ok(PUBLISH_TEXT[s as keyof typeof PUBLISH_TEXT].label.length > 0)
+  assert.equal(incompleteNote(publish()), null)
+  assert.match(incompleteNote(publish({ incomplete_through: 2 })) ?? '', /only generation 3 and later are restorable in full/)
+  assert.match(incompleteNote(publish({ incomplete_through: 3 })) ?? '', /none it holds is restorable in full/)
+  assert.equal(C.generation(2, 5), 'generation 2 of 5')
+  assert.equal(C.generation(5, 5), 'generation 5')
+})
+
+test('the copy states the boundary, that the key owner publishes, and that no history is sent', () => {
   assert.match(C.boundary, /never gets the vault’s keys, file names or paths/)
-  assert.match(C.description, /No data flows to an opaque copy yet/)
-  assert.match(C.acceptBody('vps'), /No data flows yet/)
+  assert.match(C.description, /publishes the vault’s encrypted files and manifest/)
+  assert.match(C.acceptBody('vps'), /vps publishes to it/)
+  assert.match(C.history, /Version and snapshot history are not included/)
+  for (const sentence of allCopy()) assert.doesNotMatch(sentence, /No data flows/, 'data flows now')
   for (const sentence of allCopy()) assert.doesNotMatch(sentence, /sealed vault/i, 'the superseded term')
 })

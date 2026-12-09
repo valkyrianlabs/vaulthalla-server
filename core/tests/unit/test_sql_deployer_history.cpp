@@ -3310,8 +3310,8 @@ TEST_F(SqlDeployerHistoryDb, MirrorLeaveMigration167MatchesFreshSeedAndIsAdditiv
 TEST_F(SqlDeployerHistoryDb, OpaqueMirrorOfferMigration186MatchesFreshSeedAndIsAdditiveAndIdempotent) {
     inRolledBackTxn([](pqxx::work& txn) {
         const std::string file = "186_opaque_mirror_offer.sql";
-        // ---- back to the schema before 186
-        txn.exec("DROP TABLE IF EXISTS opaque_link");
+        // ---- back to the schema before 186 (CASCADE: 187's tables refer to opaque_link; they keep their rows here)
+        txn.exec("DROP TABLE IF EXISTS opaque_link CASCADE");
         txn.exec("DELETE FROM permission WHERE name = 'admin.mirror.offer_opaque' AND category = 'admin'");
         txn.exec("UPDATE admin_role SET mirror_permissions = mirror_permissions & B'00000011'");
         txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
@@ -3346,9 +3346,39 @@ TEST_F(SqlDeployerHistoryDb, OpaqueMirrorOfferMigration186MatchesFreshSeedAndIsA
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());
         ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
-        EXPECT_EQ(txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = 'super_admin'")
-                      .one_field_ref().as<std::string>(),
-                  vh::rbac::role::Admin::SuperAdmin().mirror.toBitString());
+        // A database never seeded with the built-in roles (the unit suite's) has no super_admin row to check.
+        if (const auto sa = txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = 'super_admin'");
+            !sa.empty()) {
+            EXPECT_EQ(sa[0][0].as<std::string>(), vh::rbac::role::Admin::SuperAdmin().mirror.toBitString());
+        }
+    });
+}
+
+// #554 slice E: the opaque publisher. 187 adds the core's chain and per-link tables; nothing existing changes, and a
+// second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaquePublisherMigration187IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "187_opaque_publisher.sql";
+        const char* tables[] = {"opaque_link_object", "opaque_link_publish", "opaque_chain_object",
+                                "opaque_chain_generation", "opaque_chain"};
+        for (const auto* t : tables) txn.exec(std::string("DROP TABLE IF EXISTS ") + t);
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 187 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_chain", "head_generation"));
+        EXPECT_TRUE(columnExists(txn, "opaque_chain_generation", "parent_hash"));
+        EXPECT_TRUE(columnExists(txn, "opaque_chain_object", "last_generation"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "not_before"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_object", "introduced"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
     });
 }
 

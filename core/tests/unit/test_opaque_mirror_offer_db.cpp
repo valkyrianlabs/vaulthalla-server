@@ -892,7 +892,7 @@ TEST_F(OpaqueMirrorOfferDbTest, TheWsCommandsAnswerTheContractsShapes) {
     EXPECT_THROW((void)OpaqueMirrors::accept(json::object(), session), ops::Invalid);
 }
 
-TEST_F(OpaqueMirrorOfferDbTest, TheCliOffersListsAcceptsAndSaysNoDataFlowsYet) {
+TEST_F(OpaqueMirrorOfferDbTest, TheCliOffersListsAcceptsAndPointsAtSync) {
     const auto rt = roundTrip();
     const auto router = test::parity::shellRouter();
     protocols::shell::commands::registerMirrorCommands(router);
@@ -901,7 +901,7 @@ TEST_F(OpaqueMirrorOfferDbTest, TheCliOffersListsAcceptsAndSaysNoDataFlowsYet) {
         *router, "mirror opaque offer " + std::to_string(vaultId) + " --to " + std::to_string(rt->host.id) +
                      " --retention 4", superUser);
     ASSERT_EQ(code, 0) << out;
-    EXPECT_NE(out.find("No data flows to it yet"), std::string::npos) << out;
+    EXPECT_NE(out.find("vh mirror opaque sync"), std::string::npos) << out;
     tick();
     const auto [pc, pending] = test::parity::cli(*router, "mirror opaque pending --json", superUser);
     ASSERT_EQ(pc, 0) << pending;

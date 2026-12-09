@@ -50,10 +50,34 @@ std::vector<WsModel> opaqueVaultModels() {
          strArray("holds").desc("ciphertext, sizes, hashes, display_name, owner_node_id, key_fingerprint."),
          strArray("never").desc("keys, names, paths.")}));
 
+    out.push_back(model("OpaqueCopyPublish",
+        "How publishing to an accepted opaque copy goes, on its core (#554 slice E; mirror::opaque::publisher::"
+        "statusJson). The copy holds the vault's current files only: version and snapshot history are not sent, and a "
+        "generation is restorable in full from the copy only past incomplete_through.",
+        {str("state").oneOf({"never", "publishing", "current", "behind", "failed"})
+             .desc("never: nothing published yet; behind: the copy lacks generations (reason says why: host_busy, "
+                   "peer_link_down, host_unreachable, content_changed); failed: a typed reason a retry alone won't change."),
+         str("reason").nullable().desc("The typed reason (legacy_content, opaque_bucket_only_files, "
+                                       "host_chain_diverged, generation_refused, object_conflict, ...)."),
+         str("detail").nullable(),
+         integer("generation").nullable().desc("The last manifest generation the copy holds."),
+         integer("chain_generation").nullable().desc("The vault's newest opaque manifest generation."),
+         integer("published_at").nullable().desc("When a generation was last committed there."),
+         uinteger("objects_sent"), uinteger("bytes_sent"),
+         uinteger("objects_held").desc("Objects the copy holds, as this server recorded them."), uinteger("bytes_held"),
+         uinteger("retention").desc("The manifest generations the copy was last told to keep."),
+         integer("incomplete_through").nullable().desc(
+             "The newest generation the copy holds that names objects it was not sent (a copy that caught up gets "
+             "intermediate generations whose overwritten content this server no longer had; the head is sent whole or "
+             "not at all). Generations after it are restorable in full from the copy; null when every generation it "
+             "retains was sent whole."),
+         integer("not_before").nullable().desc("A busy copy is not asked again before this time."),
+         str("history").oneOf({"not_included"}).desc("Version and snapshot history: never sent in this version.")}));
+
     out.push_back(model("OpaqueMirrorLink",
         "An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554; "
         "ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that "
-        "holds it as ciphertext only. No data flows to an opaque copy yet.",
+        "holds it as ciphertext only.",
         {uinteger("id").desc("The row's number on this server."),
          str("link_uid").desc("The offer's id, the same on both servers (UUID)."),
          str("side").oneOf({"core", "host"}).desc("This server's part in it."),
@@ -74,7 +98,8 @@ std::vector<WsModel> opaqueVaultModels() {
          uinteger("attempts"), str("last_error").nullable(), integer("created_at"), integer("updated_at"),
          integer("expires_at").desc("An offer nobody answered expires (7 days)."),
          integer("linked_at").nullable(), integer("finished_at").nullable(),
-         object("boundary", "OpaqueCopyBoundary")}));
+         object("boundary", "OpaqueCopyBoundary"),
+         object("publish", "OpaqueCopyPublish").nullable().desc("core, linked: how publishing goes; null on the host.")}));
 
     return out;
 }

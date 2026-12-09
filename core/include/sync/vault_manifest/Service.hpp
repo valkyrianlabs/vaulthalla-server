@@ -96,6 +96,11 @@ private:
     vl::vaultfmt::manifest::Session session_;
 };
 
+// The vault's keys as the manifest opens documents (every version it holds) and seals new ones (the current version):
+// the service's own, and the opaque copies' chain's (mirror/opaque/Chain.hpp), which publishes the same documents.
+[[nodiscard]] vl::vaultfmt::vhf1::KeyLookup keyLookupOf(std::shared_ptr<vault::EncryptionManager> keys);
+[[nodiscard]] vl::vaultfmt::manifest::SealingKey sealingKeyOf(const vault::EncryptionManager& keys);
+
 // The operator alert for a refused root. Exposed for tests.
 void notifyRefusedRoot(uint32_t vaultId, vl::vaultfmt::manifest::ChainError reason, uint64_t epoch, const std::string& rootSha256,
                        const std::optional<vl::vaultfmt::manifest::Known>& known);

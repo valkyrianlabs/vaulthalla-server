@@ -785,7 +785,7 @@ CommandResult handleRelink(const CommandCall& call) {
     return compared;
 }
 
-// ---- vh mirror opaque ... (#554 slice B+C; ops::opaque_mirrors). No data flows to an opaque copy yet.
+// ---- vh mirror opaque ... (#554 slices B+C, E; ops::opaque_mirrors): the offer handshake and publishing.
 
 namespace opaque_mirrors = ::vh::ops::opaque_mirrors;
 
@@ -807,8 +807,36 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
                            l.id, l.id);
     else if (l.state == "offered")
         out += "  waiting for a super admin there" + std::string(l.notify ? " (not told yet)" : "") + "\n";
-    else if (l.state == "linked")
-        out += "  linked: an empty opaque copy exists there; no data flows to it yet\n";
+    else if (l.state == "linked" && l.side == "host")
+        out += "  linked: this server holds the copy as ciphertext only (vh vault opaque info)\n";
+    else if (l.state == "linked" && j["publish"].is_object()) {
+        const auto& p = j["publish"];
+        const auto num = [](const nlohmann::json& v) { return v.is_number() ? std::to_string(v.get<uint64_t>()) : "-"; };
+        const auto state = p.value("state", std::string("never"));
+        out += fmt::format("  publish: {}{}", state == "never" ? std::string("never published") : state,
+                           p["reason"].is_string() ? " (" + p["reason"].get<std::string>() + ")" : std::string());
+        if (p["detail"].is_string() && state != "current") out += ": " + p["detail"].get<std::string>();
+        out += "\n";
+        out += fmt::format("  generation {} of {} sent{}; {} object(s), {} byte(s) sent; copy holds {} object(s), {} "
+                           "byte(s); keeps {} generation(s)\n",
+                           num(p["generation"]), num(p["chain_generation"]),
+                           p["published_at"].is_number() ? fmt::format(" (last at {})", p["published_at"].get<int64_t>())
+                                                         : std::string(),
+                           num(p["objects_sent"]), num(p["bytes_sent"]), num(p["objects_held"]), num(p["bytes_held"]),
+                           num(p["retention"]));
+        out += "  version and snapshot history are not included: the copy holds the vault's current files only\n";
+        if (p["incomplete_through"].is_number()) {
+            const auto through = p["incomplete_through"].get<uint64_t>();
+            if (p["generation"].is_number() && p["generation"].get<uint64_t>() <= through)
+                out += fmt::format("  the copy's generations up to {} may lack content this server did not send it: "
+                                   "none it holds is restorable in full until the next sync completes its newest\n",
+                                   through);
+            else
+                out += fmt::format("  the copy's generations up to {} lack content this server no longer had when "
+                                   "they were sent: only generation {} and later are restorable in full from it\n",
+                                   through, through + 1);
+        }
+    }
     if (l.last_error) out += "  last error: " + *l.last_error + "\n";
     return out;
 }
@@ -857,8 +885,8 @@ CommandResult handleOpaque(const CommandCall& call) {
                       [&](const opaque_mirrors::OpaqueLink& l) {
                           return fmt::format("Offered vault {} to linked server {} as an opaque copy (link {}, keep {} "
                                              "manifest generation(s)). A super admin there accepts or declines it "
-                                             "(vh mirror opaque info {}). No data flows to it yet.\n",
-                                             *vault, l.peer_id, l.id, l.retention, *vault);
+                                             "(vh mirror opaque info {}); once accepted, vh mirror opaque sync {} publishes to it.\n",
+                                             *vault, l.peer_id, l.id, l.retention, *vault, l.id);
                       });
     }
     if (is("cancel"))
@@ -871,7 +899,7 @@ CommandResult handleOpaque(const CommandCall& call) {
         return single("accept", [&] { return opaque_mirrors::accept(subcall.user, subcall.positionals.at(0)); },
                       [](const opaque_mirrors::OpaqueLink& l) {
                           return fmt::format("Accepted: opaque vault {} holds linked server node {}'s vault as "
-                                             "ciphertext only (vh vault opaque info {}). No data flows to it yet.\n",
+                                             "ciphertext only (vh vault opaque info {}); its key owner publishes to it.\n",
                                              l.vault_id.value_or(0), l.owner_node_id, l.vault_id.value_or(0));
                       });
     if (is("decline"))
@@ -891,6 +919,9 @@ CommandResult handleOpaque(const CommandCall& call) {
                                                                        " has no opaque copies.\n");
                            });
     }
+    if (is("sync"))
+        return single("sync", [&] { return opaque_mirrors::sync(subcall.user, subcall.positionals.at(0)); },
+                      [](const opaque_mirrors::OpaqueLink& l) { return opaqueLinkText(l); });
     if (is("list")) {
         validatePositionals(subcall, resolveUsage({"mirror", "opaque", "list"}));
         return runMirrorOp("mirror opaque list", [&] { return opaque_mirrors::list(subcall.user); },

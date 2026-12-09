@@ -1,6 +1,7 @@
 #include "protocols/ws/handler/OpaqueMirrors.hpp"
 
 #include "db/query/peer/Peer.hpp"
+#include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueMirrors.hpp"
@@ -107,6 +108,11 @@ json OpaqueMirrors::decline(const json& payload, const std::shared_ptr<Session>&
     return {{"link", om::toJson(om::decline(actorOf(session), linkRef(payload)))}};
 }
 
+json OpaqueMirrors::sync(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    return {{"link", om::toJson(om::sync(actorOf(session), linkRef(payload), true))}};
+}
+
 json OpaqueMirrors::offerWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::offerReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
@@ -117,6 +123,22 @@ json OpaqueMirrors::answerWire(const json& payload, const std::shared_ptr<Sessio
 
 json OpaqueMirrors::cancelWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::cancelReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::objectsWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::objectsReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::generationsWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::generationsReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::deleteWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::deleteReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::retentionWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::retentionReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
 
 }
