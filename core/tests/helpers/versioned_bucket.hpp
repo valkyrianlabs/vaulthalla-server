@@ -27,6 +27,11 @@
 // Knobs:
 //   setVersioning(mode)            switch modes at any time (existing versions are kept, as S3 does).
 //   failAfter(op, failure, k)      lets k requests of `op` through, then fails the next one.
+//   failNextVersionListing(prefix, failure, n)
+//                                  the next n ListObjectVersions requests of exactly `prefix` fail after being metered
+//                                  (other listings pass): a transient failure aimed at one key's version listing.
+//   versionListingUnsupported      every ListObjectVersions answers 501 NotImplemented, as Cloudflare R2 does
+//                                  (storage::s3::VersionListingUnsupported).
 //   failNext(op, failure, n)       the next n requests of `op` (Op::Any = any kind) fail *after* being metered (a
 //                                  failed request still costs a request): Failure::Transport (connection error),
 //                                  Failure::Http503 (SlowDown), Failure::ErrorAfter200 (copy/complete only: a 200
@@ -185,9 +190,17 @@ public:
         failures_.push_back({op, failure, after});
     }
 
+    void failNextVersionListing(const std::string& prefix, const Failure failure, const unsigned times = 1) {
+        std::scoped_lock lock(mutex_);
+        for (unsigned i = 0; i < times; ++i) versionListingFailures_.emplace_back(prefix, failure);
+    }
+
+    std::atomic<bool> versionListingUnsupported{false};
+
     void clearFailures() {
         std::scoped_lock lock(mutex_);
         failures_.clear();
+        versionListingFailures_.clear();
     }
 
     // sync_conflict_harness FakeBucket compatible knobs.
@@ -686,6 +699,17 @@ public:
         std::scoped_lock lock(mutex_);
         failIfInjectedLocked(Op::List);
         ++counters_.list;
+        if (versionListingUnsupported.load())
+            throw storage::s3::VersionListingUnsupported(
+                "ListObjectVersions is not implemented (HTTP 501 NotImplemented, test)");
+        if (const auto it = std::ranges::find(versionListingFailures_, prefix,
+                                              &std::pair<std::string, Failure>::first);
+            it != versionListingFailures_.end()) {
+            const auto failure = it->second;
+            versionListingFailures_.erase(it);
+            throw std::runtime_error(failure == Failure::Transport ? "S3 request failed: transport (test)"
+                                                                   : "S3 request failed (HTTP 503 SlowDown)");
+        }
 
         storage::s3::ObjectVersionPage page;
         const auto limit = std::clamp(std::min(maxKeys, versionPageSize.load()), 1u, 1000u);
@@ -1197,6 +1221,7 @@ private:
     mutable std::map<std::string, std::vector<Version>> objects_;   // oldest → newest per key
     mutable std::map<std::string, Upload> uploads_;
     mutable std::vector<InjectedFailure> failures_;
+    mutable std::vector<std::pair<std::string, Failure>> versionListingFailures_;
     mutable Counters counters_;
     mutable std::time_t now_{1'760'000'000};   // 2025-10-09T08:53:20Z
     mutable uint64_t versionSeq_{0};

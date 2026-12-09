@@ -147,6 +147,10 @@ std::vector<vl::vaultfmt::manifest::ListedObject> ManifestStore::list(const std:
     return out;
 }
 
+// The ObjectStore contract (vl-vaultfmt Store.hpp): empty when the provider keeps no version history of `key` (nothing
+// stored, or a provider without ListObjectVersions), a throw for every failed request (transport, any other HTTP
+// error, a listing that doesn't parse), which a reader propagates instead of concluding "nothing retained". get() is
+// nullopt only for 404 and a delete marker (ObjectNotFound); every other failure throws.
 std::vector<vl::vaultfmt::manifest::StoredVersion> ManifestStore::versions(const std::string& key) {
     return versionsSince(key, std::nullopt);
 }
@@ -156,7 +160,15 @@ std::vector<vl::vaultfmt::manifest::StoredVersion> ManifestStore::versionsSince(
     std::vector<vl::vaultfmt::manifest::StoredVersion> out;
     std::string keyMarker, versionMarker;
     for (;;) {
-        const auto page = s3_->listObjectVersionsPage(key, keyMarker, versionMarker);
+        ObjectVersionPage page;
+        try {
+            page = s3_->listObjectVersionsPage(key, keyMarker, versionMarker);
+        } catch (const VersionListingUnsupported&) {
+            // The provider keeps no version history (R2): an empty listing, as the ObjectStore contract says. Only on the
+            // first page: a provider that listed one page and refuses the next has failed, and that propagates.
+            if (keyMarker.empty()) return {};
+            throw;
+        }
         bool reached = false;
         for (const auto& v : page.versions) {
             if (v.key != key || reached) continue;

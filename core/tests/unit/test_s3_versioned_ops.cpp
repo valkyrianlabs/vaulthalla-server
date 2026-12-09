@@ -333,6 +333,39 @@ TEST_F(S3VersionedOpsTest, ListObjectVersionsNeverReturnsAPartialListing) {
     EXPECT_EQ(before, controller.requestMetrics().list_requests) << "refused before metering";
 }
 
+TEST_F(S3VersionedOpsTest, AProviderWithoutListObjectVersionsIsTypedApartFromAFailedListing) {
+    // Cloudflare R2 keeps no versions and answers ?versions 501 NotImplemented; some providers send the code with 400.
+    for (const auto status : {501, 400}) {
+        handler = [status](const http::Request&) {
+            return answer(status, "<Error><Code>NotImplemented</Code><Message>ListObjectVersions search parameter "
+                                  "versions not implemented</Message></Error>");
+        };
+        EXPECT_THROW((void)controller.listObjectVersionsPage(".vaulthalla/root"), s3::VersionListingUnsupported) << status;
+    }
+    handler = [](const http::Request&) { return answer(501); };
+    EXPECT_THROW((void)controller.listObjectVersionsPage(""), s3::VersionListingUnsupported);
+
+    // Anything else is a failed request, never "no versions": 503, another 400, a transport error.
+    const auto failed = [&](std::function<http::Response(const http::Request&)> h) {
+        handler = std::move(h);
+        try {
+            (void)controller.listObjectVersionsPage("");
+            ADD_FAILURE() << "a failed listing returned";
+        } catch (const s3::VersionListingUnsupported& e) {
+            ADD_FAILURE() << "a failed listing was typed as unsupported: " << e.what();
+        } catch (const std::runtime_error&) {
+        }
+    };
+    failed([](const http::Request&) { return answer(503, "<Error><Code>SlowDown</Code><Message>m</Message></Error>"); });
+    failed([](const http::Request&) { return answer(400, "<Error><Code>InvalidArgument</Code><Message>m</Message></Error>"); });
+    failed([](const http::Request&) {
+        http::Response r;
+        r.transport_ok = false;
+        r.transport_error = "connection reset (test)";
+        return r;
+    });
+}
+
 TEST_F(S3VersionedOpsTest, CopyObjectVersionSendsCopySourceWithDirectiveCopy) {
     handler = [](const http::Request&) {
         return answer(200,

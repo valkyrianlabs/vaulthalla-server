@@ -18,6 +18,8 @@
 #include "protocols/ws/Session.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <ctime>
 
 namespace vh::auth::stepup {
@@ -106,6 +108,33 @@ bool deviceApprovalMaySatisfy(const Family family) noexcept {
 }
 
 bool deviceSessionSatisfies(const Family family) noexcept { return family == Family::Secrets; }
+
+namespace {
+
+// Cooper, 2026-12-09: a paired Desktop offers and removes opaque copies without a console approval. Exactly these
+// actions, each with its family; the target is the action, a colon and the decimal id the operation binds it to.
+struct StepUpDeviceSessionAction {
+    Family family;
+    std::string_view prefix;
+};
+constexpr std::array<StepUpDeviceSessionAction, 3> kStepUpDeviceSessionActions{{
+    {Family::Keys, "mirror.opaque.offer:"},
+    {Family::DataDestroy, "mirror.opaque.end:"},
+    {Family::DataDestroy, "mirror.opaque.remove:"},
+}};
+
+}
+
+bool deviceSessionSatisfiesAction(const Family family, const std::optional<std::string>& target) noexcept {
+    if (!target) return false;
+    const std::string_view t = *target;
+    return std::ranges::any_of(kStepUpDeviceSessionActions, [&](const StepUpDeviceSessionAction& a) {
+        if (a.family != family || !t.starts_with(a.prefix)) return false;
+        const auto id = t.substr(a.prefix.size());
+        return !id.empty() && id.size() <= 10 &&
+               std::ranges::all_of(id, [](const unsigned char c) { return std::isdigit(c) != 0; });
+    });
+}
 
 bool cooldownFamily(const Family family) noexcept {
     return family == Family::Keys || family == Family::DeviceTrust || family == Family::IdentityAdmin ||
@@ -287,17 +316,29 @@ void require(const Family family, const std::optional<std::string>& target) {
             // the only check, with no approval and no recovery cooldown (Cooper, 2026-11-23; docs/reference/
             // device-approvals.md), so this returns before stepUpCooldownGate. Scoped devices are Channel::Agent and
             // never get here; a device reached through the relay is read-only and takes the approval path below.
-            if (userId && deviceSessionSatisfies(family) && session->devicePeer() && !session->devicePeer()->readOnly()) {
+            const auto& peer = session ? session->devicePeer() : nullptr;
+            const bool fullDirect = userId && peer && !peer->readOnly() && !peer->scoped();
+            const auto confirmedBySession = [&] {
                 audit::record({.action = "auth.stepup.grant", .actor_id = userId, .actor = session->user->name(),
                                .details = {{"family", familyName}, {"target", stepUpTargetJson(bound)},
                                            {"channel", "device"}, {"method", "device_session"}}},
                               "[auth::stepup] a paired device's session confirmed a " + familyName + " operation");
                 scope->markSatisfied(family, bound);
+            };
+            if (fullDirect && deviceSessionSatisfies(family)) {
+                confirmedBySession();
                 return;
             }
             // #360: the recovery cooldown holds its families back before any grant, device or console approvals
             // included.
             if (userId) stepUpCooldownGate(*userId, session->user->name(), family, bound, "device");
+            // Cooper, 2026-12-09: offering, ending with removal and removing an opaque copy, named action by action
+            // (deviceSessionSatisfiesAction), are confirmed by the same full-access direct session; after the
+            // cooldown, which still holds the offer (keys) back.
+            if (fullDirect && deviceSessionSatisfiesAction(family, bound)) {
+                confirmedBySession();
+                return;
+            }
             // #361: a grant on this device session, made by its approval key (keys and device.trust only, D6) or by
             // a person's passkey in the web console (any family, design 6.3). Never by the connection itself.
             if (userId)

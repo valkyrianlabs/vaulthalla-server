@@ -36,8 +36,10 @@
 // device's approval key (keys and device.trust only, D6) or by a person's passkey in the web console (#361,
 // auth/approval/Approvals.hpp). A key export inside the device's key-backup grant (#362, ops/BackupGrants.hpp) never
 // asks at all, and neither does a secrets operation (S3 gateway keys, provider credentials): a full-access paired
-// device is trusted for those by its mTLS identity (deviceSessionSatisfies). No Scope at all means no request: the daemon's own callers and tests, which call ops:: directly and are
-// trusted like the host (ops/Actor.hpp).
+// device is trusted for those by its mTLS identity (deviceSessionSatisfies), and for offering, ending with removal and
+// removing an opaque copy (deviceSessionSatisfiesAction: three named actions, not their families). No Scope at all
+// means no request: the daemon's own callers and tests, which call ops:: directly and are trusted like the host
+// (ops/Actor.hpp).
 //
 // How it is satisfied (web sessions only): a grant, made by auth.stepup.finish after
 //   - a WebAuthn assertion with UV over a step-up challenge bound to this session, the family and the target; or
@@ -45,7 +47,8 @@
 //   - D3: the password alone, only for an account that need not have MFA and has no usable factor, and never for
 //     keys, device.trust or data.destroy;
 // or, for the family-wide families only, a sign-in at aal 2 within the step-up window (not a recovery-code one).
-// Recovery codes, a refresh token and an open session never satisfy it; Desktop mTLS only for secrets (above).
+// Recovery codes, a refresh token and an open session never satisfy it; Desktop mTLS only for secrets and the three
+// opaque copy actions (above).
 //
 // Grants live in memory on the ws session they were made on (never visible to another), bound to its user and refresh
 // token jti, for auth.mfa.step_up_ttl_seconds (default 300, 60..900). Target-bound families' grants are single use.
@@ -95,6 +98,18 @@ inline constexpr std::array<Family, 9> kFamilies{Family::Keys,          Family::
 // cooldown). Scoped devices and agents are Channel::Agent and never get here, nor does a device reached through the
 // relay (read-only); every use is audited (auth.stepup.grant, method device_session).
 [[nodiscard]] bool deviceSessionSatisfies(Family family) noexcept;
+// The actions, not families, a full-access paired device's own session also satisfies by itself (Cooper, 2026-12-09:
+// a paired Desktop offers and removes opaque copies without a console approval). Exactly three, named by the target
+// the operation binds its step-up to (the action, a colon, a decimal id), each with its own family:
+//   keys          mirror.opaque.offer:<vault>   (ops::opaque_mirrors::offer)
+//   data.destroy  mirror.opaque.end:<link>      (ops::opaque_mirrors::end, only when it removes the copy)
+//   data.destroy  mirror.opaque.remove:<link>   (ops::opaque_mirrors::remove)
+// No other keys or data.destroy action (mirror.add, mirror.cancel, vault deletion, key export, recovery, ...) is
+// satisfied this way. Unlike secrets, the recovery cooldown still holds these back (it is checked first), and the same
+// sessions never get here: scoped devices and agents (Channel::Agent: `vh mcp`, the device listener's /mcp that
+// Desktop's AI bridge uses, a linked server) and a device reached through the relay (read-only). Audited like secrets:
+// auth.stepup.grant, method device_session, the target naming the action.
+[[nodiscard]] bool deviceSessionSatisfiesAction(Family family, const std::optional<std::string>& target) noexcept;
 
 // The recovery cooldown's families (#360; design 7.4, D4): keys, device.trust, identity.admin, secrets, settings (and
 // connector.trust: a remote connector hands the account to a third party). While

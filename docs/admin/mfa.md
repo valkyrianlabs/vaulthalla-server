@@ -279,7 +279,9 @@ can't be exported, and every signature is bound to one action; so an approval ke
 
 Creating, rotating or deleting S3 gateway keys (and other `secrets` operations) from a full-access paired device such
 as Vaulthalla Desktop needs no approval at all: the paired device's key is the proof, and the account's permissions
-decide. In the web console the same operations still ask for a step-up.
+decide. The same holds for offering a vault as an [opaque copy](/mirroring/opaque-copies), ending a copy with its
+removal and removing a copy held here (during a recovery cooldown the offer still waits for it to end). In the web
+console the same operations still ask for a step-up.
 
 ## HIPAA And Other Frameworks
 
