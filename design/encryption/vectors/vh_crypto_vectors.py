@@ -4,7 +4,8 @@
 Formats (normative text in design/encryption/):
   - VHF1: the framed, chunked AEAD container for file content, manifest segments and manifest roots
     (02-authenticated-file-format.md; manifest kinds in 03-metadata-recovery.md).
-  - KEV1: the key envelope that wraps a vault key version to a recipient public key (03-metadata-recovery.md).
+  - KEV1: the key envelope that wraps a vault key version to a recipient public key (03-metadata-recovery.md,
+    04-sealed-vaults.md).
   - Object ids: Crockford base32 of 16 random bytes, and the OpaqueV1 object keys (01-provider-blind-storage.md).
 
 Usage:
