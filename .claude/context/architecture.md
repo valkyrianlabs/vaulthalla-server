@@ -519,7 +519,8 @@ the starter, background contents and detach copies, so a server that links nothi
   never for a relayed stream), in live `peer` rows (pin or announced next key, which is then promoted). The
   connection becomes a ws `SessionMode::Peer` session (`Session::acceptPeer`, run by `peer::LinkService`); device
   pairing refuses a key in `peer`, `peer.pair.request` a key in `devices`. HTTP lanes answer 403 to a peer key; the
-  sealed lane (`/peer/object/…`, below) is the one HTTP route it gets, and nobody else does (404).
+  sealed lane (`/peer/object/…`, below) and the opaque vault object lane (`/peer/opaque/…`,
+  `.claude/context/opaque-mirror.md`) are the only HTTP routes it gets, and nobody else does (404).
 - **What a peer session runs:** `Router::isPeerWireCommand` (peer.hello, peer.ping, peer.endpoints,
   peer.identity.rotate, peer.unlinked, peer.mirror.offer|answer|keys|begin|grant|cancel|tree|log|ack|notify|submit,
   peer.opaque.offer|answer|cancel: `opaque-mirror.md`, every message through `mirror/opaque/Wire.hpp`'s allowlist) plus

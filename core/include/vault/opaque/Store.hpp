@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <istream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,9 +16,9 @@
 
 // An opaque vault's store on the node that hosts it (#553, #554; .claude/context/opaque-vaults.md): the trusted
 // operations beneath ops:: (ops/Actor.hpp). The key owner's instructions (create, put, commit, retention, delete) and
-// reads (objects, generations, listings) come from whoever authenticated the owner: the mirror link (#554) or a paired
-// Desktop (Desktop #152), neither built yet; each names the caller's node id and is refused unless it is the vault's
-// recorded key owner. The read-outs and the dump are for this node's super admins (ops/OpaqueVaults.hpp: `vh vault
+// reads (objects, generations, listings) come from whoever authenticated the owner: the mirror link (#554; its object
+// lane, protocols/device/PeerOpaque.hpp, carries puts, commits and reads) or a paired Desktop (Desktop #152, not built);
+// each names the caller's node id and is refused unless it is the vault's recorded key owner. The read-outs and the dump are for this node's super admins (ops/OpaqueVaults.hpp: `vh vault
 // opaque`, ws vault.opaque.*).
 //
 // This node performs no encryption or decryption and holds no keys: it stores ciphertext and checks its BLAKE2b-256
@@ -110,6 +111,11 @@ struct CommitGeneration {
 // `retention.effective` go (rows and files; never an object). Returns the generation as stored.
 Generation commitGeneration(uint32_t vaultId, std::string_view callerNodeId, const CommitGeneration& request,
                             std::istream& manifest);
+// The checks commitGeneration makes before it reads a byte (the request's fields, the key owner, a dump, the head and
+// the objects it introduces), and nothing else: for a lane that must answer before it reads the request's body (the
+// object lane, protocols/device/PeerOpaque.hpp, reads the introduced objects' list from the body; it checks the
+// rest first with `introduces` empty). commitGeneration checks all of it again.
+void checkGeneration(uint32_t vaultId, std::string_view callerNodeId, const CommitGeneration& request);
 
 struct DeletionResult {
     std::vector<ObjectId> deleted{};
@@ -151,6 +157,34 @@ ReadStart readObject(uint32_t vaultId, std::string_view callerNodeId, const Obje
 ReadStart readGeneration(uint32_t vaultId, std::string_view callerNodeId, uint64_t generation,
                          const std::optional<ByteRange>& range, const ReadSink& sink);
 
+// The same reads as an open file, for a reader that asks for ranges at its own pace (the object lane serves HTTP
+// ranges from it): the facts as recorded and the held bytes, opened and their size checked against the record
+// (NotFound, kBytesDamaged as above). The descriptor outlives a concurrent prune or deletion.
+class HeldFile {
+public:
+    HeldFile(int fd, uint64_t size) noexcept : fd_(fd), size_(size) {}
+    ~HeldFile();
+    HeldFile(const HeldFile&) = delete;
+    HeldFile& operator=(const HeldFile&) = delete;
+    [[nodiscard]] uint64_t size() const noexcept { return size_; }
+    // Up to out.size() bytes from `offset` (fewer only at the end); std::runtime_error if the file ends before `size`.
+    std::size_t read(uint64_t offset, std::span<uint8_t> out) const;
+
+private:
+    int fd_{-1};
+    uint64_t size_{};
+};
+struct HeldObject {
+    Object object{};
+    std::shared_ptr<const HeldFile> bytes{};
+};
+struct HeldGeneration {
+    Generation generation{};
+    std::shared_ptr<const HeldFile> bytes{};
+};
+[[nodiscard]] HeldObject openObject(uint32_t vaultId, std::string_view callerNodeId, const ObjectId& id);
+[[nodiscard]] HeldGeneration openGeneration(uint32_t vaultId, std::string_view callerNodeId, uint64_t generation);
+
 // The objects, by sequence number then id, a page at a time: at most `limit` (1..kMaxObjectPage) after `after`
 // (nullopt: from the first). `next` is where the following page starts; nullopt when this one is the last.
 inline constexpr uint32_t kMaxObjectPage = 10000;
@@ -171,6 +205,9 @@ struct ObjectPage {
 
 // NotFound when `vaultId` is not an opaque vault.
 [[nodiscard]] Record record(uint32_t vaultId);
+// The opaque vault with the owner's vault uid `vaultUid`; nullopt when no live opaque vault has it (none, or the uid
+// is another kind of vault's).
+[[nodiscard]] std::optional<Record> find(const ObjectId& vaultUid);
 [[nodiscard]] Readout readout(uint32_t vaultId);
 [[nodiscard]] std::vector<Readout> readouts();
 [[nodiscard]] std::vector<Object> objects(uint32_t vaultId);

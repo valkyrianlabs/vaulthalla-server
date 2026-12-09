@@ -10,6 +10,7 @@
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Mcp.hpp"
 #include "protocols/device/PeerObject.hpp"
+#include "protocols/device/PeerOpaque.hpp"
 #include "protocols/http/Session.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
@@ -247,9 +248,10 @@ private:
             session->acceptDevice(transport_, *request_, authorization_.peer, authorization_.user);
             return;
         }
-        // design/peers/mirror.md "Contents": the sealed lane is a linked server's alone; to any other key it does not
-        // exist. Its connection is an HTTP session as no user, which serves that lane and nothing else.
-        const bool sealedLane = peer_object::isTarget(target);
+        // design/peers/mirror.md "Contents": the sealed lane (and the encrypted mirror's object lane, PeerOpaque.hpp)
+        // is a linked server's alone; to any other key it does not exist. Its connection is an HTTP session as no
+        // user, which serves those lanes and nothing else.
+        const bool sealedLane = peer_object::isTarget(target) || peer_opaque::isTarget(target);
         if (sealedLane && !authorization_.linked) return respond(bhttp::status::not_found, "not found");
         if (sealedLane || isHttpLane(target)) {
             if (!sealedLane && !authorization_.user) return respond(bhttp::status::forbidden, "device_unknown");

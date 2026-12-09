@@ -118,6 +118,16 @@ std::optional<Opaque::Record> Opaque::get(const uint32_t vaultId) {
     });
 }
 
+std::optional<uint32_t> Opaque::idByUid(const ObjectId& vaultUid) {
+    return Transactions::exec("Opaque::idByUid", [&](pqxx::work& txn) -> std::optional<uint32_t> {
+        const auto res = txn.exec("SELECT o.vault_id FROM opaque_vault o JOIN vault v ON v.id = o.vault_id "
+                                  "WHERE v.uid = $1::uuid AND v.type = 'opaque' AND v.deleted_at IS NULL",
+                                  pqxx::params{vh::crypto::id::toUuid(vaultUid)});
+        if (res.empty()) return std::nullopt;
+        return res.one_field().as<uint32_t>();
+    });
+}
+
 std::vector<Opaque::Record> Opaque::list() {
     return Transactions::exec("Opaque::list", [&](pqxx::work& txn) {
         std::vector<Record> out;

@@ -26,6 +26,8 @@ public:
                                           uint32_t ownerRetention);
 
     [[nodiscard]] static std::optional<Record> get(uint32_t vaultId);
+    // The live opaque vault with that uid; nullopt for none or another kind of vault.
+    [[nodiscard]] static std::optional<uint32_t> idByUid(const ObjectId& vaultUid);
     [[nodiscard]] static std::vector<Record> list();
 
     [[nodiscard]] static std::optional<Object> object(uint32_t vaultId, const ObjectId& id);

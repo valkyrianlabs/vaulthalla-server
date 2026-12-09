@@ -47,11 +47,6 @@ std::string displayNameOf(std::string name) {
     return name;
 }
 
-bool pinned(const vh::peer::Record& peer, const std::string& fingerprint) {
-    return std::ranges::any_of(peer.attest_public_keys,
-                               [&](const vh::peer::Key32& k) { return fingerprintOf(k) == fingerprint; });
-}
-
 bool ok(const std::optional<json>& answer) { return answer && answer->value("status", "") == "OK"; }
 
 json dataOf(const json& answer) {
@@ -91,6 +86,11 @@ std::string fingerprintOf(const std::span<const uint8_t> publicKey) {
 }
 
 std::string ownFingerprint() { return fingerprintOf(vh::vault::attestation::currentPublicKey()); }
+
+bool isPinnedFingerprint(const vh::peer::Record& peer, const std::string_view fingerprint) {
+    return std::ranges::any_of(peer.attest_public_keys,
+                               [&](const vh::peer::Key32& k) { return fingerprintOf(k) == fingerprint; });
+}
 
 uint32_t defaultRetention() { return vh::config::Registry::get().vaults.opaque.retained_generations; }
 
@@ -248,7 +248,7 @@ std::optional<std::pair<std::string, std::string>> hostRefusal(const OpaqueLink&
         return std::make_pair(std::string("peer_not_linked"), std::string("the server that offered it is unlinked"));
     // The owner's key is the one pinned when the servers were linked (the card bound into the pairing code): the stated
     // fingerprint must be of one of those, or the offer is refused.
-    if (!pinned(peer, o.owner_key_fingerprint))
+    if (!isPinnedFingerprint(peer, o.owner_key_fingerprint))
         return std::make_pair(std::string("opaque_fingerprint_mismatch"),
                               "the key fingerprint the offer states is not of a key this server pinned for server '" +
                                   peer.name + "' when they were linked");
