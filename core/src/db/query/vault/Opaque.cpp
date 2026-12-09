@@ -27,7 +27,8 @@ std::string uuidArray(const std::vector<Opaque::ObjectId>& ids) {
 
 constexpr const char* kRecordColumns =
     "v.id, v.uid::text AS uid, v.name, trim(v.mount_point) AS alias, o.owner_node_id, o.owner_key_fingerprint, "
-    "o.head_generation, o.retention_owner, EXTRACT(EPOCH FROM o.created_at)::BIGINT AS created ";
+    "o.head_generation, o.retention_owner, EXTRACT(EPOCH FROM o.created_at)::BIGINT AS created, "
+    "EXTRACT(EPOCH FROM o.closed_at)::BIGINT AS closed ";
 
 Opaque::Record recordFrom(const pqxx::row_ref row) {
     Opaque::Record r;
@@ -40,6 +41,7 @@ Opaque::Record recordFrom(const pqxx::row_ref row) {
     if (!row["head_generation"].is_null()) r.head = row["head_generation"].as<uint64_t>();
     r.retention = {.owner = row["retention_owner"].as<uint32_t>()};
     r.created_at = static_cast<std::time_t>(row["created"].as<int64_t>());
+    if (!row["closed"].is_null()) r.closed_at = static_cast<std::time_t>(row["closed"].as<int64_t>());
     return r;
 }
 
@@ -301,6 +303,35 @@ Opaque::Totals Opaque::totals() {
                              .one_row();
         return Totals{.vault_count = row[0].as<uint64_t>(), .object_bytes = row[1].as<uint64_t>(),
                       .manifest_bytes = row[2].as<uint64_t>()};
+    });
+}
+
+bool Opaque::close(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::close", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE opaque_vault SET closed_at = CURRENT_TIMESTAMP WHERE vault_id = $1 AND closed_at IS NULL",
+                        pqxx::params{vaultId})
+                   .affected_rows() > 0;
+    });
+}
+
+std::optional<Opaque::Removed> Opaque::remove(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::remove", [&](pqxx::work& txn) -> std::optional<Removed> {
+        // Under the vault's row lock, as a commit takes it: a publish step in another process waits, then finds no vault.
+        if (txn.exec("SELECT 1 FROM opaque_vault WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId}).empty())
+            return std::nullopt;
+        Removed out;
+        const auto o = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_object WHERE vault_id = $1",
+                                pqxx::params{vaultId});
+        out.objects = o[0][0].as<uint64_t>();
+        out.object_bytes = o[0][1].as<uint64_t>();
+        const auto g = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_manifest_generation "
+                                "WHERE vault_id = $1",
+                                pqxx::params{vaultId});
+        out.generations = g[0][0].as<uint64_t>();
+        out.manifest_bytes = g[0][1].as<uint64_t>();
+        // Cascades to opaque_vault, its generations and objects; an opaque link row keeps its vault_id as NULL.
+        txn.exec("DELETE FROM vault WHERE id = $1 AND type = 'opaque'", pqxx::params{vaultId});
+        return out;
     });
 }
 

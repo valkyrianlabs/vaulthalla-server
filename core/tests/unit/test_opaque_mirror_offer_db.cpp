@@ -882,9 +882,11 @@ TEST_F(OpaqueMirrorOfferDbTest, TheWsCommandsAnswerTheContractsShapes) {
     const auto hostId = hostRowOf(*L::byId(offered.at("id").get<uint32_t>())).id;
     c.check(OpaqueMirrors::accept(json{{"link", hostId}}, session).at("link"), "OpaqueMirrorLink",
             "mirror.opaque.accept link");
-    for (const auto& l : OpaqueMirrors::list(session).at("links")) c.check(l, "OpaqueMirrorLink", "mirror.opaque.list");
-    for (const auto& l : OpaqueMirrors::get(json{{"vault_id", vaultId}}, session).at("links"))
-        c.check(l, "OpaqueMirrorLink", "mirror.opaque.get links[]");
+    // Named first: a range-for over .at() of a temporary would read it after it is destroyed (no P2718 here).
+    const auto listedLinks = OpaqueMirrors::list(session);
+    for (const auto& l : listedLinks.at("links")) c.check(l, "OpaqueMirrorLink", "mirror.opaque.list");
+    const auto gotLinks = OpaqueMirrors::get(json{{"vault_id", vaultId}}, session);
+    for (const auto& l : gotLinks.at("links")) c.check(l, "OpaqueMirrorLink", "mirror.opaque.get links[]");
     EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
     EXPECT_THROW((void)OpaqueMirrors::offer(json{{"vault_id", vaultId}}, session), ops::Invalid);
     EXPECT_THROW((void)OpaqueMirrors::offer(json{{"vault_id", vaultId}, {"peer", "x"}, {"retention", 1001}}, session),

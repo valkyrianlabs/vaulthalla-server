@@ -231,4 +231,14 @@ void prune(const uint32_t vaultId) {
     if (const auto from = Q::keepFrom(vaultId)) Q::prune(vaultId, *from);
 }
 
+bool forget(const uint32_t vaultId) {
+    using namespace opaque_chain_detail;
+    const auto state = stateOf(vaultId);
+    std::scoped_lock lock(state->mutex);
+    if (!Q::dropUnlessLinked(vaultId)) return false;
+    state->cache = mf::PublisherCache{};
+    log::Registry::sync()->info("[opaque] Vault {}: its last opaque copy ended; its opaque chain was dropped", vaultId);
+    return true;
+}
+
 }

@@ -159,6 +159,10 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
         {"mirror.cancel", "with remove_copy on a mirror that has begun, or an orphaned copy: MirrorStartDbTest."
                           "TheConsoleStepsUpToSendAVaultsKeysToRemoveACopyOrAnOrphanedCopyAndForNothingElse"},
         {"mirror.takeover", "needs a mirror whose core is gone: MirrorTakeoverDbTest.TheConsoleStepsUpBoundToTheVault..."},
+        {"mirror.opaque.end", "needs an accepted opaque copy: OpaqueTeardownDbTest."
+                              "OnlyTheOffersPeopleEndOnlySuperAdminsRemoveNeverAnAgentAndTheConsoleStepsUp"},
+        {"mirror.opaque.remove", "needs an opaque copy held here: OpaqueTeardownDbTest."
+                                 "OnlyTheOffersPeopleEndOnlySuperAdminsRemoveNeverAnAgentAndTheConsoleStepsUp"},
         {"mirror.relink.apply", "needs two servers that once mirrored the vault: MirrorRelinkDbTest.OnlyASuperAdminPerson..."},
         {"mirror.relink.approve", "needs an outcome a linked server proposed: MirrorRelinkDbTest.OnlyASuperAdminPerson..."},
         {"vault.keys.import", "console: import_requires_device first; needs a sealed vault key (test_vault_keys)"},

@@ -12,6 +12,7 @@ import { PeerError } from '@/features/peers/parts'
 import { OPAQUE_MIRROR_COPY as C } from './copy'
 import {
   actionFor,
+  endNote,
   incompleteNote,
   OPAQUE_READS,
   PUBLISH_TEXT,
@@ -53,6 +54,16 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
     invalidates: [...OPAQUE_READS],
     onSuccess: data => notify.success(C.syncStarted(data.link.display_name)),
   })
+  const remove = useWsMutation('mirror.opaque.remove', {
+    toPayload: (l: OpaqueLink) => ({ link: l.id }),
+    invalidates: [...OPAQUE_READS, 'vault.opaque.list'],
+    onSuccess: data => notify.success(C.removed(data.link.display_name)),
+  })
+  const askRemove = async (l: OpaqueLink) => {
+    if (!(await confirm({ title: C.removeTitle(l.display_name), description: C.removeBody(serverName(l)), confirmLabel: C.remove, tone: 'danger' }))) return
+    setError(null)
+    remove.mutate(l, { onError: e => setError({ error: e, fallback: C.removeFailed }) })
+  }
   const syncNow = (l: OpaqueLink) => {
     setError(null)
     sync.mutate(l, { onError: e => setError({ error: e, fallback: C.syncFailed }) })
@@ -72,7 +83,7 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
   }
 
   const busy = (l: OpaqueLink) =>
-    [accept, decline, cancel, sync].some(m => m.isPending && m.variables?.id === l.id)
+    [accept, decline, cancel, sync, remove].some(m => m.isPending && m.variables?.id === l.id)
   const pending = links.filter(l => actionFor(l) === 'answer')
   const others = links.filter(l => actionFor(l) !== 'answer')
 
@@ -100,6 +111,7 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
             {l.state === 'pending' || l.state === 'offered' ? <span>{C.expires(formatRelative(l.expires_at))}</span> : null}
           </p>
           {action === 'answer' ? <p className="mt-1 text-xs text-fg-muted">{C.boundary}</p> : null}
+          {endNote(l) ? <p className="mt-1 text-xs text-fg-muted" data-testid={`opaque-copy-end-${l.id}`}>{endNote(l)}</p> : null}
           {publish ?
             <>
               <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-subtle" data-testid={`opaque-copy-publish-${l.id}`}>
@@ -135,6 +147,10 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
         : action === 'cancel' ?
           <Button variant="ghost" size="sm" disabled={busy(l)} onClick={() => void ask(l, 'cancel')} data-testid={`opaque-copy-cancel-${l.id}`}>
             {C.cancel}
+          </Button>
+        : action === 'remove' ?
+          <Button variant="ghost" size="sm" disabled={busy(l)} onClick={() => void askRemove(l)} data-testid={`opaque-copy-remove-${l.id}`}>
+            {C.remove}
           </Button>
         : action === 'sync' ?
           <Button variant="ghost" size="sm" disabled={busy(l) || publish?.state === 'publishing'} loading={sync.isPending && sync.variables?.id === l.id} onClick={() => syncNow(l)} data-testid={`opaque-copy-sync-${l.id}`}>

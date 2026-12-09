@@ -29,11 +29,16 @@ struct OpaqueLink {
     bool retention_override{false};       // core: given for this link (else the core's default at the offer)
     std::string owner_node_id{};          // the core's node id (host: from the authenticated peer row)
     std::string owner_key_fingerprint{};  // SHA-256 hex of the core's attestation public key
-    // core: offered | linked | declined | cancelled | expired | failed
-    // host: pending | linked | declined | cancelled | expired | failed
+    // core: offered | linked | ending | ended | declined | cancelled | expired | failed
+    // host: pending | linked | ended | removed | declined | cancelled | expired | failed
+    // (ending: the owner ended a copy, the host not told yet; ended on the host: the link is over and the ciphertext
+    // is kept there, closed, until its operator removes it; removed: the host's copy is gone. Migration 190.)
     std::string state{};
     bool notify{false};                   // the other server has not been told this state yet
     std::optional<std::string> reason{}, detail{};
+    std::optional<bool> remove_copy{};          // the owner's choice when it ended the copy (nullopt until then)
+    std::optional<std::string> copy_outcome{};  // removed | kept | missing: what became of the host's ciphertext
+    std::optional<std::string> purge_copy{};    // core: remove | keep, what the vault's purge does to the copy
     std::optional<uint32_t> started_by{}, decided_by{};
     uint32_t attempts{};
     std::optional<std::string> last_error{};
@@ -58,6 +63,19 @@ public:
                                                         const std::string& side);
     // Whether a vault here has an open offer or link as a core (any linked server).
     [[nodiscard]] static bool anyOpenAsCore(uint32_t vaultId);
+    // A vault's core rows that are offered or linked (what deleting it must decide about), oldest first.
+    [[nodiscard]] static std::vector<OpaqueLink> copiesOf(uint32_t vaultId);
+    // Whether a vault here has a linked core row (its opaque chain is still needed).
+    [[nodiscard]] static bool anyLinkedAsCore(uint32_t vaultId);
+    // Core rows that are linked, whose vault is live (not pending deletion): what the publisher service publishes to.
+    [[nodiscard]] static std::vector<OpaqueLink> publishable();
+    // Open rows (either side) whose linked server is unlinked or gone.
+    [[nodiscard]] static std::vector<OpaqueLink> openOfUnlinkedPeers();
+    // Core rows ended because their host removed the copy (reason host_removed) with no newer copy of the vault linked
+    // with that server since: the health finding.
+    [[nodiscard]] static std::vector<OpaqueLink> removedByHost();
+    // What the vault's purge does to its open core rows (remove | keep; nullopt clears it). Returns how many rows.
+    static std::size_t setPurgeCopy(uint32_t vaultId, const std::optional<std::string>& choice);
     // What the offer service looks at: rows not finished, or finished with the other server still to be told.
     [[nodiscard]] static std::vector<OpaqueLink> withWork();
 
@@ -67,6 +85,12 @@ public:
         std::optional<std::string> reason{}, detail{};
         std::optional<uint32_t> decided_by{};
         std::optional<uint32_t> vault_id{};
+        std::optional<bool> remove_copy{};
+        std::optional<std::string> copy_outcome{};
+        // Core: the link stops being published to. Its publish record (opaque_link_publish, opaque_link_object) is
+        // deleted in the same transaction, under the row's lock, so a delivery under way writes nothing after it
+        // (OpaqueLinkPublish's writes take the row FOR SHARE and write only while it is linked).
+        bool drop_publish{false};
     };
     // Compare-and-set from one of `from` to `change.to` (finished_at set for a finished state, linked_at for linked).
     // The row after the change, or nullopt when it was in none of them.
@@ -79,7 +103,8 @@ public:
     static std::size_t dropNotices(uint32_t peerId);
     // Offers not answered by expires_at (offered, pending) become `expired`, the other server to be told.
     static std::vector<OpaqueLink> expire();
-    // Finished rows older than `age` with nothing left to tell. Returns how many went.
+    // Finished rows older than `age` with nothing left to tell. Returns how many went. A host's `ended` row stays: the
+    // ciphertext it describes is still here, until its operator removes it.
     static std::size_t sweepFinished(std::chrono::seconds age);
 };
 

@@ -129,7 +129,8 @@ public:
     // A vault's files changed: its chain publishes `quiet` after the last change, at most `max_delay` after the first.
     // Ignored for a vault without accepted copies.
     void noteChanged(uint32_t vaultId);
-    // The accepted rows changed (an offer accepted): read them at the next pass.
+    // The accepted rows changed (an offer accepted, a copy ended, a vault deleted or restored): read them at the next
+    // pass. A copy no longer accepted gets no new job; one running is forgotten when it ends.
     void linksChanged();
     // A linked server's link came up (the link-up observer): each of its copies is checked for replay before its next
     // delivery, and those behind for a transport reason are due now.
@@ -181,6 +182,7 @@ private:
         bool wake_used{false};     // a link-up retried it since its last scheduled attempt
         std::optional<std::time_t> check_at{};   // its server's link came up: the replay check runs before any delivery
         uint64_t rounds{};         // deliveries (or chain refusals) that ended for it
+        bool gone{false};          // no longer an accepted copy (ended, #554 slice G1): forgotten when its job ends
     };
     struct Vault {
         std::optional<std::time_t> cap{}, due{};   // the chain publish owed (debounce window)
@@ -205,6 +207,8 @@ private:
     void chainEnded(uint32_t vaultId, const PublishChain& outcome, std::time_t now);
     void deliveryEnded(uint32_t linkId, const PublishDelivered& outcome, std::time_t now);
     void checkEnded(uint32_t linkId, const PublishDelivered& outcome, std::time_t now);
+    // A link refresh found gone, whose job just ended: forgotten (true), nothing else done for it.
+    bool forgetIfGone(uint32_t linkId);
     // A retried failure: the attempt counted, the next one scheduled (caller holds mutex_). Returns the next time.
     std::time_t retryLater(Link& l, std::time_t now);
     void persist(uint32_t linkId, uint32_t attempts, std::optional<std::time_t> next);

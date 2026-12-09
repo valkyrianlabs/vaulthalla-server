@@ -599,6 +599,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
                                          static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
                                                                       kOpaqueCopyBehindAfter).count())));
+    addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
 
     return card;
 }
@@ -1378,6 +1379,21 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
     dashboardOverviewAddIssue(card, "system.storage.opaque_copy_behind", severity, message, "vaults");
     if (!failed.empty()) card.severity = "error";
     else if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::OpaqueLink>& links) {
+    if (links.empty()) return;
+    std::string list;
+    for (std::size_t i = 0; i < links.size(); ++i)
+        list += (i == 0 ? "" : i + 1 == links.size() ? " and " : ", ") +
+                (links[i].vault_id ? "vault " + std::to_string(*links[i].vault_id) : std::string("a deleted vault")) +
+                " (link " + std::to_string(links[i].id) + ", linked server " + std::to_string(links[i].peer_id) + ")";
+    const auto message = (links.size() == 1 ? "The opaque copy of " : "The opaque copies of ") + list +
+                         (links.size() == 1 ? " was" : " were") +
+                         " removed by the operator of the server that held it; nothing is published there any more. "
+                         "Offer the vault again for a new copy (vh mirror opaque offer).";
+    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_removed", "error", message, "vaults");
+    card.severity = "error";
 }
 
 void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s3::pricing::ManagedPriceBotStatus& bot) {

@@ -48,6 +48,7 @@ inline constexpr std::string_view kVaultUidTaken = "opaque_vault_uid_taken";    
 inline constexpr std::string_view kBusy = "opaque_vault_busy";                    // a dump is running: retry later
 inline constexpr std::string_view kRangeNotSatisfiable = "opaque_range_not_satisfiable";  // starts past the end
 inline constexpr std::string_view kBytesDamaged = "opaque_bytes_damaged";         // held bytes != the recorded size
+inline constexpr std::string_view kClosed = "opaque_vault_closed";                // its link ended: no instructions
 
 // The bounds of a retention (a number of manifest generations), for the key owner's number and this node's ceiling
 // (config.yaml vaults.opaque.max_retained_generations).
@@ -200,6 +201,22 @@ struct ObjectPage {
                                      const std::optional<ObjectCursor>& after, uint32_t limit);
 // The retained manifest generations, oldest first (the last is the head).
 [[nodiscard]] std::vector<Generation> listGenerations(uint32_t vaultId, std::string_view callerNodeId);
+
+// ---- ending (#554 slice G1): this node's own decisions about a vault it hosts, never an owner instruction
+
+// Closes the vault: from now on every owner instruction and read (above) is refused with kClosed (the object lane and
+// the peer.opaque.* commands answer not_found), for everyone; the ciphertext stays for this node's operator to dump or
+// remove. Idempotent. NotFound when it is not an opaque vault. Audited opaque.vault.close.
+void close(uint32_t vaultId);
+
+struct RemoveResult {
+    uint64_t objects{}, generations{}, bytes{};
+};
+// Removes the vault and everything of it: its rows (objects, generations, staged objects included) and its backing
+// directory. kBusy while a dump runs (retry once it ended; nothing is removed); waits for an owner write's publish step
+// in progress. NotFound when it is not an opaque vault (removed already). Audited opaque.vault.remove (ids and
+// numbers only). The only path that removes an opaque vault as a whole.
+RemoveResult remove(uint32_t vaultId);
 
 // ---- read-outs
 

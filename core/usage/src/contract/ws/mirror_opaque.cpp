@@ -72,8 +72,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
     out.push_back({
         .command = "mirror.opaque.cancel",
         .description = "On the core: end an opaque copy offer the other server has not accepted yet; it is removed "
-                       "there too once told. An accepted copy is refused (opaque_copy_held): removing one is not "
-                       "available yet. The same people as mirror.opaque.offer.",
+                       "there too once told. An accepted copy is refused (opaque_copy_held): end it with "
+                       "mirror.opaque.end. The same people as mirror.opaque.offer.",
         .payload = {omLinkRef()},
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_copy_held", "opaque_offer_finished"}),
@@ -151,6 +151,41 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    out.push_back({
+        .command = "mirror.opaque.end",
+        .description = "On the core: end an accepted opaque copy, whatever its publish state (a copy that rolled back "
+                       "or diverged included) and whether or not its vault still exists. remove_copy is required: true, "
+                       "the other server deletes the copy; false, it keeps the ciphertext, closed (nothing reads or "
+                       "writes it), until its operator removes it. Publishing stops at once; the row is ending until "
+                       "the other server is told (retried while it is unreachable), then ended with what became of the "
+                       "copy (copy: removed, kept, or missing when it held none). Repeating it with the same choice "
+                       "answers the row; another choice is refused (opaque_copy_ending, opaque_copy_ended); an offer "
+                       "not accepted is refused opaque_offer_open (cancel it). The same people as mirror.opaque.offer "
+                       "(super admins once the vault is gone). remove_copy asks the data-destroy step-up in the "
+                       "console, bound to the link (mirror.opaque.end:<link>).",
+        .payload = {omLinkRef(), boolean("remove_copy").gen(gen::boolean()).desc("Delete the copy on the server that holds it (true) or "
+                                                             "leave it there, closed (false).")},
+        .response = {object("link", "OpaqueMirrorLink")},
+        .refusal_codes = omRefusals({"opaque_offer_open", "opaque_offer_finished", "opaque_copy_ending",
+                                     "opaque_copy_ended"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.opaque.remove",
+        .description = "On the server that holds an opaque copy: delete it and everything of it (objects, manifest "
+                       "generations, staged objects), whatever its state: linked, ended and kept, or left behind by an "
+                       "unlink. The key owner is told (peer.opaque.removed) when it still publishes to it; nobody's "
+                       "consent is waited for. Repeating it answers the removed row. Refused for an offer not accepted "
+                       "(opaque_offer_open: decline it), a row that holds no copy (opaque_copy_not_held) and while the "
+                       "copy is being dumped (opaque_vault_busy). Super admins; the console asks the data-destroy "
+                       "step-up, bound to the link (mirror.opaque.remove:<link>).",
+        .payload = {omLinkRef()},
+        .response = {object("link", "OpaqueMirrorLink")},
+        .refusal_codes = omRefusals({"opaque_offer_open", "opaque_copy_not_held", "opaque_vault_busy"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
     // ---- a linked server's session (mirror/opaque/Wire.hpp's allowlist)
 
     out.push_back({
@@ -180,7 +215,12 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = omGenerated("peer.opaque.answer", {str("link_uid"), str("decision").oneOf({"accepted", "declined"}),
                                                       str("reason").opt()}),
         .response = {str("state")},
-        .refusal_codes = omWireRefusals(),
+        .refusal_codes = [] {
+            // The core cancelled the offer as it was accepted: the host removes the empty copy it just created.
+            auto r = omWireRefusals();
+            r.emplace_back("opaque_offer_withdrawn");
+            return r;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -248,6 +288,37 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
             r.emplace_back("opaque_vault_busy");
             return r;
         }(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // Ending a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
+    out.push_back({
+        .command = "peer.opaque.end",
+        .description = "The key owner ends its opaque copy: remove_copy true deletes it here (objects, generations, "
+                       "staged objects, rows), false keeps the ciphertext, closed (no instruction, no object lane read, "
+                       "for anyone). Either way the link is over here. Answers the row's state and what became of the "
+                       "copy (removed, kept; missing for a row that holds none); repeated, the settled state. not_found "
+                       "when no such copy is held here for the caller (the core takes that as missing). "
+                       "opaque_vault_busy while it is being dumped.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.end", {str("link_uid"), str("vault_uid"), boolean("remove_copy")}),
+        .response = {str("state"), str("copy").oneOf({"removed", "kept", "missing"})},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            r.emplace_back("opaque_vault_busy");
+            return r;
+        }(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.removed",
+        .description = "The server that held an opaque copy tells its key owner its operator removed it: the owner's "
+                       "row ends (host_removed), nothing is published to it any more, and a health finding says so. "
+                       "Answers the row's state.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.removed", {str("link_uid"), str("vault_uid")}),
+        .response = {str("state")},
+        .refusal_codes = omWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 

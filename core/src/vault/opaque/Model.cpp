@@ -47,7 +47,8 @@ void to_json(nlohmann::json& j, const Readout& readout) {
          {"last_generation",
           readout.last_generation ? nlohmann::json(*readout.last_generation) : nlohmann::json(nullptr)},
          {"retention", readout.retention},
-         {"created_at", static_cast<int64_t>(readout.created_at)}};
+         {"created_at", static_cast<int64_t>(readout.created_at)},
+         {"closed_at", readout.closed_at ? nlohmann::json(static_cast<int64_t>(*readout.closed_at)) : nlohmann::json(nullptr)}};
 }
 
 }

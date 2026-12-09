@@ -85,6 +85,24 @@ const std::vector<Member>& retentionReply() {
     return m;
 }
 
+// Ending a copy (#554 slice G1).
+const std::vector<Member>& endMembers() {
+    static const std::vector<Member> m{{"link_uid", K::LinkUid}, {"vault_uid", K::VaultUid}, {"remove_copy", K::Flag}};
+    return m;
+}
+const std::vector<Member>& endReply() {
+    static const std::vector<Member> m{{"state", K::Code}, {"copy", K::Code}};
+    return m;
+}
+const std::vector<Member>& removedMembers() {
+    static const std::vector<Member> m{{"link_uid", K::LinkUid}, {"vault_uid", K::VaultUid}};
+    return m;
+}
+const std::vector<Member>& removedReply() {
+    static const std::vector<Member> m{{"state", K::Code}};
+    return m;
+}
+
 bool isCodeChar(const unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; }
 bool isHexLower(const unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 
@@ -252,6 +270,8 @@ const std::vector<Member>* allowlist(const std::string_view command) {
     if (command == kGenerations) return &generationsMembers();
     if (command == kDelete) return &deleteMembers();
     if (command == kRetention) return &retentionMembers();
+    if (command == kEnd) return &endMembers();
+    if (command == kRemoved) return &removedMembers();
     return nullptr;
 }
 
@@ -264,12 +284,14 @@ const std::vector<Member>* replyAllowlist(const std::string_view command) {
     if (command == kGenerations) return &generationsReply();
     if (command == kDelete) return &deleteReply();
     if (command == kRetention) return &retentionReply();
+    if (command == kEnd) return &endReply();
+    if (command == kRemoved) return &removedReply();
     return nullptr;
 }
 
 const std::vector<std::string_view>& commands() {
-    static const std::vector<std::string_view> all{kOffer,       kAnswer, kCancel,   kObjects,
-                                                   kGenerations, kDelete, kRetention};
+    static const std::vector<std::string_view> all{kOffer,  kAnswer,    kCancel, kObjects, kGenerations,
+                                                   kDelete, kRetention, kEnd,    kRemoved};
     return all;
 }
 

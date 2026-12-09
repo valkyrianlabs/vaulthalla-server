@@ -8,6 +8,7 @@
 #include "identities/User.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Deletion.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 #include "CommandUsage.hpp"
@@ -185,6 +186,8 @@ CommandResult handle_vault_delete(const CommandCall& call) {
     if (deleteUp && keepUp) return invalid("vault delete: --delete-upstream and --keep-upstream are mutually exclusive");
     const bool yes = hasFlag(call, "yes");
     const bool interactive = call.io && !yes;
+    const bool removeCopies = hasFlag(call, "remove-copies"), keepCopies = hasFlag(call, "keep-copies");
+    if (removeCopies && keepCopies) return invalid("vault delete: --remove-copies and --keep-copies are mutually exclusive");
 
     ops::vaults::Remove req{
         .id = 0,
@@ -192,8 +195,17 @@ CommandResult handle_vault_delete(const CommandCall& call) {
         .delete_upstream = deleteUp ? std::optional<bool>(true) : keepUp ? std::optional<bool>(false) : std::nullopt,
         .confirm_now = yes,
         .accept_key_loss = hasFlag(call, "accept-key-loss"),
-        .mirror_copy = optVal(call, "mirror-copy")
+        .mirror_copy = optVal(call, "mirror-copy"),
+        .opaque_copies = removeCopies ? std::optional<std::string>("remove")
+                         : keepCopies ? std::optional<std::string>("keep")
+                                      : std::nullopt
     };
+
+    // An opaque vault held here for its key owner: never deleted as a vault (ops::vaults::remove says by what instead).
+    if (const auto id = parseUInt(call.positionals[0]); id && *id > 0 && ::vh::vault::opaque::isOpaque(*id)) {
+        req.id = *id;
+        return runRemove(call, req, false);
+    }
 
     const auto vLkp = resolveVault(call, call.positionals[0], usage, kDeleteErr);
     if (!vLkp || !vLkp.ptr) {
@@ -206,13 +218,21 @@ CommandResult handle_vault_delete(const CommandCall& call) {
         } catch (const std::exception&) {
             return invalid(vLkp.error);
         }
-        // A mirrored vault's choice for its mirror's copy changes during the window (--mirror-copy alone).
-        if (!req.now && req.mirror_copy && pending->state == ::vh::vault::model::DeletionState::Pending) {
+        // A mirrored vault's choice for its mirror's copy changes during the window (--mirror-copy alone), and its opaque
+        // copies' (--remove-copies or --keep-copies alone).
+        if (!req.now && (req.mirror_copy || req.opaque_copies) &&
+            pending->state == ::vh::vault::model::DeletionState::Pending) {
             req.id = pending->vault_id;
             try {
                 (void)ops::vaults::remove(call.user, req);
-                return ok("Deleted vault " + std::to_string(pending->vault_id) + ": when it is purged, its mirror's copy is " +
-                          (*req.mirror_copy == "remove" ? std::string("removed") : std::string("left, orphaned")) + ".\n");
+                std::string out = "Deleted vault " + std::to_string(pending->vault_id) + ": when it is purged";
+                if (req.mirror_copy)
+                    out += std::string(", its mirror's copy is ") +
+                           (*req.mirror_copy == "remove" ? "removed" : "left, orphaned");
+                if (req.opaque_copies)
+                    out += std::string(", its opaque copies are ") +
+                           (*req.opaque_copies == "remove" ? "removed" : "kept (vh vault recover --from-copy)");
+                return ok(out + ".\n");
             } catch (const ops::Error& e) {
                 return invalid(std::string(kDeleteErr) + ": " + e.what());
             }

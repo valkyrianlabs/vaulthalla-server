@@ -147,6 +147,14 @@ a typed confirmation in a terminal). For S3 vaults, `--delete-upstream` also del
 time; the default keeps them, and keeping encrypted objects whose key was never exported needs `--accept-key-loss`. In
 a terminal, without `--yes`, the command asks instead. See [Deleting And Restoring Vaults](/vaults/deleting-vaults).
 
+A vault with opaque copies on linked servers needs `--remove-copies` or `--keep-copies` (refused with
+`opaque_copy_choice_required`, naming the copies, otherwise). Nothing happens to the copies until the purge, and `vault
+restore` leaves them as they were. At the purge, `--remove-copies` ends each copy and the servers that hold them delete
+it; `--keep-copies` leaves them where they are, no longer published to, so the vault can still be recovered from one
+with `vh vault recover --from-copy` (and `vh mirror opaque end` ends one later). On a vault already deleted, either flag
+alone changes the choice. An opaque copy held on this server for another server is not deleted with this command:
+`vh mirror opaque remove` does that.
+
 ::docs-table[vh vault delete]{kind="options" from="cli:vault delete" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
@@ -157,6 +165,8 @@ a terminal, without `--yes`, the command asks instead. See [Deleting And Restori
 | `--keep-upstream` |  | `flag` |  | S3 vaults: keep the bucket's objects (the default without a terminal). |
 | `--yes` |  | `flag` |  | Don't ask: delete with the given flags (also confirms --now). |
 | `--accept-key-loss` |  | `flag` |  | Delete an S3 vault whose encrypted objects stay in the bucket although its key was never exported. Without the key that data can never be decrypted again: export it first (vh vault keys export). |
+| `--remove-copies` |  | `flag` |  | A vault with opaque copies on linked servers: each copy is removed there when the vault is purged. Required (or --keep-copies) for such a vault; nothing happens to the copies until the purge, and a restore leaves them as they were. On a deleted vault it changes the choice. |
+| `--keep-copies` |  | `flag` |  | A vault with opaque copies on linked servers: the copies stay where they are after the purge, and the vault can be recovered from one with vh vault recover --from-copy (nothing is published to them any more; vh mirror opaque end ends one later). Required (or --remove-copies) for such a vault. On a deleted vault it changes the choice. |
 
 ## `vh vault restore`
 

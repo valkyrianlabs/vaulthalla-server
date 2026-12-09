@@ -67,6 +67,8 @@ void refuse(uint32_t vaultId, std::string_view operation);
 void reload();
 // A vault became opaque here (Store::create, after its commit).
 void published(uint32_t vaultId);
+// An opaque vault was removed here (Store::remove, after its commit).
+void retired(uint32_t vaultId);
 
 // Tests: a fresh schema hosts none.
 void resetForTesting() noexcept;

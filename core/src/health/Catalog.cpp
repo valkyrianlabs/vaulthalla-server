@@ -66,6 +66,10 @@ std::vector<FindingClass> build() {
         // warning while publishing is retried, an error once one waits on a person.
         cls("system.storage.opaque_copy_behind", "system.storage", "An opaque copy has fallen behind", "error", true,
             {open("Open mirrored vaults", kMirrors)}),
+        // #554 slice G1: an opaque copy (this server is the key owner) removed by its host's operator; until the row is
+        // swept or a new copy of the vault is linked with that server.
+        cls("system.storage.opaque_copy_removed", "system.storage", "An opaque copy was removed by its host", "error",
+            true, {open("Open mirrored vaults", kMirrors)}),
         cls("system.storage.no_vaults", "system.storage", "No vault storage is available", "warning", true,
             {open("Open storage", kStorage)}),
         cls("system.db.disconnected", "system.db", "The database is unreachable", "error", true,

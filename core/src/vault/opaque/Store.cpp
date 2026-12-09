@@ -10,6 +10,7 @@
 #include "platform/Durable.hpp"
 #include "vault/opaque/Gate.hpp"
 #include "vault/opaque/Ustar.hpp"
+#include "vault/Retention.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -169,6 +170,9 @@ void requireOwner(const Record& record, const std::string_view caller) {
     if (caller != record.owner.node_id)
         throw Rejected(std::string(kOwnerMismatch),
                        fmt::format("vault {} takes instructions from its key owner only", record.vault_id));
+    // A closed vault (its link ended) takes nothing from anyone, its key owner included (#554 slice G1).
+    if (record.closed())
+        throw Rejected(std::string(kClosed), fmt::format("vault {} is closed: its link ended", record.vault_id));
 }
 
 // A file descriptor closed with its scope.
@@ -746,6 +750,46 @@ uint32_t retentionCeiling() { return osd::ceiling(); }
 
 Record record(const uint32_t vaultId) { return osd::requireRecord(vaultId); }
 
+// ---- ending
+
+void close(const uint32_t vaultId) {
+    const auto record = osd::requireRecord(vaultId);
+    if (!osd::Query::close(vaultId)) return;   // closed already
+    vh::audit::record({.action = "opaque.vault.close", .actor = "this server", .vault_id = vaultId,
+                       .details = {{"owner_node", record.owner.node_id}}},
+                      fmt::format("[opaque] vault {} is closed: it takes no more instructions from its key owner {} and "
+                                  "serves nothing; its ciphertext is kept for this server's operator",
+                                  vaultId, record.owner.node_id));
+}
+
+RemoveResult remove(const uint32_t vaultId) {
+    const auto record = osd::requireRecord(vaultId);
+    std::optional<vh::db::query::vault::Opaque::Removed> removed;
+    {
+        // A write's publish step in progress finishes first; a dump refuses this (busy) rather than being cut short.
+        osd::WriteTurn turn(vaultId);
+        removed = osd::Query::remove(vaultId);
+    }
+    if (!removed) throw vh::ops::NotFound(fmt::format("no opaque vault with ID {}", vaultId));
+    retired(vaultId);
+    try {
+        (void)vh::vault::retention::removeVaultDirectory(vh::paths::getBackingPath(), record.backing_alias);
+    } catch (const std::exception& e) {
+        // The rows are gone (nothing serves or counts the bytes); the directory is left and said.
+        log::Registry::storage()->warn("[opaque] vault {}: its rows were removed but its backing directory was not: {}",
+                                       vaultId, e.what());
+    }
+    RemoveResult out{.objects = removed->objects, .generations = removed->generations,
+                     .bytes = removed->object_bytes + removed->manifest_bytes};
+    vh::audit::record({.action = "opaque.vault.remove", .actor = "this server", .vault_id = vaultId,
+                       .details = {{"owner_node", record.owner.node_id}, {"objects", out.objects},
+                                   {"generations", out.generations}, {"bytes", out.bytes}}},
+                      fmt::format("[opaque] vault {} was removed with its {} object(s) and {} manifest generation(s) "
+                                  "({} bytes)",
+                                  vaultId, out.objects, out.generations, out.bytes));
+    return out;
+}
+
 std::optional<Record> find(const ObjectId& vaultUid) {
     const auto id = osd::Query::idByUid(vaultUid);
     if (!id) return std::nullopt;
@@ -760,7 +804,7 @@ Readout readoutOf(const Record& record) {
     Readout out{.vault_id = record.vault_id, .vault_uid = record.vault_uid, .display_name = record.display_name,
                 .owner = record.owner, .storage_bytes = usage.object_bytes + usage.manifest_bytes,
                 .object_count = usage.object_count, .staged_count = usage.staged_count,
-                .retention = record.retention, .created_at = record.created_at};
+                .retention = record.retention, .created_at = record.created_at, .closed_at = record.closed_at};
     if (record.head) out.last_generation = Query::generation(record.vault_id, *record.head);
     return out;
 }

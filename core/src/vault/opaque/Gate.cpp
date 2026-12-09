@@ -85,6 +85,13 @@ void published(const uint32_t vaultId) {
     opaque_gate_detail::anyOpaque.store(true, std::memory_order_release);
 }
 
+void retired(const uint32_t vaultId) {
+    auto& g = opaque_gate_detail::gate();
+    std::unique_lock lock(g.mutex);
+    g.vaults.erase(vaultId);
+    opaque_gate_detail::anyOpaque.store(!g.vaults.empty(), std::memory_order_release);
+}
+
 void resetForTesting() noexcept { opaque_gate_detail::publish({}); }
 
 }

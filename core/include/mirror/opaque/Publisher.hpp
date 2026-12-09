@@ -116,6 +116,12 @@ void markPublishing(uint32_t linkId, std::time_t now);
 // publisher service runs it for a linked server's copies when its link comes up, before any of them is delivered.
 Report check(const OpaqueLink& link, std::time_t now);
 
+// A link ended (#554 slice G1; Teardown.hpp): a delivery of it under way in this process sends nothing more (it stops
+// before its next instruction or object, failed opaque_not_linked); its record is not written either
+// (OpaqueLinkPublish writes only while the row is linked). By link uid (random, never reused), so the set only grows.
+void noteEnded(const std::string& linkUid);
+[[nodiscard]] bool isEnded(const std::string& linkUid);
+
 // publish() on a transfer thread of the link service (peer::Transfers::spawn, joined at shutdown), the row marked
 // publishing first; true when it was spawned. False (and nothing done) without a link service, while it is stopping,
 // or in a test that asked for inline runs: the caller then runs publish() itself.

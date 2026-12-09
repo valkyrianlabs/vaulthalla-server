@@ -427,10 +427,47 @@ std::shared_ptr<CommandUsage> opaqueCancel(const std::weak_ptr<CommandUsage>& pa
     cmd->effect = CommandEffect::Destructive;
     cmd->aliases = {"cancel"};
     cmd->description = "On the core: end an opaque copy offer the other server has not accepted yet; it goes there too "
-                       "once that server is told. An accepted copy is refused: removing one is not available yet.";
+                       "once that server is told. An accepted copy is ended instead (vh mirror opaque end).";
     cmd->positionals = {linkPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror opaque cancel 5", "Cancel opaque copy offer 5."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueEnd(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Destructive;
+    cmd->aliases = {"end"};
+    cmd->description = "On the core: end an accepted opaque copy, whatever state its publishing is in (current, behind "
+                       "or failed, a copy that rolled back or diverged included) and whether or not its vault still "
+                       "exists. Exactly one of --remove-copy (the server that holds it deletes the copy) or "
+                       "--keep-copy (it keeps the ciphertext, closed: nothing reads or writes it any more, until its "
+                       "operator removes it). Publishing to it stops at once; that server is told when it is reachable "
+                       "(vh mirror opaque info shows ending until then). A copy that rolled back or diverged is "
+                       "resolved this way: end it with --remove-copy, then offer the vault again. Repeating it with "
+                       "the same choice changes nothing. The same people as offer.";
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {Flag::WithAliases("remove_copy", "Delete the copy on the server that holds it",
+                                             {"remove-copy"}),
+                           Flag::WithAliases("keep_copy", "Leave the copy on the server that holds it, closed",
+                                             {"keep-copy"}),
+                           jsonFlag};
+    cmd->examples = {{"vh mirror opaque end 5 --remove-copy", "End opaque copy 5 and have it deleted there."},
+                     {"vh mirror opaque end 5 --keep-copy", "End it and leave the ciphertext there."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueRemove(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Destructive;
+    cmd->aliases = {"remove", "rm"};
+    cmd->description = "On the server that holds an opaque copy: delete it and everything of it, whatever its state "
+                       "(linked, ended and kept, or left behind by an unlink). Its key owner is told when it still "
+                       "publishes to it; nobody's consent is waited for. Refused while the copy is being dumped (try "
+                       "again after). Super admins only.";
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque remove 7", "Delete opaque copy 7 held here."}};
     return cmd;
 }
 
@@ -525,8 +562,11 @@ std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) 
     cmd->examples = {{"vh mirror opaque offer <vault> --to <server>", "On the key owner: offer a vault."},
                      {"vh mirror opaque pending", "On the other server: offers waiting."},
                      {"vh mirror opaque accept <link>", "Accept one."},
-                     {"vh mirror opaque sync <link>", "On the key owner: publish to an accepted copy now."}};
+                     {"vh mirror opaque sync <link>", "On the key owner: publish to an accepted copy now."},
+                     {"vh mirror opaque end <link> --remove-copy", "On the key owner: end a copy."},
+                     {"vh mirror opaque remove <link>", "On the server that holds it: delete a copy."}};
     cmd->subcommands = {opaqueOffer(cmd->weak_from_this()),  opaqueCancel(cmd->weak_from_this()),
+                        opaqueEnd(cmd->weak_from_this()),    opaqueRemove(cmd->weak_from_this()),
                         opaqueInfo(cmd->weak_from_this()),   opaqueSync(cmd->weak_from_this()),
                         opaqueList(cmd->weak_from_this()),
                         opaquePending(cmd->weak_from_this()), opaqueAccept(cmd->weak_from_this()),

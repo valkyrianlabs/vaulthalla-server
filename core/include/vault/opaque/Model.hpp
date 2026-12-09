@@ -60,6 +60,10 @@ struct Record {
     std::optional<uint64_t> head{};
     Retention retention{};
     std::time_t created_at{};
+    // Closed (#554 slice G1, migration 190): its link ended and the ciphertext is kept for this node's operator; it
+    // takes no instruction and serves no read to anyone, its key owner included.
+    std::optional<std::time_t> closed_at{};
+    [[nodiscard]] bool closed() const noexcept { return closed_at.has_value(); }
 };
 
 // The read-outs: everything this node can say about an opaque vault.
@@ -74,6 +78,7 @@ struct Readout {
     std::optional<Generation> last_generation{};
     Retention retention{};
     std::time_t created_at{};
+    std::optional<std::time_t> closed_at{};   // its link ended: kept here for the operator (dump or remove)
 };
 
 void to_json(nlohmann::json& j, const KeyOwner& owner);

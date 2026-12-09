@@ -3,6 +3,7 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/PublishService.hpp"
+#include "mirror/opaque/Teardown.hpp"
 #include "mirror/opaque/Wire.hpp"
 
 #include "audit/Trail.hpp"
@@ -230,8 +231,9 @@ OpaqueLink cancelOnCore(const OpaqueLink& link, const std::optional<uint32_t> ac
     using namespace opaque_offer_detail;
     if (link.side != "core") throw ops::Invalid("that is an offer this server received: decline it instead");
     if (link.state == "linked")
-        throw ops::Refused("opaque_copy_held", "the linked server holds this opaque copy already; removing an accepted "
-                                               "copy is not available yet");
+        throw ops::Refused("opaque_copy_held", "the linked server holds this opaque copy already: end it instead (vh "
+                                               "mirror opaque end " + std::to_string(link.id) +
+                                               " --remove-copy | --keep-copy)");
     if (link.finished()) throw ops::Refused("opaque_offer_finished", "that offer is " + link.state + " already");
     std::optional<OpaqueLink> moved;
     {
@@ -409,9 +411,16 @@ json answerReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_offer_detail;
     const auto& p = wire::parse(wire::kAnswer, payload);
     const auto found = L::byUid(p.at("link_uid").get<std::string>(), "core");
-    if (!found || found->peer_id != from.id) throw ops::NotFound("no such offer");
     const auto decision = p.at("decision").get<std::string>();
     if (decision != "accepted" && decision != "declined") throw ops::Invalid("decision is accepted or declined");
+    // An acceptance of an offer this server cancelled meanwhile (a cancel that crossed it), or no longer has: refused,
+    // typed, so the host removes the empty copy it just created (Teardown.hpp withdrawnOnHost). A row that was ever
+    // linked answers its state as before (a retried answer).
+    if (decision == "accepted" && (!found || (found->peer_id == from.id && !found->linked_at &&
+                                              found->state != "offered" && found->state != "linked")))
+        throw ops::Refused(std::string(kOfferWithdrawn), "this server withdrew that offer before it was accepted: "
+                                                         "remove the copy");
+    if (!found || found->peer_id != from.id) throw ops::NotFound("no such offer");
     std::optional<OpaqueLink> moved;
     {
         std::scoped_lock lock(stepMutex());
@@ -474,15 +483,22 @@ void Offers::resetForTesting() {
 
 void Offers::tick() {
     using namespace opaque_offer_detail;
-    // Unlinked meanwhile: open offers end here (nothing can be told), queued notices are dropped. A linked copy stays
-    // (its teardown is a later slice).
+    // Unlinked meanwhile (#554 slice G1, Teardown.hpp endUnlinked): every open row ends here, nothing can be told.
+    // Offers are cancelled; the core's linked copies end and are no longer published to; an ending one ends with the
+    // host never told; the host's linked copies are closed and kept for its operator. Queued notices are dropped.
     std::set<uint32_t> revoked;
-    for (const auto& l : L::withWork()) {
-        const auto peer = vh::db::query::peer::Peers::byId(l.peer_id);
-        if (peer && !peer->revoked()) continue;
+    for (const auto& l : L::openOfUnlinkedPeers()) {
         revoked.insert(l.peer_id);
-        if (l.state == "offered" || l.state == "pending")
-            (void)L::transition(l.id, {"offered", "pending"}, {.to = "cancelled", .notify = false, .reason = "unlinked"});
+        try {
+            endUnlinked(l);
+        } catch (const std::exception& e) {
+            log::Registry::sync()->warn("[OpaqueOffers] Opaque copy {} of an unlinked server: {}", l.id, e.what());
+        }
+    }
+    for (const auto& l : L::withWork()) {
+        if (!l.notify) continue;
+        const auto peer = vh::db::query::peer::Peers::byId(l.peer_id);
+        if (!peer || peer->revoked()) revoked.insert(l.peer_id);
     }
     for (const auto p : revoked) (void)L::dropNotices(p);
     for (const auto& l : L::expire())
@@ -541,6 +557,20 @@ void Offers::step(const OpaqueLink& l) {
         json answer{{"link_uid", l.link_uid}, {"decision", l.state == "linked" ? "accepted" : "declined"}};
         if (l.state == "declined") answer["reason"] = l.reason.value_or("declined");
         const auto a = ask(wire::kAnswer, answer);
+        if (ok(a) || (a && codeOf(*a) == "not_found")) (void)L::told(l.id, l.state);
+        // The core had cancelled the offer as this server accepted it: the copy just created goes (Teardown.hpp).
+        else if (a && l.state == "linked" && codeOf(*a) == kOfferWithdrawn) withdrawnOnHost(l);
+        return;
+    }
+    if (l.side == "core" && l.state == "ending") {   // the owner ended the copy (Teardown.hpp)
+        const auto a = ask(wire::kEnd, endPayload(l));
+        if (ok(a)) endTold(l, dataOf(*a).value("copy", std::string(kCopyMissing)));
+        else if (a && codeOf(*a) == "not_found") endTold(l, std::string(kCopyMissing));   // no such copy there
+        return;
+    }
+    if (l.side == "host" && l.state == "removed") {   // this server's operator removed it: the owner is told
+        const auto a = ask(wire::kRemoved, wire::build(wire::kRemoved, {{"link_uid", l.link_uid},
+                                                                        {"vault_uid", vl::keykit::toBase32(l.vault_uid)}}));
         if (ok(a) || (a && codeOf(*a) == "not_found")) (void)L::told(l.id, l.state);
         return;
     }

@@ -91,7 +91,7 @@ Response refusalFor(const http::request& req, const std::exception& e) {
     if (const auto* g = dynamic_cast<const store::GenerationRefused*>(&e)) return generationRefused(req, *g);
     if (const auto* r = dynamic_cast<const vh::ops::Refused*>(&e)) {
         // The owner check failing here means the vault changed hands since the lane's own check: still not theirs.
-        if (r->code == store::kOwnerMismatch) return refusal(req, lane::kNotFound);
+        if (r->code == store::kOwnerMismatch || r->code == store::kClosed) return refusal(req, lane::kNotFound);
         for (const auto& m : lane::mappings())
             if (m.code == r->code) return refusal(req, r->code);
     }
@@ -139,7 +139,8 @@ Resolved resolve(const http::request& req, const vh::peer::Principal& caller) {
     }
     // One answer for every vault that is not this caller's: none with that uid, another kind of vault, another owner.
     const auto record = store::find(address->vault);
-    if (!record || record->owner.node_id != row->node_id) {
+    // A closed copy (its link ended, #554 slice G1) serves nobody, its key owner included: the same answer.
+    if (!record || record->closed() || record->owner.node_id != row->node_id) {
         out.refusal = refusal(req, lane::kNotFound);
         return out;
     }

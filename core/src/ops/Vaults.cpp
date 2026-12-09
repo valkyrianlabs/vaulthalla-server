@@ -10,6 +10,9 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "ops/VaultRemote.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "mirror/opaque/Teardown.hpp"
+#include "vault/opaque/Gate.hpp"
+#include "db/query/mirror/OpaqueLink.hpp"
 #include "auth/identity/Gate.hpp"
 
 #include "ops/Users.hpp"
@@ -611,15 +614,31 @@ namespace {
 // data.destroy (#359) is bound to the vault and to what the removal does: a grant for a soft delete never purges it now
 // or takes its upstream data.
 std::string vaultRemoveStepUpTarget(const unsigned int vaultId, const bool now, const bool deleteUpstream,
-                                    const bool mirrorCopy = false) {
+                                    const bool mirrorCopy = false, const bool opaqueCopies = false) {
     return "storage.vault.remove:" + std::to_string(vaultId) + (now ? ":now" : "") + (deleteUpstream ? ":upstream" : "") +
-           (mirrorCopy ? ":mirror-copy" : "");
+           (mirrorCopy ? ":mirror-copy" : "") + (opaqueCopies ? ":opaque-copies" : "");
+}
+
+// An opaque vault held here for its key owner is never deleted as a vault (#554 slice G1): its operator removes the copy
+// with vh mirror opaque remove, one path with one step-up and one audit line. The gate's typed refusal (opaque_vault),
+// naming the command.
+void refuseDeletingAnOpaqueCopy(const unsigned int vaultId) {
+    if (!vh::vault::opaque::isOpaque(vaultId)) return;
+    std::string link = "<link> (vh mirror opaque list)";
+    for (const auto& l : db::query::mirror::OpaqueLinks::forVault(vaultId, "host")) {
+        link = std::to_string(l.id);
+        break;
+    }
+    vh::vault::opaque::raise(vaultId, "be deleted as a vault: an opaque copy is removed by this server's operator with "
+                                      "vh mirror opaque remove " + link);
 }
 }
 
 DeletionPtr remove(const Actor& actor, const Remove& req) {
     requireActor(actor);
     if (req.id == 0) throw Invalid("vault ID must be a positive integer");
+    refuseDeletingAnOpaqueCopy(req.id);
+    const auto opaqueChoice = vh::mirror::opaque::copyFateFrom(req.opaque_copies);
     const auto live = runtime::Deps::get().storageManager->getVault(req.id);
 
     if (!live) {
@@ -646,9 +665,28 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
                 return db::query::vault::Deletion::get(req.id);
             }
         }
+        // Its opaque copies' fate (#554 slice G1), likewise changed during the window.
+        const bool hasCopies = !vh::mirror::opaque::copiesOf(req.id).empty();
+        if (hasCopies && opaqueChoice) {
+            peer_policy::requirePerson(actor, "decide what happens to a vault's opaque copies");
+            if (!req.now) {
+                const bool removing = *opaqueChoice == vh::mirror::opaque::CopyFate::Remove;
+                auth::stepup::require(auth::stepup::Family::DataDestroy,
+                                      vaultRemoveStepUpTarget(req.id, false, false, false, removing));
+                vh::mirror::opaque::recordPurgeChoice(req.id, *opaqueChoice);
+                log::Registry::audit()->info("[ops::vaults] {} changed what deleted vault {}'s purge does to its opaque "
+                                             "copies: {}", actor->name(), req.id, removing ? "remove" : "keep");
+                if (!(mirrored && newChoice)) return db::query::vault::Deletion::get(req.id);
+            }
+        }
         const bool removeMirrorCopy =
             mirrored && (newChoice ? *newChoice == vh::mirror::start::MirrorCopy::Remove
                                    : vh::db::query::mirror::MirrorDetach::deletingCopy(req.id).value_or("") == "remove");
+        const bool removeOpaqueCopies =
+            hasCopies && (opaqueChoice ? *opaqueChoice == vh::mirror::opaque::CopyFate::Remove
+                                       : std::ranges::any_of(vh::mirror::opaque::copiesOf(req.id), [](const auto& l) {
+                                             return l.purge_copy.value_or("") == "remove";
+                                         }));
         if (!req.now)
             throw Conflict("vault '" + pending->vault_name + "' is already deleted (purge after " + when(pending->purge_after) +
                            "): restore it with `vh vault restore " + std::to_string(req.id) + "`, or purge it now with --now");
@@ -666,9 +704,10 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
                                std::chrono::seconds(pending->key_retain_until - pending->deleted_at));
         requireNowConfirmed(req.confirm_now, pending->vault_name);
         auth::stepup::require(auth::stepup::Family::DataDestroy,
-                              vaultRemoveStepUpTarget(req.id, true, deleteUpstream, removeMirrorCopy));
+                              vaultRemoveStepUpTarget(req.id, true, deleteUpstream, removeMirrorCopy, removeOpaqueCopies));
         if (mirrored && newChoice)
             vh::mirror::leave::recordDeletionChoice(req.id, removeMirrorCopy ? "remove" : "leave");
+        if (hasCopies && opaqueChoice) vh::mirror::opaque::recordPurgeChoice(req.id, *opaqueChoice);
         if (!vault::retention::expedite(req.id, pending->isS3() ? std::optional<bool>(deleteUpstream) : std::nullopt))
             throw Conflict("vault '" + pending->vault_name + "' was purged meanwhile");
         log::Registry::audit()->info("[ops::vaults] {} expedited the purge of deleted vault {} ('{}')", actor->name(), req.id,
@@ -689,6 +728,12 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
     // Ending a mirror is a person's decision, never an agent's or a scoped device's (as mirror.cancel).
     if (endsMirror) peer_policy::requirePerson(actor, "end a vault's mirror");
     const bool removeMirrorCopy = endsMirror && copyChoice == vh::mirror::start::MirrorCopy::Remove;
+    // Opaque copies on linked servers (#554 slice G1): the caller says what the purge does to them; deciding is a
+    // person's (as ending a copy is), never an agent's or a scoped device's.
+    vh::mirror::opaque::requireCopyChoice(req.id, opaqueChoice);
+    const bool hasOpaqueCopies = opaqueChoice && !vh::mirror::opaque::copiesOf(req.id).empty();
+    if (hasOpaqueCopies) peer_policy::requirePerson(actor, "decide what happens to a vault's opaque copies");
+    const bool removeOpaqueCopies = hasOpaqueCopies && *opaqueChoice == vh::mirror::opaque::CopyFate::Remove;
     const bool isS3 = live->type == VaultType::S3;
     if (req.delete_upstream && *req.delete_upstream && !isS3) throw Invalid("only S3 vaults have upstream data to delete");
     const bool deleteUpstream = isS3 && req.delete_upstream.value_or(false);
@@ -703,10 +748,12 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
     }
     if (req.now) requireNowConfirmed(req.confirm_now, live->name);
     auth::stepup::require(auth::stepup::Family::DataDestroy,
-                          vaultRemoveStepUpTarget(req.id, req.now, deleteUpstream, removeMirrorCopy));
+                          vaultRemoveStepUpTarget(req.id, req.now, deleteUpstream, removeMirrorCopy, removeOpaqueCopies));
     // Recorded with the deletion, never acted on now: the mirror is told it is being deleted (read-only there, with the
     // date and the choice) and ends with this choice at the purge, so a restore within the window keeps it.
     if (endsMirror) vh::mirror::leave::recordDeletionChoice(req.id, removeMirrorCopy ? "remove" : "leave");
+    // Likewise each opaque copy's fate: acted on at the purge (vault::retention), cleared by a restore.
+    if (hasOpaqueCopies) vh::mirror::opaque::recordPurgeChoice(req.id, *opaqueChoice);
 
     try {
         auto record = vault::retention::schedule(req.id, actor->id, req.now, deleteUpstream);
@@ -722,6 +769,7 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
 
 RemovalPlan removalPlan(const Actor& actor, const unsigned int vaultId) {
     requireActor(actor);
+    refuseDeletingAnOpaqueCopy(vaultId);
     const auto vault = requireVault(vaultId);
     if (!canOnVault(actor, VaultPerm::Remove, vaultId)) throw Denied("you do not have permission to remove vault " + vault->name);
 

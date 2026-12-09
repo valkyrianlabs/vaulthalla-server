@@ -284,8 +284,9 @@ An accepted copy gets the vault's current files: each file's encrypted content e
 encrypted manifest that describes the vault (generations numbered by this server), and the recovery envelopes that
 wrap the vault's keys to its recovery recipients, exactly as an encrypted bucket holds them. Version and snapshot
 history are not sent. Publishing runs in the background a few seconds after the vault changes (and when the server
-starts, for a copy that is behind); `vh mirror opaque sync`, or Sync now in the console, runs it at once. An accepted
-copy can't be removed from this command yet. Both servers must run this release (`opaque_not_supported` otherwise).
+starts, for a copy that is behind); `vh mirror opaque sync`, or Sync now in the console, runs it at once. The key
+owner ends a copy with `vh mirror opaque end`; the server that holds it can delete it at any time with `vh mirror
+opaque remove`. Both servers must run this release (`opaque_not_supported` otherwise).
 :::
 
 ```bash
@@ -294,6 +295,7 @@ vh mirror opaque pending                   # on the other server
 vh mirror opaque accept 5
 vh mirror opaque info 3                    # back on the key owner
 vh mirror opaque sync 5                    # publish the vault to the accepted copy
+vh mirror opaque end 5 --remove-copy       # end it; the other server deletes its copy
 ```
 
 While a vault has an open opaque copy offer or link, a planned switch of its core role (`vh mirror switch`) and a take
@@ -305,6 +307,8 @@ offered a keyed mirror of it too (`opaque_already_held`).
 | --- | --- | --- | --- | --- |
 | `offer` | `<vault>` |  | write | Offer one of this server's vaults to a linked server as an opaque copy: it will hold the vault's ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. |
 | `cancel` | `<link>` |  | destructive | On the core: end an opaque copy offer the other server has not accepted yet; it goes there too once that server is told. |
+| `end` | `<link>` |  | destructive | On the core: end an accepted opaque copy, whatever state its publishing is in (current, behind or failed, a copy that rolled back or diverged included) and whether or not its vault still exists. |
+| `remove` | `<link>` | `rm` | destructive | On the server that holds an opaque copy: delete it and everything of it, whatever its state (linked, ended and kept, or left behind by an unlink). |
 | `info` | `<vault>` | `status, show` | read | Show one vault's opaque copies on this server, its core: every offer and link, its state, what it states the other server holds, and for an accepted copy how publishing goes (never published, publishing, current, behind or failed with the reason; the last generation sent and when; objects and bytes sent; when a copy that is behind is tried again, or that a failed one waits on a person). |
 | `sync` | `<link>` | `publish` | write | Sync now, on the core: the vault's encrypted manifest takes a new generation when the vault changed, then the accepted copy gets every generation it lacks, each after the objects it names (the vault's encrypted files as they are at rest, manifest segments, recovery envelopes wrapped to the vault's recovery recipients). |
 | `list` |  | `ls` | read | List every opaque copy offer and link on this server: the ones it made as a vault's core and the ones linked servers made it, finished ones included. |
@@ -337,6 +341,50 @@ from `config.yaml` (default 5). An offer nobody answers expires after 7 days.
 `<link>` is the offer's number on this server (`vh mirror opaque list`) or its uid.
 
 ::docs-table[vh mirror opaque cancel]{kind="options" from="cli:mirror opaque cancel" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque end`
+
+::usage[vh mirror opaque end <link> --remove-copy | --keep-copy [--json]]
+
+Run on the vault's key owner. Exactly one of `--remove-copy` (the server that holds the copy deletes it) or
+`--keep-copy` (it keeps the ciphertext, closed: nothing reads or writes it any more, until its operator removes it) is
+required; there is no default. Publishing to the copy stops at once. The copy shows `ending` in `vh mirror opaque info`
+until the other server has been told, which is retried while it is unreachable, then `ended` with what became of the
+copy (`removed`, `kept`, or `missing` when that server held no such copy). If the two servers are unlinked before that,
+the copy ends here with `unlinked_before_told`: the other server was never told and keeps the copy until its operator
+removes it.
+
+It works whatever state publishing is in. A copy that rolled back or diverged (`host_chain_rolled_back`,
+`host_chain_diverged`) or that the other server no longer holds (`host_copy_missing`) is resolved this way: end it with
+`--remove-copy`, then offer the vault to that server again. After `--keep-copy`, a new offer of the vault to the same
+server is refused with `opaque_vault_exists` until that server's operator removes the kept copy. Running it again with
+the same choice changes nothing; another choice is refused (`opaque_copy_ending`, `opaque_copy_ended`). An offer that
+was never accepted is cancelled instead (`opaque_offer_open`). The same people as `offer` may end a copy (a super admin
+once the vault is gone); in the console, `--remove-copy` asks for a data-destroy confirmation bound to the copy.
+
+::docs-table[vh mirror opaque end]{kind="options" from="cli:mirror opaque end" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--remove-copy` |  | `flag` |  | Delete the copy on the server that holds it. |
+| `--keep-copy` |  | `flag` |  | Leave the copy on the server that holds it, closed. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque remove`
+
+::usage[vh mirror opaque remove <link> [--json]]
+
+Run on the server that holds the opaque copy. It deletes the copy and everything of it (its encrypted files, manifest
+generations and anything not yet published), whatever its state: linked, ended and kept, or left behind when the two
+servers were unlinked. The key owner is told when it still publishes to the copy (again later if it is unreachable);
+nobody's consent is waited for. The key owner's `vh mirror opaque info` then shows the copy ended with `host_removed`,
+and its health check reports it until the vault is offered to that server again. Refused while the copy is being dumped
+(`opaque_vault_busy`: try again after). Super admins only. `vh vault delete` refuses an opaque copy and names this
+command.
+
+::docs-table[vh mirror opaque remove]{kind="options" from="cli:mirror opaque remove" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |

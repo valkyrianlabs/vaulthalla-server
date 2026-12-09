@@ -7,6 +7,7 @@
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Teardown.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
@@ -137,6 +138,39 @@ OpaqueLink cancel(const Actor& actor, const std::string& ref) {
     return vh::mirror::opaque::cancelOnCore(link, actor->id, actor->name());
 }
 
+OpaqueLink end(const Actor& actor, const std::string& ref, const bool removeCopy) {
+    using namespace ops_opaque_mirrors_detail;
+    requireActor(actor);
+    const auto link = linkByRef(ref);
+    if (link.side != "core") {
+        requireSuperAdmin(actor, "end an opaque copy");
+        throw Invalid("that is a copy this server holds for another server: only its key owner ends it; remove it here "
+                      "(vh mirror opaque remove " + std::to_string(link.id) + ")");
+    }
+    // The vault gone (purged with its copies kept) or being deleted: its rights went with it; a super admin decides.
+    const auto vault = link.vault_id ? db::query::vault::Vault::getVault(*link.vault_id) : nullptr;
+    if (!vault) requireSuperAdmin(actor, "end an opaque copy whose vault is gone");
+    else requireOfferer(actor, vault, link.peer_id, "end an opaque copy");
+    // Removing the ciphertext the other server holds destroys data there: the data-destroy step-up, bound to the link,
+    // as mirror.cancel --remove-copy asks it for a keyed mirror's copy. Only when this call ends it.
+    if (removeCopy && link.state == "linked")
+        auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.opaque.end:" + std::to_string(link.id));
+    return vh::mirror::opaque::endOnCore(link, removeCopy, actor->id, actor->name());
+}
+
+OpaqueLink remove(const Actor& actor, const std::string& ref) {
+    using namespace ops_opaque_mirrors_detail;
+    requireSuperAdmin(actor, "remove an opaque copy this server holds");
+    const auto link = linkByRef(ref);
+    if (link.side != "host")
+        throw Invalid("this server is that copy's key owner: end it instead (vh mirror opaque end " +
+                      std::to_string(link.id) + " --remove-copy | --keep-copy)");
+    // As removing an orphaned keyed copy: the data-destroy step-up, bound to what goes. Only when this call removes it.
+    if (link.state == "linked" || link.state == "ended")
+        auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.opaque.remove:" + std::to_string(link.id));
+    return vh::mirror::opaque::removeOnHost(link, actor->id, actor->name());
+}
+
 OpaqueLink sync(const Actor& actor, const std::string& ref, const bool background) {
     using namespace ops_opaque_mirrors_detail;
     requireActor(actor);
@@ -210,7 +244,8 @@ nlohmann::json boundaryJson() {
 
 nlohmann::json toJson(const OpaqueLink& l) {
     auto j = toJson(l, db::query::peer::Peers::byId(l.peer_id));
-    if (l.side == "core") j["publish"] = vh::mirror::opaque::publisher::statusJson(l);
+    // An ended copy (or one ending) is no longer published to: its record went with it (#554 slice G1).
+    if (l.side == "core" && l.state != "ending" && l.state != "ended") j["publish"] = vh::mirror::opaque::publisher::statusJson(l);
     return j;
 }
 
@@ -246,6 +281,9 @@ nlohmann::json toJson(const OpaqueLink& l, const std::optional<vh::peer::Record>
             {"expires_at", static_cast<int64_t>(l.expires_at)},
             {"linked_at", time(l.linked_at)},
             {"finished_at", time(l.finished_at)},
+            {"remove_copy", opt(l.remove_copy)},
+            {"copy", opt(l.copy_outcome)},
+            {"purge_copy", opt(l.purge_copy)},
             {"boundary", boundaryJson()},
             {"publish", nullptr}};
 }

@@ -19,6 +19,9 @@ export const STATE_TEXT: Readonly<Record<OpaqueState, { label: string; tone: Ton
   cancelled: { label: C.stateCancelled, tone: 'neutral' },
   expired: { label: C.stateExpired, tone: 'neutral' },
   failed: { label: C.stateFailed, tone: 'danger' },
+  ending: { label: C.stateEnding, tone: 'info' },
+  ended: { label: C.stateEnded, tone: 'neutral' },
+  removed: { label: C.stateRemoved, tone: 'neutral' },
 }
 
 export const serverName = (link: Pick<OpaqueLink, 'peer'>) => link.peer?.name || C.unnamedServer
@@ -26,8 +29,8 @@ export const serverName = (link: Pick<OpaqueLink, 'peer'>) => link.peer?.name ||
 // Who holds what, from this server's side: "offered to vps", "held by vps", "offered by core", "held here for core".
 export const sideSentence = (link: Pick<OpaqueLink, 'side' | 'state' | 'peer'>): string => {
   const server = serverName(link)
-  if (link.side === 'core') return link.state === 'linked' ? C.heldBy(server) : C.offeredTo(server)
-  return link.state === 'linked' ? C.heldFor(server) : C.offeredBy(server)
+  if (link.side === 'core') return link.state === 'linked' || link.state === 'ending' ? C.heldBy(server) : C.offeredTo(server)
+  return link.state === 'linked' || link.state === 'ended' ? C.heldFor(server) : C.offeredBy(server)
 }
 
 // How publishing to an accepted copy goes (the core's rows; null on the host's side and for an offer not accepted).
@@ -49,6 +52,8 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   publish_error: C.reasonPublishError,
   host_copy_missing: C.reasonCopyMissing,
   peer_revoked: C.reasonPeerRevoked,
+  host_chain_rolled_back: C.reasonRolledBack,
+  host_chain_diverged: C.reasonDiverged,
 }
 // The sentence after the state: a known reason in words, any other as its code.
 export const publishReason = (p: Pick<OpaquePublish, 'reason'>): string | null =>
@@ -73,11 +78,19 @@ export const publishOf = (link: Pick<OpaqueLink, 'side' | 'state' | 'publish'>):
   link.side === 'core' && link.state === 'linked' && link.publish ? link.publish : null
 
 // What a person here can do with a row: answer an offer made to this server, cancel one this server made that the
-// other has not accepted, or publish to an accepted copy this server is the key owner of (removing one is not built).
-export type OpaqueAction = 'answer' | 'cancel' | 'sync' | null
+// other has not accepted, publish to an accepted copy this server is the key owner of, or remove a copy this server
+// holds (linked, or kept after its link ended). Ending a copy is `vh mirror opaque end` for now.
+export type OpaqueAction = 'answer' | 'cancel' | 'sync' | 'remove' | null
 export const actionFor = (link: Pick<OpaqueLink, 'side' | 'state'>): OpaqueAction => {
   if (link.side === 'host' && link.state === 'pending') return 'answer'
   if (link.side === 'core' && link.state === 'offered') return 'cancel'
   if (link.side === 'core' && link.state === 'linked') return 'sync'
+  if (link.side === 'host' && (link.state === 'linked' || link.state === 'ended')) return 'remove'
+  return null
+}
+// The sentence under a row that is ending (the core's) or kept after its link ended (the host's); null otherwise.
+export const endNote = (link: Pick<OpaqueLink, 'side' | 'state' | 'remove_copy'>): string | null => {
+  if (link.state === 'ending') return C.endingNote(link.remove_copy === true)
+  if (link.side === 'host' && link.state === 'ended') return C.keptNote
   return null
 }

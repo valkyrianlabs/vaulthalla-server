@@ -27,8 +27,10 @@ class DatabaseBackend final : public PublishBackend {
 public:
     std::vector<PublishLink> links() override {
         std::vector<PublishLink> out;
-        for (const auto& l : L::list("core", true)) {
-            if (l.state != "linked" || !l.vault_id) continue;
+        // Linked copies of live vaults: an ended copy, or one whose vault is pending deletion (or gone), is not
+        // published to (#554 slice G1).
+        for (const auto& l : L::publishable()) {
+            if (!l.vault_id) continue;
             const auto s = P::get(l.id);
             out.push_back({.link_id = l.id, .vault_id = *l.vault_id, .peer_id = l.peer_id, .state = s.state,
                            .reason = s.reason,
@@ -41,6 +43,8 @@ public:
         std::vector<db::query::mirror::OpaqueLink> linked;
         for (const auto& l : L::forVault(vaultId, "core"))
             if (l.state == "linked") linked.push_back(l);
+        // Its last copy ended meanwhile: nothing to publish for (a chain started now would be one nobody needs).
+        if (linked.empty()) return {};
         const auto r = pub::publishChain(vaultId, linked, now);
         return {.head = r.head, .fresh = r.fresh, .refused = r.refused};
     }
@@ -323,6 +327,9 @@ void PublishService::refresh(const std::time_t now) {
             if (!l.needs_person) owe(v, now, std::chrono::seconds(0));
         }
         std::erase_if(links_, [&](const auto& kv) { return !seen.contains(kv.first) && !kv.second.running; });
+        // Ended (or its vault gone) while its job runs: forgotten once that job ends (deliveryEnded, checkEnded).
+        for (auto& [id, l] : links_)
+            if (!seen.contains(id)) l.gone = true;
         std::erase_if(vaults_, [&](const auto& kv) {
             if (kv.second.running) return false;
             return std::ranges::none_of(links_, [&](const auto& l) { return l.second.vault_id == kv.first; });
@@ -442,6 +449,18 @@ void PublishService::runCheck(const uint32_t linkId) {
     checkEnded(linkId, outcome, clock_());
 }
 
+bool PublishService::forgetIfGone(const uint32_t linkId) {
+    {
+        std::scoped_lock lock(mutex_);
+        const auto it = links_.find(linkId);
+        if (it == links_.end() || !it->second.gone) return false;
+        links_.erase(it);
+        woken_ = true;
+    }
+    cv_.notify_all();   // a manual sync waiting on it returns
+    return true;
+}
+
 std::time_t PublishService::retryLater(Link& l, const std::time_t now) {
     ++l.attempts;
     std::time_t next{};
@@ -510,6 +529,7 @@ void PublishService::chainEnded(const uint32_t vaultId, const PublishChain& outc
 }
 
 void PublishService::deliveryEnded(const uint32_t linkId, const PublishDelivered& d, const std::time_t now) {
+    if (forgetIfGone(linkId)) return;
     std::vector<publish_service_detail::Write> writes;
     {
         std::scoped_lock lock(mutex_);
@@ -554,6 +574,7 @@ void PublishService::deliveryEnded(const uint32_t linkId, const PublishDelivered
 }
 
 void PublishService::checkEnded(const uint32_t linkId, const PublishDelivered& d, const std::time_t now) {
+    if (forgetIfGone(linkId)) return;
     std::vector<publish_service_detail::Write> writes;
     {
         std::scoped_lock lock(mutex_);

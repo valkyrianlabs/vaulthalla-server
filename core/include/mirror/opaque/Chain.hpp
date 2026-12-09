@@ -75,4 +75,10 @@ Published publish(uint32_t vaultId);
 // Keeps the generations and objects some linked core link may still need (OpaqueChain::keepFrom), drops the rest.
 void prune(uint32_t vaultId);
 
+// The last copy of the vault is no longer linked (#554 slice G1): its chain is dropped (OpaqueChain::dropUnlessLinked),
+// with the publisher's in-memory cache, under the vault's publish lock. A copy offered later starts a new chain at
+// generation 1: a host with no head takes any first generation, and no live copy holds the old chain. Nothing when a
+// copy of the vault is linked meanwhile. True when it was dropped.
+bool forget(uint32_t vaultId);
+
 }

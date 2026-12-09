@@ -1,11 +1,12 @@
-# Opaque copies: the offer handshake, the object lane, the publisher and recovery (#554 slices B+C, D, E, E2 and F, epic #552)
+# Opaque copies: the offer handshake, the object lane, the publisher, recovery and teardown (#554 slices B+C, D, E, E2, F and G1, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
 handshake: after it, an accepted offer leaves an **empty** opaque vault on the host and a `linked` row on both servers.
 Slice D adds the object lane the bytes travel on ("The object lane" below); slice E the publisher that sends them ("The
 publisher"); slice E2 the service that runs it after every change ("The publisher service"); slice F recovery from a
-copy and replay detection ("Recovery", "Replay detection"). Plan of record: the first comment on #554 (slices A to H).
+copy and replay detection ("Recovery", "Replay detection"); slice G1 ending and removing a copy ("Ending a copy").
+Plan of record: the first comment on #554 (slices A to H).
 
 ## Tables (migration 186)
 
@@ -45,7 +46,10 @@ commands and members here, never a payload of their own.
   effective), `peer.opaque.delete` (ids 1..1000; reply deleted, unknown), `peer.opaque.retention` (retention; reply
   retention, effective). Kinds ObjectId, Hash, IdList, ObjectList, GenerationList (records of exactly their members,
   at most `kMaxListEntries` = 1000). `wire::parseReply` checks what comes back against the reply allowlist.
-- `Router::isPeerWireCommand` admits exactly these seven (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
+- Ending a copy (slice G1, `mirror/opaque/Teardown.hpp`): `peer.opaque.end` (core -> host: link_uid, vault_uid,
+  remove_copy Flag; reply state, copy removed|kept|missing) and `peer.opaque.removed` (host -> core: link_uid,
+  vault_uid; reply state).
+- `Router::isPeerWireCommand` admits exactly these nine (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
 
 ## The protocol (`core/include/mirror/opaque/Offer.hpp`, `core/src/mirror/opaque/Offer.cpp`)
 
@@ -64,15 +68,17 @@ commands and members here, never a payload of their own.
   supersedes a pending row.
 - Accept (host super admin): checked again under `stepMutex()`, then `vault::opaque::create` with owner = the peer
   row's node id and the checked fingerprint, row `linked`, the core told. Decline: `declined`, the core told.
-- Cancel (core): `offered` -> cancelled, told; a `linked` row is refused `opaque_copy_held` (teardown is slice G).
+- Cancel (core): `offered` -> cancelled, told; a `linked` row is refused `opaque_copy_held` (end it: "Ending a copy").
 - Fingerprint: `fingerprintOf(key)` = SHA-256 hex; `ownFingerprint()` of `vault::attestation::currentPublicKey()`.
 - `refuseIfLinked(vault)` (`opaque_link_exists`): called first by `mirror::switching` `switchBegin` (both the core's
   own request and the mirror's peer.mirror.switch.request) and `mirror::takeover::take`. `mirror::start::offerVault`
   refuses `opaque_already_held` for a peer that holds or is offered an opaque copy.
-- `Offers` (the service): driven by `mirror::start::Service::tick` (no runtime service of its own): ends open rows of
-  unlinked peers (cancelled, reason unlinked) and drops their notices, expires, sweeps, then tells what `notify` says,
-  retrying after 5 s; an offer the host refuses as a message (invalid, denied, unauthorized, not_found) fails.
-- Audit: opaque.mirror.offer, .accept, .decline, .cancel, .linked (ids and numbers only, never the display name).
+- `Offers` (the service): driven by `mirror::start::Service::tick` (no runtime service of its own): ends every open row
+  of an unlinked (revoked or gone) peer (`endUnlinked`, "Ending a copy") and drops its notices, expires, sweeps
+  (never a host `ended` row: its ciphertext is still there), then tells what `notify` says (offer, answer, cancel, end,
+  removed), retrying after 5 s; an offer the host refuses as a message (invalid, denied, unauthorized, not_found) fails.
+- Audit: opaque.mirror.offer, .accept, .decline, .cancel, .linked, and slice G1's .end, .ended, .remove, .removed,
+  .unlinked, opaque.vault.close and .remove (ids and numbers only, never the display name).
 
 ## Surfaces
 
@@ -84,16 +90,17 @@ commands and members here, never a payload of their own.
   (`mirror.opaque.offer:<vault>`), after the preconditions: the same exposure class and the same mechanism as
   `vault.remote.attach` (the vault's ciphertext, later its recovery-wrapped keys, leave this node). The CLI on the host
   socket asks none, as for every step-up.
-- ws `mirror.opaque.offer|cancel|get|list|pending|accept|decline` (`handler/OpaqueMirrors.cpp`), contract
+- ws `mirror.opaque.offer|cancel|get|list|pending|accept|decline|sync|end|remove` (`handler/OpaqueMirrors.cpp`), contract
   `core/usage/src/contract/ws/mirror_opaque.cpp`, models `OpaqueMirrorLink`, `OpaqueCopyBoundary`
   (`models/opaque.cpp`).
-- CLI `vh mirror opaque offer <vault> --to <server> [--retention N] | cancel <link> | info <vault> | list | pending |
-  accept <link> | decline <link>` (`usages/mirror.cpp`, `commands/mirror.cpp` `handleOpaque`). MCP: excluded with all
-  of `vh mirror`.
+- CLI `vh mirror opaque offer <vault> --to <server> [--retention N] | cancel <link> | end <link> --remove-copy|--keep-copy
+  | remove <link> | info <vault> | list | pending | accept <link> | decline <link> | sync <link>` (`usages/mirror.cpp`,
+  `commands/mirror.cpp` `handleOpaque`). MCP: excluded with all of `vh mirror`.
 - Config `vaults.opaque.retained_generations` (default 5, 1..1000; `VaultsOpaqueConfig`).
 - Console: `web/src/features/mirrors/opaque/` (`OpaqueCopiesPanel.tsx`, `next/dynamic` on the Mirrors page, shown
-  only while a row is open; `copy.ts` holds every sentence for #555; pure `model.ts` + `model.test.ts`). Offering is
-  CLI-only for now. The role editor groups `admin.mirror.*` as "Mirrored vaults".
+  only while a row is open or a host copy is kept (`openLinks` in `links.ts`); `copy.ts` holds every sentence for
+  #555; pure `model.ts` + `model.test.ts`). Offering and ending are CLI-only for now; the panel shows ending and kept
+  rows and has Remove for a copy held here. The role editor groups `admin.mirror.*` as "Mirrored vaults".
 
 Tests: `OpaqueMirrorWire.*` (DB-free, `test_opaque_mirror_wire.cpp`), `OpaqueMirrorOfferDbTest.*`
 (`test_opaque_mirror_offer_db.cpp`: both ends in one database through the transport seam, vault uids mapped),
@@ -322,7 +329,7 @@ each copy without anyone syncing.
   `failed` with the reason (the status, `vh mirror opaque info`, the console's publish line show it), the service stops
   it until a manual sync, and `system.storage.opaque_copy_behind` is raised at once; the recorded head is kept;
   nothing is sent, deleted or recorded on either side. A manual sync checks again and stays failed while the host's
-  chain is wrong (the copy must be fixed or replaced: removal and re-seeding are slice G).
+  chain is wrong (the copy is replaced by ending it with remove and offering the vault again: "Ending a copy").
 - **After total loss** this server has no record: see Recovery's limits.
 
 ## Recovery (#554 slice F, `mirror/opaque/Recover.hpp`, `ops::vault_recover` `Request::opaque`)
@@ -389,11 +396,73 @@ streamed over a socketpair; after every test the capture check), `SqlDeployerHis
 a person, a manual sync that stays failed) and `OpaquePublisherDbTest.TheServiceChecksACopyForReplay*` (the database
 backend: the row failed, the record kept, nothing sent, the finding at once, a manual sync still failed).
 
+## Ending a copy (#554 slice G1, `mirror/opaque/Teardown.hpp`, migration 190)
+
+- **States** (190 replaced 186's unnamed state checks with named ones): core offered | linked | **ending** (open: the
+  owner ended it, the host not told yet) | **ended** | declined | cancelled | expired | failed; host pending | linked |
+  **ended** (the link is over, the ciphertext kept here, closed, until its operator removes it; never swept) |
+  **removed** (deleted here) | declined | cancelled | expired | failed. Columns `remove_copy` (the owner's choice),
+  `copy_outcome` (removed | kept | missing), `purge_copy` (core: what the vault's purge does: remove | keep; cleared on
+  any transition out of offered/linked). `opaque_vault.closed_at`: a **closed** opaque vault refuses every owner
+  instruction and read in the store (`requireOwner`: `opaque_vault_closed`), and `Hosted.cpp` `ownedBy` and the lane's
+  `resolve` answer not_found for it before the store is asked: neither `/peer/opaque/...` nor any `peer.opaque.*` command
+  serves it to anyone, its key owner included. A dump still works (operator).
+- **The owner ends** (`ops::opaque_mirrors::end`, `endOnCore`): any linked core row, whatever its publish state (a
+  rolled-back, diverged or missing copy included) and with or without its vault; offered is `opaque_offer_open` (cancel
+  it). linked -> ending with `drop_publish`: `opaque_link_publish` and `opaque_link_object` are deleted in the same
+  transaction under the row lock, and every `OpaqueLinkPublish` write first takes the row `FOR SHARE` and writes only
+  while it is linked, so a delivery under way writes nothing afterwards; `publisher::noteEnded(link_uid)` stops it before
+  its next instruction or object (failed `opaque_not_linked`); `PublishService::linksChanged` (the service reads
+  `OpaqueLinks::publishable()`: linked rows of live vaults; a link it finds gone while its job runs is forgotten when the
+  job ends). `chain::forget`: when no core row of the vault is linked any more, its chain rows go with the publisher's
+  in-memory cache, under the vault's publish lock (slice E starts a chain at generation 1 when it has none, and a host
+  with no head takes any first generation, so a later offer starts afresh; `DatabaseBackend::publishChain` publishes
+  nothing for a vault with no linked copy). Repeating with the same choice (or after host_removed/unlinked, where none
+  could be made) answers the row; another choice `opaque_copy_ending` / `opaque_copy_ended`.
+  Offers sends `peer.opaque.end`; ok -> ended with the reply's copy; not_found -> ended, copy missing (the host holds no
+  such copy: success); anything else retried after 5 s.
+- **The host on `peer.opaque.end`** (`endReceived`, under `stepMutex`): the caller checked as the other handlers (the
+  row's peer, owner node id and a pinned fingerprint, vault uid; else not_found). linked + remove: `store::remove`
+  (rows, objects, generations, staged objects, backing directory; `opaque_vault_busy` during a dump, retried by the core)
+  -> removed; linked + keep: `store::close` -> ended (kept). pending -> cancelled. Anything else answers its settled state.
+- **The host's operator removes** (`ops::opaque_mirrors::remove`, `removeOnHost`; super admins): linked or ended rows
+  (pending `opaque_offer_open`, others `opaque_copy_not_held`, removed answers itself), never waiting for the owner. Told
+  (`notify`, `peer.opaque.removed`) only when the row was linked and the peer is not revoked. The core's
+  `removedReceived`: linked -> ended `host_removed` (publishing stopped as above), ending -> ended (copy removed).
+  Health `system.storage.opaque_copy_removed` (`OpaqueLinks::removedByHost`, error, at once; cleared when the row is
+  swept or a newer core row of that vault uid and peer is linked). `ops::vaults::remove` and `removalPlan` refuse an
+  opaque vault first with the gate's `opaque_vault`, naming `vh mirror opaque remove <link>` (the CLI's `vh vault
+  delete <id>` reaches it before resolving the vault); #553 refused it already, with "serve it as a vault".
+- **A cancel crossing an acceptance**: `answerReceived` answers "accepted" for a row that is missing, or was never linked
+  and is not offered, with `opaque_offer_withdrawn`; the host's Offers step calls `withdrawnOnHost`: no object and no
+  generation -> `store::remove`, row cancelled (`cancel_crossed_accept`); holding anything -> closed, row ended (kept).
+- **Unlinking** (`endUnlinked`, from Offers for `OpaqueLinks::openOfUnlinkedPeers`): offered/pending cancelled (unlinked);
+  core linked -> ended unlinked (publishing stopped); core ending -> ended `unlinked_before_told` (the host keeps its copy
+  until its operator removes it); host linked -> closed, ended unlinked (kept). Nothing deleted implicitly.
+- **Deleting a vault with copies** (`ops::vaults::remove`, `Remove::opaque_copies`, ws `storage.vault.remove`
+  `opaque_copies`, CLI `vh vault delete --remove-copies|--keep-copies`): offered or linked core rows need a choice
+  (`opaque_copy_choice_required` naming the links; a person only; remove binds the data-destroy target `:opaque-copies`).
+  Recorded on the rows (`purge_copy`, `recordPurgeChoice`), changeable during the window, cleared by
+  `vault::retention::restore` (`restored`); while pending deletion the vault's links are not published to (and not in
+  the behind finding). `retention::purgeOne` calls `endForPurge`: remove -> `endOnCore(remove, reason vault_deleted)`,
+  keep (or nothing recorded) -> the row stays linked with `vault_id` NULL, its record kept, so `vh vault recover
+  --from-copy` still works and `end` (super admins) ends it later; offered -> cancelled.
+- **Who**: end as offer/cancel (super admins when the vault is gone), remove super admins; never an agent, scoped or
+  relayed device. Step-ups (console): `mirror.opaque.end:<link>` data.destroy with remove_copy only, as `mirror.cancel
+  --remove-copy` for a keyed mirror's copy; `mirror.opaque.remove:<link>` data.destroy, as removing an orphaned keyed copy.
+- Tests: `OpaqueTeardownDbTest.*` (`test_opaque_teardown_db.cpp`, both ends in one database through the wire and lane
+  seams, uids mapped: end + remove then the same vault offered, accepted and published from generation 1; end + keep,
+  closed for the lane and the commands, dumped, a new offer `opaque_vault_exists` until removed; a failed copy, a host
+  down, no such copy; a delivery ended mid-flight writing nothing; the operator's removal, the owner told, the finding,
+  `vh vault delete` refused; the crossing cancel (empty and holding data); unlinking at both ends; vault deletion keep,
+  restore, remove; who may and the step-ups; CLI, ws and models), `SqlDeployerHistoryDb.OpaqueTeardownMigration190*`,
+  `OpaqueMirrorWire.*`, `PeerRouting.*`, `UsageContract.*`, `ContractModels.*`.
+
 ## Not built (later slices of #554)
 
-Removing an accepted copy, link teardown, adoption after a re-pair (re-binding a copy to a rebuilt server, or a
-recovered vault to its copy), resolving a copy that rolled back or diverged, vault deletion's remove-or-keep (G), the
-console's offer and recovery dialogs and user guide (H).
+Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
+unlink stays closed), lane connection reuse, ending a copy from the console (the delete dialog's choice and Remove are
+built), the console's offer and recovery dialogs and user guide (H).
 
 ## Known limits
 
@@ -408,9 +477,8 @@ console's offer and recovery dialogs and user guide (H).
 - An owner changing `vaults.opaque.retained_generations` reaches copies without a per-link retention at their next sync. Busy answers ask for a fixed `Retry-After: 30`. Damaged held bytes answer 500
   `opaque_bytes_damaged`. No quota or space check on lane puts (the offer checked space once).
 
-- A cancel that crosses an acceptance in flight (the core cancels while the host's super admin accepts) leaves the
-  host's empty opaque copy `linked` while the core's row is `cancelled`; the host's answer then finds no open row on
-  the core. The teardown slice (G) resolves it; until then the host keeps an empty vault that nothing writes to.
+- A link ended on the core (`ending`) stays open until its host answers: a new offer of that vault to that server is
+  refused `opaque_already_held` meanwhile. A host unreachable for good is resolved by unlinking the pair.
 
 ## Open
 

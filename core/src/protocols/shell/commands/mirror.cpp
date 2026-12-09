@@ -808,7 +808,28 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     else if (l.state == "offered")
         out += "  waiting for a super admin there" + std::string(l.notify ? " (not told yet)" : "") + "\n";
     else if (l.state == "linked" && l.side == "host")
-        out += "  linked: this server holds the copy as ciphertext only (vh vault opaque info)\n";
+        out += fmt::format("  linked: this server holds the copy as ciphertext only (vh vault opaque info {}; vh mirror "
+                           "opaque remove {} deletes it)\n",
+                           l.vault_id.value_or(0), l.id);
+    else if (l.state == "ending")
+        out += fmt::format("  ending ({}): nothing is published to it; the linked server is told{}\n",
+                           l.remove_copy.value_or(false) ? "the copy is to be removed there" : "the copy is to be kept "
+                                                                                                 "there",
+                           l.notify ? " when it is reachable" : "");
+    else if (l.state == "ended" && l.side == "core") {
+        if (l.reason && *l.reason == "host_removed")
+            out += "  ended: the linked server's operator removed the copy; nothing is published to it. Offer the vault "
+                   "again for a new copy\n";
+        else if (l.reason && (*l.reason == "unlinked" || *l.reason == "unlinked_before_told"))
+            out += "  ended: the servers were unlinked; the copy there stays until its operator removes it\n";
+        else
+            out += fmt::format("  ended; the copy there: {}\n", l.copy_outcome.value_or("unknown"));
+    } else if (l.state == "ended" && l.side == "host")
+        out += fmt::format("  ended: the copy is kept here, closed (nothing reads or writes it); vh vault opaque dump {} "
+                           "saves it, vh mirror opaque remove {} deletes it\n",
+                           l.vault_id.value_or(0), l.id);
+    else if (l.state == "removed")
+        out += "  removed: the copy is deleted here\n";
     else if (l.state == "linked" && j["publish"].is_object()) {
         const auto& p = j["publish"];
         const auto num = [](const nlohmann::json& v) { return v.is_number() ? std::to_string(v.get<uint64_t>()) : "-"; };
@@ -824,9 +845,16 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
                                p["behind_since"].is_number()
                                    ? fmt::format(", not current since {}", p["behind_since"].get<int64_t>())
                                    : std::string());
-        else if (state == "failed")
+        else if (state == "failed") {
             out += fmt::format("  not retried on its own: vh mirror opaque sync {} tries again once the cause is fixed\n",
                                l.id);
+            const auto reason = p.value("reason", nlohmann::json(nullptr));
+            if (reason.is_string() && (reason == "host_chain_rolled_back" || reason == "host_chain_diverged" ||
+                                       reason == "host_copy_missing"))
+                out += fmt::format("  to replace the copy: vh mirror opaque end {} --remove-copy, then offer the vault "
+                                   "again\n",
+                                   l.id);
+        }
         out += fmt::format("  generation {} of {} sent{}; {} object(s), {} byte(s) sent; copy holds {} object(s), {} "
                            "byte(s); keeps {} generation(s)\n",
                            num(p["generation"]), num(p["chain_generation"]),
@@ -847,6 +875,9 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
                                    through, through + 1);
         }
     }
+    if (l.side == "core" && l.purge_copy)
+        out += fmt::format("  the vault is being deleted: its purge {} this copy\n",
+                           *l.purge_copy == "remove" ? "removes" : "keeps");
     if (l.last_error) out += "  last error: " + *l.last_error + "\n";
     return out;
 }
@@ -905,6 +936,27 @@ CommandResult handleOpaque(const CommandCall& call) {
                       [](const opaque_mirrors::OpaqueLink& l) {
                           return fmt::format("Cancelled opaque copy offer {}; the linked server is told (when it is "
                                              "reachable) and removes it there.\n", l.id);
+                      });
+    if (is("end")) {
+        const bool removeCopy = hasFlag(subcall, "remove-copy"), keepCopy = hasFlag(subcall, "keep-copy");
+        if (removeCopy == keepCopy)
+            return invalid("mirror opaque end: say what happens to the copy on the server that holds it: exactly one of "
+                           "--remove-copy or --keep-copy");
+        return single("end", [&] { return opaque_mirrors::end(subcall.user, subcall.positionals.at(0), removeCopy); },
+                      [](const opaque_mirrors::OpaqueLink& l) {
+                          if (l.state == "ending")
+                              return fmt::format("Ended opaque copy {}: nothing is published to it any more. The linked "
+                                                 "server is told when it is reachable, and then {} the copy.\n",
+                                                 l.id, l.remove_copy.value_or(false) ? "removes" : "keeps (closed)");
+                          return fmt::format("Opaque copy {} is {} already{}.\n", l.id, l.state,
+                                             l.copy_outcome ? "; the copy there: " + *l.copy_outcome : std::string());
+                      });
+    }
+    if (is("remove"))
+        return single("remove", [&] { return opaque_mirrors::remove(subcall.user, subcall.positionals.at(0)); },
+                      [](const opaque_mirrors::OpaqueLink& l) {
+                          return fmt::format("Removed opaque copy {}: its ciphertext is deleted here{}.\n", l.id,
+                                             l.notify ? "; its key owner is told" : "");
                       });
     if (is("accept"))
         return single("accept", [&] { return opaque_mirrors::accept(subcall.user, subcall.positionals.at(0)); },

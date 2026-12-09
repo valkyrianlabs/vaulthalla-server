@@ -322,7 +322,15 @@ export interface WebSocketCommandMap {
   // the next pass; on a vault already pending deletion, `now` purges it. Refusals with data.code
   // 'vault_upstream_key_loss' (resend with accept_key_loss) or 'vault_delete_now' (resend with confirm_now).
   'storage.vault.remove': {
-    payload: { id: number; now?: boolean; delete_upstream?: boolean; confirm_now?: boolean; accept_key_loss?: boolean }
+    payload: {
+      id: number
+      now?: boolean
+      delete_upstream?: boolean
+      confirm_now?: boolean
+      accept_key_loss?: boolean
+      mirror_copy?: 'remove' | 'leave'
+      opaque_copies?: 'remove' | 'keep'
+    }
     response: { deletion: VaultDeletion | null }
   }
 
@@ -1123,6 +1131,9 @@ export interface WebSocketCommandMap {
   'mirror.opaque.accept': WsContract['mirror.opaque.accept']
   'mirror.opaque.decline': WsContract['mirror.opaque.decline']
   'mirror.opaque.sync': WsContract['mirror.opaque.sync']
+  // Ending a copy (#554 slice G1): the key owner ends it (remove_copy), the server that holds it removes it.
+  'mirror.opaque.end': WsContract['mirror.opaque.end']
+  'mirror.opaque.remove': WsContract['mirror.opaque.remove']
   // Between two servers only (mirror/opaque/Wire.hpp's allowlist).
   'peer.opaque.offer': WsContract['peer.opaque.offer']
   'peer.opaque.answer': WsContract['peer.opaque.answer']
@@ -1131,6 +1142,8 @@ export interface WebSocketCommandMap {
   'peer.opaque.generations': WsContract['peer.opaque.generations']
   'peer.opaque.delete': WsContract['peer.opaque.delete']
   'peer.opaque.retention': WsContract['peer.opaque.retention']
+  'peer.opaque.end': WsContract['peer.opaque.end']
+  'peer.opaque.removed': WsContract['peer.opaque.removed']
   'peer.mirror.offer': WsContract['peer.mirror.offer']
   'peer.mirror.answer': WsContract['peer.mirror.answer']
   'peer.mirror.keys': WsContract['peer.mirror.keys']
