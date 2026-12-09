@@ -12,6 +12,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace boost::asio::ssl { class context; }
 
@@ -114,5 +116,32 @@ inline constexpr std::string_view kKeyVersionHeader = "X-VH-Key-Version";
 // Sends the file at `sealedPath` (its whole length).
 [[nodiscard]] FetchResult put(const Record& peer, const Address& what, const PutFacts& facts, const PutOptions& options,
                               const std::string& sealedPath);
+
+// One request on the same connection mechanics (the endpoints in order, the pinned TLS 1.3 dial, the private
+// io_context run in kCancelSlice slices, the deadline and inactivity timeout), with the address, headers and body left
+// to the caller: the encrypted mirror's object lane (peer/OpaqueClient.hpp, its HttpTransport) uses it. A request with
+// a body announces its length and `Expect: 100-continue`, and sends the body only after the server's 100 Continue: a
+// server that answers before it reads the body (a refusal, an object it already holds) is heard instead of being cut
+// off mid-body. The answer's header goes to `onHeader` (true: read its body, which goes to `onBody` in order; false
+// from onBody stops reading). Complete: the server answered and the body was read (or the sinks stopped); http_status
+// is its status. Interrupted, Unreachable and Cancelled as for fetch. Connection: close, one request per connection.
+struct RawRequest {
+    std::string method{};   // "GET", "HEAD" or "PUT"
+    std::string target{};
+    std::vector<std::pair<std::string, std::string>> headers{};
+    std::optional<uint64_t> bodyLength{};                   // set: a body of exactly this many bytes
+    std::function<std::size_t(std::span<uint8_t>)> body{};  // fills the span from the start; 0 at the end
+};
+struct RawHeader {
+    unsigned status{};
+    std::vector<std::pair<std::string, std::string>> fields{};
+    std::optional<uint64_t> contentLength{};
+    // The first field of that name (case-insensitive); "" when absent.
+    [[nodiscard]] std::string get(std::string_view name) const;
+};
+using HeaderSink = std::function<bool(const RawHeader&)>;
+using BodySink = std::function<bool(std::span<const uint8_t>)>;
+[[nodiscard]] FetchResult exchange(const Record& peer, const RawRequest& request, const FetchOptions& options,
+                                   const HeaderSink& onHeader, const BodySink& onBody);
 
 }

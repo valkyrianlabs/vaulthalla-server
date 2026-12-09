@@ -11,6 +11,7 @@
 #include "protocols/http/upload/Content.hpp"
 #include "protocols/http/upload/Coordinator.hpp"
 #include "protocols/device/PeerObject.hpp"
+#include "protocols/device/PeerOpaque.hpp"
 #include "protocols/device/Transfer.hpp"
 #include "protocols/http/upload/Resumable.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
@@ -34,6 +35,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <cerrno>
@@ -440,11 +442,14 @@ bool Session::serve(HeaderParser& parser) {
             (void)write_response(std::move(response));
             return false;
         };
-        // A linked server: the sealed lane alone, never as a user (design/peers/link.md "What it is not given").
+        // A linked server: the sealed lane and the object lane alone, never as a user (design/peers/link.md "What it
+        // is not given").
         if (device_->connection.linked) {
-            if (!protocols::device::peer_object::isTarget(target)) return refuse("Not found", status::not_found);
+            const bool opaqueLane = protocols::device::peer_opaque::isTarget(target);
+            if (!opaqueLane && !protocols::device::peer_object::isTarget(target))
+                return refuse("Not found", status::not_found);
             if (stopping()) return false;
-            return handle_peer_object(parser);
+            return opaqueLane ? handle_peer_opaque(parser) : handle_peer_object(parser);
         }
         const bool transfer = protocols::device::transfer::isTarget(target);
         if (!isDeviceLaneTarget(target) && !isMcpTarget(target) && !transfer)
@@ -767,6 +772,86 @@ bool Session::handle_peer_object(HeaderParser& parser) {
         return false;
     }
     return write_response(std::move(response), head) && keepAlive;
+}
+
+// GET/HEAD /peer/opaque/<vault uid>/{o/<object id>|m/<generation>}: decided from the header alone (no body: one is
+// refused and the connection closed), then the ciphertext streams through write_stream.
+bool Session::handle_peer_opaque(HeaderParser& parser) {
+    auto req = make_request_from_parser(parser);
+    const auto keepAlive = req.keep_alive();
+    const bool head = req.method() == verb::head;
+    if (req.method() == verb::put) return handle_peer_opaque_put(parser);
+    if (parser.chunked() || (parser.content_length() && *parser.content_length() > 0)) {
+        auto res = Router::makeErrorResponse(req, "The object lane takes a body only with PUT", status::bad_request);
+        std::visit([](auto& r) { r.keep_alive(false); }, res);
+        (void)write_response(std::move(res));
+        return false;
+    }
+    model::preview::Response response;
+    try {
+        response = protocols::device::peer_opaque::serve(req, *device_->connection.linked);
+    } catch (const std::exception& e) {
+        if (stopping()) return false;
+        log::Registry::http()->error("[Session] Object lane request {} failed: {}", std::string(req.target()), e.what());
+        string_response res{status::internal_server_error, req.version()};
+        res.set(field::content_type, "application/json");
+        res.body() = nlohmann::json{{"error", "Internal error"}, {"code", "internal"}}.dump();
+        res.prepare_payload();
+        res.keep_alive(false);
+        (void)write_response(std::move(res));
+        return false;
+    }
+    return write_response(std::move(response), head) && keepAlive;
+}
+
+// PUT /peer/opaque/...: the vault's key owner sends an object or a manifest generation. The lane decides from the
+// header; the store pulls the body through a BodyStream straight from the socket into its staging file (never the
+// whole object in memory), and the first pull sends the 100 Continue the client waits for, so an answer decided
+// before (a refusal, an object already held) reaches the client before it sends a byte. The connection closes after.
+bool Session::handle_peer_opaque_put(HeaderParser& parser) {
+    auto req = make_request_from_parser(parser);
+    const auto contentLength = parser.chunked() || !parser.content_length()
+                                   ? std::optional<uint64_t>{}
+                                   : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
+    const bool expectsContinue = boost::beast::iequals(req[field::expect], "100-continue");
+    bool continued = false;
+    protocols::device::peer_opaque::BodyStream body([&](const std::span<char> out) -> std::size_t {
+        if (expectsContinue && !continued) {
+            continued = true;
+            boost::beast::http::response<boost::beast::http::empty_body> cont{status::continue_, req.version()};
+            stream_->setTimeout(std::chrono::milliseconds(writeTimeoutMs.load()));
+            beast::error_code ec;
+            boost::beast::http::write(*stream_, cont, ec);
+            stream_->setTimeout(std::chrono::milliseconds(readTimeoutMs.load()));
+            if (ec) throw boost::system::system_error(ec);
+        }
+        beast::error_code ec;
+        while (!parser.is_done()) {
+            if (stopping()) throw std::runtime_error("the session is stopping");
+            parser.get().body().data = out.data();
+            parser.get().body().size = out.size();
+            boost::beast::http::read(*stream_, buffer_, parser, ec);
+            const auto used = out.size() - parser.get().body().size;
+            if (ec == boost::beast::http::error::need_buffer) ec = {};
+            if (ec) throw boost::system::system_error(ec);
+            if (used > 0) return used;
+        }
+        return 0;
+    });
+    model::preview::Response response;
+    try {
+        response = protocols::device::peer_opaque::put(req, *device_->connection.linked, contentLength, body);
+    } catch (const std::exception& e) {
+        log::Registry::http()->error("[Session] Object lane PUT {} failed: {}", std::string(req.target()), e.what());
+        response = Router::makeErrorResponse(req, "Internal error", status::internal_server_error);
+    }
+    if (body.failed() || stopping()) {
+        log::Registry::http()->debug("[Session] Object lane PUT body failed: {}", body.failure());
+        return false;  // the owner sends it again
+    }
+    std::visit([](auto& res) { res.keep_alive(false); }, response);
+    (void)write_response(std::move(response));
+    return false;
 }
 
 // PUT /upload/sessions/<id>/files/<file_id>?offset=: every rule is checked from the header (a refusal closes the

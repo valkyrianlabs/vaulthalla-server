@@ -551,4 +551,164 @@ FetchResult put(const Record& peer, const Address& what, const PutFacts& facts, 
     return out;
 }
 
+
+std::string RawHeader::get(const std::string_view name) const {
+    for (const auto& [key, value] : fields)
+        if (beast::iequals(key, name)) return value;
+    return {};
+}
+
+FetchResult exchange(const Record& peer, const RawRequest& request, const FetchOptions& options,
+                     const HeaderSink& onHeader, const BodySink& onBody) {
+    FetchResult out;
+    if (!options.tls) {
+        out.error = "no TLS context";
+        return out;
+    }
+    if (peer.endpoints.empty()) {
+        out.error = "no endpoints known for " + peer.name;
+        return out;
+    }
+    const auto method = bhttp::string_to_verb(request.method);
+    if (method == bhttp::verb::unknown) throw std::invalid_argument("not an HTTP method: " + request.method);
+    if (request.bodyLength && *request.bodyLength > 0 && !request.body)
+        throw std::invalid_argument("a request with a body needs its source");
+    const bool head = method == bhttp::verb::head;
+    // A body waits for the server's 100 Continue; an empty one is no body at all.
+    const bool sendsBody = request.bodyLength && *request.bodyLength > 0;
+    std::string lastError;
+
+    for (const auto& endpoint : peer.endpoints) {
+        Connection conn(options);
+        std::string why;
+        const auto dialed = dialPinned(conn, endpoint, peer, why);
+        if (dialed == Dial::Cancelled) return {.status = FetchStatus::Cancelled, .error = "cancelled"};
+        if (dialed != Dial::Ok) {
+            lastError = toString(endpoint) + ": " + why;
+            if (dialed == Dial::StopAll) break;
+            continue;
+        }
+        auto& stream = conn.stream();
+        out.address = toString(endpoint);
+        // From here on the server was reached: a failure is an interruption, not an unreachable link.
+        const auto interrupted = [&](const std::string& reason) {
+            out.status = conn.cancelledByCaller() ? FetchStatus::Cancelled : FetchStatus::Interrupted;
+            out.error = toString(endpoint) + ": " + reason;
+            return out;
+        };
+        const auto stalled = [&](const std::string& what) {
+            return interrupted(conn.cancelledByCaller() ? std::string("cancelled") : "timed out " + what);
+        };
+
+        bhttp::request<bhttp::buffer_body> req{method, request.target, 11};
+        req.set(bhttp::field::host, endpoint.host);
+        req.set(bhttp::field::user_agent, std::string("vaulthalla-server/") + VH_VERSION);
+        req.set(bhttp::field::connection, "close");
+        for (const auto& [name, value] : request.headers) req.set(name, value);
+        if (request.bodyLength) req.content_length(*request.bodyLength);
+        if (sendsBody) req.set(bhttp::field::expect, "100-continue");
+        req.body().data = nullptr;
+        req.body().size = 0;
+        req.body().more = false;
+        bhttp::request_serializer<bhttp::buffer_body> serializer{req};
+
+        Step header;
+        conn.arm();
+        bhttp::async_write_header(stream, serializer, [&](const boost::system::error_code& ec, std::size_t) {
+            header.ec = ec;
+            header.done = true;
+        });
+        if (!conn.drive(header.done)) return stalled("sending");
+        if (header.ec) return interrupted("cannot send the request: " + header.ec.message());
+
+        beast::flat_buffer buffer;
+        std::optional<bhttp::response_parser<bhttp::buffer_body>> parser;
+        // Reads one answer's header into a fresh parser; an error text, or nullopt.
+        const auto readHeader = [&]() -> std::optional<std::string> {
+            parser.emplace();
+            parser->body_limit(boost::none);
+            if (head) parser->skip(true);
+            Step read;
+            conn.arm();
+            bhttp::async_read_header(stream, buffer, *parser, [&](const boost::system::error_code& ec, std::size_t) {
+                read.ec = ec;
+                read.done = true;
+            });
+            if (!conn.drive(read.done))
+                return conn.cancelledByCaller() ? std::string("cancelled") : std::string("timed out waiting");
+            if (read.ec) return "no answer: " + read.ec.message();
+            return std::nullopt;
+        };
+
+        if (const auto failed = readHeader()) return interrupted(*failed);
+        if (sendsBody && parser->get().result() == bhttp::status::continue_) {
+            // The server wants the bytes: the body at the network's pace, then its answer.
+            std::vector<uint8_t> chunk(kBodyChunk);
+            uint64_t sent = 0;
+            while (!serializer.is_done()) {
+                std::size_t n = 0;
+                if (sent < *request.bodyLength) {
+                    const auto want = static_cast<std::size_t>(std::min<uint64_t>(chunk.size(), *request.bodyLength - sent));
+                    n = request.body(std::span<uint8_t>(chunk.data(), want));
+                    if (n == 0 || n > want) return interrupted("the body's source ended before its stated length");
+                }
+                sent += n;
+                req.body().data = n > 0 ? chunk.data() : nullptr;
+                req.body().size = n;
+                req.body().more = sent < *request.bodyLength;
+                Step written;
+                conn.arm();
+                bhttp::async_write(stream, serializer, [&](const boost::system::error_code& ec, std::size_t) {
+                    written.ec = ec;
+                    written.done = true;
+                });
+                if (!conn.drive(written.done)) return stalled("sending");
+                if (written.ec == bhttp::error::need_buffer) continue;
+                if (written.ec) return interrupted("the transfer broke off: " + written.ec.message());
+            }
+            if (const auto failed = readHeader()) return interrupted(*failed);
+        }
+
+        const auto& res = parser->get();
+        RawHeader answer{.status = res.result_int()};
+        for (const auto& f : res) answer.fields.emplace_back(std::string(f.name_string()), std::string(f.value()));
+        if (parser->content_length()) answer.contentLength = *parser->content_length();
+        out.http_status = answer.status;
+        const bool wantBody = onHeader && onHeader(answer);
+        if (!wantBody || head || parser->is_done()) {
+            out.status = FetchStatus::Complete;
+            return out;
+        }
+
+        std::vector<uint8_t> chunk(kBodyChunk);
+        while (!parser->is_done()) {
+            parser->get().body().data = chunk.data();
+            parser->get().body().size = chunk.size();
+            Step read;
+            conn.arm();
+            bhttp::async_read_some(stream, buffer, *parser, [&](const boost::system::error_code& ec, std::size_t) {
+                read.ec = ec;
+                read.done = true;
+            });
+            const bool finished = conn.drive(read.done);
+            const auto got = chunk.size() - parser->get().body().size;
+            if (got > 0) {
+                out.received += got;
+                if (!onBody || !onBody(std::span<const uint8_t>(chunk.data(), got))) {
+                    out.status = FetchStatus::Complete;
+                    return out;
+                }
+            }
+            if (!finished) return stalled("reading");
+            if (read.ec == bhttp::error::need_buffer) continue;
+            if (read.ec) return interrupted("the transfer broke off: " + read.ec.message());
+        }
+        out.status = FetchStatus::Complete;
+        return out;
+    }
+    out.status = FetchStatus::Unreachable;
+    out.error = lastError.empty() ? "no endpoint answered" : lastError;
+    return out;
+}
+
 }

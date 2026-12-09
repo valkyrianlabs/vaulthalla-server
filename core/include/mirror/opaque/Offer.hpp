@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 // Offering a vault as an opaque copy, the handshake (#554 slice B+C; .claude/context/opaque-mirror.md). A server that
@@ -48,6 +49,9 @@ inline constexpr uint64_t kSpaceMarginFloor = 256ull * 1024 * 1024;  // plus a t
 [[nodiscard]] std::string fingerprintOf(std::span<const uint8_t> publicKey);
 // This server's: of its current attestation public key (vault::attestation::currentPublicKey).
 [[nodiscard]] std::string ownFingerprint();
+// Whether `fingerprint` is fingerprintOf one of the attestation keys pinned in `peer`'s row: the check an offer gets on
+// the host, and every object lane request (protocols/device/PeerOpaque.hpp) against the vault's recorded fingerprint.
+[[nodiscard]] bool isPinnedFingerprint(const vh::peer::Record& peer, std::string_view fingerprint);
 // The manifest generations this server asks a copy to keep when an offer names none (vaults.opaque.retained_generations).
 [[nodiscard]] uint32_t defaultRetention();
 

@@ -5,7 +5,8 @@ no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` 
 This file covers server #553: the kind, the store, the gate (slice 1, PR #569) and the CLI, ws and console read-outs
 and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
 pruning, owner reads, receive outside the vault's lock). An accepted opaque copy offer (#554 slice B+C,
-`opaque-mirror.md`) creates one, empty: no data flows to it yet.
+`opaque-mirror.md`) creates one, empty. Its objects and manifests travel over the object lane (#554 slice D,
+`opaque-mirror.md` "The object lane"), which nothing sends over yet.
 
 ## Tables (migrations 184, 185)
 
@@ -155,10 +156,11 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 - The owner side of retention is carried by the offer handshake (#554 B+C): `vaults.opaque.retained_generations`
   (default 5) or the offer's `--retention`, passed to `Store::create` as `Create::retention` on accept.
-- Transport: mirror-link objects and manifests (#554 D-F), Desktop ws commands (Desktop #152), relay to a provider or
-  another opaque node. The mirror link's offer handshake (#554 B+C, `.claude/context/opaque-mirror.md`) is the first
-  production caller of `Store::create`: an accepted offer creates an empty opaque vault whose key owner is the
-  linked server's peer row and whose fingerprint was checked against its pinned keys.
+- Transport: the publisher and recovery over the object lane (#554 E-F; the lane itself is slice D), Desktop ws
+  commands (Desktop #152), relay to a provider or another opaque node. The mirror link's offer handshake (#554 B+C,
+  `.claude/context/opaque-mirror.md`) is the first production caller of `Store::create`: an accepted offer creates an
+  empty opaque vault whose key owner is the linked server's peer row and whose fingerprint was checked against its
+  pinned keys.
 - User-facing naming (#555): "opaque vault" is the working term everywhere.
 - Removing a hosted opaque vault as a whole (with link teardown in #554), quotas or space checks on puts, a sweep of
   unrecorded files left by a crash between rename and row or a failed unlink of a pruned manifest.

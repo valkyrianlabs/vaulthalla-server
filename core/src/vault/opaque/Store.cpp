@@ -490,20 +490,34 @@ std::string numberList(const std::vector<uint64_t>& numbers) {
 
 }
 
-Generation commitGeneration(const uint32_t vaultId, const std::string_view callerNodeId,
-                            const CommitGeneration& request, std::istream& manifest) {
+namespace opaque_store_detail {
+
+// Everything a commit checks before it reads a byte; the vault's record.
+Record checkBeforeBytes(const uint32_t vaultId, const std::string_view callerNodeId, const CommitGeneration& request) {
     if (request.generation == 0) throw vh::ops::Invalid("manifest generations are numbered from 1");
-    osd::requireHash(request.hash, "the manifest generation's hash");
-    if (request.parent_hash) osd::requireHash(*request.parent_hash, "the parent generation's hash");
+    requireHash(request.hash, "the manifest generation's hash");
+    if (request.parent_hash) requireHash(*request.parent_hash, "the parent generation's hash");
     if (request.generation == 1 && request.parent_hash)
         throw vh::ops::Invalid("generation 1 follows nothing: it states no parent");
-    if (osd::unique(request.introduces).size() != request.introduces.size())
+    if (unique(request.introduces).size() != request.introduces.size())
         throw vh::ops::Invalid("a generation names each object it introduces once");
 
-    const auto record = osd::requireRecord(vaultId);
-    osd::requireOwner(record, callerNodeId);
-    osd::refuseWhileDumping(vaultId);
-    osd::requireFollows(record, request);   // before any byte is read
+    auto record = requireRecord(vaultId);
+    requireOwner(record, callerNodeId);
+    refuseWhileDumping(vaultId);
+    requireFollows(record, request);
+    return record;
+}
+
+}
+
+void checkGeneration(const uint32_t vaultId, const std::string_view callerNodeId, const CommitGeneration& request) {
+    (void)osd::checkBeforeBytes(vaultId, callerNodeId, request);
+}
+
+Generation commitGeneration(const uint32_t vaultId, const std::string_view callerNodeId,
+                            const CommitGeneration& request, std::istream& manifest) {
+    const auto record = osd::checkBeforeBytes(vaultId, callerNodeId, request);   // before any byte is read
 
     // The transfer: into staging and checked, holding nothing.
     const auto staged = osd::receiveVerified(record, manifest, request.size, request.hash,
@@ -602,20 +616,27 @@ Retention setRetention(const uint32_t vaultId, const std::string_view callerNode
 
 namespace opaque_store_detail {
 
+// The held file at `path`, opened, its size checked against the recorded `size`.
+std::shared_ptr<const HeldFile> openHeld(const sfs::path& path, const uint64_t size, const std::string& what) {
+    const int raw = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (raw < 0) {
+        if (errno == ENOENT) throw vh::ops::NotFound(what + " is not held here");
+        throw std::system_error(errno, std::generic_category(), "open " + path.filename().string());
+    }
+    auto file = std::make_shared<const HeldFile>(raw, size);
+    struct stat st {};
+    if (::fstat(raw, &st) != 0) throw std::system_error(errno, std::generic_category(), "stat");
+    if (static_cast<uint64_t>(st.st_size) != size)
+        throw Rejected(std::string(kBytesDamaged),
+                       fmt::format("{} is damaged here: {} bytes are held, {} recorded", what, st.st_size, size));
+    return file;
+}
+
 // Sends the held file at `path` (recorded `size` and `hash`), or the range of it, into `sink`.
 ReadStart readHeld(const sfs::path& path, const uint64_t size, const std::string& hash,
                    const std::optional<ByteRange>& range, const ReadSink& sink, const std::string& what) {
     if (!sink.write) throw std::logic_error("an opaque vault read needs a sink");
-    const Fd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
-    if (fd.get() < 0) {
-        if (errno == ENOENT) throw vh::ops::NotFound(what + " is not held here");
-        throw std::system_error(errno, std::generic_category(), "open " + path.filename().string());
-    }
-    struct stat st {};
-    if (::fstat(fd.get(), &st) != 0) throw std::system_error(errno, std::generic_category(), "stat");
-    if (static_cast<uint64_t>(st.st_size) != size)
-        throw Rejected(std::string(kBytesDamaged),
-                       fmt::format("{} is damaged here: {} bytes are held, {} recorded", what, st.st_size, size));
+    const auto file = openHeld(path, size, what);
 
     ReadStart start{.size = size, .hash = hash};
     if (range) {
@@ -633,16 +654,49 @@ ReadStart readHeld(const sfs::path& path, const uint64_t size, const std::string
     uint64_t sent = 0;
     while (sent < start.length) {
         const auto want = static_cast<std::size_t>(std::min<uint64_t>(buffer.size(), start.length - sent));
-        const auto n = ::pread(fd.get(), buffer.data(), want, static_cast<off_t>(start.offset + sent));
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0) throw std::system_error(errno, std::generic_category(), "read " + path.filename().string());
-        if (n == 0) throw std::runtime_error(what + " ended early while it was read");
-        sink.write(std::span<const uint8_t>(buffer.data(), static_cast<std::size_t>(n)));
-        sent += static_cast<uint64_t>(n);
+        const auto n = file->read(start.offset + sent, std::span<uint8_t>(buffer.data(), want));
+        sink.write(std::span<const uint8_t>(buffer.data(), n));
+        sent += n;
     }
     return start;
 }
 
+}
+
+HeldFile::~HeldFile() {
+    if (fd_ >= 0) ::close(fd_);
+}
+
+std::size_t HeldFile::read(const uint64_t offset, const std::span<uint8_t> out) const {
+    if (offset >= size_) return 0;
+    const auto want = static_cast<std::size_t>(std::min<uint64_t>(out.size(), size_ - offset));
+    std::size_t done = 0;
+    while (done < want) {
+        const auto n = ::pread(fd_, out.data() + done, want - done, static_cast<off_t>(offset + done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) throw std::system_error(errno, std::generic_category(), "read held opaque bytes");
+        if (n == 0) throw std::runtime_error("held opaque bytes ended early while they were read");
+        done += static_cast<std::size_t>(n);
+    }
+    return done;
+}
+
+HeldObject openObject(const uint32_t vaultId, const std::string_view callerNodeId, const ObjectId& id) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    const auto what = fmt::format("object {} of vault {}", osd::idText(id), vaultId);
+    const auto held = osd::Query::object(vaultId, id);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return {.object = *held, .bytes = osd::openHeld(objectPath(record, id), held->size, what)};
+}
+
+HeldGeneration openGeneration(const uint32_t vaultId, const std::string_view callerNodeId, const uint64_t generation) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    const auto what = fmt::format("manifest generation {} of vault {}", generation, vaultId);
+    const auto held = osd::Query::generation(vaultId, generation);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return {.generation = *held, .bytes = osd::openHeld(manifestPath(record, generation), held->size, what)};
 }
 
 ReadStart readObject(const uint32_t vaultId, const std::string_view callerNodeId, const ObjectId& id,
@@ -691,6 +745,14 @@ uint32_t retentionCeiling() { return osd::ceiling(); }
 // ---- read-outs
 
 Record record(const uint32_t vaultId) { return osd::requireRecord(vaultId); }
+
+std::optional<Record> find(const ObjectId& vaultUid) {
+    const auto id = osd::Query::idByUid(vaultUid);
+    if (!id) return std::nullopt;
+    auto found = osd::Query::get(*id);
+    if (!found) return std::nullopt;
+    return osd::withEffective(std::move(*found));
+}
 
 namespace opaque_store_detail {
 Readout readoutOf(const Record& record) {
