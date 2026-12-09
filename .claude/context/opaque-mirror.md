@@ -89,7 +89,14 @@ commands and members here, never a payload of their own.
   never an agent, scoped or relayed device. Offer takes the keys step-up in the console, bound to the vault
   (`mirror.opaque.offer:<vault>`), after the preconditions: the same exposure class and the same mechanism as
   `vault.remote.attach` (the vault's ciphertext, later its recovery-wrapped keys, leave this node). The CLI on the host
-  socket asks none, as for every step-up.
+  socket asks none, as for every step-up. A full-access, directly connected paired device (Desktop) asks none either
+  (Cooper, 2026-12-09): `stepup::deviceSessionSatisfiesAction` names exactly `mirror.opaque.offer:<id>` (keys),
+  `mirror.opaque.end:<id>` and `mirror.opaque.remove:<id>` (data.destroy), checked after the recovery cooldown (which
+  still holds the offer back), audited `auth.stepup.grant` method `device_session`. No other keys/data.destroy action;
+  scoped devices, agents (incl. Desktop's AI bridge on the device `/mcp`) and relayed devices are refused as before
+  (`DeviceApprovalGrants.StepUpForTheThreeOpaqueCopyActionsOnAFullAccessDirectDeviceOnly`,
+  `OpaqueMirrorOfferDbTest.TheConsoleStepsUpToOfferAnOpaqueCopyBoundToTheVault`,
+  `OpaqueTeardownDbTest.APairedDesktopEndsWithRemovalAndRemovesWithoutAConsoleApproval`).
 - ws `mirror.opaque.offer|cancel|get|list|pending|accept|decline|sync|end|remove` (`handler/OpaqueMirrors.cpp`), contract
   `core/usage/src/contract/ws/mirror_opaque.cpp`, models `OpaqueMirrorLink`, `OpaqueCopyBoundary`
   (`models/opaque.cpp`).
@@ -542,6 +549,7 @@ backend: the row failed, the record kept, nothing sent, the finding at once, a m
 - **Who**: end as offer/cancel (super admins when the vault is gone), remove super admins; never an agent, scoped or
   relayed device. Step-ups (console): `mirror.opaque.end:<link>` data.destroy with remove_copy only, as `mirror.cancel
   --remove-copy` for a keyed mirror's copy; `mirror.opaque.remove:<link>` data.destroy, as removing an orphaned keyed copy.
+  A full-access, directly connected paired device's own session satisfies both (2026-12-09, see Surfaces above).
 - Tests: `OpaqueTeardownDbTest.*` (`test_opaque_teardown_db.cpp`, both ends in one database through the wire and lane
   seams, uids mapped: end + remove then the same vault offered, accepted and published from generation 1; end + keep,
   closed for the lane and the commands, dumped, a new offer `opaque_vault_exists` until removed; a failed copy, a host

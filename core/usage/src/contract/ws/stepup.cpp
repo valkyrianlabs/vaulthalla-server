@@ -30,7 +30,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"vault.remote.abort", "keys", kTarget, ""},
         {"mirror.add", "keys", kTarget, "in the web console (bound to the vault): its keys go to another server"},
         {"mirror.opaque.offer", "keys", kTarget,
-         "in the web console (bound to the vault): its ciphertext goes to another server, as for vault.remote.attach"},
+         "in the web console (bound to the vault): its ciphertext goes to another server, as for vault.remote.attach; "
+         "never on a full-access paired device connected directly (its own session confirms it)"},
         {"mirror.relink.apply", "keys", kTarget,
          "in the web console (bound to the vault): the chosen server's data becomes the vault's truth on both"},
         {"mirror.relink.approve", "keys", kTarget,
@@ -127,8 +128,11 @@ std::vector<WsStepUp> stepUpTable() {
         {"storage.vault.remove", "data.destroy", kTarget, ""},
         {"mirror.cancel", "data.destroy", kTarget, "with remove_copy on a mirror that has begun, or removing an orphaned copy"},
         {"mirror.opaque.end", "data.destroy", kTarget,
-         "with remove_copy on an accepted copy (bound to the link): the other server deletes the ciphertext it holds"},
-        {"mirror.opaque.remove", "data.destroy", kTarget, "bound to the link: the copy held here is deleted"},
+         "with remove_copy on an accepted copy (bound to the link): the other server deletes the ciphertext it holds; "
+         "never on a full-access paired device connected directly (its own session confirms it)"},
+        {"mirror.opaque.remove", "data.destroy", kTarget,
+         "bound to the link: the copy held here is deleted; never on a full-access paired device connected directly "
+         "(its own session confirms it)"},
         {"mirror.takeover", "data.destroy", kTarget,
          "bound to the vault: the old core's changes this server never received are left to the merge when it returns"},
         {"recovery.point.delete", "data.destroy", kTarget, ""},

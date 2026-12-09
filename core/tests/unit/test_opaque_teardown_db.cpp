@@ -24,6 +24,7 @@
 #include "../helpers/opaque_lane.hpp"
 #include "../helpers/parity.hpp"
 
+#include "audit/Trail.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/stepup/StepUp.hpp"
@@ -34,6 +35,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/Deletion.hpp"
+#include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
@@ -806,6 +808,94 @@ TEST_F(OpaqueTeardownDbTest, OnlyTheOffersPeopleEndOnlySuperAdminsRemoveNeverAnA
         EXPECT_TRUE(hostHolds(c.hostVault));
         EXPECT_FALSE(stepUpAsked([&] { EXPECT_EQ(om::end(owner, std::to_string(c.core.id), false).state, "ending"); }));
     }
+}
+
+// A paired Desktop ends a copy with its removal and removes a copy held here without a console approval (Cooper,
+// 2026-12-09): the full-access device's own session confirms the data-destroy step-up bound to the link, audited
+// auth.stepup.grant method device_session. The console still asks it; keeping the copy asks none; a scoped device and
+// one connected through the relay never do either.
+TEST_F(OpaqueTeardownDbTest, APairedDesktopEndsWithRemovalAndRemovesWithoutAConsoleApproval) {
+    const auto owner = test::identities::createUser("ot_desk_" + otTag(), db::query::rbac::role::Admin::get("unprivileged"));
+    const auto device = [](const UserPtr& user, const std::string& scope, const bool relayed) {
+        auto peer = std::make_shared<vh::device::Peer>();
+        peer->spki.fill(relayed ? 0x6B : scope == "destructive" ? 0x6A : 0x6C);
+        peer->address = "127.0.0.1";
+        peer->deviceRowId = 1;
+        peer->scope = scope;
+        peer->relayed = relayed;
+        return protocols::ws::Session::devicePrincipal(std::move(peer), user, [] {});
+    };
+    const auto lastGrant = [](const UserPtr& user) {
+        EXPECT_TRUE(audit::Trail::instance()->flushNow());
+        return db::Transactions::exec("opaque teardown stepup audit", [&](pqxx::work& txn) {
+            return json::parse(txn.exec("SELECT details FROM audit_event WHERE actor_id = $1 AND action = "
+                                        "'auth.stepup.grant' ORDER BY seq DESC LIMIT 1",
+                                        pqxx::params{user->id})
+                                   .one_field_ref()
+                                   .as<std::string>());
+        });
+    };
+    const auto ended = accepted(coreVault(owner));  // ended with its removal from the owner's Desktop
+    const auto kept = accepted(coreVault(owner));   // ended and kept from it
+    const auto held = accepted(coreVault());        // removed on the holding side from a super admin's Desktop
+
+    for (const auto& [scopeName, relayed] : {std::pair{std::string("write"), false}, std::pair{std::string("destructive"), true}}) {
+        const auto other = device(superUser, scopeName, relayed);
+        {
+            const auth::stepup::Scope scope(other);
+            EXPECT_EQ(refusalCode([&] { (void)om::end(superUser, std::to_string(ended.core.id), true); }), "peer_forbidden")
+                << scopeName << (relayed ? " over the relay" : "");
+            EXPECT_EQ(refusalCode([&] { (void)om::remove(superUser, std::to_string(held.host.id)); }), "peer_forbidden")
+                << scopeName << (relayed ? " over the relay" : "");
+        }
+        other->close();
+    }
+    {   // the console still asks for both
+        const auth::stepup::Scope scope(webSession());
+        const auto endAsked = stepUpAsked([&] { (void)om::end(superUser, std::to_string(ended.core.id), true); });
+        ASSERT_TRUE(endAsked);
+        EXPECT_EQ(endAsked->second, "mirror.opaque.end:" + std::to_string(ended.core.id));
+        const auto removeAsked = stepUpAsked([&] { (void)om::remove(superUser, std::to_string(held.host.id)); });
+        ASSERT_TRUE(removeAsked);
+        EXPECT_EQ(removeAsked->second, "mirror.opaque.remove:" + std::to_string(held.host.id));
+    }
+    EXPECT_EQ(L::byId(ended.core.id)->state, "linked");
+    EXPECT_TRUE(hostHolds(held.hostVault));
+
+    // The owner's Desktop: ends with removal, no approval asked; keeping asks none either (unchanged).
+    const auto ownersDesktop = device(owner, "destructive", false);
+    {
+        const auth::stepup::Scope scope(ownersDesktop);
+        ASSERT_EQ(scope.channel(), auth::stepup::Channel::Device);
+        EXPECT_FALSE(stepUpAsked([&] {
+            EXPECT_EQ(om::end(owner, std::to_string(ended.core.id), true).state, "ending");
+        }));
+        EXPECT_FALSE(stepUpAsked([&] { EXPECT_EQ(om::end(owner, std::to_string(kept.core.id), false).state, "ending"); }));
+    }
+    const auto endGrant = lastGrant(owner);
+    EXPECT_EQ(endGrant.at("method"), "device_session");
+    EXPECT_EQ(endGrant.at("channel"), "device");
+    EXPECT_EQ(endGrant.at("family"), "data.destroy");
+    EXPECT_EQ(endGrant.at("target"), "mirror.opaque.end:" + std::to_string(ended.core.id));
+    EXPECT_TRUE(ownersDesktop->stepUp().grants().empty());
+    ownersDesktop->close();
+    tick();
+    EXPECT_EQ(L::byId(ended.core.id)->state, "ended");
+    EXPECT_FALSE(hostHolds(ended.hostVault)) << "the other server deleted its copy";
+    EXPECT_TRUE(hostHolds(kept.hostVault)) << "kept, closed";
+
+    // A super admin's Desktop on the server that holds a copy: removes it, no approval asked.
+    const auto adminsDesktop = device(superUser, "destructive", false);
+    {
+        const auth::stepup::Scope scope(adminsDesktop);
+        EXPECT_FALSE(stepUpAsked([&] { (void)om::remove(superUser, std::to_string(held.host.id)); }));
+    }
+    const auto removeGrant = lastGrant(superUser);
+    EXPECT_EQ(removeGrant.at("method"), "device_session");
+    EXPECT_EQ(removeGrant.at("family"), "data.destroy");
+    EXPECT_EQ(removeGrant.at("target"), "mirror.opaque.remove:" + std::to_string(held.host.id));
+    adminsDesktop->close();
+    EXPECT_FALSE(hostHolds(held.hostVault));
 }
 
 TEST_F(OpaqueTeardownDbTest, TheCliAndTheWsCommandsEndAndRemoveAndAnswerTheModelsShapes) {
