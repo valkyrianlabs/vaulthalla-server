@@ -1300,7 +1300,6 @@ Policy upsertBudget(const Actor& actor, const BudgetSpec& spec) {
     for (const auto& cost : {spec.max_run_cost, spec.max_daily_cost, spec.max_monthly_cost})
         if (cost && !pricing::isValidPriceBudgetDecimal(*cost))
             throw Invalid("budget limits must be non-negative decimals with at most 8 fractional digits: " + *cost);
-    policy.require_verified_catalog = spec.require_verified_catalog.value_or(true);
     policy.allow_stale_catalog = spec.allow_stale_catalog.value_or(false);
     policy.max_catalog_age_seconds = spec.max_catalog_age_seconds.value_or(43200);
     try {

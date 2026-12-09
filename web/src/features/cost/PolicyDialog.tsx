@@ -33,7 +33,6 @@ interface Draft {
   run: string
   daily: string
   monthly: string
-  requireVerified: boolean
   allowStale: boolean
   maxAge: number | null
 }
@@ -44,7 +43,6 @@ const draftFrom = (policy: BudgetPolicy | null): Draft => ({
   run: policy?.max_run_cost ?? '',
   daily: policy?.max_daily_cost ?? '',
   monthly: policy?.max_monthly_cost ?? '',
-  requireVerified: policy?.require_verified_catalog ?? true,
   allowStale: policy?.allow_stale_catalog ?? false,
   maxAge: policy ? policy.max_catalog_age_seconds : DEFAULT_CATALOG_AGE_SECONDS,
 })
@@ -129,7 +127,6 @@ const PolicyForm = ({
         max_run_cost: draft.run.trim() || null,
         max_daily_cost: draft.daily.trim() || null,
         max_monthly_cost: draft.monthly.trim() || null,
-        require_verified_catalog: draft.requireVerified,
         allow_stale_catalog: draft.allowStale,
         max_catalog_age_seconds: draft.maxAge,
       })
@@ -250,13 +247,6 @@ const PolicyForm = ({
 
         <fieldset className="space-y-2">
           <legend className="text-fg-muted mb-2 text-[13px] font-medium">Price catalog</legend>
-          <SwitchRow
-            id={`${prefix}-verified`}
-            label="Require a verified catalog"
-            hint="Estimates from an unverified price catalog count as unknown cost."
-            checked={draft.requireVerified}
-            onCheckedChange={v => set('requireVerified', v)}
-          />
           <SwitchRow
             id={`${prefix}-stale`}
             label="Allow a stale catalog"

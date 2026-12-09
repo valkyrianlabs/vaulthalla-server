@@ -856,7 +856,6 @@ const BudgetEditor = ({ credential }: { credential: GatewayCredential }) => {
           max_run_cost: null,
           max_daily_cost: null,
           max_monthly_cost: amount.trim(),
-          require_verified_catalog: true,
           allow_stale_catalog: false,
           max_catalog_age_seconds: 43_200,
         }),

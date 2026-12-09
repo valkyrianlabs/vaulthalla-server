@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a786e9c06906942771c530cc91984610ee2b811729a6125041adaca59db25b8c'
+export const WS_CONTRACT_HASH = 'd37563640281fd8f4b1576cf6b7909e0c9d5be2496ba9f5541ab3e18507051ba'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '4b4f879ada6a697e048a0023c08d551ab8e531dcd3774f8d04e85758f3f4020b'
+export const WS_MODELS_HASH = '9d7b06a28e78aafb15f35c0f6bd947ca6480713aaf4884505232d2832138034d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1467,7 +1467,6 @@ export interface WsModels {
     max_run_cost: string | null
     max_daily_cost: string | null
     max_monthly_cost: string | null
-    require_verified_catalog: boolean
     allow_stale_catalog: boolean
     max_catalog_age_seconds: number | null
     is_active: boolean
@@ -9315,7 +9314,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }
@@ -9757,7 +9755,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }

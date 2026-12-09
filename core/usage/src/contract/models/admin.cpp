@@ -44,7 +44,7 @@ std::vector<WsModel> adminBudgetModels() {
          uinteger("vault_id").nullable(), uinteger("gateway_credential_id").nullable(),
          str("mode").oneOf(adminBudgetModes()), str("currency"), adminDecimal("max_run_cost").nullable(),
          adminDecimal("max_daily_cost").nullable(), adminDecimal("max_monthly_cost").nullable(),
-         boolean("require_verified_catalog"), boolean("allow_stale_catalog"),
+         boolean("allow_stale_catalog"),
          integer("max_catalog_age_seconds").nullable(), boolean("is_active")}));
 
     out.push_back(model("PriceBudgetWindowCheck",

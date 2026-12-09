@@ -543,7 +543,6 @@ TEST(PriceCatalogPolicy, BudgetsCannotBeEvaluatedWithoutACurrentEstimate) {
     enforce.scope = pricing::PriceBudgetScope::Vault;
     enforce.mode = pricing::PriceBudgetMode::Enforce;
     enforce.max_run_cost = "1";
-    enforce.require_verified_catalog = true;
     enforce.allow_stale_catalog = false;
     const pricing::PriceProfileTarget target = kB2;
     pricing::ManagedPriceBotStatus notInstalled;
@@ -568,6 +567,33 @@ TEST(PriceCatalogPolicy, BudgetsCannotBeEvaluatedWithoutACurrentEstimate) {
     enforce.allow_stale_catalog = true;
     enforce.max_catalog_age_seconds = 7 * 24 * 3600;
     EXPECT_FALSE(pricing::priceBudgetEstimateIssue(enforce, request));
+}
+
+// Every policy requires a verified catalog; there is no opt-out (#565 removed require_verified_catalog). Every catalog the
+// server prices from is verified, so an unverified estimate cannot arise today: if one ever did, no policy may pass it.
+TEST(PriceCatalogPolicy, EveryPolicyRequiresAVerifiedCatalog) {
+    sync::model::S3CostEstimate planned;
+    planned.put_requests = 10;
+    const auto verified = pricing::estimatePlannedS3Sync(awsUpstream(), planned,
+                                                         {.mode = pricing::PriceEstimateMode::BudgetConservative},
+                                                         fixture::catalogStore().get());
+    ASSERT_TRUE(verified.available) << verified.unavailable_reason;
+    ASSERT_TRUE(verified.catalog_verified) << "the store only returns verified catalogs";
+    auto unverified = verified;
+    unverified.catalog_verified = false;
+
+    for (const auto mode : {pricing::PriceBudgetMode::Enforce, pricing::PriceBudgetMode::Warn,
+                            pricing::PriceBudgetMode::Report}) {
+        pricing::PriceBudgetPolicy policy;
+        policy.scope = pricing::PriceBudgetScope::Vault;
+        policy.mode = mode;
+        policy.max_run_cost = "1";
+        policy.allow_stale_catalog = true;
+        EXPECT_FALSE(pricing::priceBudgetEstimateIssue(policy, budgetRequest("aws-s3", true, verified)));
+        const auto issue = pricing::priceBudgetEstimateIssue(policy, budgetRequest("aws-s3", true, unverified));
+        ASSERT_TRUE(issue) << pricing::toString(mode);
+        EXPECT_NE(issue->find("verified pricing catalog is required"), std::string::npos) << *issue;
+    }
 }
 
 // ---- selection among authorized catalogs ---------------------------------------------------------------------------
