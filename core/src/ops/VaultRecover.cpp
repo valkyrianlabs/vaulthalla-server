@@ -830,6 +830,10 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     if (heldId) {
         const auto record = held_store::record(*heldId);
         copyOwner = record.owner.node_id;
+        // Before the marker: settling a marker that never committed removes the directory at this mount point, so it
+        // must be one this claim placed, never one that was there already (the name is random per attempt; a guard).
+        if (std::filesystem::exists(vh::paths::getBackingPath() / in.mount_point))
+            throw Conflict("the new vault's backing directory exists already");
         marker = oc::ClaimMarker::write(*heldId, record.backing_alias, vaultId, in.mount_point);
         in.in_transaction = [&](pqxx::transaction_base& txn) { claimedRows = oc::claimRows(txn, *heldId, actor->id); };
         in.before_commit = [](pqxx::transaction_base&) { oc::claimFault("database"); };
