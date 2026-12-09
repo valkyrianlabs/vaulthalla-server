@@ -1,10 +1,10 @@
 // Opaque copies (#554; ws mirror.opaque.*, ops::opaque_mirrors): the pure parts of the console's panel. What a row's
 // side and state read as, which rows are worth showing, and which action a row offers. Pure: see model.test.ts.
 // Imports by relative path with the .ts extension (node --test).
-import type { Response } from '@/lib/ws/client'
 import { OPAQUE_MIRROR_COPY as C } from './copy.ts'
+import type { OpaqueLink } from './links.ts'
 
-export type OpaqueLink = Response<'mirror.opaque.list'>['links'][number]
+export { openLinks, type OpaqueLink } from './links.ts'
 export type OpaqueState = OpaqueLink['state']
 export type Tone = 'ok' | 'info' | 'warn' | 'danger' | 'neutral' | 'unknown'
 
@@ -29,10 +29,6 @@ export const sideSentence = (link: Pick<OpaqueLink, 'side' | 'state' | 'peer'>):
   if (link.side === 'core') return link.state === 'linked' ? C.heldBy(server) : C.offeredTo(server)
   return link.state === 'linked' ? C.heldFor(server) : C.offeredBy(server)
 }
-
-// The rows the panel lists: open ones (offered, pending, linked), newest first; finished ones stay in the CLI's list.
-export const openLinks = (links: readonly OpaqueLink[]): OpaqueLink[] =>
-  links.filter(l => l.state === 'offered' || l.state === 'pending' || l.state === 'linked').sort((a, b) => b.id - a.id)
 
 // How publishing to an accepted copy goes (the core's rows; null on the host's side and for an offer not accepted).
 export type OpaquePublish = NonNullable<OpaqueLink['publish']>

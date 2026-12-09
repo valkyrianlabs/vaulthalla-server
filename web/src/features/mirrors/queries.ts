@@ -5,7 +5,7 @@ import { useMemo } from 'react'
 import { useWs } from '@/lib/query'
 import type { LinkedPeer } from '@/features/peers/model'
 import { heldCounts } from '@/features/mirrors/model'
-import { openLinks } from '@/features/mirrors/opaque/model'
+import { openLinks } from '@/features/mirrors/opaque/links'
 
 // A mirror's state moves on its own (the link, the first copy, the core): a light poll, paused in hidden tabs.
 export const LIST_POLL_MS = 15_000
