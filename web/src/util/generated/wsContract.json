@@ -23641,13 +23641,14 @@
       "name": "VaultManifestStatus"
     },
     {
-      "description": "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), or the claim of a kept copy held here: where the manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only (readable where the manifest was decrypted with the recovery material).",
+      "description": "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), the claim of a kept copy held here, or the claim of an orphaned copy over the link: where the manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only (readable where the manifest was decrypted with the recovery material).",
       "fields": [
         {
           "enum": [
             "link",
             "dump",
-            "held"
+            "held",
+            "orphan"
           ],
           "name": "source",
           "required": true,
@@ -23671,6 +23672,43 @@
           "required": true,
           "types": [
             "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "An orphaned copy a linked server holds, claimed over the link (orphan source, #554).",
+          "fields": [
+            {
+              "description": "The linked server holding the copy.",
+              "minimum": 0,
+              "name": "peer_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its name.",
+              "name": "peer",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The copy's number there.",
+              "minimum": 0,
+              "name": "copy",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "orphan",
+          "required": true,
+          "types": [
+            "object",
             "null"
           ]
         },
@@ -27672,7 +27710,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "50094e3a8ba02e00d0b0875e3c9849740fa34c2813ba5f9a1785bfe00e167d88",
+  "models_hash": "8079349b40b5a2c24a0d9918b4b3ed09272759202427b54aa18175dd9e588588",
   "protocol": {
     "min": 1,
     "version": 1
@@ -50729,6 +50767,128 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "mirror.opaque.orphans",
+      "confirmations": [],
+      "description": "#554: the orphaned opaque copies a linked server holds (copies whose link ended: their key owner ended them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared otherwise). Each is its number there, display name, size, object and manifest generation counts, the former key owner's node id, and claimable (it holds a claim verifier: vault.recover with opaque_orphan restores it here). Nothing else of a copy, and none of its ciphertext. Super admins, a person.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The linked server (id, node id, key or name).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "peer_not_linked",
+        "peer_link_down",
+        "opaque_not_supported",
+        "host_unreachable",
+        "opaque_orphans_not_shared"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "peer_not_linked",
+        "peer_link_down",
+        "opaque_not_supported",
+        "host_unreachable",
+        "opaque_orphans_not_shared"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "copy",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "display_name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "size_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "objects",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generations",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "owner_node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "claimable",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "orphans",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "mirror.opaque.pending",
       "confirmations": [],
       "description": "Opaque copies linked servers offer this server that wait for a super admin's answer. Super admins.",
@@ -67807,6 +67967,163 @@
     {
       "auth": "peer",
       "client_timeout_ms": 15000,
+      "command": "peer.opaque.claim",
+      "confirmations": [],
+      "description": "A linked server that may see this server's orphans claims one: 1 to 16 claim tokens (one per key version it holds), compared in constant time with the copy's verifier as one attempt. Wrong attempts are limited per copy and per server, then refused for a cool-down (opaque_claim_cooling_down); a copy with no verifier is opaque_claim_unverifiable; another claim under way opaque_copy_being_claimed. A match answers the claim's uid, the copy's vault uid and how long the claim stays open unused; the copy's generations and objects are then served to that server, read-only (peer.opaque.objects, .generations, the object lane's GET). Audited with ids only.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "copy"
+            ],
+            "entity": "peer.opaque.claim",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "copy",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Claim tokens, 64 lower-case hex digits.",
+          "generator": {
+            "attrs": [
+              "tokens"
+            ],
+            "entity": "peer.opaque.claim",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "items": "string",
+          "name": "tokens",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared",
+        "opaque_claim_refused",
+        "opaque_claim_cooling_down",
+        "opaque_claim_unverifiable",
+        "opaque_copy_being_claimed"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared",
+        "opaque_claim_refused",
+        "opaque_claim_cooling_down",
+        "opaque_claim_unverifiable",
+        "opaque_copy_being_claimed"
+      ],
+      "response": [
+        {
+          "name": "claim",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "idle_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.opaque.claim.end",
+      "confirmations": [],
+      "description": "The claimant ends its claim (its restore finished or failed): nothing more of the copy is served to it. ended, or unknown for a claim that is not this server's or expired already.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "claim"
+            ],
+            "entity": "peer.opaque.claim.end",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "claim",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "response": [
+        {
+          "enum": [
+            "ended",
+            "unknown"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
       "command": "peer.opaque.delete",
       "confirmations": [],
       "description": "The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains names; answers how many went and how many were not held.",
@@ -68414,6 +68731,103 @@
     {
       "auth": "peer",
       "client_timeout_ms": 15000,
+      "command": "peer.opaque.orphans",
+      "confirmations": [],
+      "description": "A linked server asks which orphaned opaque copies this server holds (closed, link ended, not being claimed). Answered only when this server lets it share vaults with it (accept_vaults); opaque_orphans_not_shared otherwise. Facts only: number, display name, sizes, counts, the former key owner's node id, whether a claim can be verified.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "copy",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "display_name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "size_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "objects",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "generations",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "owner_node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "claimable",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "orphans",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
       "command": "peer.opaque.removed",
       "confirmations": [],
       "description": "The server that held an opaque copy tells its key owner its operator removed it: the owner's row ends (host_removed), nothing is published to it any more, and a health finding says so. Answers the row's state.",
@@ -68557,6 +68971,79 @@
           "required": true,
           "types": [
             "integer"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.opaque.verifier",
+      "confirmations": [],
+      "description": "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and again after a key rotation; recorded, never logged or shown. Answers recorded.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "vault_uid"
+            ],
+            "entity": "peer.opaque.verifier",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "verifier"
+            ],
+            "entity": "peer.opaque.verifier",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "verifier",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "response": [
+        {
+          "enum": [
+            "recorded"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
           ]
         }
       ],
@@ -88958,7 +89445,7 @@
       "operation": null,
       "payload": [
         {
-          "description": "The API key that reaches the bucket (required unless opaque_link or opaque_vault).",
+          "description": "The API key that reaches the bucket (required unless opaque_link, opaque_vault or opaque_orphan).",
           "generator": {
             "attrs": [
               "id"
@@ -89008,7 +89495,16 @@
           ]
         },
         {
-          "description": "With opaque_link or opaque_vault: the manifest generation to restore (default: the copy's head).",
+          "description": "#554: instead of a bucket, claim an orphaned opaque copy a linked server holds, over the link (\"<server>:<copy>\", the copy's number as mirror.opaque.orphans lists it). This server proves the vault's key to the holder with claim tokens derived from the export's keys (a kit alone can't: opaque_claim_key_missing); the holder compares them with the copy's verifier, limits wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder as it was. Freshness unverified, as for a dump. Super admins, a person.",
+          "name": "opaque_orphan",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "With opaque_link, opaque_vault or opaque_orphan: the manifest generation to restore (default: the copy's head).",
           "minimum": 0,
           "name": "generation",
           "required": false,
@@ -89151,6 +89647,13 @@
         "opaque_recovery_running",
         "opaque_copy_in_use",
         "opaque_vault_busy",
+        "opaque_claim_key_missing",
+        "opaque_claim_refused",
+        "opaque_claim_cooling_down",
+        "opaque_claim_unverifiable",
+        "opaque_copy_being_claimed",
+        "opaque_orphans_not_shared",
+        "opaque_claim_ended",
         "step_up_required",
         "recovery_cooldown",
         "vault_recover_salvage"
@@ -89187,6 +89690,13 @@
         "opaque_recovery_running",
         "opaque_copy_in_use",
         "opaque_vault_busy",
+        "opaque_claim_key_missing",
+        "opaque_claim_refused",
+        "opaque_claim_cooling_down",
+        "opaque_claim_unverifiable",
+        "opaque_copy_being_claimed",
+        "opaque_orphans_not_shared",
+        "opaque_claim_ended",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -91472,5 +91982,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "4bff8cb5fd282d4794fde20122abc08d5a448a5152d676c953309187b440352f"
+  "ws_hash": "848fc375065f01f6b48acda9beea7535d6a2b6258db74e0174a21a603686e8af"
 }

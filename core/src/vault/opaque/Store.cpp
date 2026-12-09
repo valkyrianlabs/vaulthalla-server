@@ -754,6 +754,52 @@ std::vector<Generation> listGenerations(const uint32_t vaultId, const std::strin
     return osd::Query::generations(vaultId);
 }
 
+void setClaimVerifier(const uint32_t vaultId, const std::string_view callerNodeId, const std::string& verifier) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    if (!osd::isHash(verifier)) throw vh::ops::Invalid("a claim verifier is a SHA-256 hash in lower-case hex");
+    // Closed between the check and the write: the same refusal.
+    if (!osd::Query::setClaimVerifier(vaultId, verifier))
+        throw Rejected(std::string(kClosed), fmt::format("vault {} is closed: its link ended", vaultId));
+}
+
+HeldObject openObjectForClaim(const uint32_t vaultId, const ObjectId& id) {
+    const auto record = osd::requireRecord(vaultId);
+    const auto what = fmt::format("object {} of vault {}", osd::idText(id), vaultId);
+    const auto held = osd::Query::object(vaultId, id);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return {.object = *held, .bytes = osd::openHeld(objectPath(record, id), held->size, what)};
+}
+
+HeldGeneration openGenerationForClaim(const uint32_t vaultId, const uint64_t generation) {
+    const auto record = osd::requireRecord(vaultId);
+    const auto what = fmt::format("manifest generation {} of vault {}", generation, vaultId);
+    const auto held = osd::Query::generation(vaultId, generation);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return {.generation = *held, .bytes = osd::openHeld(manifestPath(record, generation), held->size, what)};
+}
+
+ObjectPage objectsPageForClaim(const uint32_t vaultId, const std::optional<ObjectCursor>& after, const uint32_t limit) {
+    if (limit < 1 || limit > kMaxObjectPage)
+        throw vh::ops::Invalid(fmt::format("a page holds 1 to {} objects", kMaxObjectPage));
+    (void)osd::requireRecord(vaultId);
+    ObjectPage page;
+    std::optional<osd::Query::After> from;
+    if (after) from = osd::Query::After{.seq = after->seq, .id = after->id};
+    page.objects = osd::Query::objectsPage(vaultId, from, limit);
+    if (page.objects.size() == limit)
+        page.next = ObjectCursor{.seq = page.objects.back().seq, .id = page.objects.back().id};
+    return page;
+}
+
+std::optional<std::string> claimVerifier(const uint32_t vaultId) { return osd::Query::claimVerifier(vaultId); }
+
+bool claimingInPlace(const uint32_t vaultId) {
+    auto& t = osd::turnsOf(vaultId);
+    std::scoped_lock lock(t.mutex);
+    return t.claiming;
+}
+
 uint32_t retentionCeiling() { return osd::ceiling(); }
 
 // ---- read-outs

@@ -187,6 +187,7 @@ protected:
                  if (command == wire::kGenerations) return served([&] { return oq::generationsReceived(from, p); });
                  if (command == wire::kDelete) return served([&] { return oq::deleteReceived(from, p); });
                  if (command == wire::kRetention) return served([&] { return oq::retentionReceived(from, p); });
+                 if (command == wire::kVerifier) return served([&] { return oq::verifierReceived(from, p); });
                  if (command == wire::kEnd) return served([&] { return oq::endReceived(from, p); });
                  if (command == wire::kRemoved) return served([&] { return oq::removedReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not a wire command"}};

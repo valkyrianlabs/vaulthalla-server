@@ -491,7 +491,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.mirror.relink.cancel", "peer.opaque.offer", "peer.opaque.answer",
                               "peer.opaque.cancel", "peer.opaque.objects", "peer.opaque.generations",
                               "peer.opaque.delete", "peer.opaque.retention", "peer.opaque.end",
-                              "peer.opaque.removed"}},
+                              "peer.opaque.removed", "peer.opaque.verifier", "peer.opaque.orphans",
+                              "peer.opaque.claim", "peer.opaque.claim.end"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},
@@ -501,9 +502,10 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"legacy_content", {"mirror.add", "mirror.opaque.offer"}}, {"key_version_missing", {"mirror.add"}},
             {"key_version_unattested", {"mirror.add"}}, {"trashed_without_uid", {"mirror.add"}},
             {"contents_not_held", {"mirror.add"}}, {"peer_not_linked", {"mirror.add", "mirror.mirror_all.set", "mirror.relink.compare", "mirror.relink.apply",
-                                                      "mirror.opaque.offer", "mirror.opaque.accept"}},
+                                                      "mirror.opaque.offer", "mirror.opaque.accept",
+                                                      "mirror.opaque.orphans"}},
             {"peer_link_down", {"mirror.add", "vault.recover", "mirror.switch", "mirror.relink.compare", "mirror.relink.apply",
-                                "mirror.opaque.offer"}},
+                                "mirror.opaque.offer", "mirror.opaque.orphans"}},
             {"mirror_offer_not_pending", {"mirror.accept", "mirror.decline"}},
             {"mirror_vault_exists", {"mirror.accept", "peer.mirror.keys"}},
             {"mirror_name_taken", {"mirror.accept", "peer.mirror.keys"}},
@@ -576,7 +578,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"mirror_relink_keys", {"mirror.relink.apply", "peer.mirror.relink.prepare"}},
             // Opaque copies (#554 slice B+C; mirror::opaque, ops::opaque_mirrors).
             {"opaque_not_key_owner", {"mirror.opaque.offer"}}, 
-            {"opaque_not_supported", {"mirror.opaque.offer", "vault.recover"}},
+            {"opaque_not_supported", {"mirror.opaque.offer", "vault.recover", "mirror.opaque.orphans"}},
             {"opaque_copy_held", {"mirror.opaque.cancel"}},
             {"opaque_offer_finished", {"mirror.opaque.cancel", "mirror.opaque.end"}},
             {"opaque_offer_not_pending", {"mirror.opaque.accept", "mirror.opaque.decline"}},
@@ -597,10 +599,18 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_generation_not_held", {"vault.recover"}}, {"opaque_generation_incomplete", {"vault.recover"}},
             {"opaque_manifest_damaged", {"vault.recover"}}, {"opaque_object_damaged", {"vault.recover"}},
             {"host_chain_rolled_back", {"vault.recover"}}, {"host_chain_diverged", {"vault.recover"}},
-            {"host_unreachable", {"vault.recover"}}, {"host_busy", {"vault.recover"}},
+            {"host_unreachable", {"vault.recover", "mirror.opaque.orphans"}}, {"host_busy", {"vault.recover"}},
             {"opaque_recover_no_space", {"vault.recover"}}, {"opaque_recovery_running", {"vault.recover"}},
             // Claiming a kept copy held here (#554; mirror/opaque/Recover.hpp).
             {"opaque_copy_in_use", {"vault.recover"}},
+            // Orphaned copies and claiming them over the link (#554; mirror/opaque/Orphans.hpp).
+            {"opaque_orphans_not_shared", {"mirror.opaque.orphans", "peer.opaque.orphans", "peer.opaque.claim",
+                                           "vault.recover"}},
+            {"opaque_claim_refused", {"peer.opaque.claim", "vault.recover"}},
+            {"opaque_claim_cooling_down", {"peer.opaque.claim", "vault.recover"}},
+            {"opaque_claim_unverifiable", {"peer.opaque.claim", "vault.recover"}},
+            {"opaque_copy_being_claimed", {"peer.opaque.claim", "vault.recover"}},
+            {"opaque_claim_key_missing", {"vault.recover"}}, {"opaque_claim_ended", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&

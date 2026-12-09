@@ -207,6 +207,12 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.opaque.retention", &handler::OpaqueMirrors::retentionWire);
     r->registerPayload("peer.opaque.end", &handler::OpaqueMirrors::endWire);
     r->registerPayload("peer.opaque.removed", &handler::OpaqueMirrors::removedWire);
+    // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp).
+    r->registerPayload("mirror.opaque.orphans", &handler::OpaqueMirrors::orphans);
+    r->registerPayload("peer.opaque.verifier", &handler::OpaqueMirrors::verifierWire);
+    r->registerPayload("peer.opaque.orphans", &handler::OpaqueMirrors::orphansWire);
+    r->registerPayload("peer.opaque.claim", &handler::OpaqueMirrors::claimWire);
+    r->registerPayload("peer.opaque.claim.end", &handler::OpaqueMirrors::claimEndWire);
 
     // The server mirror's data plane (wave 3 piece B; design/peers/mirror.md "As built: following the core").
     r->registerPayload("peer.mirror.tree", &handler::MirrorFollow::tree);

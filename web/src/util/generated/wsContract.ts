@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '4bff8cb5fd282d4794fde20122abc08d5a448a5152d676c953309187b440352f'
+export const WS_CONTRACT_HASH = '848fc375065f01f6b48acda9beea7535d6a2b6258db74e0174a21a603686e8af'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '50094e3a8ba02e00d0b0875e3c9849740fa34c2813ba5f9a1785bfe00e167d88'
+export const WS_MODELS_HASH = '8079349b40b5a2c24a0d9918b4b3ed09272759202427b54aa18175dd9e588588'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3585,15 +3585,16 @@ export interface WsModels {
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
   /**
-   * A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), or the
-   * claim of a kept copy held here: where the manifest and content came from, and what the copy lacks. Ids,
-   * numbers and the paths of missing files only (readable where the manifest was decrypted with the recovery
-   * material).
+   * A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), the claim
+   * of a kept copy held here, or the claim of an orphaned copy over the link: where the manifest and content
+   * came from, and what the copy lacks. Ids, numbers and the paths of missing files only (readable where the
+   * manifest was decrypted with the recovery material).
    */
   'VaultRecoverOpaque': {
-    source: 'link' | 'dump' | 'held'
+    source: 'link' | 'dump' | 'held' | 'orphan'
     link: string | null
     opaque_vault: number | null
+    orphan: { peer_id: number; peer: string; copy: number } | null
     generation: number
     head: number
     oldest_retained: number
@@ -7148,6 +7149,28 @@ export interface WsContract {
     response: { link: WsModels['OpaqueMirrorLink'] }
   }
   /**
+   * #554: the orphaned opaque copies a linked server holds (copies whose link ended: their key owner ended
+   * them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it
+   * lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared
+   * otherwise). Each is its number there, display name, size, object and manifest generation counts, the
+   * former key owner's node id, and claimable (it holds a claim verifier: vault.recover with opaque_orphan
+   * restores it here). Nothing else of a copy, and none of its ciphertext. Super admins, a person.
+   */
+  'mirror.opaque.orphans': {
+    payload: { peer: string }
+    response: {
+      orphans: {
+        copy: number
+        display_name: string
+        size_bytes: number
+        objects: number
+        generations: number
+        owner_node_id: string
+        claimable: boolean
+      }[]
+    }
+  }
+  /**
    * Opaque copies linked servers offer this server that wait for a super admin's answer. Super admins.
    */
   'mirror.opaque.pending': {
@@ -8881,6 +8904,27 @@ export interface WsContract {
     response: { cancelled: boolean; state?: string }
   }
   /**
+   * A linked server that may see this server's orphans claims one: 1 to 16 claim tokens (one per key version
+   * it holds), compared in constant time with the copy's verifier as one attempt. Wrong attempts are limited
+   * per copy and per server, then refused for a cool-down (opaque_claim_cooling_down); a copy with no
+   * verifier is opaque_claim_unverifiable; another claim under way opaque_copy_being_claimed. A match answers
+   * the claim's uid, the copy's vault uid and how long the claim stays open unused; the copy's generations
+   * and objects are then served to that server, read-only (peer.opaque.objects, .generations, the object
+   * lane's GET). Audited with ids only.
+   */
+  'peer.opaque.claim': {
+    payload: { copy: number; tokens: string[] }
+    response: { claim: string; vault_uid: string; idle_seconds: number }
+  }
+  /**
+   * The claimant ends its claim (its restore finished or failed): nothing more of the copy is served to it.
+   * ended, or unknown for a claim that is not this server's or expired already.
+   */
+  'peer.opaque.claim.end': {
+    payload: { claim: string }
+    response: { state: 'ended' | 'unknown' }
+  }
+  /**
    * The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains
    * names; answers how many went and how many were not held.
    */
@@ -8944,6 +8988,26 @@ export interface WsContract {
     response: { link_uid: string; state: 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed' }
   }
   /**
+   * A linked server asks which orphaned opaque copies this server holds (closed, link ended, not being
+   * claimed). Answered only when this server lets it share vaults with it (accept_vaults);
+   * opaque_orphans_not_shared otherwise. Facts only: number, display name, sizes, counts, the former key
+   * owner's node id, whether a claim can be verified.
+   */
+  'peer.opaque.orphans': {
+    payload: Record<string, never>
+    response: {
+      orphans: {
+        copy: number
+        display_name: string
+        size_bytes: number
+        objects: number
+        generations: number
+        owner_node_id: string
+        claimable: boolean
+      }[]
+    }
+  }
+  /**
    * The server that held an opaque copy tells its key owner its operator removed it: the owner's row ends
    * (host_removed), nothing is published to it any more, and a health finding says so. Answers the row's
    * state.
@@ -8960,6 +9024,15 @@ export interface WsContract {
   'peer.opaque.retention': {
     payload: { vault_uid: string; retention: number }
     response: { retention: number; effective: number }
+  }
+  /**
+   * The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's
+   * current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and
+   * again after a key rotation; recorded, never logged or shown. Answers recorded.
+   */
+  'peer.opaque.verifier': {
+    payload: { vault_uid: string; verifier: string }
+    response: { state: 'recorded' }
   }
   /**
    * Reveal nonce_a; it must match the commitment (else the request is deleted: invalid). The request is then
@@ -11597,6 +11670,7 @@ export interface WsContract {
       bucket?: string | null
       opaque_link?: string | null
       opaque_vault?: number | null
+      opaque_orphan?: string | null
       generation?: number | null
       kit?: object | null
       export?: WsModels['VaultKeyImportDocument'] | WsModels['VaultKeyImportDocument'][] | null
@@ -12072,6 +12146,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.opaque.get',
   'mirror.opaque.list',
   'mirror.opaque.offer',
+  'mirror.opaque.orphans',
   'mirror.opaque.pending',
   'mirror.opaque.remove',
   'mirror.opaque.sync',
@@ -12129,13 +12204,17 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.mirror.tree',
   'peer.opaque.answer',
   'peer.opaque.cancel',
+  'peer.opaque.claim',
+  'peer.opaque.claim.end',
   'peer.opaque.delete',
   'peer.opaque.end',
   'peer.opaque.generations',
   'peer.opaque.objects',
   'peer.opaque.offer',
+  'peer.opaque.orphans',
   'peer.opaque.removed',
   'peer.opaque.retention',
+  'peer.opaque.verifier',
   'peer.pair.confirm',
   'peer.pair.request',
   'peer.pair.status',

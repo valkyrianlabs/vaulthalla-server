@@ -1,11 +1,13 @@
-# Opaque copies: the offer handshake, the object lane, the publisher, recovery, teardown and the claim (#554 slices B+C, D, E, E2, F and G1, epic #552)
+# Opaque copies: the offer handshake, the object lane, the publisher, recovery, teardown, the claim and orphans (#554 slices B+C, D, E, E2, F and G1, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
 handshake: after it, an accepted offer leaves an **empty** opaque vault on the host and a `linked` row on both servers.
 Slice D adds the object lane the bytes travel on ("The object lane" below); slice E the publisher that sends them ("The
 publisher"); slice E2 the service that runs it after every change ("The publisher service"); slice F recovery from a
-copy and replay detection ("Recovery", "Replay detection"); slice G1 ending and removing a copy ("Ending a copy").
+copy and replay detection ("Recovery", "Replay detection"); slice G1 ending and removing a copy ("Ending a copy"); then
+the claim in place ("Claiming a kept copy"), the claim verifier and claiming an orphan over the link ("Orphaned copies and
+claiming over the link", migration 192).
 Plan of record: the first comment on #554 (slices A to H).
 
 ## Tables (migration 186)
@@ -49,7 +51,13 @@ commands and members here, never a payload of their own.
 - Ending a copy (slice G1, `mirror/opaque/Teardown.hpp`): `peer.opaque.end` (core -> host: link_uid, vault_uid,
   remove_copy Flag; reply state, copy removed|kept|missing) and `peer.opaque.removed` (host -> core: link_uid,
   vault_uid; reply state).
-- `Router::isPeerWireCommand` admits exactly these nine (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
+- Claiming an orphan (#554, "Orphaned copies and claiming over the link"): `peer.opaque.verifier` (core -> host:
+  vault_uid, verifier Hash; reply state `recorded`), `peer.opaque.orphans` (claimant -> holder: no members; reply orphans
+  OrphanList of exactly {copy, display_name, size_bytes, objects, generations, owner_node_id (kind NodeId: 1..64
+  printable, no spaces), claimable}), `peer.opaque.claim` (copy Count, tokens TokenList: 1..`kMaxClaimTokens` = 16
+  Hash-shaped; reply claim LinkUid, vault_uid, idle_seconds) and `peer.opaque.claim.end` (claim; reply state ended |
+  unknown).
+- `Router::isPeerWireCommand` admits exactly these thirteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
 
 ## The protocol (`core/include/mirror/opaque/Offer.hpp`, `core/src/mirror/opaque/Offer.cpp`)
 
@@ -57,7 +65,8 @@ commands and members here, never a payload of their own.
   here for another server), vault_pending_deletion, vault_unavailable, `opaque_already_held` (keyed mirror core row or
   active keyed start with that peer, or an open opaque row with it), legacy_content (`RemoteAttach::legacyContent`, the
   encrypted upstream's precondition), peer_not_linked, peer_link_down, `opaque_not_supported`.
-- Capability: `peer.hello` carries `features` (`peer::ownFeatures()`, `peer::kFeatureOpaqueCopy` = `opaque_copy`), kept
+- Capability: `peer.hello` carries `features` (`peer::ownFeatures()`, `peer::kFeatureOpaqueCopy` = `opaque_copy`, and
+  since migration 192 `peer::kFeatureOpaqueClaim` = `opaque_claim`: verifiers, orphans and claims), kept
   per connection and in `peer::Health::features`; an offer to a server whose hello does not name it is refused. No
   fallback.
 - Host on receipt: owner node id = the authenticated peer row's `node_id` (no payload member could name one); the
@@ -215,6 +224,14 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   first..last generation (last NULL: named by the head). `opaque_chain_generation` keeps the sealed roots back to
   `OpaqueChain::keepFrom` (per linked link with a head: head - retention + 1, the head when none has one); `prune`
   drops older roots and objects no kept generation names.
+- **The claim verifier** (#554, migration 192; spec 03 §5.9, `mirror/opaque/ClaimToken.hpp`): every delivery, after the
+  replay check and before retention and any generation, sends `peer.opaque.verifier` (SHA-256 of
+  `HKDF-SHA-256(salt = label, IKM = K_v, info = "vh.opaque.claim.v1" ‖ vault uid ‖ UInt32BE(v))`, v the current key
+  version) when `opaque_link_publish.claim_key_version_sent` is not the current version, and on every delivery that
+  reconciles; only to a host whose hello names `opaque_claim` (an older host gets none and is published to as before;
+  its copy can't be claimed over the link). No engine or key: behind `opaque_keys_unavailable` (retried). The verifier
+  is derived again each time; only the version is stored here. The host's `verifierReceived` (Hosted.cpp, owner-checked
+  as the other instructions, refused for a closed copy) stores it in `opaque_vault.claim_verifier`; never logged.
 - **Delivery** (`mirror/opaque/Publisher.hpp`, `deliver(link, now)`): reconcile once per link (`peer.opaque.generations`
   for the head, which must be one of this chain's roots by hash, else failed `host_chain_diverged`; `peer.opaque.objects`
   pages seed `opaque_link_object`); retention when the owner's number changed (`retention_override` ? the link's :
@@ -435,8 +452,8 @@ the closed copy in place. Decided by the product owner 2026-12-09; nothing beyon
 claim over the link).
 - **Which copies** (`recover::requireClaimable`, typed `opaque_copy_in_use` naming `vh mirror opaque end --keep-copy`
   and unlinking): the opaque vault closed and no host row of it `linked` or `pending`: a host row `ended`, or none (a
-  copy left with no open row). Checked before anything, under the `ClaimTurn` again, and in the transaction under the
-  rows' locks.
+  copy left with no open row); and no claim over the link holding it (`opaque_vault_busy`, "Orphaned copies"). Checked
+  before anything, under the `ClaimTurn` again, and in the transaction under the rows' locks.
 - **The third source** (`recover::heldSource`, kind `held`): the store's read-outs (`objects()`, `generations()`,
   `record()`) and the held files at `objectPath`/`manifestPath`, as the dump reads them (the owner-checked reads refuse a
   closed vault). Files missing or of another size are damaged. Staging hard-links each held file (a copy on EXDEV, EPERM,
@@ -487,6 +504,66 @@ streamed over a socketpair; after every test the capture check), `SqlDeployerHis
 `.AManualSyncOfACopyThatRolledBack*` (fakes: the check before any delivery, a rolled-back or diverged host stopped for
 a person, a manual sync that stays failed) and `OpaquePublisherDbTest.TheServiceChecksACopyForReplay*` (the database
 backend: the row failed, the record kept, nothing sent, the finding at once, a manual sync still failed).
+
+## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, migration 192)
+
+Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned copies, claiming and retention"); outcome
+2 ("restore onto the claimant") without `--keep-copy`. The verifier's construction is spec 03 §5.9.
+- **An orphan** (`orphans::isOrphan`): an opaque vault here that is closed, has no host row `linked` or `pending`, is not
+  held by a claim in place (`Store::claimingInPlace`, the `ClaimTurn`) and not by a live claim over the link. Nothing of
+  its ciphertext leaves this server to a server that has not proven the vault's key.
+- **Who may see and claim** (`orphans::mayShare`): a linked server, not revoked, whose `peer.accept_vaults` is on here
+  (`vh mirror accept-all <server> on`, super admins, default off; migration 163). It is the only pair-level setting in
+  which the holder states that a linked server may share vaults with it (the link itself lets any linked server offer,
+  each offer waiting for a super admin; `peer.sharing` is about accounts; `keep_vaults` about removals). No new
+  permission. Side effect to know: it also makes this server accept that server's keyed mirror offers without asking.
+  Refused `opaque_orphans_not_shared` otherwise, for the listing and for a claim.
+- **The listing** (`peer.opaque.orphans`, `orphans::list`): per orphan its number here (the opaque vault id), display
+  name, storage bytes, object count, retained generation count, the former owner's node id and `claimable` (a verifier is
+  held). Nothing else: no uid, hash, fingerprint or retention. On the claimant: `ops::opaque_mirrors::orphans` (super
+  admins, a person), ws `mirror.opaque.orphans {peer}`, CLI `vh mirror opaque orphans <server> [--json]` (text names the
+  `--from-orphan` command for a claimable one).
+- **The claim** (`peer.opaque.claim`, `orphans::claimReceived`): permission, then the copy (not an orphan, or not an
+  opaque vault: one not_found), then the budget, then another server's live claim of it (`opaque_copy_being_claimed`),
+  then the verifier (none: `opaque_claim_unverifiable`, naming `--from-held` and `vh vault opaque dump`), then every
+  presented token compared with `claim::matches` (SHA-256 of the token, `CRYPTO_memcmp` with the verifier; every token
+  compared whatever an earlier one gave). No match: both budgets charged, `opaque_claim_refused`. A match: one claim per
+  copy (the same server claiming again replaces its own), a fresh claim uid, answered with the copy's vault uid and
+  `idle_seconds`.
+- **Limits** (`orphans::Limits`, in memory, the clock injected: `setClockForTesting`, `setLimitsForTesting`): 5 wrong
+  presentations per copy and 10 per linked server, counted within an hour from the first, then 15 minutes refused
+  without comparing (`opaque_claim_cooling_down`, the seconds left in the message); a granted claim ends after 10
+  minutes unused (every read refreshes it) or with `peer.opaque.claim.end`. A restart forgets budgets and claims.
+- **Audit** (ids only: the copy's vault id, `peer_id`, a reason code): `opaque.claim.refused` (denied: cooling down,
+  unverifiable, wrong token), `opaque.claim.granted`, `opaque.claim.ended`. Never a token or verifier.
+- **Reads under a claim** (`orphans::claimReader(peer, vault uid)`): Hosted.cpp's `objectsReceived` /
+  `generationsReceived` (through `Store::objectsPageForClaim` and `generations`) and the object lane's `resolve`
+  (GET/HEAD through `Store::openObjectForClaim|openGenerationForClaim`; a PUT under a claim is `not_found`). Delete,
+  retention and the verifier stay `ownedBy` (the key owner only). The closed copy is served to that server only.
+- **The claimant** (`ops::vault_recover` `Request::Opaque::orphan {peer, copy}`; CLI `vh vault recover --from-orphan
+  <server>:<copy>` split at the last colon; ws `vault.recover` `opaque_orphan` "server:copy"): super admins, a person,
+  `requireKeyMaterialAccess` and the keys step-up `vault.recover:opaque:orphan:<server>:<copy>`, as the link source.
+  Tokens (`claimTokensOf`): every key version of every exported vault with a uid (narrowed to the kit's vaults when it
+  names any), newest first, at most 16; none is `opaque_claim_key_missing` before anything is asked (a kit alone yields
+  no key before the copy's envelopes are read, and those are served only after the proof). `recover::orphanSource`:
+  staging first (one recovery at a time), `orphans::claimOn`, the answered vault uid must be one the tokens were derived
+  under (else the claim is ended and refused), then `ClaimSource` (a `LaneSource` like the link source: the wire's
+  listings and the lane's GET, resumed and checked the same way; a lane `not_found` is `opaque_claim_ended`) whose
+  destructor ends the claim there. Slice F's recovery runs unchanged; no record of the copy here: freshness
+  unverified. Report `opaque.source` `orphan`, `opaque.orphan {peer_id, peer, copy}` (model `VaultRecoverOpaque`);
+  audit `vault.recover` with `peer_id` and `copy`. The holder's copy is left an orphan, unchanged.
+- **Outcome 1 from a linked server (claim in place triggered remotely): not built.** The keyed mirror's key delivery
+  (`peer.mirror.keys`: every key version in a KEV1 suite-1 envelope to the receiving peer's pinned `wrap_public_key`,
+  with its key check, attestation and attestation public key, proven by `vault::recover::prove` against the keys pinned
+  at pairing) could carry the keys to the holder; the proof would have to be anchored on the copy's recorded
+  `owner_key_fingerprint` (the original owner's attestation key) rather than the claimant's pins, and it would move key
+  custody to a server the claimant does not run: a custody decision, left to the product owner.
+- Tests: `OpaqueClaimToken.*` (DB-free, `test_opaque_claim_token.cpp`: an independent vector, separation by key, uid and
+  version, malformed inputs never match, the claim messages' allowlists), `OpaqueRecoverDbTest.AnOrphanIs…`,
+  `.AWrongKeyReleasesNothing…`, `.AClaimReadsOnlyItsCopy…`, `.ACopyWithoutAVerifierOrStillLinked…`,
+  `.TheCliListsOrphansAndClaimsOneOverTheLink` (the recover suite's single database: the holder's row for the claimant,
+  `realUidOf` mapping the copy's uid back in the claim's answer), `OpaquePublisherDbTest.TheClaimVerifierIsSent…` and
+  the rotation test's verifier check, `SqlDeployerHistoryDb.OpaqueClaimVerifierMigration192*`, `ContractModels.VaultKeys`.
 
 ## Ending a copy (#554 slice G1, `mirror/opaque/Teardown.hpp`, migration 190)
 
@@ -568,15 +645,24 @@ hash); a purge with the copy kept and a salvage recovery over the link on the ow
 (`host_removed`, `opaque_copy_removed`); an unlink leaving the host's copy closed; the host claiming that kept copy with
 the kit (`vh vault recover --from-held`, step 13), its vault equal to A's tree byte for byte (312 entries) and the opaque
 copy gone (rows, directory), its row `claimed`; that claim needed `--salvage` (the drill retries with it), most likely
-because the kit still pins the vault as it was before step 10's salvage recovery (its origin vault id), not checked. Defect found and fixed: the service's
+because the kit still pins the vault as it was before step 10's salvage recovery (its origin vault id), not checked.
+The orphan step (13, added with the claim verifier; 61 checks in about 157 s): D, a fourth server paired with B, got
+`opaque_orphans_not_shared` until B ran `vh mirror accept-all <D> on`, then saw the copy with exactly the seven facts;
+another vault's key export was `opaque_claim_refused` with no grant in B's audit trail and B's copy unchanged; the kit
+alone `opaque_claim_key_missing`; the kit with A's key export restored A's tree byte for byte (312 entries) on D, B's
+copy unchanged and closed, each grant audited and each claim ended by D. It too needed `--salvage` (two grants: the
+refused canonical attempt and the salvage), likely for the same reason as step 14's, not checked. Defect found and fixed: the service's
 loop slept through the wake-up of a finished job (above, "Link up"). Nothing the drill showed contradicts this record
 otherwise.
 
 ## Not built (later slices of #554)
 
-Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
-unlink stays closed until its operator removes or claims it; not built yet). Claiming a kept copy over the link or from
-the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
+Adoption after a re-pair (decided 2026-12-09: not built). Keeping the holder as the claimant's opaque copy after a claim
+over the link (`--keep-copy`: re-binding the orphan to the claimant with a second presentation, a new verifier and the
+claimant's chain seeded from the generations it authenticated) is not built: a claimed orphan stays an orphan.
+Triggering a claim in place from a linked server (outcome 1 remotely; above). A kit-only claim over the link (it would
+need the envelopes released before the proof, or a KEV1 purpose carrying the token: product decisions). Retention of
+orphans (the owner's and the holder's N days, per linked server and per copy) is not built. Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
 `vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
 guide.
 

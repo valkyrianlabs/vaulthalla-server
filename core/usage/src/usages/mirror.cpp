@@ -553,6 +553,23 @@ std::shared_ptr<CommandUsage> opaqueDecline(const std::weak_ptr<CommandUsage>& p
     return cmd;
 }
 
+std::shared_ptr<CommandUsage> opaqueOrphans(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Read;
+    cmd->aliases = {"orphans"};
+    cmd->description = "List the orphaned opaque copies a linked server holds: copies whose link has ended (their key "
+                       "owner ended them and kept them there, or the servers were unlinked), shown only when that "
+                       "server lets this one share vaults with it (vh mirror accept-all <this server> on, set there). "
+                       "Each shows its number there, display name, size, objects, manifest generations, the former key "
+                       "owner's node id, and whether it can be claimed over the link (it holds a claim verifier: "
+                       "vh vault recover --from-orphan <server>:<copy>). Nothing else of a copy is shown, and none of "
+                       "its ciphertext leaves that server without a proven claim. Super admins only.";
+    cmd->positionals = {peerPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque orphans vps", "The orphaned copies \"vps\" holds and shows this server."}};
+    return cmd;
+}
+
 std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
     cmd->aliases = {"opaque"};
@@ -564,13 +581,14 @@ std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) 
                      {"vh mirror opaque accept <link>", "Accept one."},
                      {"vh mirror opaque sync <link>", "On the key owner: publish to an accepted copy now."},
                      {"vh mirror opaque end <link> --remove-copy", "On the key owner: end a copy."},
-                     {"vh mirror opaque remove <link>", "On the server that holds it: delete a copy."}};
+                     {"vh mirror opaque remove <link>", "On the server that holds it: delete a copy."},
+                     {"vh mirror opaque orphans <server>", "The orphaned copies a linked server holds."}};
     cmd->subcommands = {opaqueOffer(cmd->weak_from_this()),  opaqueCancel(cmd->weak_from_this()),
                         opaqueEnd(cmd->weak_from_this()),    opaqueRemove(cmd->weak_from_this()),
                         opaqueInfo(cmd->weak_from_this()),   opaqueSync(cmd->weak_from_this()),
                         opaqueList(cmd->weak_from_this()),
                         opaquePending(cmd->weak_from_this()), opaqueAccept(cmd->weak_from_this()),
-                        opaqueDecline(cmd->weak_from_this())};
+                        opaqueDecline(cmd->weak_from_this()), opaqueOrphans(cmd->weak_from_this())};
     return cmd;
 }
 }

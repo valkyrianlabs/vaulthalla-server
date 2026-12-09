@@ -19,5 +19,9 @@ using json = nlohmann::json;
 [[nodiscard]] json generationsReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json deleteReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json retentionReceived(const vh::peer::Record& from, const json& payload);
+// The owner's claim verifier for its copy (#554, migration 192; ClaimToken.hpp): recorded, never logged.
+[[nodiscard]] json verifierReceived(const vh::peer::Record& from, const json& payload);
+// objects and generations also answer a linked server whose claim of an orphaned copy was verified (Orphans.hpp), for
+// that copy, read-only; delete, retention and the verifier stay the key owner's.
 
 }

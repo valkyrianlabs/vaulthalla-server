@@ -4,6 +4,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Fwd.hpp"
 #include "mirror/opaque/Replay.hpp"
+#include "peer/Peer.hpp"
 
 #include <vl/vaultfmt/manifest/Content.hpp>
 #include <vl/vaultfmt/manifest/Store.hpp>
@@ -110,7 +111,7 @@ private:
 class Source {
 public:
     virtual ~Source() = default;
-    [[nodiscard]] virtual std::string_view kind() const = 0;   // link | dump | held
+    [[nodiscard]] virtual std::string_view kind() const = 0;   // link | dump | held | orphan
     [[nodiscard]] virtual ObjectId vaultUid() const = 0;
     [[nodiscard]] virtual const Held& held() = 0;
     // What this server recorded as committed on the copy (the link's publish row; nothing for a dump).
@@ -123,6 +124,13 @@ public:
     [[nodiscard]] virtual std::optional<std::string> linkUid() const { return std::nullopt; }
     // The opaque vault this server holds the copy as (held source only).
     [[nodiscard]] virtual std::optional<uint32_t> heldVaultId() const { return std::nullopt; }
+    // The orphaned copy another server holds, read under a verified claim (orphan source only).
+    struct OrphanRef {
+        uint32_t peer_id{};
+        std::string peer_name{};
+        uint32_t copy{};
+    };
+    [[nodiscard]] virtual std::optional<OrphanRef> orphan() const { return std::nullopt; }
     // Whether staging an object takes no space of its own (the held source links the held files): no free-space check.
     [[nodiscard]] virtual bool stagesInPlace() const { return false; }
     [[nodiscard]] virtual Staging& staging() = 0;
@@ -138,6 +146,17 @@ public:
 // hello naming opaque_copy. ops::Refused (kNotLinked, kLinkDown, kNotSupported) or ops::NotFound otherwise. Reads the
 // host's listings once (held()).
 [[nodiscard]] std::unique_ptr<Source> linkSource(const std::string& linkRef, std::unique_ptr<Staging> staging);
+
+// The orphan source (#554, Orphans.hpp): an orphaned copy `holder` holds as opaque vault `copy`, claimed there with
+// `tokens` (ClaimToken.hpp, hex; derived under the vault uids `derivedFor`) and read under that claim like the link
+// source (the wire's objects and generations, the lane's GET), resumed and checked the same way. The holder's refusals
+// are relayed (orphans::kRefused, kCoolingDown, kUnverifiable, kBeingClaimed, kNotShared; ops::NotFound for a copy that
+// is not an orphan there); a vault uid it names that the tokens were not derived for is refused. No record of the
+// copy exists here: freshness unverified, as for a dump. The claim is ended there when the source goes.
+[[nodiscard]] std::unique_ptr<Source> orphanSource(const vh::peer::Record& holder, uint32_t copy,
+                                                   const std::vector<std::string>& tokens,
+                                                   const std::vector<ObjectId>& derivedFor,
+                                                   std::unique_ptr<Staging> staging);
 
 // The dump source: archive bytes fed in order, each member written into staging as it goes by (never the whole archive
 // in memory), its hash computed on the way; finish() reads the index (which comes last), checks every member against

@@ -36,6 +36,7 @@
 #include "fs/model/File.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/PublishService.hpp"
@@ -190,6 +191,7 @@ protected:
     inline static std::shared_ptr<bool> busy;
     inline static std::shared_ptr<bool> up;
     inline static std::set<uint32_t> downPeers;                 // links that are down (the rest follow `up`)
+    inline static bool noClaimFeature{false};                   // the host's hello lacks opaque_claim (an older one)
     inline static std::map<std::string, std::string> toHost;   // core uid (base32) -> host uid, by host peer id
     inline static std::map<uint32_t, std::string> hostUidOf;  // host peer id -> host uid (base32)
     inline static vh::peer::Record selfCore;                   // the core, as the host sees it
@@ -216,6 +218,7 @@ protected:
         up = std::make_shared<bool>(true);
         hostUidOf.clear();
         downPeers.clear();
+        noClaimFeature = false;
         secrets = {superUser->name()};
         keyBytes.clear();
         {
@@ -240,13 +243,17 @@ protected:
                  if (command == wire::kDelete) return served([&] { return vh::mirror::opaque::deleteReceived(from, p); });
                  if (command == wire::kRetention)
                      return served([&] { return vh::mirror::opaque::retentionReceived(from, p); });
+                 if (command == wire::kVerifier)
+                     return served([&] { return vh::mirror::opaque::verifierReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
              },
              .upSince = [u](const uint32_t peerId) -> std::optional<std::time_t> {
                  if (!*u || downPeers.contains(peerId)) return std::nullopt;
                  return 1000;
              },
-             .supports = [u](uint32_t, std::string_view) { return *u; }});
+             .supports = [u](uint32_t, const std::string_view feature) {
+                 return *u && !(noClaimFeature && feature == vh::peer::kFeatureOpaqueClaim);
+             }});
         const auto b = busy;
         pub::setLaneForTesting([c, b](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
             auto inner = std::make_unique<HandlerTransport>(vh::peer::Principal{
@@ -1124,6 +1131,55 @@ TEST_F(OpaquePublisherDbTest, AKeyRotationIsPublishedOnceThoughNothingIsJournale
     EXPECT_NE(after, before) << "re-sealed: a new generation of the file";
     EXPECT_EQ(backing(vaultId, "/op-rot-one.txt"), held(h, after));
     EXPECT_EQ(pub::statusJson(*L::byId(h.link.id)).at("state"), "current");
+    // #554: the rotation made a new claim verifier, sent before the generation that carries the new ciphertext.
+    const auto current = engine->encryptionManager->currentKey();
+    EXPECT_EQ(opq::claimVerifier(h.copy.vault_id),
+              vh::mirror::opaque::claim::verifierFor(current.key->bytes(), *db::query::vault::Vault::getVault(vaultId)->uid,
+                                                     current.version));
+    EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_key_version_sent, current.version);
+}
+
+// #554: the claim verifier reaches a copy before its first generation, derived from the vault's current key version
+// (never the key, never logged); repeated deliveries send it again only when the key version changed; a host whose
+// hello does not name opaque_claim (an older server) gets none, and publishing to it goes on.
+TEST_F(OpaquePublisherDbTest, TheClaimVerifierIsSentBeforeTheFirstGenerationAndOnlyToAHostThatTakesIt) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-verifier.txt", "OP-PLAINTEXT-MARKER-VERIFIER first");
+    const auto h = host(vaultId);
+    const auto verifiers = [&] {
+        std::scoped_lock lock(capture->mutex);
+        return std::ranges::count_if(capture->sent, [](const std::string& m) {
+            return m.starts_with(std::string(wire::kVerifier) + " ");
+        });
+    };
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 1);
+    const auto engine = engineOf(vaultId);
+    const auto current = engine->encryptionManager->currentKey();
+    const auto uid = *db::query::vault::Vault::getVault(vaultId)->uid;
+    EXPECT_EQ(opq::claimVerifier(h.copy.vault_id),
+              vh::mirror::opaque::claim::verifierFor(current.key->bytes(), uid, current.version));
+    EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_key_version_sent, current.version);
+    {
+        // Before any generation: the first lane PUT comes after the verifier.
+        std::scoped_lock lock(capture->mutex);
+        const auto v = std::ranges::find_if(capture->sent, [](const std::string& m) {
+            return m.starts_with(std::string(wire::kVerifier) + " ");
+        });
+        const auto put = std::ranges::find_if(capture->sent, [](const std::string& m) { return m.starts_with("PUT "); });
+        EXPECT_LT(v - capture->sent.begin(), put - capture->sent.begin());
+    }
+    write(vaultId, "/op-verifier.txt", "OP-PLAINTEXT-MARKER-VERIFIER second");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 1) << "the same key version: not sent again";
+
+    noClaimFeature = true;
+    const auto vault2 = coreVault();
+    write(vault2, "/op-verifier-old.txt", "OP-PLAINTEXT-MARKER-VERIFIER older host");
+    const auto old = host(vault2);
+    ASSERT_EQ(sync(old).state.state, "current") << "an older host is still published to";
+    EXPECT_FALSE(opq::claimVerifier(old.copy.vault_id)) << "and holds no verifier: no claim over the link";
+    EXPECT_EQ(verifiers(), 1);
 }
 
 // The journal's observer is set only while this server has accepted copies; once the last goes the ws change push

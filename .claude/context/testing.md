@@ -390,12 +390,19 @@ bash tools/dev/verify.sh harness                                   # unit + self
   set back) gives `host_chain_rolled_back`, nothing sent, the `vh health` finding, a manual sync still failed; end
   `--remove-copy` and offer again; B's dump recovered on C with the kit (canonical, tree by content hash); A's vault
   deleted `--keep-copies --now`, the link linked without a vault, recovered `--from-copy` as a salvage (same server);
-  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`; B claims
+  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`; that kept
+  copy is an orphan: D (a fourth instance with a device listener, paired with B) gets `opaque_orphans_not_shared` from
+  `vh mirror opaque orphans` until B runs `vh mirror accept-all <D> on`, then sees the seven facts; a claim with another
+  vault's key export (`--from-orphan`) is `opaque_claim_refused` with no `opaque.claim.granted` in B's `audit_event`
+  and B's copy unchanged; a kit alone is `opaque_claim_key_missing`; the kit with A's key export restores A's tree by
+  content hash on D (retried with `--salvage` if asked), B's copy unchanged and closed, one grant audited; then B claims
   that kept copy with the kit (`vh vault recover --from-held`): B's vault equals A's tree by content hash, the opaque
   copy's rows and directory gone, its row `removed` (claimed). Not covered:
   share links through the console (no CLI: the backstop stands in), a probe of B's lane with A's key after the unlink
   (the listener refuses a revoked key before the lane; the drill checks A's recovery is refused and B's copy closed),
-  a busy host during a dump, key rotation, more than one copy of a vault, a vault with an encrypted upstream.
+  a busy host during a dump, key rotation (the verifier re-sent after one is covered by
+  `OpaquePublisherDbTest.AKeyRotationIsPublishedOnceThoughNothingIsJournaled`), more than one copy of a vault, a vault
+  with an encrypted upstream, the claim's cool-down and idle expiry (unit tests with an injected clock).
 - Remote attach (design/storage/attach-remote.md): DB-backed unit suite `RemoteAttach*` (`test_remote_attach.cpp`):
   a local vault, an API key row and a `VersionedBucket` handed to the engine through
   `vault::remote::setControllerFactoryForTesting`; `RunDeps` seams for the pass lease, the price preflight, the engine

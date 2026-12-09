@@ -315,6 +315,7 @@ offered a keyed mirror of it too (`opaque_already_held`).
 | `pending` |  | `offers` | read | List the opaque copies linked servers offer this server that wait for a super admin: who offers it, its display name, size and the boundary it states. |
 | `accept` | `<link>` |  | write | Accept an opaque copy offer: checked again (the key fingerprint against the key pinned when the servers were linked, the vault's uid, space), then an empty opaque vault is created here for the other server. |
 | `decline` | `<link>` |  | write | Decline an opaque copy offer; the other server is told. |
+| `orphans` | `<peer>` |  | read | List the orphaned opaque copies a linked server holds: copies whose link has ended (their key owner ended them and kept them there, or the servers were unlinked), shown only when that server lets this one share vaults with it (vh mirror accept-all <this server> on, set there). |
 
 ### `vh mirror opaque offer`
 
@@ -474,6 +475,22 @@ The new opaque vault's key owner is the linked server the offer came over, by it
 ::usage[vh mirror opaque decline <link> [--json]]
 
 ::docs-table[vh mirror opaque decline]{kind="options" from="cli:mirror opaque decline" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque orphans`
+
+::usage[vh mirror opaque orphans <peer> [--json]]
+
+The orphaned opaque copies the linked server `<peer>` holds, as it shows them to this server: copies whose link has
+ended, kept there closed. That server answers only when it lets this server share vaults with it (its super admin ran
+`vh mirror accept-all <this server> on` there; `opaque_orphans_not_shared` otherwise), and shows for each its number
+there, display name, size, object and manifest generation counts, the former key owner's node id, and whether it can be
+claimed over the link (it holds a claim verifier). Nothing else of a copy is shown, and none of its ciphertext. Claim one
+with [`vh vault recover --from-orphan <peer>:<copy>`](/cli/vault#vh-vault-recover). Super admins only.
+
+::docs-table[vh mirror opaque orphans]{kind="options" from="cli:mirror opaque orphans" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |

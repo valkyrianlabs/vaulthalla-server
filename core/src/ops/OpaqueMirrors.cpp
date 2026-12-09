@@ -5,6 +5,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Teardown.hpp"
@@ -203,6 +204,14 @@ std::vector<OpaqueLink> status(const Actor& actor, const uint32_t vaultId) {
     const auto vault = liveVault(vaultId);
     requireOfferer(actor, vault, std::nullopt, "see a vault's opaque copies");
     return L::forVault(vaultId, "core");
+}
+
+std::vector<vh::mirror::opaque::orphans::Orphan> orphans(const Actor& actor, const std::string& peerRef) {
+    using namespace ops_opaque_mirrors_detail;
+    requireSuperAdmin(actor, "see the orphaned opaque copies a linked server holds");
+    const auto peer = peers::resolveRef(peerRef);
+    if (peer.revoked()) throw Refused("peer_not_linked", "that server is no longer linked");
+    return vh::mirror::opaque::orphans::listOn(peer);
 }
 
 std::vector<OpaqueLink> list(const Actor& actor) {

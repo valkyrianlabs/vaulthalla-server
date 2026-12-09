@@ -39,6 +39,11 @@ inline constexpr std::string_view kRetention = "peer.opaque.retention";       //
 // Ending a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
 inline constexpr std::string_view kEnd = "peer.opaque.end";           // core -> host: the owner ends it (remove or keep)
 inline constexpr std::string_view kRemoved = "peer.opaque.removed";   // host -> core: its operator removed the copy
+// Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp, ClaimToken.hpp).
+inline constexpr std::string_view kVerifier = "peer.opaque.verifier";    // core -> host: the copy's claim verifier
+inline constexpr std::string_view kOrphans = "peer.opaque.orphans";      // claimant -> holder: list its orphaned copies
+inline constexpr std::string_view kClaim = "peer.opaque.claim";          // claimant -> holder: present claim tokens
+inline constexpr std::string_view kClaimEnd = "peer.opaque.claim.end";   // claimant -> holder: the claim is over
 
 // What the host holds of an opaque copy, named in every offer (`boundary`) and refused when the host does not know it:
 // ciphertext, sizes, hashes, the display name, the owner's node id and key fingerprint; never keys, names or paths.
@@ -48,6 +53,8 @@ inline constexpr std::size_t kMaxDisplayName = 100;   // vault::opaque::Store::c
 inline constexpr uint32_t kMaxRetention = 1000;
 // The most entries one list member carries (an object page, the ids of one deletion, the retained generations).
 inline constexpr std::size_t kMaxListEntries = 1000;
+// The most claim tokens one presentation carries (one per key version the claimant holds; one attempt whatever the count).
+inline constexpr std::size_t kMaxClaimTokens = 16;
 
 // The kinds a member may have.
 enum class Kind {
@@ -64,6 +71,11 @@ enum class Kind {
     IdList,        // 1..kMaxListEntries ObjectIds
     ObjectList,    // 0..kMaxListEntries of {id: ObjectId, seq: Count, size: Count, hash: Hash, generation?: Count}
     GenerationList,   // 0..kMaxListEntries of {generation: Count, hash: Hash, size: Count, parent_hash?: Hash}
+    NodeId,        // a server's node id: 1..64 printable ASCII characters without spaces
+    // 0..kMaxListEntries of {copy: Count, display_name: DisplayName, size_bytes: Count, objects: Count,
+    // generations: Count, owner_node_id: NodeId, claimable: Flag}: what a holder shows of its orphaned copies
+    OrphanList,
+    TokenList,     // 1..kMaxClaimTokens of Hash-shaped claim tokens (64 lower-case hex digits)
 };
 
 struct Member {

@@ -103,6 +103,9 @@ struct LinkPublish {
     // The newest generation the host holds that names objects it was not sent (nullopt: every one it holds is whole).
     std::optional<uint64_t> incomplete_through{};
     std::optional<uint32_t> retention_sent{};
+    // The key version the claim verifier last sent to the copy was derived from (#554, migration 192); never the
+    // verifier itself.
+    std::optional<uint32_t> claim_key_version_sent{};
     bool reconciled{false};
     uint64_t objects_sent{}, bytes_sent{};
     std::optional<std::time_t> published_at{}, not_before{};

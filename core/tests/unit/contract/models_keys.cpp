@@ -317,6 +317,7 @@ nlohmann::json recoverFromCopyResult() {
     j["opaque"] = {{"source", "link"},
                    {"link", "0b6a3f8e-3c3a-4e8e-9d55-6a3f8e0b6a3f"},
                    {"opaque_vault", nullptr},
+                   {"orphan", nullptr},
                    {"generation", 4},
                    {"head", 4},
                    {"oldest_retained", 2},
@@ -343,6 +344,17 @@ nlohmann::json claimResult() {
     return j;
 }
 
+// vault.recover claiming an orphaned copy a linked server holds, over the link (#554): written, the copy stays there.
+nlohmann::json orphanClaimResult() {
+    auto j = recoverFromCopyResult();
+    j["opaque"]["source"] = "orphan";
+    j["opaque"]["link"] = nullptr;
+    j["opaque"]["orphan"] = {{"peer_id", 3}, {"peer", "vps"}, {"copy", 12}};
+    j["opaque"]["recorded_generation"] = nullptr;
+    j["opaque"]["incomplete_through"] = nullptr;
+    return j;
+}
+
 }
 
 namespace vh::test::contract_models {
@@ -366,6 +378,7 @@ void checkVaultKeyModels(Checker& c) {
     c.check(t::recoverResult(false), "VaultRecoverResult", "vh vault recover --dry-run --json (salvage needed)");
     c.check(t::recoverFromCopyResult(), "VaultRecoverResult", "vault.recover opaque_link (written)");
     c.check(t::claimResult(), "VaultRecoverResult", "vault.recover opaque_vault (claimed)");
+    c.check(t::orphanClaimResult(), "VaultRecoverResult", "vault.recover opaque_orphan (claimed over the link)");
 
     namespace rr = ops::recovery_recipients;
     c.check(rr::toJson(rr::RecipientList{.vault_id = 12, .vault_name = "archive",

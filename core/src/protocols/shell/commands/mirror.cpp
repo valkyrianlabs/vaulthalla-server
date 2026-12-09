@@ -1005,6 +1005,31 @@ CommandResult handleOpaque(const CommandCall& call) {
                                            : opaqueLinksText(list, "No opaque copy offers wait here.\n");
                            });
     }
+    if (is("orphans")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "orphans"}));
+        const auto server = subcall.positionals.at(0);
+        return runMirrorOp(
+            "mirror opaque orphans", [&] { return opaque_mirrors::orphans(subcall.user, server); },
+            [&](const std::vector<vh::mirror::opaque::orphans::Orphan>& list) {
+                if (json) {
+                    nlohmann::json out = nlohmann::json::array();
+                    for (const auto& o : list) out.push_back(vh::mirror::opaque::orphans::toJson(o));
+                    return mirrorPretty({{"orphans", std::move(out)}});
+                }
+                if (list.empty()) return "Linked server " + server + " shows no orphaned opaque copies.\n";
+                std::string text = "Orphaned opaque copies on linked server " + server + ":\n";
+                for (const auto& o : list)
+                    text += fmt::format("  copy {}  \"{}\"  {} bytes, {} object(s), {} manifest generation(s), former key "
+                                        "owner {}; {}\n",
+                                        o.copy, o.display_name, o.size_bytes, o.objects, o.generations, o.owner_node_id,
+                                        o.claimable ? fmt::format("claim it over the link: vh vault recover "
+                                                                  "--from-orphan {}:{} --export <file>",
+                                                                  server, o.copy)
+                                                    : std::string("published before claim verifiers: a super admin "
+                                                                  "there claims it in place or dumps it"));
+                return text;
+            });
+    }
     return invalid(call.constructFullArgs(), "Unknown mirror opaque subcommand: '" + std::string(sub) + "'");
 }
 

@@ -9,6 +9,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
@@ -117,13 +118,12 @@ void writeAll(const int fd, std::span<const uint8_t> bytes) {
     }
 }
 
-// ---- the link source
+// ---- the sources read over the link: the key owner's own (LinkSource) and a verified claim's (ClaimSource)
 
-class LinkSource final : public Source {
+class LaneSource : public Source {
 public:
-    LinkSource(db::query::mirror::OpaqueLink link, vh::peer::Record peer, std::unique_ptr<Staging> staging)
-        : link_(std::move(link)), peer_(std::move(peer)), staging_(std::move(staging)),
-          publish_(db::query::mirror::OpaqueLinkPublish::get(link_.id)) {
+    LaneSource(vh::peer::Record peer, const ObjectId& vaultUid, std::unique_ptr<Staging> staging)
+        : peer_(std::move(peer)), vaultUid_(vaultUid), staging_(std::move(staging)) {
         if (!mirror::opaque::publisher::laneOverridden())
             if (const auto links = vh::peer::linkService()) {
                 // A person is waiting: the interactive priority, as an open through the mount.
@@ -134,19 +134,8 @@ public:
         lane_ = mirror::opaque::publisher::laneTo(peer_);
     }
 
-    std::string_view kind() const override { return "link"; }
-    ObjectId vaultUid() const override { return link_.vault_uid; }
-    std::optional<std::string> linkUid() const override { return link_.link_uid; }
+    ObjectId vaultUid() const override { return vaultUid_; }
     Staging& staging() override { return *staging_; }
-    replay::Recorded recorded() const override { return {publish_.head_generation, publish_.head_hash}; }
-    std::optional<uint64_t> incompleteThrough() const override { return publish_.incomplete_through; }
-    replay::KeptHash kept() const override {
-        if (!link_.vault_id) return {};
-        return [vaultId = *link_.vault_id](const uint64_t g) -> std::optional<std::string> {
-            const auto ours = db::query::mirror::OpaqueChain::generation(vaultId, g, false);
-            return ours ? std::optional<std::string>(ours->hash) : std::nullopt;
-        };
-    }
 
     const Held& held() override {
         if (read_) return held_;
@@ -178,7 +167,7 @@ public:
         const auto it = std::ranges::find(h.generations, generation, &replay::HostGeneration::generation);
         if (it == h.generations.end())
             refuse(kGenerationNotHeld, fmt::format("the copy no longer holds manifest generation {}", generation));
-        download(lane::generationAddress(link_.vault_uid, generation), {0, it->hash}, path, true,
+        download(lane::generationAddress(vaultUid_, generation), {0, it->hash}, path, true,
                  fmt::format("manifest generation {}", generation));
     }
 
@@ -189,20 +178,24 @@ public:
         const auto it = h.objects.find(id);
         if (it == h.objects.end())
             refuse(kGenerationIncomplete, fmt::format("the copy does not hold object {}", idText(id)));
-        download(lane::objectAddress(link_.vault_uid, id), it->second, path, false, "object " + idText(id));
+        download(lane::objectAddress(vaultUid_, id), it->second, path, false, "object " + idText(id));
     }
 
-private:
-    json uid() const { return {{"vault_uid", vl::keykit::toBase32(link_.vault_uid)}}; }
+protected:
+    // What a not_found from the holder means for this source.
+    [[noreturn]] virtual void notServed() const = 0;
+    // Whether the lane's not_found means the same (a claim that ended there); the key owner's reads keep slice F's
+    // answer for it (host_unreachable naming the code).
+    [[nodiscard]] virtual bool laneNotFoundIsNotServed() const { return false; }
+
+    json uid() const { return {{"vault_uid", vl::keykit::toBase32(vaultUid_)}}; }
 
     json ask(const std::string_view command, const json& payload) const {
         const auto a = wire::request(peer_.id, command, payload, kWireTimeout);
         if (!a) refuse(kSourceUnreachable, fmt::format("{}: no answer from the server holding the copy", command));
         if (a->value("status", "") != "OK") {
             const auto code = a->contains("data") && a->at("data").is_object() ? a->at("data").value("code", "") : "";
-            if (code == "not_found")
-                refuse(kNotLinked, "the server holding the copy does not serve it to this server (it is not the key "
-                                   "owner it recorded: re-binding a rebuilt server to a copy is not built yet)");
+            if (code == "not_found") notServed();
             if (code == vh::vault::opaque::kBusy)
                 refuse(kSourceBusy, "the copy is busy on its server (a dump); try again");
             refuse(kSourceUnreachable, fmt::format("{}: the server holding the copy refused ({})", command,
@@ -254,6 +247,7 @@ private:
                 case lane::Outcome::Refused:
                     if (r.code == "etag_mismatch" || r.code == "size_mismatch" || r.code == "too_long")
                         refuse(damaged, fmt::format("the copy's server holds other bytes for {} than it lists", what));
+                    if (r.code == lane::kNotFound && laneNotFoundIsNotServed()) notServed();
                     refuse(kSourceUnreachable, fmt::format("{}: refused ({})", what, r.code));
                 default:
                     refuse(kSourceUnreachable, fmt::format("{}: {}", what, r.error.empty()
@@ -267,14 +261,70 @@ private:
         sfs::rename(part, path);
     }
 
-    db::query::mirror::OpaqueLink link_;
     vh::peer::Record peer_;
+    ObjectId vaultUid_;
     std::unique_ptr<Staging> staging_;
-    db::query::mirror::LinkPublish publish_;
     vh::peer::Transfers::Slot slot_{};
     std::unique_ptr<lane::Transport> lane_;
     Held held_{};
     bool read_{false};
+};
+
+// The key owner reading its own copy back (slice F).
+class LinkSource final : public LaneSource {
+public:
+    LinkSource(db::query::mirror::OpaqueLink link, vh::peer::Record peer, std::unique_ptr<Staging> staging)
+        : LaneSource(std::move(peer), link.vault_uid, std::move(staging)), link_(std::move(link)),
+          publish_(db::query::mirror::OpaqueLinkPublish::get(link_.id)) {}
+
+    std::string_view kind() const override { return "link"; }
+    std::optional<std::string> linkUid() const override { return link_.link_uid; }
+    replay::Recorded recorded() const override { return {publish_.head_generation, publish_.head_hash}; }
+    std::optional<uint64_t> incompleteThrough() const override { return publish_.incomplete_through; }
+    replay::KeptHash kept() const override {
+        if (!link_.vault_id) return {};
+        return [vaultId = *link_.vault_id](const uint64_t g) -> std::optional<std::string> {
+            const auto ours = db::query::mirror::OpaqueChain::generation(vaultId, g, false);
+            return ours ? std::optional<std::string>(ours->hash) : std::nullopt;
+        };
+    }
+
+private:
+    [[noreturn]] void notServed() const override {
+        refuse(kNotLinked, "the server holding the copy does not serve it to this server (it is not the key owner it "
+                           "recorded: re-binding a rebuilt server to a copy is not built)");
+    }
+
+    db::query::mirror::OpaqueLink link_;
+    db::query::mirror::LinkPublish publish_;
+};
+
+// A claimant reading an orphaned copy another server holds, after that server verified its claim token (Orphans.hpp).
+// No record of the copy exists here: freshness unverified, as for a dump. The claim is ended there with this source.
+class ClaimSource final : public LaneSource {
+public:
+    ClaimSource(vh::peer::Record holder, const uint32_t copy, orphans::Granted granted, std::unique_ptr<Staging> staging)
+        : LaneSource(holder, granted.vault_uid, std::move(staging)), holder_(std::move(holder)), copy_(copy),
+          claim_(std::move(granted.claim)) {}
+    ~ClaimSource() override { orphans::endClaimOn(holder_, claim_); }
+    ClaimSource(const ClaimSource&) = delete;
+    ClaimSource& operator=(const ClaimSource&) = delete;
+
+    std::string_view kind() const override { return "orphan"; }
+    std::optional<OrphanRef> orphan() const override {
+        return OrphanRef{.peer_id = holder_.id, .peer_name = holder_.name, .copy = copy_};
+    }
+
+private:
+    [[nodiscard]] bool laneNotFoundIsNotServed() const override { return true; }
+    [[noreturn]] void notServed() const override {
+        refuse(orphans::kClaimEnded, "the server holding the copy no longer serves it to this server (the claim "
+                                     "expired there, or its operator removed the copy); nothing was written");
+    }
+
+    vh::peer::Record holder_;
+    uint32_t copy_{};
+    std::string claim_;
 };
 
 // ---- the dump source
@@ -566,6 +616,30 @@ std::unique_ptr<Source> linkSource(const std::string& linkRef, std::unique_ptr<S
         refuse(kNotSupported, "the server holding the copy does not say it serves opaque copies");
     if (!staging) staging = Staging::create();
     return std::make_unique<LinkSource>(*link, *peer, std::move(staging));
+}
+
+std::unique_ptr<Source> orphanSource(const vh::peer::Record& holder, const uint32_t copy,
+                                     const std::vector<std::string>& tokens,
+                                     const std::vector<ObjectId>& derivedFor, std::unique_ptr<Staging> staging) {
+    using namespace opaque_recover_detail;
+    if (holder.revoked()) refuse(kNotLinked, "the server holding the copy is no longer linked");
+    if (tokens.empty() || tokens.size() > wire::kMaxClaimTokens)
+        throw std::logic_error("a claim presents 1 to wire::kMaxClaimTokens tokens");
+    // Staging first: one recovery at a time here, before anything is asked of the holder.
+    if (!staging) staging = Staging::create();
+    auto granted = orphans::claimOn(holder, copy, tokens);
+    // The holder verified a token derived under one of these uids; any other uid is not the vault the tokens prove.
+    if (std::ranges::find(derivedFor, granted.vault_uid) == derivedFor.end()) {
+        orphans::endClaimOn(holder, granted.claim);
+        refuse(kSourceUnreachable, "the server holding the copy named a vault the claim tokens were not derived for");
+    }
+    const auto claim = granted.claim;
+    try {
+        return std::make_unique<ClaimSource>(holder, copy, std::move(granted), std::move(staging));
+    } catch (...) {
+        orphans::endClaimOn(holder, claim);   // no transfer slot came free: the claim ends there now, not by idling
+        throw;
+    }
 }
 
 // ---- the dump
@@ -1137,6 +1211,13 @@ void requireClaimable(const uint32_t opaqueVaultId) {
     for (const auto& row : db::query::mirror::OpaqueLinks::forVault(opaqueVaultId, "host"))
         if (row.state == "linked" || row.state == "pending") inUse(opaqueVaultId, row);
     if (!record.closed()) inUse(opaqueVaultId, std::nullopt);
+    // A linked server is reading it under a verified claim (Orphans.hpp): not while that runs.
+    if (orphans::claimedOverTheLink(opaqueVaultId))
+        throw ops::Refused(std::string(vh::vault::opaque::kBusy),
+                           fmt::format("opaque vault {} is being claimed over the link by a linked server; retry once "
+                                       "that claim has ended (it ends with the claimant's restore, or after its idle "
+                                       "time)",
+                                       opaqueVaultId));
 }
 
 ClaimedRows claimRows(pqxx::transaction_base& txn, const uint32_t opaqueVaultId,

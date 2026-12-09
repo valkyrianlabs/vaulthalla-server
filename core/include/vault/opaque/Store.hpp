@@ -203,6 +203,24 @@ struct ObjectPage {
 // The retained manifest generations, oldest first (the last is the head).
 [[nodiscard]] std::vector<Generation> listGenerations(uint32_t vaultId, std::string_view callerNodeId);
 
+// The owner's claim verifier (#554, migration 192; mirror/opaque/ClaimToken.hpp): SHA-256 of the claim token it derived
+// from the vault's current key version, 64 lower-case hex digits (Invalid otherwise). Recorded as sent, replacing the
+// previous one (a key rotation makes a new one). Never logged, audited or shown. Refused like every owner instruction
+// (kOwnerMismatch, kClosed).
+void setClaimVerifier(uint32_t vaultId, std::string_view callerNodeId, const std::string& verifier);
+
+// ---- a verified claim's reads (#554; mirror/opaque/Orphans.hpp): no owner check, a closed vault served
+//
+// For the hosting server's claim service only, after a claimant presented a token whose hash is the vault's verifier:
+// the same reads as the owner's, read-only, for a copy whose link ended. Nothing here checks who asks.
+[[nodiscard]] HeldObject openObjectForClaim(uint32_t vaultId, const ObjectId& id);
+[[nodiscard]] HeldGeneration openGenerationForClaim(uint32_t vaultId, uint64_t generation);
+[[nodiscard]] ObjectPage objectsPageForClaim(uint32_t vaultId, const std::optional<ObjectCursor>& after, uint32_t limit);
+// The recorded verifier (nullopt: none was sent, a copy published before migration 192). For the claim service only.
+[[nodiscard]] std::optional<std::string> claimVerifier(uint32_t vaultId);
+// Whether a claim in place (ClaimTurn) holds the vault now.
+[[nodiscard]] bool claimingInPlace(uint32_t vaultId);
+
 // ---- ending (#554 slice G1): this node's own decisions about a vault it hosts, never an owner instruction
 
 // Closes the vault: from now on every owner instruction and read (above) is refused with kClosed (the object lane and

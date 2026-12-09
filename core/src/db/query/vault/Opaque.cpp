@@ -314,6 +314,23 @@ bool Opaque::close(const uint32_t vaultId) {
     });
 }
 
+bool Opaque::setClaimVerifier(const uint32_t vaultId, const std::string& verifier) {
+    return Transactions::exec("Opaque::setClaimVerifier", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE opaque_vault SET claim_verifier = $2, claim_verifier_at = CURRENT_TIMESTAMP "
+                        "WHERE vault_id = $1 AND closed_at IS NULL",
+                        pqxx::params{vaultId, verifier})
+                   .affected_rows() > 0;
+    });
+}
+
+std::optional<std::string> Opaque::claimVerifier(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimVerifier", [&](pqxx::work& txn) -> std::optional<std::string> {
+        const auto r = txn.exec("SELECT claim_verifier FROM opaque_vault WHERE vault_id = $1", pqxx::params{vaultId});
+        if (r.empty() || r[0][0].is_null()) return std::nullopt;
+        return r[0][0].as<std::string>();
+    });
+}
+
 std::optional<Opaque::Removed> Opaque::remove(const uint32_t vaultId) {
     return Transactions::exec("Opaque::remove",
                               [&](pqxx::work& txn) -> std::optional<Removed> { return remove(txn, vaultId); });

@@ -142,3 +142,4 @@ current    456d8312f6e7193450d98bf8fc05ee1d994e51455b78fd5ece5c9ca1a9d07842  187
 current    6450a093b9bd5bfd90c854d522d2afd9a4dd73f9f59e5434bb09c7848327f998  188_opaque_publisher_retry.sql  unreleased
 current    78aa3e199b23ffa77ca391944047a6499407a148414aac26cba7a22875baeed6  189_opaque_recover.sql  unreleased
 current    fc732cfa5471b3319b0935471c613012ca9c3e6e170bb73089b75b9b30ebb6e3  190_opaque_teardown.sql  unreleased
+current    e2114eca4160313dc6587cf3ab5d6cb55bcbc05e4172043dbd6413b71b4202db  192_opaque_claim_verifier.sql  unreleased

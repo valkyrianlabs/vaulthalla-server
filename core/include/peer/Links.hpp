@@ -58,7 +58,11 @@ inline constexpr std::chrono::seconds kRequestTimeout{15};
 // connection: a server asks for something its peer's hello did not name only to be refused, so each capability that
 // came after protocol 1 is named here and checked before it is used (no fallback). Unknown names are ignored.
 //   opaque_copy   holds a vault as an opaque copy, ciphertext only, for its key owner (peer.opaque.*, #554)
+//   opaque_claim  takes claim verifiers and serves orphaned copies to a proven claimant (peer.opaque.verifier, .orphans,
+//                 .claim, .claim.end; #554)
 inline constexpr std::string_view kFeatureOpaqueCopy = "opaque_copy";
+// It holds and checks claim verifiers and serves orphaned copies to a proven claimant (#554, mirror/opaque/Orphans.hpp).
+inline constexpr std::string_view kFeatureOpaqueClaim = "opaque_claim";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the

@@ -103,6 +103,40 @@ const std::vector<Member>& removedReply() {
     return m;
 }
 
+// Claiming an orphaned copy over the link (#554).
+const std::vector<Member>& verifierMembers() {
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"verifier", K::Hash}};
+    return m;
+}
+const std::vector<Member>& verifierReply() {
+    static const std::vector<Member> m{{"state", K::Code}};
+    return m;
+}
+const std::vector<Member>& orphansMembers() {
+    static const std::vector<Member> m{};
+    return m;
+}
+const std::vector<Member>& orphansReply() {
+    static const std::vector<Member> m{{"orphans", K::OrphanList}};
+    return m;
+}
+const std::vector<Member>& claimMembers() {
+    static const std::vector<Member> m{{"copy", K::Count}, {"tokens", K::TokenList}};
+    return m;
+}
+const std::vector<Member>& claimReply() {
+    static const std::vector<Member> m{{"claim", K::LinkUid}, {"vault_uid", K::VaultUid}, {"idle_seconds", K::Count}};
+    return m;
+}
+const std::vector<Member>& claimEndMembers() {
+    static const std::vector<Member> m{{"claim", K::LinkUid}};
+    return m;
+}
+const std::vector<Member>& claimEndReply() {
+    static const std::vector<Member> m{{"state", K::Code}};
+    return m;
+}
+
 bool isCodeChar(const unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; }
 bool isHexLower(const unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 
@@ -147,6 +181,18 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
         case K::GenerationList:
             return wrongRecords(v, 0, {{"generation", K::Count}, {"hash", K::Hash}, {"size", K::Count}},
                                 {{"parent_hash", K::Hash}});
+        case K::OrphanList:
+            return wrongRecords(v, 0,
+                                {{"copy", K::Count}, {"display_name", K::DisplayName}, {"size_bytes", K::Count},
+                                 {"objects", K::Count}, {"generations", K::Count}, {"owner_node_id", K::NodeId},
+                                 {"claimable", K::Flag}},
+                                {});
+        case K::TokenList:
+            if (!v.is_array() || v.empty() || v.size() > kMaxClaimTokens)
+                return fmt::format("must be an array of 1 to {} tokens", kMaxClaimTokens);
+            for (const auto& t : v)
+                if (wrongKind(K::Hash, t)) return "must hold tokens (64 lower-case hex digits)";
+            return std::nullopt;
         case K::Flag:
             if (!v.is_boolean()) return "must be a boolean";
             return std::nullopt;
@@ -189,6 +235,11 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
         case K::Hash:
             if (s.size() != 64 || !std::ranges::all_of(s, [](const unsigned char c) { return isHexLower(c); }))
                 return "must be 64 lower-case hex digits";
+            return std::nullopt;
+        case K::NodeId:
+            if (s.empty() || s.size() > 64 ||
+                !std::ranges::all_of(s, [](const unsigned char c) { return c > 0x20 && c < 0x7f; }))
+                return "must be 1 to 64 printable ASCII characters without spaces";
             return std::nullopt;
         case K::Code:
             if (s.empty() || s.size() > 48 || !std::ranges::all_of(s, [](const unsigned char c) { return isCodeChar(c); }))
@@ -272,6 +323,10 @@ const std::vector<Member>* allowlist(const std::string_view command) {
     if (command == kRetention) return &retentionMembers();
     if (command == kEnd) return &endMembers();
     if (command == kRemoved) return &removedMembers();
+    if (command == kVerifier) return &verifierMembers();
+    if (command == kOrphans) return &orphansMembers();
+    if (command == kClaim) return &claimMembers();
+    if (command == kClaimEnd) return &claimEndMembers();
     return nullptr;
 }
 
@@ -286,12 +341,17 @@ const std::vector<Member>* replyAllowlist(const std::string_view command) {
     if (command == kRetention) return &retentionReply();
     if (command == kEnd) return &endReply();
     if (command == kRemoved) return &removedReply();
+    if (command == kVerifier) return &verifierReply();
+    if (command == kOrphans) return &orphansReply();
+    if (command == kClaim) return &claimReply();
+    if (command == kClaimEnd) return &claimEndReply();
     return nullptr;
 }
 
 const std::vector<std::string_view>& commands() {
-    static const std::vector<std::string_view> all{kOffer,  kAnswer,    kCancel, kObjects, kGenerations,
-                                                   kDelete, kRetention, kEnd,    kRemoved};
+    static const std::vector<std::string_view> all{kOffer,     kAnswer,  kCancel, kObjects, kGenerations, kDelete,
+                                                   kRetention, kEnd,     kRemoved, kVerifier, kOrphans,  kClaim,
+                                                   kClaimEnd};
     return all;
 }
 
