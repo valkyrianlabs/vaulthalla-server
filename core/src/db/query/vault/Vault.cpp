@@ -6,6 +6,7 @@
 #include "sync/model/RemotePolicy.hpp"
 #include "db/encoding/u8.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "vault/opaque/Gate.hpp"
 
 #include <paths.h>
 
@@ -17,6 +18,9 @@ using vh::sync::model::LocalPolicy;
 using vh::sync::model::RemotePolicy;
 
 namespace {
+    // vault.type of an opaque vault (migration 184): never loaded as a vault::model::Vault, left out of every listing.
+    constexpr const char* kOpaqueType = "opaque";
+
     void append_s3_budget(pqxx::params& params, const vh::storage::s3::S3RequestBudget& budget) {
         params.append(budget.max_list_requests);
         params.append(budget.max_head_requests);
@@ -110,6 +114,10 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
     }
 
     return Transactions::exec("Vault::upsertVault", [&](pqxx::work& txn) {
+        // An opaque vault is written by vault/opaque/Store.cpp alone: it has no settings, sync or upstream to save.
+        if (exists &&
+            !txn.exec("SELECT 1 FROM vault WHERE id = $1 AND type = 'opaque'", pqxx::params{vault->id}).empty())
+            vh::vault::opaque::raise(vault->id, "change its settings");
         if (exists && vault->slug.empty()) {
             const auto current = txn.exec(
                 "SELECT slug FROM vault WHERE id = $1",
@@ -247,6 +255,8 @@ Vault::VaultPtr Vault::getVault(unsigned int vaultID) {
                                   if (res.empty()) return nullptr;
                                   const auto row = res.one_row_ref();
                                   const auto typeStr = row["type"].as<std::string>();
+                                  // Never a vault::model::Vault: every surface that loads one refuses it here.
+                                  if (typeStr == kOpaqueType) vh::vault::opaque::raise(vaultID, "serve it as a vault");
 
                                   switch (vh::vault::model::from_string(typeStr)) {
                                   case vh::vault::model::VaultType::Local: return std::make_shared<V>(row);
@@ -263,6 +273,7 @@ Vault::VaultPtr Vault::getVault(const std::string& name, unsigned int ownerId) {
 
         const auto row = res.one_row_ref();
         const auto typeStr = row["type"].as<std::string>();
+        if (typeStr == kOpaqueType) vh::vault::opaque::raise(row["id"].as<unsigned int>(), "serve it as a vault");
 
         switch (vh::vault::model::from_string(typeStr)) {
         case vh::vault::model::VaultType::Local: return std::make_shared<V>(row);
@@ -279,6 +290,7 @@ std::vector<std::shared_ptr<vh::vault::model::Vault>> vaultsFromRows(const pqxx:
                                                                       const std::optional<vh::vault::model::VaultType>& type) {
     std::vector<std::shared_ptr<vh::vault::model::Vault>> vaults;
     for (const auto& row : res) {
+        if (row["type"].as<std::string>() == kOpaqueType) continue;   // the queries leave them out already
         switch (vh::vault::model::from_string(row["type"].as<std::string>())) {
         case vh::vault::model::VaultType::Local: {
             if (type && *type != vh::vault::model::VaultType::Local) continue;
@@ -304,7 +316,7 @@ std::vector<Vault::VaultPtr> Vault::listVaults(const std::optional<vh::vault::mo
             "SELECT v.*, s.* "
             "FROM vault v "
             "LEFT JOIN s3 s ON v.id = s.vault_id "
-            "WHERE v.deleted_at IS NULL",
+            "WHERE v.deleted_at IS NULL AND v.type <> 'opaque'",
             params, "v.id", "v.name"
         );
         return vaultsFromRows(txn.exec(sql), type);
@@ -316,7 +328,7 @@ std::vector<Vault::VaultPtr> Vault::listLiveVaults() {
         return vaultsFromRows(txn.exec("SELECT v.*, s.* "
                                        "FROM vault v "
                                        "LEFT JOIN s3 s ON v.id = s.vault_id "
-                                       "WHERE v.deleted_at IS NULL "
+                                       "WHERE v.deleted_at IS NULL AND v.type <> 'opaque' "
                                        "ORDER BY v.id"),
                               std::nullopt);
     });
@@ -330,7 +342,7 @@ std::vector<Vault::VaultPtr> Vault::listUserVaults(const unsigned int userId, co
             "SELECT v.*, s.* "
                 "FROM vault v "
                 "LEFT JOIN s3 s ON v.id = s.vault_id "
-                "WHERE v.owner_id = " + txn.quote(userId) + " AND v.deleted_at IS NULL",
+                "WHERE v.owner_id = " + txn.quote(userId) + " AND v.deleted_at IS NULL AND v.type <> 'opaque'",
                 params, "v.id", "v.name"
             );
         } else if (*type == vh::vault::model::VaultType::S3) {

@@ -377,7 +377,8 @@ std::vector<uint32_t> MirrorStart::mirrorEveryVaultCandidates(const uint32_t pee
     return Transactions::exec("mirror::MirrorStart::mirrorEveryVaultCandidates", [&](pqxx::work& txn) {
         std::vector<uint32_t> out;
         for (const auto row : txn.exec(
-                 "SELECT v.id FROM vault v WHERE v.uid IS NOT NULL AND v.deleted_at IS NULL "
+                 // An opaque vault (migration 184) is another node's to mirror, never this one's to offer.
+                 "SELECT v.id FROM vault v WHERE v.uid IS NOT NULL AND v.deleted_at IS NULL AND v.type <> 'opaque' "
                  "  AND NOT EXISTS (SELECT 1 FROM mirror_vault m WHERE m.vault_id = v.id) "
                  // Detached between these two servers and not re-keyed: the same uid and keys on both (never offered).
                  "  AND NOT EXISTS (SELECT 1 FROM mirror_detached d WHERE d.vault_uid = v.uid AND d.peer_id = $1 "

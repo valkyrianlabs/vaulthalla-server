@@ -24,6 +24,7 @@
 #include "sync/Controller.hpp"
 #include "vault/Retention.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/opaque/Gate.hpp"
 
 #include <paths.h>
 #include <ranges>
@@ -418,6 +419,9 @@ std::shared_ptr<Vault> Manager::getVault(const unsigned int vaultId) const {
 std::shared_ptr<Engine> Manager::getEngine(const unsigned int id) const {
     std::scoped_lock lock(mutex_);
     if (!vaultToEngine_.contains(id)) {
+        // An opaque vault never has an engine: whatever asked for one (file listing and reads, previews, search, ws
+        // fs.*, `vh fs`, the S3 gateway, shares, sync) gets the one typed refusal (vault/opaque/Gate.hpp).
+        vh::vault::opaque::refuse(id, "serve its contents");
         log::Registry::storage()->warn("[StorageManager] No engine found for vault ID: {}", id);
         return nullptr;
     }

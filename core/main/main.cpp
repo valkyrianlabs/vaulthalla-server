@@ -32,6 +32,7 @@
 #include "storage/upstream/Guard.hpp"
 #include "rbac/Mirrored.hpp"
 #include "mirror/access/Access.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "seed/include/init_db_tables.hpp"
 
 // Misc
@@ -225,6 +226,9 @@ void wireStorage() {
     // Their write gate (design/peers/mirror.md "Strict mode"): every write surface asks it, so it is loaded before any
     // engine serves a request too, and a failure stops startup rather than leaving such a copy writable.
     vh::mirror::access::reload();
+    // The opaque vaults hosted here (vault/opaque/Gate.hpp): every surface refuses them with one typed refusal, which
+    // needs the set before anything serves; a failure stops startup.
+    vh::vault::opaque::reload();
     Filesystem::init(vh::runtime::Deps::get().storageManager);
     vh::runtime::Deps::get().storageManager->initStorageEngines();
 

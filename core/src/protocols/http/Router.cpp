@@ -8,6 +8,7 @@
 #include "protocols/http/AccessHooks.hpp"
 #include "protocols/http/handler/Handlers.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "ops/Error.hpp"
 #include "protocols/http/upload/Content.hpp"
 #include "protocols/http/upload/Coordinator.hpp"
@@ -270,6 +271,8 @@ Response Router::handleUpload(request&& req) {
         return makeErrorResponse(req, "Not found", status::not_found);
     } catch (const vh::ops::ReadOnly& e) {
         return handler::errorFor(req, e);   // 503 read_only with the reason and Retry-After (the mirror gate)
+    } catch (const vh::vault::opaque::Refused& e) {
+        return handler::errorFor(req, e);   // 403 opaque_vault (vault/opaque/Gate.hpp)
     } catch (const std::exception& e) {
         if (auto refusal = handler::identityRefusal(req, e)) return std::move(*refusal);  // identity checks
         return makeErrorResponse(req, e.what(), downloadErrorStatus(e));
