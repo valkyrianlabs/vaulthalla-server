@@ -582,26 +582,29 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         return it == chosen.end() ? nullptr : it->second;
     };
 
-    // The root's own version: the candidate its header authenticates under (the bucket may offer planted keys).
-    try {
-        if (const auto root = store.get(std::string(mf::kRootKey), std::nullopt))
-            for (std::size_t i = 1;; ++i) {
-                std::optional<uint32_t> asked;
-                try {
-                    (void)vl::vaultfmt::vhf1::openHeader(root->bytes, {vl::vaultfmt::vhf1::Kind::ManifestRoot, *uid, *uid, std::nullopt},
-                                                   [&](const uint32_t v) {
-                                                       asked = v;
-                                                       return lookup(v);
-                                                   });
-                    break;
-                } catch (const vl::vaultfmt::vhf1::Error& e) {
-                    if (e.code() != vl::vaultfmt::vhf1::ErrorCode::HeaderAuthFailed || !asked) break;
-                    const auto it = candidates.find(*asked);
-                    if (it == candidates.end() || i >= it->second.size()) break;
-                    chosen[*asked] = it->second[i].key;
-                }
+    // The root's own version: the candidate its header authenticates under (the bucket may offer planted keys). A read
+    // that fails (transport, HTTP: the store maps only a missing object to nullopt) propagates and the caller refuses,
+    // so the operator can retry: a guessed candidate could fail the root and fall to a blind rebuild. A missing root,
+    // or a header that does not parse or authenticate, is left to the loader below.
+    if (const auto root = store.get(std::string(mf::kRootKey), std::nullopt))
+        for (std::size_t i = 1;; ++i) {
+            std::optional<uint32_t> asked;
+            try {
+                (void)vl::vaultfmt::vhf1::openHeader(root->bytes, {vl::vaultfmt::vhf1::Kind::ManifestRoot, *uid, *uid, std::nullopt},
+                                               [&](const uint32_t v) {
+                                                   asked = v;
+                                                   return lookup(v);
+                                               });
+                break;
+            } catch (const vl::vaultfmt::vhf1::Error& e) {
+                if (e.code() != vl::vaultfmt::vhf1::ErrorCode::HeaderAuthFailed || !asked) break;
+                const auto it = candidates.find(*asked);
+                if (it == candidates.end() || i >= it->second.size()) break;
+                chosen[*asked] = it->second[i].key;
+            } catch (const std::exception&) {
+                break;   // not a header this code can parse: the loader decides
             }
-    } catch (const std::exception&) {}
+        }
 
     // 3. The manifest (chain rules against the kit's checkpoint, else the one supplied with the material), or the blind
     // floor.

@@ -145,11 +145,26 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
         if (!payload.at(name).is_boolean()) throw ops::Invalid(std::string(name) + " must be a boolean");
         return payload.at(name).get<bool>();
     };
-    if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
-        payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
-        throw ops::Invalid("api_key_id is required (a positive integer)");
-    req.api_key_id = payload.at("api_key_id").get<unsigned int>();
-    req.bucket = str("bucket").value_or("");
+    // #554 slice F: an opaque copy, read over the link, instead of a bucket.
+    if (const auto link = str("opaque_link")) {
+        if ((payload.contains("api_key_id") && !payload.at("api_key_id").is_null()) || str("bucket"))
+            throw ops::Invalid("opaque_link replaces api_key_id and bucket");
+        req.opaque.emplace();
+        req.opaque->link = *link;
+        if (payload.contains("generation") && !payload.at("generation").is_null()) {
+            if (!payload.at("generation").is_number_unsigned() || payload.at("generation").get<uint64_t>() == 0)
+                throw ops::Invalid("generation must be a positive integer");
+            req.opaque->generation = payload.at("generation").get<uint64_t>();
+        }
+    } else {
+        if (payload.contains("generation") && !payload.at("generation").is_null())
+            throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link)");
+        if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
+            payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
+            throw ops::Invalid("api_key_id is required (a positive integer)");
+        req.api_key_id = payload.at("api_key_id").get<unsigned int>();
+        req.bucket = str("bucket").value_or("");
+    }
     if (payload.contains("kit") && !payload.at("kit").is_null()) {
         if (!payload.at("kit").is_object()) throw ops::Invalid("kit must be a recovery kit object");
         req.kit = &payload.at("kit");

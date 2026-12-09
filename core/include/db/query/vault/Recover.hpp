@@ -6,12 +6,14 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
-// The database side of `vh vault recover` (#371, design/encryption/03-metadata-recovery.md §6.2 step 5): one
+// The database side of `vh vault recover` (#371, design/encryption/03-metadata-recovery.md §6.2 step 5; a local vault
+// from an opaque copy, #554 slice F: RecoverInput::Target::Local): one
 // transaction that creates the restored vault (a new numeric id, the bucket's vault uid, storage_layout opaque_v1, the
 // cache strategy) and rebuilds what the manifest says: the tree (fs_entry, directories, files, symlinks, with the
 // manifest's uids), the trash, the remote object index, the provider versions, the snapshot records, the recovered key
@@ -57,6 +59,15 @@ struct RecoverEnvelope {
 };
 
 struct RecoverInput {
+    // What the restored vault is: an S3 vault in the cache strategy over the bucket the manifest came from (`vh vault
+    // recover`), or a local vault whose files are on this node (#554 slice F: recovered from an opaque copy, its
+    // backing tree already in place under `mount_point`, built with `aliases`). A local target writes no S3 binding,
+    // remote object index, provider versions, trash or bucket manifest position.
+    enum class Target { Bucket, Local };
+    Target target{Target::Bucket};
+    // Local: each entry's base32_alias as its backing file or directory was named (uid -> alias); the root's is
+    // mount_point. Unset (Bucket): fresh aliases.
+    std::map<std::string, std::string> aliases{};
     uint32_t vault_id{};                        // reserveVaultId()
     crypto::id::ObjectUid vault_uid{};
     std::string name, description;

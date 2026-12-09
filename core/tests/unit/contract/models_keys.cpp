@@ -311,6 +311,24 @@ nlohmann::json recoverResult(const bool written) {
     return ops::vault_recover::toJson(r);
 }
 
+// vault.recover from an opaque copy (#554 slice F): written over the link.
+nlohmann::json recoverFromCopyResult() {
+    auto j = recoverResult(true);
+    j["opaque"] = {{"source", "link"},
+                   {"link", "0b6a3f8e-3c3a-4e8e-9d55-6a3f8e0b6a3f"},
+                   {"generation", 4},
+                   {"head", 4},
+                   {"oldest_retained", 2},
+                   {"recorded_generation", 4},
+                   {"incomplete_through", 1},
+                   {"missing", {{"count", 0}, {"damaged", 0}, {"paths", nlohmann::json::array()}}},
+                   {"history", "not_included"}};
+    j["restored"]["empty_files"] = 1;
+    j["restored"]["bytes"] = 4096;
+    j["restored"]["plaintext_bytes"] = 1000;
+    return j;
+}
+
 }
 
 namespace vh::test::contract_models {
@@ -332,6 +350,7 @@ void checkVaultKeyModels(Checker& c) {
     c.check(keys::toJson(t::kitImport()), "VaultKeyImportResult", "vh vault keys import --recovery-kit --json");
     c.check(t::recoverResult(true), "VaultRecoverResult", "vault.recover (canonical, written)");
     c.check(t::recoverResult(false), "VaultRecoverResult", "vh vault recover --dry-run --json (salvage needed)");
+    c.check(t::recoverFromCopyResult(), "VaultRecoverResult", "vault.recover opaque_link (written)");
 
     namespace rr = ops::recovery_recipients;
     c.check(rr::toJson(rr::RecipientList{.vault_id = 12, .vault_name = "archive",

@@ -997,6 +997,82 @@ TEST_F(VaultRecoverDb, ADeletedRootFallsBackToItsProviderVersionOrABlindRebuild)
     }
 }
 
+// The probe of the root's header that picks among the candidate keys of its version reads the root first. A transport
+// or HTTP failure of that read (the store maps only a missing object to nullopt) refuses the restore, so the operator
+// can retry, instead of going on with a guessed key that may fail the root and fall to a blind rebuild.
+TEST_F(VaultRecoverDb, AFailedReadOfTheRootIsRefusedNotGuessedAround) {
+    class FailingRoot final : public mf::ObjectStore {
+    public:
+        explicit FailingRoot(std::shared_ptr<mf::ObjectStore> inner) : inner_(std::move(inner)) {}
+        std::optional<mf::StoredObject> get(const std::string& key, const std::optional<std::string>& versionId) override {
+            if (key == mf::kRootKey && !versionId && !failed) {
+                failed = true;   // one transient failure: the next read would succeed
+                throw std::runtime_error("S3 GET .vaulthalla/root: HTTP 503 (injected)");
+            }
+            return inner_->get(key, versionId);
+        }
+        std::optional<std::vector<uint8_t>> getRange(const std::string& key, const uint64_t offset,
+                                                     const uint64_t length) override {
+            return inner_->getRange(key, offset, length);
+        }
+        std::optional<std::string> headEtag(const std::string& key) override { return inner_->headEtag(key); }
+        std::string putIfAbsent(const std::string& key, const std::vector<uint8_t>& bytes) override {
+            return inner_->putIfAbsent(key, bytes);
+        }
+        std::string putIfMatch(const std::string& key, const std::vector<uint8_t>& bytes,
+                               const std::string& etag) override {
+            return inner_->putIfMatch(key, bytes, etag);
+        }
+        std::vector<mf::ListedObject> list(const std::string& prefix) override { return inner_->list(prefix); }
+        std::vector<mf::StoredVersion> versions(const std::string& key) override { return inner_->versions(key); }
+        void remove(const std::string& key) override { inner_->remove(key); }
+        mf::PutResult put(const std::string& key, const std::vector<uint8_t>& bytes) override {
+            return inner_->put(key, bytes);
+        }
+        std::vector<mf::StoredVersion> versionsUnder(const std::string& prefix) override {
+            return inner_->versionsUnder(prefix);
+        }
+        void removeVersion(const std::string& key, const std::string& versionId) override {
+            inner_->removeVersion(key, versionId);
+        }
+        [[nodiscard]] mf::WriteCapability mode() const override { return inner_->mode(); }
+        bool failed{false};
+
+    private:
+        std::shared_ptr<mf::ObjectStore> inner_;
+    };
+
+    auto o = origin();
+    write(o, "/a.txt", bytes("one"));
+    pass(o.engine);
+    enroll(o);
+    const auto kit = kitOf(o);
+    becomeAnotherNode(o.id);
+    std::shared_ptr<FailingRoot> store;
+    ops::vault_recover::setStoreFactoryForTesting([&store, bucket = o.bucket](unsigned, const std::string&) {
+        store = std::make_shared<FailingRoot>(std::make_shared<storage::s3::ManifestStore>(bucket));
+        return store;
+    });
+    const auto vaultsBefore = db::query::vault::Vault::listVaults().size();
+    std::string message;
+    try {
+        (void)recover(o, &kit, nullptr);
+        ADD_FAILURE() << "the restore went on past a failed read of the root";
+    } catch (const ops::Conflict& e) {
+        message = e.what();
+    }
+    ASSERT_TRUE(store);
+    EXPECT_TRUE(store->failed);
+    EXPECT_NE(message.find("HTTP 503 (injected)"), std::string::npos) << message;
+    EXPECT_EQ(db::query::vault::Vault::listVaults().size(), vaultsBefore) << "no vault was created";
+
+    // Retried once the bucket answers, the same material restores canonically.
+    useBucket(o.bucket);
+    const auto r = recover(o, &kit, nullptr);
+    EXPECT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_FALSE(r.report.at("blind"));
+}
+
 TEST_F(VaultRecoverDb, ACorruptSegmentLeavesItsFilesUnderRecovered) {
     auto o = populated(Versioning::Unversioned);
     const auto kit = kitOf(o, true, false);

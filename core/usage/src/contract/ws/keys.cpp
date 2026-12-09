@@ -125,8 +125,18 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "The vault starts in the cache strategy: nothing beyond headers, the manifest and envelopes is "
                        "downloaded until a file is read. Paired devices only (recover_requires_device otherwise), with "
                        "a keys step-up bound to the bucket; the encryption-key Export permission and vault Create.",
-        .payload = {uinteger("api_key_id").gen(gen::ref("api_key", {"id"})).desc("The API key that reaches the bucket."),
-                    str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).desc("The bucket holding the vault."),
+        .payload = {uinteger("api_key_id").gen(gen::ref("api_key", {"id"})).opt().nullable()
+                        .desc("The API key that reaches the bucket (required unless opaque_link)."),
+                    str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).opt().nullable()
+                        .desc("The bucket holding the vault (with api_key_id)."),
+                    str("opaque_link").opt().nullable().desc(
+                        "#554: instead of a bucket, the vault's opaque copy, read over the link (the copy's link uid "
+                        "or id). The vault comes back as a local vault here, every file downloaded and authenticated "
+                        "first; refused when the copy rolled back or diverged from what this server committed there "
+                        "(host_chain_rolled_back, host_chain_diverged) or lacks content (opaque_generation_incomplete). "
+                        "Super admins. A dump is restored with the CLI only (vh vault recover --from-dump)."),
+                    uinteger("generation").opt().nullable().desc(
+                        "With opaque_link: the manifest generation to restore (default: the copy's head)."),
                     object("kit").opt().nullable().desc("The recovery kit (vh.recovery-kit v1)."),
                     anyOf("export", {"object", "array"})
                         .alternatives({WsField{.types = {"object"}, .model = "VaultKeyImportDocument"}
@@ -147,7 +157,11 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         .response = modelFields("VaultRecoverResult"),
         .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "recover_requires_device",
                           "salvage_required", "rollback", "fork", "kit_vault_mismatch", "export_vault_mismatch",
-                          "recovery_material_mismatch", "no_key_material", "vault_unknown"},
+                          "recovery_material_mismatch", "no_key_material", "vault_unknown", "vault_uid_exists",
+                          "opaque_not_linked", "peer_link_down", "opaque_not_supported", "opaque_copy_empty",
+                          "opaque_generation_not_held", "opaque_generation_incomplete", "opaque_manifest_damaged",
+                          "opaque_object_damaged", "host_chain_rolled_back", "host_chain_diverged", "host_unreachable",
+                          "host_busy", "opaque_recover_no_space", "opaque_recovery_running"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",
                            .description = "A salvage restore would create a fresh key on this node and re-encrypt "

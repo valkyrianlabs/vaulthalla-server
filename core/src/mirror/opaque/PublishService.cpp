@@ -53,6 +53,14 @@ public:
                 .head = r.state.head_generation, .chain_head = r.chain_head};
     }
 
+    PublishDelivered check(const uint32_t linkId, const std::time_t now) override {
+        const auto link = L::byId(linkId);
+        if (!link) return {.state = std::string(pub::kFailed), .reason = std::string(pub::kNotLinked)};
+        const auto r = pub::check(*link, now);
+        return {.state = r.state.state, .reason = r.state.reason, .not_before = r.state.not_before,
+                .head = r.state.head_generation};
+    }
+
     void schedule(const uint32_t linkId, const uint32_t attempts, const std::optional<std::time_t> next) override {
         P::schedule(linkId, attempts, next);
     }
@@ -177,7 +185,12 @@ void PublishService::linkUp(const uint32_t peerId) {
     {
         std::scoped_lock lock(mutex_);
         for (auto& [_, l] : links_) {
-            if (l.peer_id != peerId || l.running || l.needs_person || l.wake_used) continue;
+            if (l.peer_id != peerId || l.running || l.needs_person) continue;
+            // Replay detection first (a delivery under way checks for itself): the host's chain against what was
+            // committed there, before anything is delivered to it.
+            l.check_at = now;
+            any = true;
+            if (l.wake_used) continue;
             if (l.state != publisher::kBehind ||
                 (l.reason != publisher::kLinkDown && l.reason != publisher::kHostUnreachable))
                 continue;
@@ -263,8 +276,11 @@ std::optional<std::time_t> PublishService::nextDueLocked() const {
     if (loaded_) consider(nextRefresh_);
     for (const auto& [_, v] : vaults_)
         if (!v.running && v.due) consider(*v.due);
-    for (const auto& [_, l] : links_)
-        if (deliverable(l) && l.due) consider(*l.due);
+    for (const auto& [_, l] : links_) {
+        if (!deliverable(l)) continue;
+        if (l.due) consider(*l.due);
+        if (l.check_at) consider(*l.check_at);
+    }
     return next;
 }
 
@@ -344,7 +360,14 @@ std::size_t PublishService::tick() {
             jobs.push_back({.chain = true, .id = id});
         }
         for (auto& [id, l] : links_) {
-            if (!deliverable(l) || !l.due || *l.due > now) continue;
+            if (!deliverable(l)) continue;
+            if (l.check_at && *l.check_at <= now) {   // the replay check runs before any delivery after a link-up
+                l.running = true;
+                l.check_at.reset();
+                jobs.push_back({.check = true, .id = id});
+                continue;
+            }
+            if (!l.due || *l.due > now) continue;
             l.running = true;
             l.due.reset();
             l.forced = false;
@@ -360,6 +383,7 @@ std::size_t PublishService::tick() {
         const auto self = shared_from_this();
         const bool ok = runner_([self, job] {
             if (job.chain) self->runChain(job.id);
+            else if (job.check) self->runCheck(job.id);
             else self->runDelivery(job.id);
         });
         if (ok) {
@@ -374,7 +398,8 @@ std::size_t PublishService::tick() {
             owe(v, now, policy_.quiet);
         } else if (const auto it = links_.find(job.id); it != links_.end()) {
             it->second.running = false;
-            it->second.due = now + policy_.quiet.count();
+            if (job.check) it->second.check_at = now + policy_.quiet.count();
+            else it->second.due = now + policy_.quiet.count();
         }
     }
     return started;
@@ -404,6 +429,17 @@ void PublishService::runDelivery(const uint32_t linkId) {
         outcome.reason = std::string(publisher::kPublishError);
     }
     deliveryEnded(linkId, outcome, clock_());
+}
+
+void PublishService::runCheck(const uint32_t linkId) {
+    PublishDelivered outcome;   // no state: nothing decided, the link goes on as it was
+    try {
+        outcome = backend_->check(linkId, clock_());
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[OpaqueCopyPublisher] Opaque copy {}: its chain could not be checked: {}", linkId,
+                                    e.what());
+    }
+    checkEnded(linkId, outcome, clock_());
 }
 
 std::time_t PublishService::retryLater(Link& l, const std::time_t now) {
@@ -512,6 +548,39 @@ void PublishService::deliveryEnded(const uint32_t linkId, const PublishDelivered
             l.needs_person = false;
             owe(vaults_[l.vault_id], now, std::chrono::seconds(0));
         }
+    }
+    for (const auto& [id, attempts, next] : writes) persist(id, attempts, next);
+    cv_.notify_all();
+}
+
+void PublishService::checkEnded(const uint32_t linkId, const PublishDelivered& d, const std::time_t now) {
+    std::vector<publish_service_detail::Write> writes;
+    {
+        std::scoped_lock lock(mutex_);
+        const auto it = links_.find(linkId);
+        if (it == links_.end()) return;
+        auto& l = it->second;
+        l.running = false;
+        ++l.rounds;   // a manual sync that came during the check waits for the delivery after it
+        if (d.state == publisher::kFailed && d.reason && !publisher::retried(*d.reason)) {
+            // The host rolled back or diverged (the row says so, its recorded head kept): nothing is delivered to it
+            // until a person acts; a manual sync checks again.
+            l.state = d.state;
+            l.reason = d.reason;
+            l.head = d.head;
+            l.needs_person = true;
+            ++l.attempts;
+            l.due.reset();
+            writes.emplace_back(linkId, l.attempts, std::nullopt);
+        } else if (l.chain_moved) {   // the chain took a generation during the check: it follows now
+            l.due = std::max(now, l.not_before.value_or(now));
+        }
+        l.chain_moved = false;
+        if (l.forced) {   // a manual sync came during the check: the chain, then this copy, now
+            l.needs_person = false;
+            owe(vaults_[l.vault_id], now, std::chrono::seconds(0));
+        }
+        woken_ = true;   // what waited on the check is due
     }
     for (const auto& [id, attempts, next] : writes) persist(id, attempts, next);
     cv_.notify_all();

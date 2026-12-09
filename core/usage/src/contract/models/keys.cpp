@@ -663,6 +663,26 @@ std::vector<WsModel> vaultKeyModels() {
              .opt()
              .desc("`vh vault keys import --recovery-kit` only: what the envelopes in the bucket held.")}));
 
+    out.push_back(model("VaultRecoverOpaque",
+        "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp): where the "
+        "manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only "
+        "(readable on the key owner's node, which decrypted the manifest).",
+        {str("source").oneOf({"link", "dump"}),
+         str("link").nullable().desc("The copy's link uid (link source)."),
+         uinteger("generation").desc("The manifest generation restored (or examined by a dry run)."),
+         uinteger("head").desc("The copy's head generation."),
+         uinteger("oldest_retained").desc("The oldest generation the copy retains."),
+         uinteger("recorded_generation").nullable().desc(
+             "The head this server recorded as committed there (link only; null after total loss or for a dump)."),
+         uinteger("incomplete_through").nullable().desc(
+             "The newest generation this server recorded as sent incomplete there: older ones are refused."),
+         object("missing", "",
+                {uinteger("count").desc("Files whose content the copy does not hold."),
+                 uinteger("damaged").desc("Of those, held damaged (a dump's members)."),
+                 strArray("paths").desc("The first 20 of them.")})
+             .desc("Non-zero refuses the restore (opaque_generation_incomplete / opaque_object_damaged)."),
+         str("history").oneOf({"not_included"}).desc("A copy holds no version history.")}));
+
     out.push_back(model("VaultRecoverResult",
         "What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson "
         "(core/src/ops/VaultRecover.cpp) over vault::recover::toJson(Plan). Public data only: key checks, attestation "
@@ -710,9 +730,13 @@ std::vector<WsModel> vaultKeyModels() {
                 {uinteger("vault_id"), uinteger("files"), uinteger("folders"), uinteger("symlinks"), uinteger("trashed"),
                  uinteger("index_rows"), uinteger("provider_versions"), uinteger("snapshots"),
                  uinteger("snapshot_members"), uinteger("left_out"), strArray("notes"),
-                 uinteger("fresh_version").opt()})
+                 uinteger("fresh_version").opt(),
+                 uinteger("empty_files").opt().desc("From an opaque copy: empty files (no object)."),
+                 uinteger("bytes").opt().desc("From an opaque copy: ciphertext bytes placed on this server."),
+                 uinteger("plaintext_bytes").opt().desc("From an opaque copy: the restored files' sizes.")})
              .opt()
              .desc("What was written (absent on a dry run)."),
+         object("opaque", "VaultRecoverOpaque").opt().desc("From an opaque copy (#554): the source and generation."),
          boolean("dry_run"), boolean("written"), uinteger("vault_id").nullable(), str("vault_name"),
          boolean("key_available"), uinteger("published_epoch").nullable(),
          object("salvage", "VaultKeySalvageReport").nullable(), str("note").nullable()}));

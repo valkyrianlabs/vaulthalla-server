@@ -140,3 +140,4 @@ current    c46b386daa4b38e8111ad0c3ce133ef91ec57ebe777a1f440710f93d1ee9b2b1  185
 current    c3c4ee8c09dbfa8ce5ffb2467c7532e1a54f21ee79ae88d689c6b8abd612cd0b  186_opaque_mirror_offer.sql  unreleased
 current    456d8312f6e7193450d98bf8fc05ee1d994e51455b78fd5ece5c9ca1a9d07842  187_opaque_publisher.sql  unreleased
 current    6450a093b9bd5bfd90c854d522d2afd9a4dd73f9f59e5434bb09c7848327f998  188_opaque_publisher_retry.sql  unreleased
+current    78aa3e199b23ffa77ca391944047a6499407a148414aac26cba7a22875baeed6  189_opaque_recover.sql  unreleased

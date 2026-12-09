@@ -6,7 +6,8 @@ This file covers server #553: the kind, the store, the gate (slice 1, PR #569) a
 and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
 pruning, owner reads, receive outside the vault's lock). An accepted opaque copy offer (#554 slice B+C,
 `opaque-mirror.md`) creates one, empty. Its objects and manifests travel over the object lane (#554 slice D,
-`opaque-mirror.md` "The object lane"), sent by the core's publisher (#554 slice E, `opaque-mirror.md` "The publisher").
+`opaque-mirror.md` "The object lane"), sent by the core's publisher (#554 slice E, `opaque-mirror.md` "The publisher"),
+and are read back by the owner's recovery, over the lane or from a dump (#554 slice F, `opaque-mirror.md` "Recovery").
 
 ## Tables (migrations 184, 185)
 
@@ -165,7 +166,7 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 - The owner side of retention is carried by the offer handshake (#554 B+C): `vaults.opaque.retained_generations`
   (default 5) or the offer's `--retention`, passed to `Store::create` as `Create::retention` on accept.
-- Transport: recovery over the object lane (#554 F; the lane is slice D, the publisher slice E), Desktop ws
+- Transport: Desktop ws
   commands (Desktop #152), relay to a provider or another opaque node. The mirror link's offer handshake (#554 B+C,
   `.claude/context/opaque-mirror.md`) is the first production caller of `Store::create`: an accepted offer creates an
   empty opaque vault whose key owner is the linked server's peer row and whose fingerprint was checked against its

@@ -364,9 +364,20 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
         "--salvage then re-encrypts what the supplied keys decrypt under a fresh key this node creates, never storing "
         "the supplied keys. Nothing is downloaded beyond headers, the manifest and envelopes until a file is read (the "
         "vault starts in the cache strategy). The kit's checkpoint bounds rollback: an older root is refused unless "
-        "--accept-rollback. Files are read by vh on your side (- for standard input). Writes nothing with --dry-run.";
+        "--accept-rollback. Files are read by vh on your side (- for standard input). Writes nothing with --dry-run. "
+        "From an opaque copy instead of a bucket (--from-copy <link> over the link to the server holding it, while "
+        "this server is still the copy's key owner; or --from-dump <archive>, a `vh vault opaque dump` made on that "
+        "server and carried here by hand, which needs no link): the vault comes back as a local vault on this server. "
+        "Every file of the chosen manifest generation (--generation, default the copy's head) is downloaded and "
+        "authenticated before anything is written, and a generation whose content the copy does not hold is refused "
+        "with the files it lacks (never restored empty). Keys come exactly as for a bucket (--kit, --export). Over the "
+        "link, a copy older than the head this server committed there, or holding another chain, is refused "
+        "(host_chain_rolled_back, host_chain_diverged). From a dump (or after this server lost its records) no record "
+        "exists: a copy that serves an older generation it still retains can't be told from its latest, and the "
+        "report says the freshness is unverified. Version history is not included in a copy.";
     cmd->optional = {Optional::OneToMany("s3_api_key", "Name or ID of the API key that reaches the bucket (required "
-                                         "unless --from-cloud restores a vault kept in managed storage)", "api-key",
+                                         "unless --from-cloud restores a vault kept in managed storage, or the source "
+                                         "is an opaque copy)", "api-key",
                                          {"name", "id"})
                          .withGen("name", contract::gen::ref("api_key", {"name"}))
                          .withGen("id", contract::gen::ref("api_key", {"id"})),
@@ -389,7 +400,19 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
                                          {"vault-uid"}, "uid"),
                      owner,
                      Optional::ManyToOne("confirm_name", "The vault's name, confirming a salvage without a terminal",
-                                         {"confirm-name"}, "name")};
+                                         {"confirm-name"}, "name"),
+                     Optional::ManyToOne("from_copy",
+                                         "Instead of a bucket: the vault's opaque copy, read over the link (the copy's "
+                                         "id or uid, as `vh mirror opaque list` shows it)",
+                                         {"from-copy"}, "link"),
+                     Optional::ManyToOne("from_dump",
+                                         "Instead of a bucket: a dump of the vault's opaque copy (`vh vault opaque "
+                                         "dump` on the server holding it). Read on your side and streamed",
+                                         {"from-dump"}, "archive"),
+                     Optional::ManyToOne("generation",
+                                         "With an opaque copy: the manifest generation to restore (default: the "
+                                         "copy's head, always whole)",
+                                         {"generation"}, "number")};
     cmd->optional_flags = {jsonFlag,
                            Flag::Alias("dry_run", "Read the bucket and report what a restore would do; write nothing",
                                        "dry-run"),
@@ -416,7 +439,11 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
         {"vh vault recover --vault-uid 0123456789abcdefghjkmnpqrs --from-cloud",
          "Restore a vault kept in managed storage: this server gets its own key to the vault's bucket from the account."},
         {"vh vault recover --api-key 3 --bucket finance-vault --kit kit.json --export keys.json --into finance-restored",
-         "Use a key export too, and give the restored vault another name."}
+         "Use a key export too, and give the restored vault another name."},
+        {"vh vault recover --from-copy 7 --kit kit.json --dry-run",
+         "Show what a restore from opaque copy 7 would recover, and whether the copy holds all of it."},
+        {"vh vault recover --from-dump opaque-vault.tar --kit kit.json",
+         "Restore a vault from a dump of its opaque copy, carried here from the server that held it."}
     };
     return cmd;
 }

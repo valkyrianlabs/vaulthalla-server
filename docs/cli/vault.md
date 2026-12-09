@@ -179,6 +179,22 @@ original server is gone. `--dry-run` writes nothing. See
 vh vault recover --api-key <name-or-id> --bucket <bucket> --kit <kit> [--export <keys>] [--into <name>] [--dry-run]
 ```
 
+It can also rebuild a vault from its opaque copy instead of a bucket: `--from-copy <link>` reads the copy over the
+link to the server that holds it (while this server is still the copy's key owner), and `--from-dump <archive>` reads a
+`vh vault opaque dump` made on that server and carried here by hand, with no link needed. The vault comes back as a
+local vault on this server, with the same recovery kit or key export as for a bucket. Every file of the chosen manifest
+generation (`--generation`, the copy's head by default) is downloaded and authenticated before anything is written; a
+generation whose content the copy does not hold is refused with the files it lacks, never restored with empty files.
+Over the link, a copy that serves a generation older than the one this server committed there, or a different chain, is
+refused. From a dump, or once this server has lost its records, nothing can tell a copy that serves an older generation
+it still keeps from its latest one, and the report says the freshness is unverified. Version history is not part of a
+copy.
+
+```bash
+vh vault recover --from-copy <link> --kit <kit> [--generation <n>] [--into <name>] [--dry-run]
+vh vault recover --from-dump <archive> --kit <kit> [--generation <n>] [--into <name>] [--dry-run]
+```
+
 The offline tool `vh-recovery` creates and maintains the kit on your own computer:
 
 ```bash
@@ -191,7 +207,7 @@ vh-recovery kit show kit.json
 ::docs-table[vh vault recover]{kind="options" from="cli:vault recover" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--api-key` |  | `name\|id` |  | Name or ID of the API key that reaches the bucket (required unless --from-cloud restores a vault kept in managed storage). |
+| `--api-key` |  | `name\|id` |  | Name or ID of the API key that reaches the bucket (required unless --from-cloud restores a vault kept in managed storage, or the source is an opaque copy). |
 | `--bucket` |  | `name` |  | The bucket holding the vault (with --api-key). |
 | `--kit` | `--recovery-kit` | `path` |  | The recovery kit (vh-recovery kit create): its seed unwraps the vault's key envelopes and its pinned attestation keys anchor them. Read on your side; - for standard input. |
 | `--export` | `--key-file` | `path` |  | A key export (vh vault keys export, or a Vaulthalla Desktop backup): its keys, and the attestation public keys it carries as anchors. Read on your side. |
@@ -199,6 +215,9 @@ vh-recovery kit show kit.json
 | `--vault-uid` |  | `uid` |  | Which vault of the bucket (its uid; default: the kit's). |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--confirm-name` |  | `name` |  | The vault's name, confirming a salvage without a terminal. |
+| `--from-copy` |  | `link` |  | Instead of a bucket: the vault's opaque copy, read over the link (the copy's id or uid, as `vh mirror opaque list` shows it). |
+| `--from-dump` |  | `archive` |  | Instead of a bucket: a dump of the vault's opaque copy (`vh vault opaque dump` on the server holding it). Read on your side and streamed. |
+| `--generation` |  | `number` |  | With an opaque copy: the manifest generation to restore (default: the copy's head, always whole). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |
 | `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback). |

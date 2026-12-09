@@ -4,7 +4,8 @@
 // a burst capped at the window, two copies with one down, a slow copy holding back no other, the exact retry schedule
 // of each failure class (link down, busy host with Retry-After, refused generation, content changed, keys not loaded),
 // the failures that need a person never retried, nothing spinning over a simulated day, a manual sync during a
-// publish, on a failed copy and past a backoff, a chain that moves during a delivery, and the health finding.
+// publish, on a failed copy and past a backoff, a chain that moves during a delivery, and the health finding. Slice F:
+// a link coming up runs the replay check before any delivery; a host that rolled back stops that copy for a person.
 
 #include "db/query/fs/ChangeLog.hpp"
 #include "db/query/mirror/OpaqueChain.hpp"
@@ -43,7 +44,7 @@ using std::chrono::seconds;
 constexpr std::time_t kStart = 1'800'000'000;
 
 struct Call {
-    std::string kind;   // chain | deliver
+    std::string kind;   // chain | deliver | check
     uint32_t id{};
     std::time_t at{};
     bool operator==(const Call&) const = default;
@@ -60,6 +61,7 @@ public:
     std::map<uint32_t, bool> dirty;             // vault -> changed since its last chain publish
     std::map<uint32_t, std::string> chainRefusal;  // vault -> reason the chain refuses with
     std::map<uint32_t, std::function<PublishDelivered(uint32_t)>> script;   // link -> outcome
+    std::map<uint32_t, std::function<PublishDelivered(uint32_t)>> checkScript;   // link -> replay check's outcome
     std::vector<Call> calls;
     std::map<uint32_t, std::pair<uint32_t, std::optional<std::time_t>>> schedules;
     std::vector<uint32_t> marked;
@@ -98,6 +100,13 @@ public:
         return out;
     }
 
+    // By default the host's chain agrees with the record: no state, nothing decided.
+    PublishDelivered check(const uint32_t linkId, const std::time_t now) override {
+        calls.push_back({"check", linkId, now});
+        if (const auto it = checkScript.find(linkId); it != checkScript.end()) return it->second(linkId);
+        return {};
+    }
+
     void schedule(const uint32_t linkId, const uint32_t attempts, const std::optional<std::time_t> next) override {
         schedules[linkId] = {attempts, next};
     }
@@ -112,6 +121,12 @@ public:
         std::vector<std::time_t> out;
         for (const auto& c : calls)
             if (c.kind == "deliver" && c.id == linkId) out.push_back(c.at - kStart);
+        return out;
+    }
+    [[nodiscard]] std::vector<std::time_t> checksOf(const uint32_t linkId) const {
+        std::vector<std::time_t> out;
+        for (const auto& c : calls)
+            if (c.kind == "check" && c.id == linkId) out.push_back(c.at - kStart);
         return out;
     }
     [[nodiscard]] std::vector<std::time_t> chainsOf(const uint32_t vaultId) const {
@@ -599,6 +614,100 @@ TEST_F(OpaquePublishServiceTest, AFlappingLinkDoesNotSpin) {
     }
     // At most one extra attempt per scheduled one: twice the down-all-day bound.
     EXPECT_LE(backend->deliveriesOf(1).size(), 2u * (8u + 86400u / 675u + 1u));
+}
+
+// #554 slice F: the link-up hook runs replay detection for that server's copies before any of them is delivered.
+TEST_F(OpaquePublishServiceTest, ALinkComingUpChecksItsCopiesForReplayBeforeAnyDeliveryThenRetriesAsUsual) {
+    link(1, 10, "never", std::nullopt);   // peer 10: down
+    backend->rows.push_back({.link_id = 2, .vault_id = 20, .peer_id = 10, .state = "current", .head = 1});
+    backend->head[20] = 1;
+    link(3, 30, "never", std::nullopt);   // another server: not checked
+    backend->script[1] = [](uint32_t) { return behind(pub::kLinkDown); };
+    backend->script[3] = [](uint32_t) { return behind(pub::kLinkDown); };
+    at(0);
+    backend->script.erase(1);   // up, and its chain is the one this server committed there
+    queue = true;
+    now = kStart + 5;
+    service->linkUp(10);
+    EXPECT_EQ(service->tick(), 2u) << "the two checks, nothing else";
+    EXPECT_EQ(service->tick(), 0u) << "no delivery while its check runs";
+    EXPECT_EQ(backend->deliveriesOf(1), std::vector<std::time_t>{0});
+    runOne();
+    runOne();
+    EXPECT_EQ(backend->checksOf(1), std::vector<std::time_t>{5});
+    EXPECT_EQ(backend->checksOf(2), std::vector<std::time_t>{5});
+    EXPECT_TRUE(backend->checksOf(3).empty());
+    EXPECT_EQ(service->tick(), 1u) << "then the copy behind for the link, at once";
+    runOne();
+    EXPECT_EQ(backend->deliveriesOf(1), (std::vector<std::time_t>{0, 5}));
+    EXPECT_TRUE(backend->deliveriesOf(2).empty()) << "current at the head: checked, nothing sent";
+    EXPECT_EQ(service->link(1)->attempts, 0u);
+    EXPECT_FALSE(service->link(1)->needs_person);
+    EXPECT_FALSE(service->link(2)->needs_person);
+}
+
+TEST_F(OpaquePublishServiceTest, ALinkComingUpToAHostThatRolledBackStopsThatCopyForAPersonAndDeliversNothing) {
+    for (const auto reason : {pub::kHostRolledBack, pub::kHostDiverged}) {
+        backend = std::make_shared<FakeBackend>();
+        SetUp();
+        link(1, 10, "never", std::nullopt);
+        link(2, 20, "never", std::nullopt);
+        backend->script[1] = [](uint32_t) { return behind(pub::kLinkDown); };
+        at(0);
+        // The record kept (head 3); a delivery would find the same before sending anything.
+        backend->checkScript[1] = [reason](uint32_t) {
+            return PublishDelivered{.state = "failed", .reason = std::string(reason), .head = 3};
+        };
+        backend->script[1] = [reason](uint32_t) { return failed(reason); };
+        now = kStart + 5;
+        service->linkUp(10);
+        (void)settle();
+        EXPECT_EQ(backend->checksOf(1), std::vector<std::time_t>{5}) << reason;
+        EXPECT_EQ(backend->deliveriesOf(1), std::vector<std::time_t>{0}) << reason << ": nothing delivered";
+        EXPECT_TRUE(service->link(1)->needs_person) << reason;
+        EXPECT_FALSE(service->link(1)->due) << reason;
+        EXPECT_EQ(backend->schedules[1], std::make_pair(2u, std::optional<std::time_t>{})) << reason;
+        EXPECT_FALSE(pub::retried(reason)) << reason;
+        // Never on its own again: changes for a day, the link coming up again; the other copy keeps up.
+        for (int i = 1; i <= 24; ++i) {
+            now = kStart + i * 3600;
+            change(10);
+            change(20);
+            service->linkUp(10);
+            at(i * 3600 + 2);
+        }
+        EXPECT_EQ(backend->deliveriesOf(1), std::vector<std::time_t>{0}) << reason;
+        EXPECT_EQ(backend->checksOf(1), std::vector<std::time_t>{5}) << reason;
+        EXPECT_EQ(backend->deliveriesOf(2).size(), 25u) << reason;
+        EXPECT_GT(service->nextDue().value_or(0), now) << reason << ": nothing spins";
+
+        // The health finding: a failed copy is raised at once, as an error.
+        vh::stats::model::DashboardCardSummary card;
+        card.severity = "healthy";
+        vh::stats::model::addOpaqueCopyBehindFinding(
+            card, {{.link_id = 1, .vault_id = 10, .state = "failed", .reason = std::string(reason),
+                    .behind_since = kStart + 5}});
+        ASSERT_EQ(card.errors.size(), 1u) << reason;
+        EXPECT_EQ(card.severity, "error") << reason;
+    }
+}
+
+TEST_F(OpaquePublishServiceTest, AManualSyncOfACopyThatRolledBackChecksAgainAndStaysFailed) {
+    link(1, 10, "failed", 3, std::string(pub::kHostRolledBack), 1);
+    backend->script[1] = [](uint32_t) { return failed(pub::kHostRolledBack); };   // the host's chain is still wrong
+    at(0);
+    EXPECT_TRUE(service->link(1)->needs_person) << "failed on the row: stopped from the start";
+    EXPECT_TRUE(backend->deliveriesOf(1).empty());
+    now = kStart + 10;
+    ASSERT_TRUE(service->syncNow(1, false));
+    EXPECT_FALSE(service->link(1)->needs_person);
+    (void)settle();
+    EXPECT_EQ(backend->deliveriesOf(1), std::vector<std::time_t>{10}) << "the delivery that checks the chain first";
+    EXPECT_TRUE(service->link(1)->needs_person) << "still failed";
+    EXPECT_FALSE(service->link(1)->due);
+    EXPECT_EQ(backend->schedules[1], std::make_pair(2u, std::optional<std::time_t>{}));
+    at(86400);
+    EXPECT_EQ(backend->deliveriesOf(1).size(), 1u) << "not retried on its own";
 }
 
 // ===================================================================================================== the observers

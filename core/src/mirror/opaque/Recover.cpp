@@ -1,0 +1,976 @@
+#include "mirror/opaque/Recover.hpp"
+
+#include "crypto/id/Generator.hpp"
+#include "crypto/util/encrypt.hpp"
+#include "crypto/util/hash.hpp"
+#include "db/query/mirror/OpaqueChain.hpp"
+#include "db/query/mirror/OpaqueLink.hpp"
+#include "db/query/peer/Peer.hpp"
+#include "log/Registry.hpp"
+#include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Wire.hpp"
+#include "ops/Error.hpp"
+#include "peer/Links.hpp"
+#include "peer/OpaqueClient.hpp"
+#include "peer/Transfers.hpp"
+#include "platform/Durable.hpp"
+#include "vault/Content.hpp"
+#include "vault/opaque/Store.hpp"
+#include "vault/opaque/Ustar.hpp"
+
+#include <paths.h>
+#include <vl/keykit/kev1.hpp>
+#include <vl/keykit/uid.hpp>
+#include <vl/vaultfmt/manifest/Objects.hpp>
+#include <vl/vaultfmt/manifest/Reader.hpp>
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+#include <sodium.h>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+#include <unordered_map>
+#include <utility>
+
+namespace vh::mirror::opaque::recover {
+
+namespace opaque_recover_detail {
+
+namespace mf = vl::vaultfmt::manifest;
+namespace lane = vh::peer::opaque;
+namespace sfs = std::filesystem;
+using json = nlohmann::json;
+
+constexpr std::string_view kStagingPrefix = ".opaque-recover-";
+constexpr std::chrono::seconds kWireTimeout{30};
+constexpr unsigned kLaneAttempts = 3;   // a download that breaks off is resumed this often
+constexpr uint64_t kMaxEnvelopeBytes = 1024;   // vault::recover's bound on an envelope
+
+std::mutex& runMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::mutex& hookMutex() {
+    static std::mutex m;
+    return m;
+}
+std::function<void()>& beforeLane() {
+    static std::function<void()> f;
+    return f;
+}
+
+std::string idText(const ObjectId& id) { return vl::keykit::toBase32(id); }
+
+[[noreturn]] void refuse(const std::string_view code, const std::string& message) {
+    throw ops::Refused(std::string(code), message);
+}
+
+std::string randomHex(const std::size_t bytes) {
+    std::vector<uint8_t> b(bytes);
+    randombytes_buf(b.data(), b.size());
+    std::string out(bytes * 2 + 1, '\0');
+    sodium_bin2hex(out.data(), out.size(), b.data(), b.size());
+    out.pop_back();
+    return out;
+}
+
+std::vector<uint8_t> readAll(const sfs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("a staged file can't be read back");
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+struct Fd {
+    int v{-1};
+    explicit Fd(const int fd) : v(fd) {}
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    ~Fd() {
+        if (v >= 0) ::close(v);
+    }
+};
+
+void writeAll(const int fd, std::span<const uint8_t> bytes) {
+    while (!bytes.empty()) {
+        const auto n = ::write(fd, bytes.data(), bytes.size());
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            throw std::runtime_error(std::string("writing a staged file failed: ") + std::strerror(errno));
+        }
+        bytes = bytes.subspan(static_cast<std::size_t>(n));
+    }
+}
+
+// ---- the link source
+
+class LinkSource final : public Source {
+public:
+    LinkSource(db::query::mirror::OpaqueLink link, vh::peer::Record peer, std::unique_ptr<Staging> staging)
+        : link_(std::move(link)), peer_(std::move(peer)), staging_(std::move(staging)),
+          publish_(db::query::mirror::OpaqueLinkPublish::get(link_.id)) {
+        if (!mirror::opaque::publisher::laneOverridden())
+            if (const auto links = vh::peer::linkService()) {
+                // A person is waiting: the interactive priority, as an open through the mount.
+                slot_ = links->transfers().acquire(peer_.id, vh::peer::TransferPriority::Interactive,
+                                                   std::chrono::steady_clock::now() + std::chrono::seconds(60));
+                if (!slot_) refuse(kSourceUnreachable, "no transfer slot to the server holding the copy came free");
+            }
+        lane_ = mirror::opaque::publisher::laneTo(peer_);
+    }
+
+    std::string_view kind() const override { return "link"; }
+    ObjectId vaultUid() const override { return link_.vault_uid; }
+    std::optional<std::string> linkUid() const override { return link_.link_uid; }
+    Staging& staging() override { return *staging_; }
+    replay::Recorded recorded() const override { return {publish_.head_generation, publish_.head_hash}; }
+    std::optional<uint64_t> incompleteThrough() const override { return publish_.incomplete_through; }
+    replay::KeptHash kept() const override {
+        if (!link_.vault_id) return {};
+        return [vaultId = *link_.vault_id](const uint64_t g) -> std::optional<std::string> {
+            const auto ours = db::query::mirror::OpaqueChain::generation(vaultId, g, false);
+            return ours ? std::optional<std::string>(ours->hash) : std::nullopt;
+        };
+    }
+
+    const Held& held() override {
+        if (read_) return held_;
+        const auto gens = ask(wire::kGenerations, uid());
+        for (const auto& g : gens.at("generations")) {
+            replay::HostGeneration h{g.at("generation").get<uint64_t>(), g.at("hash").get<std::string>(), std::nullopt};
+            if (g.contains("parent_hash")) h.parent_hash = g.at("parent_hash").get<std::string>();
+            held_.generations.push_back(std::move(h));
+        }
+        json page = uid();
+        page["limit"] = wire::kMaxListEntries;
+        for (;;) {
+            const auto a = ask(wire::kObjects, page);
+            for (const auto& o : a.at("objects"))
+                held_.objects[*vl::keykit::fromBase32(o.at("id").get<std::string>())] =
+                    ObjectFacts{o.at("size").get<uint64_t>(), o.at("hash").get<std::string>()};
+            if (!a.contains("next_seq")) break;
+            page["after_seq"] = a.at("next_seq");
+            page["after_id"] = a.at("next_id");
+        }
+        read_ = true;
+        return held_;
+    }
+
+    void stageGeneration(const uint64_t generation) override {
+        const auto path = staging_->manifestPath(generation);
+        if (sfs::exists(path)) return;
+        const auto& h = held();
+        const auto it = std::ranges::find(h.generations, generation, &replay::HostGeneration::generation);
+        if (it == h.generations.end())
+            refuse(kGenerationNotHeld, fmt::format("the copy no longer holds manifest generation {}", generation));
+        download(lane::generationAddress(link_.vault_uid, generation), {0, it->hash}, path, true,
+                 fmt::format("manifest generation {}", generation));
+    }
+
+    void stageObject(const ObjectId& id) override {
+        const auto path = staging_->objectPath(id);
+        if (sfs::exists(path)) return;
+        const auto& h = held();
+        const auto it = h.objects.find(id);
+        if (it == h.objects.end())
+            refuse(kGenerationIncomplete, fmt::format("the copy does not hold object {}", idText(id)));
+        download(lane::objectAddress(link_.vault_uid, id), it->second, path, false, "object " + idText(id));
+    }
+
+private:
+    json uid() const { return {{"vault_uid", vl::keykit::toBase32(link_.vault_uid)}}; }
+
+    json ask(const std::string_view command, const json& payload) const {
+        const auto a = wire::request(peer_.id, command, payload, kWireTimeout);
+        if (!a) refuse(kSourceUnreachable, fmt::format("{}: no answer from the server holding the copy", command));
+        if (a->value("status", "") != "OK") {
+            const auto code = a->contains("data") && a->at("data").is_object() ? a->at("data").value("code", "") : "";
+            if (code == "not_found")
+                refuse(kNotLinked, "the server holding the copy does not serve it to this server (it is not the key "
+                                   "owner it recorded: re-binding a rebuilt server to a copy is not built yet)");
+            if (code == vh::vault::opaque::kBusy)
+                refuse(kSourceBusy, "the copy is busy on its server (a dump); try again");
+            refuse(kSourceUnreachable, fmt::format("{}: the server holding the copy refused ({})", command,
+                                                   a->value("error", code)));
+        }
+        const auto data = a->contains("data") && a->at("data").is_object() ? a->at("data") : json::object();
+        try {
+            return wire::parseReply(command, data);
+        } catch (const ops::Invalid& e) {
+            refuse(kSourceUnreachable, std::string("the copy's server answered out of protocol: ") + e.what());
+        }
+    }
+
+    // `facts.size` 0 for a generation: its size comes from the listing's hash check alone (the GET states it).
+    void download(const lane::Address& address, const ObjectFacts& facts, const sfs::path& path, const bool manifest,
+                  const std::string& what) {
+        const auto part = sfs::path(path.string() + ".part");
+        std::error_code ec;
+        sfs::remove(part, ec);
+        Fd fd(::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (fd.v < 0) throw std::runtime_error(std::string("a staging file can't be created: ") + std::strerror(errno));
+        crypto::hash::Blake2bStream hasher;
+        uint64_t written = 0;
+        std::optional<uint64_t> total;
+        const auto damaged = manifest ? kManifestDamaged : kObjectDamaged;
+        for (unsigned attempt = 1;; ++attempt) {
+            {
+                std::scoped_lock lock(hookMutex());
+                if (beforeLane()) beforeLane()();
+            }
+            lane::GetOptions options{.offset = written, .expected_hash = facts.hash, .expected_size = total};
+            if (!manifest) options.expected_size = facts.size;
+            const auto r = lane::get(*lane_, address, options, [&](const std::span<const uint8_t> bytes) {
+                writeAll(fd.v, bytes);
+                hasher.update(bytes);
+                written += bytes.size();
+            });
+            if (r.total) total = r.total;
+            if (r.outcome == lane::Outcome::Complete) break;
+            switch (r.outcome) {
+                case lane::Outcome::Interrupted:
+                    if (attempt < kLaneAttempts) continue;
+                    refuse(kSourceUnreachable, fmt::format("{}: the transfer broke off {} times", what, attempt));
+                case lane::Outcome::NotHeld:
+                    refuse(kGenerationIncomplete, fmt::format("the copy no longer holds {}", what));
+                case lane::Outcome::Damaged:
+                    refuse(damaged, fmt::format("the copy's server holds {} damaged", what));
+                case lane::Outcome::Busy: refuse(kSourceBusy, "the copy is busy on its server; try again");
+                case lane::Outcome::Refused:
+                    if (r.code == "etag_mismatch" || r.code == "size_mismatch" || r.code == "too_long")
+                        refuse(damaged, fmt::format("the copy's server holds other bytes for {} than it lists", what));
+                    refuse(kSourceUnreachable, fmt::format("{}: refused ({})", what, r.code));
+                default:
+                    refuse(kSourceUnreachable, fmt::format("{}: {}", what, r.error.empty()
+                                                                               ? std::string(lane::toString(r.outcome))
+                                                                               : r.error));
+            }
+        }
+        if (hasher.hexDigest() != facts.hash || (!manifest && written != facts.size) || (total && written != *total))
+            refuse(damaged, fmt::format("the bytes the copy sent for {} are not the ones it lists", what));
+        if (vh::platform::durable::sync(fd.v) != 0) throw std::runtime_error("a staging file can't be flushed");
+        sfs::rename(part, path);
+    }
+
+    db::query::mirror::OpaqueLink link_;
+    vh::peer::Record peer_;
+    std::unique_ptr<Staging> staging_;
+    db::query::mirror::LinkPublish publish_;
+    vh::peer::Transfers::Slot slot_{};
+    std::unique_ptr<lane::Transport> lane_;
+    Held held_{};
+    bool read_{false};
+};
+
+// ---- the dump source
+
+class DumpSource final : public Source {
+public:
+    DumpSource(std::unique_ptr<Staging> staging, const ObjectId& uid, Held held)
+        : staging_(std::move(staging)), uid_(uid), held_(std::move(held)) {}
+
+    std::string_view kind() const override { return "dump"; }
+    ObjectId vaultUid() const override { return uid_; }
+    const Held& held() override { return held_; }
+    Staging& staging() override { return *staging_; }
+
+    void stageGeneration(const uint64_t generation) override {
+        if (held_.damaged_generations.contains(generation))
+            refuse(kManifestDamaged, fmt::format("the dump holds manifest generation {} damaged", generation));
+        if (!sfs::exists(staging_->manifestPath(generation)))
+            refuse(kGenerationNotHeld, fmt::format("the dump does not hold manifest generation {}", generation));
+    }
+
+    void stageObject(const ObjectId& id) override {
+        if (held_.damaged.contains(id))
+            refuse(kObjectDamaged, fmt::format("the dump holds object {} damaged", idText(id)));
+        if (!held_.objects.contains(id) || !sfs::exists(staging_->objectPath(id)))
+            refuse(kGenerationIncomplete, fmt::format("the dump does not hold object {}", idText(id)));
+    }
+
+private:
+    std::unique_ptr<Staging> staging_;
+    ObjectId uid_;
+    Held held_;
+};
+
+// ---- the archive
+
+std::optional<uint64_t> octal(const uint8_t* field, const std::size_t width) {
+    uint64_t v = 0;
+    std::size_t i = 0;
+    while (i < width && field[i] == ' ') ++i;
+    bool digits = false;
+    for (; i < width && field[i] >= '0' && field[i] <= '7'; ++i) {
+        if (v > (UINT64_MAX >> 3)) return std::nullopt;
+        v = (v << 3) | static_cast<uint64_t>(field[i] - '0');
+        digits = true;
+    }
+    for (; i < width; ++i)
+        if (field[i] != '\0' && field[i] != ' ') return std::nullopt;
+    if (!digits) return std::nullopt;
+    return v;
+}
+
+std::optional<uint64_t> sizeOf(const uint8_t* field) {
+    if (field[0] & 0x80) {   // base-256 (vault/opaque/Ustar.hpp): the rest big-endian
+        uint64_t v = 0;
+        for (std::size_t i = 1; i < 12; ++i) {
+            if (v > (UINT64_MAX >> 8)) return std::nullopt;
+            v = (v << 8) | field[i];
+        }
+        if ((field[0] & 0x7f) != 0) return std::nullopt;
+        return v;
+    }
+    return octal(field, 12);
+}
+
+std::string fieldText(const uint8_t* field, const std::size_t width) {
+    std::size_t n = 0;
+    while (n < width && field[n] != '\0') ++n;
+    return {reinterpret_cast<const char*>(field), n};
+}
+
+bool decimal(const std::string_view s, uint64_t& out) {
+    if (s.empty() || s.size() > 19 || s[0] == '0') return false;
+    out = 0;
+    for (const auto c : s) {
+        if (c < '0' || c > '9') return false;
+        out = out * 10 + static_cast<uint64_t>(c - '0');
+    }
+    return out >= 1;
+}
+
+}
+
+// ---- Staging
+
+std::unique_ptr<Staging> Staging::create() {
+    using namespace opaque_recover_detail;
+    std::unique_lock lock(runMutex(), std::try_to_lock);
+    if (!lock.owns_lock())
+        refuse(kRecoveryRunning, "another recovery from an opaque copy is running on this server; try again once it "
+                                 "has finished");
+    const auto parent = vh::paths::getBackingPath();
+    sfs::create_directories(parent);
+    // What an interrupted recovery left (none runs now: the lock above).
+    std::error_code ec;
+    for (const auto& e : sfs::directory_iterator(parent, ec))
+        if (e.path().filename().string().starts_with(kStagingPrefix)) {
+            std::error_code rm;
+            sfs::remove_all(e.path(), rm);
+            log::Registry::storage()->info("[opaque] Removed the staging an interrupted recovery left ({})",
+                                           rm ? rm.message() : std::string("done"));
+        }
+    const auto root = parent / (std::string(kStagingPrefix) + randomHex(8));
+    sfs::create_directory(root);
+    sfs::permissions(root, sfs::perms::owner_all, sfs::perm_options::replace);
+    sfs::create_directory(root / "objects");
+    sfs::create_directory(root / "manifests");
+    return std::unique_ptr<Staging>(new Staging(root, std::move(lock)));
+}
+
+Staging::Staging(std::filesystem::path root, std::unique_lock<std::mutex> lock)
+    : root_(std::move(root)), lock_(std::move(lock)) {}
+
+Staging::~Staging() {
+    std::error_code ec;
+    std::filesystem::remove_all(root_, ec);
+    if (ec)
+        log::Registry::storage()->warn("[opaque] A recovery's staging could not be removed ({}); the next recovery "
+                                       "removes it",
+                                       ec.message());
+}
+
+std::filesystem::path Staging::objectPath(const ObjectId& id) const {
+    return root_ / "objects" / opaque_recover_detail::idText(id);
+}
+
+std::filesystem::path Staging::manifestPath(const uint64_t generation) const {
+    return root_ / "manifests" / std::to_string(generation);
+}
+
+uint64_t Staging::available() const {
+    std::error_code ec;
+    const auto s = std::filesystem::space(root_, ec);
+    return ec ? 0 : s.available;
+}
+
+// ---- the link
+
+std::unique_ptr<Source> linkSource(const std::string& linkRef, std::unique_ptr<Staging> staging) {
+    using namespace opaque_recover_detail;
+    using L = db::query::mirror::OpaqueLinks;
+    std::optional<db::query::mirror::OpaqueLink> link;
+    if (!linkRef.empty() && std::ranges::all_of(linkRef, [](const unsigned char c) { return std::isdigit(c); })) {
+        if (linkRef.size() <= 9) link = L::byId(static_cast<uint32_t>(std::stoul(linkRef)));
+    } else if (linkRef.size() == 36 && std::ranges::all_of(linkRef, [](const unsigned char c) {
+                   return std::isxdigit(c) || c == '-';
+               })) {
+        link = L::byUid(linkRef, "core");
+    }
+    if (!link || link->side != "core")
+        throw ops::NotFound("no opaque copy offered by this server has that id: " + linkRef);
+    if (link->state != "linked")
+        refuse(kNotLinked, fmt::format("opaque copy {} is {}, not an accepted copy: nothing can be read from it",
+                                       link->link_uid, link->state));
+    const auto peer = db::query::peer::Peers::byId(link->peer_id);
+    if (!peer || peer->revoked())
+        refuse(kNotLinked, fmt::format("the server holding opaque copy {} is no longer linked", link->link_uid));
+    const auto t = wire::transport();
+    if (!t.upSince || !t.upSince(peer->id)) refuse(kLinkDown, "the link to the server holding the copy is down");
+    if (!t.supports || !t.supports(peer->id, vh::peer::kFeatureOpaqueCopy))
+        refuse(kNotSupported, "the server holding the copy does not say it serves opaque copies");
+    if (!staging) staging = Staging::create();
+    return std::make_unique<LinkSource>(*link, *peer, std::move(staging));
+}
+
+// ---- the dump
+
+struct DumpReader::State {
+    std::unique_ptr<Staging> staging;
+    uint64_t received{};
+    enum class Phase { Header, Data, Pad, End } phase{Phase::Header};
+    std::array<uint8_t, vh::vault::opaque::kUstarBlock> block{};
+    std::size_t fill{};
+    uint64_t remaining{}, pad{};
+    unsigned zeros{};
+
+    enum class Kind { None, Object, Manifest, Index } kind{Kind::None};
+    ObjectId id{};
+    uint64_t generation{};
+    std::unique_ptr<opaque_recover_detail::Fd> fd{};
+    std::unique_ptr<crypto::hash::Blake2bStream> hasher{};
+    uint64_t size{};
+    std::string index{};
+    bool indexSeen{false};
+
+    std::optional<std::string> root{};
+    std::map<ObjectId, ObjectFacts> objects{};
+    std::map<uint64_t, ObjectFacts> manifests{};
+};
+
+DumpReader::DumpReader(std::unique_ptr<Staging> staging) : state_(std::make_unique<State>()) {
+    state_->staging = staging ? std::move(staging) : Staging::create();
+}
+
+DumpReader::~DumpReader() = default;
+
+uint64_t DumpReader::received() const { return state_->received; }
+
+void DumpReader::write(std::span<const uint8_t> bytes) {
+    using namespace opaque_recover_detail;
+    auto& s = *state_;
+    using Phase = State::Phase;
+    using Kind = State::Kind;
+    const auto malformed = [](const std::string& why) { refuse(kDumpMalformed, "not an opaque vault dump this server "
+                                                                               "can read: " + why); };
+
+    const auto endMember = [&] {
+        if (s.kind == Kind::Object || s.kind == Kind::Manifest) {
+            if (vh::platform::durable::sync(s.fd->v) != 0) throw std::runtime_error("a staging file can't be flushed");
+            s.fd.reset();
+            const ObjectFacts facts{s.size, s.hasher->hexDigest()};
+            if (s.kind == Kind::Object) s.objects[s.id] = facts;
+            else s.manifests[s.generation] = facts;
+            s.hasher.reset();
+        }
+        s.kind = Kind::None;
+    };
+
+    const auto header = [&] {
+        const auto* h = s.block.data();
+        if (std::all_of(s.block.begin(), s.block.end(), [](const uint8_t b) { return b == 0; })) {
+            if (++s.zeros == 2) s.phase = Phase::End;
+            return;
+        }
+        if (s.zeros) malformed("a member follows an end-of-archive block");
+        unsigned sum = 0;
+        for (std::size_t i = 0; i < s.block.size(); ++i) sum += (i >= 148 && i < 156) ? ' ' : h[i];
+        const auto stated = octal(h + 148, 8);
+        if (!stated || *stated != sum) malformed("a member header's checksum is wrong");
+        if (std::memcmp(h + 257, "ustar", 5) != 0) malformed("a member header is not ustar");
+        auto name = fieldText(h, 100);
+        if (const auto prefix = fieldText(h + 345, 155); !prefix.empty()) name = prefix + "/" + name;
+        const auto size = sizeOf(h + 124);
+        if (!size) malformed("a member's size is unreadable");
+        const auto type = h[156];
+        const auto slash = name.find('/');
+        const auto top = name.substr(0, slash);
+        if (!top.starts_with(vh::vault::opaque::kDumpRootPrefix) ||
+            !vl::keykit::fromBase32(top.substr(vh::vault::opaque::kDumpRootPrefix.size())))
+            malformed("a member is outside the dump's top directory");
+        if (s.root && *s.root != top) malformed("the archive holds more than one dump");
+        s.root = top;
+        const auto rest = slash == std::string::npos ? std::string() : name.substr(slash + 1);
+        if (type == '5') {
+            if (rest != "" && rest != "objects/" && rest != "manifests/" && rest != "objects" && rest != "manifests")
+                malformed("a directory the dump does not have: " + rest);
+            if (*size != 0) malformed("a directory member with a size");
+            return;
+        }
+        if (type != '0' && type != '\0') malformed("a member that is not a plain file or directory: " + rest);
+        s.size = *size;
+        s.remaining = *size;
+        s.pad = (vh::vault::opaque::kUstarBlock - (*size % vh::vault::opaque::kUstarBlock)) %
+                vh::vault::opaque::kUstarBlock;
+        if (rest == vh::vault::opaque::kDumpIndexName) {
+            if (s.indexSeen) malformed("two indexes");
+            if (*size > kMaxDumpIndexBytes) malformed("the index is too long");
+            s.kind = Kind::Index;
+            s.indexSeen = true;
+            s.index.reserve(static_cast<std::size_t>(*size));
+        } else if (rest.starts_with("objects/")) {
+            const auto id = vl::keykit::fromBase32(rest.substr(8));
+            if (!id || idText(*id) != rest.substr(8)) malformed("an object member's name is not an object id");
+            if (s.objects.contains(*id)) malformed("an object appears twice");
+            s.kind = Kind::Object;
+            s.id = *id;
+            s.fd = std::make_unique<Fd>(::open(s.staging->objectPath(*id).c_str(),
+                                               O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        } else if (rest.starts_with("manifests/")) {
+            uint64_t g = 0;
+            if (!decimal(rest.substr(10), g)) malformed("a manifest member's name is not a generation number");
+            if (s.manifests.contains(g)) malformed("a manifest generation appears twice");
+            s.kind = Kind::Manifest;
+            s.generation = g;
+            s.fd = std::make_unique<Fd>(::open(s.staging->manifestPath(g).c_str(),
+                                               O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        } else {
+            malformed("a file the dump does not have: " + rest);
+        }
+        if (s.fd && s.fd->v < 0) throw std::runtime_error(std::string("a staging file can't be created: ") +
+                                                          std::strerror(errno));
+        if (s.kind != Kind::Index) s.hasher = std::make_unique<crypto::hash::Blake2bStream>();
+        if (s.remaining == 0) {
+            endMember();
+            s.phase = s.pad ? Phase::Pad : Phase::Header;
+        } else {
+            s.phase = Phase::Data;
+        }
+    };
+
+    s.received += bytes.size();
+    while (!bytes.empty()) {
+        switch (s.phase) {
+            case Phase::Header: {
+                const auto n = std::min(bytes.size(), s.block.size() - s.fill);
+                std::memcpy(s.block.data() + s.fill, bytes.data(), n);
+                s.fill += n;
+                bytes = bytes.subspan(n);
+                if (s.fill == s.block.size()) {
+                    s.fill = 0;
+                    header();
+                }
+                break;
+            }
+            case Phase::Data: {
+                const auto n = static_cast<std::size_t>(std::min<uint64_t>(bytes.size(), s.remaining));
+                const auto piece = bytes.first(n);
+                if (s.kind == Kind::Index) s.index.append(reinterpret_cast<const char*>(piece.data()), piece.size());
+                else {
+                    writeAll(s.fd->v, piece);
+                    s.hasher->update(piece);
+                }
+                s.remaining -= n;
+                bytes = bytes.subspan(n);
+                if (s.remaining == 0) {
+                    endMember();
+                    s.phase = s.pad ? Phase::Pad : Phase::Header;
+                }
+                break;
+            }
+            case Phase::Pad: {
+                const auto n = static_cast<std::size_t>(std::min<uint64_t>(bytes.size(), s.pad));
+                s.pad -= n;
+                bytes = bytes.subspan(n);
+                if (s.pad == 0) s.phase = Phase::Header;
+                break;
+            }
+            case Phase::End:
+                // Writers may pad the archive to a record size with more zeros; nothing else may follow.
+                if (std::any_of(bytes.begin(), bytes.end(), [](const uint8_t b) { return b != 0; }))
+                    malformed("bytes follow the end of the archive");
+                bytes = {};
+                break;
+        }
+    }
+}
+
+std::unique_ptr<Source> DumpReader::finish() {
+    using namespace opaque_recover_detail;
+    auto& s = *state_;
+    const auto malformed = [](const std::string& why) { refuse(kDumpMalformed, "not an opaque vault dump this server "
+                                                                               "can read: " + why); };
+    if (s.phase != State::Phase::End) malformed("the archive ends before its end (truncated)");
+    if (!s.indexSeen || !s.root) malformed("the archive has no index (vault.json)");
+    json index;
+    try {
+        index = json::parse(s.index);
+    } catch (const std::exception&) {
+        malformed("its index is not JSON");
+    }
+    if (!index.is_object() || index.value("type", "") != vh::vault::opaque::kDumpType ||
+        index.value("v", 0) != vh::vault::opaque::kDumpVersion)
+        malformed("its index is not a vh.opaque.dump v1 index");
+    Held held;
+    ObjectId uid{};
+    try {
+        const auto parsed = vl::keykit::fromBase32(index.at("vault_uid").get<std::string>());
+        if (!parsed || vh::vault::opaque::dumpRootName(*parsed) != *s.root)
+            malformed("its index names another vault than its top directory");
+        uid = *parsed;
+        for (const auto& g : index.at("generations")) {
+            const auto number = g.at("generation").get<uint64_t>();
+            const ObjectFacts facts{g.at("size").get<uint64_t>(), g.at("hash").get<std::string>()};
+            replay::HostGeneration h{number, facts.hash, std::nullopt};
+            if (g.contains("parent_hash") && !g.at("parent_hash").is_null())
+                h.parent_hash = g.at("parent_hash").get<std::string>();
+            const auto staged = s.manifests.find(number);
+            if (g.value("damaged", false) || staged == s.manifests.end() || staged->second.size != facts.size ||
+                staged->second.hash != facts.hash)
+                held.damaged_generations.insert(number);
+            held.generations.push_back(std::move(h));
+        }
+        for (const auto& o : index.at("objects")) {
+            const auto id = vl::keykit::fromBase32(o.at("id").get<std::string>());
+            if (!id) malformed("its index names a malformed object id");
+            const ObjectFacts facts{o.at("size").get<uint64_t>(), o.at("hash").get<std::string>()};
+            const auto staged = s.objects.find(*id);
+            if (o.value("damaged", false) || staged == s.objects.end() || staged->second.size != facts.size ||
+                staged->second.hash != facts.hash)
+                held.damaged.insert(*id);
+            else
+                held.objects[*id] = facts;
+        }
+    } catch (const ops::Refused&) {
+        throw;
+    } catch (const std::exception& e) {
+        malformed(std::string("its index is incomplete (") + e.what() + ")");
+    }
+    std::ranges::sort(held.generations, {}, &replay::HostGeneration::generation);
+    // Members the index does not vouch for are not used.
+    std::error_code ec;
+    for (const auto& [id, _] : s.objects)
+        if (!held.objects.contains(id)) sfs::remove(s.staging->objectPath(id), ec);
+    for (const auto& [g, _] : s.manifests)
+        if (held.damaged_generations.contains(g) ||
+            std::ranges::find(held.generations, g, &replay::HostGeneration::generation) == held.generations.end())
+            sfs::remove(s.staging->manifestPath(g), ec);
+    if (!held.damaged.empty() || !held.damaged_generations.empty())
+        log::Registry::storage()->warn("[opaque] The dump holds {} object(s) and {} manifest generation(s) damaged; "
+                                       "they are not used",
+                                       held.damaged.size(), held.damaged_generations.size());
+    return std::make_unique<DumpSource>(std::move(s.staging), uid, std::move(held));
+}
+
+// ---- choosing
+
+uint64_t choose(Source& source, const std::optional<uint64_t>& requested) {
+    using namespace opaque_recover_detail;
+    const auto& held = source.held();
+    if (held.generations.empty())
+        refuse(kCopyEmpty, "the copy holds no manifest generation yet: nothing can be recovered from it");
+    if (const auto v = replay::check(source.recorded(), held.generations, source.kept()))
+        refuse(v->reason, v->detail + ". Nothing was written; the copy is left as it is");
+    const auto head = held.generations.back().generation;
+    const auto g = requested.value_or(head);
+    if (std::ranges::find(held.generations, g, &replay::HostGeneration::generation) == held.generations.end())
+        refuse(kGenerationNotHeld, fmt::format("the copy retains manifest generations {} to {}, not {}",
+                                               held.generations.front().generation, head, g));
+    if (held.damaged_generations.contains(g))
+        refuse(kManifestDamaged, fmt::format("the copy holds manifest generation {} damaged", g));
+    return g;
+}
+
+// ---- the manifest's store
+
+template <class F>
+auto CopyStore::guarded(F&& f) -> decltype(f()) {
+    try {
+        return f();
+    } catch (...) {
+        if (!failed_) failed_ = std::current_exception();
+        throw;
+    }
+}
+
+void CopyStore::rethrowIfFailed() const {
+    if (failed_) std::rethrow_exception(failed_);
+}
+
+std::optional<std::vector<uint8_t>> CopyStore::objectBytes(const ObjectId& id) {
+    const auto& held = source_.held();
+    const auto facts = held.objects.find(id);
+    if (facts == held.objects.end() || facts->second.size > vl::vaultfmt::manifest::kMaxManifestObjectBytes)
+        return std::nullopt;
+    return guarded([&]() -> std::optional<std::vector<uint8_t>> {
+        try {
+            source_.stageObject(id);
+        } catch (const ops::Refused& e) {
+            if (e.code == kGenerationIncomplete) return std::nullopt;   // not held: the loader says what is missing
+            throw;
+        }
+        return opaque_recover_detail::readAll(source_.staging().objectPath(id));
+    });
+}
+
+std::optional<vl::vaultfmt::manifest::StoredObject> CopyStore::get(const std::string& key,
+                                                                   const std::optional<std::string>& versionId) {
+    namespace mf = vl::vaultfmt::manifest;
+    if (versionId) return std::nullopt;
+    if (key == mf::kRootKey) {
+        auto bytes = guarded([&] {
+            source_.stageGeneration(generation_);
+            return opaque_recover_detail::readAll(source_.staging().manifestPath(generation_));
+        });
+        const auto etag = "\"" + mf::sha256Hex(bytes) + "\"";
+        return mf::StoredObject{std::move(bytes), etag, std::nullopt};
+    }
+    std::optional<ObjectId> id;
+    if (const auto sid = mf::sidOfKey(key)) id = vl::keykit::fromBase32(*sid);
+    else if (key.starts_with(vl::keykit::kev1::kObjectPrefix)) {
+        id = vl::keykit::fromBase32(key.substr(vl::keykit::kev1::kObjectPrefix.size()));
+        (void)list(std::string(vl::keykit::kev1::kObjectPrefix));
+        if (id && std::ranges::find(*envelopes_, *id) == envelopes_->end()) return std::nullopt;
+    }
+    if (!id) return std::nullopt;
+    auto bytes = objectBytes(*id);
+    if (!bytes) return std::nullopt;
+    const auto etag = "\"" + mf::sha256Hex(*bytes) + "\"";
+    return mf::StoredObject{std::move(*bytes), etag, std::nullopt};
+}
+
+std::optional<std::vector<uint8_t>> CopyStore::getRange(const std::string& key, const uint64_t offset,
+                                                       const uint64_t length) {
+    auto whole = get(key, std::nullopt);
+    if (!whole) return std::nullopt;
+    auto& b = whole->bytes;
+    if (offset >= b.size()) return std::vector<uint8_t>{};
+    const auto end = std::min<uint64_t>(b.size(), offset + length);
+    return std::vector<uint8_t>(b.begin() + static_cast<std::ptrdiff_t>(offset),
+                                b.begin() + static_cast<std::ptrdiff_t>(end));
+}
+
+std::string CopyStore::putIfAbsent(const std::string&, const std::vector<uint8_t>&) {
+    throw std::logic_error("a recovery never writes to the copy it reads");
+}
+
+std::string CopyStore::putIfMatch(const std::string&, const std::vector<uint8_t>&, const std::string&) {
+    throw std::logic_error("a recovery never writes to the copy it reads");
+}
+
+void CopyStore::remove(const std::string&) { throw std::logic_error("a recovery never writes to the copy it reads"); }
+
+std::vector<vl::vaultfmt::manifest::ListedObject> CopyStore::list(const std::string& prefix) {
+    namespace kev1 = vl::keykit::kev1;
+    std::vector<vl::vaultfmt::manifest::ListedObject> out;
+    if (prefix != kev1::kObjectPrefix) return out;   // content (o/) is addressed by generation here: see the header
+    if (!envelopes_) {
+        // The copy can't say which objects are envelopes: every small one is read, and kept when its bytes are a KEV1
+        // envelope stored under its own content address (kid = base32 of SHA-256(envelope)[0..16)).
+        envelopes_.emplace();
+        const auto& held = source_.held();
+        for (const auto& [id, facts] : held.objects) {
+            if (facts.size > opaque_recover_detail::kMaxEnvelopeBytes || held.damaged.contains(id)) continue;
+            const auto bytes = objectBytes(id);
+            if (bytes && kev1::kid(*bytes) == vl::keykit::toBase32(id)) envelopes_->push_back(id);
+        }
+    }
+    const auto& held = source_.held();
+    for (const auto& id : *envelopes_)
+        out.push_back(
+            {kev1::objectKey(vl::keykit::toBase32(id)), held.objects.at(id).size, std::nullopt, std::nullopt});
+    return out;
+}
+
+void verifyManifest(CopyStore& store, const ObjectId& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
+                    const uint64_t generation) {
+    namespace mf = vl::vaultfmt::manifest;
+    using opaque_recover_detail::refuse;
+    mf::LoadOptions lo;
+    lo.use_provider_versions = false;
+    try {
+        const auto loaded = mf::load(store, vaultUid, keys, lo);
+        if (loaded.acceptance.epoch != generation)
+            refuse(kManifestDamaged, fmt::format("the copy's generation {} holds the manifest of epoch {}: it is not "
+                                                 "that generation's",
+                                                 generation, loaded.acceptance.epoch));
+        if (!loaded.issues.empty() || !loaded.blind_ranges.empty()) {
+            std::string what;
+            for (const auto& i : loaded.issues)
+                what += fmt::format("{}segment {}: {}", what.empty() ? "" : "; ", i.sid, i.problem);
+            if (what.empty()) what = "part of the tree is in no intact segment";
+            refuse(kManifestDamaged,
+                   fmt::format("manifest generation {} is not whole in the copy ({})", generation, what));
+        }
+    } catch (const ops::Refused&) {
+        throw;
+    } catch (const std::exception& e) {
+        refuse(kManifestDamaged, fmt::format("manifest generation {} can't be read from the copy ({})", generation,
+                                             e.what()));
+    }
+}
+
+// ---- the content
+
+std::vector<ContentFile> contentFiles(const vl::vaultfmt::manifest::Content& content,
+                                      const std::set<std::string>& skip) {
+    namespace mf = vl::vaultfmt::manifest;
+    std::unordered_map<std::string, const mf::Entry*> byUid;
+    for (const auto& e : content.entries)
+        if (!e.trashed && e.kind != mf::EntryKind::Tombstone) byUid[e.uid] = &e;
+    const auto pathOf = [&](const mf::Entry& e) {
+        std::vector<std::string> parts{e.name};
+        auto parent = e.parent;
+        for (std::size_t depth = 0; parent && depth < 4096; ++depth) {
+            const auto it = byUid.find(*parent);
+            if (it == byUid.end() || !it->second->parent) break;
+            parts.push_back(it->second->name);
+            parent = it->second->parent;
+        }
+        std::string out;
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it) out += "/" + *it;
+        return out;
+    };
+    std::vector<ContentFile> out;
+    for (const auto& [uid, e] : byUid) {
+        if (e->kind != mf::EntryKind::File || skip.contains(uid)) continue;
+        ContentFile f{uid, pathOf(*e), e->size.value_or(0), std::nullopt, std::nullopt, e->key_version.value_or(0)};
+        if (f.plaintext_size > 0 && e->generation) {
+            f.object = chain::contentId(*e->generation);
+            std::vector<uint8_t> salt(e->generation->size() / 2);
+            std::size_t len = 0;
+            if (sodium_hex2bin(salt.data(), salt.size(), e->generation->data(), e->generation->size(), nullptr, &len,
+                               nullptr) == 0 &&
+                len == salt.size())
+                f.generation_b64 = crypto::util::b64_encode(salt);
+        }
+        out.push_back(std::move(f));
+    }
+    std::ranges::sort(out, {}, &ContentFile::path);
+    return out;
+}
+
+Missing missing(Source& source, const std::vector<ContentFile>& files) {
+    const auto& held = source.held();
+    Missing out;
+    for (const auto& f : files) {
+        const bool lacking =
+            f.plaintext_size > 0 && (!f.object || !f.generation_b64 || !held.objects.contains(*f.object));
+        if (!lacking) continue;
+        ++out.count;
+        out.uids.push_back(f.uid);
+        if (f.object && held.damaged.contains(*f.object)) ++out.damaged;
+        if (out.paths.size() < kMissingNamed) out.paths.push_back(f.path);
+    }
+    return out;
+}
+
+Prepared prepare(Source& source, const vl::vaultfmt::manifest::Content& content, const std::string& rootUid,
+                 const std::set<std::string>& skip, const KeyOf& keys) {
+    using namespace opaque_recover_detail;
+    namespace mf = vl::vaultfmt::manifest;
+    std::unordered_map<std::string, std::vector<const mf::Entry*>> children;
+    for (const auto& e : content.entries)
+        if (!e.trashed && e.kind != mf::EntryKind::Tombstone && !skip.contains(e.uid) && e.parent)
+            children[*e.parent].push_back(&e);
+    std::unordered_map<std::string, ContentFile> files;
+    for (auto& f : contentFiles(content, skip)) files.emplace(f.uid, std::move(f));
+
+    Prepared out;
+    auto& staging = source.staging();
+    const auto tree = staging.tree();
+    sfs::create_directory(tree);
+    struct Todo {
+        std::string uid;
+        sfs::path dir;
+    };
+    std::vector<Todo> queue{{rootUid, tree}};
+    const auto vaultUid = source.vaultUid();
+    for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+        const auto todo = queue[qi];
+        for (const auto* c : children[todo.uid]) {
+            if (out.aliases.contains(c->uid)) continue;
+            if (c->kind == mf::EntryKind::Symlink && (!c->target || c->target->empty() || c->target->starts_with("/")))
+                continue;   // db::query::vault::Recover leaves it out too, with a note
+            const auto alias = vh::crypto::id::Generator({.namespace_token = c->name}).generate();
+            const auto path = todo.dir / alias;
+            out.aliases[c->uid] = alias;
+            if (c->kind == mf::EntryKind::Dir) {
+                sfs::create_directory(path);
+                queue.push_back({c->uid, path});
+                ++out.dirs;
+            } else if (c->kind == mf::EntryKind::Symlink) {
+                sfs::create_symlink(*c->target, path);
+                ++out.symlinks;
+            } else if (c->kind == mf::EntryKind::File) {
+                const auto& f = files.at(c->uid);
+                if (f.plaintext_size == 0) {
+                    Fd fd(::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+                    if (fd.v < 0)
+                        throw std::runtime_error(std::string("a file can't be created: ") + std::strerror(errno));
+                    ++out.files;
+                    ++out.empty_files;
+                    continue;
+                }
+                if (!f.object || !f.generation_b64)
+                    refuse(kGenerationIncomplete, fmt::format("{} has content but names no object the copy could hold",
+                                                              f.path));
+                source.stageObject(*f.object);
+                const auto staged = staging.objectPath(*f.object);
+                const auto key = keys(f.key_version);
+                if (!key)
+                    refuse(kObjectDamaged, fmt::format("{} is sealed under key version {}, which no supplied material "
+                                                       "holds",
+                                                       f.path, f.key_version));
+                const auto fileUid = vl::keykit::fromBase32(c->uid);
+                const vh::vault::content::Binding binding{.vaultUid = vaultUid, .generation = *f.generation_b64,
+                                                          .keyVersion = f.key_version, .objectUid = fileUid};
+                bool authentic = false;
+                try {
+                    authentic = vh::vault::content::verifyFile(staged, f.plaintext_size, binding, *key);
+                } catch (const std::exception&) {
+                    authentic = false;
+                }
+                if (!authentic)
+                    refuse(kObjectDamaged, fmt::format("the copy's content for {} (object {}) does not authenticate "
+                                                       "against the manifest: it was altered or belongs elsewhere",
+                                                       f.path, idText(*f.object)));
+                out.bytes += sfs::file_size(staged);
+                out.plaintext_bytes += f.plaintext_size;
+                sfs::rename(staged, path);
+                ++out.files;
+            }
+        }
+    }
+    return out;
+}
+
+void place(Staging& staging, const std::string& mountPoint) {
+    const auto target = vh::paths::getBackingPath() / mountPoint;
+    if (std::filesystem::exists(target)) throw ops::Conflict("the new vault's backing directory exists already");
+    std::filesystem::rename(staging.tree(), target);
+}
+
+void unplace(const std::string& mountPoint) {
+    std::error_code ec;
+    std::filesystem::remove_all(vh::paths::getBackingPath() / mountPoint, ec);
+}
+
+void setBeforeLaneRequestForTesting(std::function<void()> hook) {
+    std::scoped_lock lock(opaque_recover_detail::hookMutex());
+    opaque_recover_detail::beforeLane() = std::move(hook);
+}
+
+}

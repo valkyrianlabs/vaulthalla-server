@@ -79,11 +79,14 @@ RecoverResult Recover::apply(const RecoverInput& in) {
         r.vault_id = in.vault_id;
         const auto vid = in.vault_id;
 
-        // ---- the vault: S3, opaque_v1, cache strategy (nothing is downloaded until a file is read)
+        // ---- the vault: S3, opaque_v1, cache strategy (nothing is downloaded until a file is read); or local (its
+        //      files already in place on this node)
+        const bool local = in.target == RecoverInput::Target::Local;
+        const auto type = local ? vh::vault::model::VaultType::Local : vh::vault::model::VaultType::S3;
         txn.exec("INSERT INTO vault (id, name, type, description, owner_id, mount_point, quota, is_active, slug, "
                  "fuse_name, uid, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, true, NULL, NULL, $8, "
                  "COALESCE($9::timestamptz, now()))",
-                 pqxx::params{vid, in.name, vh::vault::model::to_string(vh::vault::model::VaultType::S3), in.description,
+                 pqxx::params{vid, in.name, vh::vault::model::to_string(type), in.description,
                               in.owner_id, in.mount_point, static_cast<int64_t>(in.quota),
                               vh::crypto::id::toUuid(in.vault_uid),
                               // the vault's creation, not this restore's: a replica's roots then agree on it
@@ -92,11 +95,15 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                                      pqxx::params{vid, in.sync_interval_seconds})
                                 .one_field_ref()
                                 .as<unsigned int>();
-        txn.exec("INSERT INTO rsync (sync_id, conflict_policy, strategy) VALUES ($1, $2, 'cache')",
-                 pqxx::params{syncId, in.conflict_policy});
-        txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, encrypt_upstream, storage_tier_id, storage_layout) "
-                 "VALUES ($1, $2, $3, true, $4, 'opaque_v1')",
-                 pqxx::params{vid, in.api_key_id, in.bucket, in.storage_tier});
+        if (local) {
+            txn.exec("INSERT INTO fsync (sync_id) VALUES ($1)", pqxx::params{syncId});   // a local vault's defaults
+        } else {
+            txn.exec("INSERT INTO rsync (sync_id, conflict_policy, strategy) VALUES ($1, $2, 'cache')",
+                     pqxx::params{syncId, in.conflict_policy});
+            txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, encrypt_upstream, storage_tier_id, storage_layout) "
+                     "VALUES ($1, $2, $3, true, $4, 'opaque_v1')",
+                     pqxx::params{vid, in.api_key_id, in.bucket, in.storage_tier});
+        }
         const auto rootName = txn.exec("SELECT COALESCE(fuse_name, slug) FROM vault WHERE id = $1", pqxx::params{vid})
                                   .one_field_ref()
                                   .as<std::string>();
@@ -106,6 +113,8 @@ RecoverResult Recover::apply(const RecoverInput& in) {
         std::unordered_map<std::string, std::vector<const mf::Entry*>> children;
         for (const auto& e : in.content->entries) {
             if (e.trashed || e.kind == mf::EntryKind::Tombstone || in.skip_uids.contains(e.uid)) continue;
+            // A local target places exactly the entries its backing tree holds (every one but the root has an alias).
+            if (local && e.parent && !in.aliases.contains(e.uid)) continue;
             byUid[e.uid] = &e;
             if (e.parent) children[*e.parent].push_back(&e);
         }
@@ -147,7 +156,11 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                             "updated_at, last_modified_by, path, mode, owner_uid, group_gid, is_hidden, is_system, inode) "
                             "VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()), "
                             "COALESCE($7::timestamptz, NOW()), $5, $8, $9, $10, $11, false, false, $12) RETURNING id",
-                            pqxx::params{vid, parentId, name, e.parent ? alias(name) : in.mount_point, in.created_by,
+                            pqxx::params{vid, parentId, name,
+                                         !e.parent ? in.mount_point
+                                         : local   ? in.aliases.at(e.uid)
+                                                   : alias(name),
+                                         in.created_by,
                                          e.ctime, e.mtime, path, static_cast<int>(mode),
                                          e.owner ? std::optional<int64_t>(e.owner->uid) : std::nullopt,
                                          e.owner ? std::optional<int64_t>(e.owner->gid) : std::nullopt, inode})
@@ -216,6 +229,9 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                 ++r.skipped;
                 continue;
             }
+            // A local vault keeps its files here: no bucket index, no provider versions, and no trash (an opaque
+            // copy's manifest names none: the publisher collects the vault's current files only).
+            if (local) continue;
             const auto uuid = vh::crypto::id::toUuid(mf::parseUid(e.uid, "bad_segment", "entry uid"));
             const auto key = std::string(mf::kObjectPrefix) + e.uid;
             if (e.trashed && e.kind == mf::EntryKind::File) {
@@ -267,6 +283,7 @@ RecoverResult Recover::apply(const RecoverInput& in) {
 
         // ---- snapshot records (members restorable only from the bucket: no local blobs survived)
         for (const auto& s : in.content->snapshots) {
+            if (local) break;   // an opaque copy's manifest carries no snapshots
             const auto rootEntry = std::ranges::find_if(placed, [&](const auto& kv) { return kv.second.second == s.root_path; });
             const auto rootType = rootEntry != placed.end() && byUid.contains(rootEntry->first) &&
                                           byUid.at(rootEntry->first)->kind == mf::EntryKind::Dir
@@ -400,7 +417,7 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                                   in.content->vault->recovery_policy->retention_days
                                       ? std::optional<int>(static_cast<int>(*in.content->vault->recovery_policy->retention_days))
                                       : std::nullopt});
-        if (in.epoch && in.root_sha256) {
+        if (!local && in.epoch && in.root_sha256) {
             std::optional<std::string> change;
             if (in.join_node) change = nlohmann::json{{"kind", "add"}, {"node", *in.join_node}}.dump();
             txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, root_version_id, "

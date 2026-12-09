@@ -1,11 +1,11 @@
-# Opaque copies: the offer handshake, the object lane and the publisher (#554 slices B+C, D, E and E2, epic #552)
+# Opaque copies: the offer handshake, the object lane, the publisher and recovery (#554 slices B+C, D, E, E2 and F, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
 handshake: after it, an accepted offer leaves an **empty** opaque vault on the host and a `linked` row on both servers.
 Slice D adds the object lane the bytes travel on ("The object lane" below); slice E the publisher that sends them ("The
-publisher"); slice E2 the service that runs it after every change ("The publisher service"). Plan of record: the last
-comment on #554 (slices A to H).
+publisher"); slice E2 the service that runs it after every change ("The publisher service"); slice F recovery from a
+copy and replay detection ("Recovery", "Replay detection"). Plan of record: the first comment on #554 (slices A to H).
 
 ## Tables (migration 186)
 
@@ -191,12 +191,8 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   only when the copy holds everything it names (`completeHead` sends what it lacks later). `incomplete_through` clears
   once the copy no longer retains any such generation. The status shows it (`incomplete_through`; CLI "only
   generation N and later are restorable in full"; the console's note), next to "version history is not included".
-  **What recovery (slice F) must do:** never assume a retained generation is restorable from the copy. With the core's
-  database, restore only from generations after `incomplete_through`. Without it (total loss), check, before choosing a
-  generation, that the copy holds every object its manifest names (`peer.opaque.objects` against the root and segments
-  it reads, which the host can't do), prefer the head (always sent whole by this server), and for an older generation
-  report the files whose content is missing instead of failing or restoring them empty; every object read is checked
-  against the manifest (VHF1 authentication) regardless.
+  Recovery (slice F, "Recovery" below) honours this: generations up to `incomplete_through` are refused while the
+  records exist, and every generation is checked object by object against its decrypted manifest before it is used.
   Envelopes: the chain row's bytes, else `vault_key_envelope.envelope`, else the vault's bucket (`envelopes::storeFor`),
   the kid checked. Then deletions: held objects no generation from the copy's oldest retained one names
   (`peer.opaque.delete`, 1000 a message).
@@ -206,8 +202,9 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   `publish_error`: this server could not publish; `opaque_keys_unavailable`: no engine or keys loaded yet) | failed
   (needs a person, never retried on its own: `legacy_content`, `opaque_bucket_only_files`, `opaque_not_linked`,
   `peer_revoked` (the peer row revoked here, or the lane's 403 `peer_revoked`), `host_copy_missing` (the wire's or the
-  lane's `not_found`: the host removed the copy, or holds none for our key), `host_chain_diverged`, `object_conflict`,
-  `host_refused`). `publisher::retried(reason)` is the one list; `finish` turns any stop into behind or failed by it
+  lane's `not_found`: the host removed the copy, or holds none for our key), `host_chain_diverged`,
+  `host_chain_rolled_back` (slice F, "Replay detection"), `object_conflict`, `host_refused`).
+  `publisher::retried(reason)` is the one list; `finish` turns any stop into behind or failed by it
   and stamps `behind_since` (migration 188) when the copy stops being current, clearing it when current. A refused
   generation (out_of_order, conflict, stale, not staged) re-reads the host's head and objects and retries from there
   once per call (`kRereads` = 1), then backs off (the service); replay counts as committed. The real lane holds one `peer::Transfers` Background slot
@@ -258,9 +255,13 @@ each copy without anyone syncing.
   another key version unjournaled, but only for cache vaults, which copies refuse (`opaque_bucket_only_files`). One
   publish per settle: the notification goes through the debounce.
 - **Link up** (`peer::LinkService::setLinkUpObserver`, called from `adopt` when a hello's connection is kept; set and
-  cleared with the journal observer): each copy on that server that is behind for `peer_link_down` or
-  `host_unreachable` is due at once (a busy host's `not_before` holds), its count kept; at most one such retry until a
-  scheduled attempt has run (`wake_used`), so a flapping link costs at most twice the normal schedule.
+  cleared with the journal observer; the only link-up hook for opaque copies): first, every copy on that server not
+  being delivered and not waiting on a person gets a replay check (`check_at`: a `PublishBackend::check` job,
+  `publisher::check`, slice F "Replay detection") that runs before any delivery of it; a `host_chain_rolled_back` or
+  `host_chain_diverged` verdict stops it as a failed reason does (`needs_person`, the count up, no next attempt).
+  Then each copy on that server that is behind for `peer_link_down` or `host_unreachable` is due at once (a busy
+  host's `not_before` holds), its count kept; at most one such retry until a scheduled attempt has run (`wake_used`),
+  so a flapping link costs at most twice the normal deliveries (and one check per link-up).
   The loop otherwise sleeps until the next due time; the accepted rows are read at start, on `linksChanged()` (an
   offer accepted on the core, `answerReceived`) and every 5 min. Idle sequencing cost: `ChangeLog::sequence()` with
   nothing pending is one statement in one transaction (the revision row by key plus `EXISTS` on the pending rows'
@@ -286,7 +287,8 @@ each copy without anyone syncing.
   delivery ends, then the chain and the link run once more. `wait`: until a delivery that started after the call
   ended (or the chain was refused, or the service stopped). The CLI waits; ws does not.
 - **Injected** (`PublishService(backend, clock, random, runner, policy)`): `PublishBackend` (the daemon's
-  `databaseBackend()`: `OpaqueLinks`, `publisher::publishChain|deliver|markPublishing`, `OpaqueLinkPublish::schedule`),
+  `databaseBackend()`: `OpaqueLinks`, `publisher::publishChain|deliver|check|markPublishing`,
+  `OpaqueLinkPublish::schedule`),
   the clock (seconds), jitter, the runner. Tests drive `tick()` by hand; only the running daemon instance sets the
   journal observer; `setActiveForTesting` routes `ops::opaque_mirrors::sync` to a test instance.
 - **Health:** `system.storage.opaque_copy_behind` (`.claude/context/health-findings.md`): failed copies at once as an
@@ -301,11 +303,97 @@ each copy without anyone syncing.
   over everything sent; a key rotation published once though not journaled; the journal sequenced only while there
   are copies); `SqlDeployerHistoryDb.OpaquePublisherRetryMigration188IsAdditiveAndIdempotent`.
 
+## Replay detection (#554 slice F, `mirror/opaque/Replay.hpp`)
+
+- **The record** (migration 189): `opaque_link_publish.head_hash`, the BLAKE2b of the generation the core recorded as
+  the copy's head (`head_generation`), set whenever the publisher records a head (committed, a replay answer, a
+  reconcile). The row outlives the vault (the link row keeps `vault_uid`; `vault_id` goes NULL on deletion).
+- **The rule** (`replay::check`, pure): the host's retained chain (`peer.opaque.generations`) must be consecutive, each
+  naming its predecessor's hash as parent; against the record, no head (or one older than the recorded generation) is
+  `host_chain_rolled_back`, another hash at the recorded generation (or a first retained generation that does not follow
+  a pruned recorded one) `host_chain_diverged`; any generation the core's chain still keeps with another hash is
+  `host_chain_diverged` (the slice E name, kept). The host can't forge a generation (sealed under the vault's keys, its
+  epoch inside), so this catches a copy serving an older state or another chain.
+- **Where:** every delivery (`Delivery::checkHost` before anything is sent: a reconciled link asks the generations
+  once more; the service's deliveries and a manual sync go through it), `publisher::check(link)` alone (no byte sent),
+  which the publisher service runs for each copy of a linked server when its link comes up, before any of them is
+  delivered (its link-up observer, "The publisher service"; there is no other link-up hook), and a recovery over the
+  link (`recover::choose`). A verdict is a failure that needs a person: not in `publisher::retried()`, so the link is
+  `failed` with the reason (the status, `vh mirror opaque info`, the console's publish line show it), the service stops
+  it until a manual sync, and `system.storage.opaque_copy_behind` is raised at once; the recorded head is kept;
+  nothing is sent, deleted or recorded on either side. A manual sync checks again and stays failed while the host's
+  chain is wrong (the copy must be fixed or replaced: removal and re-seeding are slice G).
+- **After total loss** this server has no record: see Recovery's limits.
+
+## Recovery (#554 slice F, `mirror/opaque/Recover.hpp`, `ops::vault_recover` `Request::opaque`)
+
+A vault comes back from its opaque copy as a **local vault** on this server. No new cryptography, format or key handling:
+the bucket recovery's planner (`vault::recover::plan`, D1 proofs, salvage rule, step-up, refusals) runs unchanged over
+`CopyStore`, an `ObjectStore` that shows the chosen generation as a bucket's root (`.vaulthalla/root`), its segments
+(`.vaulthalla/seg/<sid>` = object id) and the copy's recovery envelopes (`.vaulthalla/key/<kid>`: every held object of at
+most 1024 bytes is read and kept when `kev1::kid(bytes)` is its id). `o/` lists nothing (content is addressed by
+generation, not file uid): the recovery checks content against the manifest itself.
+
+- **Sources** (`recover::Source`): **the link** (`linkSource`: a core row, `linked`, peer linked, up, hello names
+  `opaque_copy`; `peer.opaque.generations|objects` through the wire choke point, no new members; bytes by the lane's
+  GET via `publisher::laneTo`, an Interactive transfer slot, resumed up to 3 times, BLAKE2b and size checked as they
+  arrive). The host serves only the pinned key owner, unchanged, so this works while this server is that owner (vault
+  lost, server not); a host that answers `not_found` is reported `opaque_not_linked` (re-binding a rebuilt server is
+  slice G). **A dump** (`DumpReader`: ustar fed in order, each member written to staging and hashed as it goes, the index
+  read last and every member checked against it; damaged or unlisted members are not used; bounded index 256 MiB).
+- **Staging** (`Staging`): `<backing root>/.opaque-recover-<random>/{objects,manifests,tree}`, one recovery at a time
+  per process (`opaque_recovery_running`), leftovers swept by the next. Everything is downloaded and authenticated
+  there before anything is written.
+- **The flow** (`recoverFromCopy`): authorize (`requireKeyMaterialAccess` as for a bucket: agents and the console
+  refused; the link source super admins only; owner/name like `create`; step-up `vault.recover:opaque:<link|dump>`) →
+  `vault_uid_exists` → `choose` (replay check against the link's record, then the generation: `--generation`, default
+  the head; `opaque_copy_empty`, `opaque_generation_not_held`) → the kit's (and a cloud's) checkpoint stripped: it is a
+  position on the bucket chain (`remote_manifest_state`), never the opaque chain → `plan` (a read the loader fell back
+  from is rethrown: `CopyStore::rethrowIfFailed`; blind or any plan issue is `opaque_manifest_damaged`) →
+  `verifyManifest` (epoch = generation, every segment present and as pinned) → `contentFiles`/`missing` before any
+  content is downloaded: any file whose object the copy lacks (or holds damaged) refuses with
+  `opaque_generation_incomplete` (`opaque_object_damaged` when damaged), the count and the first 20 paths (readable
+  here: the manifest is decrypted on the owner's node); a generation ≤ `incomplete_through` likewise → dry run returns
+  the report here → salvage consent as for a bucket → free space → `prepare` (each object staged, size and BLAKE2b
+  checked, `vault::content::verifyFile` against vault uid, file uid, generation, key version and size; moved into the
+  backing tree under fresh aliases; empty files created; relative symlinks made) → `place` (one rename of the tree to
+  `<backing root>/<mount_point>`) → `Recover::apply` with `Target::Local` and the aliases (rows: vault type local, sync +
+  fsync, the tree, keys, grants, envelopes; no S3 binding, index, versions, trash or bucket chain position); a failed
+  apply takes the tree back out (`unplace`) → audit `vault.recover` (source, generation, link) → reinstate, salvage.
+- **Same server, link source:** this server's own attestation never proves a key (D1, `SelfAttested`), so a recovery
+  over the link on the server that published it is a salvage (`--salvage --confirm-name`), as for a bucket.
+- **Report** (`VaultRecoverResult.opaque`, model `VaultRecoverOpaque`): source, link, generation, head,
+  oldest_retained, recorded_generation, incomplete_through, missing {count, damaged, paths}, history `not_included`;
+  `restored` adds empty_files, bytes, plaintext_bytes. Freshness `verified` with a record whose check passed, else
+  `unverified` with the limit below.
+- **Surfaces:** CLI `vh vault recover --from-copy <link> | --from-dump <archive> [--generation N]` with `--kit`/`--export`
+  (the existing recover verb: same material bundle, permissions, step-up, dry run, `--into`, salvage confirmation and
+  output; MCP already excludes it). The dump is a put transfer (`transfer::planLocal` knows `vault recover --from-dump`,
+  `recover_cli::receiveDump` feeds each data frame to the reader) beside the attached kit. ws `vault.recover` takes
+  `opaque_link` and `generation` instead of `api_key_id`/`bucket` (a dump has no ws lane, as the dump itself).
+- **Limits:** after total loss (a dump, or a link whose records are gone) nothing records what the copy held last, so a
+  copy that serves an older generation it still retains can't be told from its newest one (freshness unverified; the
+  report and the usage say so). A rollback past this server's record is caught only while the record exists. The
+  recovered vault starts a new opaque chain: it is not bound back to the link (re-binding and adoption are slice G).
+  Version history is not in a copy. One recovery from a copy at a time per process.
+
+Tests: `OpaqueReplay.*` (DB-free, `test_opaque_replay.cpp`), `OpaqueRecoverDbTest.*` (`test_opaque_recover_db.cpp`, the
+publisher suite's single-database setup: acceptance 2 from a dump after total loss (another node: canonical) and over
+the link (same server: salvage), by every file's content hash and the tree; acceptance 3: an older head, another hash, a
+broken parent (publisher, `check` and recovery), tampered bytes (hash, then VHF1), a missing object (head, an older
+generation, `incomplete_through`), truncated and malformed archives and a damaged member; an interrupted recovery, an
+existing uid or name, a wrong seed, an unaccepted copy, the link down, an agent; the CLI from the link and a dump
+streamed over a socketpair; after every test the capture check), `SqlDeployerHistoryDb.OpaqueRecoverMigration189*`,
+`ContractModels.VaultKeys`; through the service: `OpaquePublishServiceTest.ALinkComingUp*` and
+`.AManualSyncOfACopyThatRolledBack*` (fakes: the check before any delivery, a rolled-back or diverged host stopped for
+a person, a manual sync that stays failed) and `OpaquePublisherDbTest.TheServiceChecksACopyForReplay*` (the database
+backend: the row failed, the record kept, nothing sent, the finding at once, a manual sync still failed).
+
 ## Not built (later slices of #554)
 
-Recovery and replay detection, the chain check on link-up (F), removing an
-accepted copy, link teardown, adoption after a re-pair, vault deletion's remove-or-keep (G), the console's offer dialog
-and user guide (H).
+Removing an accepted copy, link teardown, adoption after a re-pair (re-binding a copy to a rebuilt server, or a
+recovered vault to its copy), resolving a copy that rolled back or diverged, vault deletion's remove-or-keep (G), the
+console's offer and recovery dialogs and user guide (H).
 
 ## Known limits
 

@@ -82,7 +82,8 @@ inline std::string lower(std::string_view s) {
                       "[--dry-run]  (or --vault-uid <uid> --from-cloud)";
         else if (p.bundle.empty())
             p.error = "usage: vh vault recover --api-key <key> --bucket <bucket> --kit <kit.json|-> [--export "
-                      "<keys.json|->] [--into <name>] [--dry-run]  (or --vault-uid <uid> --from-cloud)";
+                      "<keys.json|->] [--into <name>] [--dry-run]  (or --vault-uid <uid> --from-cloud; or --from-copy "
+                      "<link> | --from-dump <archive> with --kit/--export)";
         return p;
     }
     // `vh vault read-grant recipient add --key-file <path|->`: the recipient's public key.

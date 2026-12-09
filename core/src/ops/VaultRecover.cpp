@@ -18,6 +18,7 @@
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
+#include "ops/PeerPolicy.hpp"
 #include "ops/Vaults.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
@@ -36,9 +37,11 @@
 #include "vault/RecoveryEnvelopes.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <sodium.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <mutex>
 #include <set>
 
@@ -198,19 +201,9 @@ void setEngineHookForTesting(EngineHook hook) {
     vault_recover_detail::engineHook = std::move(hook);
 }
 
-Result recover(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
-    using namespace vault_recover_detail;
-    vault_keys::requireKeyMaterialAccess(actor, channel, "recover_requires_device");
-    if (!req.kit && !req.exported)
-        throw Invalid("a restore needs customer recovery material: a recovery kit (--kit) and/or a key export (--export)");
-    if (req.api_key_id == 0) throw Invalid("api key is required");
-    if (req.bucket.empty()) throw Invalid("bucket is required");
-    const auto ownerId = req.owner_id.value_or(actor->id);
-    // The name is known once the manifest is read; everything else create() would check is checked first.
-    vaults::requireCanRecoverInto(actor, ownerId, req.api_key_id, req.bucket, req.into);
-    // #361: key material is unwrapped here, bound to the bucket; the host CLI is exempt by design.
-    auth::stepup::require(auth::stepup::Family::Keys, "vault.recover:" + req.bucket);
+namespace vault_recover_detail {
 
+rec::Material materialOf(const Request& req) {
     rec::Material material;
     if (req.kit) {
         try {
@@ -227,6 +220,261 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
         }
     }
     material.checkpoint = req.checkpoint;
+    return material;
+}
+
+void requireUidFree(const crypto::id::ObjectUid& uid, const bool join) {
+    // A vault uid is unique on a server: a second copy is refused.
+    if (const auto held = db::Transactions::exec("vault_recover uid", [&](pqxx::work& txn) {
+            return txn.exec("SELECT id FROM vault WHERE uid = $1::uuid", pqxx::params{crypto::id::toUuid(uid)});
+        });
+        !held.empty())
+        throw Refused("vault_uid_exists",
+                      fmt::format("this server already holds vault {} (vault {}); a {} would make a second copy of it",
+                                  mf::uidText(uid), held[0][0].as<unsigned int>(), join ? "join" : "restore"));
+}
+
+// What the plan's key versions allow: canonical, or salvage of what unproven versions decrypt, and the files no
+// material can open (left out).
+struct Decision {
+    std::vector<uint32_t> blocking, salvageable, unrecoverable;
+    bool salvage{false};
+    std::set<std::string> skip;
+};
+
+Decision decide(const rec::Plan& plan) {
+    Decision d;
+    d.blocking = plan.blocking();
+    d.salvageable = plan.salvageable();
+    for (const auto v : d.blocking)
+        if (std::ranges::find(d.salvageable, v) == d.salvageable.end()) d.unrecoverable.push_back(v);
+    d.salvage = !d.blocking.empty();
+    for (const auto& e : plan.content.entries)
+        if (e.kind == mf::EntryKind::File && !e.trashed && e.key_version &&
+            std::ranges::find(d.unrecoverable, *e.key_version) != d.unrecoverable.end())
+            d.skip.insert(e.uid);
+    return d;
+}
+
+// The refusal without --salvage, and the confirmation it then needs (by typing the vault's name). `from` names the
+// source ("bucket 'x'", "its opaque copy").
+void requireSalvageConsent(const Request& req, const Result& result, const rec::Plan& plan, const Decision& d,
+                           const std::string& from) {
+    if (!d.salvage) return;
+    if (!req.salvage)
+        throw Refused("salvage_required",
+                      fmt::format("vault '{}' can't be restored canonically: key version(s) {} are not proven by an "
+                                  "attestation key your material pins (or no material holds them). Nothing was written. "
+                                  "--dry-run shows why per version; --salvage re-encrypts what the supplied keys decrypt "
+                                  "under a fresh key this node creates (the supplied keys are never stored){}",
+                                  result.vault_name, versionList(d.blocking),
+                                  d.unrecoverable.empty() ? ""
+                                                          : fmt::format("; version(s) {} can't be salvaged either: {} "
+                                                                        "file(s) sealed under them stay unrecoverable",
+                                                                        versionList(d.unrecoverable), d.skip.size())));
+    if (!req.confirm_name || *req.confirm_name != result.vault_name)
+        throw NeedsConfirmation(
+            RECOVER_SALVAGE,
+            fmt::format("Restoring vault '{}' from {} with salvage creates a fresh key on this node and "
+                        "re-encrypts every file sealed under key version(s) {} that the supplied key decrypts; the "
+                        "supplied keys are never stored. Canonical versions: {}. {} file(s) sealed under version(s) {} "
+                        "are unrecoverable. Confirm by typing the vault's name.",
+                        result.vault_name, from, versionList(d.salvageable), versionList(plan.canonical()),
+                        d.skip.size(), versionList(d.unrecoverable)));
+}
+
+// The key rows (sealed under this host's vault master, attested by this node, their proven origin), the fresh salvage
+// key's when salvaging, the recovery grants this node can re-enroll and their envelope rows. Computed before the
+// transaction (sealing and signing read the database).
+crypto::SecretKeyPtr keysInto(db::query::vault::RecoverInput& in, const rec::Plan& plan, const rec::Material& material,
+                              const Decision& d, const unsigned int actorId, uint32_t& freshVersion) {
+    const vault::master::Writer writer(true);
+    crypto::SecretKeyPtr freshKey;
+    if (d.salvage) {
+        uint32_t base = plan.highest_seen;
+        for (const auto v : plan.canonical()) base = std::max(base, v);
+        freshVersion = base + 1;
+        freshKey = crypto::SecretKey::random();
+    }
+    const auto canonical = plan.canonical();
+    for (const auto v : canonical) {
+        const auto* vp = plan.version(v);
+        db::query::vault::RecoverKeyRow row;
+        row.version = v;
+        row.current = !d.salvage && vp->current;
+        const auto wrapped = writer.wrap(vp->key->bytes());
+        row.encrypted_key = wrapped.encrypted_key;
+        row.iv = wrapped.iv;
+        row.master_version = wrapped.master_version;
+        row.provenance = vault::attestation::provenanceOf(in.vault_id, v, vp->key->bytes());
+        row.created_at = vp->created_at;
+        row.retired_at = vp->retired_at;
+        row.rotation_pending = !row.current && vp->needed;
+        const auto& ev = *vp->proof.evidence;
+        row.origin = db::query::vault::RecoverKeyRow::Origin{
+            .node_id = ev.node_id,
+            .vault_id = ev.vault_id,
+            .key_check = vault::keyCheck(vp->key->bytes(), static_cast<unsigned>(ev.vault_id), v),
+            .attestation_key_id = ev.attestation->key_id,
+            .attestation_public_key = vp->proof.anchor->public_key,
+            .attestation = ev.attestation->signature,
+            .anchor = vp->proof.anchor->source};
+        in.keys.push_back(std::move(row));
+    }
+    if (d.salvage) {
+        db::query::vault::RecoverKeyRow row;
+        row.version = freshVersion;
+        row.current = true;
+        const auto wrapped = writer.wrap(freshKey->bytes());
+        row.encrypted_key = wrapped.encrypted_key;
+        row.iv = wrapped.iv;
+        row.master_version = wrapped.master_version;
+        row.provenance = vault::attestation::provenanceOf(in.vault_id, freshVersion, freshKey->bytes());
+        in.keys.push_back(std::move(row));
+        in.salvage = db::query::vault::RecoverInput::Salvage{
+            .versions = d.salvageable, .new_version = freshVersion, .started_by = actorId};
+    }
+    if (in.keys.empty()) throw Conflict("nothing to restore: no key version of the vault can be recovered");
+
+    in.grants = grantsOf(plan, material);
+    std::map<std::string, std::string> grantByRecipient;
+    for (const auto& g : in.grants)
+        if (!g.revoked_at) grantByRecipient[g.recipient_id] = g.grant_id;
+    for (const auto& g : in.grants) grantByRecipient.try_emplace(g.recipient_id, g.grant_id);
+    for (const auto& [kid, rv] : plan.envelope_index) {
+        if (std::ranges::find(canonical, rv.second) == canonical.end()) continue;
+        if (const auto g = grantByRecipient.find(rv.first); g != grantByRecipient.end())
+            in.envelopes.push_back({g->second, rv.second, kid});
+    }
+    return freshKey;
+}
+
+void inodesInto(db::query::vault::RecoverInput& in) {
+    if (const auto cache = runtime::Deps::get().fsCache)
+        in.inode_for = [cache, mount = in.mount_point](const std::string& fuseName,
+                                                       const std::string& vaultPath) -> std::optional<uint64_t> {
+            const vh::fs::model::Path paths(vh::fs::model::makeAbsolute(fuseName), mount);
+            return cache->assignInode(paths.absRelToAbsRel(vaultPath, vh::fs::model::PathType::VAULT_ROOT,
+                                                           vh::fs::model::PathType::FUSE_ROOT));
+        };
+}
+
+void writeFreshEnvelopes(const uint32_t vaultId, const uint32_t freshVersion, const crypto::SecretKeyPtr& freshKey) {
+    // The fresh key's envelopes before anything is sealed under it (the next pass writes whatever is still missing).
+    if (!freshKey) return;
+    try {
+        (void)vault::envelopes::writeFor(vaultId, freshVersion, *freshKey);
+    } catch (const std::exception& e) {
+        log::Registry::crypto()->warn("[ops::vault_recover] vault {}: the fresh key's recovery envelopes were not "
+                                      "written yet ({}); the next sync pass writes them", vaultId, e.what());
+    }
+}
+
+// Starts the restored vault's engine (the test hook sees it) and runs a confirmed salvage. False when it doesn't start
+// (result.note says why).
+bool startAndSalvage(const Actor& actor, Result& result, const rec::Plan& plan, const Decision& d,
+                     const uint32_t vaultId, const vault_keys::Channel channel, std::shared_ptr<storage::Engine>& engine) {
+    try {
+        (void)runtime::Deps::get().storageManager->reinstateVault(vaultId);
+        engine = runtime::Deps::get().storageManager->getEngine(vaultId);
+    } catch (const std::exception& e) {
+        result.note = std::string("the vault was restored, but it does not start yet: ") + e.what();
+        return false;
+    }
+    EngineHook hook;
+    {
+        std::scoped_lock lock(seamMutex);
+        hook = engineHook;
+    }
+    if (hook && engine) hook(engine);
+    result.key_available = engine != nullptr;
+
+    if (d.salvage && !d.salvageable.empty()) {
+        std::map<unsigned int, crypto::SecretKeyPtr> supplied;
+        for (const auto v : d.salvageable) supplied[v] = plan.version(v)->key;
+        try {
+            result.salvage = vault_keys::salvageRecoveredVault(actor, vaultId, std::move(supplied), channel);
+        } catch (const std::exception& e) {
+            result.note = std::string("the vault was restored, but its salvage pass did not run: ") + e.what() +
+                          "; run vh vault keys import with --salvage and the key export to resume it";
+        }
+    }
+    return true;
+}
+
+void auditRecovery(const Actor& actor, const Request& req, const Result& result, const rec::Plan& plan,
+                   const Decision& d, const uint32_t vaultId, const uint32_t freshVersion,
+                   const vault_keys::Channel channel, nlohmann::json details, const std::string& from) {
+    details["mode"] = result.mode;
+    details["canonical"] = versionList(plan.canonical());
+    details["salvage"] = versionList(d.salvageable);
+    details["blind"] = plan.blind;
+    details["freshness"] = std::string(mf::to_string(plan.freshness));
+    details["channel"] = channel == Channel::Device ? "device" : "cli";
+    details["join"] = req.join;
+    vh::audit::record({.action = req.join ? "vault.join" : "vault.recover", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = vaultId, .details = std::move(details)},
+                      fmt::format("[ops::vault_recover] {} restored vault {} from {} through {}: key version(s) "
+                                  "{} recovered (attested by the original node, verified with the customer's pinned "
+                                  "keys){}", actor->name(), vaultId, from, channel == Channel::Device ? "a paired device" : "the CLI",
+                                  versionList(plan.canonical()),
+                                  d.salvage ? fmt::format(", version(s) {} salvaged into fresh version {}",
+                                                          versionList(d.salvageable), freshVersion)
+                                            : ""),
+                      spdlog::level::warn);
+}
+
+void requireMaterial(const Request& req) {
+    if (!req.kit && !req.exported)
+        throw Invalid("a restore needs customer recovery material: a recovery kit (--kit) and/or a key export (--export)");
+}
+
+std::string opaqueStepUp(const Request& req) {
+    return "vault.recover:opaque:" + (req.opaque && req.opaque->link ? *req.opaque->link : std::string("dump"));
+}
+
+Result recoverFromCopy(const Actor& actor, const Request& req, vault_keys::Channel channel);
+
+}  // namespace vault_recover_detail
+
+void authorizeOpaque(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
+    using namespace vault_recover_detail;
+    vault_keys::requireKeyMaterialAccess(actor, channel, "recover_requires_device");
+    requireMaterial(req);
+    if (!req.opaque) throw Invalid("not a recovery from an opaque copy");
+    if (req.opaque->link && req.opaque->source) throw Invalid("a recovery reads the link or a dump, not both");
+    if (req.api_key_id != 0 || !req.bucket.empty())
+        throw Invalid("a recovery from an opaque copy reads no bucket: --api-key and --bucket are for a bucket");
+    if (req.join) throw Invalid("a join adds a writer to a bucket's vault; an opaque copy is restored, never joined");
+    if (req.accept_rollback)
+        throw Invalid("--accept-rollback answers a kit's checkpoint, which describes a bucket's chain; a copy is "
+                      "checked against this server's own record of it");
+    // Reading another server's copy over the link is this server's own act: super admins (as accepting a copy is).
+    if (req.opaque->link) {
+        peer_policy::requirePerson(actor, "recover a vault from its opaque copy");
+        if (!actor->isSuperAdmin())
+            throw Denied(peer_policy::refusalFor(actor, "this is for super admins of this server",
+                                                 "recover a vault from its opaque copy"));
+    }
+    vaults::requireCanRecoverLocalInto(actor, req.owner_id.value_or(actor->id), req.into);
+    // #361: key material is unwrapped here, bound to the copy; the host CLI is exempt by design.
+    auth::stepup::require(auth::stepup::Family::Keys, opaqueStepUp(req));
+}
+
+Result recover(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
+    using namespace vault_recover_detail;
+    if (req.opaque) return recoverFromCopy(actor, req, channel);
+    vault_keys::requireKeyMaterialAccess(actor, channel, "recover_requires_device");
+    requireMaterial(req);
+    if (req.api_key_id == 0) throw Invalid("api key is required");
+    if (req.bucket.empty()) throw Invalid("bucket is required");
+    const auto ownerId = req.owner_id.value_or(actor->id);
+    // The name is known once the manifest is read; everything else create() would check is checked first.
+    vaults::requireCanRecoverInto(actor, ownerId, req.api_key_id, req.bucket, req.into);
+    // #361: key material is unwrapped here, bound to the bucket; the host CLI is exempt by design.
+    auth::stepup::require(auth::stepup::Family::Keys, "vault.recover:" + req.bucket);
+
+    auto material = materialOf(req);
     rec::Options options;
     options.accept_rollback = req.accept_rollback;
     options.self_keys = selfKeys();
@@ -249,15 +497,7 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
                        "); check the API key and bucket, then try again");
     }
 
-    // The bucket's vault is held here already (a vault uid is unique on a server): a second copy is refused.
-    if (const auto held = db::Transactions::exec("vault_recover uid", [&](pqxx::work& txn) {
-            return txn.exec("SELECT id FROM vault WHERE uid = $1::uuid", pqxx::params{crypto::id::toUuid(plan.vault_uid)});
-        });
-        !held.empty())
-        throw Refused("vault_uid_exists",
-                      fmt::format("this server already holds vault {} (vault {}); a {} would make a second copy of it",
-                                  mf::uidText(plan.vault_uid), held[0][0].as<unsigned int>(),
-                                  req.join ? "join" : "restore"));
+    requireUidFree(plan.vault_uid, req.join);
     if (req.join) requireJoinable(plan, material, req);
     else if (plan.writers && plan.writers->size() > 1 && !req.dry_run)
         log::Registry::crypto()->warn("[ops::vault_recover] the restored vault's root names {} writers: this restore "
@@ -271,50 +511,19 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
     if (req.join) result.report["join"] = {{"writers", plan.writers.value_or(std::vector<std::string>{})}};
     vaults::requireCanRecoverInto(actor, ownerId, req.api_key_id, req.bucket, result.vault_name);
 
-    const auto blocking = plan.blocking();
-    const auto salvageable = plan.salvageable();
-    std::vector<uint32_t> unrecoverable;
-    for (const auto v : blocking)
-        if (std::ranges::find(salvageable, v) == salvageable.end()) unrecoverable.push_back(v);
-    const bool salvage = !blocking.empty();
-    result.mode = salvage ? "salvage" : "canonical";
+    const auto d = decide(plan);
+    result.mode = d.salvage ? "salvage" : "canonical";
     result.report["mode"] = result.mode;
-
-    // Files sealed under a version nothing holds (or a refused key) can't be read or salvaged: left out, reported.
-    std::set<std::string> skip;
-    for (const auto& e : plan.content.entries)
-        if (e.kind == mf::EntryKind::File && !e.trashed && e.key_version &&
-            std::ranges::find(unrecoverable, *e.key_version) != unrecoverable.end())
-            skip.insert(e.uid);
-    result.report["unrecoverable_files"] = skip.size();
+    result.report["unrecoverable_files"] = d.skip.size();
 
     if (req.dry_run) {
-        result.note = salvage ? fmt::format("a restore would need salvage for key version(s) {} ({} unrecoverable); "
-                                            "nothing was written", versionList(blocking), versionList(unrecoverable))
-                              : std::string("a restore would recover every needed key version canonically; nothing was "
-                                            "written");
+        result.note = d.salvage ? fmt::format("a restore would need salvage for key version(s) {} ({} unrecoverable); "
+                                              "nothing was written", versionList(d.blocking), versionList(d.unrecoverable))
+                                : std::string("a restore would recover every needed key version canonically; nothing was "
+                                              "written");
         return result;
     }
-    if (salvage && !req.salvage)
-        throw Refused("salvage_required",
-                      fmt::format("vault '{}' can't be restored canonically: key version(s) {} are not proven by an "
-                                  "attestation key your material pins (or no material holds them). Nothing was written. "
-                                  "--dry-run shows why per version; --salvage re-encrypts what the supplied keys decrypt "
-                                  "under a fresh key this node creates (the supplied keys are never stored){}",
-                                  result.vault_name, versionList(blocking),
-                                  unrecoverable.empty() ? ""
-                                                        : fmt::format("; version(s) {} can't be salvaged either: {} "
-                                                                      "file(s) sealed under them stay unrecoverable",
-                                                                      versionList(unrecoverable), skip.size())));
-    if (salvage && (!req.confirm_name || *req.confirm_name != result.vault_name))
-        throw NeedsConfirmation(
-            RECOVER_SALVAGE,
-            fmt::format("Restoring vault '{}' from bucket '{}' with salvage creates a fresh key on this node and "
-                        "re-encrypts every file sealed under key version(s) {} that the supplied key decrypts; the "
-                        "supplied keys are never stored. Canonical versions: {}. {} file(s) sealed under version(s) {} "
-                        "are unrecoverable. Confirm by typing the vault's name.",
-                        result.vault_name, req.bucket, versionList(salvageable), versionList(plan.canonical()),
-                        skip.size(), versionList(unrecoverable)));
+    requireSalvageConsent(req, result, plan, d, "bucket '" + req.bucket + "'");
 
     // ---- the key rows, computed before the transaction (sealing and signing read the database)
     const auto vaultId = db::query::vault::Recover::reserveVaultId();
@@ -328,15 +537,9 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
     in.mount_point = crypto::id::Generator({.namespace_token = result.vault_name}).generate();
     in.content = &plan.content;
     in.root_uid = plan.root_uid;
-    in.skip_uids = skip;
+    in.skip_uids = d.skip;
     in.created_by = ownerId;
-    if (const auto cache = runtime::Deps::get().fsCache)
-        in.inode_for = [cache, mount = in.mount_point](const std::string& fuseName,
-                                                       const std::string& vaultPath) -> std::optional<uint64_t> {
-            const vh::fs::model::Path paths(vh::fs::model::makeAbsolute(fuseName), mount);
-            return cache->assignInode(paths.absRelToAbsRel(vaultPath, vh::fs::model::PathType::VAULT_ROOT,
-                                                           vh::fs::model::PathType::FUSE_ROOT));
-        };
+    inodesInto(in);
     if (plan.content.vault && plan.content.vault->quota_bytes) in.quota = *plan.content.vault->quota_bytes;
     in.description = "Recovered from bucket " + req.bucket;
     in.epoch = plan.epoch;
@@ -349,65 +552,8 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
         in.join_node = db::query::device::Devices::nodeId();
     }
 
-    const vault::master::Writer writer(true);
     uint32_t freshVersion = 0;
-    crypto::SecretKeyPtr freshKey;
-    if (salvage) {
-        uint32_t base = plan.highest_seen;
-        for (const auto v : plan.canonical()) base = std::max(base, v);
-        freshVersion = base + 1;
-        freshKey = crypto::SecretKey::random();
-    }
-    const auto canonical = plan.canonical();
-    for (const auto v : canonical) {
-        const auto* vp = plan.version(v);
-        db::query::vault::RecoverKeyRow row;
-        row.version = v;
-        row.current = !salvage && vp->current;
-        const auto wrapped = writer.wrap(vp->key->bytes());
-        row.encrypted_key = wrapped.encrypted_key;
-        row.iv = wrapped.iv;
-        row.master_version = wrapped.master_version;
-        row.provenance = vault::attestation::provenanceOf(vaultId, v, vp->key->bytes());
-        row.created_at = vp->created_at;
-        row.retired_at = vp->retired_at;
-        row.rotation_pending = !row.current && vp->needed;
-        const auto& ev = *vp->proof.evidence;
-        row.origin = db::query::vault::RecoverKeyRow::Origin{
-            .node_id = ev.node_id,
-            .vault_id = ev.vault_id,
-            .key_check = vault::keyCheck(vp->key->bytes(), static_cast<unsigned>(ev.vault_id), v),
-            .attestation_key_id = ev.attestation->key_id,
-            .attestation_public_key = vp->proof.anchor->public_key,
-            .attestation = ev.attestation->signature,
-            .anchor = vp->proof.anchor->source};
-        in.keys.push_back(std::move(row));
-    }
-    if (salvage) {
-        db::query::vault::RecoverKeyRow row;
-        row.version = freshVersion;
-        row.current = true;
-        const auto wrapped = writer.wrap(freshKey->bytes());
-        row.encrypted_key = wrapped.encrypted_key;
-        row.iv = wrapped.iv;
-        row.master_version = wrapped.master_version;
-        row.provenance = vault::attestation::provenanceOf(vaultId, freshVersion, freshKey->bytes());
-        in.keys.push_back(std::move(row));
-        in.salvage = db::query::vault::RecoverInput::Salvage{
-            .versions = salvageable, .new_version = freshVersion, .started_by = actor->id};
-    }
-    if (in.keys.empty()) throw Conflict("nothing to restore: no key version of the vault can be recovered");
-
-    in.grants = grantsOf(plan, material);
-    std::map<std::string, std::string> grantByRecipient;
-    for (const auto& g : in.grants)
-        if (!g.revoked_at) grantByRecipient[g.recipient_id] = g.grant_id;
-    for (const auto& g : in.grants) grantByRecipient.try_emplace(g.recipient_id, g.grant_id);
-    for (const auto& [kid, rv] : plan.envelope_index) {
-        if (std::ranges::find(canonical, rv.second) == canonical.end()) continue;
-        if (const auto g = grantByRecipient.find(rv.first); g != grantByRecipient.end())
-            in.envelopes.push_back({g->second, rv.second, kid});
-    }
+    const auto freshKey = keysInto(in, plan, material, d, actor->id, freshVersion);
     if (plan.epoch) {
         // The sids of the loaded root (garbage collection keeps them while it is one of the last three).
         if (const auto root = store->get(std::string(mf::kRootKey), plan.root_version_id); root && plan.root_sha256)
@@ -432,33 +578,11 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
                                  {"index_rows", written.index_rows}, {"provider_versions", written.provider_versions},
                                  {"snapshots", written.snapshots}, {"snapshot_members", written.snapshot_members},
                                  {"left_out", written.skipped}, {"notes", written.notes}};
-    if (salvage) result.report["restored"]["fresh_version"] = freshVersion;
+    if (d.salvage) result.report["restored"]["fresh_version"] = freshVersion;
 
-    vh::audit::record({.action = req.join ? "vault.join" : "vault.recover", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
-                       .actor = actor->name(), .vault_id = vaultId,
-                       .details = {{"mode", result.mode}, {"canonical", versionList(canonical)},
-                                   {"salvage", versionList(salvageable)}, {"blind", plan.blind},
-                                   {"freshness", std::string(mf::to_string(plan.freshness))},
-                                   {"channel", channel == Channel::Device ? "device" : "cli"},
-                                   {"join", req.join}}},
-                      fmt::format("[ops::vault_recover] {} restored vault {} from its bucket through {}: key version(s) "
-                                  "{} recovered (attested by the original node, verified with the customer's pinned "
-                                  "keys){}", actor->name(), vaultId, channel == Channel::Device ? "a paired device" : "the CLI",
-                                  versionList(canonical),
-                                  salvage ? fmt::format(", version(s) {} salvaged into fresh version {}",
-                                                        versionList(salvageable), freshVersion)
-                                          : ""),
-                      spdlog::level::warn);
-
-    // The fresh key's envelopes before anything is sealed under it (the next pass writes whatever is still missing).
-    if (salvage && freshKey) {
-        try {
-            (void)vault::envelopes::writeFor(vaultId, freshVersion, *freshKey);
-        } catch (const std::exception& e) {
-            log::Registry::crypto()->warn("[ops::vault_recover] vault {}: the fresh key's recovery envelopes were not "
-                                          "written yet ({}); the next sync pass writes them", vaultId, e.what());
-        }
-    }
+    auditRecovery(actor, req, result, plan, d, vaultId, freshVersion, channel, nlohmann::json::object(),
+                  "its bucket");
+    if (d.salvage) writeFreshEnvelopes(vaultId, freshVersion, freshKey);
 
     // What the bucket can do for the manifest's writes (spec 06 §7), before the vault's first publish uses it. A probe
     // that can't run leaves it to the first sync pass; a bucket without conditional writes still restores (the files
@@ -478,31 +602,7 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
 
     // Start the vault (cache strategy) and publish its first root on top of the loaded one.
     std::shared_ptr<storage::Engine> engine;
-    try {
-        (void)runtime::Deps::get().storageManager->reinstateVault(vaultId);
-        engine = runtime::Deps::get().storageManager->getEngine(vaultId);
-    } catch (const std::exception& e) {
-        result.note = std::string("the vault was restored, but it does not start yet: ") + e.what();
-        return result;
-    }
-    EngineHook hook;
-    {
-        std::scoped_lock lock(seamMutex);
-        hook = engineHook;
-    }
-    if (hook && engine) hook(engine);
-    result.key_available = engine != nullptr;
-
-    if (salvage && !salvageable.empty()) {
-        std::map<unsigned int, crypto::SecretKeyPtr> supplied;
-        for (const auto v : salvageable) supplied[v] = plan.version(v)->key;
-        try {
-            result.salvage = vault_keys::salvageRecoveredVault(actor, vaultId, std::move(supplied), channel);
-        } catch (const std::exception& e) {
-            result.note = std::string("the vault was restored, but its salvage pass did not run: ") + e.what() +
-                          "; run vh vault keys import with --salvage and the key export to resume it";
-        }
-    }
+    if (!startAndSalvage(actor, result, plan, d, vaultId, channel, engine)) return result;
 
     if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine)) {
         try {
@@ -516,6 +616,221 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
     }
     return result;
 }
+
+namespace vault_recover_detail {
+
+// What a copy can't tell after total loss: nothing recorded what was committed there.
+constexpr std::string_view kCopyFreshnessUnverified =
+    "freshness unverified: this server has no record of what was committed to the copy (a recovery kit's checkpoint "
+    "describes a bucket's chain, not the opaque chain), so a copy that serves an older generation it still retains "
+    "can't be told from its latest";
+
+Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
+    namespace oc = mirror::opaque::recover;
+    authorizeOpaque(actor, req, channel);
+    if (!req.opaque->link && !req.opaque->source)
+        throw Invalid("a recovery from an opaque copy names the copy's link or brings its dump");
+    const auto ownerId = req.owner_id.value_or(actor->id);
+    auto material = materialOf(req);
+
+    std::shared_ptr<oc::Source> source = req.opaque->source;
+    if (!source) source = oc::linkSource(*req.opaque->link, nullptr);
+    const auto uid = source->vaultUid();
+    requireUidFree(uid, false);
+    const auto generation = oc::choose(*source, req.opaque->generation);
+    const auto& held = source->held();
+    const auto head = held.generations.back().generation;
+
+    // A kit's (or the cloud's) checkpoint is a position on the vault's bucket chain (remote_manifest_state), never on
+    // its opaque chain: applied here it would refuse every copy of a vault that also has a bucket. The copy is held to
+    // this server's own record of it instead (choose()).
+    if (material.kit)
+        for (auto& v : material.kit->vaults) v.checkpoint.reset();
+    material.checkpoint.reset();
+    rec::Options options;
+    options.self_keys = selfKeys();
+    options.vault_uid = uid;
+
+    oc::CopyStore store(*source, generation);
+    rec::Plan plan;
+    try {
+        plan = rec::plan(store, material, options);
+        store.rethrowIfFailed();   // a read the loader fell back from: never a smaller tree
+    } catch (const rec::Refusal& e) {
+        throw Refused(e.code(), e.what());
+    } catch (const ops::Error&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw Refused(std::string(oc::kManifestDamaged),
+                      std::string("the copy can't be read for a restore (") + e.what() + "); nothing was written");
+    }
+    if (plan.blind)
+        throw Refused(std::string(oc::kManifestDamaged),
+                      fmt::format("manifest generation {} of the copy does not open with the supplied material: "
+                                  "nothing can be restored from it; nothing was written",
+                                  generation));
+    // The manifest must have loaded whole: a fallback (a segment missing or not as pinned) would restore less than the
+    // generation names.
+    if (!plan.issues.empty())
+        throw Refused(std::string(oc::kManifestDamaged),
+                      fmt::format("manifest generation {} is not whole in the copy ({}); nothing was written",
+                                  generation, fmt::join(plan.issues, "; ")));
+    const vl::vaultfmt::vhf1::KeyLookup lookup = [&](const uint32_t v) -> crypto::SecretKeyPtr {
+        const auto* vp = plan.version(v);
+        return vp ? vp->key : nullptr;
+    };
+    oc::verifyManifest(store, uid, lookup, generation);
+    store.rethrowIfFailed();
+
+    const auto recorded = source->recorded();
+    if (recorded.generation) {
+        plan.freshness = mf::Freshness::Verified;
+        plan.freshness_report = fmt::format("verified: the copy's chain holds generation {} this server committed "
+                                            "there, or newer",
+                                            *recorded.generation);
+    } else {
+        plan.freshness_report = std::string(kCopyFreshnessUnverified);
+    }
+
+    Result result;
+    result.dry_run = req.dry_run;
+    result.report = rec::toJson(plan);
+    result.vault_name = req.into.value_or(defaultName(plan));
+    vaults::requireCanRecoverLocalInto(actor, ownerId, result.vault_name);
+    const auto d = decide(plan);
+    result.mode = d.salvage ? "salvage" : "canonical";
+    result.report["mode"] = result.mode;
+    result.report["unrecoverable_files"] = d.skip.size();
+
+    // Before anything is downloaded: the copy holds every object the generation names, and this server did not record
+    // it as sent incomplete.
+    const auto files = oc::contentFiles(plan.content, d.skip);
+    const auto lacking = oc::missing(*source, files);
+    const auto incomplete = source->incompleteThrough();
+    const bool recordedIncomplete = incomplete && generation <= *incomplete;
+    result.report["missing_objects"] = lacking.uids;
+    nlohmann::json opaque{
+        {"source", std::string(source->kind())},
+        {"link", source->linkUid() ? nlohmann::json(*source->linkUid()) : nlohmann::json(nullptr)},
+        {"generation", generation},
+        {"head", head},
+        {"oldest_retained", held.generations.front().generation},
+        {"recorded_generation", recorded.generation ? nlohmann::json(*recorded.generation) : nlohmann::json(nullptr)},
+        {"incomplete_through", incomplete ? nlohmann::json(*incomplete) : nlohmann::json(nullptr)},
+        {"missing", {{"count", lacking.count}, {"damaged", lacking.damaged}, {"paths", lacking.paths}}},
+        {"history", "not_included"}};
+    result.report["opaque"] = opaque;
+
+    const auto incompleteText = [&] {
+        std::string out;
+        if (lacking.count)
+            out = fmt::format("manifest generation {} names {} file(s) whose content the copy does not hold{}: {}{}",
+                              generation, lacking.count,
+                              lacking.damaged ? fmt::format(" ({} of them held damaged)", lacking.damaged) : "",
+                              fmt::join(lacking.paths, ", "),
+                              lacking.count > lacking.paths.size()
+                                  ? fmt::format(" and {} more", lacking.count - lacking.paths.size())
+                                  : "");
+        if (recordedIncomplete)
+            out += fmt::format("{}this server recorded generation {} as sent to the copy incomplete (only generation {} "
+                               "and later are restorable in full)",
+                               out.empty() ? "" : "; ", generation, *incomplete + 1);
+        return out;
+    };
+    if (req.dry_run) {
+        result.note = lacking.count || recordedIncomplete
+                          ? incompleteText() + "; a restore of it would be refused; nothing was written"
+                      : d.salvage ? fmt::format("a restore would need salvage for key version(s) {} ({} unrecoverable); "
+                                                "nothing was written",
+                                                versionList(d.blocking), versionList(d.unrecoverable))
+                                  : std::string("a restore would recover every needed key version canonically and "
+                                                "every file; nothing was written");
+        return result;
+    }
+    if (lacking.count || recordedIncomplete)
+        throw Refused(std::string(lacking.damaged ? oc::kObjectDamaged : oc::kGenerationIncomplete),
+                      incompleteText() + ". Nothing was written; no file is restored empty or left out");
+    requireSalvageConsent(req, result, plan, d, "its opaque copy");
+
+    // Everything downloaded and authenticated, laid out as the vault's backing tree in staging.
+    uint64_t needed = 0;
+    for (const auto& f : files)
+        if (f.object && !std::filesystem::exists(source->staging().objectPath(*f.object)))
+            needed += held.objects.at(*f.object).size;
+    if (needed > 0 && source->staging().available() < needed + needed / 20 + (64ull << 20))
+        throw Refused(std::string(oc::kNoSpace),
+                      fmt::format("the copy's {} byte(s) of content do not fit this server's free space; nothing was "
+                                  "written",
+                                  needed));
+    const oc::KeyOf keyOf = [&](const uint32_t v) -> crypto::SecretKeyPtr {
+        const auto* vp = plan.version(v);
+        return vp ? vp->key : nullptr;
+    };
+    const auto prepared = oc::prepare(*source, plan.content, plan.root_uid, d.skip, keyOf);
+
+    const auto vaultId = db::query::vault::Recover::reserveVaultId();
+    db::query::vault::RecoverInput in;
+    in.target = db::query::vault::RecoverInput::Target::Local;
+    in.aliases = prepared.aliases;
+    in.vault_id = vaultId;
+    in.vault_uid = uid;
+    in.name = result.vault_name;
+    in.owner_id = ownerId;
+    in.mount_point = crypto::id::Generator({.namespace_token = result.vault_name}).generate();
+    in.content = &plan.content;
+    in.root_uid = plan.root_uid;
+    in.skip_uids = d.skip;
+    in.created_by = ownerId;
+    inodesInto(in);
+    if (plan.content.vault && plan.content.vault->quota_bytes) in.quota = *plan.content.vault->quota_bytes;
+    in.description = source->linkUid() ? "Recovered from its opaque copy (link " + *source->linkUid() + ")"
+                                       : std::string("Recovered from a dump of its opaque copy");
+    uint32_t freshVersion = 0;
+    const auto freshKey = keysInto(in, plan, material, d, actor->id, freshVersion);
+
+    // The files appear at once (one rename), then the rows; rows that can't be written take the files back out.
+    oc::place(source->staging(), in.mount_point);
+    db::query::vault::RecoverResult written;
+    try {
+        written = db::query::vault::Recover::apply(in);
+    } catch (...) {
+        oc::unplace(in.mount_point);
+        throw;
+    }
+    result.written = true;
+    result.vault_id = vaultId;
+    result.report["restored"] = {{"vault_id", vaultId},
+                                 {"files", written.files},
+                                 {"folders", written.dirs},
+                                 {"symlinks", written.symlinks},
+                                 {"trashed", written.trashed},
+                                 {"index_rows", written.index_rows},
+                                 {"provider_versions", written.provider_versions},
+                                 {"snapshots", written.snapshots},
+                                 {"snapshot_members", written.snapshot_members},
+                                 {"empty_files", prepared.empty_files},
+                                 {"bytes", prepared.bytes},
+                                 {"plaintext_bytes", prepared.plaintext_bytes},
+                                 {"left_out", written.skipped},
+                                 {"notes", written.notes}};
+    if (d.salvage) result.report["restored"]["fresh_version"] = freshVersion;
+
+    const auto from = source->linkUid() ? "its opaque copy (link " + *source->linkUid() + ")"
+                                        : std::string("a dump of its opaque copy");
+    auditRecovery(actor, req, result, plan, d, vaultId, freshVersion, channel,
+                  {{"source", std::string(source->kind())}, {"generation", generation},
+                   {"link", source->linkUid() ? nlohmann::json(*source->linkUid()) : nlohmann::json(nullptr)}},
+                  from);
+    if (d.salvage) writeFreshEnvelopes(vaultId, freshVersion, freshKey);
+    if (plan.recovery_policy && plan.recovery_policy->account_policy)
+        (void)ops::cloud_keys::offerPolicy(plan.recovery_policy->account_policy->policy,
+                                           plan.recovery_policy->account_policy->signature, "the restored manifest root");
+    std::shared_ptr<storage::Engine> engine;
+    (void)startAndSalvage(actor, result, plan, d, vaultId, channel, engine);
+    return result;
+}
+
+}  // namespace vault_recover_detail
 
 nlohmann::json toJson(const Result& r) {
     nlohmann::json j = r.report;

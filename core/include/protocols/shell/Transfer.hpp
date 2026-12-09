@@ -1,6 +1,7 @@
 #pragma once
 
-// `vh fs get` / `vh fs put`: file bytes over the CLI socket (#229), also `vh mirror save` and `vh vault opaque dump`.
+// `vh fs get` / `vh fs put`: file bytes over the CLI socket (#229), also `vh mirror save`, `vh vault opaque dump` and
+// `vh vault recover --from-dump` (a put).
 // Header-only, so the `vh` client (built from main/cli.cpp alone) and the daemon share one definition of the frames,
 // the limits and the codec.
 //
@@ -172,6 +173,29 @@ namespace detail {
         if (positionals.size() != 2) { plan.error = "usage: vh vault opaque dump <vault> <dest|->"; return plan; }
         plan.explicitStdout = positionals[1] == "-";
         plan.local = positionals[1] == "-" ? std::string{} : positionals[1];
+        return plan;
+    }
+    // `vh vault recover --from-dump <archive>` (#554 slice F): an opaque copy's dump, read here and sent as a put; the
+    // recovery material (--kit, --export) travels as the request's attached input (ClientInput.hpp) beside it.
+    if (argv.size() >= 2 && (argv[0] == "vault" || argv[0] == "vaults" || argv[0] == "v") && argv[1] == "recover") {
+        for (std::size_t i = 2; i < argv.size(); ++i) {
+            if (argv[i] != "--from-dump") continue;
+            plan.kind = LocalPlan::Kind::Put;
+            if (i + 1 >= argv.size() || argv[i + 1].empty() || detail::isFlag(argv[i + 1])) {
+                plan.error = "--from-dump needs the archive's file name (or - for stdin)";
+                return plan;
+            }
+            plan.local = argv[i + 1];
+            if (plan.local == "-")
+                for (std::size_t j = 2; j + 1 < argv.size(); ++j)
+                    if ((argv[j] == "--kit" || argv[j] == "--recovery-kit" || argv[j] == "--export" ||
+                         argv[j] == "--key-file") &&
+                        argv[j + 1] == "-") {
+                        plan.error = "only one of --from-dump, --kit and --export can read standard input";
+                        return plan;
+                    }
+            return plan;
+        }
         return plan;
     }
     if (argv.size() < 2 || !isFsAlias(argv[0])) return plan;

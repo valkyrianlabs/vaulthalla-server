@@ -501,7 +501,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"key_version_unattested", {"mirror.add"}}, {"trashed_without_uid", {"mirror.add"}},
             {"contents_not_held", {"mirror.add"}}, {"peer_not_linked", {"mirror.add", "mirror.mirror_all.set", "mirror.relink.compare", "mirror.relink.apply",
                                                       "mirror.opaque.offer", "mirror.opaque.accept"}},
-            {"peer_link_down", {"mirror.add", "mirror.switch", "mirror.relink.compare", "mirror.relink.apply",
+            {"peer_link_down", {"mirror.add", "vault.recover", "mirror.switch", "mirror.relink.compare", "mirror.relink.apply",
                                 "mirror.opaque.offer"}},
             {"mirror_offer_not_pending", {"mirror.accept", "mirror.decline"}},
             {"mirror_vault_exists", {"mirror.accept", "peer.mirror.keys"}},
@@ -575,7 +575,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"mirror_relink_keys", {"mirror.relink.apply", "peer.mirror.relink.prepare"}},
             // Opaque copies (#554 slice B+C; mirror::opaque, ops::opaque_mirrors).
             {"opaque_not_key_owner", {"mirror.opaque.offer"}}, 
-            {"opaque_not_supported", {"mirror.opaque.offer"}},
+            {"opaque_not_supported", {"mirror.opaque.offer", "vault.recover"}},
             {"opaque_copy_held", {"mirror.opaque.cancel"}}, {"opaque_offer_finished", {"mirror.opaque.cancel"}},
             {"opaque_offer_not_pending", {"mirror.opaque.accept", "mirror.opaque.decline"}},
             {"opaque_fingerprint_mismatch", {"mirror.opaque.accept"}}, {"opaque_vault_exists", {"mirror.opaque.accept"}},
@@ -583,8 +583,15 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_already_held", {"mirror.opaque.offer", "mirror.add"}},
             {"opaque_link_exists", {"mirror.switch", "peer.mirror.switch.request", "mirror.takeover"}},
             // The publisher (#554 slice E).
-            {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync"}},
+            {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync", "vault.recover"}},
             {"opaque_vault_busy", {"peer.opaque.retention"}},
+            // Recovery from an opaque copy and replay detection (#554 slice F; ops::vault_recover, mirror::opaque).
+            {"vault_uid_exists", {"vault.recover"}}, {"opaque_copy_empty", {"vault.recover"}},
+            {"opaque_generation_not_held", {"vault.recover"}}, {"opaque_generation_incomplete", {"vault.recover"}},
+            {"opaque_manifest_damaged", {"vault.recover"}}, {"opaque_object_damaged", {"vault.recover"}},
+            {"host_chain_rolled_back", {"vault.recover"}}, {"host_chain_diverged", {"vault.recover"}},
+            {"host_unreachable", {"vault.recover"}}, {"host_busy", {"vault.recover"}},
+            {"opaque_recover_no_space", {"vault.recover"}}, {"opaque_recovery_running", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&
