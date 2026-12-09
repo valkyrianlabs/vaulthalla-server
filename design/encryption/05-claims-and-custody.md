@@ -71,6 +71,17 @@ Recovery Tier A or B (§3.1). Tier C enrollment that lets Valkyrian Labs recover
 "operator-blind to VL" (and "device E2EE" or "self-hosted E2EE" in the strict sense) from that vault, whatever the
 cell says.
 
+**Opaque copies (#554).** A server vault may also be held by a linked server as an **opaque copy** (`.claude/context/opaque-mirror.md`). The copy adds one party, the operator of
+the server that holds it, and changes no cell: that party is in the position of the storage provider of an `opaque_v1`
+bucket. It holds the vault's VHF1 objects, its encrypted manifest generations and its KEV1 recovery envelopes (wrapped
+to the customer's recipients, exactly as the bucket holds them), and **no usable keys**. It can observe spec 01 §3's
+list for those objects, stated for users as: that the vault exists and its display name, the total size and object
+counts, each object's size, the same file identifier across versions (the VHF1 header's file uid) and an unchanged
+file's object across generations, so that a file changed, the key version numbers, and when changes happen; plus the
+owning server's node id and attestation key fingerprint and the retention number. It can delete the copy, refuse to
+serve it or serve an older state; the owning server detects an older or other chain while it keeps its record (every
+delivery, link-up and recovery over the link), never from a dump after total loss. Wording: §6.
+
 **Planned, no claims: Desktop-only (D).** Amended 2026-11-12: a later wave (plan revision 4 §3.1 item 7) adds model
 **D**, Vaulthalla Desktop with VL-managed storage and no server: device-held keys, the Mac writing the same bucket
 format, previews decrypted in the browser. It has no column and no allowed wording until its own design is approved
@@ -238,6 +249,7 @@ Use these sentences (or tighter ones). Anything else that implies more needs a r
 | Desktop-only (D, a later wave; amended 2026-11-12) | nothing until its own design is approved and it ships | any claim, including the plan's proposal that the A′ sentence also holds for it |
 | Sealed vaults (any model) | "End-to-end encrypted: files and names are encrypted on your devices. The server and storage hold only ciphertext and wrapped keys, so neither we nor your provider can read them. Previews, search, the S3 gateway and share links aren't available in sealed vaults." | "anonymous", "metadata-free"; omitting the unavailable features |
 | "Zero-knowledge" | only for sealed vaults, and only with the metadata sentence: "The server still sees file sizes, counts and activity times." | anywhere else |
+| Opaque copy on a linked server (#554; any server vault it holds) | "The server that holds an opaque copy stores your vault's encrypted files, its encrypted manifest and its recovery envelopes, and no usable keys. It can't read your file names, folders or contents. It can see that the vault exists and its display name, its total size and object counts, each object's size, that a file changed, key version numbers and when changes happen." Recovery from it: "Restore from the copy and your recovery kit." | "zero-knowledge"; "can't learn anything", "knows nothing about your vault"; "holds nothing" or "holds no keys" without "usable" (it holds the recovery envelopes); "a backup" without saying that version history is not part of a copy; "rollbacks are always detected" (not from a dump after total loss); any recovery from the copy alone, without the kit or an export |
 | Recovery (Tier A) | "Restore from your bucket and your recovery kit into a server you run, even if ours is gone. No account or payment needed." | "Valkyrian Labs can recover your data"; "we can restore your keys"; any suggestion that recovery needs VL |
 | Cloud recovery (Tiers B, C) | nothing while they are planned; at most "planned" in roadmap material, with no availability, pricing or capability claims | "available", "included", or any description of Tier B or C as a current feature; any wording that ties managed storage, an account or a payment method to custody |
 | A vault in Tier C (once it exists) | exactly which keys or shares Valkyrian Labs holds, what they permit, and whether VL can decrypt on its own | "operator-blind", "zero-knowledge" or "only you can decrypt" when VL can recover plaintext |
@@ -266,6 +278,7 @@ Never: "military-grade", "unbreakable", "unhackable", "bank-level", "quantum-saf
 | `docs/vaults/encryption.md:89-94` | lists provider-visible names correctly | done (#371): the `opaque_v1` sentence for new vaults, the `path_v0` caveat for older ones |
 | `docs/vaults/secrets-and-key-export.md:180` | "Restoring a vault from its encrypted files alone … is not possible" | done (#371): "Restore A Vault From Its Bucket" (bucket + kit) |
 | Website and README feature lists | (not in this repo) | audit against §6 before any managed-storage or hosted offer launches |
+| `docs/vaults/encryption.md` "Who Can Read What", `docs/mirroring/opaque-copies.md` | opaque copies not described | done (#554 slice H): §6's opaque copy row, with the full list of what the holding server can see |
 
 No product text promises a capability before it ships (`.claude/context/docs-authoring.md`: never imply a full
 backup/restore that doesn't exist).

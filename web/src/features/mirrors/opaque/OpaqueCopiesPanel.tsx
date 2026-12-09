@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useWsMutation } from '@/lib/query'
 import { formatBytes, formatRelative } from '@/lib/format'
 import { Badge } from '@/components/ui/Badge'
@@ -8,7 +9,6 @@ import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { Panel } from '@/components/ui/Panel'
 import { notify } from '@/components/ui/Toast'
-import { PeerError } from '@/features/peers/parts'
 import { OPAQUE_MIRROR_COPY as C } from './copy'
 import {
   actionFor,
@@ -17,6 +17,7 @@ import {
   OPAQUE_READS,
   PUBLISH_TEXT,
   lastErrorOf,
+  mayEnd,
   nextAttemptOf,
   publishOf,
   publishReason,
@@ -26,13 +27,19 @@ import {
   waitsOnPerson,
   type OpaqueLink,
 } from './model'
+import { OpaqueError } from './parts'
+
+// The end dialog loads only when someone ends a copy.
+const EndOpaqueCopyDialog = dynamic(() => import('./EndOpaqueCopyDialog'), { ssr: false })
 
 // Opaque copies (#554; ws mirror.opaque.*): the offers linked servers made this server (Accept or Decline, the boundary
 // stated) and the open offers and links on either side (Cancel for one this server made that is not accepted yet; for
-// an accepted copy this server is the key owner of, how publishing goes, when it is tried again and Sync now). Offering is
-// `vh mirror opaque offer` for now. Shown only while one is open. Every sentence is in copy.ts.
+// an accepted copy this server is the key owner of, how publishing goes, when it is tried again, Sync now and End copy;
+// Remove for a copy held here). Offering is the page's own dialog (OfferOpaqueDialog). Shown only while one is open.
+// Every sentence is in copy.ts.
 const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
-  const [error, setError] = useState<{ error: unknown; fallback: string } | null>(null)
+  const [error, setError] = useState<{ error: unknown; fallback: string; side: 'core' | 'host' } | null>(null)
+  const [ending, setEnding] = useState<OpaqueLink | null>(null)
 
   const accept = useWsMutation('mirror.opaque.accept', {
     toPayload: (l: OpaqueLink) => ({ link: l.id }),
@@ -62,11 +69,11 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
   const askRemove = async (l: OpaqueLink) => {
     if (!(await confirm({ title: C.removeTitle(l.display_name), description: C.removeBody(serverName(l)), confirmLabel: C.remove, tone: 'danger' }))) return
     setError(null)
-    remove.mutate(l, { onError: e => setError({ error: e, fallback: C.removeFailed }) })
+    remove.mutate(l, { onError: e => setError({ error: e, fallback: C.removeFailed, side: 'host' }) })
   }
   const syncNow = (l: OpaqueLink) => {
     setError(null)
-    sync.mutate(l, { onError: e => setError({ error: e, fallback: C.syncFailed }) })
+    sync.mutate(l, { onError: e => setError({ error: e, fallback: C.syncFailed, side: 'core' }) })
   }
 
   const ask = async (l: OpaqueLink, what: 'accept' | 'decline' | 'cancel') => {
@@ -79,7 +86,7 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
     setError(null)
     const mutation = what === 'accept' ? accept : what === 'decline' ? decline : cancel
     const fallback = what === 'accept' ? C.acceptFailed : what === 'decline' ? C.declineFailed : C.cancelFailed
-    mutation.mutate(l, { onError: e => setError({ error: e, fallback }) })
+    mutation.mutate(l, { onError: e => setError({ error: e, fallback, side: l.side }) })
   }
 
   const busy = (l: OpaqueLink) =>
@@ -153,9 +160,16 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
             {C.remove}
           </Button>
         : action === 'sync' ?
-          <Button variant="ghost" size="sm" disabled={busy(l) || publish?.state === 'publishing'} loading={sync.isPending && sync.variables?.id === l.id} onClick={() => syncNow(l)} data-testid={`opaque-copy-sync-${l.id}`}>
-            {C.syncNow}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" disabled={busy(l) || publish?.state === 'publishing'} loading={sync.isPending && sync.variables?.id === l.id} onClick={() => syncNow(l)} data-testid={`opaque-copy-sync-${l.id}`}>
+              {C.syncNow}
+            </Button>
+            {mayEnd(l) ?
+              <Button variant="ghost" size="sm" disabled={busy(l)} onClick={() => setEnding(l)} data-testid={`opaque-copy-end-open-${l.id}`}>
+                {C.end}
+              </Button>
+            : null}
+          </div>
         : null}
       </li>
     )
@@ -165,7 +179,7 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
     <>
       {pending.length ?
         <Panel title={C.pendingTitle} description={`${C.pendingDescription} ${C.noDataYet}`} className="mb-6" id="opaque-copy-offers">
-          <PeerError error={error?.error} fallback={error?.fallback ?? ''} className="mb-3" />
+          <OpaqueError error={error?.error} fallback={error?.fallback ?? ''} side={error?.side} className="mb-3" />
           <ul className="divide-y divide-line/60" data-testid="opaque-copy-offers">
             {pending.map(l => <Row key={l.id} l={l} />)}
           </ul>
@@ -173,12 +187,13 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
       : null}
       {others.length ?
         <Panel title={C.title} description={C.description} className="mt-6" id="opaque-copies">
-          {pending.length ? null : <PeerError error={error?.error} fallback={error?.fallback ?? ''} className="mb-3" />}
+          {pending.length ? null : <OpaqueError error={error?.error} fallback={error?.fallback ?? ''} side={error?.side} className="mb-3" />}
           <ul className="divide-y divide-line/60" data-testid="opaque-copies">
             {others.map(l => <Row key={l.id} l={l} />)}
           </ul>
         </Panel>
       : null}
+      {ending ? <EndOpaqueCopyDialog link={ending} open onOpenChange={next => !next && setEnding(null)} /> : null}
     </>
   )
 }

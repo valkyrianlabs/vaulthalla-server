@@ -323,7 +323,10 @@ The server mirror (design/peers/mirror.md) as `vh mirror` offers it, for super a
   versions, expiry; Accept / Decline behind `confirm()`. **Mirror a vault** (`AddMirrorDialog`, lazy): vaults not
   mirrored yet (`offerable`) and linked servers; `mirror.add` (keys step-up, named "Give a linked server this vault’s
   keys" by `models/stepUp.ts`). **Per linked server** (`LinkSettingsDialog`, lazy): `mirror.accept_all.set` /
-  `mirror.keep_removed.set`; no read exists, so each starts unchosen and shows what the answer set.
+  `mirror.keep_removed.set`; no read exists, so each starts unchosen and shows what the answer set. **Opaque copies**
+  (#554, `features/mirrors/opaque/`, `opaque-mirror.md` "Surfaces"): the panel and both dialogs (Offer an opaque copy,
+  End copy) are `next/dynamic`; the mirrors routes import only `opaque/links.ts` statically (`openLinks` through
+  `queries.ts`, and `OPAQUE_OFFER_LABEL` on the list page), never `opaque/model` or `opaque/copy`.
 - **A vault** (`MirrorDetailPage.tsx`, `/linked-servers/mirrors/[vaultId]`): `mirror.get` (5 s while starting or
   switching, else 15 s); on the mirror side also `mirror.detach.preview` (changes nothing) for pending changes,
   first-copy progress (`Meter`), digest and missing files. The advice line (`adviceFor`, `data-testid="mirror-advice"`)

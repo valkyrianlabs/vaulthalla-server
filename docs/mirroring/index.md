@@ -99,6 +99,7 @@ See [Mirroring A Vault](/mirroring/mirroring-a-vault).
 | Take over | Making the mirror the core without the old core, when the old core is gone. |
 | Detach | Turning a held copy into an ordinary vault of this server, without asking the core. |
 | Relink | Mirroring a vault again with a server that still holds it after a mirror between them ended. |
+| Opaque copy | A vault kept on a linked server as ciphertext only: that server holds no usable keys and can't open it. See [Opaque Copies](/mirroring/opaque-copies). |
 
 ## What A Mirror Is, And What It Is Not
 
@@ -145,6 +146,10 @@ What each state means, what to do when the link drops, resync, switch, take over
 
 :::card[Reconnecting A Mirror]{href="/mirroring/relink" linkScope="title"}
 Mirror a vault again with a server that still holds it, and resolve how the two copies drifted.
+:::
+
+:::card[Opaque Copies]{href="/mirroring/opaque-copies" linkScope="title"}
+Keep an encrypted copy of a vault on a linked server that holds no usable keys, and recover from it.
 :::
 
 :::

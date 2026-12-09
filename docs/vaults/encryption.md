@@ -285,10 +285,26 @@ These statements are for the deployment Vaulthalla supports today: you run the d
 | --- | --- | --- | --- |
 | The storage provider, or anyone with bucket access | Not involved | Encrypted, opaquely named objects; counts, sizes and change times are visible ([what remains](#what-opaque-storage-still-reveals)). Vaults from before release 1.22 (`path_v0`): file and folder names are visible too | Everything: contents and names |
 | Whoever administers the server running the daemon | Everything: the daemon holds the vault keys while it runs | Everything | Everything |
+| Whoever administers a linked server that holds an [opaque copy](/mirroring/opaque-copies) of the vault | The vault's encrypted files, encrypted manifest and recovery envelopes, and no usable keys: it can't read file or folder names, paths or contents. It can see the vault's display name, total size, object counts and each object's size, that a file changed, key version numbers and when changes happen ([what exactly](#opaque-copies)) | The same as a local vault | The same as a local vault |
 
 Valkyrian Labs does not run your server and receives no keys, exports or recovery material. Recovery works from your bucket and your recovery kit, even if Valkyrian Labs is gone: no account or payment is needed. Hosted or assisted recovery services are planned, not implemented, and enrolling in one would be a separate, explicit choice.
 
 The server holds every vault key while it runs, so protecting that host, its administrators and its updates is part of protecting the data. A vault's contents are only as private as the server that runs it.
+
+### Opaque Copies
+
+An [opaque copy](/mirroring/opaque-copies) keeps a vault on a linked server as ciphertext only. The server that holds
+the copy stores the vault's encrypted files, its encrypted manifest and its recovery envelopes, exactly as an encrypted
+bucket holds them; the envelopes are useless without your recovery kit. It holds no usable keys, and it can't read file
+or folder names, paths or contents.
+
+It can see that the vault exists and its display name, the vault's total size and object counts, each object's size
+(so, roughly, each file's size), the same identifier for a file from one version to the next (so it can tell that a
+file changed, not how), the key version numbers, and when changes happen. It also knows the node id and key
+fingerprint of the server that owns the keys. It can delete the copy, refuse to serve it or serve an older state:
+the server that owns the keys detects an older or different copy over the link, but not from a dump after it has lost
+its own records. See
+[What The Server That Holds The Copy Can And Cannot See](/mirroring/opaque-copies#what-the-server-that-holds-the-copy-can-and-cannot-see).
 
 ## Changing Upstream Encryption
 
