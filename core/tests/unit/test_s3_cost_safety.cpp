@@ -666,8 +666,7 @@ nlohmann::json budgetJson(const std::uint32_t credentialId, const std::optional<
                         {"gateway_credential_id", credentialId},
                         {"mode", mode},
                         {"currency", "USD"},
-                        {"max_monthly_cost", maxMonthlyCost},
-                        {"require_verified_catalog", false}};
+                        {"max_monthly_cost", maxMonthlyCost}};
     if (vaultId) body["vault_id"] = *vaultId;
     return body;
 }
@@ -708,8 +707,7 @@ vh::storage::s3::pricing::PriceBudgetPolicy saveVaultBudgetPolicyForDbTest(
     const std::uint32_t vaultId,
     std::optional<std::string> providerKey,
     const vh::storage::s3::pricing::PriceBudgetMode mode,
-    const std::optional<std::string>& monthlyLimit,
-    const bool requireVerified = true) {
+    const std::optional<std::string>& monthlyLimit) {
     vh::storage::s3::pricing::PriceBudgetPolicy policy;
     policy.scope = vh::storage::s3::pricing::PriceBudgetScope::Vault;
     policy.vault_id = vaultId;
@@ -717,7 +715,6 @@ vh::storage::s3::pricing::PriceBudgetPolicy saveVaultBudgetPolicyForDbTest(
     policy.mode = mode;
     policy.currency = "USD";
     policy.max_monthly_cost = monthlyLimit;
-    policy.require_verified_catalog = requireVerified;
     policy.allow_stale_catalog = false;
     return vh::storage::s3::pricing::PriceBudgetService{}.upsertPolicy(std::move(policy));
 }
@@ -795,8 +792,7 @@ vh::storage::s3::pricing::PriceBudgetPolicy saveGatewayBudgetPolicyForDbTest(
     const uint32_t credentialId,
     const std::optional<uint32_t> vaultId,
     const vh::storage::s3::pricing::PriceBudgetMode mode,
-    const std::string& monthlyLimit,
-    const bool requireVerified = true) {
+    const std::string& monthlyLimit) {
     vh::storage::s3::pricing::PriceBudgetPolicy policy;
     policy.scope = scope;
     policy.gateway_credential_id = credentialId;
@@ -804,7 +800,6 @@ vh::storage::s3::pricing::PriceBudgetPolicy saveGatewayBudgetPolicyForDbTest(
     policy.mode = mode;
     policy.currency = "USD";
     policy.max_monthly_cost = monthlyLimit;
-    policy.require_verified_catalog = requireVerified;
     policy.allow_stale_catalog = false;
     return vh::storage::s3::pricing::PriceBudgetService{}.upsertPolicy(std::move(policy));
 }
@@ -826,7 +821,6 @@ vh::storage::s3::pricing::PriceBudgetPolicy saveGenericBudgetPolicyForDbTest(
     policy.max_run_cost = runLimit;
     policy.max_daily_cost = dailyLimit;
     policy.max_monthly_cost = monthlyLimit;
-    policy.require_verified_catalog = false;
     policy.allow_stale_catalog = false;
     return vh::storage::s3::pricing::PriceBudgetService{}.upsertPolicy(std::move(policy));
 }
@@ -1173,8 +1167,7 @@ GatewayRouteBudgetFixture bindGatewayRouteBudgetBucket(
             ? std::make_optional(vaultId)
             : std::optional<uint32_t>{},
         mode,
-        monthlyLimit,
-        false);
+        monthlyLimit);
 
     return {
         .vault_id = vaultId,
@@ -2787,15 +2780,13 @@ TEST(S3CostSafetyTest, GatewayPriceBudgetDecisionRetainsAllBlockingChecksAndPrim
         credentialId,
         std::nullopt,
         vh::storage::s3::pricing::PriceBudgetMode::Enforce,
-        "0.10000000",
-        false);
+        "0.10000000");
     const auto vaultPolicy = saveGatewayBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::GatewayCredentialVault,
         credentialId,
         vaultId,
         vh::storage::s3::pricing::PriceBudgetMode::Enforce,
-        "0.10000000",
-        false);
+        "0.10000000");
 
     const auto runUuid = uniqueSuffix("gateway-blocking-chain-run");
     const auto decision = preflightDb(vaultId, runUuid, "1.00000000", credentialId, runUuid + "-request", "PutObject",
@@ -2824,8 +2815,7 @@ TEST(S3CostSafetyTest, GatewayPriceBudgetVaultPolicyBlocksEvenWhenCredentialHasR
         credentialId,
         std::nullopt,
         vh::storage::s3::pricing::PriceBudgetMode::Enforce,
-        "10.00000000",
-        false);
+        "10.00000000");
     const auto vaultPolicy = saveGenericBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::Vault,
         std::nullopt,
@@ -2856,8 +2846,7 @@ TEST(S3CostSafetyTest, GatewayPriceBudgetProviderPolicyBlocksEvenWhenCredentialV
         credentialId,
         vaultId,
         vh::storage::s3::pricing::PriceBudgetMode::Enforce,
-        "10.00000000",
-        false);
+        "10.00000000");
     const auto providerPolicy = saveGenericBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::Provider,
         "aws-s3",
@@ -2929,7 +2918,6 @@ TEST(S3CostSafetyTest, S3GatewayWsBudgetPolicyListDisableAndStatusForCredentialS
     genericVaultPolicy.mode = vh::storage::s3::pricing::PriceBudgetMode::Report;
     genericVaultPolicy.currency = "USD";
     genericVaultPolicy.max_monthly_cost = "3.00000000";
-    genericVaultPolicy.require_verified_catalog = false;
     genericVaultPolicy.allow_stale_catalog = false;
     const auto savedGenericVaultPolicy = vh::storage::s3::pricing::PriceBudgetService{}.upsertPolicy(std::move(genericVaultPolicy));
     ASSERT_EQ("vault", vh::storage::s3::pricing::toString(savedGenericVaultPolicy.scope));
@@ -3133,36 +3121,31 @@ TEST(S3CostSafetyTest, GenericPricingWsGatewayCredentialStatusFiltersPoliciesAnd
         credentialId,
         std::nullopt,
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "3.00000000",
-        false);
+        "3.00000000");
     saveGatewayBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::GatewayCredentialVault,
         credentialId,
         vaultId,
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "2.00000000",
-        false);
+        "2.00000000");
     saveGatewayBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::GatewayCredentialVault,
         credentialId,
         otherVaultId,
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "2.00000000",
-        false);
+        "2.00000000");
     saveGatewayBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::GatewayCredential,
         otherCredentialId,
         std::nullopt,
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "3.00000000",
-        false);
+        "3.00000000");
     saveGatewayBudgetPolicyForDbTest(
         vh::storage::s3::pricing::PriceBudgetScope::GatewayCredentialVault,
         otherCredentialId,
         vaultId,
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "2.00000000",
-        false);
+        "2.00000000");
 
     const auto runUuid = uniqueSuffix("gw-generic-filter-primary");
     auto decision = preflightDb(vaultId, runUuid, "0.25000000", credentialId, runUuid + "-request", "PutObject",
@@ -3426,8 +3409,7 @@ TEST(S3CostSafetyTest, S3GatewayCliBudgetStatusJsonAndKeyOnlyAuthorization) {
         vaultId,
         "aws-s3",
         vh::storage::s3::pricing::PriceBudgetMode::Report,
-        "3.00000000",
-        false);
+        "3.00000000");
     ASSERT_EQ(vaultId, *genericPolicy.vault_id);
     auto genericDecision = preflightDb(vaultId, uniqueSuffix("gateway-cli-generic-ledger"), "0.12500000");
     ASSERT_TRUE(genericDecision.allowed) << genericDecision.reason;

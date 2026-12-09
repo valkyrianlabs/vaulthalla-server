@@ -202,7 +202,6 @@ struct BudgetSpec {
     std::optional<std::string> max_run_cost{};
     std::optional<std::string> max_daily_cost{};
     std::optional<std::string> max_monthly_cost{};
-    std::optional<bool> require_verified_catalog{};     // default true
     std::optional<bool> allow_stale_catalog{};          // default false
     std::optional<int64_t> max_catalog_age_seconds{};   // default 43200
 };

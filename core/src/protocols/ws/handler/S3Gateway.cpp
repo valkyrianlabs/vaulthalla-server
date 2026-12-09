@@ -451,7 +451,6 @@ gw::BudgetSpec budgetSpecFromPayload(const json& payload) {
         .max_daily_cost = optionalString(payload, "max_daily_cost"),
         .max_monthly_cost = optionalString(payload, "max_monthly_cost")
     };
-    if (payload.contains("require_verified_catalog")) spec.require_verified_catalog = payload.at("require_verified_catalog").get<bool>();
     if (payload.contains("allow_stale_catalog")) spec.allow_stale_catalog = payload.at("allow_stale_catalog").get<bool>();
     if (const auto maxAge = optionalUInt(payload, "max_catalog_age_seconds")) spec.max_catalog_age_seconds = *maxAge;
     return spec;

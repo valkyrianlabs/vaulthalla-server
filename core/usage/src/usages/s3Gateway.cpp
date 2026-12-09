@@ -344,7 +344,6 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("currency", "Currency code", {"currency"}, "currency")
     };
     setKey->optional_flags = {
-        Flag::WithAliases("no_require_verified_catalog", "Allow unverified provider pricing catalogs", {"no-require-verified-catalog"}),
         Flag::WithAliases("allow_stale_catalog", "Allow stale provider pricing catalogs", {"allow-stale-catalog"})
     };
     setKey->description = "Set the admin-managed monthly price budget of one gateway credential.";
@@ -363,7 +362,6 @@ std::shared_ptr<CommandUsage> budget(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("currency", "Currency code", {"currency"}, "currency")
     };
     setKeyVault->optional_flags = {
-        Flag::WithAliases("no_require_verified_catalog", "Allow unverified provider pricing catalogs", {"no-require-verified-catalog"}),
         Flag::WithAliases("allow_stale_catalog", "Allow stale provider pricing catalogs", {"allow-stale-catalog"})
     };
     setKeyVault->description = "Set the monthly price budget of one gateway credential on one vault.";

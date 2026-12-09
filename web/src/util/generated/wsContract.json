@@ -9670,13 +9670,6 @@
           ]
         },
         {
-          "name": "require_verified_catalog",
-          "required": true,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
           "name": "allow_stale_catalog",
           "required": true,
           "types": [
@@ -27610,7 +27603,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "4b4f879ada6a697e048a0023c08d551ab8e531dcd3774f8d04e85758f3f4020b",
+  "models_hash": "9d7b06a28e78aafb15f35c0f6bd947ca6480713aaf4884505232d2832138034d",
   "protocol": {
     "min": 1,
     "version": 1
@@ -71347,14 +71340,6 @@
           ]
         },
         {
-          "description": "Default true.",
-          "name": "require_verified_catalog",
-          "required": false,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
           "description": "Default false.",
           "name": "allow_stale_catalog",
           "required": false,
@@ -74903,14 +74888,6 @@
           "types": [
             "string",
             "null"
-          ]
-        },
-        {
-          "description": "Default true.",
-          "name": "require_verified_catalog",
-          "required": false,
-          "types": [
-            "boolean"
           ]
         },
         {
@@ -91396,5 +91373,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "a786e9c06906942771c530cc91984610ee2b811729a6125041adaca59db25b8c"
+  "ws_hash": "d37563640281fd8f4b1576cf6b7909e0c9d5be2496ba9f5541ab3e18507051ba"
 }
