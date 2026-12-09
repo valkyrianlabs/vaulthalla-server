@@ -3,9 +3,11 @@
 #include "crypto/util/encrypt.hpp"
 #include "crypto/util/hash.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Replay.hpp"
@@ -303,10 +305,18 @@ private:
     // that version yet (a rotation makes a new one), and again whenever this delivery reconciled. Never logged. A host
     // whose hello does not name peer::kFeatureOpaqueClaim (an older server) is sent none: its copy can't be claimed over
     // the link, as a copy published before verifiers existed.
+    //
+    // With it, to a host whose hello names peer::kFeatureOpaqueClaimKit, the claim envelopes (ClaimEnvelope.hpp, spec 03
+    // §5.10): the same token wrapped to each usable recovery recipient of the vault (at most claim::kMaxEnvelopes), so a
+    // recovery kit alone can claim the copy. Sent again, with the verifier, when the recipients change (one added, one
+    // revoked: its envelope is not sent again, and the host replaces the set as a whole) as well as on a new key version;
+    // the host never keeps an envelope of a retired version or of a revoked recipient. The token is cleansed on scope
+    // exit (claim::Token).
     std::optional<Stop> verifier(const bool again) {
         auto& s = report_.state;
         const auto t = wire::transport();
         if (!t.supports || !t.supports(link_.peer_id, vh::peer::kFeatureOpaqueClaim)) return std::nullopt;
+        const bool kit = t.supports(link_.peer_id, vh::peer::kFeatureOpaqueClaimKit);
         const auto engine = runtime::Deps::get().storageManager ? runtime::Deps::get().storageManager->getEngine(vaultId_)
                                                                 : nullptr;
         if (!engine || !engine->encryptionManager)
@@ -316,12 +326,39 @@ private:
         if (!current.key || current.version == 0)
             return Stop{std::string(kBehind), std::string(chain::kKeysUnavailable),
                         "the vault has no current key yet: its claim verifier can't be made"};
-        if (!again && s.claim_key_version_sent == current.version) return std::nullopt;
+        std::vector<db::query::vault::RecoveryGrant> recipients;
+        std::optional<std::string> digest;
+        if (kit) {
+            recipients = db::query::vault::RecoveryGrants::usable(vaultId_);
+            std::ranges::sort(recipients, {}, &db::query::vault::RecoveryGrant::recipient_id);
+            if (recipients.size() > claim::kMaxEnvelopes) recipients.resize(claim::kMaxEnvelopes);
+            std::vector<std::string> ids;
+            for (const auto& g : recipients) ids.push_back(g.recipient_id);
+            digest = claim::recipientsDigest(std::move(ids));
+        }
+        if (!again && s.claim_key_version_sent == current.version && s.claim_recipients_sent == digest)
+            return std::nullopt;
+        const auto token = claim::derive(current.key->bytes(), link_.vault_uid, current.version);
         json p = uid();
-        p["verifier"] = claim::verifierFor(current.key->bytes(), link_.vault_uid, current.version);
+        p["verifier"] = claim::verifierOf(token);
+        if (kit) {
+            json envelopes = json::array();
+            for (const auto& g : recipients) {
+                try {
+                    envelopes.push_back(
+                        claim::envelopeHex(claim::wrapToken(token, link_.vault_uid, current.version, g.public_key)));
+                } catch (const std::exception& e) {
+                    log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: no claim envelope for recovery "
+                                                "grant {} ({})",
+                                                link_.id, vaultId_, g.grant_id, e.what());
+                }
+            }
+            p["envelopes"] = std::move(envelopes);
+        }
         const auto a = ask(link_, wire::kVerifier, p);
         if (a.stop) return a.stop;
         s.claim_key_version_sent = current.version;
+        s.claim_recipients_sent = digest;
         P::save(s);
         return std::nullopt;
     }

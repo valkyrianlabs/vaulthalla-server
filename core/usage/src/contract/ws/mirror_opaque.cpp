@@ -195,12 +195,15 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "ended them keeping the copy, or the servers were unlinked), as that server shows them to this "
                        "one: only when it lets this server share vaults with it (its accept-all setting for this "
                        "server; opaque_orphans_not_shared otherwise). Each is its number there, display name, size, "
-                       "object and manifest generation counts, the former key owner's node id, and claimable (it holds "
-                       "a claim verifier: vault.recover with opaque_orphan restores it here). Nothing else of a copy, "
+                       "object and manifest generation counts, the former key owner's node id, claimable (it holds "
+                       "a claim verifier: vault.recover with opaque_orphan restores it here) and kit_claimable (it "
+                       "holds claim envelopes too, so a recovery kit alone can claim it; absent from a server without "
+                       "kit claims). Nothing else of a copy, "
                        "and none of its ciphertext. Super admins, a person.",
         .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
-                                         uinteger("generations"), str("owner_node_id"), boolean("claimable")})},
+                                         uinteger("generations"), str("owner_node_id"), boolean("claimable"),
+                                         boolean("kit_claimable").opt()})},
         .refusal_codes = omRefusals({"peer_not_linked", "peer_link_down", "opaque_not_supported", "host_unreachable",
                                      "opaque_orphans_not_shared"}),
         .client_timeout = kDefaultTimeout,
@@ -347,10 +350,14 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .command = "peer.opaque.verifier",
         .description = "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from "
                        "the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the "
-                       "copy's first generation and again after a key rotation; recorded, never logged or shown. "
-                       "Answers recorded.",
+                       "copy's first generation and again after a key rotation; recorded, never logged or shown. To a "
+                       "server whose hello names opaque_claim_kit, with envelopes: the token wrapped to each of the "
+                       "vault's recovery recipients (KEV1, purpose 3, label vh.kev1.claim; at most 16, 150 bytes each, "
+                       "hex), replacing the ones held, so a recovery kit alone can claim the copy. Answers recorded.",
         .auth = "peer",
-        .payload = omGenerated("peer.opaque.verifier", {str("vault_uid"), str("verifier")}),
+        .payload = omGenerated("peer.opaque.verifier",
+                               {str("vault_uid"), str("verifier"),
+                                strArray("envelopes").opt().desc("Claim envelopes, 300 lower-case hex digits each.")}),
         .response = {str("state").oneOf({"recorded"})},
         .refusal_codes = omWireRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -364,7 +371,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .auth = "peer",
         .payload = {},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
-                                         uinteger("generations"), str("owner_node_id"), boolean("claimable")})},
+                                         uinteger("generations"), str("owner_node_id"), boolean("claimable"),
+                                         boolean("kit_claimable").opt()})},
         .refusal_codes = [] {
             auto r = omWireRefusals();
             r.emplace_back("opaque_orphans_not_shared");
@@ -403,6 +411,24 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = omGenerated("peer.opaque.claim.end", {str("claim")}),
         .response = {str("state").oneOf({"ended", "unknown"})},
         .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.claim.envelopes",
+        .description = "A linked server that may see this server's orphans asks for one's claim envelopes: the claim "
+                       "token its key owner wrapped to the vault's recovery recipients (KEV1, purpose 3), which only "
+                       "the holder of a recipient's recovery kit can open. The one thing released before a proof: at "
+                       "most 16, 150 bytes each (hex), empty when the copy holds none; audited with ids and a count. "
+                       "The same not_found as a claim for a number that is no orphan here; another claim under way "
+                       "opaque_copy_being_claimed.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.claim.envelopes", {uinteger("copy")}),
+        .response = {strArray("envelopes").desc("Claim envelopes, 300 lower-case hex digits each.")},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            for (const auto* c : {"opaque_orphans_not_shared", "opaque_copy_being_claimed"}) r.emplace_back(c);
+            return r;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 

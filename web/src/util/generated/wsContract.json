@@ -50762,7 +50762,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.orphans",
       "confirmations": [],
-      "description": "#554: the orphaned opaque copies a linked server holds (copies whose link ended: their key owner ended them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared otherwise). Each is its number there, display name, size, object and manifest generation counts, the former key owner's node id, and claimable (it holds a claim verifier: vault.recover with opaque_orphan restores it here). Nothing else of a copy, and none of its ciphertext. Super admins, a person.",
+      "description": "#554: the orphaned opaque copies a linked server holds (copies whose link ended: their key owner ended them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared otherwise). Each is its number there, display name, size, object and manifest generation counts, the former key owner's node id, claimable (it holds a claim verifier: vault.recover with opaque_orphan restores it here) and kit_claimable (it holds claim envelopes too, so a recovery kit alone can claim it; absent from a server without kit claims). Nothing else of a copy, and none of its ciphertext. Super admins, a person.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -50862,6 +50862,13 @@
             {
               "name": "claimable",
               "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "kit_claimable",
+              "required": false,
               "types": [
                 "boolean"
               ]
@@ -68117,6 +68124,68 @@
     {
       "auth": "peer",
       "client_timeout_ms": 15000,
+      "command": "peer.opaque.claim.envelopes",
+      "confirmations": [],
+      "description": "A linked server that may see this server's orphans asks for one's claim envelopes: the claim token its key owner wrapped to the vault's recovery recipients (KEV1, purpose 3), which only the holder of a recipient's recovery kit can open. The one thing released before a proof: at most 16, 150 bytes each (hex), empty when the copy holds none; audited with ids and a count. The same not_found as a claim for a number that is no orphan here; another claim under way opaque_copy_being_claimed.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "copy"
+            ],
+            "entity": "peer.opaque.claim.envelopes",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "copy",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared",
+        "opaque_copy_being_claimed"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked",
+        "opaque_orphans_not_shared",
+        "opaque_copy_being_claimed"
+      ],
+      "response": [
+        {
+          "description": "Claim envelopes, 300 lower-case hex digits each.",
+          "items": "string",
+          "name": "envelopes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
       "command": "peer.opaque.delete",
       "confirmations": [],
       "description": "The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains names; answers how many went and how many were not held.",
@@ -68804,6 +68873,13 @@
               "types": [
                 "boolean"
               ]
+            },
+            {
+              "name": "kit_claimable",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
             }
           ],
           "items": "object",
@@ -68976,7 +69052,7 @@
       "client_timeout_ms": 15000,
       "command": "peer.opaque.verifier",
       "confirmations": [],
-      "description": "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and again after a key rotation; recorded, never logged or shown. Answers recorded.",
+      "description": "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and again after a key rotation; recorded, never logged or shown. To a server whose hello names opaque_claim_kit, with envelopes: the token wrapped to each of the vault's recovery recipients (KEV1, purpose 3, label vh.kev1.claim; at most 16, 150 bytes each, hex), replacing the ones held, so a recovery kit alone can claim the copy. Answers recorded.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -69009,6 +69085,23 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "Claim envelopes, 300 lower-case hex digits each.",
+          "generator": {
+            "attrs": [
+              "envelopes"
+            ],
+            "entity": "peer.opaque.verifier",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "items": "string",
+          "name": "envelopes",
+          "required": false,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -89472,7 +89565,7 @@
           ]
         },
         {
-          "description": "#554: instead of a bucket, claim an orphaned opaque copy a linked server holds, over the link (\"<server>:<copy>\", the copy's number as mirror.opaque.orphans lists it). This server proves the vault's key to the holder with claim tokens derived from the export's keys (a kit alone can't: opaque_claim_key_missing); the holder compares them with the copy's verifier, limits wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder as it was. Freshness unverified, as for a dump. Super admins, a person.",
+          "description": "#554: instead of a bucket, claim an orphaned opaque copy a linked server holds, over the link (\"<server>:<copy>\", the copy's number as mirror.opaque.orphans lists it). This server proves the vault's key to the holder with claim tokens derived from the export's keys, or, with a kit alone, from the copy's claim envelopes (the token wrapped to the vault's recovery recipients, the one thing the holder hands out before a proof): a copy holding none, or a holder without them, is opaque_claim_key_missing (a key export still works), and envelopes none of which is addressed to the kit opaque_claim_kit_mismatch; the holder compares them with the copy's verifier, limits wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder as it was. Freshness unverified, as for a dump. Super admins, a person.",
           "name": "opaque_orphan",
           "required": false,
           "types": [
@@ -89631,6 +89724,7 @@
         "opaque_copy_being_claimed",
         "opaque_orphans_not_shared",
         "opaque_claim_ended",
+        "opaque_claim_kit_mismatch",
         "step_up_required",
         "recovery_cooldown",
         "vault_recover_salvage"
@@ -89674,6 +89768,7 @@
         "opaque_copy_being_claimed",
         "opaque_orphans_not_shared",
         "opaque_claim_ended",
+        "opaque_claim_kit_mismatch",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -91959,5 +92054,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "1161e3cbdf2055a41d4ed6a8d886a3f9722a96c9ef29a43861fca6bb5e3d12f7"
+  "ws_hash": "064ac77dfe86abdd9efa3f92d2cc669d22298bf535e8ad158c68b77e4ecd6803"
 }

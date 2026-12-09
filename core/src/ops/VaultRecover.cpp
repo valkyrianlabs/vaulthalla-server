@@ -18,6 +18,7 @@
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -48,6 +49,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <set>
 
@@ -665,42 +667,88 @@ constexpr std::string_view kClaimKeyHolder =
 
 // The claim tokens the material can derive (mirror/opaque/ClaimToken.hpp): every key version of every exported vault
 // with a uid (narrowed to the kit's vaults when it names any), newest first, at most wire::kMaxClaimTokens; and the uids
-// they were derived under. A recovery kit alone yields no key before the copy's recovery envelopes are read, which the
-// holder serves only after a claim is proven: kKeyMissing then.
+// they were derived under. Without such a key, a recovery kit opens the copy's claim envelopes (ClaimEnvelope.hpp, spec
+// 03 §5.10), which `envelopes` asks the holder for: the one thing it releases before a proof. Each envelope addressed to
+// the kit's seed (and, when the kit names vaults, of one of them) yields one token. kKeyMissing when there is no kit
+// either, or the holder holds no envelope (a copy published without them, or a holder without kit claims), saying a key
+// export still works; kKitMismatch when none is addressed to this kit.
 struct ClaimTokens {
     std::vector<std::string> tokens;
     std::vector<crypto::id::ObjectUid> uids;
+    ~ClaimTokens() {
+        for (auto& t : tokens) sodium_memzero(t.data(), t.size());
+    }
 };
-ClaimTokens claimTokensOf(const rec::Material& material) {
+constexpr std::string_view kKitMismatch = "opaque_claim_kit_mismatch";
+void claimTokensOf(const rec::Material& material,
+                   const std::function<std::vector<std::vector<uint8_t>>()>& envelopes, ClaimTokens& out) {
     struct Candidate {
         crypto::id::ObjectUid uid;
         uint32_t version;
         crypto::SecretKeyPtr key;
     };
+    const auto kitNames = [&](const crypto::id::ObjectUid& uid) {
+        return !material.kit || material.kit->vaults.empty() ||
+               std::ranges::any_of(material.kit->vaults, [&](const auto& k) { return k.vault_uid == uid; });
+    };
     std::vector<Candidate> all;
     for (const auto& v : material.exports) {
-        if (!v.vault_uid) continue;
-        if (material.kit && !material.kit->vaults.empty() &&
-            std::ranges::none_of(material.kit->vaults, [&](const auto& k) { return k.vault_uid == *v.vault_uid; }))
-            continue;
+        if (!v.vault_uid || !kitNames(*v.vault_uid)) continue;
         for (const auto& version : v.versions)
             if (version.key && version.version > 0) all.push_back({*v.vault_uid, version.version, version.key});
     }
-    if (all.empty())
-        throw Refused(std::string(mirror::opaque::orphans::kKeyMissing),
-                      "a claim over the link proves the vault's key with a claim token derived from it, and the "
-                      "material holds no key of a vault it names: add a key export of the vault (--export; a recovery "
-                      "kit alone opens the copy's recovery envelopes only once the copy is served, which needs the "
-                      "proof first). Without one, a super admin of the server holding the copy can claim it in place "
-                      "(vh vault recover --from-held) or dump it for you (vh vault opaque dump)");
-    std::ranges::sort(all, [](const Candidate& a, const Candidate& b) { return a.version > b.version; });
-    if (all.size() > mirror::opaque::wire::kMaxClaimTokens) all.resize(mirror::opaque::wire::kMaxClaimTokens);
-    ClaimTokens out;
-    for (const auto& c : all) {
-        out.tokens.push_back(mirror::opaque::claim::derive(c.key->bytes(), c.uid, c.version).hex());
-        if (std::ranges::find(out.uids, c.uid) == out.uids.end()) out.uids.push_back(c.uid);
+    if (!all.empty()) {
+        std::ranges::sort(all, [](const Candidate& a, const Candidate& b) { return a.version > b.version; });
+        if (all.size() > mirror::opaque::wire::kMaxClaimTokens) all.resize(mirror::opaque::wire::kMaxClaimTokens);
+        for (const auto& c : all) {
+            out.tokens.push_back(mirror::opaque::claim::derive(c.key->bytes(), c.uid, c.version).hex());
+            if (std::ranges::find(out.uids, c.uid) == out.uids.end()) out.uids.push_back(c.uid);
+        }
+        return;
     }
-    return out;
+    constexpr std::string_view kExportStillWorks =
+        "a key export of the vault still works (--export: its current key version proves the claim); without one, a "
+        "super admin of the server holding the copy can claim it in place (vh vault recover --from-held) or dump it "
+        "for you (vh vault opaque dump)";
+    if (!material.kit)
+        throw Refused(std::string(mirror::opaque::orphans::kKeyMissing),
+                      fmt::format("a claim over the link proves the vault's key with a claim token, and the material "
+                                  "holds no key of a vault it names: {}",
+                                  kExportStillWorks));
+    std::vector<std::vector<uint8_t>> held;
+    try {
+        held = envelopes();
+    } catch (const Refused& e) {
+        if (e.code != "opaque_not_supported") throw;
+        throw Refused(std::string(mirror::opaque::orphans::kKeyMissing),
+                      fmt::format("the server holding the copy does not hand out claim envelopes (its Vaulthalla is "
+                                  "older), so a recovery kit alone can't prove the key: {}",
+                                  kExportStillWorks));
+    }
+    if (held.empty())
+        throw Refused(std::string(mirror::opaque::orphans::kKeyMissing),
+                      fmt::format("the copy holds no claim envelope (it was published by a server without kit claims, "
+                                  "or the vault had no recovery recipient then), so a recovery kit alone can't prove "
+                                  "the key: {}",
+                                  kExportStillWorks));
+    const auto sk = material.kit->seed.x25519SecretKey();
+    for (const auto& e : held) {
+        if (out.tokens.size() >= mirror::opaque::wire::kMaxClaimTokens) break;
+        try {
+            const auto opened = mirror::opaque::claim::unwrapToken(e, sk.bytes());
+            if (!kitNames(opened.vault_uid)) continue;
+            out.tokens.push_back(opened.token.hex());
+            if (std::ranges::find(out.uids, opened.vault_uid) == out.uids.end()) out.uids.push_back(opened.vault_uid);
+        } catch (const std::exception&) {
+            // Another recipient's envelope (or one this kit can't open): not this kit's.
+        }
+    }
+    if (out.tokens.empty())
+        throw Refused(std::string(kKitMismatch),
+                      fmt::format("none of the copy's {} claim envelope(s) is addressed to this recovery kit (a wrong "
+                                  "kit, another vault's, or a recipient enrolled after the copy was last published): "
+                                  "nothing was presented and nothing of the copy was released; {}",
+                                  held.size(), kExportStillWorks));
 }
 
 Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
@@ -725,11 +773,13 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
         source = oc::heldSource(*heldId, nullptr);
     }
     if (!source && req.opaque->orphan) {
-        // The holder is asked nothing before the material can prove the key.
-        auto tokens = claimTokensOf(material);
+        // The holder is asked nothing before the material can prove the key, but for a kit alone the copy's claim
+        // envelopes: the one thing it releases before a proof.
         const auto holder = peers::resolveRef(req.opaque->orphan->peer);
-        source = oc::orphanSource(holder, req.opaque->orphan->copy, tokens.tokens, tokens.uids, nullptr);
-        for (auto& t : tokens.tokens) sodium_memzero(t.data(), t.size());
+        const auto copy = req.opaque->orphan->copy;
+        ClaimTokens tokens;
+        claimTokensOf(material, [&] { return mirror::opaque::orphans::envelopesOn(holder, copy); }, tokens);
+        source = oc::orphanSource(holder, copy, tokens.tokens, tokens.uids, nullptr);
     }
     if (!source) source = oc::linkSource(*req.opaque->link, nullptr);
     const auto uid = source->vaultUid();

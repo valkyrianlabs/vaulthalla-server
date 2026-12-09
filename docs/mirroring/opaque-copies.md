@@ -64,6 +64,9 @@ encrypted bucket holds them. They are useless without your recovery kit.
 And it holds a **claim verifier**: a hash of a claim token that only a holder of the vault's current key can work out.
 It opens nothing. It lets that server check, once the copy's link has ended, that someone asking for the copy holds the
 vault's key, without learning anything about the key (see [Claim an orphaned copy over the link](#claim-an-orphaned-copy-over-the-link)).
+With it come **claim envelopes**: that claim token wrapped to each of your recovery recipients, so that your recovery kit
+alone can make the claim. Only a recipient's kit opens one, and what it holds is the token, never a key. They are the
+one thing that server hands out before a claim is proven, and only to a server allowed to see the orphan.
 
 It holds **no usable keys**, and it can't read file or folder names, paths or file contents. The manifest that lists
 them is encrypted under the vault's keys. No user names, and nothing about who uses the vault, cross the link.
@@ -117,7 +120,7 @@ An offer nobody answers expires after 7 days. Until it is accepted, the server t
 | Accept or decline an offer, remove a copy held here, dump it | Super admins of the server that holds the copy |
 | Recover a vault from a copy over the link | Super admins of the server that owns the keys |
 | Claim a kept copy in place (`--from-held`) | Super admins of the server that holds the copy, with the vault's recovery kit |
-| See the orphaned copies a linked server holds, claim one over the link (`--from-orphan`) | Super admins of a linked server that the server holding the copies lets share vaults with it (`vh mirror accept-all <server> on`, set there), with a key export of the vault |
+| See the orphaned copies a linked server holds, claim one over the link (`--from-orphan`) | Super admins of a linked server that the server holding the copies lets share vaults with it (`vh mirror accept-all <server> on`, set there), with the vault's recovery kit or a key export of the vault |
 | Recover a vault from a dump | Whoever may create a vault for its owner on the server doing the recovery, the same rule as [recovering a vault from its bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) |
 | Any of the above from an AI agent, a scoped device, or a device connected through the relay | Nobody |
 
@@ -231,23 +234,28 @@ hand, when two things are true:
 - the server that holds the copy lets your server share vaults with it: its super admin turned on
   `vh mirror accept-all <your server> on` there (the setting that accepts every vault your server offers it, off by
   default). That is what lets your server see its orphans; nothing new is granted;
-- you have a **key export** of the vault (`vh vault keys export`, or your Vaulthalla Desktop backup) that includes the
-  vault's key as it was when the copy's link ended. A recovery kit alone can't prove the key here: the kit opens the
-  recovery envelopes inside the copy, and the copy is served only once the key is proven. Add the kit too when you have
-  it.
+- you have the vault's **recovery kit** (one of its recovery recipients when the copy was last published), or a **key
+  export** of the vault (`vh vault keys export`, or your Vaulthalla Desktop backup) that includes the vault's key as it
+  was when the copy's link ended.
 
 On your server:
 
 ```bash
 vh mirror opaque orphans <server>                                     # what that server shows you
-vh vault recover --from-orphan <server>:<copy> --kit <kit> --export <export> --dry-run
-vh vault recover --from-orphan <server>:<copy> --kit <kit> --export <export> [--generation <n>] [--into <name>]
+vh vault recover --from-orphan <server>:<copy> --kit <kit> --dry-run
+vh vault recover --from-orphan <server>:<copy> --kit <kit> [--export <export>] [--generation <n>] [--into <name>]
 ```
 
 `orphans` lists, for each orphan, its number there, display name, size, object and manifest generation counts, the node
-id of the server that owned its keys, and whether it can be claimed over the link. Nothing else of a copy is shown.
+id of the server that owned its keys, whether it can be claimed over the link, and whether your kit alone can claim it
+(it holds claim envelopes). Nothing else of a copy is shown.
 
-The recovery works out claim tokens from the export's keys and presents them. The server that holds the copy compares
+With a key export, the recovery works out claim tokens from the export's keys. With the kit alone, it first asks the
+other server for the copy's claim envelopes (the only thing that server hands out before a claim is proven; it records
+that it did, with numbers only), opens the one addressed to your kit, and presents the token inside. A kit none of
+the envelopes is addressed to is refused (`opaque_claim_kit_mismatch`) before anything is presented, and a copy that
+holds no envelope (published by a release without them, or while the vault had no recovery recipient) is refused for a
+kit alone (`opaque_claim_key_missing`): a key export still works. The server that holds the copy compares
 their hash with the copy's claim verifier and learns only whether they match. Only then does it serve the copy's
 generations and objects to your server, read-only and for this claim only; your server downloads and checks every file
 exactly as for `--from-copy`, writes nothing until all of it is checked, and restores the vault as a local vault you
@@ -347,8 +355,9 @@ afresh. The same applies when the server that holds the copy no longer has it (`
   refused until its operator removes the kept copy. Remove it, then offer the vault again.
 - **From a dump or an orphan, freshness can't be verified.** Over the link, a copy that rolled back is caught while the
   server that owns the keys still has its records; after total loss it can't be.
-- **Claiming an orphan over the link needs a key export.** A recovery kit alone can't prove the key before the copy is
-  served; without an export, ask the operator of the server that holds the copy for a claim in place or a dump.
+- **A kit alone claims only a copy with claim envelopes.** A copy published by a release without them, or while the
+  vault had no recovery recipient, needs a key export; a recipient enrolled after the copy's link ended is not covered.
+  Without either, ask the operator of the server that holds the copy for a claim in place or a dump.
 - **A claimed orphan stays where it is.** Restoring an orphan over the link doesn't attach it to your server as its
   opaque copy; offer the restored vault to that server again once its operator has removed the orphan.
 - **No version history.** A copy holds the vault's current files and the few generations it keeps.

@@ -347,8 +347,8 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
                                 "objects_sent, bytes_sent, EXTRACT(EPOCH FROM published_at)::bigint, "
                                 "EXTRACT(EPOCH FROM not_before)::bigint, incomplete_through, "
                                 "EXTRACT(EPOCH FROM behind_since)::bigint, attempts, "
-                                "EXTRACT(EPOCH FROM next_attempt_at)::bigint, head_hash, claim_key_version_sent "
-                                "FROM opaque_link_publish WHERE link_id = $1",
+                                "EXTRACT(EPOCH FROM next_attempt_at)::bigint, head_hash, claim_key_version_sent, "
+                                "claim_recipients_sent FROM opaque_link_publish WHERE link_id = $1",
                                 pqxx::params{linkId});
         if (r.empty()) return s;
         s.state = r[0][0].as<std::string>();
@@ -367,6 +367,7 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
         s.next_attempt_at = optTime(r[0][13]);
         s.head_hash = opt<std::string>(r[0][14]);
         s.claim_key_version_sent = opt<uint32_t>(r[0][15]);
+        s.claim_recipients_sent = opt<std::string>(r[0][16]);
         return s;
     });
 }
@@ -377,9 +378,9 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
         const auto detail = s.detail && s.detail->size() > 2000 ? std::optional(s.detail->substr(0, 2000)) : s.detail;
         txn.exec("INSERT INTO opaque_link_publish (link_id, state, reason, detail, head_generation, retention_sent, "
                  "  reconciled, objects_sent, bytes_sent, published_at, not_before, incomplete_through, behind_since, "
-                 "  head_hash, claim_key_version_sent, updated_at) "
+                 "  head_hash, claim_key_version_sent, claim_recipients_sent, updated_at) "
                  "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), to_timestamp($11), $12, "
-                 "  to_timestamp($13), $14, $15, CURRENT_TIMESTAMP) "
+                 "  to_timestamp($13), $14, $15, $16, CURRENT_TIMESTAMP) "
                  "ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason, "
                  "  detail = EXCLUDED.detail, head_generation = EXCLUDED.head_generation, "
                  "  retention_sent = EXCLUDED.retention_sent, reconciled = EXCLUDED.reconciled, "
@@ -387,6 +388,7 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
                  "  published_at = EXCLUDED.published_at, not_before = EXCLUDED.not_before, "
                  "  incomplete_through = EXCLUDED.incomplete_through, behind_since = EXCLUDED.behind_since, "
                  "  head_hash = EXCLUDED.head_hash, claim_key_version_sent = EXCLUDED.claim_key_version_sent, "
+                 "  claim_recipients_sent = EXCLUDED.claim_recipients_sent, "
                  "  updated_at = CURRENT_TIMESTAMP",
                  pqxx::params{s.link_id, s.state, s.reason, detail,
                               s.head_generation ? std::optional<int64_t>(*s.head_generation) : std::nullopt,
@@ -398,7 +400,8 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
                               s.behind_since ? std::optional<int64_t>(*s.behind_since) : std::nullopt,
                               s.head_generation ? s.head_hash : std::nullopt,
                               s.claim_key_version_sent ? std::optional<int64_t>(*s.claim_key_version_sent)
-                                                       : std::nullopt});
+                                                       : std::nullopt,
+                              s.claim_recipients_sent});
     });
 }
 

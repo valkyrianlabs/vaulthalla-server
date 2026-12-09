@@ -492,7 +492,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.opaque.cancel", "peer.opaque.objects", "peer.opaque.generations",
                               "peer.opaque.delete", "peer.opaque.retention", "peer.opaque.end",
                               "peer.opaque.removed", "peer.opaque.verifier", "peer.opaque.orphans",
-                              "peer.opaque.claim", "peer.opaque.claim.end"}},
+                              "peer.opaque.claim", "peer.opaque.claim.end",
+                              "peer.opaque.claim.envelopes"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},
@@ -605,12 +606,13 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_copy_in_use", {"vault.recover"}},
             // Orphaned copies and claiming them over the link (#554; mirror/opaque/Orphans.hpp).
             {"opaque_orphans_not_shared", {"mirror.opaque.orphans", "peer.opaque.orphans", "peer.opaque.claim",
-                                           "vault.recover"}},
+                                           "peer.opaque.claim.envelopes", "vault.recover"}},
             {"opaque_claim_refused", {"peer.opaque.claim", "vault.recover"}},
             {"opaque_claim_cooling_down", {"peer.opaque.claim", "vault.recover"}},
             {"opaque_claim_unverifiable", {"peer.opaque.claim", "vault.recover"}},
-            {"opaque_copy_being_claimed", {"peer.opaque.claim", "vault.recover"}},
+            {"opaque_copy_being_claimed", {"peer.opaque.claim", "peer.opaque.claim.envelopes", "vault.recover"}},
             {"opaque_claim_key_missing", {"vault.recover"}}, {"opaque_claim_ended", {"vault.recover"}},
+            {"opaque_claim_kit_mismatch", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&

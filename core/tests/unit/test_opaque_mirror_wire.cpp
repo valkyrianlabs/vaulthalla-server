@@ -35,7 +35,7 @@ json goodOffer() {
 }
 
 TEST(OpaqueMirrorWire, EveryCommandIsAPeerWireCommand) {
-    ASSERT_EQ(wire::commands().size(), 13u);
+    ASSERT_EQ(wire::commands().size(), 14u);
     for (const auto c : wire::commands()) {
         EXPECT_TRUE(protocols::ws::Router::isPeerWireCommand(c)) << c;
         EXPECT_NE(wire::allowlist(c), nullptr) << c;

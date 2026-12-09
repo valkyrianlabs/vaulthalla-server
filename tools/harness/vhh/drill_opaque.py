@@ -31,10 +31,11 @@ fails the drill, and the instances are stopped and their databases dropped eithe
  11. B's operator removes the copy: A's row ends host_removed and A reports the finding;
  12. a fresh copy published, then A unlinks B: A's row ends (unlinked), B keeps the copy closed, and nothing serves it;
  13. that kept copy is an orphan on B; D, a fourth server linked with B, sees none of B's orphans until B lets it share
-     vaults with it (`vh mirror accept-all <D> on`), then sees it as facts only (`vh mirror opaque orphans`); a claim with
-     another vault's key export is refused and nothing is released (no grant in B's audit trail); a kit alone is refused
-     before anything is asked; D claims it over the link with the kit and A's key export (`vh vault recover
-     --from-orphan`): D's vault equals A's tree byte for byte, and B's copy stays as it was, an orphan;
+     vaults with it (`vh mirror accept-all <D> on`), then sees it as facts only (`vh mirror opaque orphans`; a kit alone
+     can claim it: kit_claimable); a claim with another vault's key export is refused and nothing is released (no grant
+     in B's audit trail); a wrong kit is refused and B released nothing but the claim envelopes (audited, no grant); D
+     claims it over the link with the kit alone (`vh vault recover --from-orphan`, the claim token from the claim
+     envelope addressed to the kit): D's vault equals A's tree byte for byte, and B's copy stays as it was, an orphan;
  14. B's super admin claims that kept copy in place with the kit (`vh vault recover --from-held`): B's vault equals A's
      tree byte for byte, and the opaque copy is gone from B (rows, directory), its host row settled `claimed`.
 
@@ -569,9 +570,6 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         # ------------------------------------------------------------------ 13. the orphan claimed over the link
         print("vhh drill opaque: 13. D, linked with B, sees B's orphan and claims it over the link", flush=True)
         expected = _tree(a, VAULT)
-        export_a = private / "export-a.json"
-        a.vh("vault", "keys", "export", str(va), "--output", str(export_a))
-        os.chown(export_a, pw.pw_uid, pw.pw_gid)
         a.vh("vault", "create", "opaque-decoy", "--local")
         vdecoy = int(_sql(a, "SELECT id FROM vault WHERE name = 'opaque-decoy' AND deleted_at IS NULL"))
         export_decoy = private / "export-decoy.json"
@@ -586,10 +584,12 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         code, j, text = _json(d, "mirror", "opaque", "orphans", node_b)
         orphan = next((o for o in j.get("orphans", []) if o.get("copy") == vb), {})
         report.check("13: then D sees the orphan as facts only (number, display name, sizes, counts, former key owner), "
-                     "claimable",
-                     code == 0 and orphan.get("claimable") is True and orphan.get("owner_node_id") == node_a
+                     "claimable, by a kit alone too",
+                     code == 0 and orphan.get("claimable") is True and orphan.get("kit_claimable") is True
+                     and orphan.get("owner_node_id") == node_a
                      and orphan.get("display_name") == VAULT and set(orphan) == {
-                         "copy", "display_name", "size_bytes", "objects", "generations", "owner_node_id", "claimable"},
+                         "copy", "display_name", "size_bytes", "objects", "generations", "owner_node_id", "claimable",
+                         "kit_claimable"},
                      text[-600:])
         before_d = _b_state(b, vb)
         code, res = d.vh_json("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--export", "export-decoy.json",
@@ -601,19 +601,32 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
                      "released (no grant on B, its copy unchanged)",
                      code != 0 and res.get("error") == "opaque_claim_refused" and refused >= 1 and granted == 0
                      and _b_state(b, vb) == before_d, json.dumps(res)[:400])
-        code, res = d.vh_json("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--kit", "kit.json", check=False)
-        report.check("13: a kit alone can't prove the key over the link: refused before B is asked "
-                     "(opaque_claim_key_missing)", code != 0 and res.get("error") == "opaque_claim_key_missing",
-                     json.dumps(res)[:400])
-        claim_args = ("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--kit", "kit.json", "--export",
-                      "export-a.json")
+        # A wrong kit: another seed, pinned to the same vault. B hands it the claim envelopes, and nothing else.
+        wrong_kit = private / "kit-wrong.json"
+        subprocess.run(["runuser", "-u", admin, "--", str(recovery), "kit", "create", "--output", str(wrong_kit)],
+                       check=True, capture_output=True, timeout=60, cwd=str(private))
+        subprocess.run(["runuser", "-u", admin, "--", str(recovery), "kit", "add-vault", str(wrong_kit), "--status",
+                        str(status_path)], check=True, capture_output=True, timeout=60)
+        envelopes_before = int(_sql(b, "SELECT count(*) FROM audit_event WHERE action = 'opaque.claim.envelopes'"))
+        code, res = d.vh_json("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--kit", "kit-wrong.json",
+                              check=False)
+        handed = _wait("B's audit of the envelopes it handed out", lambda: int(_sql(
+            b, "SELECT count(*) FROM audit_event WHERE action = 'opaque.claim.envelopes'")) > envelopes_before or None,
+                       timeout=60)
+        granted = int(_sql(b, "SELECT count(*) FROM audit_event WHERE action = 'opaque.claim.granted'"))
+        refused_now = int(_sql(b, "SELECT count(*) FROM audit_event WHERE action = 'opaque.claim.refused'"))
+        report.check("13: a wrong kit is refused (opaque_claim_kit_mismatch) before anything is presented: B handed out "
+                     "the claim envelopes (audited) and nothing else (no grant, no new refusal, its copy unchanged)",
+                     code != 0 and res.get("error") == "opaque_claim_kit_mismatch" and bool(handed) and granted == 0
+                     and refused_now == refused and _b_state(b, vb) == before_d, json.dumps(res)[:400])
+        claim_args = ("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--kit", "kit.json")
         code, res = d.vh_json(*claim_args, check=False)
         claims = 1   # each presentation that proves the key is one grant on B
         if code != 0 and res.get("error") == "salvage_required":
             claims += 1
             code, res = d.vh_json(*claim_args, "--salvage", "--confirm-name", VAULT, check=False)
         opq = res.get("opaque") or {}
-        report.check(f"13: D claims the orphan over the link with the kit and A's key export ({res.get('mode')})",
+        report.check(f"13: D claims the orphan over the link with the kit alone ({res.get('mode')})",
                      code == 0 and res.get("written") is True and opq.get("source") == "orphan"
                      and (opq.get("orphan") or {}).get("copy") == vb, json.dumps(res)[:900])
         got = _tree(d, VAULT) if code == 0 else {}

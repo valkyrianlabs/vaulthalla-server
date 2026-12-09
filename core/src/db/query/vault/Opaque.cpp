@@ -1,6 +1,7 @@
 #include "db/query/vault/Opaque.hpp"
 
 #include "db/Transactions.hpp"
+#include "db/encoding/bytea.hpp"
 
 #include <pqxx/pqxx>
 
@@ -314,12 +315,38 @@ bool Opaque::close(const uint32_t vaultId) {
     });
 }
 
-bool Opaque::setClaimVerifier(const uint32_t vaultId, const std::string& verifier) {
+bool Opaque::setClaimVerifier(const uint32_t vaultId, const std::string& verifier,
+                              const std::vector<std::vector<uint8_t>>& envelopes) {
     return Transactions::exec("Opaque::setClaimVerifier", [&](pqxx::work& txn) {
-        return txn.exec("UPDATE opaque_vault SET claim_verifier = $2, claim_verifier_at = CURRENT_TIMESTAMP "
-                        "WHERE vault_id = $1 AND closed_at IS NULL",
-                        pqxx::params{vaultId, verifier})
-                   .affected_rows() > 0;
+        const auto set = txn.exec("UPDATE opaque_vault SET claim_verifier = $2, claim_verifier_at = CURRENT_TIMESTAMP "
+                                  "WHERE vault_id = $1 AND closed_at IS NULL",
+                                  pqxx::params{vaultId, verifier})
+                             .affected_rows() > 0;
+        if (!set) return false;
+        // The envelopes go with the verifier they were sent with: replaced as a whole, never kept from an older one.
+        txn.exec("DELETE FROM opaque_claim_envelope WHERE vault_id = $1", pqxx::params{vaultId});
+        for (std::size_t i = 0; i < envelopes.size(); ++i)
+            txn.exec("INSERT INTO opaque_claim_envelope (vault_id, position, envelope) VALUES ($1, $2, $3::bytea)",
+                     pqxx::params{vaultId, static_cast<int>(i), encoding::to_hex_bytea(envelopes[i])});
+        return true;
+    });
+}
+
+std::vector<std::vector<uint8_t>> Opaque::claimEnvelopes(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimEnvelopes", [&](pqxx::work& txn) {
+        std::vector<std::vector<uint8_t>> out;
+        for (const auto r : txn.exec("SELECT envelope FROM opaque_claim_envelope WHERE vault_id = $1 ORDER BY position",
+                                     pqxx::params{vaultId}))
+            out.push_back(encoding::from_hex_bytea(r[0].as<std::string>()));
+        return out;
+    });
+}
+
+std::size_t Opaque::claimEnvelopeCount(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimEnvelopeCount", [&](pqxx::work& txn) {
+        return txn.exec("SELECT count(*) FROM opaque_claim_envelope WHERE vault_id = $1", pqxx::params{vaultId})
+            .one_field_ref()
+            .as<std::size_t>();
     });
 }
 

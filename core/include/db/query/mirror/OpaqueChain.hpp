@@ -106,6 +106,9 @@ struct LinkPublish {
     // The key version the claim verifier last sent to the copy was derived from (#554, migration 192); never the
     // verifier itself.
     std::optional<uint32_t> claim_key_version_sent{};
+    // SHA-256 (hex) over the sorted recipient ids the claim envelopes sent with that verifier were wrapped to (#554,
+    // migration 193; empty set: SHA-256 of nothing); nullopt when none were sent (a host without opaque_claim_kit).
+    std::optional<std::string> claim_recipients_sent{};
     bool reconciled{false};
     uint64_t objects_sent{}, bytes_sent{};
     std::optional<std::time_t> published_at{}, not_before{};

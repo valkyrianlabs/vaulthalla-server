@@ -204,6 +204,8 @@ protected:
     // and the claimant's row as the holder sees it (requests and lane reads come from it while it is set).
     inline static std::map<uint32_t, std::string> realUidOf;
     inline static std::optional<vh::peer::Record> claimant;
+    // The holder's hello lacks opaque_claim_kit (a server without kit claims).
+    inline static bool noKitFeature{false};
     inline static vh::peer::Record selfCore;
     inline static std::vector<std::string> secrets;
     inline static std::vector<std::vector<uint8_t>> keyBytes;
@@ -229,6 +231,7 @@ protected:
         hostUidOf.clear();
         realUidOf.clear();
         claimant.reset();
+        noKitFeature = false;
         vh::mirror::opaque::orphans::resetForTesting();
         vh::mirror::opaque::orphans::setClockForTesting({});
         secrets = {superUser->name()};
@@ -269,13 +272,17 @@ protected:
                  }
                  if (command == wire::kClaimEnd)
                      return served([&] { return vh::mirror::opaque::orphans::claimEndReceived(from, p); });
+                 if (command == wire::kClaimEnvelopes)
+                     return served([&] { return vh::mirror::opaque::orphans::claimEnvelopesReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
              },
              .upSince = [u](uint32_t) -> std::optional<std::time_t> {
                  if (!*u) return std::nullopt;
                  return 1000;
              },
-             .supports = [u](uint32_t, std::string_view) { return *u; }});
+             .supports = [u](uint32_t, std::string_view feature) {
+                 return *u && !(noKitFeature && feature == vh::peer::kFeatureOpaqueClaimKit);
+             }});
         pub::setLaneForTesting([c](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
             const auto& as = claimant ? *claimant : selfCore;
             auto inner = std::make_unique<HandlerTransport>(vh::peer::Principal{
@@ -1431,12 +1438,10 @@ TEST_F(OpaqueRecoverDbTest, AnOrphanIsListedToAServerAllowedToShareAndClaimedOve
     EXPECT_EQ(it->generations, 2u);
     EXPECT_EQ(it->objects, opq::objects(copy).size());
     EXPECT_EQ(it->owner_node_id, selfCore.node_id);
-    EXPECT_EQ(vh::mirror::opaque::orphans::toJson(*it).size(), 7u) << "facts only: no uid, hash or fingerprint";
+    EXPECT_TRUE(it->kit_claimable) << "the copy holds claim envelopes (the vault has a recovery recipient)";
+    EXPECT_EQ(vh::mirror::opaque::orphans::toJson(*it).size(), 8u) << "facts only: no uid, hash or fingerprint";
 
-    // A kit alone yields no key before the copy's envelopes are read: refused before anything is asked.
     const auto mark = sentCount();
-    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, orphanOf(o)); }), "opaque_claim_key_missing");
-    EXPECT_EQ(sentCount(), mark);
 
     const auto dry = recoverFrom(o.kit, orphanOf(o), {.exported = &exported, .dry_run = true});
     EXPECT_FALSE(dry.written);
@@ -1625,6 +1630,116 @@ TEST_F(OpaqueRecoverDbTest, ACopyWithoutAVerifierOrStillLinkedCanNotBeClaimedOve
               }).rfind("invalid", 0),
               0u);
     capture->add("-");
+}
+
+// ======================================================= a recovery kit alone claims over the link (#554, spec 03 §5.10)
+
+// The holder hands the copy's claim envelopes (and nothing else) before any proof; the kit opens the one addressed to
+// its seed, presents the token, and the vault comes back on the claimant canonically by content and tree; the
+// holder's copy stays as it was.
+TEST_F(OpaqueRecoverDbTest, AKitAloneClaimsAnOrphanFromItsClaimEnvelopeByContentAndTree) {
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    EXPECT_EQ(opq::claimEnvelopes(copy).size(), 1u) << "one recovery recipient: one claim envelope";
+    opq::close(copy);
+    const auto before = copyState(copy);
+    becomeAnotherNode(o);
+    claimant = claimantRow(true);
+    const auto list = vh::mirror::opaque::orphans::list();
+    const auto it = std::ranges::find(list, copy, &vh::mirror::opaque::orphans::Orphan::copy);
+    ASSERT_NE(it, list.end());
+    EXPECT_TRUE(it->kit_claimable);
+
+    const auto mark = sentCount();
+    const auto r = recoverFrom(o.kit, orphanOf(o));
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_EQ(r.mode, "canonical") << r.report.dump(2);
+    EXPECT_EQ(r.report.at("opaque").at("source"), "orphan");
+    expectMatches(o, *r.vault_id);
+    expectNoStagingLeft();
+    EXPECT_EQ(copyState(copy), before) << "the holder's copy stays an orphan, unchanged";
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy));
+    const auto sent = sentSince(mark);
+    ASSERT_GE(sent.size(), 2u);
+    EXPECT_TRUE(sent[0].starts_with(std::string(wire::kClaimEnvelopes) + " ")) << "the envelopes first: " << sent[0];
+    EXPECT_TRUE(sent[1].starts_with(std::string(wire::kClaim) + " ")) << "then one presentation: " << sent[1];
+    EXPECT_EQ(std::ranges::count_if(sent, [](const std::string& m) {
+                  return m.starts_with(std::string(wire::kClaimEnvelopes) + " ");
+              }),
+              1);
+}
+
+// A kit none of the envelopes is addressed to is refused before anything is presented: the holder released the
+// envelopes and nothing else (no claim, no listing, no byte of the copy), and no wrong attempt was charged.
+TEST_F(OpaqueRecoverDbTest, AWrongKitIsRefusedAndNothingButTheClaimEnvelopesWasReleased) {
+    auto o = origin();
+    auto other = origin();   // another vault, its kit a recipient of that vault only
+    const auto copy = o.host.copy.vault_id;
+    opq::close(copy);
+    becomeAnotherNode(o);
+    claimant = claimantRow(true);
+    auto parsed = vl::keykit::parseKit(o.kit);
+    const auto wrongKit = vl::keykit::toJson(vl::keykit::Kit{vl::keykit::RecoverySeed::generate(), parsed.vaults});
+
+    const auto mark = sentCount();
+    try {
+        (void)recoverFrom(wrongKit, orphanOf(o));
+        ADD_FAILURE() << "a wrong kit claimed";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, "opaque_claim_kit_mismatch");
+        EXPECT_NE(std::string(e.what()).find("--export"), std::string::npos) << e.what();
+    }
+    const auto sent = sentSince(mark);
+    ASSERT_EQ(sent.size(), 1u) << ::testing::PrintToString(sent);
+    EXPECT_TRUE(sent[0].starts_with(std::string(wire::kClaimEnvelopes) + " ")) << sent[0];
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy));
+    EXPECT_EQ(vaultsWithUid(o.uid), 0u);
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+    // Another vault's kit (its seed a recipient of another vault only) is refused alike.
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(other.kit, orphanOf(o)); }), "opaque_claim_kit_mismatch");
+    // Nothing was presented, so nothing was charged: the right kit claims at once.
+    vh::mirror::opaque::orphans::setLimitsForTesting({.per_copy = 1, .per_peer = 1});
+    const auto r = recoverFrom(o.kit, orphanOf(o));
+    EXPECT_TRUE(r.written) << r.report.dump(2);
+}
+
+// A copy with a verifier but no claim envelope (published by a server without kit claims) keeps refusing a kit alone,
+// saying a key export still works, and the export does; a holder without kit claims is refused before it is asked.
+TEST_F(OpaqueRecoverDbTest, ACopyWithoutClaimEnvelopesRefusesAKitAloneAndAKeyExportStillClaimsIt) {
+    auto o = origin();
+    const auto exported = exportOf(o);
+    const auto copy = o.host.copy.vault_id;
+    sql("DELETE FROM opaque_claim_envelope WHERE vault_id = " + std::to_string(copy));
+    opq::close(copy);
+    becomeAnotherNode(o);
+    claimant = claimantRow(true);
+    const auto list = vh::mirror::opaque::orphans::list();
+    const auto it = std::ranges::find(list, copy, &vh::mirror::opaque::orphans::Orphan::copy);
+    ASSERT_NE(it, list.end());
+    EXPECT_TRUE(it->claimable);
+    EXPECT_FALSE(it->kit_claimable);
+
+    auto mark = sentCount();
+    try {
+        (void)recoverFrom(o.kit, orphanOf(o));
+        ADD_FAILURE() << "a kit alone claimed a copy without claim envelopes";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, vh::mirror::opaque::orphans::kKeyMissing);
+        EXPECT_NE(std::string(e.what()).find("a key export of the vault still works"), std::string::npos) << e.what();
+    }
+    auto sent = sentSince(mark);
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_TRUE(sent[0].starts_with(std::string(wire::kClaimEnvelopes) + " "));
+
+    noKitFeature = true;
+    mark = sentCount();
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, orphanOf(o)); }), vh::mirror::opaque::orphans::kKeyMissing);
+    EXPECT_EQ(sentCount(), mark) << "a holder without kit claims is asked nothing";
+    noKitFeature = false;
+
+    const auto r = recoverFrom(o.kit, orphanOf(o), {.exported = &exported});
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    expectMatches(o, *r.vault_id);
 }
 
 TEST_F(OpaqueRecoverDbTest, TheCliListsOrphansAndClaimsOneOverTheLink) {

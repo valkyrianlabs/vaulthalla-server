@@ -187,4 +187,8 @@ json OpaqueMirrors::claimEndWire(const json& payload, const std::shared_ptr<Sess
     return vh::mirror::opaque::orphans::claimEndReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
 
+json OpaqueMirrors::claimEnvelopesWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::orphans::claimEnvelopesReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
 }

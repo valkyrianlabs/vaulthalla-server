@@ -3,6 +3,7 @@
 #include "db/Fwd.hpp"
 #include "vault/opaque/Model.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -91,9 +92,15 @@ public:
     static bool close(uint32_t vaultId);
     // #554 (migration 192): the claim verifier the key owner sent (SHA-256 of its claim token, lower-case hex), recorded
     // while the vault is not closed. False when it is closed or gone (nothing written). Never logged.
-    static bool setClaimVerifier(uint32_t vaultId, const std::string& verifier);
+    // The claim envelopes sent with it (migration 193, at most 16, each 150 bytes) replace the recorded ones in the
+    // same transaction: none recorded when `envelopes` is empty.
+    static bool setClaimVerifier(uint32_t vaultId, const std::string& verifier,
+                                 const std::vector<std::vector<uint8_t>>& envelopes = {});
     // The recorded verifier; nullopt when none was ever sent (a copy published before 192) or the vault is gone.
     [[nodiscard]] static std::optional<std::string> claimVerifier(uint32_t vaultId);
+    // The recorded claim envelopes (#554, migration 193), in the order they were sent; empty when none.
+    [[nodiscard]] static std::vector<std::vector<uint8_t>> claimEnvelopes(uint32_t vaultId);
+    [[nodiscard]] static std::size_t claimEnvelopeCount(uint32_t vaultId);
     // The vault's rows, all of them (vault, opaque_vault, generations, objects), under its row lock; what they recorded.
     // nullopt when it is not an opaque vault (gone already).
     struct Removed {

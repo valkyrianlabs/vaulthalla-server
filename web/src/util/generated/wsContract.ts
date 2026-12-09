@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '1161e3cbdf2055a41d4ed6a8d886a3f9722a96c9ef29a43861fca6bb5e3d12f7'
+export const WS_CONTRACT_HASH = '064ac77dfe86abdd9efa3f92d2cc669d22298bf535e8ad158c68b77e4ecd6803'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'b9a57fdc42cbb732134680b46dc7904aab5394b04533c53febfe96560a796e5f'
@@ -7154,8 +7154,10 @@ export interface WsContract {
    * them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it
    * lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared
    * otherwise). Each is its number there, display name, size, object and manifest generation counts, the
-   * former key owner's node id, and claimable (it holds a claim verifier: vault.recover with opaque_orphan
-   * restores it here). Nothing else of a copy, and none of its ciphertext. Super admins, a person.
+   * former key owner's node id, claimable (it holds a claim verifier: vault.recover with opaque_orphan
+   * restores it here) and kit_claimable (it holds claim envelopes too, so a recovery kit alone can claim it;
+   * absent from a server without kit claims). Nothing else of a copy, and none of its ciphertext. Super
+   * admins, a person.
    */
   'mirror.opaque.orphans': {
     payload: { peer: string }
@@ -7168,6 +7170,7 @@ export interface WsContract {
         generations: number
         owner_node_id: string
         claimable: boolean
+        kit_claimable?: boolean
       }[]
     }
   }
@@ -8927,6 +8930,17 @@ export interface WsContract {
     response: { state: 'ended' | 'unknown' }
   }
   /**
+   * A linked server that may see this server's orphans asks for one's claim envelopes: the claim token its
+   * key owner wrapped to the vault's recovery recipients (KEV1, purpose 3), which only the holder of a
+   * recipient's recovery kit can open. The one thing released before a proof: at most 16, 150 bytes each
+   * (hex), empty when the copy holds none; audited with ids and a count. The same not_found as a claim for a
+   * number that is no orphan here; another claim under way opaque_copy_being_claimed.
+   */
+  'peer.opaque.claim.envelopes': {
+    payload: { copy: number }
+    response: { envelopes: string[] }
+  }
+  /**
    * The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains
    * names; answers how many went and how many were not held.
    */
@@ -9006,6 +9020,7 @@ export interface WsContract {
         generations: number
         owner_node_id: string
         claimable: boolean
+        kit_claimable?: boolean
       }[]
     }
   }
@@ -9030,10 +9045,13 @@ export interface WsContract {
   /**
    * The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's
    * current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and
-   * again after a key rotation; recorded, never logged or shown. Answers recorded.
+   * again after a key rotation; recorded, never logged or shown. To a server whose hello names
+   * opaque_claim_kit, with envelopes: the token wrapped to each of the vault's recovery recipients (KEV1,
+   * purpose 3, label vh.kev1.claim; at most 16, 150 bytes each, hex), replacing the ones held, so a recovery
+   * kit alone can claim the copy. Answers recorded.
    */
   'peer.opaque.verifier': {
-    payload: { vault_uid: string; verifier: string }
+    payload: { vault_uid: string; verifier: string; envelopes?: string[] }
     response: { state: 'recorded' }
   }
   /**
@@ -12206,6 +12224,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.cancel',
   'peer.opaque.claim',
   'peer.opaque.claim.end',
+  'peer.opaque.claim.envelopes',
   'peer.opaque.delete',
   'peer.opaque.end',
   'peer.opaque.generations',

@@ -1,6 +1,7 @@
 #include "mirror/opaque/Hosted.hpp"
 
 #include "log/Registry.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -10,6 +11,9 @@
 #include <vl/keykit/uid.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace vh::mirror::opaque {
 
@@ -20,6 +24,7 @@ namespace store = vh::vault::opaque;
 constexpr const char* kNotYours = "no opaque copy with that uid is held here for this server";
 
 store::ObjectId idOf(const json& v) { return *vl::keykit::fromBase32(v.get<std::string>()); }
+
 
 // The opaque vault the caller owns, or the one not_found every other case gets.
 store::Record ownedBy(const vh::peer::Record& from, const json& payload) {
@@ -141,9 +146,27 @@ json verifierReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kVerifier, payload);
     const auto record = ownedBy(from, p);
-    carried([&] { store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>()); });
-    // Never the verifier itself: it is the hash of a secret only the vault's key holders can derive.
-    log::Registry::sync()->debug("[OpaqueHosted] vault {}: its key owner recorded a claim verifier", record.vault_id);
+    // The claim envelopes (ClaimEnvelope.hpp), checked as this server can check them: each a claim envelope by its
+    // authenticated prefix's structure (purpose, suite, class, length). It can't open them; the claimant does.
+    std::vector<std::vector<uint8_t>> envelopes;
+    if (p.contains("envelopes"))
+        for (const auto& e : p.at("envelopes")) {
+            const auto bytes = claim::envelopeFromHex(e.get_ref<const std::string&>());
+            try {
+                (void)claim::inspectEnvelope(bytes);
+            } catch (const std::exception&) {
+                throw ops::Invalid("peer.opaque.verifier: envelopes must hold claim envelopes");
+            }
+            envelopes.push_back(bytes);
+        }
+    carried([&] {
+        store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>(), envelopes);
+    });
+    // Never the verifier or an envelope itself: the verifier is the hash of a secret only the vault's key holders can
+    // derive, and the envelopes are for its recovery recipients.
+    log::Registry::sync()->debug("[OpaqueHosted] vault {}: its key owner recorded a claim verifier ({} claim "
+                                 "envelope(s))",
+                                 record.vault_id, envelopes.size());
     return wire::reply(wire::kVerifier, {{"state", "recorded"}});
 }
 

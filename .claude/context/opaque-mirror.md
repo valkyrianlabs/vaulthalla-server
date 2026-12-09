@@ -52,12 +52,14 @@ commands and members here, never a payload of their own.
   remove_copy Flag; reply state, copy removed|kept|missing) and `peer.opaque.removed` (host -> core: link_uid,
   vault_uid; reply state).
 - Claiming an orphan (#554, "Orphaned copies and claiming over the link"): `peer.opaque.verifier` (core -> host:
-  vault_uid, verifier Hash; reply state `recorded`), `peer.opaque.orphans` (claimant -> holder: no members; reply orphans
+  vault_uid, verifier Hash, optional envelopes ClaimEnvelopeList: 0..`kMaxClaimEnvelopes` = 16 of exactly 300 lower-case
+  hex digits; reply state `recorded`), `peer.opaque.claim.envelopes` (claimant -> holder: copy Count; reply envelopes
+  ClaimEnvelopeList: the one answer before a proof), `peer.opaque.orphans` (claimant -> holder: no members; reply orphans
   OrphanList of exactly {copy, display_name, size_bytes, objects, generations, owner_node_id (kind NodeId: 1..64
-  printable, no spaces), claimable}), `peer.opaque.claim` (copy Count, tokens TokenList: 1..`kMaxClaimTokens` = 16
+  printable, no spaces), claimable, and optional kit_claimable}), `peer.opaque.claim` (copy Count, tokens TokenList: 1..`kMaxClaimTokens` = 16
   Hash-shaped; reply claim LinkUid, vault_uid, idle_seconds) and `peer.opaque.claim.end` (claim; reply state ended |
   unknown).
-- `Router::isPeerWireCommand` admits exactly these thirteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
+- `Router::isPeerWireCommand` admits exactly these fourteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
 
 ## The protocol (`core/include/mirror/opaque/Offer.hpp`, `core/src/mirror/opaque/Offer.cpp`)
 
@@ -239,6 +241,16 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   its copy can't be claimed over the link). No engine or key: behind `opaque_keys_unavailable` (retried). The verifier
   is derived again each time; only the version is stored here. The host's `verifierReceived` (Hosted.cpp, owner-checked
   as the other instructions, refused for a closed copy) stores it in `opaque_vault.claim_verifier`; never logged.
+  **Claim envelopes** (product owner 2026-12-10, spec 03 §5.10, `mirror/opaque/ClaimEnvelope.hpp`, migration 193): to a
+  host whose hello also names `opaque_claim_kit`, the verifier carries `envelopes`: the same token wrapped to each
+  usable recovery grant (`RecoveryGrants::usable`, sorted by recipient id, at most 16) as KEV1 purpose 3, suite 1, label
+  `vh.kev1.claim` (no new algorithm: the KEV1 construction in the server, because vl-keykit writes purpose 1 only;
+  `OpaqueClaimEnvelope.TheWrapIsKev1sByteForByte`). Sent again when `opaque_link_publish.claim_recipients_sent` (SHA-256
+  over the sorted recipient ids, `claim::recipientsDigest`; NULL to a host without the feature) differs, so an added or
+  revoked recipient resends at once, besides a new key version and a reconcile. The host checks each by its prefix
+  (`claim::inspectEnvelope`: purpose 3, suite 1, class 0, 150 bytes) and `Opaque::setClaimVerifier` replaces the set in
+  `opaque_claim_envelope` in the verifier's transaction (never merged: a retired version's or revoked recipient's
+  envelope is gone with the next set).
 - **Delivery** (`mirror/opaque/Publisher.hpp`, `deliver(link, now)`): reconcile once per link (`peer.opaque.generations`
   for the head, which must be one of this chain's roots by hash, else failed `host_chain_diverged`; `peer.opaque.objects`
   pages seed `opaque_link_object`); retention when the owner's number changed (`retention_override` ? the link's :
@@ -512,10 +524,11 @@ streamed over a socketpair; after every test the capture check), `SqlDeployerHis
 a person, a manual sync that stays failed) and `OpaquePublisherDbTest.TheServiceChecksACopyForReplay*` (the database
 backend: the row failed, the record kept, nothing sent, the finding at once, a manual sync still failed).
 
-## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, migration 192)
+## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, `ClaimEnvelope.hpp`, migrations 192-193)
 
 Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned copies, claiming and retention"); outcome
-2 ("restore onto the claimant") without `--keep-copy`. The verifier's construction is spec 03 §5.9.
+2 ("restore onto the claimant") without `--keep-copy`; 2026-12-10 "Yes, wrap it to the kit" (a kit alone claims: the
+claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's §5.10.
 - **An orphan** (`orphans::isOrphan`): an opaque vault here that is closed, has no host row `linked` or `pending`, is not
   held by a claim in place (`Store::claimingInPlace`, the `ClaimTurn`) and not by a live claim over the link. Nothing of
   its ciphertext leaves this server to a server that has not proven the vault's key.
@@ -526,8 +539,15 @@ Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned co
   permission. Side effect to know: it also makes this server accept that server's keyed mirror offers without asking.
   Refused `opaque_orphans_not_shared` otherwise, for the listing and for a claim.
 - **The listing** (`peer.opaque.orphans`, `orphans::list`): per orphan its number here (the opaque vault id), display
-  name, storage bytes, object count, retained generation count, the former owner's node id and `claimable` (a verifier is
-  held). Nothing else: no uid, hash, fingerprint or retention. On the claimant: `ops::opaque_mirrors::orphans` (super
+  name, storage bytes, object count, retained generation count, the former owner's node id, `claimable` (a verifier is
+  held) and `kit_claimable` (claim envelopes too; sent only to a server whose hello names `opaque_claim_kit`, an older
+  one would refuse the answer for the member). Nothing else: no uid, hash, fingerprint or retention.
+- **The claim envelopes before a proof** (`peer.opaque.claim.envelopes`, `orphans::claimEnvelopesReceived`): to a
+  server `mayShare` allows, for an orphan only (the claim's not_found otherwise; another server's live claim
+  `opaque_copy_being_claimed`), the stored envelopes and nothing else, audited `opaque.claim.envelopes` with the copy,
+  `peer_id` and the count. Not charged against the claim budgets (nothing is compared). What a viewer obtains from them:
+  the vault uid, the key version current when the link ended, the number of recovery recipients and their recipient ids
+  (spec 03 §5.10). On the claimant: `ops::opaque_mirrors::orphans` (super
   admins, a person), ws `mirror.opaque.orphans {peer}`, CLI `vh mirror opaque orphans <server> [--json]` (text names the
   `--from-orphan` command for a claimable one).
 - **The claim** (`peer.opaque.claim`, `orphans::claimReceived`): permission, then the copy (not an orphan, or not an
@@ -551,8 +571,12 @@ Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned co
   <server>:<copy>` split at the last colon; ws `vault.recover` `opaque_orphan` "server:copy"): super admins, a person,
   `requireKeyMaterialAccess` and the keys step-up `vault.recover:opaque:orphan:<server>:<copy>`, as the link source.
   Tokens (`claimTokensOf`): every key version of every exported vault with a uid (narrowed to the kit's vaults when it
-  names any), newest first, at most 16; none is `opaque_claim_key_missing` before anything is asked (a kit alone yields
-  no key before the copy's envelopes are read, and those are served only after the proof). `recover::orphanSource`:
+  names any), newest first, at most 16. Without such a key and with a kit: `orphans::envelopesOn` (refused
+  `opaque_not_supported` before asking a holder whose hello lacks `opaque_claim_kit`) and each envelope the kit's seed
+  opens (`claim::unwrapToken`, a vault the kit names when it names any) gives one token; no kit, no envelope held, or a
+  holder without the feature is `opaque_claim_key_missing` naming the export ("a key export of the vault still works");
+  envelopes none of which opens is `opaque_claim_kit_mismatch` before anything is presented. Tokens are hex in a
+  `ClaimTokens` that `sodium_memzero`s them on destruction; an opened token is a `claim::Token` (cleansed). `recover::orphanSource`:
   staging first (one recovery at a time), `orphans::claimOn`, the answered vault uid must be one the tokens were derived
   under (else the claim is ended and refused), then `ClaimSource` (a `LaneSource` like the link source: the wire's
   listings and the lane's GET, resumed and checked the same way; a lane `not_found` is `opaque_claim_ended`) whose
@@ -566,7 +590,13 @@ Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned co
   `owner_key_fingerprint` (the original owner's attestation key) rather than the claimant's pins, and it would move key
   custody to a server the claimant does not run: a custody decision, left to the product owner.
 - Tests: `OpaqueClaimToken.*` (DB-free, `test_opaque_claim_token.cpp`: an independent vector, separation by key, uid and
-  version, malformed inputs never match, the claim messages' allowlists), `OpaqueRecoverDbTest.AnOrphanIs…`,
+  version, malformed inputs never match, the claim messages' allowlists), `OpaqueClaimEnvelope.*` (same file: an
+  independent vector computed with Python's `cryptography`, the wrap equal to vl-keykit's KEV1 byte for byte with
+  purpose 1 and `vh.kev1.wrap`, neither envelope read as the other in either direction (purpose and label), the reader's
+  checks in KEV1's order, the recipients digest and the envelope members' allowlists),
+  `OpaqueRecoverDbTest.AKitAloneClaims…`, `.AWrongKitIsRefusedAndNothingButTheClaimEnvelopesWasReleased`,
+  `.ACopyWithoutClaimEnvelopesRefusesAKitAlone…`, `OpaquePublisherDbTest.TheClaimEnvelopesGoWithTheVerifier…`,
+  `SqlDeployerHistoryDb.OpaqueClaimEnvelopeMigration193*`, `OpaqueRecoverDbTest.AnOrphanIs…`,
   `.AWrongKeyReleasesNothing…`, `.AClaimReadsOnlyItsCopy…`, `.ACopyWithoutAVerifierOrStillLinked…`,
   `.TheCliListsOrphansAndClaimsOneOverTheLink` (the recover suite's single database: the holder's row for the claimant,
   `realUidOf` mapping the copy's uid back in the claim's answer), `OpaquePublisherDbTest.TheClaimVerifierIsSent…` and
@@ -668,8 +698,7 @@ otherwise.
 Adoption after a re-pair (decided 2026-12-09: not built). Keeping the holder as the claimant's opaque copy after a claim
 over the link (`--keep-copy`: re-binding the orphan to the claimant with a second presentation, a new verifier and the
 claimant's chain seeded from the generations it authenticated) is not built: a claimed orphan stays an orphan.
-Triggering a claim in place from a linked server (outcome 1 remotely; above). A kit-only claim over the link (it would
-need the envelopes released before the proof, or a KEV1 purpose carrying the token: product decisions). Retention of
+Triggering a claim in place from a linked server (outcome 1 remotely; above). Retention of
 orphans (the owner's and the holder's N days, per linked server and per copy) is not built. Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
 `vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
 guide.

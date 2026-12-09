@@ -6,6 +6,7 @@
 #include "db/query/mirror/Start.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
@@ -164,6 +165,7 @@ std::vector<Orphan> list() {
                        .generations = ood::store::generations(r.vault_id).size(),
                        .owner_node_id = r.owner.node_id,
                        .claimable = ood::store::claimVerifier(r.vault_id).has_value()});
+        out.back().kit_claimable = out.back().claimable && ood::store::claimEnvelopeCount(r.vault_id) > 0;
     }
     std::ranges::sort(out, {}, &Orphan::copy);
     return out;
@@ -176,7 +178,8 @@ json toJson(const Orphan& o) {
             {"objects", o.objects},
             {"generations", o.generations},
             {"owner_node_id", o.owner_node_id},
-            {"claimable", o.claimable}};
+            {"claimable", o.claimable},
+            {"kit_claimable", o.kit_claimable}};
 }
 
 json orphansReceived(const vh::peer::Record& from, const json& payload) {
@@ -184,8 +187,16 @@ json orphansReceived(const vh::peer::Record& from, const json& payload) {
     ood::requireShares(from);
     auto all = list();
     if (all.size() > wire::kMaxListEntries) all.resize(wire::kMaxListEntries);
+    // kit_claimable only to a server that knows the member (its hello names opaque_claim_kit): an older one would
+    // refuse the whole answer for a member it does not know.
+    const auto t = wire::transport();
+    const bool kit = t.supports && t.supports(from.id, vh::peer::kFeatureOpaqueClaimKit);
     json orphans = json::array();
-    for (const auto& o : all) orphans.push_back(toJson(o));
+    for (const auto& o : all) {
+        auto j = toJson(o);
+        if (!kit) j.erase("kit_claimable");
+        orphans.push_back(std::move(j));
+    }
     return wire::reply(wire::kOrphans, {{"orphans", std::move(orphans)}});
 }
 
@@ -283,6 +294,43 @@ json claimEndReceived(const vh::peer::Record& from, const json& payload) {
     return wire::reply(wire::kClaimEnd, {{"state", "ended"}});
 }
 
+json claimEnvelopesReceived(const vh::peer::Record& from, const json& payload) {
+    const auto& p = wire::parse(wire::kClaimEnvelopes, payload);
+    ood::requireShares(from);
+    const auto copyNumber = p.at("copy").get<uint64_t>();
+    if (copyNumber == 0 || copyNumber > UINT32_MAX) throw ops::NotFound(ood::kNoOrphan);
+    const auto copy = static_cast<uint32_t>(copyNumber);
+    // The same answer as a claim's for a number that is no opaque vault, no orphan, or claimed in place.
+    std::optional<ood::store::Record> record;
+    try {
+        record = ood::store::record(copy);
+    } catch (const ops::NotFound&) {
+        throw ops::NotFound(ood::kNoOrphan);
+    }
+    if (!record->closed() || !ood::linkOver(copy) || ood::store::claimingInPlace(copy)) throw ops::NotFound(ood::kNoOrphan);
+    {
+        auto& s = ood::state();
+        std::scoped_lock lock(s.mutex);
+        ood::expireLocked(s, ood::nowLocked(s));
+        for (const auto& [uid, c] : s.claims)
+            if (c.vault_id == copy && c.peer_id != from.id)
+                throw ops::Refused(std::string(kBeingClaimed), "another claim of that copy is under way here");
+    }
+    auto envelopes = ood::store::claimEnvelopes(copy);
+    if (envelopes.size() > wire::kMaxClaimEnvelopes) envelopes.resize(wire::kMaxClaimEnvelopes);
+    json out = json::array();
+    for (const auto& e : envelopes) out.push_back(claim::envelopeHex(e));
+    // Ids and a count only: the envelopes are for the vault's recovery recipients, and say nothing to anyone else.
+    vh::audit::record({.action = "opaque.claim.envelopes", .outcome = audit::Outcome::Info,
+                       .actor = "linked server " + std::to_string(from.id), .vault_id = copy,
+                       .details = {{"peer_id", from.id}, {"envelopes", envelopes.size()}}},
+                      fmt::format("[opaque] linked server {} was handed the {} claim envelope(s) of opaque vault {} "
+                                  "(released before a proof: only the vault's recovery recipients can open them)",
+                                  from.id, envelopes.size(), copy),
+                      spdlog::level::info);
+    return wire::reply(wire::kClaimEnvelopes, {{"envelopes", std::move(out)}});
+}
+
 std::optional<uint32_t> claimReader(const uint32_t peerId, const vh::crypto::id::ObjectUid& vaultUid) {
     auto& s = ood::state();
     std::scoped_lock lock(s.mutex);
@@ -343,6 +391,17 @@ void endClaimOn(const vh::peer::Record& holder, const std::string& claim) noexce
     }
 }
 
+std::vector<std::vector<uint8_t>> envelopesOn(const vh::peer::Record& holder, const uint32_t copy) {
+    const auto t = wire::transport();
+    if (t.upSince && t.upSince(holder.id) && (!t.supports || !t.supports(holder.id, vh::peer::kFeatureOpaqueClaimKit)))
+        throw ops::Refused("opaque_not_supported", "that server does not hand out claim envelopes (its Vaulthalla is "
+                                                   "older), so a recovery kit alone can't claim its copies");
+    const auto a = ood::ask(holder, wire::kClaimEnvelopes, {{"copy", copy}});
+    std::vector<std::vector<uint8_t>> out;
+    for (const auto& e : a.at("envelopes")) out.push_back(claim::envelopeFromHex(e.get_ref<const std::string&>()));
+    return out;
+}
+
 std::vector<Orphan> listOn(const vh::peer::Record& holder) {
     const auto a = ood::ask(holder, wire::kOrphans, json::object());
     std::vector<Orphan> out;
@@ -353,7 +412,8 @@ std::vector<Orphan> listOn(const vh::peer::Record& holder) {
                        .objects = o.at("objects").get<uint64_t>(),
                        .generations = o.at("generations").get<uint64_t>(),
                        .owner_node_id = o.at("owner_node_id").get<std::string>(),
-                       .claimable = o.at("claimable").get<bool>()});
+                       .claimable = o.at("claimable").get<bool>(),
+                       .kit_claimable = o.value("kit_claimable", false)});
     return out;
 }
 

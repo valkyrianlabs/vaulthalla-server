@@ -213,6 +213,7 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.opaque.orphans", &handler::OpaqueMirrors::orphansWire);
     r->registerPayload("peer.opaque.claim", &handler::OpaqueMirrors::claimWire);
     r->registerPayload("peer.opaque.claim.end", &handler::OpaqueMirrors::claimEndWire);
+    r->registerPayload("peer.opaque.claim.envelopes", &handler::OpaqueMirrors::claimEnvelopesWire);
 
     // The server mirror's data plane (wave 3 piece B; design/peers/mirror.md "As built: following the core").
     r->registerPayload("peer.mirror.tree", &handler::MirrorFollow::tree);

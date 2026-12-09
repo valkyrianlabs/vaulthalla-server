@@ -9,7 +9,7 @@
 // ws mirror.opaque.* and peer.opaque.* (#554 slice B+C; ops/OpaqueMirrors.hpp, mirror/opaque/Offer.hpp). Management
 // (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove, .orphans) on a signed-in
 // person's session or a full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations,
-// .delete, .retention; .end, .removed; .verifier, .orphans, .claim, .claim.end) only on a linked server's Peer session
+// .delete, .retention; .end, .removed; .verifier, .orphans, .claim, .claim.end, .claim.envelopes) only on a linked server's Peer session
 // (Router::classifyCommand, isPeerWireCommand), every message checked against mirror/opaque/Wire.hpp's allowlist.
 namespace vh::protocols::ws::handler {
 
@@ -46,6 +46,8 @@ struct OpaqueMirrors {
     static json orphansWire(const json& payload, const std::shared_ptr<Session>& session);
     static json claimWire(const json& payload, const std::shared_ptr<Session>& session);
     static json claimEndWire(const json& payload, const std::shared_ptr<Session>& session);
+    // A kit alone claims (#554; ClaimEnvelope.hpp): the copy's claim envelopes, released before any proof.
+    static json claimEnvelopesWire(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

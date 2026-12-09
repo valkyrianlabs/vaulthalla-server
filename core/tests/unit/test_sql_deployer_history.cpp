@@ -3463,6 +3463,44 @@ TEST_F(SqlDeployerHistoryDb, OpaqueClaimVerifierMigration192IsAdditiveAndIdempot
     });
 }
 
+// #554, a kit alone claims: 193 adds opaque_claim_envelope (at most 16 envelopes of exactly 150 bytes per opaque vault,
+// gone with it) and opaque_link_publish.claim_recipients_sent; nothing existing changes and a second run changes
+// nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueClaimEnvelopeMigration193IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "193_opaque_claim_envelope.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_claim_envelope");
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS claim_recipients_sent");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 193 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_claim_envelope", "envelope"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "claim_recipients_sent"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        for (const auto* c : {"opaque_link_publish_claim_recipients_hex"})
+            EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname = $1", pqxx::params{std::string(c)})
+                          .one_field_ref()
+                          .as<int>(),
+                      1)
+                << c;
+        // An envelope is exactly 150 bytes, at positions 0..15.
+        const auto checks = txn.exec("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                     "'opaque_claim_envelope'::regclass AND contype = 'c'");
+        std::string defs;
+        for (const auto r : checks) defs += r[0].as<std::string>() + "\n";
+        EXPECT_NE(defs.find("150"), std::string::npos) << defs;
+        EXPECT_NE(defs.find("15"), std::string::npos) << defs;
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

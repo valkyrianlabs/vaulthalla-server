@@ -299,7 +299,7 @@ account, payment, registration or VL infrastructure.
 | 0 | 8 | magic | `89 56 48 4B 0D 0A 1A 0A` (`\x89VHK\r\n\x1a\n`) |
 | 8 | 2 | version | `1` |
 | 10 | 2 | suite | `1` X25519 + HKDF-SHA-256 + AES-256-GCM (recovery recipients); `2` P-256 ECDH + HKDF-SHA-256 + AES-256-GCM (device grants, spec 04: Secure Enclave keys are P-256) |
-| 12 | 1 | purpose | registry: `1` = a whole vault key version (32 bytes); `2`-`255` reserved (e.g. a threshold share, whose payload a future spec defines) |
+| 12 | 1 | purpose | registry: `1` = a whole vault key version (32 bytes); `3` = an opaque copy's claim token (32 bytes, §5.10; its own wrap label `vh.kev1.claim`, suite 1 only); `2` and `4`-`255` reserved (e.g. a threshold share, whose payload a future spec defines) |
 | 13 | 1 | recipient_class | registry: `0` = customer-controlled (recovery recipients and owner devices: every envelope this design writes); `1`-`255` reserved for separately authorized classes (e.g. custodian, threshold participant) |
 | 14 | 2 | reserved | `0` |
 | 16 | 4 | key_version | ≥ 1 |
@@ -399,7 +399,7 @@ threshold participants) without a destructive change to VHF1, KEV1 or the manife
 | Surface | How a future recipient type fits | Effect on existing data |
 |---|---|---|
 | VHF1 objects | content keys are independent of who can unwrap them | none |
-| KEV1 | `recipient_class` (byte 13) names the class and `purpose` (byte 12) the payload type, both inside the authenticated prefix; a new suite can be added for a custodian's key type | every envelope written now has class `0` and purpose `1` and stays byte-identical (vectors unchanged); v1 readers reject (and a restore skips, without failing) classes and purposes they don't know: vectors `reserved_recipient_class`, `reserved_purpose_threshold_share` |
+| KEV1 | `recipient_class` (byte 13) names the class and `purpose` (byte 12) the payload type, both inside the authenticated prefix; a new suite can be added for a custodian's key type | every vault key envelope written now has class `0` and purpose `1` and stays byte-identical (vectors unchanged; the one other purpose written, `3`, is an opaque copy's claim token, §5.10, class `0`); v1 readers reject (and a restore skips, without failing) classes and purposes they don't know: vectors `reserved_recipient_class`, `reserved_purpose_threshold_share` |
 | Manifest root | `recovery_policy` is versioned (`v`); each recipient is an **independently revocable grant** (`grant_id`, `class`, `authorized_by`, `revoked_at`); `threshold` is reserved (`null`); readers ignore unknown members and never use a grant of an unknown class to decrypt | none |
 | Sealed vault chain (spec 04 §5) | a future op (e.g. a custodial grant) would be a new `op` signed by an owner device, never by the server | none |
 
@@ -517,12 +517,12 @@ rotation's re-encryption.
 
 **Which material proves it.** Every legitimate holder of the vault's keys can derive the token: the owning server, a
 key export of the current version (`vh vault keys export`, Desktop's 1Password item, §5.4), and a recovery kit through
-the vault's KEV1 envelopes (the seed unwraps `K_v`). In a claim over the link the envelopes are in the copy itself, which
-the holder releases only after a proof, so **a kit alone can't start one**: the claimant needs a key export (refused
-before anything is asked, `opaque_claim_key_missing`, naming the two routes that need no proof over the link: a claim in
-place on the holder, `vh vault recover --from-held`, and a super admin's dump there). Releasing the envelopes (or a
-new KEV1 purpose carrying the token to the recovery recipients) before the proof would let a kit alone claim; either is
-a product decision this section does not take (`.claude/context/opaque-mirror.md`, "Not built").
+the vault's KEV1 envelopes (the seed unwraps `K_v`). In a claim over the link the vault key envelopes are in the copy
+itself, which the holder releases only after a proof; so the key owner also leaves the token wrapped to the recovery
+recipients, as a KEV1 envelope of its own purpose (§5.10), which the holder hands out before the proof. A copy without
+such an envelope (published by a server without §5.10) still needs a key export (`opaque_claim_key_missing`, naming the
+export and the two routes that need no proof over the link: a claim in place on the holder, `vh vault recover
+--from-held`, and a super admin's dump there).
 
 **A copy without a verifier** (published before migration 192, or to a host without `opaque_claim`): listed with
 `claimable` false and refused (`opaque_claim_unverifiable`), naming the claim in place and the dump.
@@ -534,6 +534,91 @@ a product decision this section does not take (`.claude/context/opaque-mirror.md
 `hashlib` (RFC 5869 by hand) and checked by `OpaqueClaimToken.TheDerivationMatchesTheIndependentVector`. Not in
 `vectors/vectors.json`, which is a byte-identical copy of vl-keykit's (`KeykitVectors`): the construction lives in the
 server, not in a shared library.
+
+### 5.10 The claim envelope of an opaque copy (#554)
+
+Decision (product owner, 2026-12-10: "Yes, wrap it to the kit"): a recovery kit alone claims an orphaned opaque copy
+over the link. A kit reaches the vault key only through KEV1 envelopes inside the copy, which the holder serves only
+after a proof (§5.9), so the key owner also wraps the claim token itself to the vault's recovery recipients and leaves
+those envelopes with the verifier. No new algorithm, suite or library: it is KEV1 (§5.2), suite 1, with a purpose and a
+label of its own.
+
+**What is wrapped, to whom.** The 32-byte claim token of §5.9 (of the current key version `v`, the one the verifier is
+of), to each usable recovery recipient of the vault (customer class, not revoked: the grants §5.8 writes vault key
+envelopes for, the pinned account key included where it is one), at most 16, one envelope each, sorted by recipient id.
+
+**Format.** KEV1 byte for byte (§5.2's table), with:
+
+| Field | Value |
+| --- | --- |
+| suite | `1` (X25519 + HKDF-SHA-256 + AES-256-GCM; recovery recipients are X25519) |
+| purpose | `3` (registry: an opaque copy's claim token, 32 bytes) |
+| recipient_class | `0` |
+| key_version | `v`, the version the token is derived from |
+| vault_uid | the vault's |
+| recipient_id | SHA-256 of the recipient's X25519 public key |
+| wrapped | `AES-256-GCM(K_wrap, nonce = 0^12, token (32), AAD = prefix)` |
+
+```
+K_wrap = HKDF-Expand(HKDF-Extract(salt = epk ‖ rpk, IKM = Z), "vh.kev1.claim" ‖ prefix, 32)
+```
+
+150 bytes. The only differences from a vault key envelope are the purpose byte and the label, and both are inside what
+the wrap authenticates (the purpose in the AAD and the HKDF info, the label in the info): **neither can be taken for
+the other.** A vault key reader (vl-keykit's `kev1::unwrap`, every restore) refuses purpose 3 as `bad_purpose` and a
+restore skips it (vectors `reserved_purpose_threshold_share` shows the same rule for purpose 2); the claim envelope's
+reader refuses purpose 1 the same way, so a holder can't hand a vault key envelope to a claimant in the hope that its
+payload (the key itself) comes back as a "token". A changed purpose byte fails the wrap's authentication; so does a
+reader that ignored the purpose (the other label derives another `K_wrap`). Purpose 2 is left to the threshold share
+the vectors already name. The label follows the pattern of the other formats built on the same construction (KAK1
+`vhc.kak1.wrap`, vault labels `vh.vault-label.v1`, storage credentials `vhc-storage-credential-v1`). Reader checks, in
+§5.2's order and names: `bad_magic`, `unsupported_version`, `unsupported_suite` (anything but 1), `bad_purpose`
+(anything but 3), `unsupported_recipient_class`, `reserved_nonzero`, `recipient_mismatch`, `bad_length`, `bad_ephemeral`,
+`wrap_auth_failed`, `bad_key_version`; the vault is not checked by the reader (a claimant does not know the copy's uid
+before its claim is granted) but returned authenticated, and the claimant keeps only tokens of vaults its kit names
+(when it names any). Implemented in the server (`mirror/opaque/ClaimEnvelope.hpp`), because vl-keykit writes and reads
+purpose 1 only; the same code with purpose 1 and `vh.kev1.wrap` produces vl-keykit's vault key envelope byte for byte
+and opens one (`OpaqueClaimEnvelope.TheWrapIsKev1sByteForByte`).
+
+**Where it lives and travels.**
+
+| Where | What |
+| --- | --- |
+| The key owner | nothing new: the envelopes are made again from the current key when sent; `opaque_link_publish.claim_recipients_sent` (migration 193) is SHA-256 over the sorted recipient ids last wrapped to |
+| The link | `peer.opaque.verifier`'s optional `envelopes` (hex, 0 to 16), only to a host whose hello names `opaque_claim_kit`, with every verifier sent (§5.9: before the first generation, on a new current key version, on a reconcile) and also when the recipient set changes (one added, one revoked) |
+| The holding server | `opaque_claim_envelope` (migration 193): the set last sent, replaced as a whole with each verifier (never merged), each checked by its prefix's structure before it is stored (purpose 3, suite 1, class 0, 150 bytes; it can't open them) |
+| Before a proof | `peer.opaque.claim.envelopes {copy}` → `{envelopes}`: to a linked server allowed to see the orphan (§5.9, `peer.accept_vaults`), for an orphan only (the same not_found otherwise), nothing else in the answer; audited `opaque.claim.envelopes` with the copy, the linked server and the count. The orphan listing says only `kit_claimable` (a verifier and at least one envelope are held), never the envelopes |
+| The claimant | opens the one addressed to its kit's seed (§5.3's X25519 key), presents the token as §5.9's claim does; the token is cleansed after use and never logged, audited, reported or printed |
+
+**What the holder and a viewer learn.** Nothing about the token or the key: an envelope is a public-key ciphertext to a
+recipient the holder can't name (it sees `recipient_id`, a SHA-256 of a public key, as a bucket sees it on a vault key
+envelope), with the vault uid and key version in clear in the prefix, as on every KEV1 envelope. A linked server
+allowed to see the orphan obtains, before any proof, the same: the vault uid, the key version current when the link
+ended, how many recipients the vault had and their recipient ids. It can't open them without a recipient's seed. Tokens
+are as one-way as §5.9 says; an envelope adds no way to the token for anyone but a recipient, who could derive it from
+the vault key it already unwraps from the copy's own envelopes anyway.
+
+**Rotation and recipients.** The envelopes are of the token of the current version, so a key rotation (or a salvage's
+fresh version) sends new ones with the new verifier, and the holder replaces the set: a retired version's envelope is
+never kept. A recipient revoked is left out of the next set (sent at once, not at the next rotation), so the holder no
+longer holds an envelope for it; as §5.7 says of vault key envelopes, an envelope it already received keeps opening,
+which a rotation answers. A recipient enrolled after the copy's link ended is not covered: the holder takes no
+instruction for a closed copy, and its envelopes are the ones the key owner sent last.
+
+**A copy without an envelope** (published before migration 193, by a server without it, to a host without
+`opaque_claim_kit`, or while the vault had no recovery recipient): listed with `kit_claimable` false; a kit alone is
+refused `opaque_claim_key_missing`, saying a key export still works. A kit none of the envelopes is addressed to is
+refused `opaque_claim_kit_mismatch` before anything is presented (no wrong attempt is charged; the holder released the
+envelopes and nothing else).
+
+**Vectors.** `vectors/` is a byte-identical copy of vl-keykit's (`KeykitVectors`) and its scheme writes purpose 1 only
+(the vault key, `vh_crypto_vectors.py`'s `kev1` set); a purpose-3 vector there would mean editing that generator, which
+two libraries carry verbatim, so none is added. The envelope's own vector lives with its test: the token of §5.9's
+vector (`v = 3`), recipient secret `11 × 32`, ephemeral secret `22 × 32` give recipient public key
+`7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13` and envelope
+`8956484b0d0a1a0a000100010300000000000003a0a1a2a3a4a5a6a7a8a9aaabacadaeafd19bf3f082782c87b783fe7134698aeff6e66d9f86afaf7cf9e9b8bf40bab3ff00200faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f206be4a73b9bf4646d453c0971ab6d3942a89045491b7237858616ef6c54918bebe840d03afdf8d5e2d6dcbcfe20dd80b1`,
+computed independently with Python's `cryptography` (X25519, HKDF, AESGCM) and checked by
+`OpaqueClaimEnvelope.TheEnvelopeMatchesTheIndependentVector`.
 
 ## 6. Restore into a new instance
 

@@ -88,7 +88,18 @@ nothing, and recovering the token or the key from it is a preimage of SHA-256 an
 has ended, a linked server the holder lets share vaults with it (`accept_vaults`) may see the copy's display name, sizes,
 counts and former owner's node id, and may claim it by presenting tokens; the holder learns whether one matches, and
 only then serves that server the copy's ciphertext (the same bytes a dump holds) for a restore there. The verifier adds
-nothing to what the holder can read, and nothing of the copy leaves the holder to a server that has not proven the key.
+nothing to what the holder can read, and nothing of the copy's ciphertext leaves the holder to a server that has not
+proven the key.
+
+*Claim envelopes (#554, spec 03 §5.10; product owner, 2026-12-10).* With the verifier the holding server stores the
+same claim token wrapped to each of the vault's recovery recipients (KEV1 purpose 3, at most 16 of 150 bytes), so that
+a recovery kit alone can claim. They are not usable key material for the holder either: each opens only with a
+recipient's seed, and what it holds is the token, never a key. They are **the one thing the holder releases before a
+proof**: to a linked server allowed to see the orphan, on request, with nothing else, audited with ids and a count.
+Such a server learns from them what the holder sees on them: the vault uid, the key version current when the link
+ended, how many recovery recipients the vault had and their recipient ids (hashes of public keys); never a token, a
+key or any of the copy. Wording: say the holder holds "a claim verifier and claim envelopes, and no usable keys"; never
+that a claim needs nothing from the holder, or that a kit is not involved.
 
 **Planned, no claims: Desktop-only (D).** Amended 2026-11-12: a later wave (plan revision 4 §3.1 item 7) adds model
 **D**, Vaulthalla Desktop with VL-managed storage and no server: device-held keys, the Mac writing the same bucket
@@ -257,7 +268,7 @@ Use these sentences (or tighter ones). Anything else that implies more needs a r
 | Desktop-only (D, a later wave; amended 2026-11-12) | nothing until its own design is approved and it ships | any claim, including the plan's proposal that the A′ sentence also holds for it |
 | Sealed vaults (any model) | "End-to-end encrypted: files and names are encrypted on your devices. The server and storage hold only ciphertext and wrapped keys, so neither we nor your provider can read them. Previews, search, the S3 gateway and share links aren't available in sealed vaults." | "anonymous", "metadata-free"; omitting the unavailable features |
 | "Zero-knowledge" | only for sealed vaults, and only with the metadata sentence: "The server still sees file sizes, counts and activity times." | anywhere else |
-| Opaque copy on a linked server (#554; any server vault it holds) | "The server that holds an opaque copy stores your vault's encrypted files, its encrypted manifest, its recovery envelopes and a claim verifier, and no usable keys. It can't read your file names, folders or contents. It can see that the vault exists and its display name, its total size and object counts, each object's size, that a file changed, key version numbers and when changes happen." Recovery from it: "Restore from the copy and your recovery kit." | "zero-knowledge"; "can't learn anything", "knows nothing about your vault"; "holds nothing" or "holds no keys" without "usable" (it holds the recovery envelopes); "a backup" without saying that version history is not part of a copy; "rollbacks are always detected" (not from a dump after total loss); any recovery from the copy alone, without the kit or an export |
+| Opaque copy on a linked server (#554; any server vault it holds) | "The server that holds an opaque copy stores your vault's encrypted files, its encrypted manifest, its recovery envelopes, a claim verifier and claim envelopes, and no usable keys. It can't read your file names, folders or contents. It can see that the vault exists and its display name, its total size and object counts, each object's size, that a file changed, key version numbers and when changes happen." Recovery from it: "Restore from the copy and your recovery kit." | "zero-knowledge"; "can't learn anything", "knows nothing about your vault"; "holds nothing" or "holds no keys" without "usable" (it holds the recovery envelopes); "a backup" without saying that version history is not part of a copy; "rollbacks are always detected" (not from a dump after total loss); any recovery from the copy alone, without the kit or an export |
 | Recovery (Tier A) | "Restore from your bucket and your recovery kit into a server you run, even if ours is gone. No account or payment needed." | "Valkyrian Labs can recover your data"; "we can restore your keys"; any suggestion that recovery needs VL |
 | Cloud recovery (Tiers B, C) | nothing while they are planned; at most "planned" in roadmap material, with no availability, pricing or capability claims | "available", "included", or any description of Tier B or C as a current feature; any wording that ties managed storage, an account or a payment method to custody |
 | A vault in Tier C (once it exists) | exactly which keys or shares Valkyrian Labs holds, what they permit, and whether VL can decrypt on its own | "operator-blind", "zero-knowledge" or "only you can decrypt" when VL can recover plaintext |

@@ -32,6 +32,11 @@
 //     commands and the object lane's GET/HEAD; never a write, a deletion or a retention change). A copy with no
 //     verifier (published before migration 192) is refused (kUnverifiable) naming the two routes left: a super admin
 //     here claims it in place (`vh vault recover --from-held`) or dumps it (`vh vault opaque dump`).
+//   - A recovery kit alone claims too (product owner, 2026-12-10): the key owner leaves the claim token wrapped to the
+//     vault's recovery recipients with the copy (ClaimEnvelope.hpp, migration 193), and this server hands those
+//     envelopes, and nothing else, to a server allowed to see the orphan, before any proof
+//     (`peer.opaque.claim.envelopes`; at most 16 of 150 bytes, audited with ids and a count). The listing says only
+//     whether a copy has them (kit_claimable). The claimant opens the one addressed to its seed and presents the token.
 //   - The copy itself stays an orphan, unchanged: claiming over the link restores the vault on the claimant and leaves
 //     this server's copy to its own operator (remove it, keep it).
 //
@@ -67,6 +72,7 @@ struct Orphan {
     uint64_t generations{};
     std::string owner_node_id{};     // the former key owner's node id
     bool claimable{false};           // a claim verifier is held: it can be claimed over the link
+    bool kit_claimable{false};       // claim envelopes are held too: a recovery kit alone can claim it
 };
 
 // ---- the holding server
@@ -82,6 +88,9 @@ struct Orphan {
 [[nodiscard]] json orphansReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json claimReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json claimEndReceived(const vh::peer::Record& from, const json& payload);
+// The copy's claim envelopes (empty when it holds none), for a server that may see it; the same not_found as a claim
+// for a number that is no orphan here. Released before any proof: audited opaque.claim.envelopes with ids and a count.
+[[nodiscard]] json claimEnvelopesReceived(const vh::peer::Record& from, const json& payload);
 
 // The opaque vault a granted, live claim of `peerId` reads (by the vault uid it addresses), refreshing its idle time;
 // nullopt otherwise. Called by the read paths only (Hosted.cpp's objects and generations, the object lane's GET/HEAD).
@@ -116,5 +125,8 @@ struct Granted {
 [[nodiscard]] Granted claimOn(const vh::peer::Record& holder, uint32_t copy, const std::vector<std::string>& tokens);
 // Ends a claim there (`peer.opaque.claim.end`); never throws (an unreachable holder lets it expire).
 void endClaimOn(const vh::peer::Record& holder, const std::string& claim) noexcept;
+// The claim envelopes copy `copy` on `holder` holds (`peer.opaque.claim.envelopes`), as bytes; empty when it holds
+// none. ops::Refused(opaque_not_supported) when its hello lacks peer::kFeatureOpaqueClaimKit; the rest as request().
+[[nodiscard]] std::vector<std::vector<uint8_t>> envelopesOn(const vh::peer::Record& holder, uint32_t copy);
 
 }
