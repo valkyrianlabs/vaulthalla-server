@@ -57,7 +57,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "accepts it on its own. The vault's owner, a super admin, or a holder of "
                        "admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. "
                        "The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as "
-                       "vault.remote.attach does.",
+                       "vault.remote.attach does; a full-access paired device connected directly (Vaulthalla Desktop) "
+                       "confirms it with its own session, no approval (the recovery cooldown still applies).",
         .payload = {vaultId(), str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server."),
                     uinteger("retention").opt().min(1).max(1000).gen(gen::intRange(1, 1000)).desc(
                         "The manifest generations the copy is asked to keep; default: vaults.opaque"
@@ -162,7 +163,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "answers the row; another choice is refused (opaque_copy_ending, opaque_copy_ended); an offer "
                        "not accepted is refused opaque_offer_open (cancel it). The same people as mirror.opaque.offer "
                        "(super admins once the vault is gone). remove_copy asks the data-destroy step-up in the "
-                       "console, bound to the link (mirror.opaque.end:<link>).",
+                       "console, bound to the link (mirror.opaque.end:<link>); a full-access paired device connected "
+                       "directly confirms it with its own session, no approval.",
         .payload = {omLinkRef(), boolean("remove_copy").gen(gen::boolean()).desc("Delete the copy on the server that holds it (true) or "
                                                              "leave it there, closed (false).")},
         .response = {object("link", "OpaqueMirrorLink")},
@@ -179,7 +181,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "consent is waited for. Repeating it answers the removed row. Refused for an offer not accepted "
                        "(opaque_offer_open: decline it), a row that holds no copy (opaque_copy_not_held) and while the "
                        "copy is being dumped (opaque_vault_busy). Super admins; the console asks the data-destroy "
-                       "step-up, bound to the link (mirror.opaque.remove:<link>).",
+                       "step-up, bound to the link (mirror.opaque.remove:<link>); a full-access paired device "
+                       "connected directly confirms it with its own session, no approval.",
         .payload = {omLinkRef()},
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_offer_open", "opaque_copy_not_held", "opaque_vault_busy"}),

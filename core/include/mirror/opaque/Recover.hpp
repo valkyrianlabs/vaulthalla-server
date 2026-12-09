@@ -210,8 +210,9 @@ public:
         return vl::vaultfmt::manifest::WriteCapability::Conditional;
     }
 
-    // The manifest's loader treats a read that throws as an object it could not get, and falls back: a transport
-    // failure must never become a smaller tree. The first failure is kept and rethrown here (after a plan).
+    // A transport failure must never become a smaller tree. The manifest's loader propagates a failed read (vl-vaultfmt
+    // 4b35b29's ObjectStore contract: no fallback reads a throw as "nothing there"), and the plan's root probe does too;
+    // this keeps the first failure and rethrows it after a plan all the same, in case any reader on the way swallowed it.
     void rethrowIfFailed() const;
 
 private:

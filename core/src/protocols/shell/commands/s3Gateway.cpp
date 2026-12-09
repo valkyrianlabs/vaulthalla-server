@@ -1044,7 +1044,6 @@ gw::BudgetSpec budgetSpecFromCall(const CommandCall& call, const gw::BudgetScope
         .mode = optVal(call, "mode"),
         .currency = optVal(call, "currency"),
         .max_monthly_cost = *monthly,
-        .require_verified_catalog = !hasFlag(call, "no-require-verified-catalog"),
         .allow_stale_catalog = hasFlag(call, "allow-stale-catalog")
     };
 }

@@ -9670,13 +9670,6 @@
           ]
         },
         {
-          "name": "require_verified_catalog",
-          "required": true,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
           "name": "allow_stale_catalog",
           "required": true,
           "types": [
@@ -27710,7 +27703,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "8079349b40b5a2c24a0d9918b4b3ed09272759202427b54aa18175dd9e588588",
+  "models_hash": "b9a57fdc42cbb732134680b46dc7904aab5394b04533c53febfe96560a796e5f",
   "protocol": {
     "min": 1,
     "version": 1
@@ -50459,7 +50452,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.end",
       "confirmations": [],
-      "description": "On the core: end an accepted opaque copy, whatever its publish state (a copy that rolled back or diverged included) and whether or not its vault still exists. remove_copy is required: true, the other server deletes the copy; false, it keeps the ciphertext, closed (nothing reads or writes it), until its operator removes it. Publishing stops at once; the row is ending until the other server is told (retried while it is unreachable), then ended with what became of the copy (copy: removed, kept, or missing when it held none). Repeating it with the same choice answers the row; another choice is refused (opaque_copy_ending, opaque_copy_ended); an offer not accepted is refused opaque_offer_open (cancel it). The same people as mirror.opaque.offer (super admins once the vault is gone). remove_copy asks the data-destroy step-up in the console, bound to the link (mirror.opaque.end:<link>).",
+      "description": "On the core: end an accepted opaque copy, whatever its publish state (a copy that rolled back or diverged included) and whether or not its vault still exists. remove_copy is required: true, the other server deletes the copy; false, it keeps the ciphertext, closed (nothing reads or writes it), until its operator removes it. Publishing stops at once; the row is ending until the other server is told (retried while it is unreachable), then ended with what became of the copy (copy: removed, kept, or missing when it held none). Repeating it with the same choice answers the row; another choice is refused (opaque_copy_ending, opaque_copy_ended); an offer not accepted is refused opaque_offer_open (cancel it). The same people as mirror.opaque.offer (super admins once the vault is gone). remove_copy asks the data-destroy step-up in the console, bound to the link (mirror.opaque.end:<link>); a full-access paired device connected directly confirms it with its own session, no approval.",
       "effect": "destructive",
       "input": "payload",
       "operation": null,
@@ -50657,7 +50650,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.offer",
       "confirmations": [],
-      "description": "Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. An accepted offer leaves an empty opaque vault there, which this server then publishes to (at once and after every change). Every precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.",
+      "description": "Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. An accepted offer leaves an empty opaque vault there, which this server then publishes to (at once and after every change). Every precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does; a full-access paired device connected directly (Vaulthalla Desktop) confirms it with its own session, no approval (the recovery cooldown still applies).",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -50932,7 +50925,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.remove",
       "confirmations": [],
-      "description": "On the server that holds an opaque copy: delete it and everything of it (objects, manifest generations, staged objects), whatever its state: linked, ended and kept, or left behind by an unlink. The key owner is told (peer.opaque.removed) when it still publishes to it; nobody's consent is waited for. Repeating it answers the removed row. Refused for an offer not accepted (opaque_offer_open: decline it), a row that holds no copy (opaque_copy_not_held) and while the copy is being dumped (opaque_vault_busy). Super admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>).",
+      "description": "On the server that holds an opaque copy: delete it and everything of it (objects, manifest generations, staged objects), whatever its state: linked, ended and kept, or left behind by an unlink. The key owner is told (peer.opaque.removed) when it still publishes to it; nobody's consent is waited for. Repeating it answers the removed row. Refused for an offer not accepted (opaque_offer_open: decline it), a row that holds no copy (opaque_copy_not_held) and while the copy is being dumped (opaque_vault_busy). Super admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>); a full-access paired device connected directly confirms it with its own session, no approval.",
       "effect": "destructive",
       "input": "payload",
       "operation": null,
@@ -71896,14 +71889,6 @@
           ]
         },
         {
-          "description": "Default true.",
-          "name": "require_verified_catalog",
-          "required": false,
-          "types": [
-            "boolean"
-          ]
-        },
-        {
           "description": "Default false.",
           "name": "allow_stale_catalog",
           "required": false,
@@ -75452,14 +75437,6 @@
           "types": [
             "string",
             "null"
-          ]
-        },
-        {
-          "description": "Default true.",
-          "name": "require_verified_catalog",
-          "required": false,
-          "types": [
-            "boolean"
           ]
         },
         {
@@ -91982,5 +91959,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "848fc375065f01f6b48acda9beea7535d6a2b6258db74e0174a21a603686e8af"
+  "ws_hash": "1161e3cbdf2055a41d4ed6a8d886a3f9722a96c9ef29a43861fca6bb5e3d12f7"
 }

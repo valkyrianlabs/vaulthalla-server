@@ -290,6 +290,120 @@ TEST(DeviceApprovalGrants, OnlyAFullAccessDirectDeviceConfirmsSecretsItself) {
     }
 }
 
+// A paired Desktop offers and removes opaque copies without a console approval (Cooper, 2026-12-09): a full-access,
+// directly connected device's own session confirms mirror.opaque.offer (keys), mirror.opaque.end with removal and
+// mirror.opaque.remove (data.destroy) itself, by the exact action; no neighbouring keys or data.destroy action, and
+// never a scoped device, a device reached through the relay or an agent (`vh mcp`, the device listener's /mcp that
+// Desktop's AI bridge uses). The recovery cooldown still holds the offer back. The end-to-end half (through ops, with
+// the audit record) is in test_opaque_mirror_offer_db.cpp and test_opaque_teardown_db.cpp.
+TEST(DeviceApprovalGrants, StepUpForTheThreeOpaqueCopyActionsOnAFullAccessDirectDeviceOnly) {
+    using F = stepup::Family;
+    const auth::mfa::recovery::CooldownSourceForTesting noCooldown([](uint32_t) { return std::nullopt; });
+    const std::vector<std::pair<F, std::string>> allowed{{F::Keys, "mirror.opaque.offer:12"},
+                                                         {F::DataDestroy, "mirror.opaque.end:34"},
+                                                         {F::DataDestroy, "mirror.opaque.remove:56"}};
+    // The table, by family and target.
+    for (const auto& [f, t] : allowed) EXPECT_TRUE(stepup::deviceSessionSatisfiesAction(f, t)) << t;
+    const std::vector<std::pair<F, std::string>> neighbours{
+        {F::Keys, "mirror.add:12"},                 // a keyed mirror: its keys go to another server
+        {F::Keys, "mirror.relink:12"},
+        {F::Keys, "mirror.mirror_all:3"},
+        {F::Keys, "vault.keys.export:12"},
+        {F::Keys, "vault.keys.import:12"},
+        {F::Keys, "vault.remote.attach:12"},
+        {F::Keys, "vault.recover:opaque:34"},
+        {F::DataDestroy, "mirror.cancel:12"},
+        {F::DataDestroy, "mirror.takeover:12"},
+        {F::DataDestroy, "storage.vault.remove:12:now:opaque-copies"},
+        {F::DataDestroy, "recovery.point.delete:abc"},
+        {F::DataDestroy, "mirror.opaque.offer:12"},  // the right action under another family
+        {F::Keys, "mirror.opaque.end:34"},
+        {F::Keys, "mirror.opaque.remove:56"},
+        {F::Keys, "mirror.opaque.offer:"},           // no id, not an id, more after it
+        {F::Keys, "mirror.opaque.offer:12x"},
+        {F::Keys, "mirror.opaque.offer:12:all"},
+        {F::DataDestroy, "mirror.opaque.end:-3"},
+        {F::DataDestroy, "xmirror.opaque.remove:56"},
+    };
+    for (const auto& [f, t] : neighbours) EXPECT_FALSE(stepup::deviceSessionSatisfiesAction(f, t)) << t;
+    for (const auto f : stepup::kFamilies) EXPECT_FALSE(stepup::deviceSessionSatisfiesAction(f, std::nullopt));
+
+    const auto session = [](const uint8_t fill, const std::string& scope, const bool relayed, const bool pairedViaRelay) {
+        auto peer = std::make_shared<vh::device::Peer>();
+        peer->spki.fill(fill);
+        peer->spkiHex = crypto::toHex(peer->spki);
+        peer->address = "127.0.0.1";
+        peer->deviceRowId = fill;
+        peer->scope = scope;
+        peer->relayed = relayed;
+        peer->pairedViaRelay = pairedViaRelay;
+        return protocols::ws::Session::devicePrincipal(std::move(peer), detachedAdmin(5130 + fill), [] {});
+    };
+
+    // The full-access device connected directly: each of the three passes on its own, with no grant made ...
+    const auto full = session(1, "destructive", false, false);
+    for (const auto& [f, t] : allowed) {
+        const stepup::Scope scope(full);
+        ASSERT_EQ(scope.channel(), stepup::Channel::Device);
+        EXPECT_NO_THROW(stepup::require(f, t)) << t;
+        EXPECT_TRUE(scope.satisfied(f, t)) << t;
+    }
+    EXPECT_TRUE(full->stepUp().grants().empty()) << "the session itself is the confirmation";
+    // ... and every neighbour still asks for a person's approval.
+    for (const auto& [f, t] : neighbours) {
+        const stepup::Scope scope(full);
+        try {
+            stepup::require(f, t);
+            ADD_FAILURE() << t << " passed on the device's session";
+        } catch (const ops::StepUpRequired& e) {
+            EXPECT_EQ(e.methods, std::vector<std::string>{"console_approval"}) << t;
+        }
+    }
+    full->close();
+
+    // A scoped device (an AI app's own pairing: Channel::Agent), a device connected through the relay or paired through
+    // it (read-only), and an agent (`vh mcp`, the device listener's /mcp): refused, every one of the three.
+    struct Caller {
+        std::string what;
+        std::shared_ptr<protocols::ws::Session> device;  // null: an agent scope
+    };
+    const std::vector<Caller> refused{{"a write-scoped device", session(7, "write", false, false)},
+                                      {"a read-scoped device", session(8, "read", false, false)},
+                                      {"a device over the relay", session(9, "destructive", true, false)},
+                                      {"a device paired through the relay", session(10, "destructive", false, true)},
+                                      {"an agent", nullptr}};
+    for (const auto& r : refused) {
+        for (const auto& [f, t] : allowed) {
+            const auto scope = r.device ? std::make_unique<stepup::Scope>(r.device)
+                                        : std::make_unique<stepup::Scope>(stepup::Channel::Agent);
+            EXPECT_THROW(stepup::require(f, t), ops::StepUpRequired) << r.what << ": " << t;
+        }
+        if (r.device) {
+            EXPECT_TRUE(r.device->stepUp().grants().empty()) << r.what;
+            r.device->close();
+        }
+    }
+}
+
+// Unlike secrets, the recovery cooldown still holds a device's opaque copy offer (keys) back; data.destroy is not a
+// cooldown family, so ending with removal and removing are not.
+TEST(DeviceApprovalGrants, TheRecoveryCooldownStillHoldsBackADevicesOpaqueCopyOffer) {
+    const auth::mfa::recovery::CooldownSourceForTesting cooling(
+        [](uint32_t) { return std::optional<int64_t>(4102444800); });  // 2100-01-01
+    const auto device = deviceSession(5150, 0x51);
+    {
+        const stepup::Scope scope(device);
+        EXPECT_THROW(stepup::require(stepup::Family::Keys, std::string("mirror.opaque.offer:12")), ops::RecoveryCooldown);
+    }
+    {
+        const stepup::Scope scope(device);
+        EXPECT_NO_THROW(stepup::require(stepup::Family::DataDestroy, std::string("mirror.opaque.end:34")));
+        EXPECT_NO_THROW(stepup::require(stepup::Family::DataDestroy, std::string("mirror.opaque.remove:56")));
+        EXPECT_NO_THROW(stepup::require(stepup::Family::Secrets)) << "secrets: no cooldown (2026-11-23), unchanged";
+    }
+    device->close();
+}
+
 // ── the contract ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 TEST(DeviceApprovalContract, TheCommandsAreBookedWhereTheyRun) {

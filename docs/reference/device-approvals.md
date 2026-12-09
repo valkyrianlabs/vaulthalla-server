@@ -19,10 +19,17 @@ never counts as a person's approval. Routine traffic (sync, the file provider, t
 device's [key-backup grant](#key-backup-grants)) never asks for one.
 
 A few actions need a fresh approval by a person: the step-up families (their contract entries carry `step_up`,
-see [WebSocket Protocol](/reference/ws-protocol)). The one exception on a paired device is `secrets` (S3 gateway
-keys, provider credentials): a full-access device connected directly (not scoped, not through the relay) is trusted
-for it by its device key, so only the account's permissions decide, with no approval and no recovery cooldown. Each
-such operation is audited as `auth.stepup.grant` with `method: device_session`. For every other family a command on a
+see [WebSocket Protocol](/reference/ws-protocol)). There are two exceptions on a paired device, both only for a
+full-access device connected directly (not scoped, not through the relay), which is trusted for them by its device key,
+so only the account's permissions decide, with no approval:
+
+- the `secrets` family (S3 gateway keys, provider credentials), with no recovery cooldown either;
+- three [opaque copy](/mirroring/opaque-copies) actions, by name, not their families: offering a vault
+  (`mirror.opaque.offer`), ending a copy with its removal (`mirror.opaque.end` with `remove_copy`) and removing a copy
+  held here (`mirror.opaque.remove`). The recovery cooldown still holds the offer back. Every other `keys` and
+  `data.destroy` action (a keyed mirror, deleting a vault, key export, recovery) still needs an approval.
+
+Each such operation is audited as `auth.stepup.grant` with `method: device_session`. For anything else a command on a
 paired device's session answers `step_up_required` with `methods` saying how this device can get it approved:
 
 ::docs-table[Approval methods]{kind="generic"}

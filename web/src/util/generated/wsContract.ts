@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '848fc375065f01f6b48acda9beea7535d6a2b6258db74e0174a21a603686e8af'
+export const WS_CONTRACT_HASH = '1161e3cbdf2055a41d4ed6a8d886a3f9722a96c9ef29a43861fca6bb5e3d12f7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '8079349b40b5a2c24a0d9918b4b3ed09272759202427b54aa18175dd9e588588'
+export const WS_MODELS_HASH = 'b9a57fdc42cbb732134680b46dc7904aab5394b04533c53febfe96560a796e5f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1467,7 +1467,6 @@ export interface WsModels {
     max_run_cost: string | null
     max_daily_cost: string | null
     max_monthly_cost: string | null
-    require_verified_catalog: boolean
     allow_stale_catalog: boolean
     max_catalog_age_seconds: number | null
     is_active: boolean
@@ -7110,7 +7109,8 @@ export interface WsContract {
    * none). Repeating it with the same choice answers the row; another choice is refused (opaque_copy_ending,
    * opaque_copy_ended); an offer not accepted is refused opaque_offer_open (cancel it). The same people as
    * mirror.opaque.offer (super admins once the vault is gone). remove_copy asks the data-destroy step-up in
-   * the console, bound to the link (mirror.opaque.end:<link>).
+   * the console, bound to the link (mirror.opaque.end:<link>); a full-access paired device connected directly
+   * confirms it with its own session, no approval.
    */
   'mirror.opaque.end': {
     payload: { link: number | string; remove_copy: boolean }
@@ -7142,7 +7142,8 @@ export interface WsContract {
    * opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a
    * super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign
    * for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as
-   * vault.remote.attach does.
+   * vault.remote.attach does; a full-access paired device connected directly (Vaulthalla Desktop) confirms it
+   * with its own session, no approval (the recovery cooldown still applies).
    */
   'mirror.opaque.offer': {
     payload: { vault_id: number; peer: string; retention?: number }
@@ -7183,7 +7184,8 @@ export interface WsContract {
    * is told (peer.opaque.removed) when it still publishes to it; nobody's consent is waited for. Repeating it
    * answers the removed row. Refused for an offer not accepted (opaque_offer_open: decline it), a row that
    * holds no copy (opaque_copy_not_held) and while the copy is being dumped (opaque_vault_busy). Super
-   * admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>).
+   * admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>); a
+   * full-access paired device connected directly confirms it with its own session, no approval.
    */
   'mirror.opaque.remove': {
     payload: { link: number | string }
@@ -9392,7 +9394,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }
@@ -9834,7 +9835,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }

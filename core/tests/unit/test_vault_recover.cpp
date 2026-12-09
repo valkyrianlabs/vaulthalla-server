@@ -1073,6 +1073,48 @@ TEST_F(VaultRecoverDb, AFailedReadOfTheRootIsRefusedNotGuessedAround) {
     EXPECT_FALSE(r.report.at("blind"));
 }
 
+TEST_F(VaultRecoverDb, AFailedListingOfTheRootsVersionsRefusesTheRestoreInsteadOfRebuildingBlind) {
+    auto o = populated(Versioning::Enabled);
+    const auto kit = kitOf(o, true, false);
+    const auto exported = exportOf(o);
+    becomeAnotherNode(o.id);
+    (void)o.bucket->seedDeleteMarker(std::string(mf::kRootKey));   // the current root is gone; its versions are kept
+    const auto vaultsBefore = db::query::vault::Vault::listVaults().size();
+    const auto putsBefore = o.bucket->counters().put;
+    const auto deletesBefore = o.bucket->counters().del;
+
+    // A transient failure of exactly that listing: refused so the operator can retry, never a blind rebuild (content
+    // under /Recovered, names and the tree lost) over a bucket that still holds the authentic root.
+    for (const auto failure : {VersionedBucket::Failure::Transport, VersionedBucket::Failure::Http503}) {
+        o.bucket->failNextVersionListing(std::string(mf::kRootKey), failure);
+        EXPECT_EQ(code([&] { return recover(o, &kit, &exported); }), "conflict");
+        EXPECT_EQ(db::query::vault::Vault::listVaults().size(), vaultsBefore) << "nothing was written";
+        EXPECT_EQ(o.bucket->counters().put, putsBefore) << "nothing was written to the bucket";
+        EXPECT_EQ(o.bucket->counters().del, deletesBefore);
+    }
+
+    // The retry reads the retained root.
+    ops::vault_recover::Request dry;
+    dry.dry_run = true;
+    const auto r = recover(o, &kit, nullptr, dry);
+    EXPECT_FALSE(r.report.at("blind"));
+    const auto issues = r.report.at("issues").dump();
+    EXPECT_NE(issues.find("provider version"), std::string::npos) << issues;
+
+    // A provider that keeps no versions at all (R2 answers ListObjectVersions 501 NotImplemented) has nothing
+    // retained: the store lists nothing, and the restore is blind as it always was there.
+    storage::s3::ManifestStore store(o.bucket);
+    o.bucket->versionListingUnsupported = true;
+    EXPECT_TRUE(store.versions(std::string(mf::kRootKey)).empty());
+    EXPECT_TRUE(store.versionsSince(std::string(mf::kRootKey), std::string("v1")).empty());
+    const auto blind = recover(o, &kit, &exported, dry);
+    EXPECT_TRUE(blind.report.at("blind"));
+    o.bucket->versionListingUnsupported = false;
+    // Any other failure of a version listing still throws from the store.
+    o.bucket->failNextVersionListing(std::string(mf::kRootKey), VersionedBucket::Failure::Http503);
+    EXPECT_THROW((void)store.versions(std::string(mf::kRootKey)), std::runtime_error);
+}
+
 TEST_F(VaultRecoverDb, ACorruptSegmentLeavesItsFilesUnderRecovered) {
     auto o = populated(Versioning::Unversioned);
     const auto kit = kitOf(o, true, false);

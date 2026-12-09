@@ -72,7 +72,6 @@ std::vector<WsCommandUsage> pricingCommands() {
          str("max_run_cost").opt().nullable(),
          str("max_daily_cost").opt().nullable(),
          str("max_monthly_cost").opt().nullable(),
-         boolean("require_verified_catalog").opt().desc("Default true."),
          boolean("allow_stale_catalog").opt().desc("Default false."),
          WsField{.name = "max_catalog_age_seconds", .types = {"integer", "null"}, .required = false,
                  .minimum = 1}.desc("Default 43200.")},

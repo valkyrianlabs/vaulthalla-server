@@ -51,7 +51,6 @@ export interface PriceBudgetPolicyPayload {
   max_run_cost?: string | null
   max_daily_cost?: string | null
   max_monthly_cost?: string | null
-  require_verified_catalog: boolean
   allow_stale_catalog: boolean
   max_catalog_age_seconds?: number | null
 }
@@ -67,7 +66,6 @@ export class PriceBudgetPolicy implements PriceBudgetPolicyPayload {
   max_run_cost: string | null = null
   max_daily_cost: string | null = null
   max_monthly_cost: string | null = null
-  require_verified_catalog = true
   allow_stale_catalog = false
   max_catalog_age_seconds: number | null = 43200
   is_active = true
@@ -84,7 +82,6 @@ export class PriceBudgetPolicy implements PriceBudgetPolicyPayload {
     this.max_run_cost = asNullableDecimalString(data.max_run_cost)
     this.max_daily_cost = asNullableDecimalString(data.max_daily_cost)
     this.max_monthly_cost = asNullableDecimalString(data.max_monthly_cost)
-    this.require_verified_catalog = asBoolean(data.require_verified_catalog, true)
     this.allow_stale_catalog = asBoolean(data.allow_stale_catalog)
     this.max_catalog_age_seconds = asNullableNumber(data.max_catalog_age_seconds)
     this.is_active = asBoolean(data.is_active, true)
@@ -105,7 +102,6 @@ export class PriceBudgetPolicy implements PriceBudgetPolicyPayload {
       max_run_cost: this.max_run_cost,
       max_daily_cost: this.max_daily_cost,
       max_monthly_cost: this.max_monthly_cost,
-      require_verified_catalog: this.require_verified_catalog,
       allow_stale_catalog: this.allow_stale_catalog,
       max_catalog_age_seconds: this.max_catalog_age_seconds,
     }

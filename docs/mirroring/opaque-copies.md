@@ -121,6 +121,10 @@ An offer nobody answers expires after 7 days. Until it is accepted, the server t
 | Recover a vault from a dump | Whoever may create a vault for its owner on the server doing the recovery, the same rule as [recovering a vault from its bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) |
 | Any of the above from an AI agent, a scoped device, or a device connected through the relay | Nobody |
 
+A paired Vaulthalla Desktop (a full-access device connected directly) can offer a vault, end a copy with its removal
+and remove a copy held here without a console approval: its own connection confirms it, the permissions above still
+decide, and each use is recorded in the audit trail.
+
 ### Retention
 
 The copy keeps a number of **manifest generations**: the newest and the ones before it, each a complete description of

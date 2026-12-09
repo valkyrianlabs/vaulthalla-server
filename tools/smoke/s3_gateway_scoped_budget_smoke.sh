@@ -543,7 +543,6 @@ run_actual_upstream_budget_denial() {
     --monthly "1.00000000" \
     --mode report \
     --currency USD \
-    --no-require-verified-catalog \
     --allow-stale-catalog
   aws_gateway_s3api get-object --bucket "$TARGET_BUCKET" --key "$success_key" "$download_out" >/dev/null
   if has_actual_remote_download_ledger "$success_key"; then
@@ -558,7 +557,6 @@ run_actual_upstream_budget_denial() {
     --monthly "$ACTUAL_MONTHLY_LIMIT" \
     --mode enforce \
     --currency USD \
-    --no-require-verified-catalog \
     --allow-stale-catalog
   if aws_gateway_s3api get-object --bucket "$TARGET_BUCKET" --key "$price_key" "$download_out" >"$budget_out" 2>&1; then
     echo "expected actual upstream GET to be denied by gateway price budget" >&2

@@ -213,6 +213,10 @@ ObjectVersionPage Controller::listObjectVersionsPage(const std::string& prefix, 
         recordRequest(RequestKind::List);
     }
     const auto response = version_detail::send(signObjectRequest("GET", {}, query, {}), version_detail::kMetadataTimeout);
+    if (response.transport_ok && !response.ok() && !response.truncated &&
+        (response.status == 501 || version_detail::parseErrorBody(response.body).code == "NotImplemented"))
+        throw VersionListingUnsupported(fmt::format("ListObjectVersions is not implemented by {} ({})", bucket_,
+                                                    version_detail::describe(response)));
     if (!response.ok() || response.truncated)
         throw std::runtime_error(fmt::format("ListObjectVersions failed for {} prefix '{}' ({})", bucket_, prefix,
                                              response.truncated ? "response too large" : version_detail::describe(response)));

@@ -98,6 +98,15 @@ namespace vh::storage::s3 {
         explicit ObjectNotFound(const std::string& message) : std::runtime_error(message) {}
     };
 
+    // A ListObjectVersions the provider doesn't implement: HTTP 501, or an error whose code is NotImplemented
+    // (Cloudflare R2 keeps no object versions and answers ?versions so). The bucket has no version history to list,
+    // which is not a failed request: ManifestStore reports it as an empty listing (vl-vaultfmt Store.hpp), while every
+    // other failure still throws.
+    class VersionListingUnsupported final : public std::runtime_error {
+    public:
+        explicit VersionListingUnsupported(const std::string& message) : std::runtime_error(message) {}
+    };
+
     // A CopyObject whose source is larger than one request may copy (5 GiB). Thrown before anything is sent or
     // metered; the caller falls back to a bounded transfer (GET + PUT).
     class ObjectTooLargeForCopy final : public std::runtime_error {
@@ -419,8 +428,9 @@ namespace vh::storage::s3 {
 
         // One metered ListObjectVersions request (metadata only, never a body) for keys under prefix, starting after
         // (keyMarker, versionIdMarker); maxKeys is clamped to 1-1000. Never returns a partial page: a transport or
-        // HTTP error, an unparsable body, or a truncated page without a next key marker throws. versionIdMarker
-        // needs a keyMarker (std::invalid_argument, nothing sent or metered).
+        // HTTP error, an unparsable body, or a truncated page without a next key marker throws; a provider that doesn't
+        // implement the request throws VersionListingUnsupported. versionIdMarker needs a keyMarker
+        // (std::invalid_argument, nothing sent or metered).
         [[nodiscard]] virtual ObjectVersionPage listObjectVersionsPage(const std::string &prefix,
                                                                        const std::string &keyMarker = {},
                                                                        const std::string &versionIdMarker = {},

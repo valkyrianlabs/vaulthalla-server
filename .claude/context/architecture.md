@@ -1164,7 +1164,10 @@ covers it: method `device_approval` (its approval key, keys/device.trust only, D
 passkey in the console, any family); any other grant method never counts on a device (#361, below). Exception:
 `secrets` on a full-access, directly connected device's session is satisfied by the session itself, before the
 recovery cooldown (`stepup::deviceSessionSatisfies`, audited `auth.stepup.grant` method `device_session`): Desktop
-creates S3 gateway keys on RBAC alone (Cooper, 2026-11-23). A device's
+creates S3 gateway keys on RBAC alone (Cooper, 2026-11-23). Second exception, by action not family
+(`stepup::deviceSessionSatisfiesAction`, Cooper, 2026-12-09): the same session satisfies `mirror.opaque.offer:<id>`
+(keys), `mirror.opaque.end:<id>` and `mirror.opaque.remove:<id>` (data.destroy), after the recovery cooldown gate (the
+offer still waits it out), audited the same way; every other keys/data.destroy target still needs an approval. A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,
@@ -2539,7 +2542,8 @@ stage "Copy And Delete")
 - Invariant: never trust unsigned or unverified price artifacts. Estimates are awareness, not enforcement: an unavailable
   one never blocks work no budget covers, while a configured `enforce` budget refuses work it cannot price
   (`priceBudgetEstimateIssue` + `priceBudgetIssueBlocks`), so a missing catalog never fails open; `report`/`warn` only
-  warn. Unknown costs are null, never 0.
+  warn. Unknown costs are null, never 0. Every budget policy requires a verified catalog, with no per-policy
+  opt-out (#565, migration 191); estimates keep `catalog_verified` as a stated fact.
 
 **S3 cost safety** (sync + S3 gateway + remote-only reads)
 - Request budgets (LIST/HEAD/GET/PUT/COPY/DELETE/bytes) and price budgets (`off|report|warn|enforce`,
@@ -2550,7 +2554,10 @@ stage "Copy And Delete")
   signed `Range` and `If-Match`; 412 → `ConditionalRequestFailed`; the GET is metered before it is sent, body
   bytes as they arrive); fakes override the protected `transportGet(key, versionId, headers, onBody)` seam and keep
   the metering.
-- **Provider versions (data plane, `storage/s3/version.cpp`):** `listObjectVersionsPage` (List), `headObjectVersion`
+- **Provider versions (data plane, `storage/s3/version.cpp`):** `listObjectVersionsPage` (List; a provider without it,
+  501 or `NotImplemented` as R2 answers, throws `VersionListingUnsupported`, which `ManifestStore` alone maps to an
+  empty listing per the vl-vaultfmt `ObjectStore` contract; every other failure throws and a manifest read propagates
+  it, so a restore refuses instead of rebuilding blind), `headObjectVersion`
   (Head; 404 → nullopt, delete marker → `delete_marker`, outages throw), `streamObject` with
   `GetObjectOptions::version_id`, `copyObjectVersion` (Copy, directive COPY keeps vh-iv/key-version/hash; > 5 GiB →
   `ObjectTooLargeForCopy` before metering; a 200 carrying `<Error>` fails). They sign with `vl::sigv4::sign` (vl-sigv4; sorted,

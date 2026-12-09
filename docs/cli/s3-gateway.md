@@ -412,7 +412,7 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 
 ### `vh s3-gateway budget set-key`
 
-::usage[vh s3-gateway budget set-key <access_key_or_name> --monthly <amount> [--mode <mode>] [--currency <currency>] [--no-require-verified-catalog] [--allow-stale-catalog]]
+::usage[vh s3-gateway budget set-key <access_key_or_name> --monthly <amount> [--mode <mode>] [--currency <currency>] [--allow-stale-catalog]]
 
 ::docs-table[vh s3-gateway budget set-key]{kind="options" from="cli:s3-gateway budget set-key" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -420,12 +420,11 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--monthly` |  | `amount` |  | yes | Monthly cost cap. |
 | `--mode` |  | `mode` |  | no | Budget mode: report, warn, or enforce. |
 | `--currency` |  | `currency` |  | no | Currency code. |
-| `--no-require-verified-catalog` |  | `flag` |  | no | Allow unverified provider pricing catalogs. |
 | `--allow-stale-catalog` |  | `flag` |  | no | Allow stale provider pricing catalogs. |
 
 ### `vh s3-gateway budget set-key-vault`
 
-::usage[vh s3-gateway budget set-key-vault <access_key_or_name> --vault <vault> --monthly <amount> [--mode <mode>] [--currency <currency>] [--no-require-verified-catalog] [--allow-stale-catalog]]
+::usage[vh s3-gateway budget set-key-vault <access_key_or_name> --vault <vault> --monthly <amount> [--mode <mode>] [--currency <currency>] [--allow-stale-catalog]]
 
 ::docs-table[vh s3-gateway budget set-key-vault]{kind="options" from="cli:s3-gateway budget set-key-vault" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -434,7 +433,6 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | `--monthly` |  | `amount` |  | yes | Monthly cost cap. |
 | `--mode` |  | `mode` |  | no | Budget mode: report, warn, or enforce. |
 | `--currency` |  | `currency` |  | no | Currency code. |
-| `--no-require-verified-catalog` |  | `flag` |  | no | Allow unverified provider pricing catalogs. |
 | `--allow-stale-catalog` |  | `flag` |  | no | Allow stale provider pricing catalogs. |
 
 ### `vh s3-gateway budget list`

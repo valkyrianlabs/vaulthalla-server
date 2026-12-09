@@ -20,6 +20,7 @@
 #include "../helpers/identities.hpp"
 #include "../helpers/parity.hpp"
 
+#include "audit/Trail.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "protocols/ws/Session.hpp"
@@ -34,6 +35,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
@@ -466,6 +468,56 @@ TEST_F(OpaqueMirrorOfferDbTest, TheConsoleStepsUpToOfferAnOpaqueCopyBoundToTheVa
     {   // the CLI on the host socket: no step-up (peer credentials are the anchor)
         const stepup::Scope scope(stepup::Channel::Host);
         EXPECT_FALSE(asked([&] { (void)om::offer(superUser, {.vault_id = coreVault(), .peer = std::to_string(host.id)}); }));
+    }
+
+    // A paired Desktop (a full-access device connected directly) offers without a console approval (Cooper,
+    // 2026-12-09): the device's own session confirms it, audited auth.stepup.grant method device_session with the
+    // target naming the action. A scoped device or one connected through the relay never offers at all.
+    const auto device = [&](const std::string& scope, const bool relayed) {
+        auto peer = std::make_shared<vh::device::Peer>();
+        peer->spki.fill(relayed ? 0x5B : scope == "destructive" ? 0x5A : 0x5C);
+        peer->address = "127.0.0.1";
+        peer->deviceRowId = 1;
+        peer->scope = scope;
+        peer->relayed = relayed;
+        return protocols::ws::Session::devicePrincipal(std::move(peer), superUser, [] {});
+    };
+    {
+        const auto desktop = device("destructive", false);
+        const auto w = coreVault();
+        {
+            const stepup::Scope scope(desktop);
+            ASSERT_EQ(scope.channel(), stepup::Channel::Device);
+            EXPECT_FALSE(asked([&] {
+                EXPECT_EQ(om::offer(superUser, {.vault_id = w, .peer = std::to_string(host.id)}).state, "offered");
+            }));
+        }
+        EXPECT_TRUE(desktop->stepUp().grants().empty()) << "no grant: the session itself confirmed it";
+        EXPECT_TRUE(audit::Trail::instance()->flushNow());
+        const auto grant = db::Transactions::exec("opaque offer stepup audit", [&](pqxx::work& txn) {
+            return json::parse(txn.exec("SELECT details FROM audit_event WHERE actor_id = $1 AND action = "
+                                        "'auth.stepup.grant' ORDER BY seq DESC LIMIT 1",
+                                        pqxx::params{superUser->id})
+                                   .one_field_ref()
+                                   .as<std::string>());
+        });
+        EXPECT_EQ(grant.at("method"), "device_session");
+        EXPECT_EQ(grant.at("channel"), "device");
+        EXPECT_EQ(grant.at("family"), "keys");
+        EXPECT_EQ(grant.at("target"), "mirror.opaque.offer:" + std::to_string(w));
+        desktop->close();
+    }
+    for (const auto& [scopeName, relayed] : {std::pair{std::string("write"), false}, std::pair{std::string("destructive"), true}}) {
+        const auto other = device(scopeName, relayed);
+        const auto w = coreVault();
+        {
+            const stepup::Scope scope(other);
+            EXPECT_EQ(refusalCode([&] { (void)om::offer(superUser, {.vault_id = w, .peer = std::to_string(host.id)}); }),
+                      "peer_forbidden")
+                << scopeName << (relayed ? " over the relay" : "");
+        }
+        EXPECT_TRUE(L::forVault(w, "core").empty());
+        other->close();
     }
 }
 
