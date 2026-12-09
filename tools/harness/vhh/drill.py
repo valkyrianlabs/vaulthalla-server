@@ -3,6 +3,7 @@
     sudo tools/harness/vhh.sh drill recover --build build [--files 2000]          # fake S3 with versioning (harness)
     sudo tools/harness/drill_recover_r2.sh --build build                          # live Cloudflare R2 (vh-test-* bucket)
     sudo tools/harness/vhh.sh drill migrate --build build [--files 300]           # the layout migration (vhh/drill_migrate.py)
+    sudo tools/harness/vhh.sh drill opaque --build build [--files 300]            # opaque copies (vhh/drill_opaque.py)
 
 Node A (a private daemon with its own database, state directory and swtpm) writes an opaque_v1 vault: nested folders,
 0-byte, small and multipart-sized files, symlinks, renames of files and folders, a purged file, overwrites, a
@@ -620,7 +621,7 @@ Node.key_status_any = _key_status_any
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vhh drill", description=__doc__.split("\n\n")[0])
-    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers"))
+    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque"))
     ap.add_argument("--build", required=True)
     ap.add_argument("--files", type=int, default=2000)
     ap.add_argument("--s3", choices=("fake", "r2"), default="fake")
@@ -636,6 +637,13 @@ def main(argv: list[str] | None = None) -> int:
         ok, summary = drill_peers.run(Path(a.build).resolve(), keep=a.keep, out=Path(a.out) if a.out else None)
         print(f"vhh drill peers: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
               f"{len(summary.get('checks', []))} checks; report {a.out or summary.get('report')}")
+        return 0 if ok else 1
+    if a.kind == "opaque":
+        from vhh import drill_opaque
+        ok, summary = drill_opaque.run(Path(a.build).resolve(), files=min(a.files, 300), keep=a.keep,
+                                       out=Path(a.out) if a.out else None)
+        print(f"vhh drill opaque: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
+              f"{len(summary.get('checks', []))} checks in {summary.get('seconds')} s; report {a.out or summary.get('report')}")
         return 0 if ok else 1
     if a.kind == "mirror":
         from vhh import drill_mirror

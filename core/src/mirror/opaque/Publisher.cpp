@@ -780,9 +780,10 @@ Report check(const OpaqueLink& link, const std::time_t now) {
     if (!wire::transport().upSince || !wire::transport().upSince(link.peer_id)) return report;
     try {
         Delivery d(link, *peer, report, now);
-        if (const auto stop = d.checkHost();
-            stop && (stop->reason == kHostRolledBack || stop->reason == kHostDiverged))
-            finish(report, stop, now);
+        const auto stop = d.checkHost();
+        if (stop && (stop->reason == kHostRolledBack || stop->reason == kHostDiverged)) finish(report, stop, now);
+        log::Registry::sync()->debug("[opaque] Opaque copy {} of vault {}: replay check on link-up: {}", link.id,
+                                     *link.vault_id, stop ? stop->reason : std::string("its chain follows the record"));
     } catch (const std::exception& e) {
         log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: its chain could not be checked: {}", link.id,
                                     link.vault_id.value_or(0), e.what());

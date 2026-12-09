@@ -322,6 +322,8 @@ sudo tools/harness/vhh.sh drill recover --build build [--files 2000] # spec 03 Â
 sudo tools/harness/drill_recover_r2.sh --build build --files 300    # the same drill on live R2 (vh-test-recover-drill)
 sudo tools/harness/vhh.sh drill migrate --build build --files 300    # layout migration path_v0 -> opaque_v1 (#373)
 sudo tools/harness/vhh.sh drill mirror --build build                 # two writers on one bucket (design/sync/manifest-applier.md)
+sudo tools/harness/vhh.sh drill peers --build build                  # two linked servers (design/peers/link.md)
+sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque copies between two linked daemons (#554)
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
 ```
@@ -372,6 +374,26 @@ bash tools/dev/verify.sh harness                                   # unit + self
   then (cleanup_after moved in the instance's database) complete with no path-named key left. DB-backed unit suite
   `LayoutMigration*` (`test_layout_migration.cpp`: the VersionedBucket fake with `md5Etags`, `lockVersion`,
   `setLegalHold`, `refuseDeletes`, `tamper`, injected faults; crash resume via `RunDeps::afterStep`).
+- Opaque copy drill (#554, `opaque-mirror.md`): `vhh/drill_opaque.py` (`vhh drill opaque`, ~2 min, 300 files; `--files`
+  only lowers it). Three private instances with their own database and swtpm, A and B on device listeners, linked by
+  the real pairing (helpers imported from `drill_peers.py`), C never linked; their debug sync log goes to the console
+  (`artifacts/daemon.log`, flushed per line; the file log is flushed only at warnings). Steps: link; A's local vault
+  (300 small files in five folders, an empty one, 3 MiB) with a `vh-recovery` kit enrolled and pinned; offer
+  (`--retention 2`), B's pending row with its boundary, accept, both linked; the publisher service delivers with no
+  manual sync, B holds exactly the objects A's head names and no plaintext (file and folder names and a content marker
+  grepped in B's backing store, `pg_dump` and logs; A's dump is the positive control), B refuses `vh fs ls|get` and
+  `vh vault delete` with exit 77 `opaque_vault` and a share link at the database backstop; lane requests and
+  connections from A's `Object lane to server` debug line; adds, overwrite, rename, deletes as new generations, old
+  objects deleted on B past retention; B killed with a change pending (behind for a transport reason, current again,
+  `replay check on link-up` logged before the next lane line); B rolled back with B stopped (its opaque vault directory
+  copied back and its `opaque_object` / `opaque_manifest_generation` rows restored by `COPY`, `opaque_vault.head_generation`
+  set back) gives `host_chain_rolled_back`, nothing sent, the `vh health` finding, a manual sync still failed; end
+  `--remove-copy` and offer again; B's dump recovered on C with the kit (canonical, tree by content hash); A's vault
+  deleted `--keep-copies --now`, the link linked without a vault, recovered `--from-copy` as a salvage (same server);
+  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`. Not covered:
+  share links through the console (no CLI: the backstop stands in), a probe of B's lane with A's key after the unlink
+  (the listener refuses a revoked key before the lane; the drill checks A's recovery is refused and B's copy closed),
+  a busy host during a dump, key rotation, more than one copy of a vault, a vault with an encrypted upstream.
 - Remote attach (design/storage/attach-remote.md): DB-backed unit suite `RemoteAttach*` (`test_remote_attach.cpp`):
   a local vault, an API key row and a `VersionedBucket` handed to the engine through
   `vault::remote::setControllerFactoryForTesting`; `RunDeps` seams for the pass lease, the price preflight, the engine

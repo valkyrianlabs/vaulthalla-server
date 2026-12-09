@@ -523,6 +523,9 @@ void PublishService::chainEnded(const uint32_t vaultId, const PublishChain& outc
             l.due = l.forced ? now : std::max(now, l.not_before.value_or(now));
         }
         if (retry) owe(v, *retry);
+        // What this job made due (each copy that lacks the new head) is picked up now: the loop's wait was computed while
+        // the chain ran, when nothing of this vault was due, and a notify without woken_ does not end it.
+        woken_ = true;
     }
     for (const auto& [id, attempts, next] : writes) persist(id, attempts, next);
     cv_.notify_all();
@@ -568,6 +571,7 @@ void PublishService::deliveryEnded(const uint32_t linkId, const PublishDelivered
             l.needs_person = false;
             owe(vaults_[l.vault_id], now, std::chrono::seconds(0));
         }
+        woken_ = true;   // its next due time (a retry, the chain moved on, a manual sync) counts from now
     }
     for (const auto& [id, attempts, next] : writes) persist(id, attempts, next);
     cv_.notify_all();

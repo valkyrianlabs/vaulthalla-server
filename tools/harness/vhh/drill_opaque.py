@@ -1,0 +1,583 @@
+"""The opaque copy drill (#554, .claude/context/opaque-mirror.md): a vault published as ciphertext between two real daemons.
+
+    sudo tools/harness/vhh.sh drill opaque --build build [--files 300] [--keep] [--out report.json]
+
+Three private instances (own database, swtpm, state; A and B with a device listener on a private loopback port), driven
+through the real `vh` as their super admin, linked by the real handshake (`vhh drill peers` helpers). A owns the vault's
+keys, B holds the copy, C is a fresh server that never linked anyone. Each step prints PASS/FAIL lines; any failure
+fails the drill, and the instances are stopped and their databases dropped either way.
+
+  1. A and B linked as servers; A's local encrypted vault: a few hundred small files in a few folders, an empty file, a
+     3 MiB file; a recovery kit (vh-recovery) enrolled as the vault's recovery recipient, pinned to A's status;
+  2. A offers the vault (`vh mirror opaque offer --retention 2`), B's super admin sees it pending with its boundary and
+     accepts; both rows linked;
+  3. the publisher service delivers without a manual sync; B holds every object the head names (no object for the empty
+     file), a head generation, and no plaintext (file and folder names and a content marker are searched in B's
+     backing store, database dump and logs; A's dump is the positive control); B refuses the vault for ordinary use
+     with `opaque_vault` (list, read, delete; a share link through the database backstop, which is the only share path
+     without a signed-in console session);
+  4. the object lane's requests and connections for that delivery, from A's debug log;
+  5. adds, an overwrite, a rename and a delete on A reach B as new generations on their own; objects no retained
+     generation names are deleted on B;
+  6. B killed with a change pending: A behind for a transport reason, current again on its own once B is back, the
+     replay check on link-up logged before the delivery;
+  7. B rolled back to its state before 5 (its opaque vault directory and its rows for the vault, restored with B
+     stopped): A fails the copy `host_chain_rolled_back`, sends nothing, raises the health finding, a manual sync stays
+     failed;
+  8. `vh mirror opaque end --remove-copy`: gone on B, both rows settled; offered again, accepted, published afresh;
+  9. B dumps the copy, C recovers it from the dump with the kit: A's tree byte for byte;
+ 10. A deletes the vault with --keep-copies and purges it; the link stays linked without a vault; A recovers it from
+     the copy over the link (a salvage: A's own attestation never proves its keys): the tree byte for byte;
+ 11. B's operator removes the copy: A's row ends host_removed and A reports the finding;
+ 12. a fresh copy published, then A unlinks B: A's row ends (unlinked), B keeps the copy closed, and nothing serves it.
+
+Secrets (the kit, the key status) stay in the drill's private directory, deleted unless --keep.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import random
+import re
+import secrets
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from vhh.drill import DrillError, Node, Report, _write_private, snapshot_tree
+from vhh.drill_peers import _b32, _connected, _identity, _json, _link, _pending, _sql, _stop, _wait, _window
+from vhh.instance import Instance, InstanceError
+
+VAULT = "opaque-drill"
+MARKER = "VHH-OPAQUE-PLAINTEXT-MARKER"
+# What B must never hold in the clear: file and folder names and a content marker (the vault's display name is part of
+# the stated boundary, so it is not searched for).
+NEEDLES = ("ledger-entry-0007", "quarterly-projections", "board-minutes", "annual-report-draft", MARKER)
+# The opaque publisher's debug lines (the sync logger) on the console, which the harness keeps in artifacts/daemon.log
+# and which is flushed line by line (the file log is flushed only at warnings).
+LOGGING = ("logging: {log_levels: {console_log_level: debug, file_log_level: debug, subsystem_levels: "
+           "{vaulthalla: info, fuse: warn, sync: debug}}}\n")
+LANE_LINE = re.compile(r"Object lane to server (\d+): (\d+) request\(s\) over (\d+) connection\(s\), (\d+) resent")
+CHECK_LINE = "replay check on link-up"
+
+
+# ------------------------------------------------------------------------------------------------ small helpers
+
+def _pair(a: Node, b: Node) -> tuple[str, str]:
+    """A dials B's pairing window and B approves with A's code (as `vhh drill peers` step 1). Returns both node ids."""
+    win = _window(b)
+    _spki_b, port_b = _identity(b)
+    code, att, text = _link(a, f"127.0.0.1:{port_b}")
+    if code != 0 or not att.get("code"):
+        raise DrillError(f"peer link failed: {text[-300:]}")
+    req = _wait("B's pending request", lambda: _pending(b))[0]
+    b.vh("peer", "approve", req["request_id"], "--code", att["code"])
+    node_a, node_b = req["node_id"], win["node_id"]
+    _wait("the link up on A", lambda: _connected(a, node_b))
+    _wait("the link up on B", lambda: _connected(b, node_a))
+    return node_a, node_b
+
+
+def _rows(node: Node) -> list[dict]:
+    code, j, text = _json(node, "mirror", "opaque", "list")
+    if code != 0:
+        raise DrillError(f"mirror opaque list failed: {text[-300:]}")
+    return j.get("links", [])
+
+
+def _row(node: Node, link_id: int) -> dict:
+    return next((r for r in _rows(node) if r.get("id") == link_id), {})
+
+
+def _core(a: Node, link_id: int) -> dict:
+    """A's row with its publish status (`info` shows it; `list` does too for a vault that is gone)."""
+    return _row(a, link_id)
+
+
+def _pub(row: dict) -> dict:
+    return row.get("publish") or {}
+
+
+def _current(a: Node, link_id: int, after: int = 0):
+    """A's row once its copy is current at the chain's head (past `after`), else None."""
+    r = _core(a, link_id)
+    p = _pub(r)
+    if p.get("state") == "current" and p.get("generation") and p.get("generation") == p.get("chain_generation") \
+            and p["generation"] > after:
+        return r
+    return None
+
+
+def _host_vault(b: Node, vault_uid_b32: str) -> int | None:
+    rows = [r for r in _rows(b) if r.get("side") == "host" and r.get("vault_uid") == vault_uid_b32 and r.get("vault_id")]
+    return int(rows[-1]["vault_id"]) if rows else None
+
+
+def _b_state(b: Node, vb: int) -> dict:
+    """What B's store holds for the copy: head, objects (ids), generations."""
+    head = _sql(b, f"SELECT COALESCE(head_generation::text, '') FROM opaque_vault WHERE vault_id = {vb}")
+    objs = _sql(b, f"SELECT string_agg(object_id::text, ',' ORDER BY object_id) FROM opaque_object WHERE vault_id = {vb}")
+    gens = _sql(b, "SELECT string_agg(generation::text || ':' || ciphertext_hash, ',' ORDER BY generation) "
+                   f"FROM opaque_manifest_generation WHERE vault_id = {vb}")
+    return {"head": int(head) if head else None, "objects": set(filter(None, objs.split(","))),
+            "generations": gens}
+
+
+def _a_named(a: Node, va: int, kind: str | None = None) -> set[str]:
+    """The objects A's opaque chain names in its head (last_generation NULL), of one kind or all."""
+    where = f" AND kind = '{kind}'" if kind else ""
+    out = _sql(a, "SELECT string_agg(object_id::text, ',') FROM opaque_chain_object "
+                  f"WHERE vault_id = {va} AND last_generation IS NULL{where}")
+    return set(filter(None, out.split(",")))
+
+
+def _content_id(a: Node, va: int, name: str) -> str:
+    """The opaque object id of a file's current content (its VHF1 salt's first 16 bytes, as the chain names it)."""
+    return _sql(a, "SELECT c.object_id FROM opaque_chain_object c JOIN files f ON "
+                   "c.generation = encode(decode(f.encryption_iv, 'base64'), 'hex') JOIN fs_entry e ON e.id = f.fs_entry_id "
+                   f"WHERE c.vault_id = {va} AND e.vault_id = {va} AND e.name = '{name}'")
+
+
+def _grep(paths: list[str], data: bytes | None = None) -> list[str]:
+    """Which needles occur in the files under `paths` (or in `data`)."""
+    hits = []
+    for needle in NEEDLES:
+        if data is not None:
+            if needle.encode() in data:
+                hits.append(needle)
+            continue
+        cp = subprocess.run(["grep", "-r", "-a", "-l", "-F", "-e", needle, "--", *paths], capture_output=True,
+                            timeout=300)
+        if cp.returncode == 0:
+            hits.append(f"{needle} in {cp.stdout.decode(errors='replace').split()[0]}")
+    return hits
+
+
+def _pg_dump(node: Node) -> bytes:
+    cp = subprocess.run(["runuser", "-u", "postgres", "--", "pg_dump", "-d", node.inst.db_name], capture_output=True,
+                        timeout=300)
+    if cp.returncode != 0:
+        raise DrillError(f"pg_dump {node.inst.db_name} failed: {cp.stderr.decode(errors='replace')[:300]}")
+    return cp.stdout
+
+
+def _psql_in(node: Node, sql: str, stdin: str = "") -> str:
+    cp = subprocess.run(["runuser", "-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-d", node.inst.db_name,
+                         "-tAc", sql], input=stdin, capture_output=True, text=True, timeout=120)
+    if cp.returncode != 0:
+        raise DrillError(f"psql on {node.inst.db_name} failed: {cp.stderr.strip()[:300]}")
+    return cp.stdout
+
+
+def _log(node: Node) -> str:
+    try:
+        return node.inst.log_path.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _tree(node: Node, name: str) -> dict:
+    """path -> (kind, size, sha256 of the plaintext) through the node's mount."""
+    _wait(f"{name} on the mount", lambda: (node.inst.mount / name).is_dir() or None, timeout=60)
+    return {p: (e["kind"], e["size"], e.get("sha256")) for p, e in snapshot_tree(node, name).items()}
+
+
+def _diff(want: dict, got: dict) -> str:
+    bad = {p: (want.get(p), got.get(p)) for p in set(want) | set(got) if want.get(p) != got.get(p)}
+    return json.dumps(dict(list(bad.items())[:8])) + (f" (+{len(bad) - 8} more)" if len(bad) > 8 else "")
+
+
+def _refused(cp: subprocess.CompletedProcess, code: str = "opaque_vault") -> bool:
+    return cp.returncode == 77 and code in (cp.stdout + cp.stderr)
+
+
+def _finding(node: Node, cls: str, timeout: float = 60) -> tuple[bool, str]:
+    """Whether `vh health list` reports the class within `timeout`, with what it said last."""
+    end = time.monotonic() + timeout
+    while True:
+        code, j, text = _json(node, "health", "list")
+        if any(f.get("class") == cls for f in j.get("health", {}).get("findings", [])):
+            return True, ""
+        if time.monotonic() > end:
+            return False, text[-1500:]
+        time.sleep(2)
+
+
+def _build_tree(staging: Path, files: int, rng: random.Random) -> int:
+    """A few folders of small files (each a marker line, then random hex), an empty file and a 3 MiB file."""
+    folders = [staging / "quarterly-projections" / q for q in ("q1", "q2", "q3")] + \
+              [staging / "board-minutes" / "2026", staging / "ledger-archive"]
+    for f in folders:
+        f.mkdir(parents=True, exist_ok=True)
+    for n in range(files):
+        body = f"{MARKER} {n}\n" + rng.randbytes(rng.randint(1, 2048)).hex() + "\n"
+        (folders[n % len(folders)] / f"ledger-entry-{n:04d}.txt").write_text(body)
+    (staging / "empty-placeholder.txt").write_bytes(b"")
+    (staging / "board-minutes" / "2026" / "annual-report-draft.bin").write_bytes(
+        f"{MARKER} big\n".encode() + rng.randbytes(3 * 1024 * 1024))
+    return files + 2
+
+
+# ------------------------------------------------------------------------------------------------ the drill
+
+def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None = None) -> tuple[bool, dict]:
+    report = Report()
+    started = time.monotonic()
+    run_id = time.strftime("%Y%m%dT%H%M%S") + "_" + secrets.token_hex(3)
+    admin = os.environ.get("SUDO_USER") or "coop"
+    private = Path(f"/tmp/vhh_opaque_{run_id}")
+    private.mkdir(mode=0o700)
+    pw = pwd.getpwnam(admin)
+    os.chown(private, pw.pw_uid, pw.pw_gid)
+    out = Path(out) if out else private / "report.json"
+    summary: dict = {"run_id": run_id, "report": str(out), "files": files}
+    nodes: list[Node] = []
+    rng = random.Random(0x554)
+    try:
+        def node(tag: str, device: bool = True) -> Node:
+            inst = Instance(build, run_id=f"opq{tag}_{run_id}", own_tpm=True, device_server=device,
+                            config_extra=LOGGING)
+            inst.start()
+            n = Node(inst, admin, private)
+            nodes.append(n)
+            return n
+
+        # ------------------------------------------------------------------ 1. linked servers, a vault, a kit
+        print("vhh drill opaque: 1. A and B linked; A's vault and recovery kit", flush=True)
+        a, b = node("a"), node("b")
+        node_a, node_b = _pair(a, b)
+        report.check("1: A and B linked as servers (the link up on both)", bool(_connected(a, node_b))
+                     and bool(_connected(b, node_a)))
+        a.vh("vault", "create", VAULT, "--local")
+        va = int(_sql(a, f"SELECT id FROM vault WHERE name = '{VAULT}' AND deleted_at IS NULL"))
+        vault_uid = _b32(_sql(a, f"SELECT uid FROM vault WHERE id = {va}"))
+        _wait("A's mount showing the vault", lambda: (a.inst.mount / VAULT).is_dir() or None, timeout=60)
+        staging = private / "staging"
+        total = _build_tree(staging, files, rng)
+        subprocess.run(["chown", "-R", f"{admin}:{admin}", str(staging)], check=True)
+        a.sh(f"cp -r {staging}/. MNT/{VAULT}/", timeout=900)
+        _wait("A's files sealed", lambda: _sql(a, (
+            "SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+            f"WHERE e.vault_id = {va} AND (length(f.encryption_iv) = 44 OR f.size_bytes = 0)")) == str(total) or None,
+              timeout=180)
+        nonempty = int(_sql(a, "SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+                               f"WHERE e.vault_id = {va} AND f.size_bytes > 0"))
+        report.check(f"1: A's vault holds {total} files ({nonempty} with bytes, an empty one, one of 3 MiB) in folders",
+                     nonempty == total - 1, f"{nonempty} of {total}")
+        recovery = build / "core" / "vh-recovery"
+        kit = private / "kit.json"
+        cp = subprocess.run(["runuser", "-u", admin, "--", str(recovery), "kit", "create", "--output", str(kit)],
+                            capture_output=True, text=True, timeout=60, cwd=str(private))
+        if cp.returncode != 0:
+            raise DrillError("vh-recovery kit create failed")
+        a.vh("vault", "keys", "recipient", "add", str(va), "--public-key", cp.stdout.split()[0], "--label", "drill kit")
+        code, status = a.vh_json("vault", "keys", "status", str(va))
+        status_path = _write_private(private / "status-a.json", {"vaults": [status["vaults"][0]]}, admin)
+        subprocess.run(["runuser", "-u", admin, "--", str(recovery), "kit", "add-vault", str(kit), "--status",
+                        str(status_path)], check=True, capture_output=True, timeout=60)
+        report.check("1: a recovery kit enrolled as the vault's recipient and pinned to A's attestation keys",
+                     code == 0 and bool(status["vaults"][0].get("attestation_public_keys")))
+
+        # ------------------------------------------------------------------ 2. the offer
+        print("vhh drill opaque: 2. A offers the vault, B accepts", flush=True)
+        t0 = time.monotonic()
+        code, j, text = _json(a, "mirror", "opaque", "offer", str(va), "--to", node_b, "--retention", "2")
+        link = j.get("link", {})
+        report.check("2: A offers the vault to B as an opaque copy (offered, keep 2 generations)",
+                     code == 0 and link.get("state") == "offered" and link.get("retention") == 2, text[-400:])
+        la = int(link.get("id") or 0)
+        offer = _wait("B's pending offer", lambda: [o for o in _json(b, "mirror", "opaque", "pending")[1].get("offers", [])
+                                                  if o.get("vault_uid") == vault_uid], timeout=60)[0]
+        boundary = offer.get("boundary") or {}
+        report.check("2: B's super admin sees it pending: display name, size, owner node, the boundary (never keys, "
+                     "names or paths)",
+                     offer.get("state") == "pending" and offer.get("display_name") == VAULT
+                     and offer.get("owner_node_id") == node_a and boundary.get("never") == ["keys", "names", "paths"]
+                     and offer.get("size_bytes", 0) > 3 * 1024 * 1024, json.dumps(offer)[:600])
+        lb = int(offer["id"])
+        code, j, text = _json(b, "mirror", "opaque", "accept", str(lb))
+        report.check("2: B accepts", code == 0 and j.get("link", {}).get("state") == "linked", text[-400:])
+        linked = _wait("both rows linked", lambda: (_core(a, la).get("state") == "linked"
+                                                    and _row(b, lb).get("state") == "linked") or None, timeout=60)
+        report.check("2: both rows are linked", bool(linked))
+
+        # ------------------------------------------------------------------ 3. delivery by the service
+        print("vhh drill opaque: 3. the publisher service delivers; B holds ciphertext only", flush=True)
+        try:
+            cur = _wait("A's copy current (no manual sync)", lambda: _current(a, la), timeout=240)
+        except DrillError as e:
+            cur = None
+            report.check("3: the service delivered without a manual sync", False, f"{e}; {json.dumps(_core(a, la))[:900]}")
+        summary["first_delivery_seconds"] = round(time.monotonic() - t0, 1)
+        if cur:
+            report.check(f"3: the service delivered without a manual sync ({summary['first_delivery_seconds']} s from the "
+                         "offer)", True)
+        vb = _host_vault(b, vault_uid)
+        if not vb:
+            raise DrillError(f"B holds no opaque vault for the copy: {json.dumps(_rows(b))[:600]}")
+        sb = _b_state(b, vb)
+        named = _a_named(a, va)
+        contents = _a_named(a, va, "content")
+        head_a = int(_sql(a, f"SELECT COALESCE(head_generation, 0) FROM opaque_chain WHERE vault_id = {va}") or 0)
+        summary["first_delivery"] = {"objects": len(sb["objects"]), "content_objects": len(contents),
+                                     "generation": sb["head"]}
+        report.check("3: B's opaque vault holds a head generation, A's chain head",
+                     sb["head"] is not None and sb["head"] == head_a, f"B {sb['head']}, A {head_a}")
+        report.check(f"3: B holds exactly the objects A's head names ({len(named)}: {len(contents)} contents, one per "
+                     "file with bytes and none for the empty file, plus segments and envelopes)",
+                     sb["objects"] == named and len(contents) == nonempty,
+                     f"B {len(sb['objects'])}, A named {len(named)}, contents {len(contents)} of {nonempty}; "
+                     f"only on B {sorted(sb['objects'] - named)[:3]}, only on A {sorted(named - sb['objects'])[:3]}")
+        control = _grep([], data=_pg_dump(a))
+        report.check("3: the plaintext search finds names on A (positive control: A's database dump)",
+                     len(control) >= 3, json.dumps(control))
+        b_logs = [str(b.inst.run_dir / "log"), str(b.inst.artifacts)]
+        hits = _grep([str(b.inst.backing)]) + _grep(b_logs) + \
+            [f"{h} in B's database dump" for h in _grep([], data=_pg_dump(b))]
+        report.check("3: B holds no plaintext: no file or folder name or content marker in its backing store, database "
+                     "dump or logs", not hits, json.dumps(hits))
+        cp = b.vh("fs", "ls", str(vb), "/", check=False)
+        report.check("3: B refuses to list the opaque vault's files (opaque_vault, exit 77)", _refused(cp),
+                     (cp.stdout + cp.stderr)[-300:])
+        cp = b.vh("fs", "get", str(vb), "/empty-placeholder.txt", "-o", str(private / "read-on-b"), check=False)
+        report.check("3: B refuses to read a file of it (opaque_vault, exit 77)", _refused(cp),
+                     (cp.stdout + cp.stderr)[-300:])
+        cp = b.vh("vault", "delete", str(vb), "--yes", check=False)
+        report.check("3: B refuses to delete it as a vault (opaque_vault, naming vh mirror opaque remove)",
+                     _refused(cp) and "mirror opaque remove" in (cp.stdout + cp.stderr), (cp.stdout + cp.stderr)[-300:])
+        share = subprocess.run(["runuser", "-u", "postgres", "--", "psql", "-d", b.inst.db_name, "-tAc",
+                                f"INSERT INTO share_link (vault_id) VALUES ({vb})"], capture_output=True, text=True,
+                               timeout=60)
+        report.check("3: a share link for it is refused (opaque_vault, by the database backstop: share links have no "
+                     "CLI)", share.returncode != 0 and "opaque_vault" in share.stderr, share.stderr[-300:])
+
+        # ------------------------------------------------------------------ 4. connections
+        print("vhh drill opaque: 4. the object lane's connections", flush=True)
+        lanes = [tuple(int(x) for x in m.groups()) for m in LANE_LINE.finditer(_log(a))]
+        first = max(lanes, key=lambda t: t[1]) if lanes else None
+        summary["lane"] = [{"peer": p, "requests": r, "connections": c, "resent": s} for p, r, c, s in lanes]
+        if first:
+            print(f"    first delivery: {first[1]} lane request(s) over {first[2]} connection(s), {first[3]} resent",
+                  flush=True)
+        report.check("4: the first delivery's lane requests shared few connections (A's debug log)",
+                     bool(first) and first[1] >= len(named) and first[2] * 50 <= first[1],
+                     json.dumps(summary["lane"]))
+
+        # ------------------------------------------------------------------ 5. changes
+        print("vhh drill opaque: 5. changes on A reach B on their own", flush=True)
+        # B as it is now, for step 7 (its opaque vault directory and its rows for the vault).
+        mount_b = _sql(b, f"SELECT mount_point FROM vault WHERE id = {vb}")
+        snap_dir = private / "b-snapshot"
+        subprocess.run(["cp", "-a", str(b.inst.backing / mount_b), str(snap_dir)], check=True, timeout=300)
+        snap_rows = {t: _psql_in(b, f"COPY (SELECT * FROM {t} WHERE vault_id = {vb}) TO STDOUT")
+                     for t in ("opaque_object", "opaque_manifest_generation")}
+        snap_head = sb["head"]
+        snap_state = sb
+        g1 = head_a
+        gone = {n: _content_id(a, va, n) for n in ("ledger-entry-0003.txt", "ledger-entry-0011.txt")}
+        # Folders cycle q1, q2, q3, board-minutes/2026, ledger-archive: entry n is in folder n % 5.
+        a.sh(f"printf 'added after the first delivery\\n' > MNT/{VAULT}/ledger-archive/ledger-entry-new1.txt"
+             f" && printf 'overwritten\\n' > MNT/{VAULT}/quarterly-projections/q1/ledger-entry-0000.txt"
+             f" && mv MNT/{VAULT}/quarterly-projections/q2/ledger-entry-0001.txt MNT/{VAULT}/ledger-archive/renamed.txt"
+             f" && rm MNT/{VAULT}/board-minutes/2026/ledger-entry-0003.txt"
+             f" && printf 'replaced\\n' > MNT/{VAULT}/quarterly-projections/q2/ledger-entry-0011.txt", timeout=120)
+        r5 = _wait("A's copy current past the first generation", lambda: _current(a, la, after=g1), timeout=180)
+        g2 = _pub(r5)["generation"]
+        report.check("5: an add, an overwrite, a rename and deletes reach B as a new generation on their own",
+                     g2 > g1 and _b_state(b, vb)["head"] == g2, f"{g1} -> {g2}")
+        a.sh(f"printf 'second batch\\n' > MNT/{VAULT}/ledger-archive/ledger-entry-new2.txt")
+        r5 = _wait("A's copy current past the second generation", lambda: _current(a, la, after=g2), timeout=180)
+        g3 = _pub(r5)["generation"]
+        sb = _b_state(b, vb)
+        report.check("5: a second change reaches B as the next generation (status current)",
+                     g3 > g2 and sb["head"] == g3, f"{g2} -> {g3}")
+        report.check("5: the deleted and overwritten files' old objects, named by no generation B keeps (retention 2), "
+                     "are deleted on B", all(i and i not in sb["objects"] for i in gone.values())
+                     and _a_named(a, va) <= sb["objects"], json.dumps(gone))
+
+        # ------------------------------------------------------------------ 6. link bounce
+        print("vhh drill opaque: 6. B killed with a change pending, then back", flush=True)
+        _stop(b, a, node_b)
+        a.sh(f"printf 'written while B is down\\n' > MNT/{VAULT}/ledger-archive/while-down.txt")
+        down = _wait("A's copy behind for a transport reason",
+                     lambda: (lambda p: p if p.get("state") == "behind" else None)(_pub(_core(a, la))), timeout=120)
+        report.check("6: with B down, A's copy is behind for a transport reason",
+                     down.get("reason") in ("peer_link_down", "host_unreachable"), json.dumps(down)[:400])
+        mark = len(_log(a))
+        b.inst.restart(kill=True)
+        _wait("the link back on A", lambda: _connected(a, node_b), timeout=180)
+        r6 = _wait("A's copy current again on its own", lambda: _current(a, la, after=g3), timeout=180)
+        g4 = _pub(r6)["generation"]
+        report.check("6: once B is back the copy is current again on its own (no manual sync)",
+                     _b_state(b, vb)["head"] == g4, f"generation {g4}")
+        tail = _log(a)[mark:]
+        at_check = tail.find(CHECK_LINE)
+        at_lane = LANE_LINE.search(tail, max(at_check, 0))
+        first_lane = LANE_LINE.search(tail)
+        report.check("6: A's log shows the replay check on link-up before the delivery",
+                     at_check >= 0 and first_lane is not None and first_lane.start() > at_check and at_lane is not None,
+                     tail[max(0, at_check - 200):at_check + 300] if at_check >= 0 else "no replay check line")
+
+        # ------------------------------------------------------------------ 7. replay detection
+        print("vhh drill opaque: 7. B rolled back to its state before step 5", flush=True)
+        _stop(b, a, node_b)
+        shutil.rmtree(b.inst.backing / mount_b)
+        subprocess.run(["cp", "-a", str(snap_dir), str(b.inst.backing / mount_b)], check=True, timeout=300)
+        for t, rows in snap_rows.items():
+            _psql_in(b, f"DELETE FROM {t} WHERE vault_id = {vb}")
+            _psql_in(b, f"COPY {t} FROM STDIN", stdin=rows)
+        _psql_in(b, f"UPDATE opaque_vault SET head_generation = {snap_head} WHERE vault_id = {vb}")
+        rolled = _b_state(b, vb)
+        report.check("7: B's copy restored to its state before step 5 (directory and rows, B stopped)",
+                     rolled["head"] == snap_head and rolled["objects"] == snap_state["objects"]
+                     and rolled["generations"] == snap_state["generations"], f"head {rolled['head']}")
+        b.inst.restart(kill=True)
+        _wait("the link back on A", lambda: _connected(a, node_b), timeout=180)
+        failed = _wait("A failing the copy", lambda: (lambda p: p if p.get("state") == "failed" else None)(
+            _pub(_core(a, la))), timeout=120)
+        report.check("7: A marks the copy failed with host_chain_rolled_back on link-up",
+                     failed.get("reason") == "host_chain_rolled_back", json.dumps(failed)[:400])
+        a.sh(f"printf 'a change after the rollback\\n' > MNT/{VAULT}/ledger-archive/after-rollback.txt")
+        time.sleep(8)  # the service's debounce (2 s) and a chain publish: nothing may follow for the failed copy
+        report.check("7: nothing is sent to it (B's copy unchanged after a change on A)", _b_state(b, vb) == rolled)
+        report.check("7: A raises the health finding (system.storage.opaque_copy_behind)",
+                     *_finding(a, "system.storage.opaque_copy_behind"))
+        code, j, text = _json(a, "mirror", "opaque", "sync", str(la))
+        p = _pub(j.get("link", {}))
+        report.check("7: a manual sync leaves it failed (host_chain_rolled_back), still sending nothing",
+                     p.get("state") == "failed" and p.get("reason") == "host_chain_rolled_back"
+                     and _b_state(b, vb) == rolled, text[-400:])
+
+        # ------------------------------------------------------------------ 8. end and offer again
+        print("vhh drill opaque: 8. end --remove-copy, offer again", flush=True)
+        code, j, text = _json(a, "mirror", "opaque", "end", str(la), "--remove-copy")
+        report.check("8: A ends the copy with --remove-copy", code == 0 and j.get("link", {}).get("state") in
+                     ("ending", "ended"), text[-400:])
+        settled = _wait("both rows settled", lambda: (lambda ra, rb: (ra, rb) if ra.get("state") == "ended"
+                                                      and rb.get("state") == "removed" else None)(
+            _core(a, la), _row(b, lb)), timeout=90)
+        report.check("8: both rows settled (A ended, the copy removed; B removed)", settled[0].get("copy") == "removed",
+                     json.dumps({"a": settled[0].get("copy"), "b": settled[1].get("state")}))
+        report.check("8: B's copy and its files are gone",
+                     _sql(b, f"SELECT count(*) FROM vault WHERE id = {vb}") == "0"
+                     and _sql(b, f"SELECT count(*) FROM opaque_object WHERE vault_id = {vb}") == "0"
+                     and not (b.inst.backing / mount_b).exists())
+        code, j, text = _json(a, "mirror", "opaque", "offer", str(va), "--to", node_b)
+        la = int(j.get("link", {}).get("id") or 0)
+        offer = _wait("B's new pending offer", lambda: [o for o in _json(b, "mirror", "opaque", "pending")[1].get(
+            "offers", []) if o.get("vault_uid") == vault_uid], timeout=60)[0]
+        lb = int(offer["id"])
+        b.vh("mirror", "opaque", "accept", str(lb))
+        cur = _wait("the new copy current", lambda: _current(a, la), timeout=240)
+        vb = _host_vault(b, vault_uid)
+        report.check("8: offered again, accepted, published from scratch: current",
+                     bool(cur) and vb is not None and _b_state(b, vb)["head"] == _pub(cur)["generation"]
+                     and _b_state(b, vb)["objects"] == _a_named(a, va), json.dumps(_pub(cur))[:300])
+
+        # ------------------------------------------------------------------ 9. dump, recovered on C
+        print("vhh drill opaque: 9. B dumps the copy; C recovers it from the dump", flush=True)
+        expected = _tree(a, VAULT)
+        b.vh("vault", "opaque", "dump", str(vb), "copy.tar", timeout=600)
+        archive = private / "copy.tar"
+        report.check("9: B dumps the copy to a local file", archive.is_file() and archive.stat().st_size > 3 * 1024 * 1024)
+        c = node("c", device=False)
+        code, res = c.vh_json("vault", "recover", "--from-dump", "copy.tar", "--kit", "kit.json", check=False)
+        report.check("9: C (never linked) recovers the vault from the dump with the kit (canonical)",
+                     code == 0 and res.get("written") is True and res.get("mode") == "canonical",
+                     json.dumps(res)[:900])
+        got = _tree(c, VAULT) if code == 0 else {}
+        report.check(f"9: C's tree equals A's byte for byte ({len(expected)} entries, names and content hashes)",
+                     got == expected, _diff(expected, got))
+        c.close()
+        found = c.inst.sanitizer_reports()
+        report.check(f"{c.inst.run_id}: no sanitizer report", not found, "; ".join(found)[:600])
+        c.inst.stop()
+        nodes.remove(c)
+
+        # ------------------------------------------------------------------ 10. deleted with the copy kept, recovered
+        print("vhh drill opaque: 10. A deletes the vault keeping its copy, then recovers it over the link", flush=True)
+        cp = a.vh("vault", "delete", str(va), "--keep-copies", "--now", "--yes", check=False)
+        report.check("10: A deletes the vault with --keep-copies --now", cp.returncode == 0,
+                     (cp.stdout + cp.stderr)[-300:])
+        _wait("A's vault purged", lambda: _sql(a, f"SELECT count(*) FROM vault WHERE id = {va}") == "0" or None,
+              timeout=180)
+        kept = _core(a, la)
+        report.check("10: after the purge the link stays linked with no vault", kept.get("state") == "linked"
+                     and kept.get("vault_id") is None and _row(b, lb).get("state") == "linked",
+                     json.dumps({k: kept.get(k) for k in ("state", "vault_id", "purge_copy")}))
+        code, res = a.vh_json("vault", "recover", "--from-copy", str(la), "--kit", "kit.json", "--salvage",
+                              "--confirm-name", VAULT, check=False)
+        report.check("10: A recovers it from the copy over the link (a salvage on its own server)",
+                     code == 0 and res.get("written") is True, json.dumps(res)[:900])
+        got = _tree(a, VAULT) if code == 0 else {}
+        report.check("10: the recovered tree equals the vault's byte for byte", got == expected, _diff(expected, got))
+
+        # ------------------------------------------------------------------ 11. host removal
+        print("vhh drill opaque: 11. B's operator removes the copy", flush=True)
+        code, j, text = _json(b, "mirror", "opaque", "remove", str(lb))
+        report.check("11: B removes the copy it holds", code == 0 and j.get("link", {}).get("state") == "removed",
+                     text[-300:])
+        ended = _wait("A's row ended host_removed", lambda: (lambda r: r if r.get("state") == "ended" else None)(
+            _core(a, la)), timeout=90)
+        report.check("11: A's row ends host_removed", ended.get("reason") == "host_removed", json.dumps(ended)[:400])
+        report.check("11: A reports system.storage.opaque_copy_removed",
+                     *_finding(a, "system.storage.opaque_copy_removed"))
+
+        # ------------------------------------------------------------------ 12. unlink with a live copy
+        print("vhh drill opaque: 12. a fresh copy, then A unlinks B", flush=True)
+        va = int(_sql(a, f"SELECT id FROM vault WHERE name = '{VAULT}' AND deleted_at IS NULL"))
+        code, j, text = _json(a, "mirror", "opaque", "offer", str(va), "--to", node_b)
+        la = int(j.get("link", {}).get("id") or 0)
+        offer = _wait("B's pending offer", lambda: [o for o in _json(b, "mirror", "opaque", "pending")[1].get(
+            "offers", []) if o.get("vault_uid") == vault_uid], timeout=60)[0]
+        lb = int(offer["id"])
+        b.vh("mirror", "opaque", "accept", str(lb))
+        cur = _wait("the fresh copy current", lambda: _current(a, la), timeout=240)
+        vb = _host_vault(b, vault_uid)
+        report.check("12: the recovered vault offered, accepted and published: current", bool(cur) and vb is not None)
+        held = _b_state(b, vb)
+        cp = a.vh("peer", "unlink", node_b, check=False)
+        report.check("12: A unlinks B", cp.returncode == 0, (cp.stdout + cp.stderr)[-300:])
+        ra = _wait("A's row ended", lambda: (lambda r: r if r.get("state") == "ended" else None)(_core(a, la)),
+                   timeout=90)
+        report.check("12: A's row ends (unlinked)", ra.get("reason") in ("unlinked", "unlinked_before_told"),
+                     json.dumps(ra)[:400])
+        rb = _wait("B's row ended", lambda: (lambda r: r if r.get("state") == "ended" else None)(_row(b, lb)),
+                   timeout=90)
+        closed = _sql(b, f"SELECT (closed_at IS NOT NULL)::text FROM opaque_vault WHERE vault_id = {vb}")
+        report.check("12: B keeps the copy, closed (its rows and objects there, closed_at set)",
+                     closed == "true" and _b_state(b, vb) == held, json.dumps({"b": rb.get("state"), "closed": closed}))
+        code, res = a.vh_json("vault", "recover", "--from-copy", str(la), "--kit", "kit.json", "--dry-run",
+                              check=False)
+        report.check("12: nothing serves it to A any more (a recovery over the link is refused)", code != 0,
+                     json.dumps(res)[:400])
+        summary["refused_after_unlink"] = res.get("error") or res.get("raw", "")[:200]
+        lanes = [tuple(int(x) for x in m.groups()) for m in LANE_LINE.finditer(_log(a))]
+        summary["lane_all"] = {"lanes": len(lanes), "requests": sum(t[1] for t in lanes),
+                               "connections": sum(t[2] for t in lanes), "resent": sum(t[3] for t in lanes)}
+        print(f"    every lane of the run on A: {summary['lane_all']}", flush=True)
+    except (DrillError, InstanceError, KeyboardInterrupt, subprocess.SubprocessError) as e:
+        report.check("drill completed", False, str(e) or type(e).__name__)
+    finally:
+        for n in nodes:
+            n.close()
+            try:
+                found = n.inst.sanitizer_reports()
+                report.check(f"{n.inst.run_id}: no sanitizer report", not found, "; ".join(found)[:600])
+                n.inst.stop()
+            except Exception as e:  # noqa: BLE001
+                report.check("instance stopped", False, str(e))
+        summary["seconds"] = round(time.monotonic() - started, 1)
+        summary["checks"] = report.checks
+        summary["ok"] = report.ok
+        out.write_text(json.dumps(summary, indent=2))
+        if not keep:
+            for f in private.iterdir():
+                if f != out:
+                    if f.is_dir():
+                        shutil.rmtree(f, ignore_errors=True)
+                    else:
+                        f.unlink()
+    return report.ok, summary
