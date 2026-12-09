@@ -2550,7 +2550,10 @@ stage "Copy And Delete")
   signed `Range` and `If-Match`; 412 → `ConditionalRequestFailed`; the GET is metered before it is sent, body
   bytes as they arrive); fakes override the protected `transportGet(key, versionId, headers, onBody)` seam and keep
   the metering.
-- **Provider versions (data plane, `storage/s3/version.cpp`):** `listObjectVersionsPage` (List), `headObjectVersion`
+- **Provider versions (data plane, `storage/s3/version.cpp`):** `listObjectVersionsPage` (List; a provider without it,
+  501 or `NotImplemented` as R2 answers, throws `VersionListingUnsupported`, which `ManifestStore` alone maps to an
+  empty listing per the vl-vaultfmt `ObjectStore` contract; every other failure throws and a manifest read propagates
+  it, so a restore refuses instead of rebuilding blind), `headObjectVersion`
   (Head; 404 → nullopt, delete marker → `delete_marker`, outages throw), `streamObject` with
   `GetObjectOptions::version_id`, `copyObjectVersion` (Copy, directive COPY keeps vh-iv/key-version/hash; > 5 GiB →
   `ObjectTooLargeForCopy` before metering; a 200 carrying `<Error>` fails). They sign with `vl::sigv4::sign` (vl-sigv4; sorted,

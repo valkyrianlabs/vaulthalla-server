@@ -655,7 +655,7 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     rec::Plan plan;
     try {
         plan = rec::plan(store, material, options);
-        store.rethrowIfFailed();   // a read the loader fell back from: never a smaller tree
+        store.rethrowIfFailed();   // a failed read some reader swallowed: never a smaller tree
     } catch (const rec::Refusal& e) {
         throw Refused(e.code(), e.what());
     } catch (const ops::Error&) {
