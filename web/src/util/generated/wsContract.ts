@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a786e9c06906942771c530cc91984610ee2b811729a6125041adaca59db25b8c'
+export const WS_CONTRACT_HASH = '6d9333282038d4d6ec18482bb890b6066eeb6308e97d86297c0826159de1a664'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '4b4f879ada6a697e048a0023c08d551ab8e531dcd3774f8d04e85758f3f4020b'
@@ -7105,7 +7105,8 @@ export interface WsContract {
    * none). Repeating it with the same choice answers the row; another choice is refused (opaque_copy_ending,
    * opaque_copy_ended); an offer not accepted is refused opaque_offer_open (cancel it). The same people as
    * mirror.opaque.offer (super admins once the vault is gone). remove_copy asks the data-destroy step-up in
-   * the console, bound to the link (mirror.opaque.end:<link>).
+   * the console, bound to the link (mirror.opaque.end:<link>); a full-access paired device connected directly
+   * confirms it with its own session, no approval.
    */
   'mirror.opaque.end': {
     payload: { link: number | string; remove_copy: boolean }
@@ -7137,7 +7138,8 @@ export interface WsContract {
    * opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a
    * super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign
    * for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as
-   * vault.remote.attach does.
+   * vault.remote.attach does; a full-access paired device connected directly (Vaulthalla Desktop) confirms it
+   * with its own session, no approval (the recovery cooldown still applies).
    */
   'mirror.opaque.offer': {
     payload: { vault_id: number; peer: string; retention?: number }
@@ -7156,7 +7158,8 @@ export interface WsContract {
    * is told (peer.opaque.removed) when it still publishes to it; nobody's consent is waited for. Repeating it
    * answers the removed row. Refused for an offer not accepted (opaque_offer_open: decline it), a row that
    * holds no copy (opaque_copy_not_held) and while the copy is being dumped (opaque_vault_busy). Super
-   * admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>).
+   * admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>); a
+   * full-access paired device connected directly confirms it with its own session, no approval.
    */
   'mirror.opaque.remove': {
     payload: { link: number | string }
