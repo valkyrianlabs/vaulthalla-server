@@ -15,6 +15,7 @@
 #include "log/Redact.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/submit/Local.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "fs/cache/Registry.hpp"
@@ -109,6 +110,8 @@ WorkingCopies::Handle workingHandle(const FileHandle& fh) { return {fh.copy, fh.
 int errnoFrom(const std::exception& e) {
     // A seal refused by the mirror gate (a copy of another server's vault): read-only, not an I/O error.
     if (dynamic_cast<const vh::mirror::access::MirrorReadOnly*>(&e)) return EROFS;
+    // An opaque vault (vault/opaque/Gate.hpp): not permitted, whoever asks. It has no subtree to reach.
+    if (dynamic_cast<const vh::vault::opaque::Refused*>(&e)) return vh::vault::opaque::kFuseErrno;
     if (const auto* sys = dynamic_cast<const std::system_error*>(&e); sys && sys->code().value() > 0)
         return sys->code().value();
     return EIO;
@@ -268,6 +271,9 @@ void setattr(const fuse_req_t req, const fuse_ino_t ino,
                                        resolved.engine->fusePathToVaultPath(resolved.entry->fuse_path), attrs);
         } catch (const vh::ops::ReadOnly&) {
             replyError(req, timer, EROFS);
+            return;
+        } catch (const vh::vault::opaque::Refused&) {
+            replyError(req, timer, vh::vault::opaque::kFuseErrno);
             return;
         } catch (const vh::ops::Denied&) {
             replyError(req, timer, EPERM);

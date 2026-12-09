@@ -1,0 +1,78 @@
+# Opaque vaults (#553, epic #552)
+
+A vault this node hosts as ciphertext only, for a key owner elsewhere (a server core or a Vaulthalla Desktop). No keys,
+no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` is superseded: none of its terms apply.
+This file covers the first slice (server #553): the kind, the store, the gate. Nothing creates an opaque vault in
+production yet.
+
+## Tables (migration 184)
+
+- `vault.type = 'opaque'` (the vault-variant marker, as `'s3'` is with its `s3` row). `vault.name` is the public display
+  name, `vault.uid` the owner's vault uid (unique: a node can't hold the same vault as opaque and as its own),
+  `vault.mount_point` the backing directory alias (derived from the uid, not the name), `owner_id` NULL. The kind never
+  changes (trigger `vh_opaque_vault_kind_fixed`).
+- `opaque_vault`: `owner_node_id`, `owner_key_fingerprint` (both as the owner states them), `head_generation` (NULL
+  until the first). Only for a vault of type opaque (`vh_opaque_vault_subtype`).
+- `opaque_manifest_generation`: `(vault_id, generation)`, `parent_hash` (NULL exactly for generation 1),
+  `ciphertext_hash`, `size_bytes`, `received_at`.
+- `opaque_object`: `(vault_id, object_id UUID)`, `seq` (the owner's sequence number), `size_bytes`, `ciphertext_hash`,
+  `generation` (NULL while staged; FK to the generation that introduced it), `stored_at`. Index `(vault_id, seq)`.
+- Hashes: BLAKE2b-256 of the ciphertext, lower-case hex (`crypto::hash::blake2bFd`, the opaque layout's content hash).
+- Backstop `vh_opaque_vault_backstop`: BEFORE INSERT OR UPDATE OF vault_id on fs_entry, files_trashed, vault_keys,
+  vault_keys_trashed, sync, s3, s3_gateway_bucket, share_link refuses an opaque vault (`opaque_vault: ...`).
+
+Bytes: `<backing root>/<mount_point>/objects/<object id base32>`, `manifests/<generation>`, `.staging/` (received
+there, verified, renamed into place). Written once with O_EXCL, never in place.
+
+## The gate (`core/include/vault/opaque/Gate.hpp`)
+
+One typed refusal, `vault::opaque::Refused` (an `ops::Refused`, code `opaque_vault`, `vault_id`): ws `{code:
+"opaque_vault"}`, CLI exit 77 (`protocols/shell/Router.cpp`: any failing command that raised it on its thread, whatever
+the handler printed; `takeRaisedOnThisThread`), HTTP 403 (`handler::errorFor`, `http::Router`), FUSE EPERM
+(`fuse/Bridge.cpp` `errnoFrom`, setattr). In-memory set of opaque vault ids (one atomic load while none): loaded in
+`wireStorage()` before engines, published by `Store::create`, reset by `db_suite.hpp` `resetIdKeyedState`.
+
+Applied centrally, not per command:
+- `db::query::vault::Vault`: `getVault(id)` and `getVault(name, owner)` raise it; `listVaults`, `listLiveVaults`,
+  `listUserVaults` leave opaque vaults out; `upsertVault` refuses one. So nothing that enumerates vaults sees it
+  (storage engines, FUSE root, sync controller, stats, key rotation/export sweeps, layout/format conversions, the S3
+  gateway's and console's lists, accessible vaults).
+- `storage::Manager::getEngine(id)`: no engine ever exists for one; the miss path raises it. Covers file listing and
+  reads, uploads, previews and downloads (`http::access`), ws `fs.*`, `vh fs`, the S3 gateway, shares, sync triggers.
+- `rbac::resolver::Vault::hasByRbac`: raises it before any shortcut (super admins included), by `vault_id` or entry.
+- Two raw enumerations outside the vault query layer exclude `type = 'opaque'`: `db::query::cloud::CloudStorage::
+  candidates` (managed storage) and `db::query::mirror::MirrorStart::mirrorEveryVaultCandidates`.
+
+## The store (`core/include/vault/opaque/Store.hpp`, trusted, beneath ops)
+
+- Owner instructions, each refused unless `callerNodeId` is the recorded `owner_node_id` (`opaque_owner_mismatch`):
+  `create` (display name 1..100, node id 1..64 and fingerprint 1..128 printable; `opaque_vault_uid_taken`),
+  `putObject` (exact size and hash or `opaque_size_mismatch` / `opaque_hash_mismatch`; same facts again: `AlreadyHeld`;
+  the id with other facts: `opaque_object_conflict`, objects never change), `commitGeneration`, `applyDeletion`
+  (returns deleted and unknown ids; the only path that deletes objects).
+- Generation rule: empty vault takes generation 1 with no parent; otherwise head + 1 stating the head's hash.
+  `GenerationRefused` (code `opaque_generation_refused`, `reason` replay | conflict | out_of_order, `head`,
+  `head_hash`): replay = a number this node has with the same bytes; conflict = same number other bytes, or next
+  number with another parent; out_of_order = a gap. Introduced objects must be staged (`opaque_objects_not_staged`).
+  Commit = file into place, then one transaction under the `opaque_vault` row lock re-checking the head.
+- Read-outs: `record`, `readout(s)` (display name, uid, key owner, storage bytes = objects + manifests, object and
+  staged counts, last generation with `received_at`), `objects`, `generations`.
+- Dump: `dump(vault, dir)` writes `objects/`, `manifests/`, then `vault.json` (type `vh.opaque.dump`, v 1: uid, display
+  name, key owner, head, every object's and generation's facts, `damaged` flags for held bytes that no longer match).
+  `readDump(dir)` reads it with no database and checks every file.
+- Writes of one vault serialize on a process mutex; logs and audit (`opaque.vault.create`, `opaque.objects.delete`)
+  name object ids and generation numbers only.
+
+`ops::opaque_vaults` (`core/include/ops/OpaqueVaults.hpp`): `list`, `get`, `dump` for super admins (an authorizing
+account); `dump` also refuses an agent; audited `opaque.vault.dump`. No ws or CLI command calls them yet.
+
+Tests: `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`).
+
+## Not built (later slices)
+
+- Transport: mirror-link messages (#554), Desktop ws commands (Desktop #152), relay to a provider or another opaque
+  node. So who may create an opaque vault, and how the owner is authenticated, is decided there.
+- CLI, ws and console read-outs and dump; user-facing naming (#555).
+- Pruning old manifest generations (no owner instruction for it yet), removing a hosted opaque vault as a whole,
+  quotas or space checks on puts, a sweep of unrecorded files left by a crash between rename and row.
+- No cryptography: this node never encrypts, decrypts or holds keys.

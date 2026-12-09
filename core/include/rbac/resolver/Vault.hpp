@@ -24,6 +24,7 @@
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/Mirrored.hpp"
 #include "auth/identity/Gate.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 
 #include <filesystem>
@@ -254,6 +255,13 @@ namespace vh::rbac::resolver {
 
         template<typename EnumT>
         static bool hasByRbac(vault::Context<EnumT> &ctx) {
+            // An opaque vault (vault/opaque/Gate.hpp) grants nothing to anyone, super admins included: the one typed
+            // refusal, before any shortcut. One atomic load while no opaque vault is hosted here.
+            if (vh::vault::opaque::any()) {
+                if (ctx.vault_id) vh::vault::opaque::refuse(*ctx.vault_id, "grant anything on it");
+                if (ctx.entry && ctx.entry->vault_id)
+                    vh::vault::opaque::refuse(static_cast<uint32_t>(*ctx.entry->vault_id), "grant anything on it");
+            }
             // While no vault is held as another server's copy (every server that mirrors nothing) this costs one
             // atomic load and everything below is as it always was. Otherwise the vault is resolved first, super
             // admins included, so that a mirrored one answers from its grant alone.

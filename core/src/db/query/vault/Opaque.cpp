@@ -1,0 +1,232 @@
+#include "db/query/vault/Opaque.hpp"
+
+#include "db/Transactions.hpp"
+
+#include <pqxx/pqxx>
+
+#include <string>
+
+namespace vh::db::query::vault {
+
+namespace opaque_query_detail {
+
+using vh::crypto::id::fromUuid;
+using vh::crypto::id::toUuid;
+
+// A PostgreSQL array literal of uuids ("{a,b}"): their text form is hex and hyphens only.
+std::string uuidArray(const std::vector<Opaque::ObjectId>& ids) {
+    std::string out = "{";
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (i) out += ',';
+        out += toUuid(ids[i]);
+    }
+    out += '}';
+    return out;
+}
+
+constexpr const char* kRecordColumns =
+    "v.id, v.uid::text AS uid, v.name, trim(v.mount_point) AS alias, o.owner_node_id, o.owner_key_fingerprint, "
+    "o.head_generation, EXTRACT(EPOCH FROM o.created_at)::BIGINT AS created ";
+
+Opaque::Record recordFrom(const pqxx::row_ref row) {
+    Opaque::Record r;
+    r.vault_id = row["id"].as<uint32_t>();
+    r.vault_uid = fromUuid(row["uid"].as<std::string>());
+    r.display_name = row["name"].as<std::string>();
+    r.backing_alias = row["alias"].as<std::string>();
+    r.owner = {.node_id = row["owner_node_id"].as<std::string>(),
+               .key_fingerprint = row["owner_key_fingerprint"].as<std::string>()};
+    if (!row["head_generation"].is_null()) r.head = row["head_generation"].as<uint64_t>();
+    r.created_at = static_cast<std::time_t>(row["created"].as<int64_t>());
+    return r;
+}
+
+constexpr const char* kObjectColumns =
+    "object_id::text AS object_id, seq, size_bytes, ciphertext_hash, generation, "
+    "EXTRACT(EPOCH FROM stored_at)::BIGINT AS stored ";
+
+Opaque::Object objectFrom(const pqxx::row_ref row) {
+    Opaque::Object o;
+    o.id = fromUuid(row["object_id"].as<std::string>());
+    o.seq = row["seq"].as<uint64_t>();
+    o.size = row["size_bytes"].as<uint64_t>();
+    o.hash = row["ciphertext_hash"].as<std::string>();
+    if (!row["generation"].is_null()) o.generation = row["generation"].as<uint64_t>();
+    o.stored_at = static_cast<std::time_t>(row["stored"].as<int64_t>());
+    return o;
+}
+
+constexpr const char* kGenerationColumns =
+    "generation, parent_hash, ciphertext_hash, size_bytes, EXTRACT(EPOCH FROM received_at)::BIGINT AS received ";
+
+Opaque::Generation generationFrom(const pqxx::row_ref row) {
+    Opaque::Generation g;
+    g.generation = row["generation"].as<uint64_t>();
+    if (!row["parent_hash"].is_null()) g.parent_hash = row["parent_hash"].as<std::string>();
+    g.hash = row["ciphertext_hash"].as<std::string>();
+    g.size = row["size_bytes"].as<uint64_t>();
+    g.received_at = static_cast<std::time_t>(row["received"].as<int64_t>());
+    return g;
+}
+
+}
+
+std::optional<uint32_t> Opaque::create(const std::string& displayName, const ObjectId& vaultUid,
+                                       const std::string& backingAlias, const KeyOwner& owner) {
+    return Transactions::exec("Opaque::create", [&](pqxx::work& txn) -> std::optional<uint32_t> {
+        // A deleted vault pending purge keeps its uid too.
+        if (!txn.exec("SELECT 1 FROM vault WHERE uid = $1::uuid", pqxx::params{vh::crypto::id::toUuid(vaultUid)})
+                 .empty())
+            return std::nullopt;
+        const auto id = txn.exec("INSERT INTO vault (name, type, description, owner_id, mount_point, quota, is_active, "
+                                 "uid) VALUES ($1, 'opaque', '', NULL, $2, 0, TRUE, $3::uuid) RETURNING id",
+                                 pqxx::params{displayName, backingAlias, vh::crypto::id::toUuid(vaultUid)})
+                            .one_field()
+                            .as<uint32_t>();
+        txn.exec("INSERT INTO opaque_vault (vault_id, owner_node_id, owner_key_fingerprint) VALUES ($1, $2, $3)",
+                 pqxx::params{id, owner.node_id, owner.key_fingerprint});
+        txn.commit();
+        return id;
+    });
+}
+
+std::optional<Opaque::Record> Opaque::get(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::get", [&](pqxx::work& txn) -> std::optional<Record> {
+        const auto res = txn.exec(std::string("SELECT ") + opaque_query_detail::kRecordColumns +
+                                      "FROM opaque_vault o JOIN vault v ON v.id = o.vault_id "
+                                      "WHERE o.vault_id = $1 AND v.deleted_at IS NULL",
+                                  pqxx::params{vaultId});
+        if (res.empty()) return std::nullopt;
+        return opaque_query_detail::recordFrom(res.one_row_ref());
+    });
+}
+
+std::vector<Opaque::Record> Opaque::list() {
+    return Transactions::exec("Opaque::list", [&](pqxx::work& txn) {
+        std::vector<Record> out;
+        for (const auto& row : txn.exec(std::string("SELECT ") + opaque_query_detail::kRecordColumns +
+                                        "FROM opaque_vault o JOIN vault v ON v.id = o.vault_id "
+                                        "WHERE v.deleted_at IS NULL ORDER BY v.id"))
+            out.push_back(opaque_query_detail::recordFrom(row));
+        return out;
+    });
+}
+
+std::optional<Opaque::Object> Opaque::object(const uint32_t vaultId, const ObjectId& id) {
+    return Transactions::exec("Opaque::object", [&](pqxx::work& txn) -> std::optional<Object> {
+        const auto res = txn.exec(std::string("SELECT ") + opaque_query_detail::kObjectColumns +
+                                      "FROM opaque_object WHERE vault_id = $1 AND object_id = $2::uuid",
+                                  pqxx::params{vaultId, vh::crypto::id::toUuid(id)});
+        if (res.empty()) return std::nullopt;
+        return opaque_query_detail::objectFrom(res.one_row_ref());
+    });
+}
+
+std::vector<Opaque::Object> Opaque::objects(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::objects", [&](pqxx::work& txn) {
+        std::vector<Object> out;
+        for (const auto& row : txn.exec(std::string("SELECT ") + opaque_query_detail::kObjectColumns +
+                                            "FROM opaque_object WHERE vault_id = $1 ORDER BY seq, object_id",
+                                        pqxx::params{vaultId}))
+            out.push_back(opaque_query_detail::objectFrom(row));
+        return out;
+    });
+}
+
+bool Opaque::insertObject(const uint32_t vaultId, const Object& object) {
+    return Transactions::exec("Opaque::insertObject", [&](pqxx::work& txn) {
+        const auto res = txn.exec("INSERT INTO opaque_object (vault_id, object_id, seq, size_bytes, ciphertext_hash) "
+                                  "VALUES ($1, $2::uuid, $3, $4, $5) ON CONFLICT (vault_id, object_id) DO NOTHING",
+                                  pqxx::params{vaultId, vh::crypto::id::toUuid(object.id),
+                                               static_cast<int64_t>(object.seq), static_cast<int64_t>(object.size),
+                                               object.hash});
+        txn.commit();
+        return res.affected_rows() == 1;
+    });
+}
+
+std::vector<Opaque::Generation> Opaque::generations(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::generations", [&](pqxx::work& txn) {
+        std::vector<Generation> out;
+        for (const auto& row : txn.exec(std::string("SELECT ") + opaque_query_detail::kGenerationColumns +
+                                            "FROM opaque_manifest_generation WHERE vault_id = $1 ORDER BY generation",
+                                        pqxx::params{vaultId}))
+            out.push_back(opaque_query_detail::generationFrom(row));
+        return out;
+    });
+}
+
+std::optional<Opaque::Generation> Opaque::generation(const uint32_t vaultId, const uint64_t number) {
+    return Transactions::exec("Opaque::generation", [&](pqxx::work& txn) -> std::optional<Generation> {
+        const auto res = txn.exec(std::string("SELECT ") + opaque_query_detail::kGenerationColumns +
+                                      "FROM opaque_manifest_generation WHERE vault_id = $1 AND generation = $2",
+                                  pqxx::params{vaultId, static_cast<int64_t>(number)});
+        if (res.empty()) return std::nullopt;
+        return opaque_query_detail::generationFrom(res.one_row_ref());
+    });
+}
+
+Opaque::CommitResult Opaque::commit(const uint32_t vaultId, const std::optional<uint64_t> expectedHead,
+                                    const Generation& generation, const std::vector<ObjectId>& introduced) {
+    return Transactions::exec("Opaque::commit", [&](pqxx::work& txn) {
+        const auto locked = txn.exec("SELECT head_generation FROM opaque_vault WHERE vault_id = $1 FOR UPDATE",
+                                     pqxx::params{vaultId});
+        if (locked.empty()) return CommitResult::NoVault;
+        const auto head = locked[0][0].is_null() ? std::nullopt : std::optional<uint64_t>(locked[0][0].as<uint64_t>());
+        if (head != expectedHead) return CommitResult::HeadMoved;
+        // Every object it introduces is still staged (checked before anything is written: returning commits).
+        const auto ids = opaque_query_detail::uuidArray(introduced);
+        if (!introduced.empty() &&
+            txn.exec("SELECT count(*) FROM opaque_object "
+                     "WHERE vault_id = $1 AND generation IS NULL AND object_id = ANY($2::uuid[])",
+                     pqxx::params{vaultId, ids})
+                    .one_field()
+                    .as<uint64_t>() != introduced.size())
+            return CommitResult::ObjectsNotStaged;
+
+        txn.exec("INSERT INTO opaque_manifest_generation (vault_id, generation, parent_hash, ciphertext_hash, "
+                 "size_bytes) VALUES ($1, $2, $3, $4, $5)",
+                 pqxx::params{vaultId, static_cast<int64_t>(generation.generation), generation.parent_hash,
+                              generation.hash, static_cast<int64_t>(generation.size)});
+        if (!introduced.empty())
+            txn.exec("UPDATE opaque_object SET generation = $2 "
+                     "WHERE vault_id = $1 AND generation IS NULL AND object_id = ANY($3::uuid[])",
+                     pqxx::params{vaultId, static_cast<int64_t>(generation.generation), ids});
+        txn.exec("UPDATE opaque_vault SET head_generation = $2 WHERE vault_id = $1",
+                 pqxx::params{vaultId, static_cast<int64_t>(generation.generation)});
+        txn.commit();
+        return CommitResult::Committed;
+    });
+}
+
+std::vector<Opaque::ObjectId> Opaque::deleteObjects(const uint32_t vaultId, const std::vector<ObjectId>& ids) {
+    if (ids.empty()) return {};
+    return Transactions::exec("Opaque::deleteObjects", [&](pqxx::work& txn) {
+        std::vector<ObjectId> out;
+        // The vault's row lock: a commit marking these objects waits, or sees them gone.
+        txn.exec("SELECT 1 FROM opaque_vault WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});
+        for (const auto& row : txn.exec("DELETE FROM opaque_object WHERE vault_id = $1 AND object_id = ANY($2::uuid[]) "
+                                        "RETURNING object_id::text",
+                                        pqxx::params{vaultId, opaque_query_detail::uuidArray(ids)}))
+            out.push_back(vh::crypto::id::fromUuid(row[0].as<std::string>()));
+        txn.commit();
+        return out;
+    });
+}
+
+Opaque::Usage Opaque::usage(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::usage", [&](pqxx::work& txn) {
+        const auto row = txn.exec("SELECT "
+                                  "(SELECT COALESCE(SUM(size_bytes), 0) FROM opaque_object WHERE vault_id = $1), "
+                                  "(SELECT COUNT(*) FROM opaque_object WHERE vault_id = $1), "
+                                  "(SELECT COUNT(*) FROM opaque_object WHERE vault_id = $1 AND generation IS NULL), "
+                                  "(SELECT COALESCE(SUM(size_bytes), 0) FROM opaque_manifest_generation "
+                                  " WHERE vault_id = $1)",
+                                  pqxx::params{vaultId})
+                             .one_row();
+        return Usage{.object_bytes = row[0].as<uint64_t>(), .object_count = row[1].as<uint64_t>(),
+                     .staged_count = row[2].as<uint64_t>(), .manifest_bytes = row[3].as<uint64_t>()};
+    });
+}
+
+}

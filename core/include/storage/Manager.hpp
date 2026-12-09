@@ -49,6 +49,7 @@ public:
 
     std::shared_ptr<vault::model::Vault> getVault(unsigned int vaultId) const;
 
+    // nullptr for a vault without an engine; throws vault::opaque::Refused for an opaque vault, which never has one.
     std::shared_ptr<Engine> getEngine(unsigned int id) const;
 
     // Live vaults whose engine could not start (their keys can't be loaded here, or anything else), by vault id, as

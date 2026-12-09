@@ -2303,6 +2303,9 @@ subject's assignment; both `vh vault role override ...` and ws `role.vault.overr
   id): `addVault`, `updateVault` and `reloadEngine` drop the id's previous engine from the path index, and
   `initStorageEngines` clears both. `getEngines()` scans (e.g. `ops::vault_keys::engineFor`) otherwise found a stale
   engine with another vault's key whenever a test process reset its schema and reused ids (`StorageEngineRegistryTest`).
+- An opaque vault (`vault.type = 'opaque'`, migration 184) never has an engine and is never a `vault::model::Vault`:
+  `getEngine(id)` and `db::query::vault::Vault::getVault` raise `vault::opaque::Refused` (code `opaque_vault`) for its
+  id and the vault listings leave it out. `opaque-vaults.md`.
 - Every `users(id)` reference has a delete action (migration 104): attribution/audit columns `SET NULL`, while
   `file_locks.locked_by` and `share_link.created_by` `CASCADE` (a deleted account's public links die with it). New
   tables referencing `users` must pick one; a bare `REFERENCES users` blocks `vh user delete`.

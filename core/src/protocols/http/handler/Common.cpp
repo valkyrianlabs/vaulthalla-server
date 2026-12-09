@@ -8,6 +8,7 @@
 #include "protocols/http/Access.hpp"
 #include "protocols/http/Range.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "vault/opaque/Gate.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -82,6 +83,9 @@ model::preview::Response errorFor(const request& req, const std::exception& e) {
     if (dynamic_cast<const access::Forbidden*>(&e)) return jsonError(req, status::forbidden, "denied", e.what());
     if (dynamic_cast<const access::NotFound*>(&e)) return jsonError(req, status::not_found, "not_found", "Not found");
     if (dynamic_cast<const access::BadRequest*>(&e)) return jsonError(req, status::bad_request, "invalid", e.what());
+    // An opaque vault (vault/opaque/Gate.hpp): its contents are ciphertext this node has no keys for. No retry helps.
+    if (dynamic_cast<const vh::vault::opaque::Refused*>(&e))
+        return jsonError(req, static_cast<status>(vh::vault::opaque::kHttpStatus), vh::vault::opaque::kCode, e.what());
     // A vault held as another server's copy (the server mirror's gate, mirror/access/Access.hpp): read-only here.
     // 503 so a client backs off and retries (the link may come back), with the reason a person can act on.
     if (const auto* ro = dynamic_cast<const vh::ops::ReadOnly*>(&e)) {

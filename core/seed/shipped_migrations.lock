@@ -135,3 +135,4 @@ current    0f36083c29fc2a3194b81035c6e9884f697159e02b03849cfafb12a5ced3d2c4  180
 current    c36e79e32dbac287352e610caaba6b124a4684f1b98cab9f95a8b59b4fff51f7  181_vault_multipart_cleanup.sql  unreleased
 current    bf79466ea831767c5f93dff1c2193bd7ef0e24f603092c3885ed02f724cf8e0b  182_mirror_account_grants.sql  unreleased
 current    a06863368a583f8ce604c8f6d5c96d6a8adbcac39a7b43799179eb10b1842b2b  183_bucket_multipart_cleanup_applied.sql  unreleased
+current    c66967262dc103de27191d76cb60542046e836681e05687eb8908bcca37de156  184_opaque_vaults.sql  unreleased

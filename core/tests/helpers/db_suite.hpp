@@ -26,6 +26,7 @@
 #include "seed/include/init_db_tables.hpp"
 #include "seed/include/seed_db.hpp"
 #include "storage/Manager.hpp"
+#include "vault/opaque/Gate.hpp"
 
 #include <gtest/gtest.h>
 #include <paths.h>
@@ -56,6 +57,7 @@ inline void resetIdKeyedState(const bool seeded = true) {
     // Vaults held as another server's copy, by vault id (rbac::mirrored): a fresh schema holds none.
     vh::rbac::mirrored::resetForTesting();
     vh::mirror::access::resetForTesting();   // and their write gate (mirror::access)
+    vh::vault::opaque::resetForTesting();    // the opaque vaults hosted here, by vault id (vault/opaque/Gate.hpp)
     // Local recovery policies cached by vault id: a vault of the new schema would keep the policy of the dropped
     // one's (OpaqueLayoutTest's local versioning made RecoverySmartCacheTest retain local history, 2026-12-08).
     vh::recovery::local::invalidateAllPolicies();

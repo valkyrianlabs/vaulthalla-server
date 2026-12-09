@@ -8,6 +8,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/usageOptions.hpp"
 #include "protocols/ws/LogRedaction.hpp"
+#include "vault/opaque/Gate.hpp"
 
 #include <fmt/core.h>
 #include <cctype>
@@ -222,7 +223,19 @@ CommandResult Router::executeLine(const std::string& line, const std::shared_ptr
     if (const auto path = helpPath(call, info.usage)) return usage(*path);
     if (const auto err = unknownOptionError(call, info.usage)) return invalid(*err);
     (void)takeConfirmationNeeded();
-    auto result = info.handler(call);
+    (void)vh::vault::opaque::takeRaisedOnThisThread();
+    CommandResult result;
+    try {
+        result = info.handler(call);
+    } catch (const vh::vault::opaque::Refused& e) {
+        result = {.exit_code = 1, .stderr_text = canonical + ": " + e.what()};
+    }
+    // An opaque vault refused it (vault/opaque/Gate.hpp): one exit code and token, whatever the handler made of it.
+    if (vh::vault::opaque::takeRaisedOnThisThread() && result.exit_code != 0) {
+        result.exit_code = vh::vault::opaque::kCliExitCode;
+        if (result.stderr_text.find(vh::vault::opaque::kCode) == std::string::npos)
+            result.stderr_text += std::string(" (") + std::string(vh::vault::opaque::kCode) + ")";
+    }
     // Only a refusal carries it; a note left by a path that went on to succeed is dropped.
     if (auto needed = takeConfirmationNeeded(); needed && result.exit_code != 0 && !result.confirmation)
         result.confirmation = std::move(needed);
