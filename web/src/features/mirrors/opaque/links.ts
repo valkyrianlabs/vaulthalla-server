@@ -6,7 +6,7 @@ import type { Response } from '@/lib/ws/client'
 export type OpaqueLink = Response<'mirror.opaque.list'>['links'][number]
 
 // The one opaque copy label the Mirrors page itself shows (its trigger for the lazy offer dialog). Kept here, not in
-// copy.ts, so the route never loads the panel's wording; copy.ts includes it, so a rename (#555) still finds it there.
+// copy.ts, so the route never loads the panel's wording; copy.ts includes it, so a wording change still finds it there.
 export const OPAQUE_OFFER_LABEL = 'Offer an opaque copy'
 
 // The rows the panel lists, newest first: open ones (offered, pending, linked, ending) and the copies this server

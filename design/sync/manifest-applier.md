@@ -12,8 +12,8 @@ servers ([`mirrors.md`](../cloud/mirrors.md)), `path_v0` vaults, or anything in 
 ## Decided and given
 
 - **Decided (Cooper, 2026-11-12, plan §3.1):** item 6, mirrored deployments are optional, per vault, solo by default,
-  "start simple", with the existing conflict resolution; item 1, one bucket per vault; item 7, Desktop-only vaults
-  with several Macs (wave 4). Everything else is this design's, decided under the compatibility policy's rule 5
+  "start simple", with the existing conflict resolution; item 1, one bucket per vault; item 7, Desktop-held vaults
+  (then called Desktop-only) with several Macs (wave 4). Everything else is this design's, decided under the compatibility policy's rule 5
   (`docs/contributors/compatibility-policy.md`: no customer dependency, durable data stays recoverable, testable);
   the one choice that changes key custody was put to the maintainer and is under "Decided by the maintainer".
 - **Given by the code:** a solo vault never needs the applier (every head it reads is its own), so wave 1 ships

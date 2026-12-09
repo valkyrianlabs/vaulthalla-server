@@ -11,8 +11,8 @@ encrypted bucket reconstructs files, names, versions and layout after the old se
 | [01 Provider-blind storage](01-provider-blind-storage.md) | 1 | `encrypt_upstream=true` means opaque object ids (`o/<uid>`), no `x-amz-meta-*`, an internal `storage_layout` field (`path_v0` → `opaque_v1`), and one verified migration of existing buckets incl. versions and backlog |
 | [02 VHF1 file format](02-authenticated-file-format.md) | 2 | 120-byte authenticated header, per-generation HKDF keys, 64 KiB AES-256-GCM chunks with AAD = header hash ‖ index ‖ final flag, inside one object per file version; authenticated range reads; legacy GCM retired |
 | [03 Metadata recovery](03-metadata-recovery.md) | 3 | encrypted copy-on-write manifest (root + segments) with epochs, KEV1 key envelopes to a customer recovery recipient, the recovery kit, `vh vault recover`, the catastrophic restore drill; §5.9 the claim verifier of an opaque copy (#554) |
-| [04 Sealed vaults](04-sealed-vaults.md) | 4 | device-held keys, a signed membership chain, SAS-verified device approval, recovery seed; the server stores ciphertext, encrypted names and envelopes; blocked on #325 |
-| [05 Claims and custody](05-claims-and-custody.md) | 5 | provider-blind vs operator-blind vs device E2EE by deployment model, support-access rules, allowed wording |
+| [04 Opaque vaults](04-opaque-vaults.md) | 4 (replaced by #552) | one node owns a vault's keys; a node downstream holds it as an opaque vault: a flat ciphertext store with read-outs and a dump, generations accepted only in order, deletion and retention driven by the key owner; the opaque copy between two servers (server half built, #553, #554; Desktop halves not). Supersedes the sealed-vault design |
+| [05 Claims and custody](05-claims-and-custody.md) | 5 | provider-blind vs operator-blind vs device E2EE by deployment model, opaque copies, support-access rules, allowed wording |
 | [06 Publishing without conditional writes](06-publish-without-preconditions.md) | E (managed storage plan, 2026-11-12) | design for review; work items 2-5 implemented: a `version_log` publish path for versioned buckets that reject `If-Match` / `If-None-Match` (B2, confirmed live 2026-11-12), a per-bucket probe, and the root's `writers`. B2 orders versions by upload start (live 2026-11-16): one writer per such bucket, several refused; §11 proposes one root log per writer |
 | [`vectors/`](vectors/) | 2, 3 | `vh_crypto_vectors.py` (reference implementation) and `vectors.json` (72 vectors: object ids, VHF1, range reads, negatives, KEV1, recovery seed, manifest objects and chain). `python3 vectors/vh_crypto_vectors.py --check` |
 
@@ -35,7 +35,7 @@ flowchart TD
   W2d["WS2-d legacy format retirement"]
   P325["#325 MFA, step-up, pairing hardening"]
   W5b["WS5-b support grants"]
-  W4["WS4-a/b/c sealed vaults (server, chain, Desktop)"]
+  W4["WS4 opaque vaults (#552: server built; Desktop #152, #153)"]
   DSK["Desktop: VHF1 Swift + recovery kit"]
 
   W2a --> W2b --> W2c
@@ -54,7 +54,6 @@ flowchart TD
   W1c --> W2d
   W3c --> W2d
   P325 --> W5b
-  P325 --> W4
   W3b --> W4
   W2a --> DSK --> W4
   W3b --> DSK
@@ -74,7 +73,8 @@ flowchart TD
 8. **WS2-c** (local conversion; can start right after 4) and **WS1-c** (bucket migration of existing vaults), then
    **WS1-d** docs.
 9. **WS2-d**: retire the legacy format behind a version floor and local upgrade gates.
-10. **#325** (in parallel with 2-9), then **WS5-b** and **WS4** (sealed vaults) with the Desktop work.
+10. **#325** (in parallel with 2-9), then **WS5-b**. **WS4** became the opaque vault design (#552, spec 04): its server
+    half is built (#553, #554); the Desktop work follows (Desktop #152, #153).
 11. **Vaulthalla Cloud Recovery (Tiers B, C)**: a separate design workstream, not implemented, product-owner approval
     required (05 §9). Amended 2026-11-12: Tier B's customer-key-controlled design was approved on 2026-11-10 and is
     being built, not offered (05 §3.1, §3.2); managed vaults are enrolled in it automatically (product owner,
@@ -90,9 +90,9 @@ The four questions raised in review were decided on #344; the specs encode them.
 | | Decision | Where |
 |---|---|---|
 | **D1** | On a fresh node, a key version is canonical only when its original-node attestation verifies against the original public key pinned in customer-held recovery material (the kit, or an export that carries the public key). Otherwise explicit salvage and re-encryption. A fresh server's self-attestation never proves old provenance. Empty, missing and wrong anchors and an independent-host restore are tested. | 03 §5.4, §6.2, §7, §8 |
-| **D2** | Customer-held recovery recipients are mandatory for managed storage and sealed vaults before creation or writes. Self-hosted BYOS: prominently recommended, optional when an independently verified, current key export exists; otherwise `recovery_material_missing`. Read with the custody amendment below: no escrow of content-decryption material to Valkyrian Labs is the default for every vault. Amended 2026-11-12 (product owner, managed storage plan revision 4 §3.1 item 3): for managed storage the default recipient is the account recovery key the server pinned, added automatically, and the rule applies where a vault becomes managed: nothing but envelopes and the layout hint reaches a managed bucket, and no vault becomes managed, until a customer-class recipient covers every key version. | 03 §5.5, 04 §6, 05 |
+| **D2** | Customer-held recovery recipients are mandatory for managed storage before creation or writes (D2 named sealed vaults too; that design was superseded, spec 04). Self-hosted BYOS: prominently recommended, optional when an independently verified, current key export exists; otherwise `recovery_material_missing`. Read with the custody amendment below: no escrow of content-decryption material to Valkyrian Labs is the default for every vault. Amended 2026-11-12 (product owner, managed storage plan revision 4 §3.1 item 3): for managed storage the default recipient is the account recovery key the server pinned, added automatically, and the rule applies where a vault becomes managed: nothing but envelopes and the layout hint reaches a managed bucket, and no vault becomes managed, until a customer-class recipient covers every key version. | 03 §5.5, 04 §6, 05 |
 | **D3** | Every required retained upstream version and recovery generation is re-sealed into the opaque layout. Inventories and actual decryption are verified before anything path-keyed is deleted. Object Lock, provider retention, incomplete history and failed deletes are respected; the migration is never reported finished while names remain in provider history. Bounded verify/soak/rollback period; destructive-cleanup guardrails. | 01 §6 |
-| **D4** | Sealed vault v1: single owner, multiple owner-approved devices, macOS Desktop first; sharing and web access in phase 2. The server never receives plaintext, names or unwrapped content keys, and never enrolls an encryption-capable device on its own. | 04 |
+| **D4** | Superseded by #552 (product owner, 2026-12-07). D4 settled the first version of the sealed-vault design (one owner with several owner-approved devices); the opaque vault design has one key owner and no device list, membership chain or approvals. | 04 |
 
 ### Recovery custody amendment (product owner, #344)
 
@@ -111,7 +111,7 @@ The four questions raised in review were decided on #344; the specs encode them.
   own vaults: a vault that becomes managed is enrolled automatically, only to the account key a person pinned on the
   server, and the customer is told so (05 §3.1). No account, payment or upgrade, and no vault that isn't managed, changes that way.
 - No vault is called operator-blind while its recovery configuration gives Valkyrian Labs unilateral plaintext
-  recovery. Noncustodial sealed vaults and fully self-managed deployments keep the stronger guarantee.
+  recovery. Fully self-managed deployments keep the stronger guarantee.
 - Formats are extensible without a redesign: KEV1's `recipient_class` and `purpose` registries and the root's
   versioned `recovery_policy` of independently revocable grants (03 §5.2, §5.7); existing envelopes are byte-identical
   and the vectors include the reserved values. No code, APIs, tables or billing hooks for Tiers B and C. Amended
@@ -154,4 +154,5 @@ ordinary multipart transport and no per-chunk objects.
 ## Not in scope
 
 Size padding (sizes leak exactly in v1; spec 01 §3), per-object name hints (spec 03 §4.3), signing manifest roots
-(spec 03 §4.5), HPKE (spec 03 §5.2), server-side conversion into sealed vaults (spec 04 §7).
+(spec 03 §4.5), HPKE (spec 03 §5.2), end-to-end vaults shared between people without a server core and per-device
+revocation (spec 04 §1).

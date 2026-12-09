@@ -321,7 +321,7 @@ OpaqueLink accept(const OpaqueLink& offer, const std::optional<uint32_t> actorId
                    .details = {{"peer", offer.peer_id}, {"side", "host"}, {"link_uid", offer.link_uid},
                                {"owner_node_id", record.owner.node_id}, {"retention", offer.retention}}},
                   fmt::format("[opaque mirror] {} accepted linked server {}'s offer: vault {} is hosted here as an "
-                              "opaque copy (ciphertext only, no keys)",
+                              "opaque copy (ciphertext only, no usable keys)",
                               actorName, record.owner.node_id, record.vault_id));
     wake();
     return *moved;

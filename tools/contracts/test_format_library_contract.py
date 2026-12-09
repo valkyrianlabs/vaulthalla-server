@@ -1,7 +1,7 @@
 """#443: the vault format is vl-vaultfmt, pinned and packaged (design/core/vault-format-library.md, work items 7 and 8).
 
 The VHF1 file format, object naming and the encrypted manifest (with its publish protocol, reader, reconcile and the
-Session logic) moved to valkyrianlabs/vl-vaultfmt (AGPL-3.0-or-later), which the server, the Desktop-only engine and the
+Session logic) moved to valkyrianlabs/vl-vaultfmt (AGPL-3.0-or-later), which the server, Desktop's vault engine and the
 browser reader link. The daemon links the commit pinned in subprojects/vl-vaultfmt.wrap, whose tarball is committed for
 the offline Debian build, keeps no in-tree copy, and reaches the format only through the library's headers
 (<vl/vaultfmt/...>). What stays here is the server's side of the seam: storage::s3::ManifestStore (the ObjectStore over
