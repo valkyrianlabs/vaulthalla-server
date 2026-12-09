@@ -113,7 +113,7 @@ DeletionResult applyDeletion(uint32_t vaultId, std::string_view callerNodeId, co
 
 // ---- the dump: the whole vault as ciphertext, readable without this node
 //
-// One POSIX ustar archive, streamed: it leaves this host through whatever carries the bytes (the CLI's transfer frames,
+// One POSIX ustar archive (vault/opaque/Ustar.hpp), streamed: it leaves this host through whatever carries the bytes (the CLI's transfer frames,
 // `vh vault opaque dump`) and is never written here. Extracted (`tar -xf`), it is one directory, kDumpRootPrefix + the
 // vault's uid in base32, holding
 //   objects/<object id, base32>   every object's ciphertext as held

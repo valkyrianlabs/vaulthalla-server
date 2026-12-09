@@ -8,6 +8,7 @@
 #include "log/Registry.hpp"
 #include "platform/Durable.hpp"
 #include "vault/opaque/Gate.hpp"
+#include "vault/opaque/Ustar.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -464,54 +465,10 @@ std::vector<Generation> generations(const uint32_t vaultId) {
 
 namespace opaque_store_detail {
 
-// A POSIX ustar archive, written forward into a DumpSink (pax and GNU tar, bsdtar and busybox read it). Sizes past the
-// 11 octal digits of the header (8 GiB) use the base-256 form GNU tar and bsdtar read.
-constexpr std::size_t kBlock = 512;
+// The archive is POSIX ustar, written forward into a DumpSink (vault/opaque/Ustar.hpp).
+constexpr std::size_t kBlock = kUstarBlock;
 
 uint64_t padded(const uint64_t size) { return (size + kBlock - 1) / kBlock * kBlock; }
-
-void octalField(char* field, const std::size_t width, uint64_t value) {
-    // width - 1 digits, then NUL.
-    field[width - 1] = '\0';
-    for (std::size_t i = width - 1; i-- > 0;) {
-        field[i] = static_cast<char>('0' + (value & 7));
-        value >>= 3;
-    }
-}
-
-void sizeField(char* field, uint64_t size) {
-    constexpr std::size_t width = 12;
-    if (size < (uint64_t{1} << 33)) {
-        octalField(field, width, size);
-        return;
-    }
-    field[0] = static_cast<char>(0x80);
-    for (std::size_t i = width; i-- > 1;) {
-        field[i] = static_cast<char>(size & 0xff);
-        size >>= 8;
-    }
-}
-
-std::array<uint8_t, kBlock> tarHeader(const std::string& name, const uint64_t size, const bool directory,
-                                      const std::time_t mtime) {
-    if (name.empty() || name.size() > 100) throw std::logic_error("an opaque dump entry name must fit 100 bytes");
-    std::array<char, kBlock> h{};
-    std::ranges::copy(name, h.begin());
-    octalField(&h[100], 8, directory ? 0700 : 0600);   // mode
-    octalField(&h[108], 8, 0);                          // uid
-    octalField(&h[116], 8, 0);                          // gid
-    sizeField(&h[124], directory ? 0 : size);
-    octalField(&h[136], 12, static_cast<uint64_t>(std::max<std::time_t>(mtime, 0)));
-    std::fill_n(&h[148], 8, ' ');                       // the checksum counts its own field as spaces
-    h[156] = directory ? '5' : '0';
-    std::ranges::copy(std::string_view("ustar\0" "00", 8), &h[257]);
-    unsigned sum = 0;
-    for (const auto c : h) sum += static_cast<unsigned char>(c);
-    octalField(&h[148], 7, sum);                        // six digits, NUL, and the space already there
-    std::array<uint8_t, kBlock> out{};
-    std::ranges::transform(h, out.begin(), [](const char c) { return static_cast<uint8_t>(c); });
-    return out;
-}
 
 // One archive member planned: where it comes from and the size its header announces.
 struct Member {
@@ -550,7 +507,7 @@ public:
         }
     }
     void directory(const std::string& name, const std::time_t mtime) {
-        const auto h = tarHeader(name, 0, true, mtime);
+        const auto h = ustarHeader(name, 0, true, mtime);
         bytes(h);
     }
     [[nodiscard]] uint64_t written() const { return written_; }
@@ -569,7 +526,7 @@ struct Emitted {
 // The member's header and exactly the planned bytes from its file (zeros for any the file no longer gives), padded
 // to the block; what was read is hashed on the way.
 Emitted emit(Writer& w, const Member& m, const uint32_t vaultId) {
-    const auto h = tarHeader(m.name, m.size, false, m.mtime);
+    const auto h = ustarHeader(m.name, m.size, false, m.mtime);
     w.bytes(h);
     vh::crypto::hash::Blake2bStream hash;
     Emitted out{.complete = true};
@@ -698,7 +655,7 @@ DumpResult dump(const uint32_t vaultId, const DumpSink& sink) {
     if (text.size() + 1 > indexBytes) throw std::logic_error("the opaque dump's index outgrew its reserved length");
     text.append(indexBytes - 1 - text.size(), ' ');
     text += '\n';
-    w.bytes(osd::tarHeader(root + "/" + std::string(kDumpIndexName), indexBytes, false, dumpedAt));
+    w.bytes(ustarHeader(root + "/" + std::string(kDumpIndexName), indexBytes, false, dumpedAt));
     w.bytes(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
     w.zeros(osd::padded(indexBytes) - indexBytes);
     w.zeros(2 * osd::kBlock);
