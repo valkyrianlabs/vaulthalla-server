@@ -165,8 +165,8 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 - The archive's member headers (`vault/opaque/Ustar.hpp`, `OpaqueDumpArchive.*`) were checked on a real dump (two
   generations, a zero-length object) with GNU tar 1.35 (`tar --warning=all -tvf`, `tar -xf`, byte comparison) and
   Python 3.12 `tarfile` (`errorlevel=2`, list and `extractall(filter="data")`), and a sparse archive with an
-  8 GiB + 5 member (base-256 size) with both, on 2026-12-08. No user guide page until #554 makes opaque vaults
-  reachable; the CLI reference (`docs/cli/vault.md`, `vh vault opaque`) stays.
+  8 GiB + 5 member (base-256 size) with both, on 2026-12-08. The user guide is `docs/mirroring/opaque-copies.md`
+  (#554 slice H, published with the release); the CLI reference (`docs/cli/vault.md`, `vh vault opaque`) stays.
 
 ## Not built (later slices)
 

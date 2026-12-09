@@ -78,8 +78,8 @@ export const publishOf = (link: Pick<OpaqueLink, 'side' | 'state' | 'publish'>):
   link.side === 'core' && link.state === 'linked' && link.publish ? link.publish : null
 
 // What a person here can do with a row: answer an offer made to this server, cancel one this server made that the
-// other has not accepted, publish to an accepted copy this server is the key owner of, or remove a copy this server
-// holds (linked, or kept after its link ended). Ending a copy is `vh mirror opaque end` for now.
+// other has not accepted, publish to an accepted copy this server is the key owner of (and end it: mayEnd), or remove a
+// copy this server holds (linked, or kept after its link ended).
 export type OpaqueAction = 'answer' | 'cancel' | 'sync' | 'remove' | null
 export const actionFor = (link: Pick<OpaqueLink, 'side' | 'state'>): OpaqueAction => {
   if (link.side === 'host' && link.state === 'pending') return 'answer'
@@ -93,4 +93,91 @@ export const endNote = (link: Pick<OpaqueLink, 'side' | 'state' | 'remove_copy'>
   if (link.state === 'ending') return C.endingNote(link.remove_copy === true)
   if (link.side === 'host' && link.state === 'ended') return C.keptNote
   return null
+}
+
+// ---- ending a copy (mirror.opaque.end): an accepted copy this server is the key owner of, whatever its publish state
+// (a rolled-back, diverged or missing copy included) and whether or not its vault still exists. The choice is the
+// person's: there is no default, so the payload needs one.
+export type EndChoice = 'remove' | 'keep'
+export const mayEnd = (link: Pick<OpaqueLink, 'side' | 'state'>): boolean => link.side === 'core' && link.state === 'linked'
+export const endPayload = (link: Pick<OpaqueLink, 'id'>, choice: EndChoice) => ({ link: link.id, remove_copy: choice === 'remove' })
+
+// ---- offering a vault (mirror.opaque.offer)
+
+// The peer.hello feature a server must name before it can be offered a copy (peer::kFeatureOpaqueCopy).
+export const OPAQUE_COPY_FEATURE = 'opaque_copy'
+
+type OfferPeer = { id: number; revoked: boolean; health: { connected: boolean; features: readonly string[] | null } }
+type OfferMirrored = {
+  vault_id: number
+  role: string
+  peer: { id: number } | null
+  start: { side: string; peer_id: number } | null
+}
+type OfferLink = Pick<OpaqueLink, 'side' | 'state' | 'vault_id' | 'peer_id'>
+
+// Vaults this server may offer: its own, not a copy of another server's vault held here (a mirror or an orphaned copy,
+// or one whose mirror is starting from the other side). The server checks the rest and refuses in words.
+export const offerVaults = <V extends { id: number }>(vaults: readonly V[], mirrored: readonly OfferMirrored[]): V[] => {
+  const notOurs = new Set(
+    mirrored
+      .filter(m => m.role === 'mirror' || m.role === 'orphaned' || (m.role === 'starting' && m.start?.side === 'mirror'))
+      .map(m => m.vault_id),
+  )
+  return vaults.filter(v => !notOurs.has(v.id))
+}
+
+// Why a linked server can't be offered a vault now, from what the console already holds (peer.list, the opaque rows
+// and the mirror list; no extra read): revoked, link down (its hello is only known while connected), a version whose
+// hello does not name the feature, or it holds the vault already. Null when it can be offered.
+export type Unavailable = 'revoked' | 'link_down' | 'no_feature' | 'holds'
+export const UNAVAILABLE_TEXT: Readonly<Record<Unavailable, string>> = {
+  revoked: C.whyRevoked,
+  link_down: C.whyLinkDown,
+  no_feature: C.whyNoFeature,
+  holds: C.whyHolds,
+}
+export const whyUnavailable = (
+  peer: OfferPeer,
+  vaultId: number | null,
+  links: readonly OfferLink[],
+  mirrored: readonly OfferMirrored[],
+): Unavailable | null => {
+  if (peer.revoked) return 'revoked'
+  if (!peer.health.connected) return 'link_down'
+  if (!(peer.health.features ?? []).includes(OPAQUE_COPY_FEATURE)) return 'no_feature'
+  if (vaultId != null) {
+    const open = ['offered', 'linked', 'ending']
+    if (links.some(l => l.side === 'core' && l.vault_id === vaultId && l.peer_id === peer.id && open.includes(l.state))) return 'holds'
+    if (
+      mirrored.some(
+        m => m.vault_id === vaultId && ((m.role === 'core' && m.peer?.id === peer.id) || (m.role === 'starting' && m.start?.peer_id === peer.id)),
+      )
+    )
+      return 'holds'
+  }
+  return null
+}
+
+// The optional retention: blank is the server's default; otherwise a whole number from 1 to 1000.
+export const parseRetention = (text: string): { ok: true; value: number | undefined } | { ok: false } => {
+  const t = text.trim()
+  if (!t) return { ok: true, value: undefined }
+  if (!/^\d{1,4}$/.test(t)) return { ok: false }
+  const n = Number(t)
+  return n >= 1 && n <= 1000 ? { ok: true, value: n } : { ok: false }
+}
+
+export const offerPayload = (vaultId: number, peerId: number, retention: number | undefined) => ({
+  vault_id: vaultId,
+  peer: String(peerId),
+  ...(retention === undefined ? {} : { retention }),
+})
+
+// A typed refusal in the console's words (copy.ts), or null to show the server's own sentence with its code. An offer
+// not accepted yet is cancelled on the key owner's side and declined on the holding side.
+export const refusalSentence = (code: string | null | undefined, side: 'core' | 'host' = 'core'): string | null => {
+  if (!code) return null
+  if (code === 'opaque_offer_open' && side === 'host') return C.refusedOfferOpenHere
+  return C.refused[code] ?? null
 }

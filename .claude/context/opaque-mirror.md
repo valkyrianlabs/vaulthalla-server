@@ -99,8 +99,21 @@ commands and members here, never a payload of their own.
 - Config `vaults.opaque.retained_generations` (default 5, 1..1000; `VaultsOpaqueConfig`).
 - Console: `web/src/features/mirrors/opaque/` (`OpaqueCopiesPanel.tsx`, `next/dynamic` on the Mirrors page, shown
   only while a row is open or a host copy is kept (`openLinks` in `links.ts`); `copy.ts` holds every sentence for
-  #555; pure `model.ts` + `model.test.ts`). Offering and ending are CLI-only for now; the panel shows ending and kept
-  rows and has Remove for a copy held here. The role editor groups `admin.mirror.*` as "Mirrored vaults".
+  #555; pure `model.ts` + `model.test.ts`). **Offer** (slice H): the page's "Offer an opaque copy" button (its label is
+  `OPAQUE_OFFER_LABEL` in `links.ts`, the only opaque module the routes import statically, through `queries.ts` and the
+  page) opens `OfferOpaqueDialog.tsx` (`next/dynamic`): the vault (`offerVaults`: not a mirror or orphaned copy held
+  here), the linked server (`whyUnavailable` from data already loaded: revoked, not connected (a hello's features are
+  known only while connected), `peer.list` `health.features` without `opaque_copy`, or the vault already held there
+  by an open core row or a keyed mirror), an optional retention (`parseRetention`, 1..1000, blank = the server's
+  default) and the boundary stated in two lists before Offer; the keys step-up through the shell. **End** (slice H):
+  End copy on a core `linked` row (`mayEnd`) opens `EndOpaqueCopyDialog.tsx` (`next/dynamic` from the panel): Remove it
+  there / Keep it there, closed (`ChoiceCards`, no default; `endPayload`), remove takes the data-destroy step-up; the
+  row then shows Ending until the host is told. Typed refusals of every `mirror.opaque.*` command are shown in
+  `copy.ts`'s words (`refusalSentence`, `parts.tsx` `OpaqueError` around `PeerError`, the code kept), any other with
+  the server's own sentence. The Mirrors page is behind `PeersGate` (super admins), who may always offer, so no
+  `mayOffer` read exists or is needed in the console. Recovery stays CLI-only: ws `vault.recover` refuses anything but
+  a paired device (`recover_requires_device`) and the console has no vault recovery flow. The role editor groups
+  `admin.mirror.*` as "Mirrored vaults". User guide: `docs/mirroring/opaque-copies.md`; claims: spec 05 §3 and §6.
 
 Tests: `OpaqueMirrorWire.*` (DB-free, `test_opaque_mirror_wire.cpp`), `OpaqueMirrorOfferDbTest.*`
 (`test_opaque_mirror_offer_db.cpp`: both ends in one database through the transport seam, vault uids mapped),
@@ -510,8 +523,9 @@ otherwise.
 ## Not built (later slices of #554)
 
 Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
-unlink stays closed), ending a copy from the console (the delete dialog's choice and Remove are
-built), the console's offer and recovery dialogs and user guide (H).
+unlink stays closed; decided against for a kept copy: remove it and offer again). A console recovery flow (the server
+refuses `vault.recover` to the browser; recovery is `vh vault recover --from-copy|--from-dump`). Slice H built the
+console's offer and end dialogs and the user guide.
 
 ## Known limits
 
