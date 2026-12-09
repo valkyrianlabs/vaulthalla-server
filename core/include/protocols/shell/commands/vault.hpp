@@ -72,6 +72,9 @@ namespace vh::protocols::shell::commands::vault {
     // identity.cpp: `vh vault identity status | set` (ops::vault_identity, design/core/identity-gates.md).
     CommandResult handle_vault_identity(const CommandCall &call);
 
+    // opaque.cpp: `vh vault opaque list | info | dump` (ops::opaque_vaults, #553): vaults hosted as ciphertext only.
+    CommandResult handle_vault_opaque(const CommandCall &call);
+
     // remote.cpp: `vh vault remote attach | status | abort` (ops::vault_remote): a local vault becomes an S3/R2 vault.
     CommandResult handle_vault_remote(const CommandCall &call);
 

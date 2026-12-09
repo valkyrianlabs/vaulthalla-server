@@ -433,6 +433,8 @@ std::vector<WsEffect> effectTable() {
         {"vault.remote.status", "read"},
         {"vault.identity.set", "write"},
         {"vault.identity.status", "read"},
+        {"vault.opaque.get", "read"},
+        {"vault.opaque.list", "read"},
         {"vault.storage.probe", "write"},
     };
 }

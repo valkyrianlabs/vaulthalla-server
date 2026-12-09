@@ -1,11 +1,13 @@
 #include "stats/model/StorageBackendStats.hpp"
 
 #include "fs/model/Path.hpp"
+#include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
+#include "vault/opaque/Store.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -113,6 +115,15 @@ StorageBackendStats StorageBackendStats::snapshot() {
     for (const auto& engine : manager->getEngines())
         out.vaults.push_back(snapshotVault(engine));
 
+    try {
+        const auto hosted = vh::vault::opaque::hostedTotals();
+        out.opaqueVaultCount = hosted.vaults;
+        out.opaqueStorageBytes = hosted.storage_bytes;
+    } catch (const std::exception& e) {
+        // Unknown, never zero.
+        log::Registry::storage()->debug("[stats] opaque vault totals unavailable: {}", e.what());
+    }
+
     out.finalize();
     return out;
 }
@@ -195,6 +206,8 @@ void to_json(nlohmann::json& j, const StorageBackendStats& stats) {
         {"degraded_vault_count", stats.degradedVaultCount},
         {"error_vault_count", stats.errorVaultCount},
         {"vaults", stats.vaults},
+        {"opaque_vault_count", nullableStorageValue(stats.opaqueVaultCount)},
+        {"opaque_storage_bytes", nullableStorageValue(stats.opaqueStorageBytes)},
         {"checked_at", stats.checkedAt},
     };
 }

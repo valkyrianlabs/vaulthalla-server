@@ -1,8 +1,11 @@
 #pragma once
 
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
-#include <filesystem>
 
 namespace vh::crypto::hash {
 
@@ -10,6 +13,23 @@ std::string blake2b(const std::filesystem::path& filepath);
 // The same digest (lower-case hex, crypto_generichash_BYTES) of everything an open descriptor holds, read from offset 0
 // with pread (the descriptor's position is untouched). std::system_error on a read failure.
 std::string blake2bFd(int fd);
+
+// The same digest of bytes fed piece by piece, for a stream that is never whole on disk or in memory (an opaque vault's
+// dump, vault/opaque/Store.hpp). hexDigest() ends it: update() after it throws std::logic_error.
+class Blake2bStream {
+public:
+    Blake2bStream();
+    ~Blake2bStream();
+    Blake2bStream(const Blake2bStream&) = delete;
+    Blake2bStream& operator=(const Blake2bStream&) = delete;
+
+    void update(std::span<const std::uint8_t> bytes);
+    [[nodiscard]] std::string hexDigest();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
 
 // Hashes a password with Argon2id using libsodium
 std::string password(const std::string& password);

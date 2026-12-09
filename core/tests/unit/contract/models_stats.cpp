@@ -246,8 +246,11 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
     vault.lastProviderSuccessAt = 1700000000;
     storage.vaults.push_back(vault);
     storage.vaults.emplace_back();
+    storage.opaqueVaultCount = 2;
+    storage.opaqueStorageBytes = 4096;
     storage.finalize();
     c.check(json(storage), "StorageBackendStats", "storage backends");
+    c.check(json(sm::StorageBackendStats{}), "StorageBackendStats", "one vault's storage backend (no opaque totals)");
 
     sm::RetentionStats retention;
     retention.vaultId = 3;

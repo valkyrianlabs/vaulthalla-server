@@ -7355,6 +7355,161 @@
       "name": "MirrorSettings"
     },
     {
+      "description": "One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).",
+      "fields": [
+        {
+          "description": "Numbered by the key owner from 1.",
+          "minimum": 0,
+          "name": "generation",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The hash of the generation it follows; null for generation 1.",
+          "name": "parent_hash",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "BLAKE2b-256 of the encrypted manifest, lower-case hex.",
+          "name": "hash",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Bytes.",
+          "minimum": 0,
+          "name": "size",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "When this server accepted it (epoch seconds).",
+          "name": "received_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "OpaqueVaultGeneration"
+    },
+    {
+      "description": "Who holds an opaque vault's keys, as that owner stated it (vault::opaque::KeyOwner to_json).",
+      "fields": [
+        {
+          "description": "The key owner's node id.",
+          "name": "node_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The fingerprint of the key owner's key.",
+          "name": "key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "OpaqueVaultKeyOwner"
+    },
+    {
+      "description": "Everything this server can say about an opaque vault it hosts (vault::opaque::Readout to_json).",
+      "fields": [
+        {
+          "description": "The vault's number on this server.",
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The key owner's uid for the vault (base32).",
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The vault's public display name, as its key owner gave it.",
+          "name": "display_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "model": "OpaqueVaultKeyOwner",
+          "name": "key_owner",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Bytes its objects and manifest generations take here, as recorded.",
+          "minimum": 0,
+          "name": "storage_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Objects held, staged ones included.",
+          "minimum": 0,
+          "name": "object_count",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Objects no manifest generation names yet.",
+          "minimum": 0,
+          "name": "staged_count",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The head; null before the first.",
+          "model": "OpaqueVaultGeneration",
+          "name": "last_generation",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "When this server started hosting it (epoch seconds).",
+          "name": "created_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "OpaqueVaultReadout"
+    },
+    {
       "description": "Filesystem operation queue and share upload figures, one vault or the system (core/src/stats/model/OperationStats.cpp to_json).",
       "fields": [
         {
@@ -15422,6 +15577,26 @@
           "required": true,
           "types": [
             "array"
+          ]
+        },
+        {
+          "description": "The opaque vaults hosted here (#553), which have no backend and are not in vaults. Null for one vault's figures or when unknown.",
+          "minimum": 0,
+          "name": "opaque_vault_count",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The bytes their objects and manifest generations take here, as recorded. Null as opaque_vault_count.",
+          "minimum": 0,
+          "name": "opaque_storage_bytes",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
           ]
         },
         {
@@ -26738,7 +26913,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "51cebb68c4d457c18ba8759efd1349d474bfce750f24e195b34972d0206568bd",
+  "models_hash": "b753af01e47c4391fa1d545be64cc7004ea74406e7bbca5cb0c9ce8e9902d48a",
   "protocol": {
     "min": 1,
     "version": 1
@@ -86164,6 +86339,89 @@
     },
     {
       "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "vault.opaque.get",
+      "confirmations": [],
+      "description": "One opaque vault's read-outs. Refused (not_found) when vault_id is not an opaque vault hosted here. Super admins only.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The opaque vault's number here.",
+          "generator": {
+            "kind": "pattern",
+            "pattern": "{9}"
+          },
+          "minimum": 1,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "invalid",
+        "not_found"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "invalid",
+        "not_found"
+      ],
+      "response": [
+        {
+          "model": "OpaqueVaultReadout",
+          "name": "opaque_vault",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "vault.opaque.list",
+      "confirmations": [],
+      "description": "The opaque vaults this server hosts (ciphertext only, for a key owner elsewhere), each with its read-outs: display name, storage used, object count, key owner, last manifest generation. They are in no other vault list and every other vault command refuses one (opaque_vault). Super admins only.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "unauthorized",
+        "denied"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "OpaqueVaultReadout",
+          "name": "opaque_vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
       "client_timeout_ms": 600000,
       "command": "vault.recover",
       "confirmations": [
@@ -88592,5 +88850,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "84a8c1fbb89a490ac440dd421df02ae2ab3a3247c4cf27a81182e1c34cb1b48f"
+  "ws_hash": "c1fa97e90e571ec5aa855f9b68723263ac8c2e8670c0a0e8108cc5900858964d"
 }

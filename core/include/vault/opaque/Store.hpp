@@ -5,8 +5,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <istream>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,7 +17,7 @@
 // beneath ops:: (ops/Actor.hpp). The key owner's instructions (create, put, commit, delete) come from whoever
 // authenticated the owner: the mirror link (#554) or a paired Desktop (Desktop #152), neither built yet; each names
 // the caller's node id and is refused unless it is the vault's recorded key owner. The read-outs and the dump are for
-// this node's super admins (ops/OpaqueVaults.hpp).
+// this node's super admins (ops/OpaqueVaults.hpp: `vh vault opaque`, ws vault.opaque.*).
 //
 // This node performs no encryption or decryption and holds no keys: it stores ciphertext and checks its BLAKE2b-256
 // (crypto::hash::blake2bFd, the content hash the opaque layout records for sealed bytes) and size. Bytes live in the
@@ -110,24 +112,46 @@ DeletionResult applyDeletion(uint32_t vaultId, std::string_view callerNodeId, co
 [[nodiscard]] std::vector<Generation> generations(uint32_t vaultId);
 
 // ---- the dump: the whole vault as ciphertext, readable without this node
+//
+// One POSIX ustar archive (vault/opaque/Ustar.hpp), streamed: it leaves this host through whatever carries the bytes (the CLI's transfer frames,
+// `vh vault opaque dump`) and is never written here. Extracted (`tar -xf`), it is one directory, kDumpRootPrefix + the
+// vault's uid in base32, holding
+//   objects/<object id, base32>   every object's ciphertext as held
+//   manifests/<generation>        every encrypted manifest generation
+//   vault.json                    the index (kDumpType, kDumpVersion): the vault's uid, display name, key owner, head,
+//                                 and every object's and generation's facts, with a `damaged` flag each; written last
+// which readDump reads. The index ends in spaces before its final newline: its length is fixed before the bytes are
+// read, and a damaged flag is shorter than an undamaged one.
 
 inline constexpr std::string_view kDumpIndexName = "vault.json";
 inline constexpr std::string_view kDumpType = "vh.opaque.dump";
 inline constexpr int kDumpVersion = 1;
+inline constexpr std::string_view kDumpRootPrefix = "opaque-vault-";
+
+// The archive's top directory for a vault.
+[[nodiscard]] std::string dumpRootName(const ObjectId& vaultUid);
+
+// Where the archive goes. `begin` is called once, with the archive's exact size, before any byte; then `write` with
+// every piece in order. Either may throw to abandon the dump (the receiver went away): the exception propagates.
+struct DumpSink {
+    std::function<void(uint64_t archiveBytes)> begin;
+    std::function<void(std::span<const uint8_t>)> write;
+};
 
 struct DumpResult {
-    std::filesystem::path dir{};
+    std::string root{};            // the archive's top directory (dumpRootName)
+    uint64_t archive_bytes{};      // what `begin` announced and `write` delivered
     uint64_t objects{};
     uint64_t generations{};
-    uint64_t bytes{};
-    // Held bytes that no longer match their recorded hash or size: copied as they are and marked in the index.
+    uint64_t bytes{};              // the objects' and generations' bytes in it
+    // Held bytes that no longer match their recorded hash or size (or are gone): put in as they are (a missing file is
+    // left out) and marked in the index.
     std::vector<ObjectId> damaged_objects{};
     std::vector<uint64_t> damaged_generations{};
 };
-// Writes `dir` (absent or empty; created 0700): objects/<id>, manifests/<generation>, and kDumpIndexName last (the
-// vault's uid, display name, key owner, head, and every object's and generation's facts), so a dump without its index
-// is an unfinished one. Writes of the vault wait while it runs.
-DumpResult dump(uint32_t vaultId, const std::filesystem::path& dir);
+// Streams the vault into `sink`. Writes of the vault wait while it runs (a dump is a consistent cut). NotFound when
+// `vaultId` is not an opaque vault.
+DumpResult dump(uint32_t vaultId, const DumpSink& sink);
 
 struct DumpIndex {
     ObjectId vault_uid{};
@@ -139,10 +163,18 @@ struct DumpIndex {
     std::vector<ObjectId> damaged_objects{};   // marked damaged when dumped: listed, not checked
     std::vector<uint64_t> damaged_generations{};
 };
-// Reads a dump with nothing of this node (no database, no daemon): parses the index and checks every file's size and
-// hash against it (but those marked damaged). std::runtime_error naming the first object or generation that is missing
-// or differs.
+// Reads an extracted dump (its top directory) with nothing of this node (no database, no daemon): parses the index and
+// checks every file's size and hash against it (but those marked damaged). std::runtime_error naming the first object
+// or generation that is missing or differs.
 [[nodiscard]] DumpIndex readDump(const std::filesystem::path& dir);
+
+// The opaque vaults hosted here, together: how many, and the bytes their objects and manifest generations take (as
+// recorded). For storage totals (stats::model::StorageBackendStats).
+struct HostedTotals {
+    uint64_t vaults{};
+    uint64_t storage_bytes{};
+};
+[[nodiscard]] HostedTotals hostedTotals();
 
 // Where the bytes live (tests, the dump).
 [[nodiscard]] std::filesystem::path vaultDirectory(const Record& record);

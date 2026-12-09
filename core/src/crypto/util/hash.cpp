@@ -77,6 +77,32 @@ std::string blake2bFd(const int fd) {
     return result.str();
 }
 
+struct Blake2bStream::State {
+    crypto_generichash_state hash{};
+    bool done{false};
+};
+
+Blake2bStream::Blake2bStream() : state_(std::make_unique<State>()) {
+    crypto_generichash_init(&state_->hash, nullptr, 0, crypto_generichash_BYTES);
+}
+
+Blake2bStream::~Blake2bStream() = default;
+
+void Blake2bStream::update(const std::span<const std::uint8_t> bytes) {
+    if (state_->done) throw std::logic_error("Blake2bStream: update after the digest");
+    crypto_generichash_update(&state_->hash, bytes.data(), static_cast<unsigned long long>(bytes.size()));
+}
+
+std::string Blake2bStream::hexDigest() {
+    if (state_->done) throw std::logic_error("Blake2bStream: the digest was already taken");
+    state_->done = true;
+    std::array<unsigned char, crypto_generichash_BYTES> hash{};
+    crypto_generichash_final(&state_->hash, hash.data(), hash.size());
+    std::ostringstream result;
+    for (const auto b : hash) result << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
+    return result.str();
+}
+
 std::string password(const std::string& password) {
     char hashed[crypto_pwhash_STRBYTES];
 

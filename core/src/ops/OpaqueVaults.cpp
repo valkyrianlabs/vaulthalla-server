@@ -5,6 +5,7 @@
 #include "identities/User.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 namespace vh::ops::opaque_vaults {
 
@@ -34,17 +35,32 @@ vh::vault::opaque::Readout get(const Actor& actor, const uint32_t vaultId) {
     return vh::vault::opaque::readout(vaultId);
 }
 
-vh::vault::opaque::DumpResult dump(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& dir) {
+vh::vault::opaque::DumpResult dump(const Actor& actor, const uint32_t vaultId,
+                                   const vh::vault::opaque::DumpSink& sink) {
     opaque_ops_detail::requireSuperAdmin(actor, "dump an opaque vault");
     opaque_ops_detail::requirePerson("dump an opaque vault");
-    const auto result = vh::vault::opaque::dump(vaultId, dir);
-    vh::audit::record({.action = "opaque.vault.dump", .actor_id = actor->id, .actor = actor->name(),
-                       .vault_id = vaultId,
-                       .details = {{"objects", result.objects}, {"generations", result.generations},
-                                   {"bytes", result.bytes},
-                                   {"damaged", result.damaged_objects.size() + result.damaged_generations.size()}}},
-                      fmt::format("[opaque] {} dumped opaque vault {}: {} objects, {} manifest generations",
-                                  actor->name(), vaultId, result.objects, result.generations));
+    const auto trail = [&](const nlohmann::json& details, const std::string& message) {
+        vh::audit::record({.action = "opaque.vault.dump", .actor_id = actor->id, .actor = actor->name(),
+                           .vault_id = vaultId, .details = details},
+                          message);
+    };
+    vh::vault::opaque::DumpResult result;
+    try {
+        result = vh::vault::opaque::dump(vaultId, sink);
+    } catch (const vh::ops::NotFound&) {
+        throw;
+    } catch (const std::exception& e) {
+        // Some of it may have left: the attempt is on the record too.
+        trail({{"completed", false}},
+              fmt::format("[opaque] {} started a dump of opaque vault {} that did not finish: {}", actor->name(),
+                          vaultId, e.what()));
+        throw;
+    }
+    trail({{"completed", true}, {"objects", result.objects}, {"generations", result.generations},
+           {"bytes", result.bytes}, {"archive_bytes", result.archive_bytes},
+           {"damaged", result.damaged_objects.size() + result.damaged_generations.size()}},
+          fmt::format("[opaque] {} dumped opaque vault {}: {} objects, {} manifest generations", actor->name(),
+                      vaultId, result.objects, result.generations));
     return result;
 }
 

@@ -31,6 +31,7 @@
 #include "protocols/ws/handler/vault/Vaults.hpp"
 #include "protocols/ws/handler/vault/APIKeys.hpp"
 #include "protocols/ws/handler/vault/Keys.hpp"
+#include "protocols/ws/handler/vault/Opaque.hpp"
 #include "protocols/ws/handler/Upstream.hpp"
 #include "protocols/ws/handler/Recovery.hpp"
 #include "protocols/ws/handler/share/Download.hpp"
@@ -280,6 +281,9 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("vault.storage.probe", &handler::VaultKeys::storageProbe);
     r->registerPayload("vault.identity.status", &handler::Identity::vaultStatus);
     r->registerPayload("vault.identity.set", &handler::Identity::vaultSet);
+    // #553: the read-outs of the opaque vaults hosted here (super admins; the dump is CLI-only).
+    r->registerSessionOnlyHandler("vault.opaque.list", &handler::OpaqueVaults::list);
+    r->registerPayload("vault.opaque.get", &handler::OpaqueVaults::get);
     // design/storage/attach-remote.md: a local vault becomes an S3/R2 vault in place and back (attach, detach,
     // status, abort).
     r->registerPayload("vault.remote.attach", &handler::VaultKeys::remoteAttach);

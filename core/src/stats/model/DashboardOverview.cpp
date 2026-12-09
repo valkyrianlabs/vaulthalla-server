@@ -593,9 +593,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     if (stats.degradedVaultCount > 0) {
         dashboardOverviewAddIssue(card, "system.storage.degraded_vaults", "warning", std::to_string(stats.degradedVaultCount) + " vault backend(s) are degraded.", "vaults");
     }
-    if (stats.vaultCountTotal == 0) {
-        dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.", "vaults");
-    }
+    addOpaqueVaultFigures(card, stats);
     addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
 
     return card;
@@ -1324,6 +1322,21 @@ void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeed
                               "A pricing source has not been chosen: this server has S3 storage and makes no price "
                               "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats) {
+    const auto hosted = stats.opaqueVaultCount.value_or(0);
+    if (hosted > 0) {
+        dashboardOverviewAddMetric(card, "opaque", "Opaque", dashboardOverviewFormatCount(hosted), "info",
+                                   static_cast<double>(hosted));
+        if (stats.opaqueStorageBytes)
+            dashboardOverviewAddMetric(card, "opaque_bytes", "Opaque stored",
+                                       dashboardOverviewFormatBytes(*stats.opaqueStorageBytes), "info",
+                                       static_cast<double>(*stats.opaqueStorageBytes), "bytes");
+    }
+    if (stats.vaultCountTotal == 0 && hosted == 0)
+        dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.",
+                                  "vaults");
 }
 
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds) {

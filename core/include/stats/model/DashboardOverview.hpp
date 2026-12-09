@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 
 #include <cstddef>
@@ -135,6 +136,11 @@ private:
 // (storage::s3::pricing::pricingSourceDecisionNeeded). Raises it, and the card's severity, when `decisionNeeded`.
 inline constexpr const char* kPricingSourceUndecidedFinding = "system.pricing.source_undecided";
 void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
+
+// The storage card's opaque vault figures (#553): metrics "opaque" and "opaque_bytes" only while this server hosts at
+// least one (none at zero or while unknown: a kind most servers never hold), and system.storage.no_vaults when it has
+// no vault backends and no opaque vault (a server hosting only opaque vaults has vaults, just no backends).
+void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats);
 
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);

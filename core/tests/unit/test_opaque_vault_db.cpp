@@ -11,6 +11,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/parity.hpp"
 #include "../helpers/share_fakes.hpp"
+#include "../helpers/ustar.hpp"
 
 #include "audit/Trail.hpp"
 #include "db/Transactions.hpp"
@@ -66,6 +67,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -215,6 +217,31 @@ protected:
     }
 
     static std::pair<int, std::string> cli(const std::string& line) { return test::parity::cli(*router, line, superUser); }
+
+    // A dump's archive in memory, as the sink received it; `announced` is what begin said.
+    struct Dumped {
+        opq::DumpResult result;
+        std::vector<uint8_t> archive;
+        uint64_t announced{};
+    };
+    template <class Dump>
+    static Dumped collect(Dump&& run) {
+        Dumped d;
+        const opq::DumpSink sink{.begin = [&](const uint64_t n) { d.announced = n; },
+                                 .write = [&](std::span<const uint8_t> b) { d.archive.insert(d.archive.end(), b.begin(), b.end()); }};
+        d.result = run(sink);
+        return d;
+    }
+    static Dumped dumpOf(const uint32_t vaultId) {
+        return collect([&](const opq::DumpSink& sink) { return opq::dump(vaultId, sink); });
+    }
+    // The archive extracted as `tar -xf` would; returns its top directory (what readDump reads).
+    static stdfs::path extracted(const Dumped& d) {
+        const auto into = root / ("dump-" + ovTag());
+        stdfs::create_directories(into);
+        (void)test::ustar::extract(d.archive, into);
+        return into / d.result.root;
+    }
 };
 
 // ---- creation ----------------------------------------------------------------------------------------------------------
@@ -428,8 +455,12 @@ TEST_F(OpaqueVaultDbTest, TheReadOutsSayEverythingThisNodeKnowsAndOnlyToSuperAdm
     const auto user = ordinaryUser();
     EXPECT_THROW((void)ops::opaque_vaults::list(user), ops::Denied);
     EXPECT_THROW((void)ops::opaque_vaults::get(user, v.record.vault_id), ops::Denied);
-    EXPECT_THROW((void)ops::opaque_vaults::dump(user, v.record.vault_id, root / "denied-dump"), ops::Denied);
-    EXPECT_FALSE(stdfs::exists(root / "denied-dump"));
+    bool began = false;
+    EXPECT_THROW((void)ops::opaque_vaults::dump(user, v.record.vault_id,
+                                                {.begin = [&](uint64_t) { began = true; },
+                                                 .write = [](std::span<const uint8_t>) {}}),
+                 ops::Denied);
+    EXPECT_FALSE(began) << "nothing of a refused dump leaves";
 }
 
 // ---- the dump ----------------------------------------------------------------------------------------------------------------
@@ -448,13 +479,26 @@ TEST_F(OpaqueVaultDbTest, TheDumpGivesBackEveryObjectAndGenerationByteForByteWit
     (void)commit(v, 1, std::nullopt, m1, {ids[0], ids[1], ids[2]});
     (void)commit(v, 2, blake(m1), m2, {ids[3]});
 
-    const auto dir = root / ("dump-" + ovTag());
-    const auto result = ops::opaque_vaults::dump(superUser, v.record.vault_id, dir);
+    const auto dumped = collect([&](const opq::DumpSink& sink) {
+        return ops::opaque_vaults::dump(superUser, v.record.vault_id, sink);
+    });
+    const auto& result = dumped.result;
     EXPECT_EQ(result.objects, 5u);
     EXPECT_EQ(result.generations, 2u);
     EXPECT_TRUE(result.damaged_objects.empty());
+    EXPECT_EQ(result.root, opq::dumpRootName(v.record.vault_uid));
+    EXPECT_EQ(dumped.announced, dumped.archive.size()) << "the size announced first is the size delivered";
+    EXPECT_EQ(result.archive_bytes, dumped.archive.size());
+    EXPECT_EQ(dumped.archive.size() % 512, 0u);
 
-    // Read back with nothing of this node: the files and the index alone.
+    // One top directory; the index is the last member.
+    const auto entries = test::ustar::extract(dumped.archive);
+    ASSERT_FALSE(entries.empty());
+    for (const auto& e : entries) EXPECT_EQ(e.name.rfind(result.root + "/", 0), 0u) << e.name;
+    EXPECT_EQ(entries.back().name, result.root + "/" + std::string(opq::kDumpIndexName));
+
+    // Read back with nothing of this node: the extracted files and the index alone.
+    const auto dir = extracted(dumped);
     const auto index = opq::readDump(dir);
     EXPECT_EQ(index.vault_uid, v.record.vault_uid);
     EXPECT_EQ(index.display_name, v.record.display_name);
@@ -472,9 +516,7 @@ TEST_F(OpaqueVaultDbTest, TheDumpGivesBackEveryObjectAndGenerationByteForByteWit
     const auto staged = std::ranges::find_if(index.objects, [&](const auto& o) { return o.id == ids[4]; });
     ASSERT_NE(staged, index.objects.end());
     EXPECT_FALSE(staged->generation) << "a staged object is dumped as staged";
-
-    EXPECT_THROW((void)opq::dump(v.record.vault_id, dir), ops::Invalid) << "never into a dump already there";
-    EXPECT_THROW((void)opq::dump(v.record.vault_id, "relative/dir"), ops::Invalid);
+    EXPECT_TRUE(json::parse(fileBytes(dir / std::string(opq::kDumpIndexName))).is_object());
 
     // A copy altered after the dump is caught by the reader.
     {
@@ -484,18 +526,37 @@ TEST_F(OpaqueVaultDbTest, TheDumpGivesBackEveryObjectAndGenerationByteForByteWit
     }
     EXPECT_THROW((void)opq::readDump(dir), std::runtime_error);
 
-    // Held bytes that rotted on this node are dumped as they are, and said to be damaged.
+    // Held bytes that rotted on this node are dumped as they are, and said to be damaged; one that is gone is left out
+    // and said to be damaged too. The archive is still whole.
     {
         const auto held = opq::objectPath(v.record, ids[2]);
         stdfs::remove(held);
         std::ofstream(held, std::ios::binary) << "rotted";
+        stdfs::remove(opq::manifestPath(v.record, 1));
     }
-    const auto second = root / ("dump-" + ovTag());
-    const auto damaged = opq::dump(v.record.vault_id, second);
-    EXPECT_EQ(damaged.damaged_objects, std::vector<opq::ObjectId>{ids[2]});
+    const auto damaged = dumpOf(v.record.vault_id);
+    EXPECT_EQ(damaged.result.damaged_objects, std::vector<opq::ObjectId>{ids[2]});
+    EXPECT_EQ(damaged.result.damaged_generations, std::vector<uint64_t>{1});
+    EXPECT_EQ(damaged.announced, damaged.archive.size());
+    const auto second = extracted(damaged);
     const auto again = opq::readDump(second);
     EXPECT_EQ(again.damaged_objects, std::vector<opq::ObjectId>{ids[2]});
+    EXPECT_EQ(again.damaged_generations, std::vector<uint64_t>{1});
+    EXPECT_EQ(fileBytes(second / "objects" / vl::keykit::toBase32(ids[2])), "rotted");
+    EXPECT_FALSE(stdfs::exists(second / "manifests" / "1"));
     EXPECT_EQ(fileBytes(second / "objects" / vl::keykit::toBase32(ids[0])), sent.at(ids[0]));
+    EXPECT_EQ(fileBytes(second / "manifests" / "2"), m2);
+
+    // A receiver that goes away abandons the dump; the next one is whole.
+    int writes = 0;
+    EXPECT_THROW((void)opq::dump(v.record.vault_id,
+                                 {.begin = [](uint64_t) {},
+                                  .write = [&](std::span<const uint8_t>) {
+                                      if (++writes == 3) throw std::runtime_error("receiver gone");
+                                  }}),
+                 std::runtime_error);
+    EXPECT_EQ(dumpOf(v.record.vault_id).result.objects, 5u);
+    EXPECT_THROW((void)dumpOf(987654), ops::NotFound);
 }
 
 // ---- every refused surface -------------------------------------------------------------------------------------------------
@@ -661,7 +722,7 @@ TEST_F(OpaqueVaultDbTest, NoNamePathOrKeyAppearsInAnyRowOrLogLineOfTheVault) {
     (void)commit(v, 1, std::nullopt, cipher(512, 72), {a, b});
     (void)generationRefusal([&] { (void)commit(v, 3, blake(cipher(1, 1)), cipher(16, 73)); });
     (void)opq::applyDeletion(v.record.vault_id, v.owner, {b});
-    (void)ops::opaque_vaults::dump(superUser, v.record.vault_id, root / ("scan-dump-" + ovTag()));
+    (void)collect([&](const opq::DumpSink& sink) { return ops::opaque_vaults::dump(superUser, v.record.vault_id, sink); });
     (void)audit::Trail::instance()->flushNow();
 
     for (const auto& [l, level] : loggers) {

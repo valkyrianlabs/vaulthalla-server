@@ -8,6 +8,7 @@
 #include "log/Registry.hpp"
 #include "platform/Durable.hpp"
 #include "vault/opaque/Gate.hpp"
+#include "vault/opaque/Ustar.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -165,28 +166,6 @@ Facts factsOf(const sfs::path& path) {
     struct stat st {};
     if (::fstat(fd.get(), &st) != 0) throw std::system_error(errno, std::generic_category(), "stat");
     return {static_cast<uint64_t>(st.st_size), vh::crypto::hash::blake2bFd(fd.get())};
-}
-
-// Copies `from` to a new file `to` (O_EXCL) and returns the facts of what was written.
-Facts copyExclusive(const sfs::path& from, const sfs::path& to) {
-    {
-        const Fd in(::open(from.c_str(), O_RDONLY | O_CLOEXEC));
-        if (in.get() < 0) throw std::system_error(errno, std::generic_category(), "open " + from.filename().string());
-        const Fd out(createExclusive(to));
-        std::array<char, kIoChunk> buffer{};
-        for (;;) {
-            const auto n = ::read(in.get(), buffer.data(), buffer.size());
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                throw std::system_error(errno, std::generic_category(), "read");
-            }
-            if (n == 0) break;
-            writeAll(out.get(), buffer.data(), static_cast<std::size_t>(n));
-        }
-        if (vh::platform::durable::sync(out.get()) != 0)
-            throw std::system_error(errno, std::generic_category(), "fsync");
-    }
-    return factsOf(to);
 }
 
 void ensureDirectory(const sfs::path& dir) {
@@ -484,79 +463,213 @@ std::vector<Generation> generations(const uint32_t vaultId) {
 
 // ---- the dump
 
-DumpResult dump(const uint32_t vaultId, const std::filesystem::path& dir) {
-    namespace sfs = std::filesystem;
-    if (dir.empty() || !dir.is_absolute()) throw vh::ops::Invalid("the dump directory must be an absolute path");
-    std::error_code ec;
-    if (sfs::exists(dir, ec) && (!sfs::is_directory(dir, ec) || !sfs::is_empty(dir, ec)))
-        throw vh::ops::Invalid("the dump directory must be absent or empty");
+namespace opaque_store_detail {
+
+// The archive is POSIX ustar, written forward into a DumpSink (vault/opaque/Ustar.hpp).
+constexpr std::size_t kBlock = kUstarBlock;
+
+uint64_t padded(const uint64_t size) { return (size + kBlock - 1) / kBlock * kBlock; }
+
+// One archive member planned: where it comes from and the size its header announces.
+struct Member {
+    std::string name{};
+    sfs::path source{};
+    uint64_t size{};
+    std::time_t mtime{};
+    bool present{};   // the held file was there (its size is the file's); missing ones are left out
+};
+
+Member plan(const std::string& name, const sfs::path& source, const std::time_t mtime) {
+    Member m{.name = name, .source = source, .mtime = mtime};
+    struct stat st {};
+    if (::stat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+        m.present = true;
+        m.size = static_cast<uint64_t>(st.st_size);
+    }
+    return m;
+}
+
+// Feeds the sink and counts what it was given.
+class Writer {
+public:
+    explicit Writer(const DumpSink& sink) : sink_(sink) {}
+    void bytes(const std::span<const uint8_t> b) {
+        if (b.empty()) return;
+        sink_.write(b);
+        written_ += b.size();
+    }
+    void zeros(uint64_t n) {
+        static constexpr std::array<uint8_t, kBlock> kZero{};
+        while (n > 0) {
+            const auto take = std::min<uint64_t>(n, kZero.size());
+            bytes(std::span(kZero.data(), take));
+            n -= take;
+        }
+    }
+    void directory(const std::string& name, const std::time_t mtime) {
+        const auto h = ustarHeader(name, 0, true, mtime);
+        bytes(h);
+    }
+    [[nodiscard]] uint64_t written() const { return written_; }
+
+private:
+    const DumpSink& sink_;
+    uint64_t written_{0};
+};
+
+struct Emitted {
+    uint64_t size{};
+    std::string hash{};
+    bool complete{};   // every planned byte came from the file
+};
+
+// The member's header and exactly the planned bytes from its file (zeros for any the file no longer gives), padded
+// to the block; what was read is hashed on the way.
+Emitted emit(Writer& w, const Member& m, const uint32_t vaultId) {
+    const auto h = ustarHeader(m.name, m.size, false, m.mtime);
+    w.bytes(h);
+    vh::crypto::hash::Blake2bStream hash;
+    Emitted out{.complete = true};
+    const Fd fd(::open(m.source.c_str(), O_RDONLY | O_CLOEXEC));
+    if (fd.get() < 0) out.complete = false;
+    std::array<uint8_t, kIoChunk> buffer{};
+    while (out.complete && out.size < m.size) {
+        const auto want = static_cast<std::size_t>(std::min<uint64_t>(buffer.size(), m.size - out.size));
+        const auto n = ::read(fd.get(), buffer.data(), want);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            out.complete = false;
+            break;
+        }
+        const std::span piece(buffer.data(), static_cast<std::size_t>(n));
+        hash.update(piece);
+        w.bytes(piece);
+        out.size += static_cast<uint64_t>(n);
+    }
+    if (!out.complete)
+        log::Registry::storage()->error("[opaque] vault {}: {} could not be read whole for the dump", vaultId,
+                                        m.source.filename().string());
+    w.zeros(m.size - out.size);
+    w.zeros(padded(m.size) - m.size);
+    out.hash = hash.hexDigest();
+    return out;
+}
+
+}
+
+std::string dumpRootName(const ObjectId& vaultUid) {
+    return std::string(kDumpRootPrefix) + vl::keykit::toBase32(vaultUid);
+}
+
+DumpResult dump(const uint32_t vaultId, const DumpSink& sink) {
+    using osd::Member;
+    if (!sink.begin || !sink.write) throw std::logic_error("an opaque vault dump needs a sink");
 
     std::scoped_lock lock(osd::vaultMutex(vaultId));
     const auto record = osd::requireRecord(vaultId);
     const auto objects = osd::Query::objects(vaultId);
     const auto generations = osd::Query::generations(vaultId);
+    const auto dumpedAt = std::time(nullptr);
+    const auto root = dumpRootName(record.vault_uid);
 
-    osd::ensureDirectory(dir);
-    osd::ensureDirectory(dir / "objects");
-    osd::ensureDirectory(dir / "manifests");
+    std::vector<Member> objectMembers, generationMembers;
+    for (const auto& o : objects)
+        objectMembers.push_back(osd::plan(root + "/objects/" + osd::idText(o.id), objectPath(record, o.id),
+                                          o.stored_at));
+    for (const auto& g : generations)
+        generationMembers.push_back(osd::plan(root + "/manifests/" + std::to_string(g.generation),
+                                              manifestPath(record, g.generation), g.received_at));
 
-    DumpResult out{.dir = dir};
-    nlohmann::json objectsJson = nlohmann::json::array();
-    for (const auto& object : objects) {
-        const auto id = osd::idText(object.id);
-        bool damaged = true;
-        try {
-            const auto facts = osd::copyExclusive(objectPath(record, object.id), dir / "objects" / id);
-            damaged = facts.size != object.size || facts.hash != object.hash;
-            out.bytes += facts.size;
-        } catch (const std::system_error& e) {
-            log::Registry::storage()->error("[opaque] vault {}: object {} could not be dumped: {}", vaultId, id,
-                                            e.what());
+    // The index with every flag as it may turn out: `damaged` per entry, known only once its bytes went by.
+    const auto indexText = [&](const std::vector<bool>& objectDamaged, const std::vector<bool>& generationDamaged) {
+        nlohmann::json objectsJson = nlohmann::json::array();
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            nlohmann::json j = objects[i];
+            j["damaged"] = static_cast<bool>(objectDamaged[i]);
+            objectsJson.push_back(std::move(j));
         }
-        if (damaged) out.damaged_objects.push_back(object.id);
-        nlohmann::json j = object;
-        j["damaged"] = damaged;
-        objectsJson.push_back(std::move(j));
+        nlohmann::json generationsJson = nlohmann::json::array();
+        for (std::size_t i = 0; i < generations.size(); ++i) {
+            nlohmann::json j = generations[i];
+            j["damaged"] = static_cast<bool>(generationDamaged[i]);
+            generationsJson.push_back(std::move(j));
+        }
+        const nlohmann::json index{
+            {"type", kDumpType},
+            {"v", kDumpVersion},
+            {"vault_uid", vl::keykit::toBase32(record.vault_uid)},
+            {"display_name", record.display_name},
+            {"key_owner", record.owner},
+            {"head", record.head ? nlohmann::json(*record.head) : nlohmann::json(nullptr)},
+            {"dumped_at", static_cast<int64_t>(dumpedAt)},
+            {"generations", std::move(generationsJson)},
+            {"objects", std::move(objectsJson)}};
+        return index.dump(2);
+    };
+    // "false" is longer than "true": the length with no damage is the most the index can take.
+    const auto indexBytes = indexText(std::vector<bool>(objects.size(), false),
+                                      std::vector<bool>(generations.size(), false)).size() + 1;
+
+    uint64_t total = 3 * osd::kBlock;   // the top, objects/ and manifests/ directories
+    for (const auto* members : {&objectMembers, &generationMembers})
+        for (const auto& m : *members)
+            if (m.present) total += osd::kBlock + osd::padded(m.size);
+    total += osd::kBlock + osd::padded(indexBytes) + 2 * osd::kBlock;   // the index, then the end-of-archive blocks
+
+    sink.begin(total);
+    osd::Writer w(sink);
+    DumpResult out{.root = root, .archive_bytes = total};
+    w.directory(root + "/", dumpedAt);
+
+    std::vector<bool> objectDamaged(objects.size(), true), generationDamaged(generations.size(), true);
+    w.directory(root + "/objects/", dumpedAt);
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const auto& m = objectMembers[i];
+        if (m.present) {
+            const auto e = osd::emit(w, m, vaultId);
+            objectDamaged[i] = !e.complete || e.size != objects[i].size || e.hash != objects[i].hash;
+            out.bytes += m.size;
+        } else {
+            log::Registry::storage()->error("[opaque] vault {}: object {} is missing; dumped as damaged", vaultId,
+                                            osd::idText(objects[i].id));
+        }
+        if (objectDamaged[i]) out.damaged_objects.push_back(objects[i].id);
         ++out.objects;
     }
-    nlohmann::json generationsJson = nlohmann::json::array();
-    for (const auto& generation : generations) {
-        bool damaged = true;
-        try {
-            const auto facts = osd::copyExclusive(manifestPath(record, generation.generation),
-                                                  dir / "manifests" / std::to_string(generation.generation));
-            damaged = facts.size != generation.size || facts.hash != generation.hash;
-            out.bytes += facts.size;
-        } catch (const std::system_error& e) {
-            log::Registry::storage()->error("[opaque] vault {}: manifest generation {} could not be dumped: {}",
-                                            vaultId, generation.generation, e.what());
+    w.directory(root + "/manifests/", dumpedAt);
+    for (std::size_t i = 0; i < generations.size(); ++i) {
+        const auto& m = generationMembers[i];
+        if (m.present) {
+            const auto e = osd::emit(w, m, vaultId);
+            generationDamaged[i] = !e.complete || e.size != generations[i].size || e.hash != generations[i].hash;
+            out.bytes += m.size;
+        } else {
+            log::Registry::storage()->error("[opaque] vault {}: manifest generation {} is missing; dumped as damaged",
+                                            vaultId, generations[i].generation);
         }
-        if (damaged) out.damaged_generations.push_back(generation.generation);
-        nlohmann::json j = generation;
-        j["damaged"] = damaged;
-        generationsJson.push_back(std::move(j));
+        if (generationDamaged[i]) out.damaged_generations.push_back(generations[i].generation);
         ++out.generations;
     }
 
-    const nlohmann::json index{
-        {"type", kDumpType},
-        {"v", kDumpVersion},
-        {"vault_uid", vl::keykit::toBase32(record.vault_uid)},
-        {"display_name", record.display_name},
-        {"key_owner", record.owner},
-        {"head", record.head ? nlohmann::json(*record.head) : nlohmann::json(nullptr)},
-        {"dumped_at", static_cast<int64_t>(std::time(nullptr))},
-        {"generations", std::move(generationsJson)},
-        {"objects", std::move(objectsJson)}};
-    const auto text = index.dump(2) + "\n";
-    // The index last, by rename: a dump without it is one that did not finish.
-    vh::fs::ops::writeFileAtomic(dir / kDumpIndexName,
-                                 std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    auto text = indexText(objectDamaged, generationDamaged);
+    if (text.size() + 1 > indexBytes) throw std::logic_error("the opaque dump's index outgrew its reserved length");
+    text.append(indexBytes - 1 - text.size(), ' ');
+    text += '\n';
+    w.bytes(ustarHeader(root + "/" + std::string(kDumpIndexName), indexBytes, false, dumpedAt));
+    w.bytes(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    w.zeros(osd::padded(indexBytes) - indexBytes);
+    w.zeros(2 * osd::kBlock);
+    if (w.written() != total) throw std::logic_error("the opaque dump's length differs from what it announced");
 
     log::Registry::storage()->info("[opaque] vault {}: dumped {} objects and {} manifest generations ({} bytes, {} "
                                    "damaged)", vaultId, out.objects, out.generations, out.bytes,
                                    out.damaged_objects.size() + out.damaged_generations.size());
     return out;
+}
+
+HostedTotals hostedTotals() {
+    const auto totals = osd::Query::totals();
+    return {.vaults = totals.vault_count, .storage_bytes = totals.object_bytes + totals.manifest_bytes};
 }
 
 DumpIndex readDump(const std::filesystem::path& dir) {
