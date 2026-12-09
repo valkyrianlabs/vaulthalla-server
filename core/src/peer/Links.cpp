@@ -686,6 +686,30 @@ void LinkService::acceptInbound(std::shared_ptr<protocols::ws::TlsTransport> tra
     session->acceptPeer(std::move(transport), request, std::move(principal), std::move(hooks));
 }
 
+namespace link_up_observer {
+
+std::mutex& mutex() {
+    static std::mutex m;
+    return m;
+}
+std::shared_ptr<const LinkService::LinkUpObserver>& current() {
+    static std::shared_ptr<const LinkService::LinkUpObserver> o;
+    return o;
+}
+
+}
+
+void LinkService::setLinkUpObserver(LinkUpObserver observer) {
+    std::scoped_lock lock(link_up_observer::mutex());
+    link_up_observer::current() =
+        observer ? std::make_shared<const LinkUpObserver>(std::move(observer)) : std::shared_ptr<const LinkUpObserver>{};
+}
+
+bool LinkService::hasLinkUpObserver() {
+    std::scoped_lock lock(link_up_observer::mutex());
+    return static_cast<bool>(link_up_observer::current());
+}
+
 bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
     std::shared_ptr<Connection> loser;
     bool kept = true;
@@ -716,6 +740,18 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
     // The write gate of the vaults this server holds as that server's copies (mirror::access): the link is up.
     if (kept) vh::mirror::access::linkChanged(conn->principal->peer_id, true);
     if (up) auditConnection(conn->principal->peer_id, conn->principal->node_id, true, conn->principal->address);
+    if (kept) {
+        std::shared_ptr<const LinkUpObserver> observer;
+        {
+            std::scoped_lock lock(link_up_observer::mutex());
+            observer = link_up_observer::current();
+        }
+        if (observer) try {
+                (*observer)(conn->principal->peer_id);
+            } catch (const std::exception& e) {
+                log::Registry::runtime()->warn("[PeerLinks] A link-up observer failed: {}", e.what());
+            }
+    }
     return kept;
 }
 

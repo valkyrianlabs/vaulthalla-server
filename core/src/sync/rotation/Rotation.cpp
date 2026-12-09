@@ -454,6 +454,14 @@ PassResult runPass(const PassDeps& deps) {
         }
     }
 
+    if (deps.resealed && (result.batch.rotated > 0 || result.recovery.promoted > 0)) {
+        try {
+            deps.resealed();
+        } catch (const std::exception& e) {
+            log::Registry::sync()->warn("[KeyRotation] Telling the vault's opaque copies failed: {}", e.what());
+        }
+    }
+
     // What decides completion is the database, re-read after the work: not the work's own bookkeeping.
     result.remaining = deps.pending(result.keyVersion).size();
 

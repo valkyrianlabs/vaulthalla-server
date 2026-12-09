@@ -5,6 +5,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
@@ -153,6 +154,10 @@ OpaqueLink sync(const Actor& actor, const std::string& ref, const bool backgroun
     if (link.state != "linked")
         throw Refused(std::string(vh::mirror::opaque::publisher::kNotLinked),
                       "that offer has not been accepted (state " + link.state + "): nothing is published to it");
+    // Through the publisher service while it runs, so a manual sync never runs alongside its publish of the copy.
+    if (const auto service = vh::mirror::opaque::PublishService::active();
+        service && service->syncNow(link.id, !background))
+        return L::byId(link.id).value_or(link);
     if (background && vh::mirror::opaque::publisher::publishInBackground(link)) return link;
     (void)vh::mirror::opaque::publisher::publish(link, std::time(nullptr));
     return L::byId(link.id).value_or(link);

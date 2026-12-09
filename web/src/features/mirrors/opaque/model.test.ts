@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allCopy, OPAQUE_MIRROR_COPY as C } from './copy.ts'
-import { actionFor, incompleteNote, openLinks, PUBLISH_TEXT, publishOf, publishReason, sideSentence, STATE_TEXT, type OpaqueLink } from './model.ts'
+import { actionFor, incompleteNote, lastErrorOf, nextAttemptOf, openLinks, PUBLISH_TEXT, publishOf, publishReason, sideSentence, STATE_TEXT, waitsOnPerson, type OpaqueLink } from './model.ts'
 
 const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   id: 4,
@@ -69,6 +69,9 @@ const publish = (over: Partial<NonNullable<OpaqueLink['publish']>> = {}): NonNul
   retention: 5,
   incomplete_through: null,
   not_before: null,
+  next_attempt_at: null,
+  attempts: 0,
+  behind_since: null,
   history: 'not_included',
   ...over,
 })
@@ -89,9 +92,24 @@ test('publishing shows on the core of an accepted copy only, with its reason in 
   assert.equal(C.generation(5, 5), 'generation 5')
 })
 
+test('a copy behind shows its next attempt and last error; a failed one waits on a person', () => {
+  const behind = publish({ state: 'behind', reason: 'peer_link_down', detail: 'the link to the server is down', next_attempt_at: 1_800_000_200, attempts: 3, behind_since: 1_800_000_000 })
+  assert.equal(nextAttemptOf(behind), 1_800_000_200)
+  assert.equal(lastErrorOf(behind), 'Last error: the link to the server is down')
+  assert.equal(waitsOnPerson(behind), false)
+  assert.equal(C.nextAttempt('in 2 minutes', 3), 'next attempt in 2 minutes (3 failed in a row)')
+  assert.equal(C.nextAttempt('in 2 minutes', 1), 'next attempt in 2 minutes')
+  const failed = publish({ state: 'failed', reason: 'host_copy_missing', detail: 'the server holds no copy', next_attempt_at: null })
+  assert.equal(nextAttemptOf(failed), null)
+  assert.equal(waitsOnPerson(failed), true)
+  assert.equal(publishReason(failed), C.reasonCopyMissing)
+  assert.equal(nextAttemptOf(publish({ next_attempt_at: 1_800_000_200 })), null, 'a current copy has nothing due')
+  assert.equal(lastErrorOf(publish({ detail: 'old' })), null)
+})
+
 test('the copy states the boundary, that the key owner publishes, and that no history is sent', () => {
   assert.match(C.boundary, /never gets the vault’s keys, file names or paths/)
-  assert.match(C.description, /publishes the vault’s encrypted files and manifest/)
+  assert.match(C.description, /publishes the vault’s encrypted files and manifest to it, and again after every change/)
   assert.match(C.acceptBody('vps'), /vps publishes to it/)
   assert.match(C.history, /Version and snapshot history are not included/)
   for (const sentence of allCopy()) assert.doesNotMatch(sentence, /No data flows/, 'data flows now')

@@ -91,6 +91,7 @@ to.
 | `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
 | `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
 | `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
+| `system.storage.opaque_copy_behind` | An opaque copy of one of this server's vaults has failed and waits on a person (an error, at once), or has not been current for more than a day while publishing is retried (a warning) | error | Linked servers › Mirrored vaults |
 | `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
 | `system.db.disconnected` | The database is unreachable | error | Health › Storage |
 | `system.db.critical` | The database is in a critical state | error | Health › Storage |

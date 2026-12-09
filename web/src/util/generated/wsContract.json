@@ -7390,7 +7390,7 @@
       "description": "How publishing to an accepted opaque copy goes, on its core (#554 slice E; mirror::opaque::publisher::statusJson). The copy holds the vault's current files only: version and snapshot history are not sent, and a generation is restorable in full from the copy only past incomplete_through.",
       "fields": [
         {
-          "description": "never: nothing published yet; behind: the copy lacks generations (reason says why: host_busy, peer_link_down, host_unreachable, content_changed); failed: a typed reason a retry alone won't change.",
+          "description": "never: nothing published yet; behind: the copy lacks generations and the publisher service tries again at next_attempt_at (reason says why: host_busy, peer_link_down, host_unreachable, content_changed, generation_refused, publish_error); failed: a typed reason that needs a person, not retried until a manual sync.",
           "enum": [
             "never",
             "publishing",
@@ -7405,7 +7405,7 @@
           ]
         },
         {
-          "description": "The typed reason (legacy_content, opaque_bucket_only_files, host_chain_diverged, generation_refused, object_conflict, ...).",
+          "description": "The typed reason (legacy_content, opaque_bucket_only_files, peer_revoked, host_copy_missing, host_chain_diverged, object_conflict, ...).",
           "name": "reason",
           "required": true,
           "types": [
@@ -7502,6 +7502,33 @@
         {
           "description": "A busy copy is not asked again before this time.",
           "name": "not_before",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "behind: when the publisher service tries again (exponential backoff, never before not_before); null otherwise.",
+          "name": "next_attempt_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Failed attempts in a row since the copy was last current.",
+          "minimum": 0,
+          "name": "attempts",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "When the copy stopped being current (null while current or never published); a day of it raises the health finding system.storage.opaque_copy_behind.",
+          "name": "behind_since",
           "required": true,
           "types": [
             "integer",
@@ -27377,7 +27404,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "7e466d170513aee606846aa58ea85ac7033400f2e51f468b70584ad074a05f7d",
+  "models_hash": "0723dea672ef0fef7d192c8960f7c6b90460e45dbb3bb8cd3e4870b995ce00c2",
   "protocol": {
     "min": 1,
     "version": 1
@@ -49882,7 +49909,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.accept",
       "confirmations": [],
-      "description": "Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists, opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked server's node id and checked key fingerprint, and the core is told; the core then publishes to it (mirror.opaque.sync).",
+      "description": "Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists, opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked server's node id and checked key fingerprint, and the core is told; the core then publishes to it (at once and after every change).",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -50226,7 +50253,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.offer",
       "confirmations": [],
-      "description": "Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there (mirror.opaque.sync publishes to it). Every precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.",
+      "description": "Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. An accepted offer leaves an empty opaque vault there, which this server then publishes to (at once and after every change). Every precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -50379,7 +50406,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.opaque.sync",
       "confirmations": [],
-      "description": "Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault changed, then the accepted copy gets every generation it lacks, oldest first, each after the objects it names (the vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery envelopes); retention reaches it and objects no generation it keeps names are deleted there. Only ids, sizes, hashes, numbers and ciphertext cross. What happened is the row's `publish` (current, behind with host_busy, peer_link_down or host_unreachable, failed with a typed reason): a host or link that is down is a state, not an error. It runs in the background: the answer is the row with publish.state publishing; mirror.opaque.get shows how it ended. No version or snapshot history is sent. The same people as mirror.opaque.offer.",
+      "description": "Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault changed, then the accepted copy gets every generation it lacks, oldest first, each after the objects it names (the vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery envelopes); retention reaches it and objects no generation it keeps names are deleted there. Only ids, sizes, hashes, numbers and ciphertext cross. What happened is the row's `publish` (current, behind with a retried reason and next_attempt_at, failed with a reason that needs a person): a host or link that is down is a state, not an error. The publisher service does the same after every change; this runs it now (after a publish of the copy already under way, never beside it), skips its backoff and retries a failed copy. It runs in the background: the answer is the row with publish.state publishing; mirror.opaque.get shows how it ended. No version or snapshot history is sent. The same people as mirror.opaque.offer.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -90707,5 +90734,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "e849bac919c7adc10ae0d93d8beb0f1510d12f55a38eb3cc2439ba3ebb419229"
+  "ws_hash": "fc07c8e66ead73e590b2103ed6331b6e9f34a339a016004890b809ff4fdf1b3a"
 }

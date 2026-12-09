@@ -27,6 +27,7 @@
 #include "crypto/util/encrypt.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
+#include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
@@ -37,6 +38,7 @@
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
@@ -48,10 +50,13 @@
 #include "ops/Vaults.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
+#include "protocols/ws/ChangeNotifier.hpp"
 #include "protocols/ws/handler/OpaqueMirrors.hpp"
 #include "runtime/Deps.hpp"
+#include "stats/model/DashboardOverview.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "sync/rotation/Runtime.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/KeyAttestation.hpp"
 #include "vault/model/Vault.hpp"
@@ -182,6 +187,7 @@ protected:
     inline static std::shared_ptr<Capture> capture;
     inline static std::shared_ptr<bool> busy;
     inline static std::shared_ptr<bool> up;
+    inline static std::set<uint32_t> downPeers;                 // links that are down (the rest follow `up`)
     inline static std::map<std::string, std::string> toHost;   // core uid (base32) -> host uid, by host peer id
     inline static std::map<uint32_t, std::string> hostUidOf;  // host peer id -> host uid (base32)
     inline static vh::peer::Record selfCore;                   // the core, as the host sees it
@@ -207,6 +213,7 @@ protected:
         busy = std::make_shared<bool>(false);
         up = std::make_shared<bool>(true);
         hostUidOf.clear();
+        downPeers.clear();
         secrets = {superUser->name()};
         keyBytes.clear();
         {
@@ -221,7 +228,7 @@ protected:
             {.request = [c, u](const uint32_t peerId, const std::string& command, const json& payload,
                                std::chrono::milliseconds) -> std::optional<json> {
                  c->add(command + " " + payload.dump());
-                 if (!*u) return std::nullopt;
+                 if (!*u || downPeers.contains(peerId)) return std::nullopt;
                  json p = payload;
                  if (p.contains("vault_uid")) p["vault_uid"] = hostUidOf.at(peerId);
                  const auto from = selfCore;
@@ -233,8 +240,8 @@ protected:
                      return served([&] { return vh::mirror::opaque::retentionReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
              },
-             .upSince = [u](uint32_t) -> std::optional<std::time_t> {
-                 if (!*u) return std::nullopt;
+             .upSince = [u](const uint32_t peerId) -> std::optional<std::time_t> {
+                 if (!*u || downPeers.contains(peerId)) return std::nullopt;
                  return 1000;
              },
              .supports = [u](uint32_t, std::string_view) { return *u; }});
@@ -256,6 +263,8 @@ protected:
 
     void TearDown() override {
         if (!IsSkipped()) expectNothingSecretWasSent();
+        db::query::fs::ChangeLog::setObserver({});
+        vh::mirror::opaque::PublishService::setActiveForTesting(nullptr);
         wire::setTransportForTesting({});
         pub::setLaneForTesting({});
         pub::setIntroducesLimitForTesting(0);
@@ -417,6 +426,56 @@ protected:
             if (t.starts_with("PUT ") && t.find("/m/") != std::string::npos) out.push_back(t.substr(t.rfind('/') + 1));
         return out;
     }
+
+    // ---- the publisher service (#554 slice E2), driven by hand: the database backend narrowed to this test's copies
+    // (the suite's schema keeps earlier tests' links), the clock a number, no jitter, jobs run inline.
+    class TheseLinks final : public vh::mirror::opaque::PublishBackend {
+    public:
+        explicit TheseLinks(std::set<uint32_t> ids) : inner_(vh::mirror::opaque::databaseBackend()), ids_(std::move(ids)) {}
+        std::vector<vh::mirror::opaque::PublishLink> links() override {
+            auto all = inner_->links();
+            std::erase_if(all, [&](const auto& l) { return !ids_.contains(l.link_id); });
+            return all;
+        }
+        vh::mirror::opaque::PublishChain publishChain(const uint32_t vaultId, const std::time_t now) override {
+            ++chains;
+            return inner_->publishChain(vaultId, now);
+        }
+        vh::mirror::opaque::PublishDelivered deliver(const uint32_t linkId, const std::time_t now) override {
+            ++deliveries[linkId];
+            return inner_->deliver(linkId, now);
+        }
+        void schedule(const uint32_t linkId, const uint32_t attempts, const std::optional<std::time_t> next) override {
+            inner_->schedule(linkId, attempts, next);
+        }
+        void markPublishing(const uint32_t linkId, const std::time_t now) override { inner_->markPublishing(linkId, now); }
+        std::size_t chains{0};
+        std::map<uint32_t, std::size_t> deliveries;
+
+    private:
+        std::shared_ptr<vh::mirror::opaque::PublishBackend> inner_;
+        std::set<uint32_t> ids_;
+    };
+
+    struct Service {
+        std::shared_ptr<std::time_t> now = std::make_shared<std::time_t>(20'000);
+        std::shared_ptr<TheseLinks> backend;
+        std::shared_ptr<vh::mirror::opaque::PublishService> service;
+        explicit Service(std::set<uint32_t> ids) : backend(std::make_shared<TheseLinks>(std::move(ids))) {
+            service = std::make_shared<vh::mirror::opaque::PublishService>(
+                backend, [n = now] { return *n; }, [] { return 0.0; },
+                [](std::function<void()> job) {
+                    job();
+                    return true;
+                });
+        }
+        // Ticks at `t` until nothing more starts.
+        void at(const std::time_t t) {
+            *now = t;
+            for (int i = 0; i < 20 && service->tick() > 0; ++i) {
+            }
+        }
+    };
 };
 
 // ===================================================================================================== publishing
@@ -801,6 +860,209 @@ TEST_F(OpaquePublisherDbTest, TheCliAndTheWsCommandSyncAndShowThePublishStatus) 
     } catch (const ops::Refused& e) {
         EXPECT_EQ(e.code, std::string(pub::kNotLinked));
     }
+}
+
+
+// ========================================================================================== the publisher service (E2)
+
+// A change reaches the copy without anyone syncing: the journal's sequencing pass wakes the service, and a burst of
+// writes is one new generation after the quiet period.
+TEST_F(OpaquePublisherDbTest, TheServicePublishesABurstOfChangesOnceWokenByTheJournal) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-svc.txt", "OP-PLAINTEXT-MARKER-SERVICE first words");
+    const auto h = host(vaultId);
+    Service s({h.link.id});
+    s.at(20'000);   // start: the vault resumes with no change needed
+    ASSERT_EQ(L::byId(h.link.id) ? pub::statusJson(*L::byId(h.link.id)).at("state") : json(), "current");
+    EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{1});
+
+    (void)db::query::fs::ChangeLog::sequence();   // what the setup wrote, before the service listens
+    db::query::fs::ChangeLog::setObserver([svc = s.service](const db::query::fs::Sequenced& q) { svc->noteSequenced(q); });
+    *s.now = 20'100;
+    write(vaultId, "/op-svc.txt", "OP-PLAINTEXT-MARKER-SERVICE second words");
+    write(vaultId, "/op-svc-two.txt", "OP-PLAINTEXT-MARKER-SERVICE another file");
+    mkdir(vaultId, "/op-svc-folder");
+    // The ws change push sequences while an observer is set, with no session subscribed.
+    protocols::ws::ChangeNotifier notifier;
+    notifier.tick();
+    EXPECT_EQ(s.service->vaultDue(vaultId), 20'102);
+    s.at(20'101);
+    EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{1}) << "not before the quiet period";
+    s.at(20'102);
+    EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{1, 2})) << "one generation for the burst";
+    EXPECT_EQ(pub::statusJson(*L::byId(h.link.id)).at("state"), "current");
+    EXPECT_EQ(backing(vaultId, "/op-svc.txt"), held(h, objectIdOf(vaultId, "/op-svc.txt")));
+    EXPECT_EQ(s.backend->chains, 2u);
+    EXPECT_EQ(s.backend->deliveries[h.link.id], 2u);
+}
+
+// Two copies, one link down: the other is current; the down one is behind with its next attempt on the row, and a
+// restarted service resumes it without a change.
+TEST_F(OpaquePublisherDbTest, TheServiceKeepsOneCopyCurrentWhileAnotherIsDownAndResumesItOnStart) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-two.txt", "OP-PLAINTEXT-MARKER-TWO-COPIES words");
+    const auto down = host(vaultId);
+    const auto upHost = host(vaultId);
+    downPeers.insert(down.peer.id);
+    {
+        Service s({down.link.id, upHost.link.id});
+        s.at(20'000);
+        EXPECT_EQ(generationsOf(upHost), std::vector<uint64_t>{1});
+        EXPECT_TRUE(generationsOf(down).empty());
+        const auto st = pub::statusJson(*L::byId(down.link.id));
+        EXPECT_EQ(st.at("state"), "behind");
+        EXPECT_EQ(st.at("reason"), std::string(pub::kLinkDown));
+        EXPECT_EQ(st.at("attempts"), 1);
+        EXPECT_EQ(st.at("next_attempt_at"), 20'023);
+        EXPECT_EQ(st.at("behind_since"), 20'000);
+        EXPECT_EQ(pub::statusJson(*L::byId(upHost.link.id)).at("state"), "current");
+        s.at(20'022);
+        EXPECT_EQ(s.backend->deliveries[down.link.id], 1u) << "not before its backoff";
+    }
+    downPeers.clear();
+    Service restarted({down.link.id, upHost.link.id});
+    restarted.at(20'010);   // before the old backoff: a start resumes at once
+    EXPECT_EQ(generationsOf(down), std::vector<uint64_t>{1});
+    const auto st = pub::statusJson(*L::byId(down.link.id));
+    EXPECT_EQ(st.at("state"), "current");
+    EXPECT_EQ(st.at("attempts"), 0);
+    EXPECT_TRUE(st.at("next_attempt_at").is_null());
+    EXPECT_TRUE(st.at("behind_since").is_null());
+    EXPECT_EQ(restarted.backend->deliveries[upHost.link.id], 0u) << "the current copy is not asked anything";
+}
+
+// A copy behind for more than a day raises system.storage.opaque_copy_behind as a warning while it is retried; one that
+// failed (needs a person) raises it at once, as an error; current again, it clears.
+TEST_F(OpaquePublisherDbTest, ACopyBehindForADayRaisesTheHealthFindingAndCurrentClearsIt) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-health.txt", "OP-PLAINTEXT-MARKER-HEALTH words");
+    const auto h = host(vaultId);
+    downPeers.insert(h.peer.id);
+    Service s({h.link.id});
+    s.at(20'000);
+    const auto ours = [&](const std::time_t now) {
+        auto all = db::query::mirror::OpaqueLinkPublish::behindSince(
+            now - std::chrono::duration_cast<std::chrono::seconds>(stats::model::kOpaqueCopyBehindAfter).count());
+        std::erase_if(all, [&](const auto& b) { return b.link_id != h.link.id; });
+        return all;
+    };
+    const auto finding = [&](const std::time_t now) {
+        stats::model::DashboardCardSummary card;
+        card.severity = "healthy";
+        stats::model::addOpaqueCopyBehindFinding(card, ours(now));
+        return card;
+    };
+    EXPECT_TRUE(ours(20'000 + 86'399).empty()) << "not before a day";
+    auto card = finding(20'000 + 86'400);
+    ASSERT_EQ(card.warnings.size(), 1u);
+    EXPECT_EQ(card.warnings.front().code, "system.storage.opaque_copy_behind");
+    EXPECT_NE(card.warnings.front().message.find("vault " + std::to_string(vaultId) + " (link " +
+                                                 std::to_string(h.link.id) + ")"),
+              std::string::npos)
+        << card.warnings.front().message;
+
+    // Retried for a day (the behind_since stays the first one), then a typed failure that needs a person: an error.
+    s.at(20'000 + 86'400);
+    const auto copyUid = hostUidOf.at(h.peer.id);
+    hostUidOf[h.peer.id] = vl::keykit::toBase32(vl::keykit::newUid());   // the host no longer holds the copy
+    downPeers.clear();
+    sql("UPDATE opaque_link_publish SET reconciled = FALSE WHERE link_id = " + std::to_string(h.link.id));
+    s.at(*s.service->link(h.link.id)->due);
+    auto st = pub::statusJson(*L::byId(h.link.id));
+    EXPECT_EQ(st.at("state"), "failed");
+    EXPECT_EQ(st.at("reason"), std::string(pub::kCopyMissing));
+    EXPECT_EQ(st.at("behind_since"), 20'000);
+    EXPECT_TRUE(st.at("next_attempt_at").is_null());
+    EXPECT_TRUE(s.service->link(h.link.id)->needs_person);
+    card = finding(*s.now);
+    ASSERT_EQ(card.errors.size(), 1u);
+    EXPECT_NE(card.errors.front().message.find(", host_copy_missing) has failed"), std::string::npos)
+        << card.errors.front().message;
+    // A failed copy is raised at once, whatever the day threshold says.
+    auto atOnce = db::query::mirror::OpaqueLinkPublish::behindSince(0);
+    std::erase_if(atOnce, [&](const auto& b) { return b.link_id != h.link.id; });
+    ASSERT_EQ(atOnce.size(), 1u);
+    EXPECT_EQ(atOnce.front().state, "failed");
+
+    // Fixed there, a manual sync through the service (the console's background sync) brings it back: cleared.
+    hostUidOf[h.peer.id] = copyUid;
+    vh::mirror::opaque::PublishService::setActiveForTesting(s.service);
+    const auto row = ops::opaque_mirrors::sync(superUser, std::to_string(h.link.id), true);
+    EXPECT_EQ(ops::opaque_mirrors::toJson(row).at("publish").at("state"), "publishing");
+    EXPECT_FALSE(s.service->link(h.link.id)->needs_person);
+    s.at(*s.now + 1);
+    st = pub::statusJson(*L::byId(h.link.id));
+    EXPECT_EQ(st.at("state"), "current") << st.dump();
+    EXPECT_TRUE(ours(*s.now + 86'400 * 3).empty());
+    EXPECT_TRUE(finding(*s.now + 86'400 * 3).warnings.empty());
+}
+
+// Key rotation re-seals every file without a journal entry: its pass tells the service (ChangeLog::notifyResealed), the
+// vault publishes once after the quiet period and the copy gets the new ciphertext.
+TEST_F(OpaquePublisherDbTest, AKeyRotationIsPublishedOnceThoughNothingIsJournaled) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-rot-one.txt", "OP-PLAINTEXT-MARKER-ROTATION one");
+    write(vaultId, "/op-rot-two.txt", "OP-PLAINTEXT-MARKER-ROTATION two");
+    const auto h = host(vaultId);
+    Service s({h.link.id});
+    s.at(20'000);
+    ASSERT_EQ(generationsOf(h), std::vector<uint64_t>{1});
+    const auto before = objectIdOf(vaultId, "/op-rot-one.txt");
+
+    (void)db::query::fs::ChangeLog::sequence();
+    db::query::fs::ChangeLog::setObserver([svc = s.service](const db::query::fs::Sequenced& q) { svc->noteSequenced(q); });
+    const auto engine = engineOf(vaultId);
+    engine->encryptionManager->prepare_key_rotation();
+    keyBytes.emplace_back(engine->encryptionManager->currentKey().key->bytes().begin(),
+                          engine->encryptionManager->currentKey().key->bytes().end());
+    const auto deps = std::make_shared<const sync::rotation::Deps>(sync::rotation::runtimeDeps(engine));
+    const auto pass = sync::rotation::passDeps(engine, deps, [deps](const std::vector<std::shared_ptr<fs::model::File>>& f) {
+        return sync::rotation::rotateRange(f, 0, f.size(), *deps);
+    });
+    *s.now = 20'100;
+    const auto result = sync::rotation::runPass(pass);
+    ASSERT_EQ(result.status, sync::rotation::PassStatus::Finished);
+    EXPECT_EQ(result.batch.rotated, 2u);
+    EXPECT_EQ(s.service->vaultDue(vaultId), 20'102) << "one publish after the rotation, through the debounce";
+    for (const auto& v : db::query::fs::ChangeLog::sequence().vaults)
+        EXPECT_NE(v.vault_id, vaultId) << "rotation is not journaled";
+
+    s.at(20'102);
+    EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{1, 2}));
+    EXPECT_EQ(s.backend->chains, 2u);
+    const auto after = objectIdOf(vaultId, "/op-rot-one.txt");
+    EXPECT_NE(after, before) << "re-sealed: a new generation of the file";
+    EXPECT_EQ(backing(vaultId, "/op-rot-one.txt"), held(h, after));
+    EXPECT_EQ(pub::statusJson(*L::byId(h.link.id)).at("state"), "current");
+}
+
+// The journal's observer is set only while this server has accepted copies; once the last goes the ws change push
+// with no subscriber returns early again and leaves the journal unsequenced.
+TEST_F(OpaquePublisherDbTest, TheJournalIsSequencedForTheServiceOnlyWhileThereAreCopies) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-watch.txt", "OP-PLAINTEXT-MARKER-WATCH words");
+    const auto h = host(vaultId);
+    Service s({h.link.id});
+    s.service->watchWithoutRunningForTesting();
+    s.at(20'000);
+    ASSERT_TRUE(db::query::fs::ChangeLog::hasObserver());
+    protocols::ws::ChangeNotifier notifier;
+
+    *s.now = 20'050;
+    write(vaultId, "/op-watch.txt", "OP-PLAINTEXT-MARKER-WATCH again");
+    notifier.tick();
+    EXPECT_EQ(s.service->vaultDue(vaultId), 20'052) << "sequenced with no subscriber, for the service";
+
+    sql("UPDATE opaque_link SET state = 'cancelled', finished_at = now() WHERE id = " + std::to_string(h.link.id));
+    s.service->linksChanged();
+    s.at(20'060);
+    EXPECT_FALSE(db::query::fs::ChangeLog::hasObserver()) << "the last copy went";
+    write(vaultId, "/op-watch-two.txt", "OP-PLAINTEXT-MARKER-WATCH another");
+    const auto revision = db::query::fs::ChangeLog::revision();
+    notifier.tick();
+    EXPECT_EQ(db::query::fs::ChangeLog::revision(), revision) << "nobody subscribed, no observer: nothing sequenced";
+    EXPECT_GT(db::query::fs::ChangeLog::sequence().numbered, 0u) << "the change waits for the next sequencer";
+    sql("UPDATE opaque_link SET state = 'linked', finished_at = NULL WHERE id = " + std::to_string(h.link.id));
 }
 
 // ===================================================================================================== the host side

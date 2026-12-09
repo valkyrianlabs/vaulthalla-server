@@ -323,8 +323,9 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
         s.link_id = linkId;
         const auto r = txn.exec("SELECT state, reason, detail, head_generation, retention_sent, reconciled, "
                                 "objects_sent, bytes_sent, EXTRACT(EPOCH FROM published_at)::bigint, "
-                                "EXTRACT(EPOCH FROM not_before)::bigint, incomplete_through FROM opaque_link_publish "
-                                "WHERE link_id = $1",
+                                "EXTRACT(EPOCH FROM not_before)::bigint, incomplete_through, "
+                                "EXTRACT(EPOCH FROM behind_since)::bigint, attempts, "
+                                "EXTRACT(EPOCH FROM next_attempt_at)::bigint FROM opaque_link_publish WHERE link_id = $1",
                                 pqxx::params{linkId});
         if (r.empty()) return s;
         s.state = r[0][0].as<std::string>();
@@ -338,6 +339,9 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
         s.published_at = optTime(r[0][8]);
         s.not_before = optTime(r[0][9]);
         s.incomplete_through = opt<uint64_t>(r[0][10]);
+        s.behind_since = optTime(r[0][11]);
+        s.attempts = r[0][12].as<uint32_t>();
+        s.next_attempt_at = optTime(r[0][13]);
         return s;
     });
 }
@@ -346,22 +350,54 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
     Transactions::exec("OpaqueLinkPublish::save", [&](pqxx::work& txn) {
         const auto detail = s.detail && s.detail->size() > 2000 ? std::optional(s.detail->substr(0, 2000)) : s.detail;
         txn.exec("INSERT INTO opaque_link_publish (link_id, state, reason, detail, head_generation, retention_sent, "
-                 "  reconciled, objects_sent, bytes_sent, published_at, not_before, incomplete_through, updated_at) "
+                 "  reconciled, objects_sent, bytes_sent, published_at, not_before, incomplete_through, behind_since, "
+                 "  updated_at) "
                  "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), to_timestamp($11), $12, "
-                 "  CURRENT_TIMESTAMP) "
+                 "  to_timestamp($13), CURRENT_TIMESTAMP) "
                  "ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason, "
                  "  detail = EXCLUDED.detail, head_generation = EXCLUDED.head_generation, "
                  "  retention_sent = EXCLUDED.retention_sent, reconciled = EXCLUDED.reconciled, "
                  "  objects_sent = EXCLUDED.objects_sent, bytes_sent = EXCLUDED.bytes_sent, "
                  "  published_at = EXCLUDED.published_at, not_before = EXCLUDED.not_before, "
-                 "  incomplete_through = EXCLUDED.incomplete_through, updated_at = CURRENT_TIMESTAMP",
+                 "  incomplete_through = EXCLUDED.incomplete_through, behind_since = EXCLUDED.behind_since, "
+                 "  updated_at = CURRENT_TIMESTAMP",
                  pqxx::params{s.link_id, s.state, s.reason, detail,
                               s.head_generation ? std::optional<int64_t>(*s.head_generation) : std::nullopt,
                               s.retention_sent, s.reconciled, static_cast<int64_t>(s.objects_sent),
                               static_cast<int64_t>(s.bytes_sent),
                               s.published_at ? std::optional<int64_t>(*s.published_at) : std::nullopt,
                               s.not_before ? std::optional<int64_t>(*s.not_before) : std::nullopt,
-                              s.incomplete_through ? std::optional<int64_t>(*s.incomplete_through) : std::nullopt});
+                              s.incomplete_through ? std::optional<int64_t>(*s.incomplete_through) : std::nullopt,
+                              s.behind_since ? std::optional<int64_t>(*s.behind_since) : std::nullopt});
+    });
+}
+
+void OpaqueLinkPublish::schedule(const uint32_t linkId, const uint32_t attempts,
+                                 const std::optional<std::time_t>& nextAttemptAt) {
+    Transactions::exec("OpaqueLinkPublish::schedule", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO opaque_link_publish (link_id, attempts, next_attempt_at) VALUES ($1, $2, to_timestamp($3)) "
+                 "ON CONFLICT (link_id) DO UPDATE SET attempts = EXCLUDED.attempts, "
+                 "  next_attempt_at = EXCLUDED.next_attempt_at, updated_at = CURRENT_TIMESTAMP",
+                 pqxx::params{linkId, static_cast<int64_t>(attempts),
+                              nextAttemptAt ? std::optional<int64_t>(*nextAttemptAt) : std::nullopt});
+    });
+}
+
+std::vector<BehindLink> OpaqueLinkPublish::behindSince(const std::time_t cutoff) {
+    using namespace opaque_chain_query;
+    return Transactions::exec("OpaqueLinkPublish::behindSince", [&](pqxx::work& txn) {
+        std::vector<BehindLink> out;
+        for (const auto r : txn.exec("SELECT p.link_id, l.vault_id, p.state, p.reason, "
+                                     "  EXTRACT(EPOCH FROM COALESCE(p.behind_since, p.updated_at))::bigint "
+                                     "FROM opaque_link_publish p JOIN opaque_link l ON l.id = p.link_id "
+                                     "WHERE l.side = 'core' AND l.state = 'linked' AND l.vault_id IS NOT NULL AND "
+                                     "(p.state = 'failed' OR (p.state IN ('behind', 'publishing') AND "
+                                     "p.behind_since IS NOT NULL AND p.behind_since <= to_timestamp($1))) "
+                                     "ORDER BY COALESCE(p.behind_since, p.updated_at), p.link_id",
+                                     pqxx::params{static_cast<int64_t>(cutoff)}))
+            out.push_back({r[0].as<uint32_t>(), r[1].as<uint32_t>(), r[2].as<std::string>(), opt<std::string>(r[3]),
+                           static_cast<std::time_t>(r[4].as<int64_t>())});
+        return out;
     });
 }
 

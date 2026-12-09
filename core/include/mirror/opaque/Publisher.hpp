@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The opaque publisher (#554 slice E; .claude/context/opaque-mirror.md "The publisher"): brings one opaque link (the
 // core's row of an accepted copy) to the vault's opaque chain (Chain.hpp). For each generation the host lacks, oldest
@@ -44,17 +45,25 @@ inline constexpr std::string_view kCurrent = "current";
 inline constexpr std::string_view kBehind = "behind";
 inline constexpr std::string_view kFailed = "failed";
 
+// behind: retried by the publisher service (PublishService.hpp) with backoff; failed: needs a person, never retried on
+// its own (a manual sync retries it). retried() is the one list.
 inline constexpr std::string_view kHostBusy = "host_busy";                  // behind: until not_before
 inline constexpr std::string_view kLinkDown = "peer_link_down";             // behind
 inline constexpr std::string_view kHostUnreachable = "host_unreachable";    // behind
 inline constexpr std::string_view kContentChanged = "content_changed";      // behind: the head is never sent incomplete
+inline constexpr std::string_view kGenerationRefused = "generation_refused";  // behind: refused again after a re-read
+inline constexpr std::string_view kPublishError = "publish_error";          // behind: this server could not publish
 inline constexpr std::string_view kNothingPublished = "nothing_published";  // never: the chain has no generation
 inline constexpr std::string_view kNotLinked = "opaque_not_linked";         // failed: not an accepted copy
+inline constexpr std::string_view kPeerRevoked = "peer_revoked";            // failed: the link was revoked (either end)
+inline constexpr std::string_view kCopyMissing = "host_copy_missing";       // failed: the host holds no copy for us
 inline constexpr std::string_view kHostDiverged = "host_chain_diverged";    // failed: the host's head is not ours
-inline constexpr std::string_view kGenerationRefused = "generation_refused";  // failed: refused after a re-read
 inline constexpr std::string_view kObjectConflict = "object_conflict";      // failed: an id held with other facts
 inline constexpr std::string_view kHostRefused = "host_refused";            // failed: anything else the host refused
-inline constexpr std::string_view kPublishError = "publish_error";          // failed: this server could not publish
+
+// Whether a stop with this reason is retried (state behind) rather than left for a person (state failed). The chain's
+// opaque_keys_unavailable (no engine or keys loaded yet) is retried; its other refusals are not.
+[[nodiscard]] bool retried(std::string_view reason);
 
 // The object lane to a linked server (tests: a transport that calls the host's handlers in process).
 using LaneFactory = std::function<std::unique_ptr<vh::peer::opaque::Transport>(const vh::peer::Record&)>;
@@ -69,14 +78,26 @@ struct Report {
     uint64_t generations_sent{};
     uint64_t objects_sent{}, bytes_sent{};
     uint64_t objects_deleted{};
+    std::optional<uint64_t> chain_head{};   // the vault's chain head when the delivery ended
 };
 
 // "Sync now": the vault's chain takes a new generation when the vault changed, then the link is brought to its head.
 // Never throws for what the host or the link does: the outcome is the report's state (and the row's). `now` is the
-// clock busy hosts are judged by.
+// clock busy hosts are judged by (and behind_since is stamped with).
 Report publish(const OpaqueLink& link, std::time_t now);
 // The link brought to the chain's head, with no new generation.
 Report deliver(const OpaqueLink& link, std::time_t now);
+
+struct ChainReport {
+    std::optional<uint64_t> head{};      // the chain's head after the call
+    bool fresh{false};                   // a new generation was committed
+    std::optional<std::string> refused{};  // the reason it could not be published (recorded on the links given)
+};
+// The vault's chain takes a new generation when the vault changed (chain::publish). A refusal (chain.hpp's codes, or
+// publish_error) is recorded on each of `links` that is not being delivered right now, as its publish state.
+ChainReport publishChain(uint32_t vaultId, const std::vector<OpaqueLink>& links, std::time_t now);
+// The row marked publishing (behind_since stamped when it was current): a manual sync the service has taken.
+void markPublishing(uint32_t linkId, std::time_t now);
 
 // publish() on a transfer thread of the link service (peer::Transfers::spawn, joined at shutdown), the row marked
 // publishing first; true when it was spawned. False (and nothing done) without a link service, while it is stopping,
@@ -85,8 +106,9 @@ bool publishInBackground(const OpaqueLink& link);
 void setInlineForTesting(bool inlineOnly);
 
 // The status of a core link: {state, reason, detail, generation, chain_generation, published_at, objects_sent,
-// bytes_sent, objects_held, bytes_held, retention, incomplete_through, not_before, history} (`history`:
-// "not_included", always). `incomplete_through`: the newest generation the copy holds that names objects it was not
+// bytes_sent, objects_held, bytes_held, retention, incomplete_through, not_before, next_attempt_at, attempts,
+// behind_since, history} (`history`: "not_included", always; next_attempt_at: when the publisher service tries again,
+// null when nothing is scheduled or the state needs a person). `incomplete_through`: the newest generation the copy holds that names objects it was not
 // sent (a copy that caught up gets intermediate generations whose overwritten content this server no longer had; a file
 // that changed while it was read is left for the next generation); generations after it are whole. Null when every
 // generation the copy retains was sent whole.

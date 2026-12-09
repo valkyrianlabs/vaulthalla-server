@@ -49,8 +49,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .command = "mirror.opaque.offer",
         .description = "Offer one of this server's vaults to a linked server as an opaque copy: the other server will "
                        "hold its ciphertext, sizes, hashes, display name and this server's node id and key "
-                       "fingerprint, never its keys, names or paths. No data flows yet: an accepted offer leaves an "
-                       "empty opaque vault there (mirror.opaque.sync publishes to it). Every precondition refuses with its "
+                       "fingerprint, never its keys, names or paths. An accepted offer leaves an empty opaque vault "
+                       "there, which this server then publishes to (at once and after every change). Every precondition refuses with its "
                        "own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, "
                        "legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), "
                        "peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing "
@@ -115,7 +115,7 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .description = "Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, "
                        "opaque_vault_exists, opaque_no_space, peer_not_linked), then an empty opaque vault is created "
                        "here, its key owner the linked server's node id and checked key fingerprint, and the core is "
-                       "told; the core then publishes to it (mirror.opaque.sync).",
+                       "told; the core then publishes to it (at once and after every change).",
         .payload = {omLinkRef()},
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_offer_not_pending", "opaque_fingerprint_mismatch", "opaque_vault_exists",
@@ -139,8 +139,10 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "objects it names (the vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery "
                        "envelopes); retention reaches it and objects no generation it keeps names are deleted there. "
                        "Only ids, sizes, hashes, numbers and ciphertext cross. What happened is the row's `publish` "
-                       "(current, behind with host_busy, peer_link_down or host_unreachable, failed with a typed "
-                       "reason): a host or link that is down is a state, not an error. It runs in the background: the "
+                       "(current, behind with a retried reason and next_attempt_at, failed with a reason that needs a "
+                       "person): a host or link that is down is a state, not an error. The publisher service does the "
+                       "same after every change; this runs it now (after a publish of the copy already under way, "
+                       "never beside it), skips its backoff and retries a failed copy. It runs in the background: the "
                        "answer is the row with publish.state publishing; mirror.opaque.get shows how it ended. No "
                        "version or snapshot history is sent. The same people as mirror.opaque.offer.",
         .payload = {omLinkRef()},

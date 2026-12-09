@@ -174,6 +174,9 @@ struct PassDeps {
     std::function<BatchResult(const std::vector<FileSP>& files)> rotateAll;
     std::function<void()> reconcile;                                    // optional; throws when it could not
     std::function<void()> finish;
+    // optional: after a pass that re-sealed any file (rotated, or a sidecar promoted), finished or not. The daemon's
+    // tells the journal's observer (db::query::fs::ChangeLog::notifyResealed): the vault's opaque copies follow.
+    std::function<void()> resealed;
 };
 
 enum class PassStatus { Idle, Finished, Incomplete };

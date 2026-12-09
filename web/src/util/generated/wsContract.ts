@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'e849bac919c7adc10ae0d93d8beb0f1510d12f55a38eb3cc2439ba3ebb419229'
+export const WS_CONTRACT_HASH = 'fc07c8e66ead73e590b2103ed6331b6e9f34a339a016004890b809ff4fdf1b3a'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '7e466d170513aee606846aa58ea85ac7033400f2e51f468b70584ad074a05f7d'
+export const WS_MODELS_HASH = '0723dea672ef0fef7d192c8960f7c6b90460e45dbb3bb8cd3e4870b995ce00c2'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1140,6 +1140,9 @@ export interface WsModels {
     retention: number
     incomplete_through: number | null
     not_before: number | null
+    next_attempt_at: number | null
+    attempts: number
+    behind_since: number | null
     history: 'not_included'
   }
   /**
@@ -7046,8 +7049,8 @@ export interface WsContract {
   /**
    * Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists,
    * opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked
-   * server's node id and checked key fingerprint, and the core is told; the core then publishes to it
-   * (mirror.opaque.sync).
+   * server's node id and checked key fingerprint, and the core is told; the core then publishes to it (at
+   * once and after every change).
    */
   'mirror.opaque.accept': {
     payload: { link: number | string }
@@ -7088,8 +7091,8 @@ export interface WsContract {
   /**
    * Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its
    * ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys,
-   * names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there
-   * (mirror.opaque.sync publishes to it). Every precondition refuses with its own code: opaque_not_key_owner,
+   * names or paths. An accepted offer leaves an empty opaque vault there, which this server then publishes to
+   * (at once and after every change). Every precondition refuses with its own code: opaque_not_key_owner,
    * vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, opaque_bucket_only_files
    * (a cache vault: its files may exist only in its bucket), peer_not_linked, peer_link_down,
    * opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a
@@ -7113,10 +7116,12 @@ export interface WsContract {
    * then the accepted copy gets every generation it lacks, oldest first, each after the objects it names (the
    * vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery envelopes); retention reaches it
    * and objects no generation it keeps names are deleted there. Only ids, sizes, hashes, numbers and
-   * ciphertext cross. What happened is the row's `publish` (current, behind with host_busy, peer_link_down or
-   * host_unreachable, failed with a typed reason): a host or link that is down is a state, not an error. It
-   * runs in the background: the answer is the row with publish.state publishing; mirror.opaque.get shows how
-   * it ended. No version or snapshot history is sent. The same people as mirror.opaque.offer.
+   * ciphertext cross. What happened is the row's `publish` (current, behind with a retried reason and
+   * next_attempt_at, failed with a reason that needs a person): a host or link that is down is a state, not
+   * an error. The publisher service does the same after every change; this runs it now (after a publish of
+   * the copy already under way, never beside it), skips its backoff and retries a failed copy. It runs in the
+   * background: the answer is the row with publish.state publishing; mirror.opaque.get shows how it ended. No
+   * version or snapshot history is sent. The same people as mirror.opaque.offer.
    */
   'mirror.opaque.sync': {
     payload: { link: number | string }

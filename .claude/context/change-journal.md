@@ -30,6 +30,13 @@ was an agent's, not Cooper's; this records the reviewed scope).
   A per-vault counter row (the identity_change_log pattern, migration 108) was rejected: every writer would hold it to
   commit, and `add_to_ancestor_dir_stats` locks directory rows before `fs_entry` in the same statement, so a writer
   doing that first and one inserting first could deadlock.
+- **One in-process observer** (`ChangeLog::setObserver`, #554 slice E2): every `sequence()` pass that numbered
+  something hands its `Sequenced` to it, whoever ran the pass, from that thread, after its transactions. The opaque
+  copies' publisher service sets it while this server has accepted copies (`.claude/context/opaque-mirror.md` "The
+  publisher service"); it must not block. `ChangeLog::notifyResealed(vault)` hands it a pass naming a vault whose
+  ciphertext was re-sealed without a journal entry (key rotation, sidecar recovery, the at-rest repair); nothing is
+  written and no client is told. With nothing pending a pass is one statement (the revision row and an `EXISTS` on
+  the pending partial index).
 - **Resets** are `kind = 'reset'` rows with `vault_id`/`user_id` (NULL = every vault / everyone), logged by triggers on
   the authorization rows that decide filesystem Lookup: `vault_role_assignments` (its vault; the user, or everyone
   for a group), `vault_permission_overrides` (the assignment's), `vault_role` updates (every vault using it),
@@ -82,7 +89,8 @@ replication log ignores it, the journal still records it for the mirror's own cl
 - Service `FsChangeNotifier` (runtime::Manager, started before ProtocolService): while any session is subscribed it
   calls `ChangeLog::sequence()` every 250 ms (a read-only `EXISTS` on the pending index when nothing is pending; no
   row lock, no WAL) and turns what was numbered into per-vault news, so writes from any path, psql included, are
-  pushed. With no subscriber it does nothing.
+  pushed. With no subscriber it does nothing, unless the journal has an observer (above): then it sequences on the
+  same schedule so the observer hears of every write.
 - Event: `{"command": "fs.changed", "data": {"vault_id", "revision"}}`, no requestId. It only says "ask again":
   the client calls `fs.changes.list` from its cursor. Resets are pushed too (the vault, or all of the account's
   vaults), so a client learns its cursor expired.

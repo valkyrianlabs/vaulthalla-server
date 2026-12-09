@@ -55,10 +55,12 @@ std::vector<WsModel> opaqueVaultModels() {
         "statusJson). The copy holds the vault's current files only: version and snapshot history are not sent, and a "
         "generation is restorable in full from the copy only past incomplete_through.",
         {str("state").oneOf({"never", "publishing", "current", "behind", "failed"})
-             .desc("never: nothing published yet; behind: the copy lacks generations (reason says why: host_busy, "
-                   "peer_link_down, host_unreachable, content_changed); failed: a typed reason a retry alone won't change."),
-         str("reason").nullable().desc("The typed reason (legacy_content, opaque_bucket_only_files, "
-                                       "host_chain_diverged, generation_refused, object_conflict, ...)."),
+             .desc("never: nothing published yet; behind: the copy lacks generations and the publisher service "
+                   "tries again at next_attempt_at (reason says why: host_busy, peer_link_down, host_unreachable, "
+                   "content_changed, generation_refused, publish_error); failed: a typed reason that needs a person, "
+                   "not retried until a manual sync."),
+         str("reason").nullable().desc("The typed reason (legacy_content, opaque_bucket_only_files, peer_revoked, "
+                                       "host_copy_missing, host_chain_diverged, object_conflict, ...)."),
          str("detail").nullable(),
          integer("generation").nullable().desc("The last manifest generation the copy holds."),
          integer("chain_generation").nullable().desc("The vault's newest opaque manifest generation."),
@@ -72,6 +74,13 @@ std::vector<WsModel> opaqueVaultModels() {
              "not at all). Generations after it are restorable in full from the copy; null when every generation it "
              "retains was sent whole."),
          integer("not_before").nullable().desc("A busy copy is not asked again before this time."),
+         integer("next_attempt_at").nullable().desc(
+             "behind: when the publisher service tries again (exponential backoff, never before not_before); null "
+             "otherwise."),
+         uinteger("attempts").desc("Failed attempts in a row since the copy was last current."),
+         integer("behind_since").nullable().desc(
+             "When the copy stopped being current (null while current or never published); a day of it raises the "
+             "health finding system.storage.opaque_copy_behind."),
          str("history").oneOf({"not_included"}).desc("Version and snapshot history: never sent in this version.")}));
 
     out.push_back(model("OpaqueMirrorLink",

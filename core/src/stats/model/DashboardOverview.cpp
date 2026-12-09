@@ -595,6 +595,10 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     }
     addOpaqueVaultFigures(card, stats);
     addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
+    addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
+                                         static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
+                                         static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                                                      kOpaqueCopyBehindAfter).count())));
 
     return card;
 }
@@ -1349,6 +1353,31 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
                               "vaults");
     card.severity = "error";
+}
+
+void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {
+    if (links.empty()) return;
+    const auto listOf = [](const std::vector<const vh::db::query::mirror::BehindLink*>& some, const bool reasons) {
+        std::string list;
+        for (std::size_t i = 0; i < some.size(); ++i)
+            list += (i == 0 ? "" : i + 1 == some.size() ? " and " : ", ") + std::string("vault ") +
+                    std::to_string(some[i]->vault_id) + " (link " + std::to_string(some[i]->link_id) +
+                    (reasons ? ", " + some[i]->reason.value_or("unknown") : std::string()) + ")";
+        return (some.size() == 1 ? "The opaque copy of " : "The opaque copies of ") + list;
+    };
+    std::vector<const vh::db::query::mirror::BehindLink*> failed, behind;
+    for (const auto& l : links) (l.state == "failed" ? failed : behind).push_back(&l);
+    std::string message;
+    if (!failed.empty())
+        message = listOf(failed, true) + (failed.size() == 1 ? " has failed and is" : " have failed and are") +
+                  " not retried until someone fixes the cause and syncs it (vh mirror opaque sync).";
+    if (!behind.empty())
+        message += (message.empty() ? "" : " ") + listOf(behind, false) + (behind.size() == 1 ? " has" : " have") +
+                   " not been current for more than a day; publishing is retried.";
+    const auto severity = failed.empty() ? "warning" : "error";
+    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_behind", severity, message, "vaults");
+    if (!failed.empty()) card.severity = "error";
+    else if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
 
 void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s3::pricing::ManagedPriceBotStatus& bot) {

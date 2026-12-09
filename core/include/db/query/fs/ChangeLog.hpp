@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,8 +67,21 @@ public:
     // Rows per sequencing transaction; a pass loops until nothing is pending.
     static constexpr uint64_t kSequenceBatch = 10'000;
 
-    // Numbers every committed unnumbered change (in batches) and returns what it handed out.
+    // Numbers every committed unnumbered change (in batches) and returns what it handed out. Whatever numbered
+    // something is also handed to the observer below, from the thread that sequenced, after its transactions.
     static Sequenced sequence();
+
+    // One in-process observer of every sequencing pass that numbered something, whoever ran it (the ws change push,
+    // the janitor, fs.changes.list): the opaque copies' publisher wakes on it (mirror/opaque/PublishService.hpp). It must
+    // not block. While one is set the ws change push sequences even with no session subscribed. Empty clears it.
+    using Observer = std::function<void(const Sequenced&)>;
+    static void setObserver(Observer observer);
+    [[nodiscard]] static bool hasObserver();
+    // A vault's stored ciphertext was re-sealed without a journal entry (key rotation re-encrypts under a new key
+    // version, sidecar recovery promotes such a re-seal, the at-rest repair seals plaintext left by old builds: the
+    // plaintext did not change, so nothing is journaled and no client is told). The observer alone hears of it, as a
+    // pass that names the vault at revision 0. Nothing is written.
+    static void notifyResealed(uint32_t vaultId);
 
     // The last revision handed out.
     [[nodiscard]] static uint64_t revision();

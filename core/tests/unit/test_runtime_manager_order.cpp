@@ -40,6 +40,12 @@ TEST(RuntimeManagerOrderTest, StartOrderIsExplicitAndDependencyAware) {
     // Purges run against the storage the FUSE service and sync controller already hold (#162).
     EXPECT_LT(indexOf(names, "SyncController"), indexOf(names, "VaultRetentionService"));
     EXPECT_NE(indexOf(vh::runtime::Manager::serviceStopOrder(true), "VaultRetentionService"), -1);
+    // The opaque copies' publisher runs its jobs on the link service's transfer threads (#554 slice E2): it starts after
+    // PeerLinks and stops before it.
+    EXPECT_LT(indexOf(names, "PeerLinks"), indexOf(names, "OpaqueCopyPublisher"));
+    const auto stop = vh::runtime::Manager::serviceStopOrder(true);
+    EXPECT_NE(indexOf(stop, "OpaqueCopyPublisher"), -1);
+    EXPECT_LT(indexOf(stop, "OpaqueCopyPublisher"), indexOf(stop, "PeerLinks"));
 }
 
 TEST(RuntimeManagerOrderTest, TestModeOrderOmitsShellServerWhenRequested) {

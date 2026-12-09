@@ -100,6 +100,20 @@ struct LinkPublish {
     bool reconciled{false};
     uint64_t objects_sent{}, bytes_sent{};
     std::optional<std::time_t> published_at{}, not_before{};
+    // When the copy stopped being current and has not been since (migration 188; nullopt while current or never).
+    // save() writes it; the retry schedule below is the service's alone (schedule()).
+    std::optional<std::time_t> behind_since{};
+    uint32_t attempts{};                          // failed attempts in a row (read only here)
+    std::optional<std::time_t> next_attempt_at{}; // when the service tries again (read only here)
+};
+
+// A linked copy that has been behind (or failed) since before a cutoff (the health finding).
+struct BehindLink {
+    uint32_t link_id{};
+    uint32_t vault_id{};
+    std::string state{};
+    std::optional<std::string> reason{};
+    std::time_t behind_since{};
 };
 
 struct LinkObject {
@@ -114,7 +128,13 @@ struct LinkObject {
 class OpaqueLinkPublish {
 public:
     [[nodiscard]] static LinkPublish get(uint32_t linkId);
+    // Everything but the retry schedule (attempts, next_attempt_at), which only schedule() writes.
     static void save(const LinkPublish& state);
+    // The publisher service's retry schedule for a link (its row created when it has none).
+    static void schedule(uint32_t linkId, uint32_t attempts, const std::optional<std::time_t>& nextAttemptAt);
+    // Accepted copies on this server's core side that need attention: every failed one (a reason that needs a person),
+    // and those behind or publishing since at or before `cutoff`; oldest first.
+    [[nodiscard]] static std::vector<BehindLink> behindSince(std::time_t cutoff);
     [[nodiscard]] static std::optional<LinkObject> object(uint32_t linkId, const ObjectId& id);
     // Recorded before the bytes are sent (held false), so a retry resends with the same sequence number.
     static void intend(uint32_t linkId, const LinkObject& object);

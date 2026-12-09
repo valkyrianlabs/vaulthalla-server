@@ -28,7 +28,8 @@ vh mirror detach <vault>                       # keep a copy as a standalone vau
 
 When the core is gone for good, `vh mirror takeover` makes the copy the core; `vh mirror relink` mirrors a vault again
 with a server that still holds it and resolves how the two trees drifted. `vh mirror opaque` offers a vault to a linked
-server as an opaque copy, ciphertext only, and `vh mirror opaque sync` publishes the vault to it.
+server as an opaque copy, ciphertext only; the vault is published to it after every change, and `vh mirror opaque sync`
+publishes at once.
 
 The guide: [Mirroring A Vault](/mirroring/mirroring-a-vault), and [Mirror States And Recovery](/mirroring/states-and-recovery)
 for what each state means and the way out.
@@ -279,12 +280,12 @@ names or paths. This server stays the vault's key owner. The vault's owner, a su
 roles offers it; a super admin on the other server accepts or declines. Nothing accepts an opaque copy on its own.
 
 :::callout[What this release sends]{variant="warning"}
-An accepted copy gets the vault's current files when it is synced: each file's encrypted content exactly as this
-server stores it, the encrypted manifest that describes the vault (generations numbered by this server), and the
-recovery envelopes that wrap the vault's keys to its recovery recipients, exactly as an encrypted bucket holds them.
-Version and snapshot history are not sent. Publishing runs when you sync (`vh mirror opaque sync`, or Sync now in the
-console); an accepted copy can't be removed from this command yet. Both servers must run this release
-(`opaque_not_supported` otherwise).
+An accepted copy gets the vault's current files: each file's encrypted content exactly as this server stores it, the
+encrypted manifest that describes the vault (generations numbered by this server), and the recovery envelopes that
+wrap the vault's keys to its recovery recipients, exactly as an encrypted bucket holds them. Version and snapshot
+history are not sent. Publishing runs in the background a few seconds after the vault changes (and when the server
+starts, for a copy that is behind); `vh mirror opaque sync`, or Sync now in the console, runs it at once. An accepted
+copy can't be removed from this command yet. Both servers must run this release (`opaque_not_supported` otherwise).
 :::
 
 ```bash
@@ -304,7 +305,7 @@ offered a keyed mirror of it too (`opaque_already_held`).
 | --- | --- | --- | --- | --- |
 | `offer` | `<vault>` |  | write | Offer one of this server's vaults to a linked server as an opaque copy: it will hold the vault's ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. |
 | `cancel` | `<link>` |  | destructive | On the core: end an opaque copy offer the other server has not accepted yet; it goes there too once that server is told. |
-| `info` | `<vault>` | `status, show` | read | Show one vault's opaque copies on this server, its core: every offer and link, its state, what it states the other server holds, and for an accepted copy how publishing goes (never published, publishing, current, behind or failed with the reason; the last generation sent and when; objects and bytes sent). |
+| `info` | `<vault>` | `status, show` | read | Show one vault's opaque copies on this server, its core: every offer and link, its state, what it states the other server holds, and for an accepted copy how publishing goes (never published, publishing, current, behind or failed with the reason; the last generation sent and when; objects and bytes sent; when a copy that is behind is tried again, or that a failed one waits on a person). |
 | `sync` | `<link>` | `publish` | write | Sync now, on the core: the vault's encrypted manifest takes a new generation when the vault changed, then the accepted copy gets every generation it lacks, each after the objects it names (the vault's encrypted files as they are at rest, manifest segments, recovery envelopes wrapped to the vault's recovery recipients). |
 | `list` |  | `ls` | read | List every opaque copy offer and link on this server: the ones it made as a vault's core and the ones linked servers made it, finished ones included. |
 | `pending` |  | `offers` | read | List the opaque copies linked servers offer this server that wait for a super admin: who offers it, its display name, size and the boundary it states. |
@@ -362,12 +363,24 @@ sizes, hashes, generation numbers and ciphertext cross: no file or folder names,
 
 The outcome is the copy's publish state, which `info` shows: `current`; `behind` when the link is down
 (`peer_link_down`), the server did not answer (`host_unreachable`), the copy is being dumped there (`host_busy`: it is
-not asked again before the time it named) or a file changed while it was sent (`content_changed`: the newest generation
-is only ever sent whole; sync again); `failed` with a reason such as `legacy_content`,
-`opaque_bucket_only_files` or `host_chain_diverged` (the copy holds a manifest generation this server did not
-publish). A copy that is behind gets the generations it missed, in order, at the next sync. An in-between generation
-whose files have been overwritten here since is sent without their old content; `info` then says from which generation
-on the copy is restorable in full.
+not asked again before the time it named), a file changed while it was sent (`content_changed`: the newest generation
+is only ever sent whole), the server refused a generation again after this server re-read its head
+(`generation_refused`) or this server could not publish (`publish_error`); `failed` with a reason that needs a person,
+such as `legacy_content`, `opaque_bucket_only_files`, `peer_revoked` (the link was revoked), `host_copy_missing` (the
+other server no longer holds the copy) or `host_chain_diverged` (the copy holds a manifest generation this server did
+not publish). A copy that is behind gets the generations it missed, in order. An in-between generation whose files have
+been overwritten here since is sent without their old content; `info` then says from which generation on the copy is
+restorable in full.
+
+In the background, the publisher service (`OpaqueCopyPublisher` in `vh status`) publishes a vault 2 seconds after its
+last change, at most 30 seconds after the first of a burst. A copy that is `behind` is tried again after 30 seconds,
+then twice as long each time up to 15 minutes (up to a quarter less, at random), never before a busy copy's retry time;
+`content_changed` is published again within seconds at first. `info` shows the next attempt and how many failed in a
+row; a success starts over. When the other server's link comes back up, a copy that is `behind` because the link was
+down or the server did not answer is tried at once (once per scheduled attempt). A `failed` copy is not retried until
+you fix the cause and run `vh mirror opaque sync`, which also skips the wait of one that is `behind`. A key rotation is
+published like a change. The health finding `system.storage.opaque_copy_behind` (`vh health`) is an error as soon as a
+copy has failed, and a warning for a copy that has not been current for more than a day while it is retried.
 
 ::docs-table[vh mirror opaque sync]{kind="options" from="cli:mirror opaque sync" complete}
 | Option | Aliases | Type | Default | Summary |
@@ -397,7 +410,7 @@ on the copy is restorable in full.
 ::usage[vh mirror opaque accept <link> [--json]]
 
 The new opaque vault's key owner is the linked server the offer came over, by its record here; it shows in
-`vh vault opaque list`. It is empty until the key owner syncs it (`vh mirror opaque sync`).
+`vh vault opaque list`. It is empty until the key owner publishes to it, which starts at once.
 
 ::docs-table[vh mirror opaque accept]{kind="options" from="cli:mirror opaque accept" complete}
 | Option | Aliases | Type | Default | Summary |
