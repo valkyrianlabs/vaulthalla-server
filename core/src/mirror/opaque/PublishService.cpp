@@ -157,7 +157,7 @@ void PublishService::noteChanged(const uint32_t vaultId) {
         const auto it = vaults_.find(vaultId);
         if (it == vaults_.end()) return;
         auto& v = it->second;
-        const auto quiet = now + policy_.quiet.count();
+        const std::time_t quiet = now + static_cast<std::time_t>(policy_.quiet.count());
         if (!v.due) {
             v.cap = now + policy_.max_delay.count();
             v.due = quiet;
@@ -453,7 +453,8 @@ void PublishService::chainEnded(const uint32_t vaultId, const PublishChain& outc
                 } else {
                     l.state = std::string(publisher::kBehind);
                     ++l.attempts;
-                    const auto next = now + backoff(policy_, l.attempts, random_()).count();
+                    const std::time_t next =
+                        now + static_cast<std::time_t>(backoff(policy_, l.attempts, random_()).count());
                     retry = retry ? std::min(*retry, next) : next;
                     l.due.reset();
                     writes.emplace_back(id, l.attempts, next);
