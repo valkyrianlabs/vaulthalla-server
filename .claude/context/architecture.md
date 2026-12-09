@@ -2542,7 +2542,8 @@ stage "Copy And Delete")
 - Invariant: never trust unsigned or unverified price artifacts. Estimates are awareness, not enforcement: an unavailable
   one never blocks work no budget covers, while a configured `enforce` budget refuses work it cannot price
   (`priceBudgetEstimateIssue` + `priceBudgetIssueBlocks`), so a missing catalog never fails open; `report`/`warn` only
-  warn. Unknown costs are null, never 0.
+  warn. Unknown costs are null, never 0. Every budget policy requires a verified catalog, with no per-policy
+  opt-out (#565, migration 191); estimates keep `catalog_verified` as a stated fact.
 
 **S3 cost safety** (sync + S3 gateway + remote-only reads)
 - Request budgets (LIST/HEAD/GET/PUT/COPY/DELETE/bytes) and price budgets (`off|report|warn|enforce`,

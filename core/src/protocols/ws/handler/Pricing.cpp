@@ -126,7 +126,6 @@ vh::ops::pricing::PolicySpec specFromPayload(const json& payload) {
         .max_daily_cost = optionalStringPayload(payload, "max_daily_cost"),
         .max_monthly_cost = optionalStringPayload(payload, "max_monthly_cost")
     };
-    if (payload.contains("require_verified_catalog")) spec.require_verified_catalog = payload.at("require_verified_catalog").get<bool>();
     if (payload.contains("allow_stale_catalog")) spec.allow_stale_catalog = payload.at("allow_stale_catalog").get<bool>();
     if (payload.contains("max_catalog_age_seconds") && !payload.at("max_catalog_age_seconds").is_null())
         spec.max_catalog_age_seconds = payload.at("max_catalog_age_seconds").get<std::int64_t>();

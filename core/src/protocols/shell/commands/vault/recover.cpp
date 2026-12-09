@@ -4,7 +4,8 @@
 // instead (ops::cloud_restore), as an export the same restore proves; --from-cloud without --api-key restores a vault
 // kept in managed storage, reading its bucket with a key of this server's own (ops::cloud_storage::keyForRestore).
 // With --from-copy <link> or --from-dump <archive> the vault comes back from its opaque copy as a local vault (#554
-// slice F, ops::vault_recover Request::opaque); the dump arrives as a put transfer beside the attached material.
+// slice F, ops::vault_recover Request::opaque); the dump arrives as a put transfer beside the attached material. With
+// --from-held <copy> a kept copy this server holds is claimed in place (#554, Request::Opaque::held).
 
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/ClientInput.hpp"
@@ -25,7 +26,9 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <thread>
 #include <variant>
@@ -97,10 +100,17 @@ std::string text(const recover_ops::Result& r) {
                            s->unrecoverable, s->skipped_remote, s->deferred, s->failed);
     if (j.contains("opaque")) {
         const auto& o = j["opaque"];
-        out += fmt::format("  source: {} of the opaque copy{}, manifest generation {} (the copy retains {} to {})\n",
-                           o.value("source", "") == "dump" ? "a dump" : "the link",
-                           o["link"].is_string() ? " " + o["link"].get<std::string>() : "", o.value("generation", 0),
-                           o.value("oldest_retained", 0), o.value("head", 0));
+        const auto source = o.value("source", "");
+        if (source == "held")
+            out += fmt::format("  source: the opaque copy held here (opaque vault {}), manifest generation {} (the copy "
+                               "retains {} to {})\n",
+                               o.value("opaque_vault", 0), o.value("generation", 0), o.value("oldest_retained", 0),
+                               o.value("head", 0));
+        else
+            out += fmt::format("  source: {} of the opaque copy{}, manifest generation {} (the copy retains {} to {})\n",
+                               source == "dump" ? "a dump" : "the link",
+                               o["link"].is_string() ? " " + o["link"].get<std::string>() : "",
+                               o.value("generation", 0), o.value("oldest_retained", 0), o.value("head", 0));
         if (o["missing"].value("count", 0) > 0)
             out += fmt::format("  {} file(s) whose content the copy does not hold (nothing was restored)\n",
                                o["missing"].value("count", 0));
@@ -109,6 +119,16 @@ std::string text(const recover_ops::Result& r) {
                                j["restored"].value("files", 0), j["restored"].value("empty_files", 0),
                                j["restored"].value("folders", 0), j["restored"].value("plaintext_bytes", 0));
         out += "  version history is not included in an opaque copy\n";
+        if (o.contains("claimed"))
+            out += fmt::format("  claimed: opaque vault {} ({} object(s), {} manifest generation(s), {} byte(s)) is no "
+                               "longer held as an opaque copy\n",
+                               o.value("opaque_vault", 0), o["claimed"].value("objects", 0),
+                               o["claimed"].value("generations", 0), o["claimed"].value("bytes", 0));
+        if (o.contains("key_holder")) {
+            auto sentence = o["key_holder"].get<std::string>();
+            if (!sentence.empty()) sentence[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(sentence[0])));
+            out += "  " + sentence + ".\n";
+        }
     }
     if (r.note) out += "  " + *r.note + "\n";
     return out;
@@ -269,12 +289,25 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
     recover_ops::Request req;
     const auto fromCopy = optVal(call, "from-copy");
     const bool fromDump = hasFlag(call, "from-dump") || optVal(call, "from-dump").has_value();
-    if (fromCopy || fromDump) {
+    const auto fromHeld = optVal(call, "from-held");
+    if (fromCopy || fromDump || fromHeld) {
         if (join) return invalid(std::string(ERR) + ": an opaque copy is restored, never joined");
         if (fromCloud) return invalid(std::string(ERR) + ": --from-cloud reads a bucket; a copy takes --kit/--export");
-        if (fromCopy && fromDump) return invalid(std::string(ERR) + ": --from-copy and --from-dump can't be combined");
+        if ((fromCopy ? 1 : 0) + (fromDump ? 1 : 0) + (fromHeld ? 1 : 0) > 1)
+            return invalid(std::string(ERR) + ": --from-copy, --from-dump and --from-held can't be combined");
         req.opaque.emplace();
         if (fromCopy) req.opaque->link = *fromCopy;
+        if (fromHeld) {
+            try {
+                std::size_t used = 0;
+                const auto n = std::stoull(*fromHeld, &used);
+                if (used != fromHeld->size() || n == 0 || n > UINT32_MAX) throw std::invalid_argument("not an id");
+                req.opaque->held = static_cast<uint32_t>(n);
+            } catch (const std::exception&) {
+                return invalid(std::string(ERR) + ": --from-held is the opaque vault's number here (vh vault opaque "
+                                                  "list)");
+            }
+        }
         if (const auto g = optVal(call, "generation")) {
             try {
                 std::size_t used = 0;
@@ -287,7 +320,7 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         }
     } else if (optVal(call, "generation")) {
         return invalid(std::string(ERR) + ": --generation chooses a generation of an opaque copy (--from-copy, "
-                                          "--from-dump)");
+                                          "--from-dump, --from-held)");
     }
     try {
         const auto keyId = apiKeyIdFromOption(call);
@@ -296,8 +329,8 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         if (keyId) req.api_key_id = *keyId;
         req.bucket = optVal(call, "bucket").value_or("");
         if (keyId && req.opaque)
-            return invalid(std::string(ERR) + ": --api-key and --bucket name a bucket; a copy is read from its link or "
-                                              "its dump");
+            return invalid(std::string(ERR) + ": --api-key and --bucket name a bucket; a copy is read from its link, "
+                                              "its dump or this server's store");
         if (keyId && req.bucket.empty()) return invalid(std::string(ERR) + ": --bucket is required with --api-key");
         if (!keyId && !req.bucket.empty() && !req.opaque)
             return invalid(std::string(ERR) + ": --bucket names a bucket of your own storage, with its --api-key");
@@ -315,7 +348,8 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
     }
     const bool json = hasFlag(call, usage->resolveFlag("json_output")->aliases);
     const auto channel = AgentCallScope::active() ? keys_ops::Channel::Agent : keys_ops::Channel::Cli;
-    // --from-copy / --from-dump (#554 slice F): the vault comes back from its opaque copy as a local vault here.
+    // --from-copy / --from-dump (#554 slice F) / --from-held (#554): the vault comes back from its opaque copy as a
+    // local vault here.
     if (req.opaque) {
         try {
             recover_ops::authorizeOpaque(call.user, req, channel);
@@ -325,7 +359,7 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         } catch (const ops::Error& e) {
             return invalid(std::string(ERR) + ": " + e.what());
         }
-        if (!req.opaque->link) {
+        if (!req.opaque->link && !req.opaque->held) {
             auto received = receiveDump(call);
             if (auto* stop = std::get_if<CommandResult>(&received)) return std::move(*stop);
             req.opaque->source = std::move(std::get<std::shared_ptr<vh::mirror::opaque::recover::Source>>(received));

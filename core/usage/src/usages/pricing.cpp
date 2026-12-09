@@ -19,7 +19,6 @@ static const auto maxRunOpt = Optional::ManyToOne("max_run", "Maximum per-run bu
 static const auto maxDailyOpt = Optional::ManyToOne("max_daily", "Maximum daily budget-safe S3 cost", {"max-daily"}, "amount");
 static const auto maxMonthlyOpt = Optional::ManyToOne("max_monthly", "Maximum monthly budget-safe S3 cost", {"max-monthly"}, "amount");
 static const auto allowStaleFlag = Flag::WithAliases("allow_stale_catalog", "Allow stale verified pricing catalog cache", {"allow-stale-catalog"});
-static const auto noRequireVerifiedFlag = Flag::WithAliases("no_require_verified_catalog", "Do not require a strictly verified pricing catalog", {"no-require-verified-catalog"});
 static const auto maxCatalogAgeOpt = Optional::ManyToOne("max_catalog_age", "Maximum stale catalog age in seconds", {"max-catalog-age"}, "seconds");
 static const auto limitOpt = Optional::ManyToOne("limit", "Limit ledger rows", {"limit", "n"}, "limit");
 
@@ -38,7 +37,7 @@ static std::shared_ptr<CommandUsage> budgetSetGlobal(const std::weak_ptr<Command
     cmd->effect = CommandEffect::Write;
     cmd->description = "Set the global S3 price budget policy.";
     cmd->optional = {modeOpt, currencyOpt, maxRunOpt, maxDailyOpt, maxMonthlyOpt, maxCatalogAgeOpt};
-    cmd->optional_flags = {allowStaleFlag, noRequireVerifiedFlag};
+    cmd->optional_flags = {allowStaleFlag};
     cmd->examples = {{"vh pricing budget set-global --mode warn --max-monthly 100 --currency USD", "Warn when the combined S3 monthly budget would exceed 100 USD."}};
     return cmd;
 }
@@ -50,7 +49,7 @@ static std::shared_ptr<CommandUsage> budgetSetProvider(const std::weak_ptr<Comma
     cmd->description = "Set a provider-scoped S3 price budget policy.";
     cmd->positionals = {providerPos};
     cmd->optional = {modeOpt, currencyOpt, maxRunOpt, maxDailyOpt, maxMonthlyOpt, maxCatalogAgeOpt};
-    cmd->optional_flags = {allowStaleFlag, noRequireVerifiedFlag};
+    cmd->optional_flags = {allowStaleFlag};
     cmd->examples = {{"vh pricing budget set-provider cloudflare-r2 --mode enforce --max-monthly 25 --max-run 5", "Enforce Cloudflare R2 S3 price budgets."}};
     return cmd;
 }
@@ -62,7 +61,7 @@ static std::shared_ptr<CommandUsage> budgetSetVault(const std::weak_ptr<CommandU
     cmd->description = "Set a vault-scoped S3 price budget policy.";
     cmd->positionals = {vaultPos};
     cmd->optional = {modeOpt, currencyOpt, maxRunOpt, maxDailyOpt, maxMonthlyOpt, maxCatalogAgeOpt};
-    cmd->optional_flags = {allowStaleFlag, noRequireVerifiedFlag};
+    cmd->optional_flags = {allowStaleFlag};
     cmd->examples = {{"vh pricing budget set-vault 42 --mode enforce --max-run 1 --max-monthly 10", "Enforce S3 price budgets for vault 42."}};
     return cmd;
 }

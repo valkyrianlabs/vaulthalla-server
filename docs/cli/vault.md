@@ -205,6 +205,18 @@ vh vault recover --from-copy <link> --kit <kit> [--generation <n>] [--into <name
 vh vault recover --from-dump <archive> --kit <kit> [--generation <n>] [--into <name>] [--dry-run]
 ```
 
+On the server that holds a kept copy, `--from-held <copy>` claims it in place, with no dump to carry: `<copy>` is the
+opaque vault's number there, as `vh vault opaque list` shows it. Only a copy whose link has ended can be claimed (its
+owner ended it keeping the copy, or the two servers were unlinked); a copy still in use by its owner is refused with
+`opaque_copy_in_use`, and one being dumped with `opaque_vault_busy`. The same recovery runs, reading the copy straight
+from this server's store, and the freshness is unverified as for a dump. Once the vault is written the opaque copy is
+gone; a claim that fails at any point leaves the copy exactly as it was, to claim again, dump or remove. Super admins
+only, never an agent. A claim makes this server hold the vault's keys: you give them to it with the claim.
+
+```bash
+vh vault recover --from-held <copy> --kit <kit> [--generation <n>] [--into <name>] [--dry-run]
+```
+
 The offline tool `vh-recovery` creates and maintains the kit on your own computer:
 
 ```bash
@@ -227,6 +239,7 @@ vh-recovery kit show kit.json
 | `--confirm-name` |  | `name` |  | The vault's name, confirming a salvage without a terminal. |
 | `--from-copy` |  | `link` |  | Instead of a bucket: the vault's opaque copy, read over the link (the copy's id or uid, as `vh mirror opaque list` shows it). |
 | `--from-dump` |  | `archive` |  | Instead of a bucket: a dump of the vault's opaque copy (`vh vault opaque dump` on the server holding it). Read on your side and streamed. |
+| `--from-held` |  | `copy` |  | Instead of a bucket: claim a kept opaque copy this server holds (its opaque vault number, as `vh vault opaque list` shows it); its link must have ended. |
 | `--generation` |  | `number` |  | With an opaque copy: the manifest generation to restore (default: the copy's head, always whole). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |

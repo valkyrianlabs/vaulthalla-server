@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto/id/ObjectUid.hpp"
+#include "db/Fwd.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Opaque copies, the database side (migration 186; .claude/context/opaque-mirror.md): the offers and links each server
@@ -103,6 +105,13 @@ public:
     static std::size_t dropNotices(uint32_t peerId);
     // Offers not answered by expires_at (offered, pending) become `expired`, the other server to be told.
     static std::vector<OpaqueLink> expire();
+    // Claiming a kept copy (#554, mirror/opaque/Recover.hpp), inside the caller's transaction (the one that removes
+    // the copy's opaque vault and writes the recovered vault's rows): the host rows naming the opaque vault `vaultId`,
+    // locked (FOR UPDATE) so no transition crosses the claim; then its `ended` rows settled as `removed` with
+    // `reason`, the copy removed, nobody to tell. Returns the ids settled.
+    [[nodiscard]] static std::vector<OpaqueLink> hostRowsLocked(pqxx::transaction_base& txn, uint32_t vaultId);
+    static std::vector<uint32_t> settleClaimed(pqxx::transaction_base& txn, uint32_t vaultId, std::string_view reason,
+                                               std::optional<uint32_t> decidedBy);
     // Finished rows older than `age` with nothing left to tell. Returns how many went. A host's `ended` row stays: the
     // ciphertext it describes is still here, until its operator removes it.
     static std::size_t sweepFinished(std::chrono::seconds age);

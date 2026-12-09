@@ -1,4 +1,4 @@
-# Opaque copies: the offer handshake, the object lane, the publisher, recovery and teardown (#554 slices B+C, D, E, E2, F and G1, epic #552)
+# Opaque copies: the offer handshake, the object lane, the publisher, recovery, teardown and the claim (#554 slices B+C, D, E, E2, F and G1, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
@@ -434,6 +434,55 @@ generation, not file uid): the recovery checks content against the manifest itse
   recovered vault starts a new opaque chain: it is not bound back to the link (re-binding and adoption are slice G).
   Version history is not in a copy. One recovery from a copy at a time per process.
 
+### Claiming a kept copy (`--from-held`, `Request::Opaque::held`)
+
+The host's own way to turn a kept copy into a vault, without a dump: a super admin of the holding server (a person:
+`peer_policy::requirePerson`, as for the link source; plus `requireKeyMaterialAccess`) with the kit or export restores
+the closed copy in place. Decided by the product owner 2026-12-09; nothing beyond it (no re-attach to another server, no
+claim over the link).
+- **Which copies** (`recover::requireClaimable`, typed `opaque_copy_in_use` naming `vh mirror opaque end --keep-copy`
+  and unlinking): the opaque vault closed and no host row of it `linked` or `pending`: a host row `ended`, or none (a
+  copy left with no open row). Checked before anything, under the `ClaimTurn` again, and in the transaction under the
+  rows' locks.
+- **The third source** (`recover::heldSource`, kind `held`): the store's read-outs (`objects()`, `generations()`,
+  `record()`) and the held files at `objectPath`/`manifestPath`, as the dump reads them (the owner-checked reads refuse a
+  closed vault). Files missing or of another size are damaged. Staging hard-links each held file (a copy on EXDEV, EPERM,
+  EMLINK, ENOTSUP), then checks its size and BLAKE2b against the record; `prepare` moves the links into the tree, never
+  the held files (no free-space check while linking: `Source::stagesInPlace`). Freshness unverified in the dump's words.
+- **The swap** (comment in `Recover.hpp`, "Claiming a kept copy"; `ops::vault_recover` `recoverFromCopy`):
+  1. `vault::opaque::ClaimTurn` (Store.cpp `Turns::claiming`): refused `opaque_vault_busy` while a dump waits or runs;
+     while held, owner writes, dumps and `remove()` are refused `opaque_vault_busy` at once (never queued behind it);
+  2. staging and the tree (slice F unchanged; fault point `after_staging`);
+  3. `ClaimMarker::write`: `<backing>/.opaque-claim-<random>` (JSON: copy vault id and alias, new vault id and mount
+     point), fsynced with its directory;
+  4. `place` (fault point `after_rename`);
+  5. one transaction, `Recover::apply` with `RecoverInput::in_transaction` (`recover::claimRows`: `lockClosed` (the copy's
+     row lock), `OpaqueLinks::hostRowsLocked` (FOR UPDATE), claimable again, `settleClaimed` (ended -> removed, reason
+     `claimed`, copy `removed`, nobody told), `vault::opaque::removeRows`) then the vault's rows, then `before_commit`
+     (fault point `database`); the uid passes from the copy to the vault in one commit;
+  6. after it: fault point `after_commit`, `vault::opaque::claimed` (gate `retired`, audit `opaque.vault.claim`), then
+     `ClaimMarker::settle` removes the copy's directory and the marker; audit `vault.recover` (source held,
+     opaque_vault, links_settled, objects, generations, bytes).
+  A failure before the commit: `settle` asks the database (the new vault's row), finds nothing committed and removes the
+  placed tree, the copy untouched; a commit whose answer was lost settles as committed and the claim succeeds with a
+  note. A crash anywhere from 3 on leaves the marker: `recover::sweepClaims` runs at start-up (`main.cpp`, before the gate
+  loads) and before every recovery's staging (`Staging::create`): committed -> the copy's directory goes (never one a
+  vault row names) and the gate forgets it; not committed -> the placed tree goes. No migration.
+- **After it:** an ordinary local vault owned as for `--from-dump` (`--owner`, else the caller), a new opaque chain if it
+  is ever offered; the host row reads "claimed" in `vh mirror opaque list` and is no longer a kept copy; the report adds
+  `opaque.opaque_vault`, `opaque.claimed {objects, generations, bytes, links_settled}` and `opaque.key_holder`, the one
+  sentence that this server now holds the vault's keys (CLI output, usage, docs, ws description). Step-up
+  `vault.recover:opaque:held:<id>`. ws `vault.recover` member `opaque_vault` (refusals `opaque_copy_in_use`,
+  `opaque_vault_busy`).
+- Tests (`test_opaque_recover_db.cpp`, the claim at the end): a kept copy claimed (another node: canonical) by content
+  and tree, the copy's rows, directory and gate entry gone, its row settled; a dry run writing nothing; `--generation 1`
+  and a copy with no row; linked refused (open, and closed with its row still linked), not an opaque vault; an incomplete
+  generation and a held file gone from disk refused; an admin who is not a super admin, an agent; a dump running
+  refuses the claim, and removal and a dump are refused while a claim runs; each failure point (`after_staging`,
+  `after_rename`, `database`) leaves the copy byte for byte as it was (record, objects, generations, held files' hashes,
+  directory listing, host row, the backing root's entries) and a retry succeeds; a stop after the commit settled by the
+  next sweep, and a marker that never committed; the CLI with its key-holder sentence; the contract models.
+
 Tests: `OpaqueReplay.*` (DB-free, `test_opaque_replay.cpp`), `OpaqueRecoverDbTest.*` (`test_opaque_recover_db.cpp`, the
 publisher suite's single-database setup: acceptance 2 from a dump after total loss (another node: canonical) and over
 the link (same server: salvage), by every file's content hash and the tree; acceptance 3: an older head, another hash, a
@@ -512,8 +561,8 @@ backend: the row failed, the record kept, nothing sent, the finding at once, a m
 ## Proven on real daemons (`vhh drill opaque`, 2026-12-09)
 
 Two private daemons linked by the real pairing, over the real device listener, TLS 1.3 pin, link service and process
-restarts, plus a third that never linked (`.claude/context/testing.md`, "Opaque copy drill"). It showed, 49 checks in
-about 100 s with 300 files: an offer, its pending row with the boundary and the acceptance; the publisher service
+restarts, plus a third that never linked (`.claude/context/testing.md`, "Opaque copy drill"). It showed, 53 checks in
+about 103 s with 300 files (49 before the claim step): an offer, its pending row with the boundary and the acceptance; the publisher service
 delivering a first copy about 4 s after the offer with no manual sync, the host holding exactly the objects the head
 names (301 contents for 301 non-empty files, none for the empty one, a segment and an envelope) and no file or folder
 name or content marker anywhere in its backing store, database dump or logs; the gate's `opaque_vault` (exit 77) for
@@ -524,16 +573,20 @@ replay check logged on link-up before the delivery); a host rolled back with its
 `host_chain_rolled_back`, nothing sent, the finding and a manual sync still failed; end with remove and a new offer
 published afresh from generation 1; a dump recovered canonically on a server that never linked (the tree by content
 hash); a purge with the copy kept and a salvage recovery over the link on the owner's own server; the host's removal
-(`host_removed`, `opaque_copy_removed`); an unlink leaving the host's copy closed. Defect found and fixed: the service's
+(`host_removed`, `opaque_copy_removed`); an unlink leaving the host's copy closed; the host claiming that kept copy with
+the kit (`vh vault recover --from-held`, step 13), its vault equal to A's tree byte for byte (312 entries) and the opaque
+copy gone (rows, directory), its row `claimed`; that claim needed `--salvage` (the drill retries with it), most likely
+because the kit still pins the vault as it was before step 10's salvage recovery (its origin vault id), not checked. Defect found and fixed: the service's
 loop slept through the wake-up of a finished job (above, "Link up"). Nothing the drill showed contradicts this record
 otherwise.
 
 ## Not built (later slices of #554)
 
 Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
-unlink stays closed; decided against for a kept copy: remove it and offer again). A console recovery flow (the server
-refuses `vault.recover` to the browser; recovery is `vh vault recover --from-copy|--from-dump`). Slice H built the
-console's offer and end dialogs and the user guide.
+unlink stays closed until its operator removes or claims it; not built yet). Claiming a kept copy over the link or from
+the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
+`vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
+guide.
 
 ## Known limits
 

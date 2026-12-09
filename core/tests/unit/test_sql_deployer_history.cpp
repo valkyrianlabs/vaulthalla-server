@@ -3510,4 +3510,46 @@ TEST_F(SqlDeployerHistoryDb, OpaqueTeardownMigration190AdmitsTheNewStatesAndIsId
     });
 }
 
+// #565: 191 drops s3_price_budget_policy.require_verified_catalog, an option that no longer did anything. A policy that
+// had it turned off survives with every other setting; a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, PriceBudgetMigration191DropsTheDeadOptionAndKeepsEveryPolicy) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "191_drop_price_budget_require_verified_catalog.sql";
+        // ---- back to the schema before 191: the column as 093 wrote it, and a policy that had it turned off
+        txn.exec("ALTER TABLE s3_price_budget_policy "
+                 "ADD COLUMN IF NOT EXISTS require_verified_catalog BOOLEAN NOT NULL DEFAULT TRUE");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        txn.exec("DELETE FROM s3_price_budget_policy WHERE scope = 'provider' AND provider_key = 'mig191-provider'");
+        const auto id = txn.exec("INSERT INTO s3_price_budget_policy (scope, provider_key, mode, currency, "
+                                 "max_monthly_cost, require_verified_catalog, allow_stale_catalog, "
+                                 "max_catalog_age_seconds) VALUES ('provider', 'mig191-provider', 'enforce', 'USD', "
+                                 "12.5, FALSE, TRUE, 3600) RETURNING id")
+                            .one_field_ref()
+                            .as<int>();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 191 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_FALSE(columnExists(txn, "s3_price_budget_policy", "require_verified_catalog"));
+
+        const auto row = txn.exec("SELECT mode, currency, max_monthly_cost::text AS monthly, allow_stale_catalog, "
+                                  "max_catalog_age_seconds, is_active FROM s3_price_budget_policy WHERE id = $1",
+                                  pqxx::params{id})
+                             .one_row();
+        EXPECT_EQ(row["mode"].as<std::string>(), "enforce");
+        EXPECT_EQ(row["currency"].as<std::string>(), "USD");
+        EXPECT_EQ(row["monthly"].as<std::string>(), "12.50000000");
+        EXPECT_TRUE(row["allow_stale_catalog"].as<bool>());
+        EXPECT_EQ(row["max_catalog_age_seconds"].as<std::int64_t>(), 3600);
+        EXPECT_TRUE(row["is_active"].as<bool>());
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+    });
+}
+
 } // namespace vh_sql_deployer_history_test

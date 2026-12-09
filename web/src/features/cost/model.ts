@@ -59,7 +59,6 @@ export interface BudgetPolicy {
   max_run_cost: string | null
   max_daily_cost: string | null
   max_monthly_cost: string | null
-  require_verified_catalog: boolean
   allow_stale_catalog: boolean
   max_catalog_age_seconds: number | null
   is_active: boolean
@@ -78,7 +77,6 @@ export const toPolicy = (input: unknown): BudgetPolicy => {
     max_run_cost: str(d.max_run_cost),
     max_daily_cost: str(d.max_daily_cost),
     max_monthly_cost: str(d.max_monthly_cost),
-    require_verified_catalog: bool(d.require_verified_catalog) ?? true,
     allow_stale_catalog: bool(d.allow_stale_catalog) ?? false,
     max_catalog_age_seconds: num(d.max_catalog_age_seconds),
     is_active: bool(d.is_active) ?? true,
@@ -95,7 +93,6 @@ export interface PolicyPayload {
   max_run_cost: string | null
   max_daily_cost: string | null
   max_monthly_cost: string | null
-  require_verified_catalog: boolean
   allow_stale_catalog: boolean
   max_catalog_age_seconds: number | null
 }
