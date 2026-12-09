@@ -42,14 +42,15 @@ using Query = vh::db::query::vault::Opaque;
 constexpr std::size_t kMaxDisplayName = 100;
 constexpr std::size_t kIoChunk = 64 * 1024;
 
-// Who holds a vault in this process: one owner write's short publish step at a time, or a dump for its whole duration.
-// The row lock backs the writes across processes.
+// Who holds a vault in this process: one owner write's short publish step at a time, a dump for its whole duration, or a
+// claim (#554, mirror/opaque/Recover.hpp) for its whole duration. The row lock backs the writes across processes.
 struct Turns {
     std::mutex mutex;
     std::condition_variable changed;
     bool writing{false};
     unsigned dumps{0};    // dumps waiting or running: owner writes are refused meanwhile, not queued
     bool dumping{false};
+    bool claiming{false};   // a claim reads it into a vault and then removes it: everything else is refused meanwhile
 };
 
 Turns& turnsOf(const uint32_t vaultId) {
@@ -65,20 +66,28 @@ Rejected busy(const uint32_t vaultId) {
     return Rejected(std::string(kBusy), fmt::format("vault {} is being dumped; retry once the dump has ended", vaultId));
 }
 
-// Refuses an owner write before it reads any byte while a dump waits or runs.
+Rejected beingClaimed(const uint32_t vaultId) {
+    return Rejected(std::string(kBusy), fmt::format("vault {} is being claimed here (restored as a vault); retry once "
+                                                    "the claim has ended",
+                                                    vaultId));
+}
+
+// Refuses an owner write before it reads any byte while a dump waits or runs (or a claim runs).
 void refuseWhileDumping(const uint32_t vaultId) {
     auto& t = turnsOf(vaultId);
     std::scoped_lock lock(t.mutex);
     if (t.dumps > 0) throw busy(vaultId);
+    if (t.claiming) throw beingClaimed(vaultId);
 }
 
-// An owner write's publish step: waits for another write's, refused (kBusy) once a dump waits or runs.
+// An owner write's publish step: waits for another write's, refused (kBusy) once a dump waits or runs, or a claim runs.
 class WriteTurn {
 public:
     explicit WriteTurn(const uint32_t vaultId) : turns_(turnsOf(vaultId)) {
         std::unique_lock lock(turns_.mutex);
-        turns_.changed.wait(lock, [&] { return turns_.dumps > 0 || !turns_.writing; });
+        turns_.changed.wait(lock, [&] { return turns_.dumps > 0 || turns_.claiming || !turns_.writing; });
         if (turns_.dumps > 0) throw busy(vaultId);
+        if (turns_.claiming) throw beingClaimed(vaultId);
         turns_.writing = true;
     }
     ~WriteTurn() {
@@ -96,11 +105,12 @@ private:
 };
 
 // A dump's hold on the vault: from the moment it asks, owner writes are refused; it starts once the write in progress
-// (and any earlier dump) has finished.
+// (and any earlier dump) has finished. Refused (kBusy) while a claim runs: the claim ends by removing the vault.
 class DumpTurn {
 public:
     explicit DumpTurn(const uint32_t vaultId) : turns_(turnsOf(vaultId)) {
         std::unique_lock lock(turns_.mutex);
+        if (turns_.claiming) throw beingClaimed(vaultId);
         ++turns_.dumps;
         turns_.changed.wait(lock, [&] { return !turns_.writing && !turns_.dumping; });
         turns_.dumping = true;
@@ -788,6 +798,57 @@ RemoveResult remove(const uint32_t vaultId) {
                                   "({} bytes)",
                                   vaultId, out.objects, out.generations, out.bytes));
     return out;
+}
+
+// ---- claiming (#554)
+
+struct ClaimTurn::Impl {
+    osd::Turns& turns;
+};
+
+ClaimTurn::ClaimTurn(const uint32_t vaultId) {
+    auto& t = osd::turnsOf(vaultId);
+    std::unique_lock lock(t.mutex);
+    if (t.dumps > 0) throw osd::busy(vaultId);
+    if (t.claiming) throw osd::beingClaimed(vaultId);
+    // A write's publish step in progress (none should run on a closed vault) finishes first.
+    t.changed.wait(lock, [&] { return t.dumps > 0 || t.claiming || !t.writing; });
+    if (t.dumps > 0) throw osd::busy(vaultId);
+    if (t.claiming) throw osd::beingClaimed(vaultId);
+    t.claiming = true;
+    impl_ = std::make_unique<Impl>(Impl{t});
+}
+
+ClaimTurn::~ClaimTurn() {
+    {
+        std::scoped_lock lock(impl_->turns.mutex);
+        impl_->turns.claiming = false;
+    }
+    impl_->turns.changed.notify_all();
+}
+
+std::optional<RemoveResult> removeRows(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    const auto removed = osd::Query::remove(txn, vaultId);
+    if (!removed) return std::nullopt;
+    return RemoveResult{.objects = removed->objects, .generations = removed->generations,
+                        .bytes = removed->object_bytes + removed->manifest_bytes};
+}
+
+std::optional<bool> lockClosed(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    return osd::Query::lockClosed(txn, vaultId);
+}
+
+void claimed(const uint32_t vaultId, const std::string& ownerNode, const RemoveResult& removed,
+             const uint32_t restoredVaultId) {
+    retired(vaultId);
+    vh::audit::record({.action = "opaque.vault.claim", .actor = "this server", .vault_id = vaultId,
+                       .details = {{"owner_node", ownerNode}, {"restored_vault", restoredVaultId},
+                                   {"objects", removed.objects}, {"generations", removed.generations},
+                                   {"bytes", removed.bytes}}},
+                      fmt::format("[opaque] vault {} was claimed here: restored as vault {} with its recovery material, "
+                                  "its {} object(s) and {} manifest generation(s) ({} bytes) no longer held as an opaque "
+                                  "copy",
+                                  vaultId, restoredVaultId, removed.objects, removed.generations, removed.bytes));
 }
 
 std::optional<Record> find(const ObjectId& vaultUid) {

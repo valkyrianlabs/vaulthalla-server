@@ -112,6 +112,7 @@ An offer nobody answers expires after 7 days. Until it is accepted, the server t
 | Offer a vault, cancel an offer, end a copy | The vault's owner, a super admin, or an admin role with **Offer vaults as opaque copies** (`admin.mirror.offer_opaque`) that may also edit the vault and assign its vault roles to that server. In the web console, the Mirrored vaults page is for super admins. Once the vault is deleted, super admins. |
 | Accept or decline an offer, remove a copy held here, dump it | Super admins of the server that holds the copy |
 | Recover a vault from a copy over the link | Super admins of the server that owns the keys |
+| Claim a kept copy in place (`--from-held`) | Super admins of the server that holds the copy, with the vault's recovery kit |
 | Recover a vault from a dump | Whoever may create a vault for its owner on the server doing the recovery, the same rule as [recovering a vault from its bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) |
 | Any of the above from an AI agent, a scoped device, or a device connected through the relay | Nobody |
 
@@ -193,6 +194,23 @@ vh vault recover --from-dump ./vault.tar --kit <kit> [--generation <n>] [--into 
 
 A dump works for a copy whose link has ended too. Nothing records what the copy held last, so the report says its
 freshness is **unverified**: a copy that serves an older generation it still keeps can't be told from its newest one.
+
+### Claim a kept copy on the server that holds it
+
+When a copy's link has ended and the copy was kept, a super admin of the server that holds it can turn it into a
+working vault there, without a dump, by bringing the vault's recovery kit:
+
+```bash
+vh vault opaque list                                              # on the server that holds the copy
+vh vault recover --from-held <vault> --kit <kit> --dry-run
+vh vault recover --from-held <vault> --kit <kit> [--generation <n>] [--into <name>]
+```
+
+This makes that server a holder of the vault's keys: you gave them to it with the claim. Only a copy whose link has
+ended can be claimed; one still in use by its owner is refused, and so is a claim while a dump of the copy is running.
+The copy is replaced by the vault only once the vault is complete: a claim that fails or is interrupted leaves the kept
+copy as it was. As with a dump, the report says the copy's freshness is **unverified**, and a claim that the kit can't
+fully prove asks for `--salvage`, as any recovery does.
 
 ### Which generation
 

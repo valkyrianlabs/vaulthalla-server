@@ -315,24 +315,34 @@ bool Opaque::close(const uint32_t vaultId) {
 }
 
 std::optional<Opaque::Removed> Opaque::remove(const uint32_t vaultId) {
-    return Transactions::exec("Opaque::remove", [&](pqxx::work& txn) -> std::optional<Removed> {
-        // Under the vault's row lock, as a commit takes it: a publish step in another process waits, then finds no vault.
-        if (txn.exec("SELECT 1 FROM opaque_vault WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId}).empty())
-            return std::nullopt;
-        Removed out;
-        const auto o = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_object WHERE vault_id = $1",
-                                pqxx::params{vaultId});
-        out.objects = o[0][0].as<uint64_t>();
-        out.object_bytes = o[0][1].as<uint64_t>();
-        const auto g = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_manifest_generation "
-                                "WHERE vault_id = $1",
-                                pqxx::params{vaultId});
-        out.generations = g[0][0].as<uint64_t>();
-        out.manifest_bytes = g[0][1].as<uint64_t>();
-        // Cascades to opaque_vault, its generations and objects; an opaque link row keeps its vault_id as NULL.
-        txn.exec("DELETE FROM vault WHERE id = $1 AND type = 'opaque'", pqxx::params{vaultId});
-        return out;
-    });
+    return Transactions::exec("Opaque::remove",
+                              [&](pqxx::work& txn) -> std::optional<Removed> { return remove(txn, vaultId); });
+}
+
+std::optional<Opaque::Removed> Opaque::remove(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    // Under the vault's row lock, as a commit takes it: a publish step in another process waits, then finds no vault.
+    if (txn.exec("SELECT 1 FROM opaque_vault WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId}).empty())
+        return std::nullopt;
+    Removed out;
+    const auto o = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_object WHERE vault_id = $1",
+                            pqxx::params{vaultId});
+    out.objects = o[0][0].as<uint64_t>();
+    out.object_bytes = o[0][1].as<uint64_t>();
+    const auto g = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0) FROM opaque_manifest_generation "
+                            "WHERE vault_id = $1",
+                            pqxx::params{vaultId});
+    out.generations = g[0][0].as<uint64_t>();
+    out.manifest_bytes = g[0][1].as<uint64_t>();
+    // Cascades to opaque_vault, its generations and objects; an opaque link row keeps its vault_id as NULL.
+    txn.exec("DELETE FROM vault WHERE id = $1 AND type = 'opaque'", pqxx::params{vaultId});
+    return out;
+}
+
+std::optional<bool> Opaque::lockClosed(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    const auto res = txn.exec("SELECT closed_at IS NOT NULL FROM opaque_vault WHERE vault_id = $1 FOR UPDATE",
+                              pqxx::params{vaultId});
+    if (res.empty()) return std::nullopt;
+    return res[0][0].as<bool>();
 }
 
 }

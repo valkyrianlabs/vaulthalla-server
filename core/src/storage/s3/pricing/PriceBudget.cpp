@@ -106,7 +106,6 @@ PriceBudgetPolicy policyFromRow(pqxx::row_ref row) {
     policy.max_run_cost = optionalString(row, "max_run_cost");
     policy.max_daily_cost = optionalString(row, "max_daily_cost");
     policy.max_monthly_cost = optionalString(row, "max_monthly_cost");
-    policy.require_verified_catalog = row["require_verified_catalog"].as<bool>();
     policy.allow_stale_catalog = row["allow_stale_catalog"].as<bool>();
     policy.max_catalog_age_seconds = optionalInt64(row, "max_catalog_age_seconds");
     policy.is_active = row["is_active"].as<bool>();
@@ -994,7 +993,9 @@ std::optional<std::string> priceBudgetEstimateIssue(const PriceBudgetPolicy& pol
         return "price budget cannot be evaluated: " + request.estimate.unavailable_reason;
     if (request.estimate.estimate_mode != kBudgetMode || request.estimate.free_tier_policy != kBudgetFreeTierPolicy)
         return "price budget cannot be evaluated from a non-budget-conservative estimate";
-    if (policy.require_verified_catalog && !request.estimate.catalog_verified)
+    // Every catalog the server prices from is strictly verified (#559, #560), so this cannot fire today. It stays as the
+    // invariant every policy holds, with no opt-out (#565): an estimate from an unverified catalog is never a pass.
+    if (!request.estimate.catalog_verified)
         return "price budget cannot be evaluated: verified pricing catalog is required";
     if (request.estimate.stale && !policy.allow_stale_catalog)
         return "price budget cannot be evaluated: pricing catalog is stale";
@@ -1328,7 +1329,7 @@ PriceBudgetPolicy PriceBudgetService::upsertPolicy(PriceBudgetPolicy policy) con
             sql =
                 "INSERT INTO s3_price_budget_policy "
                 "(scope, provider_key, vault_id, gateway_credential_id, mode, currency, max_run_cost, max_daily_cost, max_monthly_cost, "
-                "require_verified_catalog, allow_stale_catalog, max_catalog_age_seconds, is_active) VALUES (" +
+                "allow_stale_catalog, max_catalog_age_seconds, is_active) VALUES (" +
                 txn.quote(toString(policy.scope)) + ", " +
                 optionalSql(txn, policy.provider_key) + ", " +
                 optionalUintSql(policy.vault_id) + ", " +
@@ -1338,7 +1339,6 @@ PriceBudgetPolicy PriceBudgetService::upsertPolicy(PriceBudgetPolicy policy) con
                 optionalNumericSql(txn, policy.max_run_cost) + ", " +
                 optionalNumericSql(txn, policy.max_daily_cost) + ", " +
                 optionalNumericSql(txn, policy.max_monthly_cost) + ", " +
-                std::string(policy.require_verified_catalog ? "TRUE" : "FALSE") + ", " +
                 std::string(policy.allow_stale_catalog ? "TRUE" : "FALSE") + ", " +
                 optionalInt64Sql(policy.max_catalog_age_seconds) + ", TRUE) RETURNING *";
         } else {
@@ -1349,7 +1349,6 @@ PriceBudgetPolicy PriceBudgetService::upsertPolicy(PriceBudgetPolicy policy) con
                 "max_run_cost = " + optionalNumericSql(txn, policy.max_run_cost) + ", "
                 "max_daily_cost = " + optionalNumericSql(txn, policy.max_daily_cost) + ", "
                 "max_monthly_cost = " + optionalNumericSql(txn, policy.max_monthly_cost) + ", "
-                "require_verified_catalog = " + std::string(policy.require_verified_catalog ? "TRUE" : "FALSE") + ", "
                 "allow_stale_catalog = " + std::string(policy.allow_stale_catalog ? "TRUE" : "FALSE") + ", "
                 "max_catalog_age_seconds = " + optionalInt64Sql(policy.max_catalog_age_seconds) + ", "
                 "is_active = TRUE "
@@ -1922,7 +1921,6 @@ void to_json(nlohmann::json& j, const PriceBudgetPolicy& policy) {
         {"max_run_cost", policy.max_run_cost ? nlohmann::json(*policy.max_run_cost) : nlohmann::json(nullptr)},
         {"max_daily_cost", policy.max_daily_cost ? nlohmann::json(*policy.max_daily_cost) : nlohmann::json(nullptr)},
         {"max_monthly_cost", policy.max_monthly_cost ? nlohmann::json(*policy.max_monthly_cost) : nlohmann::json(nullptr)},
-        {"require_verified_catalog", policy.require_verified_catalog},
         {"allow_stale_catalog", policy.allow_stale_catalog},
         {"max_catalog_age_seconds", policy.max_catalog_age_seconds ? nlohmann::json(*policy.max_catalog_age_seconds) : nlohmann::json(nullptr)},
         {"is_active", policy.is_active}

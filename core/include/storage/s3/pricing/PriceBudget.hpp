@@ -43,7 +43,6 @@ struct PriceBudgetPolicy {
     std::optional<std::string> max_run_cost;
     std::optional<std::string> max_daily_cost;
     std::optional<std::string> max_monthly_cost;
-    bool require_verified_catalog{true};
     bool allow_stale_catalog{false};
     std::optional<std::int64_t> max_catalog_age_seconds{43200};
     bool is_active{true};

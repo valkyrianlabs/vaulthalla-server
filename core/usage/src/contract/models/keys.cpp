@@ -664,11 +664,12 @@ std::vector<WsModel> vaultKeyModels() {
              .desc("`vh vault keys import --recovery-kit` only: what the envelopes in the bucket held.")}));
 
     out.push_back(model("VaultRecoverOpaque",
-        "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp): where the "
-        "manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only "
-        "(readable on the key owner's node, which decrypted the manifest).",
-        {str("source").oneOf({"link", "dump"}),
+        "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), or the claim of "
+        "a kept copy held here: where the manifest and content came from, and what the copy lacks. Ids, numbers and "
+        "the paths of missing files only (readable where the manifest was decrypted with the recovery material).",
+        {str("source").oneOf({"link", "dump", "held"}),
          str("link").nullable().desc("The copy's link uid (link source)."),
+         uinteger("opaque_vault").nullable().desc("The opaque vault claimed here (held source)."),
          uinteger("generation").desc("The manifest generation restored (or examined by a dry run)."),
          uinteger("head").desc("The copy's head generation."),
          uinteger("oldest_retained").desc("The oldest generation the copy retains."),
@@ -681,7 +682,13 @@ std::vector<WsModel> vaultKeyModels() {
                  uinteger("damaged").desc("Of those, held damaged (a dump's members)."),
                  strArray("paths").desc("The first 20 of them.")})
              .desc("Non-zero refuses the restore (opaque_generation_incomplete / opaque_object_damaged)."),
-         str("history").oneOf({"not_included"}).desc("A copy holds no version history.")}));
+         str("history").oneOf({"not_included"}).desc("A copy holds no version history."),
+         object("claimed", "",
+                {uinteger("objects"), uinteger("generations"), uinteger("bytes"),
+                 uinteger("links_settled").desc("Host rows of the copy settled removed (reason claimed).")})
+             .opt()
+             .desc("A claim that was written: what the opaque copy held, no longer held as one."),
+         str("key_holder").opt().desc("A claim that was written: that this server now holds the vault's keys.")}));
 
     out.push_back(model("VaultRecoverResult",
         "What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson "

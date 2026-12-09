@@ -586,7 +586,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_link_exists", {"mirror.switch", "peer.mirror.switch.request", "mirror.takeover"}},
             // The publisher (#554 slice E).
             {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync", "vault.recover"}},
-            {"opaque_vault_busy", {"peer.opaque.retention", "peer.opaque.end", "mirror.opaque.remove"}},
+            {"opaque_vault_busy", {"peer.opaque.retention", "peer.opaque.end", "mirror.opaque.remove", "vault.recover"}},
             // Ending and removing a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
             {"opaque_offer_open", {"mirror.opaque.end", "mirror.opaque.remove"}},
             {"opaque_copy_ending", {"mirror.opaque.end"}}, {"opaque_copy_ended", {"mirror.opaque.end"}},
@@ -599,6 +599,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"host_chain_rolled_back", {"vault.recover"}}, {"host_chain_diverged", {"vault.recover"}},
             {"host_unreachable", {"vault.recover"}}, {"host_busy", {"vault.recover"}},
             {"opaque_recover_no_space", {"vault.recover"}}, {"opaque_recovery_running", {"vault.recover"}},
+            // Claiming a kept copy held here (#554; mirror/opaque/Recover.hpp).
+            {"opaque_copy_in_use", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&

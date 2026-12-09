@@ -316,6 +316,7 @@ nlohmann::json recoverFromCopyResult() {
     auto j = recoverResult(true);
     j["opaque"] = {{"source", "link"},
                    {"link", "0b6a3f8e-3c3a-4e8e-9d55-6a3f8e0b6a3f"},
+                   {"opaque_vault", nullptr},
                    {"generation", 4},
                    {"head", 4},
                    {"oldest_retained", 2},
@@ -326,6 +327,19 @@ nlohmann::json recoverFromCopyResult() {
     j["restored"]["empty_files"] = 1;
     j["restored"]["bytes"] = 4096;
     j["restored"]["plaintext_bytes"] = 1000;
+    return j;
+}
+
+// vault.recover claiming a kept copy held here (#554): written, the copy no longer held.
+nlohmann::json claimResult() {
+    auto j = recoverFromCopyResult();
+    j["opaque"]["source"] = "held";
+    j["opaque"]["link"] = nullptr;
+    j["opaque"]["opaque_vault"] = 12;
+    j["opaque"]["recorded_generation"] = nullptr;
+    j["opaque"]["incomplete_through"] = nullptr;
+    j["opaque"]["claimed"] = {{"objects", 40}, {"generations", 3}, {"bytes", 81920}, {"links_settled", 1}};
+    j["opaque"]["key_holder"] = "this server now holds the vault's keys: you gave them to it with this claim";
     return j;
 }
 
@@ -351,6 +365,7 @@ void checkVaultKeyModels(Checker& c) {
     c.check(t::recoverResult(true), "VaultRecoverResult", "vault.recover (canonical, written)");
     c.check(t::recoverResult(false), "VaultRecoverResult", "vh vault recover --dry-run --json (salvage needed)");
     c.check(t::recoverFromCopyResult(), "VaultRecoverResult", "vault.recover opaque_link (written)");
+    c.check(t::claimResult(), "VaultRecoverResult", "vault.recover opaque_vault (claimed)");
 
     namespace rr = ops::recovery_recipients;
     c.check(rr::toJson(rr::RecipientList{.vault_id = 12, .vault_name = "archive",

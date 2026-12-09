@@ -1,6 +1,7 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
-// Recovering a vault from its opaque copy, and telling a copy that replays an old generation (#554 slice F;
+// Recovering a vault from its opaque copy, telling a copy that replays an old generation, and claiming a kept copy on
+// the server that holds it (#554 slice F and the claim at the end of this file;
 // mirror/opaque/Recover.hpp, Replay.hpp, ops::vault_recover Request::opaque, migration 189;
 // .claude/context/opaque-mirror.md "Recovery" and "Replay detection"). One database holds both servers, as in the
 // publisher's suite: what the core sends to the host's peer row reaches the host's handlers in process (the wire seam to
@@ -17,8 +18,10 @@
 
 #include "../helpers/contract_model_check.hpp"
 #include "../helpers/db_suite.hpp"
+#include "../helpers/identities.hpp"
 #include "../helpers/opaque_lane.hpp"
 
+#include "auth/stepup/StepUp.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
 #include "crypto/util/encrypt.hpp"
@@ -29,10 +32,12 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "identities/User.hpp"
+#include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Publisher.hpp"
@@ -56,6 +61,7 @@
 #include "vault/EncryptionManager.hpp"
 #include "vault/KeyAttestation.hpp"
 #include "vault/model/Vault.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "vault/opaque/Store.hpp"
 
 #include <paths.h>
@@ -68,6 +74,7 @@
 #include <pqxx/pqxx>
 #include <sodium.h>
 
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -559,6 +566,89 @@ protected:
             EXPECT_EQ(sha(got), sha(text)) << path << ": its content, by hash";
         }
     }
+
+    // ---- claiming a kept copy (#554)
+
+    // The copy as the holding server's own database has it once its link ended: under the owner's vault uid (this one
+    // database holds it under a mapped uid while the owner's vault exists, so that vault must be gone), closed, with a
+    // host row `ended` (unlinked, kept), or `linked` and open, or no row at all.
+    enum class HostRow { Ended, Linked, None };
+    static std::optional<OpaqueLink> keepOnHost(const Origin& o, const HostRow row = HostRow::Ended) {
+        const auto copy = o.host.copy.vault_id;
+        // vault.uid is immutable (migration 122's trigger): set aside for this one statement, as the host's own
+        // database would have had the owner's uid from the start.
+        db::Transactions::exec("opaque claim test uid", [&](pqxx::work& txn) {
+            txn.exec("ALTER TABLE vault DISABLE TRIGGER vh_uid_immutable");
+            txn.exec("UPDATE vault SET uid = $1::uuid WHERE id = $2", pqxx::params{crypto::id::toUuid(o.uid), copy});
+            txn.exec("ALTER TABLE vault ENABLE TRIGGER vh_uid_immutable");
+        });
+        if (row != HostRow::Linked) opq::close(copy);
+        if (row == HostRow::None) return std::nullopt;
+        OpaqueLink l;
+        l.link_uid = crypto::id::toUuid(crypto::id::newObjectUid());
+        l.side = "host";
+        l.peer_id = selfCore.id;
+        l.vault_uid = o.uid;
+        l.vault_id = copy;
+        l.display_name = o.host.link.display_name;
+        l.retention = 5;
+        l.owner_node_id = selfCore.node_id;
+        l.owner_key_fingerprint = o.host.link.owner_key_fingerprint;
+        l.state = "pending";
+        l.expires_at = std::time(nullptr) + 3600;
+        auto h = *L::transition(L::insert(l).id, {"pending"}, {.to = "linked"});
+        if (row == HostRow::Ended)
+            h = *L::transition(h.id, {"linked"}, {.to = "ended", .reason = std::string("unlinked"),
+                                                  .copy_outcome = std::string("kept")});
+        return h;
+    }
+
+    static std::string fileHash(const std::filesystem::path& path) {
+        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return "missing";
+        const auto h = crypto::hash::blake2bFd(fd);
+        ::close(fd);
+        return h;
+    }
+
+    // Everything of a held copy: its record, objects, generations, every held file's bytes by hash and every file in
+    // its directory. Equal before and after a failed claim: the copy is exactly as it was.
+    static std::string copyState(const uint32_t copy) {
+        const auto r = opq::record(copy);
+        std::string out = std::string(r.closed() ? "closed" : "open") + " head " +
+                          (r.head ? std::to_string(*r.head) : std::string("-"));
+        for (const auto& o : opq::objects(copy))
+            out += "|o " + vl::keykit::toBase32(o.id) + " " + std::to_string(o.size) + " " + o.hash + " " +
+                   fileHash(opq::objectPath(r, o.id));
+        for (const auto& g : opq::generations(copy))
+            out += "|g " + std::to_string(g.generation) + " " + g.hash + " " +
+                   fileHash(opq::manifestPath(r, g.generation));
+        std::vector<std::string> files;
+        for (const auto& e : std::filesystem::recursive_directory_iterator(opq::vaultDirectory(r)))
+            files.push_back(std::filesystem::relative(e.path(), opq::vaultDirectory(r)).string());
+        std::ranges::sort(files);
+        for (const auto& f : files) out += "|f " + f;
+        return out;
+    }
+
+    // The backing root's entries (a placed tree, a marker or a staging left behind shows here).
+    static std::set<std::string> backingEntries() {
+        std::set<std::string> out;
+        for (const auto& e : std::filesystem::directory_iterator(vh::paths::getBackingPath()))
+            out.insert(e.path().filename().string());
+        return out;
+    }
+
+    static std::size_t claimMarkers() {
+        std::size_t n = 0;
+        for (const auto& name : backingEntries()) n += name.starts_with(".opaque-claim-") ? 1 : 0;
+        return n;
+    }
+
+    static ops::vault_recover::Result claim(const Origin& o, const uint32_t copy, ops::vault_recover::Request req = {},
+                                            const std::optional<uint64_t> generation = std::nullopt) {
+        return recoverFrom(o.kit, {.held = copy, .generation = generation}, std::move(req));
+    }
 };
 
 // ===================================================================================================== acceptance 2
@@ -920,6 +1010,331 @@ TEST_F(OpaqueRecoverDbTest, TheCliRecoversFromTheLinkAndFromAStreamedDump) {
     ASSERT_TRUE(restored);
     expectMatches(o, restored->id);
     expectNoStagingLeft();
+}
+
+
+// ===================================================================================================== the claim
+
+// A kept copy (its link ended, closed) claimed in place on the server that holds it: the vault comes back as a local
+// vault here, equal to the original by every file's content and by the tree, and the opaque copy is gone (its rows, its
+// directory, the gate's entry), its host row settled `removed` with reason `claimed`. This server is another node than
+// the one that published (becomeAnotherNode): the kit proves every key version canonically.
+TEST_F(OpaqueRecoverDbTest, AKeptCopyIsClaimedInPlaceByContentAndTreeAndTheCopyIsGone) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    const auto row = keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto dir = opq::vaultDirectory(opq::record(copy));
+    const auto state = copyState(copy);
+    const auto entries = backingEntries();
+
+    // A dry run reads and reports, writing nothing; the copy is as it was.
+    const auto dry = claim(o, copy, {.dry_run = true});
+    EXPECT_FALSE(dry.written);
+    EXPECT_EQ(dry.report.at("opaque").at("source"), "held");
+    EXPECT_EQ(dry.report.at("opaque").at("opaque_vault"), copy);
+    EXPECT_EQ(dry.report.at("opaque").at("generation"), 2);
+    EXPECT_EQ(dry.report.at("opaque").at("missing").at("count"), 0);
+    EXPECT_EQ(dry.report.at("mode"), "canonical") << dry.report.dump(2);
+    EXPECT_EQ(dry.report.at("freshness"), "unverified");
+    EXPECT_FALSE(dry.report.at("opaque").contains("claimed"));
+    EXPECT_EQ(copyState(copy), state);
+    EXPECT_EQ(backingEntries(), entries);
+    EXPECT_EQ(vaultsWithUid(o.uid), 1u) << "the copy alone";
+
+    const auto r = claim(o, copy);
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    ASSERT_TRUE(r.vault_id);
+    EXPECT_EQ(r.mode, "canonical");
+    EXPECT_TRUE(r.key_available) << r.note.value_or("");
+    EXPECT_EQ(r.vault_name, o.name);
+    EXPECT_EQ(r.report.at("freshness"), "unverified");
+    EXPECT_NE(r.report.at("freshness_report").get<std::string>().find("no record of what was committed"),
+              std::string::npos)
+        << "the same words as for a dump";
+    EXPECT_EQ(db::query::vault::Vault::getVault(*r.vault_id)->type, vault::model::VaultType::Local);
+    EXPECT_EQ(*db::query::vault::Vault::getVault(*r.vault_id)->uid, o.uid);
+    EXPECT_EQ(vaultsWithUid(o.uid), 1u) << "the restored vault alone";
+    expectMatches(o, *r.vault_id);
+    EXPECT_EQ(r.report.at("restored").at("empty_files"), 1);
+    EXPECT_GT(r.report.at("opaque").at("claimed").at("objects").get<uint64_t>(), 3u);
+    EXPECT_EQ(r.report.at("opaque").at("claimed").at("links_settled"), 1);
+    EXPECT_NE(r.report.at("opaque").at("key_holder").get<std::string>().find("holds the vault's keys"),
+              std::string::npos);
+
+    // The opaque copy is gone: rows, directory, the gate.
+    EXPECT_THROW((void)opq::record(copy), ops::NotFound);
+    EXPECT_FALSE(opq::find(o.uid));
+    EXPECT_FALSE(std::filesystem::exists(dir));
+    EXPECT_FALSE(vh::vault::opaque::isOpaque(copy));
+    EXPECT_TRUE(std::ranges::none_of(opq::readouts(), [&](const auto& x) { return x.vault_id == copy; }));
+    const auto settled = L::byId(row->id);
+    ASSERT_TRUE(settled);
+    EXPECT_EQ(settled->state, "removed");
+    EXPECT_EQ(settled->reason, std::string(oc::kClaimed));
+    EXPECT_EQ(settled->copy_outcome, std::string("removed"));
+    EXPECT_FALSE(settled->notify) << "nobody to tell: the link had ended";
+    EXPECT_FALSE(settled->vault_id);
+    EXPECT_EQ(claimMarkers(), 0u);
+    expectNoStagingLeft();
+    // A second claim finds nothing to claim.
+    EXPECT_EQ(codeOf([&] { (void)claim(o, copy); }), "not_found");
+
+    test::contract_models::Checker c;
+    c.check(ops::vault_recover::toJson(r), "VaultRecoverResult", "vault.recover opaque_vault (claimed)");
+    c.check(ops::vault_recover::toJson(dry), "VaultRecoverResult", "vault.recover opaque_vault (dry run)");
+    EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
+}
+
+TEST_F(OpaqueRecoverDbTest, AnOlderGenerationIsClaimedAndACopyLeftWithNoRowIsClaimable) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    (void)keepOnHost(o, HostRow::None);
+    const auto copy = o.host.copy.vault_id;
+    const auto r = claim(o, copy, {}, 1);
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_EQ(r.report.at("opaque").at("generation"), 1);
+    EXPECT_EQ(r.report.at("opaque").at("head"), 2);
+    EXPECT_EQ(r.report.at("opaque").at("claimed").at("links_settled"), 0);
+    // Generation 1: before the overwrite and the rename.
+    EXPECT_EQ(readFile(*r.vault_id, "/op-two.txt"), "OP-RECOVER-MARKER-TWO the second file's words");
+    EXPECT_EQ(readFile(*r.vault_id, "/op-alpha/op-one.txt"), "OP-RECOVER-MARKER-ONE the first file's words");
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(*r.vault_id, "/op-alpha/op-beta/op-moved.txt"));
+    EXPECT_EQ(readFile(*r.vault_id, "/op-alpha/op-big.bin"), o.files.at("/op-alpha/op-big.bin"));
+    EXPECT_THROW((void)opq::record(copy), ops::NotFound);
+    EXPECT_EQ(claimMarkers(), 0u);
+}
+
+TEST_F(OpaqueRecoverDbTest, ACopyStillLinkedIsRefusedAsInUseAndNamesWhatEndsIt) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    const auto row = keepOnHost(o, HostRow::Linked);
+    const auto copy = o.host.copy.vault_id;
+    std::string message;
+    try {
+        (void)claim(o, copy, {.dry_run = true});
+        ADD_FAILURE() << "a copy its owner still publishes to is never claimed";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, std::string(oc::kCopyInUse));
+        message = e.what();
+    }
+    EXPECT_NE(message.find("still in use by its key owner"), std::string::npos) << message;
+    EXPECT_NE(message.find("--keep-copy"), std::string::npos) << message;
+    EXPECT_NE(message.find("unlinking"), std::string::npos) << message;
+    EXPECT_EQ(codeOf([&] { (void)claim(o, copy); }), std::string(oc::kCopyInUse));
+    // Closed but its row still linked (the host has not settled it): refused the same.
+    opq::close(copy);
+    const auto state = copyState(copy);
+    EXPECT_EQ(codeOf([&] { (void)claim(o, copy); }), std::string(oc::kCopyInUse));
+    EXPECT_EQ(L::byId(row->id)->state, "linked");
+    // Not an opaque vault here.
+    const auto plain = ops::vaults::create(superUser, {.name = "op-claim-plain-" + opTag(),
+                                                       .type = vault::model::VaultType::Local})->id;
+    EXPECT_EQ(codeOf([&] { (void)claim(o, plain); }), "not_found");
+    EXPECT_EQ(codeOf([&] { (void)claim(o, 999'999); }), "not_found");
+    EXPECT_EQ(copyState(copy), state);
+    EXPECT_EQ(vaultsWithUid(o.uid), 1u);
+    EXPECT_EQ(claimMarkers(), 0u);
+    expectNoStagingLeft();
+}
+
+TEST_F(OpaqueRecoverDbTest, AGenerationTheCopyLacksContentForIsRefusedAndTheCopyStays) {
+    auto o = origin();
+    const auto f = db::query::fs::File::getFileByPath(o.id, "/op-alpha/op-big.bin");
+    const auto bigId = vh::mirror::opaque::chain::contentId(hexOf(crypto::util::b64_decode(f->encryption_iv)));
+    becomeAnotherNode(o);
+    // The copy lost one object while its owner still published to it (only the owner's deletion could do that).
+    (void)opq::applyDeletion(o.host.copy.vault_id, selfCore.node_id, {bigId});
+    (void)keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto state = copyState(copy);
+    std::string message;
+    try {
+        (void)claim(o, copy);
+        ADD_FAILURE() << "a generation the copy can't restore in full is refused";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, std::string(oc::kGenerationIncomplete));
+        message = e.what();
+    }
+    EXPECT_NE(message.find("1 file(s)"), std::string::npos) << message;
+    EXPECT_NE(message.find("/op-alpha/op-big.bin"), std::string::npos) << message;
+    const auto dry = claim(o, copy, {.dry_run = true});
+    EXPECT_EQ(dry.report.at("opaque").at("missing").at("count"), 1);
+    EXPECT_EQ(dry.report.at("opaque").at("missing").at("paths").at(0), "/op-alpha/op-big.bin");
+    // A held file gone from disk behind the store's back: damaged, refused the same way.
+    std::filesystem::remove(opq::manifestPath(opq::record(copy), 2));
+    EXPECT_EQ(codeOf([&] { (void)claim(o, copy); }), std::string(oc::kManifestDamaged));
+    EXPECT_EQ(vaultsWithUid(o.uid), 1u);
+    EXPECT_FALSE(db::query::vault::Vault::vaultExists(o.name, superUser->id));
+    EXPECT_NE(copyState(copy), state) << "only the file this test removed";
+    EXPECT_EQ(claimMarkers(), 0u);
+    expectNoStagingLeft();
+}
+
+TEST_F(OpaqueRecoverDbTest, OnlyASuperAdminPersonClaimsAndNothingCrossesAClaim) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    (void)keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto state = copyState(copy);
+
+    // An admin who is not a super admin.
+    const auto admin = test::identities::createUser("op_claim_admin_" + opTag(), db::query::rbac::role::Admin::get("admin"));
+    ops::vault_recover::Request req;
+    req.kit = &o.kit;
+    req.opaque = ops::vault_recover::Request::Opaque{.held = copy};
+    EXPECT_EQ(codeOf([&] { (void)ops::vault_recover::recover(admin, req, keys::Channel::Cli); }), "denied");
+    // Never an agent: not on the agent channel, and not as a super admin's agent call.
+    EXPECT_NE(codeOf([&] { (void)ops::vault_recover::recover(superUser, req, keys::Channel::Agent); }), "ok");
+    {
+        const auth::stepup::Scope agent(auth::stepup::Channel::Agent);
+        EXPECT_NE(codeOf([&] { (void)ops::vault_recover::recover(superUser, req, keys::Channel::Cli); }), "ok");
+    }
+    // Two copies named at once.
+    EXPECT_TRUE(codeOf([&] { (void)recoverFrom(o.kit, {.link = o.host.link.link_uid, .held = copy}); })
+                    .starts_with("invalid"));
+    EXPECT_EQ(copyState(copy), state);
+
+    // A dump running refuses the claim (opaque_vault_busy): the claim asked from inside the dump's sink.
+    std::string duringDump;
+    (void)opq::dump(copy, {.begin = [&](uint64_t) { duringDump = codeOf([&] { (void)claim(o, copy); }); },
+                           .write = [](std::span<const uint8_t>) {}});
+    EXPECT_EQ(duringDump, std::string(opq::kBusy));
+
+    // While a claim runs, the operator's removal and a dump are refused (they never wait behind it), and the claim
+    // then completes.
+    std::string removeDuring, dumpDuring;
+    oc::setClaimFaultForTesting([&](const std::string_view point) {
+        if (point != "after_staging") return;
+        removeDuring = codeOf([&] { (void)opq::remove(copy); });
+        dumpDuring = codeOf([&] {
+            (void)opq::dump(copy, {.begin = [](uint64_t) {}, .write = [](std::span<const uint8_t>) {}});
+        });
+    });
+    const auto r = claim(o, copy);
+    oc::setClaimFaultForTesting({});
+    EXPECT_EQ(removeDuring, std::string(opq::kBusy));
+    EXPECT_EQ(dumpDuring, std::string(opq::kBusy));
+    ASSERT_TRUE(r.written);
+    expectMatches(o, *r.vault_id);
+}
+
+// The rule that matters most: a claim that fails at any point before its commit leaves the kept copy exactly as it was
+// (rows, held files, its host row), nothing placed or staged behind, and a retry succeeds.
+TEST_F(OpaqueRecoverDbTest, EachFailurePointLeavesTheCopyAsItWasAndARetrySucceeds) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    const auto row = keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto state = copyState(copy);
+    const auto entries = backingEntries();
+    for (const auto* point : {"after_staging", "after_rename", "database"}) {
+        SCOPED_TRACE(point);
+        std::vector<std::string> seen;
+        oc::setClaimFaultForTesting([&](const std::string_view p) {
+            seen.emplace_back(p);
+            if (p == point) throw std::runtime_error(std::string("the daemon stopped ") + point);
+        });
+        EXPECT_THROW((void)claim(o, copy), std::runtime_error);
+        oc::setClaimFaultForTesting({});
+        EXPECT_EQ(seen.back(), point);
+        EXPECT_EQ(copyState(copy), state) << "the copy exactly as it was";
+        EXPECT_TRUE(vh::vault::opaque::isOpaque(copy));
+        EXPECT_EQ(L::byId(row->id)->state, "ended");
+        EXPECT_EQ(L::byId(row->id)->vault_id, copy);
+        EXPECT_EQ(vaultsWithUid(o.uid), 1u) << "the copy alone holds the uid";
+        EXPECT_FALSE(db::query::vault::Vault::vaultExists(o.name, superUser->id));
+        EXPECT_EQ(backingEntries(), entries) << "no tree placed, no marker, no staging left";
+    }
+    const auto r = claim(o, copy);
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    expectMatches(o, *r.vault_id);
+    EXPECT_THROW((void)opq::record(copy), ops::NotFound);
+    EXPECT_EQ(L::byId(row->id)->state, "removed");
+}
+
+// A stop between the commit and the cleanup leaves a complete vault and the copy's directory with the claim's marker:
+// the next sweep (start-up, or any recovery's staging) removes the directory. A marker whose claim never committed
+// keeps the copy and removes the tree it had placed.
+TEST_F(OpaqueRecoverDbTest, AClaimInterruptedAfterItsCommitIsSettledByTheNextSweep) {
+    auto o = origin();
+    becomeAnotherNode(o);
+    const auto row = keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto dir = opq::vaultDirectory(opq::record(copy));
+    oc::setClaimFaultForTesting([](const std::string_view p) {
+        if (p == "after_commit") throw std::runtime_error("the daemon stopped after the commit");
+    });
+    EXPECT_THROW((void)claim(o, copy), std::runtime_error);
+    oc::setClaimFaultForTesting({});
+    const auto restored = db::query::vault::Vault::getVault(o.name, superUser->id);
+    ASSERT_TRUE(restored) << "committed: the vault exists";
+    EXPECT_THROW((void)opq::record(copy), ops::NotFound) << "the copy's rows went in that commit";
+    EXPECT_EQ(L::byId(row->id)->state, "removed");
+    EXPECT_TRUE(std::filesystem::exists(dir)) << "its directory waits for the sweep";
+    EXPECT_EQ(claimMarkers(), 1u);
+    EXPECT_EQ(oc::sweepClaims(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(dir));
+    EXPECT_EQ(claimMarkers(), 0u);
+    EXPECT_FALSE(vh::vault::opaque::isOpaque(copy));
+    (void)runtime::Deps::get().storageManager->reinstateVault(restored->id);
+    expectMatches(o, restored->id);
+
+    // A marker whose claim never committed (a stop after the tree was placed): the tree goes, a copy stays.
+    const auto pcopy = opq::create({.display_name = "Copy " + opTag(), .vault_uid = vl::keykit::newUid(),
+                                    .owner = {.node_id = selfCore.node_id, .key_fingerprint = std::string(64, 'a')},
+                                    .retention = 5})
+                           .vault_id;
+    opq::close(pcopy);
+    const auto pstate = copyState(pcopy);
+    const auto alias = opq::record(pcopy).backing_alias;
+    const std::string mount = "opclaimtree" + opTag();
+    std::filesystem::create_directories(vh::paths::getBackingPath() / mount / "x");
+    (void)oc::ClaimMarker::write(pcopy, alias, 999'998, mount);
+    EXPECT_EQ(oc::sweepClaims(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(vh::paths::getBackingPath() / mount));
+    EXPECT_EQ(copyState(pcopy), pstate);
+    EXPECT_EQ(claimMarkers(), 0u);
+}
+
+TEST_F(OpaqueRecoverDbTest, TheCliClaimsAKeptCopyAndSaysThisServerHoldsItsKeys) {
+    namespace shell = vh::protocols::shell;
+    auto o = origin();
+    becomeAnotherNode(o);
+    (void)keepOnHost(o);
+    const auto copy = o.host.copy.vault_id;
+    const json bundle{{"type", std::string(shell::client_input::kBundleType)}, {"kit", o.kit.dump()}};
+    const auto run = [&](std::vector<std::pair<std::string, std::optional<std::string>>> options) {
+        shell::CommandCall call;
+        call.name = "recover";
+        call.user = superUser;
+        call.input = bundle.dump();
+        for (auto& [k, v] : options) call.options.push_back({k, v});
+        return shell::commands::vault::handle_vault_recover(call);
+    };
+    const auto bad = run({{"from-held", "twelve"}});
+    EXPECT_NE(bad.exit_code, 0);
+    EXPECT_NE(bad.stderr_text.find("--from-held is the opaque vault's number"), std::string::npos) << bad.stderr_text;
+    const auto both = run({{"from-held", std::to_string(copy)}, {"from-copy", "7"}});
+    EXPECT_NE(both.exit_code, 0);
+
+    const auto d = run({{"from-held", std::to_string(copy)}, {"dry-run", std::nullopt}});
+    EXPECT_EQ(d.exit_code, 0) << d.stderr_text;
+    EXPECT_NE(d.stdout_text.find("Dry run: vault"), std::string::npos) << d.stdout_text;
+    EXPECT_NE(d.stdout_text.find("source: the opaque copy held here (opaque vault " + std::to_string(copy) + ")"),
+              std::string::npos)
+        << d.stdout_text;
+
+    const auto r = run({{"from-held", std::to_string(copy)}});
+    EXPECT_EQ(r.exit_code, 0) << r.stderr_text;
+    EXPECT_NE(r.stdout_text.find("restored from its opaque copy"), std::string::npos) << r.stdout_text;
+    EXPECT_NE(r.stdout_text.find("is no longer held as an opaque copy"), std::string::npos) << r.stdout_text;
+    EXPECT_NE(r.stdout_text.find("This server now holds the vault's keys: you gave them to it with this claim."),
+              std::string::npos)
+        << r.stdout_text;
+    const auto restored = db::query::vault::Vault::getVault(o.name, superUser->id);
+    ASSERT_TRUE(restored);
+    expectMatches(o, restored->id);
 }
 
 }

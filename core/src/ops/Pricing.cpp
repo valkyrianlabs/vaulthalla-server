@@ -100,8 +100,7 @@ Policy upsertPolicy(const Actor& actor, const PolicySpec& spec) {
             .scope = gatewayScope(spec.scope), .credential_id = *spec.gateway_credential_id, .vault_id = spec.vault_id,
             .mode = spec.mode, .currency = spec.currency, .max_run_cost = spec.max_run_cost,
             .max_daily_cost = spec.max_daily_cost, .max_monthly_cost = spec.max_monthly_cost,
-            .require_verified_catalog = spec.require_verified_catalog, .allow_stale_catalog = spec.allow_stale_catalog,
-            .max_catalog_age_seconds = spec.max_catalog_age_seconds});
+            .allow_stale_catalog = spec.allow_stale_catalog, .max_catalog_age_seconds = spec.max_catalog_age_seconds});
     }
 
     Policy policy;
@@ -130,7 +129,6 @@ Policy upsertPolicy(const Actor& actor, const PolicySpec& spec) {
     policy.max_run_cost = spec.max_run_cost;
     policy.max_daily_cost = spec.max_daily_cost;
     policy.max_monthly_cost = spec.max_monthly_cost;
-    policy.require_verified_catalog = spec.require_verified_catalog.value_or(true);
     policy.allow_stale_catalog = spec.allow_stale_catalog.value_or(false);
     policy.max_catalog_age_seconds = spec.max_catalog_age_seconds.value_or(43200);
     if (*policy.max_catalog_age_seconds <= 0) throw Invalid("the catalog age limit must be a positive number of seconds");

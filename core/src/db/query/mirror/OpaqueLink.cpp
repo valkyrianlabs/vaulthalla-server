@@ -301,4 +301,28 @@ std::size_t OpaqueLinks::sweepFinished(const std::chrono::seconds age) {
     });
 }
 
+std::vector<OpaqueLink> OpaqueLinks::hostRowsLocked(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    std::vector<OpaqueLink> out;
+    for (const auto row : txn.exec(opaque_link_query::select("WHERE vault_id = $1 AND side = 'host' ORDER BY id FOR "
+                                                             "UPDATE"),
+                                   pqxx::params{vaultId}))
+        out.push_back(opaque_link_query::linkFrom(row));
+    return out;
+}
+
+std::vector<uint32_t> OpaqueLinks::settleClaimed(pqxx::transaction_base& txn, const uint32_t vaultId,
+                                                 const std::string_view reason,
+                                                 const std::optional<uint32_t> decidedBy) {
+    std::vector<uint32_t> out;
+    for (const auto row :
+         txn.exec("UPDATE opaque_link SET state = 'removed', notify = FALSE, reason = $2, "
+                  "  detail = 'the kept copy was claimed here: restored as a vault with its recovery material', "
+                  "  decided_by = COALESCE($3, decided_by), copy_outcome = 'removed', purge_copy = NULL, "
+                  "  attempts = 0, last_error = NULL, updated_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP "
+                  "WHERE vault_id = $1 AND side = 'host' AND state = 'ended' RETURNING id",
+                  pqxx::params{vaultId, std::string(reason), decidedBy}))
+        out.push_back(row[0].as<uint32_t>());
+    return out;
+}
+
 }

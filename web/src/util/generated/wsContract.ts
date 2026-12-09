@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a786e9c06906942771c530cc91984610ee2b811729a6125041adaca59db25b8c'
+export const WS_CONTRACT_HASH = '9a30eee099743196d64207a6a72896c9b7686917ef077cd7400f0dda6488f15f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '4b4f879ada6a697e048a0023c08d551ab8e531dcd3774f8d04e85758f3f4020b'
+export const WS_MODELS_HASH = '28434cf41bf76b5f0f752d99973dc5ea4f70b015e7a90c4005a0774de3971b25'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1467,7 +1467,6 @@ export interface WsModels {
     max_run_cost: string | null
     max_daily_cost: string | null
     max_monthly_cost: string | null
-    require_verified_catalog: boolean
     allow_stale_catalog: boolean
     max_catalog_age_seconds: number | null
     is_active: boolean
@@ -3585,13 +3584,15 @@ export interface WsModels {
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
   /**
-   * A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp): where the
-   * manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only
-   * (readable on the key owner's node, which decrypted the manifest).
+   * A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), or the
+   * claim of a kept copy held here: where the manifest and content came from, and what the copy lacks. Ids,
+   * numbers and the paths of missing files only (readable where the manifest was decrypted with the recovery
+   * material).
    */
   'VaultRecoverOpaque': {
-    source: 'link' | 'dump'
+    source: 'link' | 'dump' | 'held'
     link: string | null
+    opaque_vault: number | null
     generation: number
     head: number
     oldest_retained: number
@@ -3599,6 +3600,8 @@ export interface WsModels {
     incomplete_through: number | null
     missing: { count: number; damaged: number; paths: string[] }
     history: 'not_included'
+    claimed?: { objects: number; generations: number; bytes: number; links_settled: number }
+    key_holder?: string
   }
   /**
    * What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson
@@ -9315,7 +9318,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }
@@ -9757,7 +9759,6 @@ export interface WsContract {
       max_run_cost?: string | null
       max_daily_cost?: string | null
       max_monthly_cost?: string | null
-      require_verified_catalog?: boolean
       allow_stale_catalog?: boolean
       max_catalog_age_seconds?: number | null
     }
@@ -11592,6 +11593,7 @@ export interface WsContract {
       api_key_id?: number | null
       bucket?: string | null
       opaque_link?: string | null
+      opaque_vault?: number | null
       generation?: number | null
       kit?: object | null
       export?: WsModels['VaultKeyImportDocument'] | WsModels['VaultKeyImportDocument'][] | null

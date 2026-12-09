@@ -85,7 +85,7 @@ vh pricing budget set-global \
   --max-catalog-age 43200
 ```
 
-Every catalog the server uses has a verified signature; there is no unverified catalog to allow. Leave out `--allow-stale-catalog` on enforcement policies when stale pricing would be unacceptable.
+Every catalog the server uses has a verified signature, and every policy refuses an estimate from an unverified one; there is no option to allow it. Leave out `--allow-stale-catalog` on enforcement policies when stale pricing would be unacceptable.
 
 ## When Prices Are Unavailable
 

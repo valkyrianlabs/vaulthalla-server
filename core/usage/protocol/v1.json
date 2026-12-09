@@ -3044,12 +3044,6 @@
             "string"
           ]
         },
-        "require_verified_catalog": {
-          "required": false,
-          "types": [
-            "boolean"
-          ]
-        },
         "scope": {
           "enum": [
             "gateway_credential",
@@ -4701,12 +4695,6 @@
           "types": [
             "null",
             "string"
-          ]
-        },
-        "require_verified_catalog": {
-          "required": false,
-          "types": [
-            "boolean"
           ]
         },
         "scope": {
@@ -15554,12 +15542,6 @@
         "types": [
           "null",
           "string"
-        ]
-      },
-      "require_verified_catalog": {
-        "required": true,
-        "types": [
-          "boolean"
         ]
       },
       "scope": {

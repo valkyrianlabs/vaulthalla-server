@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto/id/ObjectUid.hpp"
+#include "db/Fwd.hpp"
 #include "db/query/vault/Key.hpp"
 #include <vl/vaultfmt/manifest/Content.hpp>
 
@@ -103,6 +104,12 @@ struct RecoverInput {
     // An inode for each restored entry (root excluded: reinstateVault gives it one), from the FS cache, as creating
     // the entry would have: (the vault's FUSE name, the entry's vault path) → inode. Unset: assigned on first lookup.
     std::function<std::optional<uint64_t>(const std::string& fuseName, const std::string& vaultPath)> inode_for{};
+    // Run inside apply's transaction: `in_transaction` first, before any row is written, and `before_commit` last, once
+    // every row is; a throw from either rolls the whole restore back. Claiming a kept opaque copy (#554,
+    // mirror/opaque/Recover.hpp) removes the copy's rows in `in_transaction`, so the vault uid passes from the copy to
+    // the restored vault in one commit (never held by both, never by neither).
+    std::function<void(pqxx::transaction_base&)> in_transaction{};
+    std::function<void(pqxx::transaction_base&)> before_commit{};
 };
 
 struct RecoverResult {
