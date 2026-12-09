@@ -558,18 +558,29 @@ TEST_F(OpaqueVaultDbTest, RetentionKeepsTheSmallerNumberAndPruningNeverTouchesAn
     EXPECT_TRUE(stdfs::exists(opq::manifestPath(v.record, 15)));
     EXPECT_EQ(opq::objects(v.record.vault_id).size(), 6u) << "objects are never pruned";
 
-    // This node's ceiling is applied again at every commit: raised, the owner's number counts.
+    // The effective number is never stored: a changed ceiling shows in the very next read-out, and what lies beyond a
+    // lowered one goes at the next commit.
     (void)opq::setRetention(v.record.vault_id, v.owner, 4);
-    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 3u);
+    EXPECT_EQ(opq::readout(v.record.vault_id).retention.effective, 3u);
     Ceiling::set(6);
-    const auto m16 = cipher(900, 130);
+    auto now = opq::readout(v.record.vault_id);
+    EXPECT_EQ(now.retention.owner, 4u);
+    EXPECT_EQ(now.retention.effective, 4u) << "raised: the owner's number counts, at once";
+    EXPECT_TRUE(std::ranges::any_of(opq::readouts(), [&](const opq::Readout& x) {
+        return x.vault_id == v.record.vault_id && x.retention.effective == 4u;
+    })) << "the list says the same";
+    const auto m16 = cipher(900, 130), m17 = cipher(900, 131);
     (void)commit(v, 16, blake(manifests[15]), m16);
-    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 4u);
-    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{15, 16})) << "pruned stays pruned";
-    Ceiling::set(1);
-    (void)commit(v, 17, blake(m16), cipher(900, 131));
-    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 1u);
-    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{17}));
+    (void)commit(v, 17, blake(m16), m17);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{15, 16, 17})) << "pruned stays pruned";
+    Ceiling::set(2);
+    EXPECT_EQ(opq::readout(v.record.vault_id).retention.effective, 2u) << "lowered: shown at once";
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{15, 16, 17}))
+        << "pruned at the next commit, not by a read-out";
+    (void)commit(v, 18, blake(m17), cipher(900, 132));
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{17, 18}));
+    EXPECT_FALSE(stdfs::exists(opq::manifestPath(v.record, 16)));
+    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 2u);
 
     // An object of a pruned generation is still the owner's to delete.
     const auto gone = opq::applyDeletion(v.record.vault_id, v.owner, {introduced[10]});

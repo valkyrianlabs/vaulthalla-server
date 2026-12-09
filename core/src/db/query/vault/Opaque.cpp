@@ -27,7 +27,7 @@ std::string uuidArray(const std::vector<Opaque::ObjectId>& ids) {
 
 constexpr const char* kRecordColumns =
     "v.id, v.uid::text AS uid, v.name, trim(v.mount_point) AS alias, o.owner_node_id, o.owner_key_fingerprint, "
-    "o.head_generation, o.retention_owner, o.retention_effective, EXTRACT(EPOCH FROM o.created_at)::BIGINT AS created ";
+    "o.head_generation, o.retention_owner, EXTRACT(EPOCH FROM o.created_at)::BIGINT AS created ";
 
 Opaque::Record recordFrom(const pqxx::row_ref row) {
     Opaque::Record r;
@@ -38,7 +38,7 @@ Opaque::Record recordFrom(const pqxx::row_ref row) {
     r.owner = {.node_id = row["owner_node_id"].as<std::string>(),
                .key_fingerprint = row["owner_key_fingerprint"].as<std::string>()};
     if (!row["head_generation"].is_null()) r.head = row["head_generation"].as<uint64_t>();
-    r.retention = {.owner = row["retention_owner"].as<uint32_t>(), .effective = row["retention_effective"].as<uint32_t>()};
+    r.retention = {.owner = row["retention_owner"].as<uint32_t>()};
     r.created_at = static_cast<std::time_t>(row["created"].as<int64_t>());
     return r;
 }
@@ -88,7 +88,7 @@ std::vector<uint64_t> pruneGenerations(pqxx::work& txn, const uint32_t vaultId, 
 
 std::optional<uint32_t> Opaque::create(const std::string& displayName, const ObjectId& vaultUid,
                                        const std::string& backingAlias, const KeyOwner& owner,
-                                       const Retention& retention) {
+                                       const uint32_t ownerRetention) {
     return Transactions::exec("Opaque::create", [&](pqxx::work& txn) -> std::optional<uint32_t> {
         // A deleted vault pending purge keeps its uid too.
         if (!txn.exec("SELECT 1 FROM vault WHERE uid = $1::uuid", pqxx::params{vh::crypto::id::toUuid(vaultUid)})
@@ -99,10 +99,9 @@ std::optional<uint32_t> Opaque::create(const std::string& displayName, const Obj
                                  pqxx::params{displayName, backingAlias, vh::crypto::id::toUuid(vaultUid)})
                             .one_field()
                             .as<uint32_t>();
-        txn.exec("INSERT INTO opaque_vault (vault_id, owner_node_id, owner_key_fingerprint, retention_owner, "
-                 "retention_effective) VALUES ($1, $2, $3, $4, $5)",
-                 pqxx::params{id, owner.node_id, owner.key_fingerprint, static_cast<int64_t>(retention.owner),
-                              static_cast<int64_t>(retention.effective)});
+        txn.exec("INSERT INTO opaque_vault (vault_id, owner_node_id, owner_key_fingerprint, retention_owner) "
+                 "VALUES ($1, $2, $3, $4)",
+                 pqxx::params{id, owner.node_id, owner.key_fingerprint, static_cast<int64_t>(ownerRetention)});
         txn.commit();
         return id;
     });
@@ -230,8 +229,8 @@ Opaque::CommitOutcome Opaque::commit(const uint32_t vaultId, const std::optional
             txn.exec("UPDATE opaque_object SET generation = $2 "
                      "WHERE vault_id = $1 AND generation IS NULL AND object_id = ANY($3::uuid[])",
                      pqxx::params{vaultId, static_cast<int64_t>(generation.generation), ids});
-        txn.exec("UPDATE opaque_vault SET head_generation = $2, retention_effective = $3 WHERE vault_id = $1",
-                 pqxx::params{vaultId, static_cast<int64_t>(generation.generation), static_cast<int64_t>(effective)});
+        txn.exec("UPDATE opaque_vault SET head_generation = $2 WHERE vault_id = $1",
+                 pqxx::params{vaultId, static_cast<int64_t>(generation.generation)});
         CommitOutcome out{.result = CommitResult::Committed,
                           .pruned = opaque_query_detail::pruneGenerations(txn, vaultId, effective)};
         txn.commit();
@@ -245,8 +244,8 @@ std::optional<Opaque::RetentionOutcome> Opaque::setRetention(const uint32_t vaul
         if (txn.exec("SELECT 1 FROM opaque_vault WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId}).empty())
             return std::nullopt;
         const auto effective = std::min(owner, ceiling);
-        txn.exec("UPDATE opaque_vault SET retention_owner = $2, retention_effective = $3 WHERE vault_id = $1",
-                 pqxx::params{vaultId, static_cast<int64_t>(owner), static_cast<int64_t>(effective)});
+        txn.exec("UPDATE opaque_vault SET retention_owner = $2 WHERE vault_id = $1",
+                 pqxx::params{vaultId, static_cast<int64_t>(owner)});
         RetentionOutcome out{.retention = {.owner = owner, .effective = effective},
                              .pruned = opaque_query_detail::pruneGenerations(txn, vaultId, effective)};
         txn.commit();

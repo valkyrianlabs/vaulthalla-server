@@ -7,8 +7,9 @@
 --      unverified. Afterwards only head + 1 naming the head's hash (vault/opaque/Store.hpp). Generation 1 still never
 --      has a parent: CHECK (generation > 1 OR parent_hash IS NULL) replaces (generation = 1) = (parent_hash IS NULL).
 --   2. Retention. The key owner states how many manifest generations to keep (retention_owner); this node keeps the
---      smaller of that and its own ceiling (config.yaml vaults.opaque.max_retained_generations) and records the result
---      (retention_effective). Older generations are pruned, rows and files, when a generation is committed.
+--      smaller of that and its own ceiling (config.yaml vaults.opaque.max_retained_generations), computed whenever it is
+--      needed and never stored, so it can't go stale. Older generations are pruned, rows and files, when a generation
+--      is committed or the owner changes its number.
 --   3. Pruning never touches an object: opaque_object.generation (the generation that introduced it) is plain data now,
 --      so the foreign key to opaque_manifest_generation goes. Objects still go only on the owner's deletion
 --      instruction (or with the vault as a whole).
@@ -55,19 +56,6 @@ END $$;
 
 ALTER TABLE opaque_vault
     ADD COLUMN IF NOT EXISTS retention_owner INTEGER NOT NULL DEFAULT 5
-        CHECK (retention_owner BETWEEN 1 AND 1000),
-    ADD COLUMN IF NOT EXISTS retention_effective INTEGER NOT NULL DEFAULT 5
-        CHECK (retention_effective BETWEEN 1 AND 1000);
--- Every later row states both (vault/opaque/Store.cpp create).
+        CHECK (retention_owner BETWEEN 1 AND 1000);
+-- Every later row states it (vault/opaque/Store.cpp create).
 ALTER TABLE opaque_vault ALTER COLUMN retention_owner DROP DEFAULT;
-ALTER TABLE opaque_vault ALTER COLUMN retention_effective DROP DEFAULT;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                   WHERE conrelid = 'opaque_vault'::regclass AND contype = 'c'
-                     AND conname = 'opaque_vault_retention_within_owner') THEN
-        ALTER TABLE opaque_vault
-            ADD CONSTRAINT opaque_vault_retention_within_owner CHECK (retention_effective <= retention_owner);
-    END IF;
-END $$;

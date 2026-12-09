@@ -119,9 +119,9 @@ struct DeletionResult {
 // Nothing else on this node deletes an opaque vault's objects.
 DeletionResult applyDeletion(uint32_t vaultId, std::string_view callerNodeId, const std::vector<ObjectId>& ids);
 
-// The owner's retention instruction: keep `keep` manifest generations (kMinRetention..kMaxRetention). Records it and
-// the effective number (the smaller of it and this node's ceiling), prunes what is now older, and returns both. kBusy
-// while a dump runs.
+// The owner's retention instruction: keep `keep` manifest generations (kMinRetention..kMaxRetention). Records it,
+// prunes what is older than the effective number (the smaller of it and this node's ceiling now), and returns both.
+// kBusy while a dump runs.
 Retention setRetention(uint32_t vaultId, std::string_view callerNodeId, uint32_t keep);
 
 // ---- the key owner's reads (its recovery): refused unless `callerNodeId` is the recorded key owner

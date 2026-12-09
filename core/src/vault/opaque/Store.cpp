@@ -153,10 +153,16 @@ std::string idList(const std::vector<ObjectId>& ids) {
     return out.empty() ? "none" : out;
 }
 
+// The record with its effective retention: min(the owner's number, this node's ceiling now), never stored.
+Record withEffective(Record record) {
+    record.retention.effective = std::min(record.retention.owner, ceiling());
+    return record;
+}
+
 Record requireRecord(const uint32_t vaultId) {
     auto record = Query::get(vaultId);
     if (!record) throw vh::ops::NotFound(fmt::format("no opaque vault with ID {}", vaultId));
-    return *record;
+    return withEffective(std::move(*record));
 }
 
 void requireOwner(const Record& record, const std::string_view caller) {
@@ -354,9 +360,7 @@ Record create(const Create& request) {
 
     const auto uidText = vl::keykit::toBase32(request.vault_uid);
     const auto alias = vh::crypto::id::Generator({.namespace_token = uidText}).generate();
-    const auto id = osd::Query::create(name, request.vault_uid, alias, request.owner,
-                                       {.owner = request.retention,
-                                        .effective = std::min(request.retention, osd::ceiling())});
+    const auto id = osd::Query::create(name, request.vault_uid, alias, request.owner, request.retention);
     if (!id)
         throw Rejected(std::string(kVaultUidTaken),
                        fmt::format("this node already has a vault with uid {}", uidText));
@@ -704,7 +708,7 @@ Readout readout(const uint32_t vaultId) { return osd::readoutOf(osd::requireReco
 
 std::vector<Readout> readouts() {
     std::vector<Readout> out;
-    for (const auto& r : osd::Query::list()) out.push_back(osd::readoutOf(r));
+    for (const auto& r : osd::Query::list()) out.push_back(osd::readoutOf(osd::withEffective(r)));
     return out;
 }
 

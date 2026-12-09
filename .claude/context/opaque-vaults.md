@@ -13,9 +13,9 @@ pruning, owner reads, receive outside the vault's lock). Nothing creates an opaq
   `vault.mount_point` the backing directory alias (derived from the uid, not the name), `owner_id` NULL. The kind never
   changes (trigger `vh_opaque_vault_kind_fixed`).
 - `opaque_vault`: `owner_node_id`, `owner_key_fingerprint` (both as the owner states them), `head_generation` (NULL
-  until the first), `retention_owner` (the generations the owner wants kept, 1..1000) and `retention_effective` (the
-  smaller of that and this node's ceiling when last applied; CHECK effective <= owner). Only for a vault of type opaque
-  (`vh_opaque_vault_subtype`). Rows from before 185 (dev databases only) took 5 for both.
+  until the first), `retention_owner` (the generations the owner wants kept, 1..1000; the effective number is not
+  stored). Only for a vault of type opaque (`vh_opaque_vault_subtype`). Rows from before 185 (dev databases only) took
+  5.
 - `opaque_manifest_generation`: `(vault_id, generation)`, `parent_hash` (CHECK `generation > 1 OR parent_hash IS
   NULL`, constraint `opaque_manifest_generation_first_parent`: generation 1 never has one, a first generation past 1
   may or may not), `ciphertext_hash`, `size_bytes`, `received_at`. Only the retained generations have rows.
@@ -64,12 +64,16 @@ Applied centrally, not per command:
   number with another parent or none; out_of_order = a gap past head + 1; stale = older than the head and not held
   (pruned, or before the first generation held). Introduced objects must be staged (`opaque_objects_not_staged`).
   Checked before any byte is read and again at the publish step; commit = file into place, then one transaction under
-  the `opaque_vault` row lock re-checking the head, recording `retention_effective` = min(owner, ceiling) and deleting
-  the rows of all but the newest `effective` generations; then their files go (a failed unlink is logged and left).
+  the `opaque_vault` row lock re-checking the head and deleting the rows of all but the newest min(owner, ceiling)
+  generations; then their files go (a failed unlink is logged and left).
 - Retention: the owner states a number per vault (`Create::retention`, `setRetention`); this node's ceiling is
   `config.yaml vaults.opaque.max_retained_generations` (`config::VaultsOpaqueConfig`, default 5, 1..1000, docs
-  `docs/reference/configuration.md` "Opaque Vaults"; `retentionCeiling()`). The effective number is re-applied at every
-  commit and every `setRetention` (which prunes at once); a raised ceiling never brings back a pruned generation.
+  `docs/reference/configuration.md` "Opaque Vaults"; `retentionCeiling()`). The effective number is never stored: it is
+  min(`retention_owner`, the ceiling as `config::Registry` holds it now), computed in every read-out (`Record` and
+  `Readout`, so ops, CLI, ws and console) and at every prune, so it can't go stale. The ceiling is read from
+  `config.yaml` at startup (not the settings API); when it changes in the registry, the next read-out shows the new
+  number, and generations beyond a lowered one are pruned at the next commit or `setRetention` (which prunes at once),
+  never by a read-out. A raised ceiling never brings back a pruned generation.
   Pruning never touches an object: the owner's deletion is still the only way one goes (the owner deletes only objects
   no retained generation names: slice E).
 - Locking (#554): bytes are received into `.staging/` and verified holding nothing; only the publish step (re-check,

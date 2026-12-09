@@ -42,8 +42,9 @@ struct Generation {
     std::time_t received_at{};
 };
 
-// How many manifest generations are kept: the number the key owner stated, and the one this node keeps, the smaller of
-// that and its own ceiling (config.yaml vaults.opaque.max_retained_generations) when it was last applied.
+// How many manifest generations are kept: the number the key owner stated (stored), and the one this node keeps, the
+// smaller of that and its own ceiling (config.yaml vaults.opaque.max_retained_generations) as it is now (computed
+// whenever it is needed, never stored). Generations beyond a lowered number go at the next commit or retention change.
 struct Retention {
     uint32_t owner{};
     uint32_t effective{};
