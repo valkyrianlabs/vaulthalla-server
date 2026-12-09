@@ -106,6 +106,10 @@ The retention window and what is kept after a delete.
 Linked servers and mirrored vaults.
 :::
 
+:::card[See the opaque vaults hosted here]{href="/vaults/opaque-vaults" linkScope="title"}
+Vaults held as ciphertext for a key owner elsewhere: read-outs and the dump.
+:::
+
 :::
 
 ## Metadata And File Bodies

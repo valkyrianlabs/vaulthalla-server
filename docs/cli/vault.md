@@ -52,6 +52,7 @@ Replicated vaults (`vh vault join`, `vh vault leave`, `vh vault replica remove`)
 | `recovery` |  |  |  | File recovery settings of a vault: local snapshots, local versioning and provider versioning (AWS S3, Backblaze B2) with its cost disclosure. |
 | `read-grant` |  | `read-grants` |  | Vault read grants: read-only S3 gateway and upstream credentials for a vault, handed to a backup orchestrator only as an OpenPGP message encrypted to a pinned recipient. |
 | `identity` |  |  |  | The vault's identity check: a person proves again who they are before its contents open. |
+| `opaque` |  |  |  | Opaque vaults: vaults this server hosts as ciphertext only, for a key owner elsewhere. |
 
 ## `vh vault list`
 
@@ -939,7 +940,7 @@ vh vault read-grant revoke <grant>
 An optional identity check on one vault: before its contents open, the signed-in person proves again who they are (a
 passkey or password in the web console, the paired Mac's approval key in Vaulthalla Desktop). Off by default. Agents
 (MCP, scoped devices) can never pass it, and the node's FUSE mount hides a protected vault. See
-[Multi-factor sign-in](../admin/mfa.md) for the model and the node-wide switch.
+[Multi-factor sign-in](/admin/mfa) for the model and the node-wide switch.
 
 ::docs-table[vh vault identity]{#vh-vault-identity-commands kind="commands" from="cli:vault identity" complete omit="join, leave, replica"}
 | Command | Arguments | Aliases | Effect | Summary |
@@ -973,3 +974,53 @@ share links bypass the identity check and are not recommended for protected vaul
 | `--allow-shares` |  | `on\|off` |  | Let share links be made for and used on the protected vault: on or off |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name) |
 | `--json` | `-j` | `flag` |  | Output in JSON format |
+
+## `vh vault opaque`
+
+An opaque vault is one this server hosts as ciphertext only, for a key owner elsewhere: it holds no keys for it and
+can't read its contents. All this server can do with one is show its read-outs and dump it; every other command
+refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins only. See
+[Opaque Vaults](/vaults/opaque-vaults).
+
+::docs-table[vh vault opaque]{#vh-vault-opaque-commands kind="commands" from="cli:vault opaque" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `list` |  | `ls` | read | List the opaque vaults this server hosts: each one's display name, storage used, object count, key owner and last manifest generation. |
+| `info` | `<vault>` | `show, get` | read | Show one opaque vault's read-outs: display name, the owner's vault uid, storage used, object count (and how many no manifest generation names yet), the key owner's node id and key fingerprint, and the last manifest generation with when it arrived. |
+| `dump` | `<vault> <dest>` |  | read | Stream the whole opaque vault as ciphertext to a local file (or - for stdout): one tar archive of every object, every encrypted manifest generation and an index (vault.json) with their sizes and BLAKE2b-256 hashes. |
+
+### `vh vault opaque list`
+
+::usage[vh vault opaque list [--json]]
+
+::docs-table[vh vault opaque list]{kind="options" from="cli:vault opaque list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format |
+
+### `vh vault opaque info`
+
+::usage[vh vault opaque info <vault> [--json]]
+
+`<vault>` is the opaque vault's number on this server, as `vh vault opaque list` shows it.
+
+::docs-table[vh vault opaque info]{kind="options" from="cli:vault opaque info" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format |
+
+### `vh vault opaque dump`
+
+::usage[vh vault opaque dump <vault> <dest>]
+
+Streams the vault to the machine `vh` runs on: `<dest>` is a local file, or `-` for standard output. Nothing is
+written on the server, and the file is kept only when every byte arrived. Writes from the key owner wait while the
+dump runs. A person runs it: an agent (`vh mcp`) is refused. Each dump is recorded in the audit trail.
+
+```bash
+vh vault opaque dump 12 ./vault-12.tar
+tar -xf vault-12.tar          # opaque-vault-<uid>/objects/, manifests/, vault.json
+```
+
+Held bytes that no longer match their recorded size or hash are put in as they are and marked `damaged` in
+`vault.json`; the command says so on standard error and still exits 0.

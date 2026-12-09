@@ -2,8 +2,8 @@
 
 A vault this node hosts as ciphertext only, for a key owner elsewhere (a server core or a Vaulthalla Desktop). No keys,
 no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` is superseded: none of its terms apply.
-This file covers the first slice (server #553): the kind, the store, the gate. Nothing creates an opaque vault in
-production yet.
+This file covers server #553: the kind, the store, the gate (slice 1, PR #569) and the CLI, ws and console read-outs
+and dump (slice 2). Nothing creates an opaque vault in production yet.
 
 ## Tables (migration 184)
 
@@ -57,22 +57,53 @@ Applied centrally, not per command:
   Commit = file into place, then one transaction under the `opaque_vault` row lock re-checking the head.
 - Read-outs: `record`, `readout(s)` (display name, uid, key owner, storage bytes = objects + manifests, object and
   staged counts, last generation with `received_at`), `objects`, `generations`.
-- Dump: `dump(vault, dir)` writes `objects/`, `manifests/`, then `vault.json` (type `vh.opaque.dump`, v 1: uid, display
-  name, key owner, head, every object's and generation's facts, `damaged` flags for held bytes that no longer match).
-  `readDump(dir)` reads it with no database and checks every file.
+- Dump: `dump(vault, DumpSink)` streams one POSIX ustar archive (base-256 sizes past 8 GiB) and writes nothing on this
+  host: `begin(size)` once with the exact length, then `write(bytes)` pieces; a throwing sink abandons it. Members, all
+  under `opaque-vault-<uid base32>/` (`dumpRootName`): `objects/<id>`, `manifests/<generation>`, then `vault.json`
+  (type `vh.opaque.dump`, v 1: uid, display name, key owner, head, `dumped_at`, every object's and generation's facts
+  with a `damaged` flag). Sizes come from a stat of each held file under the vault mutex; a missing file is left out,
+  bytes are hashed as they stream (`crypto::hash::Blake2bStream`) and a short read is zero-filled, all marked
+  damaged. The index's length is reserved with every flag false (the longest) and padded with spaces before its
+  newline. `readDump(dir)` reads the extracted top directory with no database and checks every file.
+- `hostedTotals()` (vault count, object + manifest bytes; `Opaque::totals`): `stats::model::StorageBackendStats::
+  snapshot()` puts them in `opaque_vault_count` / `opaque_storage_bytes` (null for `snapshotForVault` or when the
+  database can't say); the dashboard storage card shows metrics `opaque` / `opaque_bytes`, and `system.storage.
+  no_vaults` is not raised while opaque vaults are hosted. `vh status` reads no vaults; `vh health` is the cards'
+  findings.
 - Writes of one vault serialize on a process mutex; logs and audit (`opaque.vault.create`, `opaque.objects.delete`)
   name object ids and generation numbers only.
 
-`ops::opaque_vaults` (`core/include/ops/OpaqueVaults.hpp`): `list`, `get`, `dump` for super admins (an authorizing
-account); `dump` also refuses an agent; audited `opaque.vault.dump`. No ws or CLI command calls them yet.
+`ops::opaque_vaults` (`core/include/ops/OpaqueVaults.hpp`): `list`, `get`, `dump(actor, vault, sink)` for super
+admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Scope` channel Agent); audited
+`opaque.vault.dump` with `completed` true or false (an abandoned stream is recorded too).
 
-Tests: `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`).
+## Surfaces (slice 2)
+
+- CLI `vh vault opaque list | info <vault> | dump <vault> <dest|->` (`core/usage/src/usages/vault.cpp`,
+  `core/src/protocols/shell/commands/vault/opaque.cpp`). `<vault>` is the vault id. list/info: `--json` gives the
+  `Readout` JSON (`{"opaque_vaults": [...]}`, `{"opaque_vault": {...}}`); refusals exit 2. dump: the transfer frames of
+  `vh fs get` (`protocols/shell/Transfer.hpp`; `planLocal` knows `vault|v opaque dump`), gathered into data frames of
+  at most `kChunkBytes`; exits 77 denied (agent too), 66 not an opaque vault, 64 usage or an old client, 75 client
+  gone; damaged members exit 0 with a stderr line. MCP: `vault opaque dump` is excluded (`usage/src/mcp/Catalog.cpp`);
+  list/info stay readable.
+- ws `vault.opaque.list` (session only) and `vault.opaque.get {vault_id}` (`handler/vault/Opaque.cpp`, registered
+  with the vault key handlers), effect read; models `OpaqueVaultReadout`, `OpaqueVaultKeyOwner`,
+  `OpaqueVaultGeneration` (`core/usage/src/contract/models/opaque.cpp`, checked by `ContractModels.OpaqueVaults`). No
+  ws dump: no streamed-download lane exists on ws, and the console has no business carrying the ciphertext.
+- Console: `web/src/features/vaults/opaque/` (`HostedOpaqueVaults.tsx`, `next/dynamic` from `VaultsPage` for super
+  admins, hidden when there are none; every sentence in `copy.ts` so #555 renames in one pass; pure `model.ts` +
+  `model.test.ts`). It shows the read-outs and the CLI dump command; nothing links into an opaque vault, and since the
+  vault lists leave them out, no other page can reach one. `/health/storage` has an "Opaque vaults" tile.
+
+Tests: `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`: the store, the archive via
+`core/tests/helpers/ustar.hpp`), `OpaqueVaultReadoutsDbTest.*` (`test_opaque_vault_readouts_db.cpp`: CLI, ws, the
+dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.TheClientPlansTheLocalSideLikeTheDaemonParses`.
 
 ## Not built (later slices)
 
 - Transport: mirror-link messages (#554), Desktop ws commands (Desktop #152), relay to a provider or another opaque
   node. So who may create an opaque vault, and how the owner is authenticated, is decided there.
-- CLI, ws and console read-outs and dump; user-facing naming (#555).
+- User-facing naming (#555): "opaque vault" is the working term everywhere.
 - Pruning old manifest generations (no owner instruction for it yet), removing a hosted opaque vault as a whole,
   quotas or space checks on puts, a sweep of unrecorded files left by a crash between rename and row.
 - No cryptography: this node never encrypts, decrypts or holds keys.
