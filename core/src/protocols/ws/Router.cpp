@@ -326,7 +326,12 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         // (OpaqueMirrorWire.EveryCommandIsAPeerWireCommand keeps the two lists equal).
         std::string_view{"peer.opaque.offer"},
         std::string_view{"peer.opaque.answer"},
-        std::string_view{"peer.opaque.cancel"}
+        std::string_view{"peer.opaque.cancel"},
+        // The opaque publisher's instructions (#554 slice E; mirror/opaque/Hosted.hpp).
+        std::string_view{"peer.opaque.objects"},
+        std::string_view{"peer.opaque.generations"},
+        std::string_view{"peer.opaque.delete"},
+        std::string_view{"peer.opaque.retention"}
     };
     return containsCommand(commands, command);
 }

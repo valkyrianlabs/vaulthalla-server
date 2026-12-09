@@ -523,7 +523,7 @@ the starter, background contents and detach copies, so a server that links nothi
   `.claude/context/opaque-mirror.md`) are the only HTTP routes it gets, and nobody else does (404).
 - **What a peer session runs:** `Router::isPeerWireCommand` (peer.hello, peer.ping, peer.endpoints,
   peer.identity.rotate, peer.unlinked, peer.mirror.offer|answer|keys|begin|grant|cancel|tree|log|ack|notify|submit,
-  peer.opaque.offer|answer|cancel: `opaque-mirror.md`, every message through `mirror/opaque/Wire.hpp`'s allowlist) plus
+  peer.opaque.offer|answer|cancel|objects|generations|delete|retention: `opaque-mirror.md`, every message through `mirror/opaque/Wire.hpp`'s allowlist) plus
   meta.hello / meta.contract.get; anything else `Deny` (fail closed). peer.hello also carries `features` (what the
   sender can do beyond protocol 1: `opaque_copy`), kept per connection in `peer::Health::features`. A
   pairing connection this server dialled (`Principal::pairing`) runs nothing. The wire set and `peer.pair.*` are
@@ -1559,7 +1559,9 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   keys, node id, clock, alert, notices); it includes nothing of the server. `sync::vault_manifest::Service`
   (`sync/vault_manifest/`, the server's namespace, since #443) wires it: `StateStore` on PostgreSQL
   (`db::query::sync::Manifest`), `collect`, the vault's `EncryptionManager`, `Devices::nodeId()`, notices to the
-  cloud log and `notifyRefusedRoot` to the operator bus. It is the glue `CloudEngine` uses for opaque_v1
+  cloud log and `notifyRefusedRoot` to the operator bus (its key lookup and sealing key, `keyLookupOf` /
+  `sealingKeyOf`, are shared with an opaque copy's chain, `mirror/opaque/Chain.hpp`, which runs the same publish
+  protocol over its own tables and `collect`'s `local_files` source). It is the glue `CloudEngine` uses for opaque_v1
   (`publishManifestV2`, `refreshRemoteIndexFromManifestIfChanged`
   verifies only and returns false: one HEAD of the root while its ETag is the recorded one, `ObjectStore::headEtag`);
   a pass publishes only when the collected content moved since the service's last publish (`publishIfChanged`); a

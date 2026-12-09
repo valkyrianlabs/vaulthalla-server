@@ -88,6 +88,11 @@ public:
     struct CollectOptions {
         std::vector<StagedObject> staged;
         std::optional<std::string> sync_strategy;
+        // The vault's own files are the objects (an opaque copy's chain, #554 slice E): each file's current object is
+        // its local backing file, a VHF1 generation named by files.encryption_iv (an empty file names none), instead
+        // of what remote_object_index says a bucket holds. No version or snapshot history: provider versions,
+        // tombstones, trash, deferred entries and snapshots are left out.
+        bool local_files{false};
     };
     [[nodiscard]] static vl::vaultfmt::manifest::Content collect(uint32_t vaultId, const CollectOptions& options);
 };

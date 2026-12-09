@@ -7,8 +7,8 @@
 #include <memory>
 
 // ws mirror.opaque.* and peer.opaque.* (#554 slice B+C; ops/OpaqueMirrors.hpp, mirror/opaque/Offer.hpp). Management
-// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline) on a signed-in person's session or a
-// full-access device's; the wire set (peer.opaque.offer, .answer, .cancel) only on a linked server's Peer session
+// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync) on a signed-in person's session or a
+// full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations, .delete, .retention) only on a linked server's Peer session
 // (Router::classifyCommand, isPeerWireCommand), every message checked against mirror/opaque/Wire.hpp's allowlist.
 namespace vh::protocols::ws::handler {
 
@@ -22,11 +22,17 @@ struct OpaqueMirrors {
     static json pending(const std::shared_ptr<Session>& session);
     static json accept(const json& payload, const std::shared_ptr<Session>& session);
     static json decline(const json& payload, const std::shared_ptr<Session>& session);
+    static json sync(const json& payload, const std::shared_ptr<Session>& session);
 
     // A linked server's session.
     static json offerWire(const json& payload, const std::shared_ptr<Session>& session);
     static json answerWire(const json& payload, const std::shared_ptr<Session>& session);
     static json cancelWire(const json& payload, const std::shared_ptr<Session>& session);
+    // The publisher's instructions (#554 slice E; mirror/opaque/Hosted.hpp).
+    static json objectsWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json generationsWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json deleteWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json retentionWire(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

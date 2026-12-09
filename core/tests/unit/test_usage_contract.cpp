@@ -489,7 +489,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.mirror.relink.prepare", "peer.mirror.relink.go", "peer.mirror.relink.abort",
                               "peer.mirror.relink.request", "peer.mirror.relink.answer", "peer.mirror.relink.propose",
                               "peer.mirror.relink.cancel", "peer.opaque.offer", "peer.opaque.answer",
-                              "peer.opaque.cancel"}},
+                              "peer.opaque.cancel", "peer.opaque.objects", "peer.opaque.generations",
+                              "peer.opaque.delete", "peer.opaque.retention"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},
@@ -581,6 +582,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_no_space", {"mirror.opaque.accept"}},
             {"opaque_already_held", {"mirror.opaque.offer", "mirror.add"}},
             {"opaque_link_exists", {"mirror.switch", "peer.mirror.switch.request", "mirror.takeover"}},
+            // The publisher (#554 slice E).
+            {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync"}},
+            {"opaque_vault_busy", {"peer.opaque.retention"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&

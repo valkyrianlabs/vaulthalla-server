@@ -35,14 +35,15 @@ json goodOffer() {
 }
 
 TEST(OpaqueMirrorWire, EveryCommandIsAPeerWireCommand) {
-    ASSERT_EQ(wire::commands().size(), 3u);
+    ASSERT_EQ(wire::commands().size(), 7u);
     for (const auto c : wire::commands()) {
         EXPECT_TRUE(protocols::ws::Router::isPeerWireCommand(c)) << c;
         EXPECT_NE(wire::allowlist(c), nullptr) << c;
         EXPECT_NE(wire::replyAllowlist(c), nullptr) << c;
     }
     EXPECT_EQ(wire::allowlist("peer.mirror.offer"), nullptr) << "the keyed mirror's offer is not an opaque message";
-    EXPECT_FALSE(protocols::ws::Router::isPeerWireCommand("peer.opaque.objects")) << "fail closed";
+    EXPECT_FALSE(protocols::ws::Router::isPeerWireCommand("peer.opaque.manifest")) << "fail closed";
+    EXPECT_FALSE(protocols::ws::Router::isPeerWireCommand("peer.opaque.keys")) << "fail closed";
 }
 
 TEST(OpaqueMirrorWire, AMemberOutsideTheAllowlistIsNeverBuiltAndRefusedOnArrival) {
@@ -61,7 +62,7 @@ TEST(OpaqueMirrorWire, AMemberOutsideTheAllowlistIsNeverBuiltAndRefusedOnArrival
     EXPECT_NO_THROW((void)wire::build(wire::kAnswer, answer));
     answer["detail"] = "free text";
     EXPECT_THROW((void)wire::build(wire::kAnswer, answer), std::logic_error) << "no free text in an answer";
-    EXPECT_THROW((void)wire::build("peer.opaque.objects", json::object()), std::logic_error);
+    EXPECT_THROW((void)wire::build("peer.opaque.manifest", json::object()), std::logic_error);
     EXPECT_THROW((void)wire::parse("peer.mirror.offer", goodOffer()), ops::Invalid);
 }
 
@@ -102,6 +103,46 @@ TEST(OpaqueMirrorWire, EveryMemberHasItsKind) {
                                                   {"state", "pending"}, {"vault_id", 3}}),
                  std::logic_error)
         << "an answer carries only its allowlist too";
+}
+
+// The publisher's instructions (#554 slice E): ids, numbers and hashes in bounded lists, nothing else.
+TEST(OpaqueMirrorWire, ThePublishersInstructionsCarryOnlyIdsNumbersAndHashes) {
+    const auto uid = vl::keykit::toBase32(vh::crypto::id::newObjectUid());
+    const auto id = vl::keykit::toBase32(vh::crypto::id::newObjectUid());
+    const std::string hash(64, 'b');
+    EXPECT_NO_THROW((void)wire::build(wire::kObjects, {{"vault_uid", uid}}));
+    EXPECT_NO_THROW((void)wire::build(wire::kObjects, {{"vault_uid", uid}, {"after_seq", 3}, {"after_id", id},
+                                                       {"limit", 1000}}));
+    EXPECT_NO_THROW((void)wire::build(wire::kGenerations, {{"vault_uid", uid}}));
+    EXPECT_NO_THROW((void)wire::build(wire::kDelete, {{"vault_uid", uid}, {"ids", {id}}}));
+    EXPECT_NO_THROW((void)wire::build(wire::kRetention, {{"vault_uid", uid}, {"retention", 7}}));
+    EXPECT_THROW((void)wire::build(wire::kDelete, {{"vault_uid", uid}, {"ids", json::array()}}), std::logic_error);
+    EXPECT_THROW((void)wire::build(wire::kDelete, {{"vault_uid", uid}, {"ids", {"/docs/a.txt"}}}), std::logic_error);
+    EXPECT_THROW((void)wire::build(wire::kDelete, {{"vault_uid", uid}, {"ids", json(std::vector<std::string>(1001, id))}}),
+                 std::logic_error);
+    EXPECT_THROW((void)wire::build(wire::kRetention, {{"vault_uid", uid}, {"retention", 0}}), std::logic_error);
+    EXPECT_THROW((void)wire::build(wire::kGenerations, {{"vault_uid", uid}, {"path", "/"}}), std::logic_error);
+
+    // The answers' lists: records of exactly their members.
+    const json object{{"id", id}, {"seq", 1}, {"size", 10}, {"hash", hash}};
+    EXPECT_NO_THROW((void)wire::reply(wire::kObjects, {{"objects", {object}}}));
+    auto committed = object;
+    committed["generation"] = 4;
+    EXPECT_NO_THROW((void)wire::reply(wire::kObjects, {{"objects", {committed}}, {"next_seq", 1}, {"next_id", id}}));
+    auto named = object;
+    named["name"] = "a.txt";
+    EXPECT_THROW((void)wire::reply(wire::kObjects, {{"objects", {named}}}), std::logic_error);
+    auto badHash = object;
+    badHash["hash"] = "XYZ";
+    EXPECT_THROW((void)wire::reply(wire::kObjects, {{"objects", {badHash}}}), std::logic_error);
+    const json gen{{"generation", 2}, {"hash", hash}, {"size", 99}, {"parent_hash", hash}};
+    EXPECT_NO_THROW((void)wire::reply(wire::kGenerations, {{"generations", {gen}}, {"retention", 5}, {"effective", 5}}));
+    auto genNoSize = gen;
+    genNoSize.erase("size");
+    EXPECT_THROW((void)wire::reply(wire::kGenerations, {{"generations", {genNoSize}}, {"retention", 5}, {"effective", 5}}),
+                 std::logic_error);
+    EXPECT_NO_THROW((void)wire::parseReply(wire::kDelete, {{"deleted", 2}, {"unknown", 0}}));
+    EXPECT_THROW((void)wire::parseReply(wire::kDelete, {{"deleted", 2}, {"unknown", 0}, {"ids", {id}}}), ops::Invalid);
 }
 
 TEST(OpaqueMirrorWire, TheCaptureSeamSeesWhatArrivesAndWhatIsAnswered) {

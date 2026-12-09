@@ -1,4 +1,7 @@
 #include "mirror/opaque/Offer.hpp"
+
+#include "db/query/mirror/OpaqueChain.hpp"
+#include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Wire.hpp"
 
 #include "audit/Trail.hpp"
@@ -148,6 +151,11 @@ void checkVault(const uint32_t vaultId, const vh::peer::Record& peer) {
                                        "gcm0, {} plaintext file(s)): an opaque copy holds only VHF1 ciphertext, so the "
                                        "format conversion finishes first (vh vault format status {})",
                                        name, legacy.gcm0_files, legacy.gcm0_blobs, legacy.plain_files, vaultId));
+    if (vh::db::query::mirror::OpaqueChain::bucketOnlyFiles(vaultId))
+        throw ops::Refused(std::string(chain::kBucketOnlyFiles),
+                           name + " keeps its files in its bucket and only caches them here (sync strategy cache): an "
+                                  "opaque copy is published from the files this server holds, so the vault needs the "
+                                  "sync or mirror strategy first");
     checkPeer(peer);
 }
 

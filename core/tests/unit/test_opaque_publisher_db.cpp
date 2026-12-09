@@ -1,0 +1,833 @@
+// vh-test-tier: db-only
+// Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
+// The opaque publisher (#554 slice E; mirror/opaque/Chain.hpp, Publisher.hpp, Hosted.hpp, migration 187;
+// .claude/context/opaque-mirror.md "The publisher"). One database holds both servers: the core's vault with its
+// opaque chain and links, and the hosts' opaque vaults. What the core sends to a host's peer row reaches the host's
+// handlers in process as coming from a peer row for the core (whose pinned attestation key is this server's own): the
+// link's instructions through the wire seam (mirror::opaque::wire::setTransportForTesting) to Hosted.hpp, the bytes
+// through the publisher's lane seam to the object lane's handler functions (tests/helpers/opaque_lane.hpp) and the
+// real store. The vault's uid is mapped on the way (one vault table can't hold a vault and its copy under one uid).
+// No sockets, waits, timers or child processes: the clock is a number the test passes.
+//
+// Covered: create, upload, overwrite, rename, delete, an empty file and one streamed in chunks, byte for byte on the
+// host; an unchanged vault publishes nothing; a second link behind the first catching up in order; a refused generation
+// re-read and retried; a busy host left until its Retry-After; a link that is down; deletion only once no retained
+// generation names an object; retention reaching the host; the legacy-content refusal; the CLI, the ws command and
+// the models. After every test the capture check (acceptance 1): nothing the core sent (ws messages, lane targets,
+// headers, bodies) holds a file or folder name, a path, the plaintext, the user's or the vault's name, or the vault's
+// key bytes.
+
+#include "../helpers/contract_model_check.hpp"
+#include "../helpers/db_suite.hpp"
+#include "../helpers/opaque_lane.hpp"
+#include "../helpers/parity.hpp"
+
+#include "config/Registry.hpp"
+#include "crypto/id/ObjectUid.hpp"
+#include "crypto/util/encrypt.hpp"
+#include "db/Transactions.hpp"
+#include "db/query/device/Device.hpp"
+#include "db/query/fs/File.hpp"
+#include "db/query/mirror/OpaqueChain.hpp"
+#include "db/query/mirror/OpaqueLink.hpp"
+#include "db/query/peer/Peer.hpp"
+#include "fs/Filesystem.hpp"
+#include "fs/model/File.hpp"
+#include "identities/User.hpp"
+#include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/Hosted.hpp"
+#include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Wire.hpp"
+#include "ops/Error.hpp"
+#include "ops/OpaqueMirrors.hpp"
+#include "ops/RecoveryRecipients.hpp"
+#include "ops/VaultKeys.hpp"
+#include "db/query/vault/RemoteAttach.hpp"
+#include "db/query/vault/Vault.hpp"
+#include "ops/Vaults.hpp"
+#include "protocols/shell/Router.hpp"
+#include "protocols/shell/commands/all.hpp"
+#include "protocols/ws/handler/OpaqueMirrors.hpp"
+#include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
+#include "vault/EncryptionManager.hpp"
+#include "vault/KeyAttestation.hpp"
+#include "vault/model/Vault.hpp"
+#include "vault/opaque/Store.hpp"
+
+#include <vl/keykit/kev1.hpp>
+#include <vl/keykit/seed.hpp>
+#include <vl/keykit/uid.hpp>
+
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <pqxx/pqxx>
+#include <sodium.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace vh::test_opaque_publisher_db {
+
+using json = nlohmann::json;
+namespace lane = vh::peer::opaque;
+namespace opq = vh::vault::opaque;
+namespace pub = vh::mirror::opaque::publisher;
+namespace wire = vh::mirror::opaque::wire;
+using db::query::mirror::OpaqueLink;
+using L = db::query::mirror::OpaqueLinks;
+using vh::test::opaque_lane::HandlerTransport;
+
+std::string opTag() {
+    static std::atomic<unsigned> n{0};
+    return std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 100000) + "p" +
+           std::to_string(n.fetch_add(1));
+}
+
+std::string hexOf(const std::span<const uint8_t> bytes) {
+    std::string out(bytes.size() * 2 + 1, '\0');
+    sodium_bin2hex(out.data(), out.size(), bytes.data(), bytes.size());
+    out.pop_back();
+    return out;
+}
+
+json served(const std::function<json()>& serve) {
+    try {
+        return {{"status", "OK"}, {"data", serve()}};
+    } catch (const ops::Refused& e) {
+        return {{"status", "ERROR"}, {"data", {{"code", e.code}}}, {"error", e.what()}};
+    } catch (const ops::NotFound& e) {
+        return {{"status", "ERROR"}, {"data", {{"code", "not_found"}}}, {"error", e.what()}};
+    } catch (const ops::Invalid& e) {
+        return {{"status", "ERROR"}, {"data", {{"code", "invalid"}}}, {"error", e.what()}};
+    }
+}
+
+// Everything the core sent, as bytes (ws messages, lane targets, headers and bodies).
+struct Capture {
+    std::mutex mutex;
+    std::vector<std::string> sent;
+    std::vector<std::string> targets;   // "<METHOD> <target as the core sent it>"
+    std::map<std::string, std::size_t> pulls;   // lane target -> body pulls
+    void add(std::string s) {
+        std::scoped_lock lock(mutex);
+        sent.push_back(std::move(s));
+    }
+};
+
+// The lane as the core sees it: the host's handlers behind a uid rewrite, with every request and body captured, and a
+// switch that answers busy.
+class CoreLane final : public lane::Transport {
+public:
+    CoreLane(std::unique_ptr<HandlerTransport> inner, std::shared_ptr<Capture> capture, std::shared_ptr<bool> busy)
+        : inner_(std::move(inner)), capture_(std::move(capture)), busy_(std::move(busy)) {}
+
+    lane::Exchange exchange(const lane::Request& request, const vh::peer::object::HeaderSink& onHeader,
+                            const vh::peer::object::BodySink& onBody) override {
+        std::string line = request.method + " " + request.target;
+        for (const auto& [k, v] : request.headers) line += "\n" + k + ": " + v;
+        capture_->add(line);
+        {
+            std::scoped_lock lock(capture_->mutex);
+            capture_->targets.push_back(request.method + " " + request.target);
+        }
+        if (*busy_ && request.method == "PUT") {
+            const std::string body = R"({"error":"busy","code":"opaque_vault_busy"})";
+            lane::Header h{.status = 503};
+            h.fields = {{"Retry-After", "30"}, {"X-VH-Code", "opaque_vault_busy"}, {"Content-Type", "application/json"}};
+            h.contentLength = body.size();
+            lane::Exchange ex{.status = vh::peer::object::FetchStatus::Complete, .address = "handler"};
+            ex.http_status = 503;
+            if (onHeader(h)) (void)onBody(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(body.data()), body.size()));
+            return ex;
+        }
+        auto r = request;
+        const auto capture = capture_;
+        const auto target = request.target;
+        if (request.body)
+            r.body = [orig = request.body, capture, target](const std::span<uint8_t> out) {
+                const auto n = orig(out);
+                std::scoped_lock lock(capture->mutex);
+                capture->sent.emplace_back(reinterpret_cast<const char*>(out.data()), n);
+                ++capture->pulls[target];
+                return n;
+            };
+        return inner_->exchange(r, onHeader, onBody);
+    }
+
+private:
+    std::unique_ptr<HandlerTransport> inner_;
+    std::shared_ptr<Capture> capture_;
+    std::shared_ptr<bool> busy_;
+};
+
+class OpaquePublisherDbTest : public vh::test::db::Suite {
+protected:
+    struct Host {
+        vh::peer::Record peer;   // as the core sees the host
+        opq::Record copy;        // the host's opaque vault
+        OpaqueLink link;         // the core's row
+    };
+
+    inline static std::shared_ptr<Capture> capture;
+    inline static std::shared_ptr<bool> busy;
+    inline static std::shared_ptr<bool> up;
+    inline static std::map<std::string, std::string> toHost;   // core uid (base32) -> host uid, by host peer id
+    inline static std::map<uint32_t, std::string> hostUidOf;  // host peer id -> host uid (base32)
+    inline static vh::peer::Record selfCore;                   // the core, as the host sees it
+    // What the capture check looks for in this test's traffic.
+    inline static std::vector<std::string> secrets;
+    inline static std::vector<std::vector<uint8_t>> keyBytes;
+
+    static void SetUpTestSuite() { (void)setUpDbSuite("opaque_publisher"); }
+    static void TearDownTestSuite() {
+        if (skipTests) return;
+        wire::setTransportForTesting({});
+        wire::setCaptureForTesting({});
+        pub::setLaneForTesting({});
+        pub::setIntroducesLimitForTesting(0);
+        pub::setInlineForTesting(false);
+        tearDownDbSuite();
+    }
+
+    void SetUp() override {
+        Suite::SetUp();
+        if (IsSkipped()) return;
+        capture = std::make_shared<Capture>();
+        busy = std::make_shared<bool>(false);
+        up = std::make_shared<bool>(true);
+        hostUidOf.clear();
+        secrets = {superUser->name()};
+        keyBytes.clear();
+        {
+            vh::peer::Key32 k{};
+            const auto pub = vh::vault::attestation::currentPublicKey();
+            std::copy_n(pub.begin(), std::min(pub.size(), k.size()), k.begin());
+            selfCore = newPeer("self-core", k);
+        }
+        const auto c = capture;
+        const auto u = up;
+        wire::setTransportForTesting(
+            {.request = [c, u](const uint32_t peerId, const std::string& command, const json& payload,
+                               std::chrono::milliseconds) -> std::optional<json> {
+                 c->add(command + " " + payload.dump());
+                 if (!*u) return std::nullopt;
+                 json p = payload;
+                 if (p.contains("vault_uid")) p["vault_uid"] = hostUidOf.at(peerId);
+                 const auto from = selfCore;
+                 if (command == wire::kObjects) return served([&] { return vh::mirror::opaque::objectsReceived(from, p); });
+                 if (command == wire::kGenerations)
+                     return served([&] { return vh::mirror::opaque::generationsReceived(from, p); });
+                 if (command == wire::kDelete) return served([&] { return vh::mirror::opaque::deleteReceived(from, p); });
+                 if (command == wire::kRetention)
+                     return served([&] { return vh::mirror::opaque::retentionReceived(from, p); });
+                 return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
+             },
+             .upSince = [u](uint32_t) -> std::optional<std::time_t> {
+                 if (!*u) return std::nullopt;
+                 return 1000;
+             },
+             .supports = [u](uint32_t, std::string_view) { return *u; }});
+        const auto b = busy;
+        pub::setLaneForTesting([c, b](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
+            auto inner = std::make_unique<HandlerTransport>(vh::peer::Principal{
+                .peer_id = selfCore.id, .node_id = selfCore.node_id, .name = selfCore.name,
+                .spki_hex = selfCore.spki_sha256});
+            const auto hostUid = hostUidOf.at(peer.id);
+            inner->rewriteTarget = [hostUid](const std::string& target) {
+                // /peer/opaque/<26>/...: the core's vault uid becomes the copy's
+                return std::string(lane::kPrefix) + hostUid + target.substr(lane::kPrefix.size() + 26);
+            };
+            return std::make_unique<CoreLane>(std::move(inner), c, b);
+        });
+        pub::setIntroducesLimitForTesting(0);
+        pub::setInlineForTesting(true);   // the ws command's background run, here on the test's thread
+    }
+
+    void TearDown() override {
+        if (!IsSkipped()) expectNothingSecretWasSent();
+        wire::setTransportForTesting({});
+        pub::setLaneForTesting({});
+        pub::setIntroducesLimitForTesting(0);
+    }
+
+    // ---- acceptance 1: the capture check
+    // The first secret (name, path piece, plaintext, key bytes or their hex) `blob` holds, or nullopt.
+    static std::optional<std::string> leakIn(const std::string& blob) {
+        for (const auto& s : secrets)
+            if (blob.find(s) != std::string::npos) return s;
+        for (const auto& k : keyBytes) {
+            if (blob.find(std::string(k.begin(), k.end())) != std::string::npos) return "the vault key's bytes";
+            if (blob.find(hexOf(k)) != std::string::npos) return "the vault key in hex";
+        }
+        return std::nullopt;
+    }
+
+    static void expectNothingSecretWasSent() {
+        std::scoped_lock lock(capture->mutex);
+        EXPECT_FALSE(capture->sent.empty()) << "the test sent nothing";
+        for (const auto& blob : capture->sent)
+            if (const auto leak = leakIn(blob)) ADD_FAILURE() << "'" << *leak << "' left the core in: " << blob.substr(0, 200);
+    }
+
+    static void sql(const std::string& statement) {
+        db::Transactions::exec("opaque publisher test", [&](pqxx::work& txn) { txn.exec(statement); });
+    }
+
+    static vh::peer::Record newPeer(const std::string& prefix, const vh::peer::Key32& attest) {
+        db::query::peer::NewPeer p;
+        p.node_id = prefix + "-" + opTag();
+        p.name = p.node_id;
+        std::array<uint8_t, 32> spki{};
+        randombytes_buf(spki.data(), spki.size());
+        p.spki_sha256 = hexOf(spki);
+        p.attest_public_keys = {attest};
+        p.wrap_public_key.fill(0x42);
+        return db::query::peer::Peers::insert(p);
+    }
+
+    // A local vault whose names are all secrets the capture check looks for.
+    static uint32_t coreVault() {
+        const auto name = "op-vault-name-" + opTag();
+        secrets.push_back(name);
+        const auto id = ops::vaults::create(superUser, {.name = name, .type = vault::model::VaultType::Local})->id;
+        const auto engine = runtime::Deps::get().storageManager->getEngine(id);
+        keyBytes.emplace_back(engine->encryptionManager->currentKey().key->bytes().begin(),
+                              engine->encryptionManager->currentKey().key->bytes().end());
+        return id;
+    }
+
+    static std::shared_ptr<storage::Engine> engineOf(const uint32_t vaultId) {
+        return runtime::Deps::get().storageManager->getEngine(vaultId);
+    }
+
+    static void mkdir(const uint32_t vaultId, const std::string& path) {
+        secrets.push_back(path.substr(path.find_last_of('/') + 1));
+        const auto engine = engineOf(vaultId);
+        ASSERT_EQ(fs::Filesystem::mkdir({.path = engine->vaultPathToFusePath(path), .engine = engine, .user = superUser}),
+                  0);
+    }
+
+    static void write(const uint32_t vaultId, const std::string& path, const std::string& text) {
+        secrets.push_back(path.substr(path.find_last_of('/') + 1));
+        if (text.size() >= 16) secrets.push_back(text.substr(0, 64));
+        const auto engine = engineOf(vaultId);
+        (void)fs::Filesystem::createFile({.path = path, .fuse_path = engine->vaultPathToFusePath(path),
+                                          .buffer = std::vector<uint8_t>(text.begin(), text.end()), .engine = engine,
+                                          .user = superUser, .overwrite = true});
+    }
+
+    static void rename(const uint32_t vaultId, const std::string& from, const std::string& to) {
+        secrets.push_back(to.substr(to.find_last_of('/') + 1));
+        const auto engine = engineOf(vaultId);
+        ASSERT_EQ(fs::Filesystem::rename(engine->vaultPathToFusePath(from), engine->vaultPathToFusePath(to), superUser,
+                                         engine),
+                  0);
+    }
+
+    static void remove(const uint32_t vaultId, const std::string& path) {
+        fs::Filesystem::remove(engineOf(vaultId)->vaultPathToFusePath(path), superUser->id);
+    }
+
+    // A linked server holding an accepted (empty) copy of the vault: its opaque vault and the core's linked row.
+    static Host host(const uint32_t vaultId, const uint32_t retention = 3) {
+        Host h;
+        h.peer = newPeer("host", vh::peer::Key32{0x17});
+        const auto vault = db::query::vault::Vault::getVault(vaultId);
+        const auto hostUid = vl::keykit::newUid();
+        hostUidOf[h.peer.id] = vl::keykit::toBase32(hostUid);
+        const auto display = "Copy " + opTag();
+        h.copy = opq::create({.display_name = display, .vault_uid = hostUid,
+                              .owner = {.node_id = selfCore.node_id,
+                                        .key_fingerprint = vh::mirror::opaque::ownFingerprint()},
+                              .retention = retention});
+        OpaqueLink l;
+        l.link_uid = crypto::id::toUuid(crypto::id::newObjectUid());
+        l.side = "core";
+        l.peer_id = h.peer.id;
+        l.vault_uid = *vault->uid;
+        l.vault_id = vaultId;
+        l.display_name = display;
+        l.retention = retention;
+        l.retention_override = true;
+        l.owner_node_id = db::query::device::Devices::nodeId();
+        l.owner_key_fingerprint = vh::mirror::opaque::ownFingerprint();
+        l.state = "offered";
+        l.expires_at = std::time(nullptr) + 3600;
+        h.link = *L::transition(L::insert(l).id, {"offered"}, {.to = "linked"});
+        return h;
+    }
+
+    static pub::Report sync(const Host& h, const std::time_t now = 10'000) {
+        return pub::publish(*L::byId(h.link.id), now);
+    }
+
+    // The bytes of the file's backing file, which the copy must hold as one object.
+    static std::string backing(const uint32_t vaultId, const std::string& path) {
+        const auto f = db::query::fs::File::getFileByPath(vaultId, path);
+        EXPECT_TRUE(f) << path;
+        if (!f) return {};
+        std::ifstream in(f->backing_path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    static opq::ObjectId objectIdOf(const uint32_t vaultId, const std::string& path) {
+        const auto f = db::query::fs::File::getFileByPath(vaultId, path);
+        const auto salt = crypto::util::b64_decode(f->encryption_iv);
+        return vh::mirror::opaque::chain::contentId(hexOf(salt));
+    }
+
+    static std::string held(const Host& h, const opq::ObjectId& id) {
+        std::string out;
+        try {
+            (void)opq::readObject(h.copy.vault_id, selfCore.node_id, id, std::nullopt,
+                                  {.begin = {}, .write = [&](std::span<const uint8_t> b) { out.append(b.begin(), b.end()); }});
+        } catch (const ops::NotFound&) {
+            return "<not held>";
+        }
+        return out;
+    }
+
+    static std::set<std::string> heldIds(const Host& h) {
+        std::set<std::string> out;
+        for (const auto& o : opq::objects(h.copy.vault_id)) out.insert(vl::keykit::toBase32(o.id));
+        return out;
+    }
+
+    static std::vector<uint64_t> generationsOf(const Host& h) {
+        std::vector<uint64_t> out;
+        for (const auto& g : opq::generations(h.copy.vault_id)) out.push_back(g.generation);
+        return out;
+    }
+
+    static std::vector<std::string> generationPuts() {
+        std::scoped_lock lock(capture->mutex);
+        std::vector<std::string> out;
+        for (const auto& t : capture->targets)
+            if (t.starts_with("PUT ") && t.find("/m/") != std::string::npos) out.push_back(t.substr(t.rfind('/') + 1));
+        return out;
+    }
+};
+
+// ===================================================================================================== publishing
+
+TEST_F(OpaquePublisherDbTest, CreateUploadOverwriteRenameAndDeleteReachTheCopyByteForByte) {
+    const auto vaultId = coreVault();
+    mkdir(vaultId, "/op-folder-alpha");
+    write(vaultId, "/op-folder-alpha/op-file-one.txt", "OP-PLAINTEXT-MARKER-ONE the first file's words");
+    write(vaultId, "/op-file-two.txt", "OP-PLAINTEXT-MARKER-TWO the second file's words");
+    write(vaultId, "/op-file-empty.txt", "");
+    std::string big(3 * 1024 * 1024 + 77, '\0');
+    for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>('a' + (i * 7) % 26);
+    big.replace(0, 24, "OP-PLAINTEXT-MARKER-BIG:");
+    write(vaultId, "/op-file-big.bin", big);
+    secrets.push_back(big.substr(100, 64));
+    const auto h = host(vaultId, 3);
+
+    // Never published until the first sync.
+    EXPECT_EQ(pub::statusJson(*L::byId(h.link.id)).at("state"), "never");
+    const auto first = sync(h);
+    EXPECT_TRUE(first.chain_published);
+    EXPECT_EQ(first.state.state, "current") << first.state.reason.value_or("") << ": " << first.state.detail.value_or("");
+    EXPECT_EQ(first.state.head_generation, 1u);
+    EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{1});
+    for (const auto* path : {"/op-folder-alpha/op-file-one.txt", "/op-file-two.txt", "/op-file-big.bin"}) {
+        const auto bytes = backing(vaultId, path);
+        EXPECT_FALSE(bytes.empty()) << path;
+        EXPECT_TRUE(held(h, objectIdOf(vaultId, path)) == bytes) << path << ": the copy holds its VHF1 file as at rest";
+    }
+    // The empty file names no object (Plain, no generation); the big one was streamed in pieces.
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(vaultId, "/op-file-empty.txt")->encryption_iv.empty());
+    {
+        std::scoped_lock lock(capture->mutex);
+        const auto bigTarget = lane::target(lane::objectAddress(*db::query::vault::Vault::getVault(vaultId)->uid,
+                                                                objectIdOf(vaultId, "/op-file-big.bin")));
+        EXPECT_GT(capture->pulls[bigTarget], 10u) << "the big file went in chunks, never whole";
+    }
+    // Every committed object was introduced by the generation; three contents, segments, no envelope (no grant).
+    for (const auto& o : opq::objects(h.copy.vault_id)) EXPECT_EQ(o.generation, 1u);
+    const auto firstIds = heldIds(h);
+    EXPECT_GE(firstIds.size(), 4u);
+    // The check itself catches what it looks for (a planted name, the key's bytes).
+    EXPECT_TRUE(leakIn("PUT x\n" + secrets.back()));
+    EXPECT_TRUE(leakIn(std::string(keyBytes.at(0).begin(), keyBytes.at(0).end())));
+
+    // Nothing changed: no new generation, nothing sent.
+    const auto again = sync(h);
+    EXPECT_FALSE(again.chain_published);
+    EXPECT_EQ(again.objects_sent, 0u);
+    EXPECT_EQ(again.state.state, "current");
+
+    // Overwrite, rename, delete.
+    const auto oldTwo = objectIdOf(vaultId, "/op-file-two.txt");
+    write(vaultId, "/op-file-two.txt", "OP-PLAINTEXT-MARKER-TWO-B the second file, rewritten");
+    const auto movedId = objectIdOf(vaultId, "/op-folder-alpha/op-file-one.txt");
+    rename(vaultId, "/op-folder-alpha/op-file-one.txt", "/op-file-renamed.txt");
+    const auto bigId = objectIdOf(vaultId, "/op-file-big.bin");
+    remove(vaultId, "/op-file-big.bin");
+    const auto second = sync(h);
+    EXPECT_TRUE(second.chain_published);
+    EXPECT_EQ(second.state.state, "current");
+    EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{1, 2}));
+    EXPECT_TRUE(held(h, objectIdOf(vaultId, "/op-file-two.txt")) == backing(vaultId, "/op-file-two.txt"));
+    EXPECT_EQ(objectIdOf(vaultId, "/op-file-renamed.txt"), movedId) << "a rename keeps the content generation";
+    EXPECT_TRUE(held(h, movedId) == backing(vaultId, "/op-file-renamed.txt"));
+    // Generation 1 is retained there and names the old content and the deleted file: both stay.
+    EXPECT_NE(held(h, oldTwo), "<not held>");
+    EXPECT_NE(held(h, bigId), "<not held>");
+
+    const auto status = pub::statusJson(*L::byId(h.link.id));
+    EXPECT_EQ(status.at("state"), "current");
+    EXPECT_EQ(status.at("generation"), 2);
+    EXPECT_EQ(status.at("chain_generation"), 2);
+    EXPECT_EQ(status.at("history"), "not_included");
+    EXPECT_GT(status.at("bytes_sent").get<uint64_t>(), big.size());
+}
+
+TEST_F(OpaquePublisherDbTest, AnObjectIsDeletedOnlyOnceNoRetainedGenerationNamesIt) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-keep-a.txt", "OP-PLAINTEXT-MARKER-KEEP version one of it");
+    const auto h = host(vaultId, 2);
+    ASSERT_EQ(sync(h).state.state, "current");
+    const auto v1 = objectIdOf(vaultId, "/op-keep-a.txt");
+
+    write(vaultId, "/op-keep-a.txt", "OP-PLAINTEXT-MARKER-KEEP version two of it");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_NE(held(h, v1), "<not held>") << "generation 1 is still retained there";
+
+    write(vaultId, "/op-keep-a.txt", "OP-PLAINTEXT-MARKER-KEEP version three of it");
+    const auto third = sync(h);
+    ASSERT_EQ(third.state.state, "current");
+    EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{2, 3}));
+    EXPECT_EQ(held(h, v1), "<not held>") << "no retained generation names version one: deleted";
+    EXPECT_GE(third.objects_deleted, 1u);
+    EXPECT_NE(held(h, objectIdOf(vaultId, "/op-keep-a.txt")), "<not held>");
+    // The instruction named ids only.
+    std::scoped_lock lock(capture->mutex);
+    const auto deletions = std::ranges::count_if(capture->sent, [](const std::string& s) {
+        return s.starts_with(std::string(wire::kDelete) + " ");
+    });
+    EXPECT_GE(deletions, 1);
+}
+
+TEST_F(OpaquePublisherDbTest, ASecondLinkBehindTheFirstCatchesUpInOrder) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-cu-a.txt", "OP-PLAINTEXT-MARKER-CATCHUP generation one");
+    const auto a = host(vaultId, 5);
+    const auto b = host(vaultId, 5);
+    ASSERT_EQ(sync(a).state.state, "current");
+    ASSERT_EQ(sync(b).state.state, "current");
+    for (int i = 2; i <= 4; ++i) {
+        write(vaultId, "/op-cu-a.txt", "OP-PLAINTEXT-MARKER-CATCHUP generation " + std::to_string(i));
+        ASSERT_EQ(sync(a).state.state, "current");
+    }
+    EXPECT_EQ(generationsOf(a), (std::vector<uint64_t>{1, 2, 3, 4}));
+    EXPECT_EQ(generationsOf(b), std::vector<uint64_t>{1});
+    EXPECT_EQ(pub::statusJson(*L::byId(b.link.id)).at("generation"), 1);
+    // The chain kept the roots back to b's head.
+    EXPECT_TRUE(db::query::mirror::OpaqueChain::generation(vaultId, 2, false).has_value());
+
+    {
+        std::scoped_lock lock(capture->mutex);
+        capture->targets.clear();
+    }
+    const auto r = pub::deliver(*L::byId(b.link.id), 10'000);
+    EXPECT_EQ(r.state.state, "current") << r.state.detail.value_or("");
+    EXPECT_EQ(r.generations_sent, 3u);
+    EXPECT_EQ(generationPuts(), (std::vector<std::string>{"2", "3", "4"})) << "the intermediate roots, in order";
+    EXPECT_EQ(generationsOf(b), (std::vector<uint64_t>{1, 2, 3, 4}));
+    EXPECT_TRUE(held(b, objectIdOf(vaultId, "/op-cu-a.txt")) == backing(vaultId, "/op-cu-a.txt"));
+    // Generations 2 and 3 name content this server overwrote since: b holds them without it, and they are recorded
+    // and shown as not restorable in full; a, which got each generation in its turn, has every one whole.
+    EXPECT_EQ(r.state.incomplete_through, 3u);
+    const auto bStatus = pub::statusJson(*L::byId(b.link.id));
+    EXPECT_EQ(bStatus.at("incomplete_through"), 3);
+    EXPECT_TRUE(pub::statusJson(*L::byId(a.link.id)).at("incomplete_through").is_null());
+    EXPECT_EQ(heldIds(a).size(), heldIds(b).size() + 2) << "b lacks exactly the two overwritten generations";
+    const auto router = test::parity::shellRouter();
+    protocols::shell::commands::registerMirrorCommands(router);
+    const auto [ic, info] = test::parity::cli(*router, "mirror opaque info " + std::to_string(vaultId), superUser);
+    ASSERT_EQ(ic, 0) << info;
+    EXPECT_NE(info.find("only generation 4 and later are restorable in full"), std::string::npos) << info;
+    // Both copies hold the same roots, byte for byte.
+    const auto bGenerations = opq::generations(b.copy.vault_id);
+    for (const auto& g : opq::generations(a.copy.vault_id)) {
+        const auto other = std::ranges::find_if(bGenerations,
+                                                [&](const opq::Generation& x) { return x.generation == g.generation; });
+        ASSERT_NE(other, bGenerations.end());
+        EXPECT_EQ(other->hash, g.hash);
+    }
+}
+
+TEST_F(OpaquePublisherDbTest, ARefusedGenerationIsReReadAndRetriedFromTheHostsHead) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-rr.txt", "OP-PLAINTEXT-MARKER-REREAD one");
+    const auto h = host(vaultId, 5);
+    ASSERT_EQ(sync(h).state.state, "current");
+    for (int i = 2; i <= 3; ++i) {
+        write(vaultId, "/op-rr.txt", "OP-PLAINTEXT-MARKER-REREAD " + std::to_string(i));
+        (void)vh::mirror::opaque::chain::publish(vaultId);
+    }
+    // This server forgot where the copy is (a restored database): it offers the head as a first generation.
+    sql("UPDATE opaque_link_publish SET head_generation = NULL WHERE link_id = " + std::to_string(h.link.id));
+    {
+        std::scoped_lock lock(capture->mutex);
+        capture->targets.clear();
+    }
+    const auto r = pub::deliver(*L::byId(h.link.id), 10'000);
+    EXPECT_EQ(r.state.state, "current") << r.state.detail.value_or("");
+    EXPECT_EQ(generationPuts(), (std::vector<std::string>{"3", "2", "3"}))
+        << "3 refused out of order, the head re-read (1), then 2 and 3";
+    EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{1, 2, 3}));
+
+    // A copy whose head is not this chain's: failed, with the typed reason.
+    sql("UPDATE opaque_chain_generation SET hash = repeat('0', 64) WHERE vault_id = " + std::to_string(vaultId) +
+        " AND generation = 3");
+    write(vaultId, "/op-rr.txt", "OP-PLAINTEXT-MARKER-REREAD 4");
+    sql("UPDATE opaque_link_publish SET reconciled = FALSE WHERE link_id = " + std::to_string(h.link.id));
+    const auto diverged = sync(h);
+    EXPECT_EQ(diverged.state.state, "failed");
+    EXPECT_EQ(diverged.state.reason, std::string(pub::kHostDiverged));
+}
+
+TEST_F(OpaquePublisherDbTest, ABusyHostIsLeftUntilItsRetryAfterAndNothingSpins) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-busy.txt", "OP-PLAINTEXT-MARKER-BUSY its words");
+    const auto h = host(vaultId);
+    *busy = true;
+    const auto r = sync(h, 10'000);
+    EXPECT_EQ(r.state.state, "behind");
+    EXPECT_EQ(r.state.reason, std::string(pub::kHostBusy));
+    ASSERT_TRUE(r.state.not_before);
+    EXPECT_EQ(*r.state.not_before, 10'030);
+    const auto requests = [] {
+        std::scoped_lock lock(capture->mutex);
+        return capture->targets.size();
+    };
+    const auto before = requests();
+    *busy = false;
+    const auto early = pub::deliver(*L::byId(h.link.id), 10'010);
+    EXPECT_EQ(early.state.reason, std::string(pub::kHostBusy));
+    EXPECT_EQ(requests(), before) << "not asked again before its Retry-After";
+    const auto later = pub::deliver(*L::byId(h.link.id), 10'031);
+    EXPECT_EQ(later.state.state, "current") << later.state.detail.value_or("");
+    EXPECT_FALSE(later.state.not_before);
+}
+
+TEST_F(OpaquePublisherDbTest, ALinkThatIsDownLeavesTheCopyBehindAndTheNextSyncResumes) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-down.txt", "OP-PLAINTEXT-MARKER-DOWN its words");
+    const auto h = host(vaultId);
+    *up = false;
+    const auto down = sync(h);
+    EXPECT_EQ(down.state.state, "behind");
+    EXPECT_EQ(down.state.reason, std::string(pub::kLinkDown));
+    EXPECT_TRUE(generationsOf(h).empty());
+    *up = true;
+    EXPECT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{1});
+}
+
+TEST_F(OpaquePublisherDbTest, AFirstUploadIntroducesItsObjectsOverSeveralGenerations) {
+    const auto vaultId = coreVault();
+    for (int i = 0; i < 5; ++i)
+        write(vaultId, "/op-many-" + std::to_string(i) + ".txt", "OP-PLAINTEXT-MARKER-MANY number " + std::to_string(i));
+    const auto h = host(vaultId, 5);
+    pub::setIntroducesLimitForTesting(3);   // each later generation names two new objects: three drain the rest
+    ASSERT_EQ(sync(h).state.state, "current");
+    std::size_t staged = 0;
+    for (const auto& o : opq::objects(h.copy.vault_id)) staged += o.generation ? 0 : 1;
+    EXPECT_GT(staged, 0u) << "more than one generation's worth: the rest stay staged";
+    for (int round = 0; round < 6 && staged; ++round) {
+        write(vaultId, "/op-many-0.txt", "OP-PLAINTEXT-MARKER-MANY again " + std::to_string(round));
+        ASSERT_EQ(sync(h).state.state, "current");
+        staged = 0;
+        for (const auto& o : opq::objects(h.copy.vault_id)) staged += o.generation ? 0 : 1;
+    }
+    EXPECT_EQ(staged, 0u) << "each later generation introduced the next ones";
+}
+
+TEST_F(OpaquePublisherDbTest, TheOwnersRetentionReachesTheHost) {
+    const auto saved = config::Registry::get();
+    auto cfg = saved;
+    cfg.vaults.opaque.retained_generations = 4;
+    config::Registry::set(cfg);
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-ret.txt", "OP-PLAINTEXT-MARKER-RETENTION its words");
+    auto h = host(vaultId, 4);
+    sql("UPDATE opaque_link SET retention_override = FALSE WHERE id = " + std::to_string(h.link.id));
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(opq::record(h.copy.vault_id).retention.owner, 4u);
+    cfg.vaults.opaque.retained_generations = 2;
+    config::Registry::set(cfg);
+    ASSERT_EQ(sync(h).state.state, "current");
+    config::Registry::set(saved);
+    EXPECT_EQ(opq::record(h.copy.vault_id).retention.owner, 2u);
+    EXPECT_EQ(pub::statusJson(*L::byId(h.link.id)).at("retention"), 2);
+}
+
+TEST_F(OpaquePublisherDbTest, LegacyContentIsRefusedWithItsCode) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-legacy.txt", "OP-PLAINTEXT-MARKER-LEGACY its words");
+    const auto h = host(vaultId);
+    ASSERT_EQ(sync(h).state.state, "current");
+    sql("UPDATE files SET encryption_iv = NULL FROM fs_entry e WHERE e.id = files.fs_entry_id AND e.vault_id = " +
+        std::to_string(vaultId));
+    write(vaultId, "/op-legacy-2.txt", "OP-PLAINTEXT-MARKER-LEGACY two");
+    const auto r = sync(h);
+    EXPECT_EQ(r.state.state, "failed");
+    EXPECT_EQ(r.state.reason, std::string(vh::mirror::opaque::chain::kLegacyContent));
+    capture->add("-");
+}
+
+TEST_F(OpaquePublisherDbTest, TheRecoveryEnvelopesTravelAsObjectsByteForByte) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-env.txt", "OP-PLAINTEXT-MARKER-ENVELOPE its words");
+    const auto seed = vl::keykit::RecoverySeed::generate();
+    const auto added = ops::recovery_recipients::add(
+        superUser, {.vault_id = vaultId, .public_key = crypto::util::b64_encode(seed.x25519PublicKey()),
+                    .label = std::string("op-recovery-kit-label")},
+        ops::vault_keys::Channel::Cli);
+    secrets.push_back("op-recovery-kit-label");
+    ASSERT_EQ(added.envelopes_written, 1u);
+    const auto envelopes = db::query::vault::RemoteAttach::envelopes(vaultId);
+    ASSERT_EQ(envelopes.size(), 1u);
+    const auto h = host(vaultId);
+    ASSERT_EQ(sync(h).state.state, "current");
+    const auto kid = *vl::keykit::fromBase32(envelopes[0].kid);
+    const auto bytes = held(h, kid);
+    ASSERT_NE(bytes, "<not held>") << "the envelope is an object named by its kid";
+    EXPECT_TRUE(std::vector<uint8_t>(bytes.begin(), bytes.end()) == envelopes[0].bytes)
+        << "exactly as an encrypted bucket holds it";
+    const auto unwrapped = vl::keykit::kev1::unwrap(std::vector<uint8_t>(bytes.begin(), bytes.end()),
+                                                    seed.x25519SecretKey().bytes(), vl::keykit::kev1::Suite::X25519,
+                                                    *db::query::vault::Vault::getVault(vaultId)->uid);
+    EXPECT_GE(unwrapped.key_version, 1u);
+}
+
+TEST_F(OpaquePublisherDbTest, TheHeadIsNeverCommittedIncomplete) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-head.txt", "OP-PLAINTEXT-MARKER-HEAD version one");
+    const auto h = host(vaultId);
+    // The chain takes the vault as it is, then the file changes before the copy gets it.
+    ASSERT_TRUE(vh::mirror::opaque::chain::publish(vaultId).fresh);
+    const auto named = objectIdOf(vaultId, "/op-head.txt");
+    write(vaultId, "/op-head.txt", "OP-PLAINTEXT-MARKER-HEAD version two");
+    const auto r = pub::deliver(*L::byId(h.link.id), 10'000);
+    EXPECT_EQ(r.state.state, "behind");
+    EXPECT_EQ(r.state.reason, std::string(pub::kContentChanged));
+    EXPECT_TRUE(generationsOf(h).empty()) << "nothing committed that the copy can't restore in full";
+    EXPECT_EQ(held(h, named), "<not held>");
+    const auto next = sync(h);
+    EXPECT_EQ(next.state.state, "current") << next.state.detail.value_or("");
+    EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{2});
+    EXPECT_FALSE(next.state.incomplete_through);
+    EXPECT_TRUE(held(h, objectIdOf(vaultId, "/op-head.txt")) == backing(vaultId, "/op-head.txt"));
+}
+
+TEST_F(OpaquePublisherDbTest, AVaultWhoseFilesLiveOnlyInItsBucketIsRefusedAndNothingIsSent) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-cache.txt", "OP-PLAINTEXT-MARKER-CACHE its words");
+    const auto h = host(vaultId);
+    // What an S3 vault with the cache strategy looks like to the catalog (the engine is not consulted first).
+    const auto id = std::to_string(vaultId);
+    sql("UPDATE vault SET type = 's3' WHERE id = " + id);
+    sql("INSERT INTO rsync (sync_id, strategy) SELECT id, 'cache' FROM sync WHERE vault_id = " + id);
+    const auto r = sync(h);
+    EXPECT_EQ(r.state.state, "failed");
+    EXPECT_EQ(r.state.reason, std::string(vh::mirror::opaque::chain::kBucketOnlyFiles));
+    EXPECT_FALSE(db::query::mirror::OpaqueChain::head(vaultId)) << "no chain generation";
+    {
+        std::scoped_lock lock(capture->mutex);
+        EXPECT_TRUE(capture->sent.empty()) << "nothing sent: " << capture->sent.front().substr(0, 200);
+    }
+    capture->add("-");
+    try {
+        vh::mirror::opaque::checkVault(vaultId, newPeer("cache-host", vh::peer::Key32{0x31}));
+        ADD_FAILURE() << "an offer of it is refused too";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, std::string(vh::mirror::opaque::chain::kBucketOnlyFiles));
+    }
+    // The sync and mirror strategies keep the files here: publishable.
+    sql("UPDATE rsync SET strategy = 'sync' WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = " + id + ")");
+    EXPECT_EQ(sync(h).state.state, "current");
+    sql("DELETE FROM rsync WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = " + id + ")");
+    sql("UPDATE vault SET type = 'local' WHERE id = " + id);
+}
+
+// ===================================================================================================== surfaces
+
+TEST_F(OpaquePublisherDbTest, TheCliAndTheWsCommandSyncAndShowThePublishStatus) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-cli.txt", "OP-PLAINTEXT-MARKER-CLI its words");
+    const auto h = host(vaultId);
+    const auto router = test::parity::shellRouter();
+    protocols::shell::commands::registerMirrorCommands(router);
+    const auto [code, out] = test::parity::cli(*router, "mirror opaque sync " + std::to_string(h.link.id), superUser);
+    ASSERT_EQ(code, 0) << out;
+    EXPECT_NE(out.find("publish: current"), std::string::npos) << out;
+    EXPECT_NE(out.find("history are not included"), std::string::npos) << out;
+    const auto [ic, info] = test::parity::cli(*router, "mirror opaque info " + std::to_string(vaultId) + " --json",
+                                              superUser);
+    ASSERT_EQ(ic, 0) << info;
+    EXPECT_EQ(json::parse(info).at("links").at(0).at("publish").at("state"), "current");
+
+    using protocols::ws::handler::OpaqueMirrors;
+    const auto session = test::parity::ws(superUser);
+    write(vaultId, "/op-cli.txt", "OP-PLAINTEXT-MARKER-CLI rewritten");
+    const auto synced = OpaqueMirrors::sync(json{{"link", h.link.id}}, session).at("link");
+    test::contract_models::Checker c;
+    c.check(synced, "OpaqueMirrorLink", "mirror.opaque.sync link");
+    for (const auto& l : OpaqueMirrors::get(json{{"vault_id", vaultId}}, session).at("links"))
+        c.check(l, "OpaqueMirrorLink", "mirror.opaque.get links[]");
+    EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
+    EXPECT_EQ(synced.at("publish").at("generation"), 2);
+
+    // Not an accepted copy: refused with its code; an agent never.
+    sql("UPDATE opaque_link SET state = 'offered' WHERE id = " + std::to_string(h.link.id));
+    try {
+        (void)ops::opaque_mirrors::sync(superUser, std::to_string(h.link.id));
+        ADD_FAILURE() << "an offer not accepted is not synced";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, std::string(pub::kNotLinked));
+    }
+}
+
+// ===================================================================================================== the host side
+
+TEST_F(OpaquePublisherDbTest, TheHostAnswersOnlyTheCopysKeyOwner) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-owner.txt", "OP-PLAINTEXT-MARKER-OWNER its words");
+    const auto h = host(vaultId);
+    ASSERT_EQ(sync(h).state.state, "current");
+    const json p{{"vault_uid", hostUidOf.at(h.peer.id)}};
+    EXPECT_NO_THROW((void)vh::mirror::opaque::generationsReceived(selfCore, p));
+    // Another linked server, and the owner's node id from a row whose pinned keys are not the copy's: not_found alike.
+    const auto stranger = newPeer("stranger", vh::peer::Key32{0x23});
+    auto impostor = stranger;
+    impostor.node_id = selfCore.node_id;
+    for (const auto& who : {stranger, impostor}) {
+        EXPECT_THROW((void)vh::mirror::opaque::generationsReceived(who, p), ops::NotFound);
+        EXPECT_THROW((void)vh::mirror::opaque::deleteReceived(
+                         who, {{"vault_uid", p.at("vault_uid")}, {"ids", {*heldIds(h).begin()}}}),
+                     ops::NotFound);
+    }
+    EXPECT_THROW((void)vh::mirror::opaque::generationsReceived(
+                     selfCore, {{"vault_uid", vl::keykit::toBase32(vl::keykit::newUid())}}),
+                 ops::NotFound);
+    EXPECT_THROW((void)vh::mirror::opaque::objectsReceived(selfCore, {{"vault_uid", p.at("vault_uid")}, {"path", "/"}}),
+                 ops::Invalid);
+    EXPECT_EQ(heldIds(h).size(), opq::objects(h.copy.vault_id).size());
+}
+
+}

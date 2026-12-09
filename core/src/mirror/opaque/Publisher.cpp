@@ -1,0 +1,695 @@
+#include "mirror/opaque/Publisher.hpp"
+
+#include "crypto/util/encrypt.hpp"
+#include "crypto/util/hash.hpp"
+#include "db/query/peer/Peer.hpp"
+#include "db/query/vault/RemoteAttach.hpp"
+#include "log/Registry.hpp"
+#include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Wire.hpp"
+#include "ops/Error.hpp"
+#include "peer/Links.hpp"
+#include "peer/Transfers.hpp"
+#include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
+#include "vault/Content.hpp"
+#include "vault/EncryptionManager.hpp"
+#include "vault/RecoveryEnvelopes.hpp"
+#include "vault/opaque/Store.hpp"
+
+#include <vl/keykit/kev1.hpp>
+#include <vl/keykit/uid.hpp>
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <utility>
+
+namespace vh::mirror::opaque::publisher {
+
+namespace opaque_publisher_detail {
+
+namespace lane = vh::peer::opaque;
+using C = vh::db::query::mirror::OpaqueChain;
+using P = vh::db::query::mirror::OpaqueLinkPublish;
+using vh::db::query::mirror::ChainObject;
+using vh::db::query::mirror::ChainObjectKind;
+using vh::db::query::mirror::LinkObject;
+using vh::db::query::mirror::LinkPublish;
+using ObjectId = vh::crypto::id::ObjectUid;
+using json = nlohmann::json;
+
+constexpr std::chrono::seconds kWireTimeout{30};
+constexpr std::chrono::hours kRequestDeadline{2};   // one object's request; stalls end sooner (ioTimeout)
+constexpr unsigned kRereads = 3;                    // refusals re-read and retried per call
+
+std::mutex& seamMutex() {
+    static std::mutex m;
+    return m;
+}
+LaneFactory& laneFactory() {
+    static LaneFactory f;
+    return f;
+}
+std::size_t& introducesOverride() {
+    static std::size_t n = 0;
+    return n;
+}
+bool& inlineOnly() {
+    static bool b = false;
+    return b;
+}
+
+// The real lane: each request a fresh deadline on the link's pinned TLS (peer::object::exchange).
+class LinkLane final : public lane::Transport {
+public:
+    explicit LinkLane(vh::peer::Record peer) : peer_(std::move(peer)) {}
+    lane::Exchange exchange(const lane::Request& request, const vh::peer::object::HeaderSink& onHeader,
+                            const vh::peer::object::BodySink& onBody) override {
+        const auto links = vh::peer::linkService();
+        if (!links) return {};
+        vh::peer::object::FetchOptions options;
+        options.tls = links->clientTls();
+        options.deadline = std::chrono::steady_clock::now() + kRequestDeadline;
+        lane::HttpTransport t(peer_, options);
+        return t.exchange(request, onHeader, onBody);
+    }
+
+private:
+    vh::peer::Record peer_;
+};
+
+bool hasLaneForTesting() {
+    std::scoped_lock lock(seamMutex());
+    return static_cast<bool>(laneFactory());
+}
+
+std::unique_ptr<lane::Transport> laneFor(const vh::peer::Record& peer) {
+    {
+        std::scoped_lock lock(seamMutex());
+        if (laneFactory()) return laneFactory()(peer);
+    }
+    return std::make_unique<LinkLane>(peer);
+}
+
+// One delivery per link at a time.
+std::shared_ptr<std::mutex> linkMutex(const uint32_t linkId) {
+    static std::mutex m;
+    static std::map<uint32_t, std::shared_ptr<std::mutex>> all;
+    std::scoped_lock lock(m);
+    auto& p = all[linkId];
+    if (!p) p = std::make_shared<std::mutex>();
+    return p;
+}
+
+std::string hexOf(const std::vector<uint8_t>& bytes) {
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (const auto b : bytes) out += fmt::format("{:02x}", b);
+    return out;
+}
+
+// Why a delivery stopped: the state and reason it leaves, with a sentence for the status.
+struct Stop {
+    std::string state;
+    std::string reason;
+    std::string detail;
+    std::optional<std::time_t> not_before{};
+};
+
+// What a ws instruction answered, or why it stopped.
+struct Answer {
+    std::optional<json> data;
+    std::optional<Stop> stop;
+};
+
+Answer ask(const OpaqueLink& link, const std::string_view command, const json& payload) {
+    const auto a = wire::request(link.peer_id, command, payload, kWireTimeout);
+    if (!a) return {std::nullopt, Stop{std::string(kBehind), std::string(kHostUnreachable),
+                                       fmt::format("{}: no answer from the linked server", command)}};
+    if (a->value("status", "") == "OK") {
+        const auto data = a->contains("data") && a->at("data").is_object() ? a->at("data") : json::object();
+        try {
+            return Answer{std::optional<json>(json(wire::parseReply(command, data))), std::nullopt};
+        } catch (const ops::Invalid& e) {
+            return {std::nullopt, Stop{std::string(kFailed), std::string(kHostRefused), e.what()}};
+        }
+    }
+    const auto code = a->contains("data") && a->at("data").is_object() ? a->at("data").value("code", "") : "";
+    const auto error = a->value("error", code);
+    if (code == vh::vault::opaque::kBusy)
+        return {std::nullopt, Stop{std::string(kBehind), std::string(kHostBusy), error}};
+    return {std::nullopt, Stop{std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {}", command, error)}};
+}
+
+uint32_t wantedRetention(const OpaqueLink& link) {
+    return link.retention_override ? link.retention : defaultRetention();
+}
+
+class Delivery {
+public:
+    Delivery(const OpaqueLink& link, const vh::peer::Record& peer, Report& report, const std::time_t now)
+        : link_(link), vaultId_(*link.vault_id), report_(report), now_(now), lane_(laneFor(peer)) {}
+
+    std::optional<Stop> run() {
+        auto& s = report_.state;
+        if (!s.reconciled)
+            if (auto stop = reconcile()) return stop;
+        if (auto stop = retention()) return stop;
+        const auto head = C::head(vaultId_);
+        if (!head) return Stop{std::string(kNever), std::string(kNothingPublished),
+                               "the vault's opaque chain has no generation yet"};
+        for (unsigned rereads = 0; s.head_generation != head;) {
+            const auto from = s.head_generation ? *s.head_generation + 1 : *head;
+            if (s.head_generation && *s.head_generation > *head)
+                return Stop{std::string(kFailed), std::string(kHostDiverged),
+                            fmt::format("the copy holds generation {}, past this server's head {}", *s.head_generation,
+                                        *head)};
+            auto stop = sendGeneration(from, *head);
+            if (!stop) continue;
+            if (stop->reason != "reread" || ++rereads > kRereads) return stop;
+            s.reconciled = false;
+            if (auto again = reconcile()) return again;
+        }
+        if (auto stop = completeHead(*head)) return stop;
+        return deletions();
+    }
+
+private:
+    // What the host holds: its head (one of this chain's generations, or none) and its objects.
+    std::optional<Stop> reconcile() {
+        auto& s = report_.state;
+        const auto gens = ask(link_, wire::kGenerations, uid());
+        if (gens.stop) return gens.stop;
+        const auto& list = gens.data->at("generations");
+        const auto before = s.head_generation;
+        s.head_generation.reset();
+        if (!list.empty()) {
+            const auto& last = list.back();
+            const auto g = last.at("generation").get<uint64_t>();
+            const auto ours = C::generation(vaultId_, g, false);
+            if (!ours || ours->hash != last.at("hash").get<std::string>())
+                return Stop{std::string(kFailed), std::string(kHostDiverged),
+                            fmt::format("the copy's head is generation {}, which is not this server's", g)};
+            s.head_generation = g;
+        }
+        json page = uid();
+        page["limit"] = wire::kMaxListEntries;
+        for (;;) {
+            const auto a = ask(link_, wire::kObjects, page);
+            if (a.stop) return a.stop;
+            std::vector<LinkObject> held;
+            for (const auto& o : a.data->at("objects"))
+                held.push_back({*vl::keykit::fromBase32(o.at("id").get<std::string>()), o.at("seq").get<uint64_t>(),
+                                o.at("size").get<uint64_t>(), o.at("hash").get<std::string>(), true,
+                                o.contains("generation")});
+            P::seed(link_.id, held);
+            if (!a.data->contains("next_seq")) break;
+            page["after_seq"] = a.data->at("next_seq");
+            page["after_id"] = a.data->at("next_id");
+        }
+        // What the copy holds is now known; whether its generations were sent whole is not, unless this server sent the
+        // head it holds itself: an older generation it retains that this server did not record is taken as incomplete,
+        // and the head as complete only when it holds everything the head names.
+        if (s.head_generation) {
+            const auto h = *s.head_generation;
+            const auto mark = [&](const uint64_t g) {
+                s.incomplete_through = std::max(s.incomplete_through.value_or(0), g);
+            };
+            if (before != s.head_generation && list.front().at("generation").get<uint64_t>() < h) mark(h - 1);
+            if (!C::missingFor(vaultId_, h, link_.id).empty()) mark(h);
+        }
+        s.reconciled = true;
+        P::save(s);
+        return std::nullopt;
+    }
+
+    // The owner's retention, when it is not the one the host was last told (the offer's, at first).
+    std::optional<Stop> retention() {
+        auto& s = report_.state;
+        const auto want = wantedRetention(link_);
+        if (want == s.retention_sent.value_or(link_.retention)) return std::nullopt;
+        json p = uid();
+        p["retention"] = want;
+        const auto a = ask(link_, wire::kRetention, p);
+        if (a.stop) return a.stop;
+        s.retention_sent = want;
+        P::save(s);
+        return std::nullopt;
+    }
+
+    // A head the copy holds incomplete (it lacked objects when a reconcile found it): what it lacks is sent now, and once
+    // nothing is missing the head is whole. Older generations stay recorded as incomplete (not known otherwise).
+    std::optional<Stop> completeHead(const uint64_t head) {
+        auto& s = report_.state;
+        if (s.incomplete_through != head) return std::nullopt;
+        skipped_ = false;
+        for (const auto& o : C::missingFor(vaultId_, head, link_.id))
+            if (auto stop = sendObject(o, head)) return stop;
+        if (skipped_ || !C::missingFor(vaultId_, head, link_.id).empty()) return std::nullopt;
+        s.incomplete_through = head > 1 ? std::optional<uint64_t>(head - 1) : std::nullopt;
+        P::save(s);
+        return std::nullopt;
+    }
+
+    std::optional<Stop> sendGeneration(const uint64_t g, const uint64_t chainHead) {
+        auto& s = report_.state;
+        const auto gen = C::generation(vaultId_, g, true);
+        if (!gen)
+            return Stop{std::string(kFailed), std::string(kPublishError),
+                        fmt::format("generation {} of the vault's opaque chain is no longer kept here", g)};
+        skipped_ = false;
+        for (const auto& o : C::missingFor(vaultId_, g, link_.id))
+            if (auto stop = sendObject(o, g)) return stop;
+        // The chain's head is committed whole or not at all: what it names is what this server holds now, so a miss is a
+        // file that changed (or an envelope unreadable) while it was read, and the next sync sends a newer generation.
+        if (skipped_ && g == chainHead)
+            return Stop{std::string(kBehind), std::string(kContentChanged),
+                        fmt::format("generation {}: content changed or could not be read while it was sent; sync again",
+                                    g)};
+        // An intermediate generation (a copy catching up) that names objects this server no longer holds is committed
+        // without them and recorded as such: it is never shown as restorable in full from the copy.
+        const auto noteWhole = [&] {
+            if (skipped_) s.incomplete_through = std::max(s.incomplete_through.value_or(0), g);
+        };
+
+        const auto introduces = P::heldNotIntroduced(link_.id, introducesLimit());
+        std::size_t offset = 0;
+        const auto& bytes = gen->bytes;
+        const auto r = lane::putGeneration(
+            *lane_, link_.vault_uid,
+            {.generation = g, .parent_hash = gen->parent_hash, .size = gen->size, .hash = gen->hash,
+             .introduces = introduces},
+            [&](const std::span<uint8_t> out) {
+                const auto n = std::min(out.size(), bytes.size() - offset);
+                std::memcpy(out.data(), bytes.data() + offset, n);
+                offset += n;
+                return n;
+            });
+        switch (r.outcome) {
+            case lane::Outcome::Committed:
+                P::markIntroduced(link_.id, introduces);
+                noteWhole();
+                s.head_generation = g;
+                s.published_at = now_;
+                ++report_.generations_sent;
+                P::save(s);
+                return std::nullopt;
+            case lane::Outcome::GenerationRefused:
+                if (r.refusal && r.refusal->reason == "replay") {   // held already: the same bytes
+                    noteWhole();
+                    s.head_generation = g;
+                    P::save(s);
+                    return std::nullopt;
+                }
+                return Stop{std::string(kFailed), "reread",
+                            fmt::format("generation {} refused ({})", g, r.refusal ? r.refusal->reason : r.code)};
+            case lane::Outcome::NotStaged:
+                return Stop{std::string(kFailed), "reread", fmt::format("generation {}: objects not staged", g)};
+            default: return laneStop(r, fmt::format("generation {}", g));
+        }
+    }
+
+    Stop laneStop(const lane::Result& r, const std::string& what) {
+        switch (r.outcome) {
+            case lane::Outcome::Busy:
+                return {std::string(kBehind), std::string(kHostBusy), what + ": the copy is busy (a dump)",
+                        now_ + static_cast<std::time_t>(r.retry_after.value_or(
+                                   std::chrono::seconds(lane::kRetryAfterSeconds)).count())};
+            case lane::Outcome::Unreachable:
+            case lane::Outcome::Interrupted:
+            case lane::Outcome::Cancelled:
+                return {std::string(kBehind), std::string(kHostUnreachable),
+                        fmt::format("{}: {}", what, r.error.empty() ? std::string(lane::toString(r.outcome)) : r.error)};
+            case lane::Outcome::Conflict:
+                return {std::string(kFailed), std::string(kObjectConflict),
+                        what + ": the copy holds that id with other facts"};
+            default:
+                return {std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {} {}", what, r.code, r.error)};
+        }
+    }
+
+    // One object's bytes, as they are at rest, or nullopt when this server no longer holds that generation.
+    struct Fd {
+        int v{-1};
+        Fd() = default;
+        explicit Fd(const int fd) : v(fd) {}
+        Fd(Fd&& o) noexcept : v(std::exchange(o.v, -1)) {}
+        Fd& operator=(Fd&& o) noexcept {
+            std::swap(v, o.v);
+            return *this;
+        }
+        Fd(const Fd&) = delete;
+        Fd& operator=(const Fd&) = delete;
+        ~Fd() {
+            if (v >= 0) ::close(v);
+        }
+    };
+    struct Bytes {
+        std::vector<uint8_t> memory{};
+        Fd fd{};
+        uint64_t size{};
+        std::string hash{};
+    };
+
+    std::optional<Bytes> content(const ChainObject& o) {
+        if (!o.file_uid || !o.generation) return std::nullopt;
+        const auto file = C::contentFile(vaultId_, *o.file_uid);
+        if (!file || !vh::vault::content::isVhf1(file->generation_b64) ||
+            hexOf(crypto::util::b64_decode(file->generation_b64)) != *o.generation)
+            return std::nullopt;   // the file moved on to another generation (or is gone): not sent
+        Bytes b;
+        b.fd = Fd(::open(file->path.c_str(), O_RDONLY | O_CLOEXEC));
+        if (b.fd.v < 0) return std::nullopt;
+        struct stat st{};
+        if (::fstat(b.fd.v, &st) != 0 || static_cast<uint64_t>(st.st_size) != o.size) return std::nullopt;
+        // The header on this descriptor names the generation (vault, salt, key version, file): the bytes sent under the
+        // id are that generation's even if the file is replaced meanwhile.
+        std::array<uint8_t, vl::vaultfmt::vhf1::kHeaderSize> header{};
+        if (::pread(b.fd.v, header.data(), header.size(), 0) != static_cast<ssize_t>(header.size())) return std::nullopt;
+        if (!headerNames(header, *o.file_uid, file->generation_b64, file->key_version)) return std::nullopt;
+        b.size = o.size;
+        b.hash = o.hash ? *o.hash : crypto::hash::blake2bFd(b.fd.v);
+        if (!o.hash) C::setObjectHash(vaultId_, o.id, b.hash);
+        return b;
+    }
+
+    bool headerNames(const std::array<uint8_t, vl::vaultfmt::vhf1::kHeaderSize>& header, const ObjectId& file,
+                     const std::string& generation, const uint32_t keyVersion) {
+        const auto engine = runtime::Deps::get().storageManager ? runtime::Deps::get().storageManager->getEngine(vaultId_)
+                                                                 : nullptr;
+        if (!engine || !engine->encryptionManager) return false;
+        try {
+            const auto key = engine->encryptionManager->historicalKeySnapshot(keyVersion);
+            (void)vh::vault::content::openHeader(header, {engine->encryptionManager->vaultUid(), generation, keyVersion,
+                                                          file},
+                                                 key);
+            return true;
+        } catch (const std::exception& e) {
+            log::Registry::sync()->warn("[opaque] Vault {}: a backing file's header does not name its catalog generation; "
+                                        "not sent: {}",
+                                        vaultId_, e.what());
+            return false;
+        }
+    }
+
+    std::optional<Bytes> envelope(const ChainObject& o) {
+        auto bytes = C::objectBytes(vaultId_, o.id);
+        if (!bytes) {
+            const auto kid = vl::keykit::toBase32(o.id);
+            bytes = vh::db::query::vault::RemoteAttach::envelopeBytes(vaultId_, kid);
+            if (!bytes || bytes->empty()) try {
+                    // An encrypting S3 vault keeps its envelopes in its bucket only: read byte for byte from there.
+                    if (const auto got = vh::vault::envelopes::storeFor(vaultId_)->get(vl::keykit::kev1::objectKey(kid)))
+                        bytes = got->bytes;
+                } catch (const std::exception& e) {
+                    log::Registry::sync()->warn("[opaque] Vault {}: recovery envelope {} could not be read: {}", vaultId_,
+                                                kid, e.what());
+                }
+            if (!bytes || bytes->empty() || vl::keykit::kev1::kid(*bytes) != kid) return std::nullopt;
+            C::setObjectBytes(vaultId_, o.id, *bytes);
+        }
+        Bytes b;
+        b.memory = std::move(*bytes);
+        b.size = b.memory.size();
+        b.hash = blake(b.memory);
+        return b;
+    }
+
+    static std::string blake(const std::vector<uint8_t>& bytes) {
+        crypto::hash::Blake2bStream h;
+        h.update(bytes);
+        return h.hexDigest();
+    }
+
+    std::optional<Stop> sendObject(const ChainObject& o, const uint64_t g) {
+        std::optional<Bytes> b;
+        switch (o.kind) {
+            case ChainObjectKind::Content: b = content(o); break;
+            case ChainObjectKind::Envelope: b = envelope(o); break;
+            case ChainObjectKind::Segment:
+                if (auto bytes = C::objectBytes(vaultId_, o.id)) {
+                    b.emplace();
+                    b->memory = std::move(*bytes);
+                    b->size = b->memory.size();
+                    b->hash = blake(b->memory);
+                }
+                break;
+        }
+        if (!b) {   // not held here any more: the generation names it, the copy goes without
+            skipped_ = true;
+            return std::nullopt;
+        }
+        // A retry resends with the facts it was first sent with (an answer lost after the host stored it).
+        LinkObject facts{o.id, g, b->size, b->hash, false, false};
+        if (const auto earlier = P::object(link_.id, o.id); earlier && earlier->size == b->size &&
+                                                            earlier->hash == b->hash)
+            facts.seq = earlier->seq;
+        else if (earlier) P::forget(link_.id, {o.id});
+        P::intend(link_.id, facts);
+        uint64_t offset = 0;
+        const auto r = lane::putObject(*lane_, link_.vault_uid, {.id = o.id, .seq = facts.seq, .size = b->size,
+                                                                 .hash = b->hash},
+                                       [&](const std::span<uint8_t> out) -> std::size_t {
+                                           const auto want = std::min<uint64_t>(out.size(), b->size - offset);
+                                           if (want == 0) return 0;
+                                           std::size_t n = 0;
+                                           if (b->fd.v >= 0) {
+                                               const auto got = ::pread(b->fd.v, out.data(), want, static_cast<off_t>(offset));
+                                               if (got <= 0) throw std::runtime_error("the backing file ended early");
+                                               n = static_cast<std::size_t>(got);
+                                           } else {
+                                               std::memcpy(out.data(), b->memory.data() + offset, want);
+                                               n = want;
+                                           }
+                                           offset += n;
+                                           return n;
+                                       });
+        if (r.outcome == lane::Outcome::Stored || r.outcome == lane::Outcome::AlreadyHeld) {
+            P::markHeld(link_.id, o.id);
+            if (r.outcome == lane::Outcome::Stored) {
+                ++report_.objects_sent;
+                report_.bytes_sent += b->size;
+                report_.state.objects_sent += 1;
+                report_.state.bytes_sent += b->size;
+            }
+            return std::nullopt;
+        }
+        if (r.outcome == lane::Outcome::Mismatch && o.kind == ChainObjectKind::Content) {
+            P::forget(link_.id, {o.id});   // the file changed while it was read: the next generation names the new one
+            skipped_ = true;
+            return std::nullopt;
+        }
+        return laneStop(r, fmt::format("object {}", vl::keykit::toBase32(o.id)));
+    }
+
+    // Objects no generation the host still retains names.
+    std::optional<Stop> deletions() {
+        const auto gens = ask(link_, wire::kGenerations, uid());
+        if (gens.stop) return gens.stop;
+        const auto& list = gens.data->at("generations");
+        if (list.empty()) return std::nullopt;
+        const auto oldest = list.front().at("generation").get<uint64_t>();
+        if (auto& s = report_.state; s.incomplete_through && *s.incomplete_through < oldest) {
+            s.incomplete_through.reset();   // the copy no longer retains any generation that was sent incomplete
+            P::save(s);
+        }
+        const auto ids = P::deletable(link_.id, vaultId_, oldest);
+        for (std::size_t i = 0; i < ids.size(); i += wire::kMaxListEntries) {
+            const std::vector<ObjectId> batch(ids.begin() + static_cast<std::ptrdiff_t>(i),
+                                              ids.begin() + static_cast<std::ptrdiff_t>(
+                                                                std::min(ids.size(), i + wire::kMaxListEntries)));
+            json p = uid();
+            p["ids"] = json::array();
+            for (const auto& id : batch) p["ids"].push_back(vl::keykit::toBase32(id));
+            const auto a = ask(link_, wire::kDelete, p);
+            if (a.stop) return a.stop;
+            P::forget(link_.id, batch);
+            report_.objects_deleted += a.data->at("deleted").get<uint64_t>();
+        }
+        return std::nullopt;
+    }
+
+    json uid() const { return {{"vault_uid", vl::keykit::toBase32(link_.vault_uid)}}; }
+
+    const OpaqueLink& link_;
+    uint32_t vaultId_;
+    Report& report_;
+    std::time_t now_;
+    std::unique_ptr<lane::Transport> lane_;
+    bool skipped_{false};   // the generation being sent names an object the copy goes without
+};
+
+void finish(Report& report, const std::optional<Stop>& stop) {
+    auto& s = report.state;
+    if (!stop) {
+        s.state = std::string(kCurrent);
+        s.reason.reset();
+        s.detail.reset();
+        s.not_before.reset();
+    } else {
+        s.state = stop->state;
+        s.reason = stop->reason == "reread" ? std::string(kGenerationRefused) : stop->reason;
+        s.detail = stop->detail;
+        s.not_before = stop->not_before;
+    }
+    P::save(s);
+}
+
+}
+
+void setLaneForTesting(LaneFactory factory) {
+    std::scoped_lock lock(opaque_publisher_detail::seamMutex());
+    opaque_publisher_detail::laneFactory() = std::move(factory);
+}
+
+void setIntroducesLimitForTesting(const std::size_t limit) {
+    std::scoped_lock lock(opaque_publisher_detail::seamMutex());
+    opaque_publisher_detail::introducesOverride() = limit;
+}
+
+std::size_t introducesLimit() {
+    {
+        std::scoped_lock lock(opaque_publisher_detail::seamMutex());
+        if (opaque_publisher_detail::introducesOverride()) return opaque_publisher_detail::introducesOverride();
+    }
+    // `["<26>","<26>",...]`: 29 bytes an id after the first, within the lane's bound on the list.
+    return static_cast<std::size_t>((vh::peer::opaque::kMaxIntroducesBytes - 1) / 29);
+}
+
+Report deliver(const OpaqueLink& link, const std::time_t now) {
+    using namespace opaque_publisher_detail;
+    Report report;
+    const auto mutex = linkMutex(link.id);
+    std::scoped_lock lock(*mutex);
+    report.state = P::get(link.id);
+    const auto peer = link.vault_id ? db::query::peer::Peers::byId(link.peer_id) : std::nullopt;
+    if (link.side != "core" || link.state != "linked" || !link.vault_id || !peer || peer->revoked()) {
+        finish(report, Stop{std::string(kFailed), std::string(kNotLinked),
+                            "this is not an accepted opaque copy of a vault here"});
+        return report;
+    }
+    if (report.state.not_before && now < *report.state.not_before) {   // a busy host's Retry-After: not asked again
+        finish(report, Stop{std::string(kBehind), std::string(kHostBusy),
+                            report.state.detail.value_or("the copy is busy"), report.state.not_before});
+        return report;
+    }
+    if (!wire::transport().upSince || !wire::transport().upSince(link.peer_id)) {
+        finish(report, Stop{std::string(kBehind), std::string(kLinkDown), "the link to the server is down"});
+        return report;
+    }
+    // The real lane takes one of the link's transfer slots for the whole delivery, as every peer transfer does.
+    vh::peer::Transfers::Slot slot;
+    if (const auto links = vh::peer::linkService(); links && !hasLaneForTesting()) {
+        slot = links->transfers().acquire(link.peer_id, vh::peer::TransferPriority::Background,
+                                          std::chrono::steady_clock::now() + std::chrono::seconds(60));
+        if (!slot) {
+            finish(report, Stop{std::string(kBehind), std::string(kHostUnreachable),
+                                "no transfer slot to the server came free"});
+            return report;
+        }
+    }
+    std::optional<Stop> stop;
+    try {
+        report.state.state = std::string(kPublishing);
+        P::save(report.state);
+        Delivery d(link, *peer, report, now);
+        stop = d.run();
+    } catch (const std::exception& e) {
+        log::Registry::sync()->error("[opaque] Opaque copy {} of vault {}: publishing failed: {}", link.id,
+                                     link.vault_id.value_or(0), e.what());
+        stop = Stop{std::string(kFailed), std::string(kPublishError), e.what()};
+    }
+    finish(report, stop);
+    try {
+        chain::prune(*link.vault_id);
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[opaque] Vault {}: pruning the opaque chain failed: {}", *link.vault_id, e.what());
+    }
+    return report;
+}
+
+Report publish(const OpaqueLink& link, const std::time_t now) {
+    using namespace opaque_publisher_detail;
+    bool fresh = false;
+    if (link.side == "core" && link.state == "linked" && link.vault_id) {
+        try {
+            fresh = chain::publish(*link.vault_id).fresh;
+        } catch (const ops::Refused& e) {
+            Report report;
+            report.state = P::get(link.id);
+            finish(report, Stop{std::string(kFailed), e.code, e.what()});
+            return report;
+        } catch (const std::exception& e) {
+            log::Registry::sync()->error("[opaque] Vault {}: the opaque chain could not be published: {}",
+                                         *link.vault_id, e.what());
+            Report report;
+            report.state = P::get(link.id);
+            finish(report, Stop{std::string(kFailed), std::string(kPublishError), e.what()});
+            return report;
+        }
+    }
+    auto report = deliver(link, now);
+    report.chain_published = fresh;
+    return report;
+}
+
+void setInlineForTesting(const bool only) {
+    std::scoped_lock lock(opaque_publisher_detail::seamMutex());
+    opaque_publisher_detail::inlineOnly() = only;
+}
+
+bool publishInBackground(const OpaqueLink& link) {
+    using namespace opaque_publisher_detail;
+    {
+        std::scoped_lock lock(seamMutex());
+        if (inlineOnly()) return false;
+    }
+    const auto links = vh::peer::linkService();
+    if (!links || links->transfers().stopping()) return false;
+    auto state = P::get(link.id);
+    state.state = std::string(kPublishing);
+    P::save(state);
+    return links->transfers().spawn([link] { (void)publish(link, std::time(nullptr)); });
+}
+
+nlohmann::json statusJson(const OpaqueLink& link) {
+    using namespace opaque_publisher_detail;
+    return statusJson(link, P::get(link.id), P::held(link.id), link.vault_id ? C::head(*link.vault_id) : std::nullopt);
+}
+
+nlohmann::json statusJson(const OpaqueLink& link, const db::query::mirror::LinkPublish& s,
+                          const db::query::mirror::OpaqueLinkPublish::Held& held,
+                          const std::optional<uint64_t>& chainHead) {
+    using json = nlohmann::json;
+    const auto opt = [](const auto& v) { return v ? json(*v) : json(nullptr); };
+    const auto time = [](const std::optional<std::time_t>& t) {
+        return t ? json(static_cast<int64_t>(*t)) : json(nullptr);
+    };
+    return {{"state", s.state},
+            {"reason", opt(s.reason)},
+            {"detail", opt(s.detail)},
+            {"generation", opt(s.head_generation)},
+            {"chain_generation", opt(chainHead)},
+            {"published_at", time(s.published_at)},
+            {"objects_sent", s.objects_sent},
+            {"bytes_sent", s.bytes_sent},
+            {"objects_held", held.objects},
+            {"bytes_held", held.bytes},
+            {"retention", s.retention_sent.value_or(link.retention)},
+            {"incomplete_through", opt(s.incomplete_through)},
+            {"not_before", time(s.not_before)},
+            {"history", "not_included"}};
+}
+
+}

@@ -30,6 +30,12 @@ using json = nlohmann::json;
 inline constexpr std::string_view kOffer = "peer.opaque.offer";     // core -> host: the offer (states its boundary)
 inline constexpr std::string_view kAnswer = "peer.opaque.answer";   // host -> core: accepted | declined
 inline constexpr std::string_view kCancel = "peer.opaque.cancel";   // either way: an offer ends before it was accepted
+// The publisher's instructions (#554 slice E), core -> host, for the opaque vault the link holds (vault_uid); the bytes
+// themselves travel on the object lane (peer/OpaqueClient.hpp).
+inline constexpr std::string_view kObjects = "peer.opaque.objects";           // list held objects, a page at a time
+inline constexpr std::string_view kGenerations = "peer.opaque.generations";   // list the retained generations
+inline constexpr std::string_view kDelete = "peer.opaque.delete";             // delete objects by id
+inline constexpr std::string_view kRetention = "peer.opaque.retention";       // keep this many generations
 
 // What the host holds of an opaque copy, named in every offer (`boundary`) and refused when the host does not know it:
 // ciphertext, sizes, hashes, the display name, the owner's node id and key fingerprint; never keys, names or paths.
@@ -37,6 +43,8 @@ inline constexpr std::string_view kBoundary = "opaque.v1";
 
 inline constexpr std::size_t kMaxDisplayName = 100;   // vault::opaque::Store::create's bound
 inline constexpr uint32_t kMaxRetention = 1000;
+// The most entries one list member carries (an object page, the ids of one deletion, the retained generations).
+inline constexpr std::size_t kMaxListEntries = 1000;
 
 // The kinds a member may have.
 enum class Kind {
@@ -48,6 +56,11 @@ enum class Kind {
     Count,         // an unsigned integer
     Retention,     // 1..kMaxRetention
     Flag,          // a boolean
+    ObjectId,      // an opaque object id: 26 base32 symbols (vl::keykit uid)
+    Hash,          // 64 lower-case hex digits (BLAKE2b-256 of ciphertext)
+    IdList,        // 1..kMaxListEntries ObjectIds
+    ObjectList,    // 0..kMaxListEntries of {id: ObjectId, seq: Count, size: Count, hash: Hash, generation?: Count}
+    GenerationList,   // 0..kMaxListEntries of {generation: Count, hash: Hash, size: Count, parent_hash?: Hash}
 };
 
 struct Member {
@@ -69,6 +82,8 @@ struct Member {
 // Checks a message that arrived: ops::Invalid naming the member for one that is not in the allowlist, of the wrong
 // kind, or missing. Returns it as it is (every member checked).
 [[nodiscard]] const json& parse(std::string_view command, const json& payload);
+// Checks an answer's data that came back for `command` against its reply allowlist (ops::Invalid naming the member).
+[[nodiscard]] const json& parseReply(std::string_view command, const json& data);
 // The answer a handler gives to `command`, built against its reply allowlist (std::logic_error otherwise) and seen by
 // the capture seam.
 [[nodiscard]] json reply(std::string_view command, const json& members);

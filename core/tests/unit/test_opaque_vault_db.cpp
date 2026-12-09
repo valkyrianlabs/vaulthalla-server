@@ -836,6 +836,45 @@ TEST_F(OpaqueVaultDbTest, ObjectsGoOnlyOnTheOwnersInstruction) {
     EXPECT_TRUE(opq::applyDeletion(v.record.vault_id, v.owner, {}).deleted.empty());
 }
 
+// #554 slice E: a large first upload leaves objects staged until later generations introduce them. Nothing on this node
+// sweeps or deletes a staged object: not a commit, not pruning past the retention, not a lowered retention, not a dump.
+// Only the owner's deletion instruction does (and removing the vault as a whole, which is not built yet).
+TEST_F(OpaqueVaultDbTest, AStagedObjectStaysUntilTheOwnersDeletionWhateverElseHappens) {
+    const auto v = host("Staged", 2);
+    const auto staged = vl::keykit::newUid(), other = vl::keykit::newUid();
+    ASSERT_EQ(put(v, staged, cipher(300, 60), 1), opq::PutOutcome::Stored);
+    ASSERT_EQ(put(v, other, cipher(300, 61), 1), opq::PutOutcome::Stored);
+    std::optional<std::string> parent;
+    for (uint64_t g = 1; g <= 5; ++g) {   // retention 2: generations 1-3 are pruned on the way
+        const auto manifest = cipher(80 + g, 70 + static_cast<unsigned>(g));
+        (void)commit(v, g, parent, manifest, g == 1 ? std::vector<opq::ObjectId>{other} : std::vector<opq::ObjectId>{});
+        parent = blake(manifest);
+    }
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{4, 5}));
+    (void)opq::setRetention(v.record.vault_id, v.owner, 1);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{5}));
+    (void)opq::dump(v.record.vault_id, {.begin = [](uint64_t) {}, .write = [](std::span<const uint8_t>) {}});
+
+    const auto held = [&](const opq::ObjectId& id) {
+        const auto all = opq::objects(v.record.vault_id);
+        return std::ranges::find_if(all, [&](const opq::Object& o) { return o.id == id; }) != all.end() &&
+               stdfs::exists(opq::objectPath(v.record, id));
+    };
+    EXPECT_TRUE(held(staged)) << "staged, never introduced, past every prune and a dump";
+    EXPECT_TRUE(held(other)) << "introduced by a generation long pruned";
+    for (const auto& o : opq::objects(v.record.vault_id)) {
+        if (o.id == staged) {
+            EXPECT_FALSE(o.generation.has_value());
+        }
+    }
+    EXPECT_EQ(opq::readout(v.record.vault_id).staged_count, 1u);
+
+    const auto gone = opq::applyDeletion(v.record.vault_id, v.owner, {staged});
+    EXPECT_EQ(gone.deleted, std::vector<opq::ObjectId>{staged});
+    EXPECT_FALSE(held(staged));
+    EXPECT_TRUE(held(other));
+}
+
 // ---- read-outs -------------------------------------------------------------------------------------------------------------
 
 TEST_F(OpaqueVaultDbTest, TheReadOutsSayEverythingThisNodeKnowsAndOnlyToSuperAdmins) {

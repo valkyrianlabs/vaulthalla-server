@@ -48,12 +48,87 @@ const std::vector<Member>& cancelReply() {
     return m;
 }
 
+// The publisher's (#554 slice E).
+const std::vector<Member>& objectsMembers() {
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"after_seq", K::Count, false},
+                                       {"after_id", K::ObjectId, false}, {"limit", K::Count, false}};
+    return m;
+}
+const std::vector<Member>& objectsReply() {
+    static const std::vector<Member> m{{"objects", K::ObjectList}, {"next_seq", K::Count, false},
+                                       {"next_id", K::ObjectId, false}};
+    return m;
+}
+const std::vector<Member>& generationsMembers() {
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}};
+    return m;
+}
+const std::vector<Member>& generationsReply() {
+    static const std::vector<Member> m{{"generations", K::GenerationList}, {"retention", K::Retention},
+                                       {"effective", K::Retention}};
+    return m;
+}
+const std::vector<Member>& deleteMembers() {
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"ids", K::IdList}};
+    return m;
+}
+const std::vector<Member>& deleteReply() {
+    static const std::vector<Member> m{{"deleted", K::Count}, {"unknown", K::Count}};
+    return m;
+}
+const std::vector<Member>& retentionMembers() {
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"retention", K::Retention}};
+    return m;
+}
+const std::vector<Member>& retentionReply() {
+    static const std::vector<Member> m{{"retention", K::Retention}, {"effective", K::Retention}};
+    return m;
+}
+
 bool isCodeChar(const unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; }
 bool isHexLower(const unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+std::optional<std::string> wrongKind(Kind kind, const json& v);
+
+// Why `v` is not a list of records with exactly these members (each of its kind; `optional` may be absent).
+std::optional<std::string> wrongRecords(const json& v, const std::size_t min,
+                                        const std::vector<std::pair<std::string_view, Kind>>& required,
+                                        const std::vector<std::pair<std::string_view, Kind>>& optional) {
+    if (!v.is_array()) return "must be an array";
+    if (v.size() < min || v.size() > kMaxListEntries)
+        return fmt::format("must hold {} to {} entries", min, kMaxListEntries);
+    for (const auto& e : v) {
+        if (!e.is_object()) return "must hold objects";
+        for (const auto& [key, value] : e.items()) {
+            const auto find = [&](const auto& list) { return std::ranges::find_if(list, [&](const auto& m) { return m.first == key; }); };
+            auto it = find(required);
+            Kind k{};
+            if (it != required.end()) k = it->second;
+            else if (const auto o = find(optional); o != optional.end()) k = o->second;
+            else return fmt::format("entries hold no '{}'", key);
+            if (const auto why = wrongKind(k, value)) return fmt::format("entries' {} {}", key, *why);
+        }
+        for (const auto& [name, _] : required)
+            if (!e.contains(std::string(name))) return fmt::format("entries need {}", name);
+    }
+    return std::nullopt;
+}
 
 // Why `v` is not a `kind`, or nullopt when it is one.
 std::optional<std::string> wrongKind(const Kind kind, const json& v) {
     switch (kind) {
+        case K::IdList:
+            if (!v.is_array() || v.empty() || v.size() > kMaxListEntries)
+                return fmt::format("must be an array of 1 to {} ids", kMaxListEntries);
+            for (const auto& id : v)
+                if (wrongKind(K::ObjectId, id)) return "must hold object ids (26 base32 symbols)";
+            return std::nullopt;
+        case K::ObjectList:
+            return wrongRecords(v, 0, {{"id", K::ObjectId}, {"seq", K::Count}, {"size", K::Count}, {"hash", K::Hash}},
+                                {{"generation", K::Count}});
+        case K::GenerationList:
+            return wrongRecords(v, 0, {{"generation", K::Count}, {"hash", K::Hash}, {"size", K::Count}},
+                                {{"parent_hash", K::Hash}});
         case K::Flag:
             if (!v.is_boolean()) return "must be a boolean";
             return std::nullopt;
@@ -84,6 +159,7 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
             return std::nullopt;
         }
         case K::VaultUid:
+        case K::ObjectId:
             if (s.size() != 26 || !vl::keykit::fromBase32(s)) return "must be a uid (26 base32 symbols)";
             return std::nullopt;
         case K::DisplayName:
@@ -92,6 +168,7 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
                 return "must not hold control characters";
             return std::nullopt;
         case K::Fingerprint:
+        case K::Hash:
             if (s.size() != 64 || !std::ranges::all_of(s, [](const unsigned char c) { return isHexLower(c); }))
                 return "must be 64 lower-case hex digits";
             return std::nullopt;
@@ -171,6 +248,10 @@ const std::vector<Member>* allowlist(const std::string_view command) {
     if (command == kOffer) return &offerMembers();
     if (command == kAnswer) return &answerMembers();
     if (command == kCancel) return &cancelMembers();
+    if (command == kObjects) return &objectsMembers();
+    if (command == kGenerations) return &generationsMembers();
+    if (command == kDelete) return &deleteMembers();
+    if (command == kRetention) return &retentionMembers();
     return nullptr;
 }
 
@@ -179,11 +260,16 @@ const std::vector<Member>* replyAllowlist(const std::string_view command) {
     if (command == kOffer) return &offerReply();
     if (command == kAnswer) return &answerReply();
     if (command == kCancel) return &cancelReply();
+    if (command == kObjects) return &objectsReply();
+    if (command == kGenerations) return &generationsReply();
+    if (command == kDelete) return &deleteReply();
+    if (command == kRetention) return &retentionReply();
     return nullptr;
 }
 
 const std::vector<std::string_view>& commands() {
-    static const std::vector<std::string_view> all{kOffer, kAnswer, kCancel};
+    static const std::vector<std::string_view> all{kOffer,       kAnswer, kCancel,   kObjects,
+                                                   kGenerations, kDelete, kRetention};
     return all;
 }
 
@@ -200,6 +286,13 @@ const json& parse(const std::string_view command, const json& payload) {
     if (const auto why = opaque_wire_detail::problem(command, *list, payload)) throw ops::Invalid(*why);
     opaque_wire_detail::captured(Direction::Received, command, payload);
     return payload;
+}
+
+const json& parseReply(const std::string_view command, const json& data) {
+    const auto* list = replyAllowlist(command);
+    if (!list) throw ops::Invalid(fmt::format("{} is not an opaque link message", command));
+    if (const auto why = opaque_wire_detail::problem(command, *list, data)) throw ops::Invalid("the answer to " + *why);
+    return data;
 }
 
 json reply(const std::string_view command, const json& members) {

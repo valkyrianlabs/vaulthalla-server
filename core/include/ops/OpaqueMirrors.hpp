@@ -54,14 +54,23 @@ struct OfferRequest {
 [[nodiscard]] OpaqueLink accept(const Actor& actor, const std::string& ref);
 [[nodiscard]] OpaqueLink decline(const Actor& actor, const std::string& ref);
 
+// "Sync now" (#554 slice E): publishes the vault's opaque chain when the vault changed and brings this accepted copy to
+// its head (mirror/opaque/Publisher.hpp). `ref`: the core row's number or link uid. The same rule as offer (the vault's
+// owner, a super admin, or the admin bit with the vault's rights for that server); never an agent. The row after it,
+// whose `publish` says how it went (a host or link that is down is a state, not an error). `background`: the publish
+// runs on a transfer thread of the link service (peer::Transfers::spawn) and the row is returned at once with its
+// publish state `publishing` (the console); without a link service it runs inline. The CLI waits.
+[[nodiscard]] OpaqueLink sync(const Actor& actor, const std::string& ref, bool background = false);
+
 // Whether `actor` may offer the vault to that linked server (the rule above), without throwing.
 [[nodiscard]] bool mayOffer(const Actor& actor, uint32_t vaultId, uint32_t peerId);
 
 // {id, link_uid, side, peer: {id, node_id, name, revoked} | null, vault_uid, vault_id, display_name, size_bytes,
 //  retention, retention_override, owner_node_id, owner_key_fingerprint, state, told, reason, detail, attempts,
-//  last_error, created_at, updated_at, expires_at, linked_at, finished_at, boundary}.
+//  last_error, created_at, updated_at, expires_at, linked_at, finished_at, boundary, publish}: `publish` is a core row's
+//  publish status (mirror::opaque::publisher::statusJson), null on the host's side.
 [[nodiscard]] nlohmann::json toJson(const OpaqueLink& link);
-// The same with the linked server given (nullopt: unknown here): DB-free.
+// The same with the linked server given (nullopt: unknown here) and `publish` null: DB-free.
 [[nodiscard]] nlohmann::json toJson(const OpaqueLink& link, const std::optional<vh::peer::Record>& peer);
 // The boundary an opaque copy states (what the host holds and what it never gets), as the console and CLI show it.
 [[nodiscard]] nlohmann::json boundaryJson();

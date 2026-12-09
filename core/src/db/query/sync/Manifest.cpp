@@ -461,7 +461,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
 
         // ---- provider versions of o/<uid> objects, by uid
         std::map<std::string, std::vector<mf::FileVersion>> versionsByUid;
-        for (const auto row : txn.exec(
+        if (!options.local_files) for (const auto row : txn.exec(
                  fmt::format("SELECT object_key, version_id, key_version, size_bytes, etag, is_delete_marker, "
                              "encryption_iv, {}, {} "
                              "FROM upstream_object_version WHERE vault_id = $1 AND gone_at IS NULL "
@@ -497,7 +497,19 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
             std::optional<std::string> content_hash;
         };
         std::map<std::string, ObjectContent> objectContents;    // uid → what the current generation holds
-        for (const auto row : txn.exec("SELECT object_key, size_bytes, etag, version_id, storage_class, encryption_iv, "
+        // The vault's own files (CollectOptions::local_files): the backing file of each VHF1 generation is the object.
+        if (options.local_files) for (const auto row : txn.exec(
+                 "SELECT f.object_uid::text, f.size_bytes, f.encryption_iv FROM files f JOIN fs_entry e "
+                 "ON e.id = f.fs_entry_id WHERE e.vault_id = $1 AND f.object_uid IS NOT NULL",
+                 pqxx::params{vaultId})) {
+            const auto iv = optText(row[2]);
+            if (!iv || !vault::content::isVhf1(*iv)) continue;   // an empty file names no object
+            const auto uid = mf::uidText(crypto::id::fromUuid(row[0].as<std::string>()));
+            objectGenerations[uid] = manifest_query_detail::hexOf(crypto::util::b64_decode(*iv));
+            objects[uid] = {std::nullopt, vault::content::sealedSizeOf(row[1].as<uint64_t>(), *iv), std::nullopt,
+                            std::nullopt};
+        }
+        if (!options.local_files) for (const auto row : txn.exec("SELECT object_key, size_bytes, etag, version_id, storage_class, encryption_iv, "
                                        "       content_hash "
                                        "FROM remote_object_index WHERE vault_id = $1 AND object_key LIKE 'o/%'",
                                        pqxx::params{vaultId})) {
@@ -603,7 +615,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         if (!sawRoot && !c.entries.empty()) throw std::runtime_error("manifest: the vault's tree has no root");
 
         // ---- trash
-        for (const auto row : txn.exec(
+        if (!options.local_files) for (const auto row : txn.exec(
                  fmt::format("SELECT t.object_uid, t.path, t.size_bytes, {}, u.name AS trashed_by "
                              "FROM files_trashed t LEFT JOIN users u ON u.id = t.trashed_by "
                              "WHERE t.vault_id = $1 AND t.deleted_at IS NULL AND t.object_uid IS NOT NULL",
@@ -636,7 +648,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
 
         // ---- entries an apply deferred while their file was open (migration 146): the root's value until the apply
         // finishes them, so a publish never reverts what another writer did
-        for (const auto row : txn.exec("SELECT uid::text, target::text FROM manifest_apply_deferred WHERE vault_id = $1",
+        if (!options.local_files) for (const auto row : txn.exec("SELECT uid::text, target::text FROM manifest_apply_deferred WHERE vault_id = $1",
                                        pqxx::params{vaultId})) {
             const auto uid = mf::uidText(crypto::id::fromUuid(row[0].as<std::string>()));
             std::erase_if(c.entries, [&](const mf::Entry& e) { return e.uid == uid; });
@@ -646,7 +658,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         // ---- snapshots, by uid (migrations 145, 158: assigned at insert); recovery_snapshot.id is this server's and
         // stays out of the manifest.
         std::map<uint64_t, mf::SnapshotRecord> snapshots;
-        for (const auto row : txn.exec(
+        if (!options.local_files) for (const auto row : txn.exec(
                  fmt::format("SELECT id, uid, name, root_path, {} FROM recovery_snapshot WHERE vault_id = $1 AND "
                              "state = 'ready'",
                              iso("created_at") + " AS created_at"),
@@ -658,7 +670,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
             s.root_path = row["root_path"].as<std::string>();
             snapshots.emplace(row["id"].as<uint64_t>(), std::move(s));
         }
-        for (const auto row : txn.exec(
+        if (!snapshots.empty()) for (const auto row : txn.exec(
                  "SELECT fv.snapshot_id, fv.path, f.object_uid, b.key_version, b.encryption_iv, fv.upstream_version_id "
                  "FROM file_versions fv JOIN recovery_snapshot rs ON rs.id = fv.snapshot_id "
                  "LEFT JOIN files f ON f.fs_entry_id = fv.file_id LEFT JOIN recovery_blob b ON b.id = fv.blob_id "

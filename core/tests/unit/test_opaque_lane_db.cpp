@@ -10,6 +10,7 @@
 // caller, an unknown vault and a vault that is not opaque; and a capture of every target and header the client sent.
 
 #include "../helpers/db_suite.hpp"
+#include "../helpers/opaque_lane.hpp"
 
 #include "db/Transactions.hpp"
 #include "db/query/peer/Peer.hpp"
@@ -47,6 +48,8 @@ namespace object = vh::peer::object;
 namespace opq = vh::vault::opaque;
 namespace po = vh::protocols::device::peer_opaque;
 namespace bhttp = boost::beast::http;
+using vh::test::opaque_lane::Captured;
+using vh::test::opaque_lane::HandlerTransport;
 using lane::Outcome;
 using json = nlohmann::json;
 
@@ -89,109 +92,6 @@ struct Source {
             return n;
         };
     }
-};
-
-// What the client sent, as the host would see it on the wire (target and headers; a generation's introduced list).
-struct Captured {
-    std::string method;
-    std::string target;
-    std::vector<std::pair<std::string, std::string>> headers;
-    std::string introduces;
-};
-
-// The HTTP session's part, without the socket: the request built from the client's, the body pulled through a
-// BodyStream only when the store asks for it, the response handed back as header and body chunks.
-class HandlerTransport final : public lane::Transport {
-public:
-    explicit HandlerTransport(vh::peer::Principal caller) : caller_(std::move(caller)) {}
-
-    std::optional<uint64_t> cutAfter{};         // the answer's body breaks off after this many bytes
-    std::optional<uint64_t> failBodyAfter{};    // the request's body: the connection fails after this many bytes
-    uint64_t lastPulled{0};                     // request body bytes the host read last time
-    std::vector<Captured> captured{};
-
-    lane::Exchange exchange(const lane::Request& request, const object::HeaderSink& onHeader,
-                            const object::BodySink& onBody) override {
-        bhttp::request<bhttp::string_body> req{bhttp::string_to_verb(request.method), request.target, 11};
-        for (const auto& [k, v] : request.headers) req.set(k, v);
-        req.keep_alive(true);
-        captured.push_back({request.method, request.target, request.headers, {}});
-
-        lane::Exchange ex{.status = object::FetchStatus::Complete, .address = "handler"};
-        vh::protocols::http::model::preview::Response response;
-        if (request.method == "PUT") {
-            const auto length = request.bodyLength.value_or(0);
-            uint64_t sent = 0;
-            std::string introduces;
-            const auto statedIntroduces = std::stoull([&] {
-                for (const auto& [k, v] : request.headers)
-                    if (k == lane::kIntroducesHeader) return v;
-                return std::string("0");
-            }());
-            po::BodyStream body([&](const std::span<char> out) -> std::size_t {
-                if (failBodyAfter && sent >= *failBodyAfter) throw std::runtime_error("connection reset");
-                auto want = std::min<uint64_t>(out.size(), length - sent);
-                if (failBodyAfter) want = std::min<uint64_t>(want, *failBodyAfter - sent);
-                if (want == 0) return 0;
-                const auto n = request.body(std::span<uint8_t>(reinterpret_cast<uint8_t*>(out.data()), want));
-                if (introduces.size() < statedIntroduces)
-                    introduces.append(out.data(), std::min<std::size_t>(n, statedIntroduces - introduces.size()));
-                sent += n;
-                return n;
-            });
-            response = po::put(req, caller_, length, body);
-            lastPulled = body.pulled();
-            captured.back().introduces = introduces;
-            if (body.failed()) {
-                ex.status = object::FetchStatus::Interrupted;   // the session drops the connection
-                return ex;
-            }
-        } else {
-            response = po::serve(req, caller_);
-        }
-        const bool head = request.method == "HEAD";
-        return std::visit(
-            [&](auto& res) -> lane::Exchange {
-                using T = std::decay_t<decltype(res)>;
-                lane::Header h{.status = res.result_int()};
-                for (const auto& f : res) h.fields.emplace_back(std::string(f.name_string()), std::string(f.value()));
-                ex.http_status = h.status;
-                if constexpr (std::is_same_v<T, vh::protocols::http::model::preview::StreamResponse>) {
-                    h.contentLength = res.length;
-                    if (!onHeader(h) || head || !res.reader) return ex;
-                    std::vector<uint8_t> chunk(64 * 1024);
-                    uint64_t done = 0;
-                    while (done < res.length) {
-                        if (cutAfter && done >= *cutAfter) {
-                            ex.status = object::FetchStatus::Interrupted;
-                            return ex;
-                        }
-                        auto want = std::min<uint64_t>(chunk.size(), res.length - done);
-                        if (cutAfter) want = std::min<uint64_t>(want, *cutAfter - done);
-                        const auto n = res.reader->read(res.offset + done, std::span<uint8_t>(chunk.data(), want));
-                        if (n == 0) break;
-                        done += n;
-                        ex.received += n;
-                        if (!onBody(std::span<const uint8_t>(chunk.data(), n))) return ex;
-                    }
-                    return ex;
-                } else if constexpr (std::is_same_v<T, vh::protocols::http::string_response>) {
-                    h.contentLength = res.body().size();
-                    if (!onHeader(h) || head || res.body().empty()) return ex;
-                    ex.received = res.body().size();
-                    (void)onBody(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(res.body().data()),
-                                                          res.body().size()));
-                    return ex;
-                } else {
-                    ADD_FAILURE() << "unexpected response type";
-                    return ex;
-                }
-            },
-            response);
-    }
-
-private:
-    vh::peer::Principal caller_;
 };
 
 // A response flattened for comparison: status, every header, body.

@@ -57,13 +57,7 @@ private:
 };
 
 vl::vaultfmt::vhf1::KeyLookup lookupOf(std::shared_ptr<vault::EncryptionManager> keys) {
-    return [keys = std::move(keys)](const uint32_t version) -> vl::vaultfmt::vhf1::KeyPtr {
-        try {
-            return keys->historicalKeySnapshot(version);
-        } catch (const std::exception&) {
-            return nullptr;  // not held: KeyUnavailable for the reader
-        }
-    };
+    return keyLookupOf(std::move(keys));
 }
 
 // Both or nothing: the session is never built without the bucket or the vault's keys.
@@ -78,10 +72,7 @@ vl::vaultfmt::manifest::SessionHost hostOf(const uint32_t vaultId, const std::sh
     vl::vaultfmt::manifest::SessionHost host;
     host.writerRevision = writerRevision;   // Service.hpp, kWriterRevision; writerFloor stays 0: no member needs one
     host.collect = [vaultId] { return db::query::sync::Manifest::collect(vaultId); };
-    host.currentKey = [keys] {
-        const auto current = keys->currentKey();
-        return vl::vaultfmt::manifest::SealingKey{current.version, current.key};
-    };
+    host.currentKey = [keys] { return sealingKeyOf(*keys); };
     host.keys = lookupOf(keys);
     host.nodeId = [] { return db::query::device::Devices::nodeId(); };
     host.vaultId = vaultId;
@@ -269,6 +260,21 @@ std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time
 
 std::optional<vl::vaultfmt::manifest::GcReport> Service::collectGarbageIfDue(const std::time_t now) {
     return session_.collectGarbageIfDue(now);
+}
+
+vl::vaultfmt::vhf1::KeyLookup keyLookupOf(std::shared_ptr<vault::EncryptionManager> keys) {
+    return [keys = std::move(keys)](const uint32_t version) -> vl::vaultfmt::vhf1::KeyPtr {
+        try {
+            return keys->historicalKeySnapshot(version);
+        } catch (const std::exception&) {
+            return nullptr;  // not held: KeyUnavailable for the reader
+        }
+    };
+}
+
+vl::vaultfmt::manifest::SealingKey sealingKeyOf(const vault::EncryptionManager& keys) {
+    const auto current = keys.currentKey();
+    return vl::vaultfmt::manifest::SealingKey{current.version, current.key};
 }
 
 void notifyRefusedRoot(const uint32_t vaultId, const vl::vaultfmt::manifest::ChainError reason, const uint64_t epoch,

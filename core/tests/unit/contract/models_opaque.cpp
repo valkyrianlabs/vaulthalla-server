@@ -3,6 +3,7 @@
 
 #include "model_suites.hpp"
 
+#include "mirror/opaque/Publisher.hpp"
 #include "ops/OpaqueMirrors.hpp"
 #include "vault/opaque/Model.hpp"
 
@@ -54,6 +55,24 @@ void checkOpaqueVaultModels(Checker& c) {
     done.finished_at = 1800000200;
     c.check(om::toJson(done, std::nullopt), "OpaqueMirrorLink", "mirror.opaque.list links[] (finished, server unknown)");
     c.check(om::boundaryJson(), "OpaqueCopyBoundary", "the boundary an offer states");
+
+    // #554 slice E: an accepted copy's publish status, never published (nulls) and behind a busy host (all set).
+    namespace pub = vh::mirror::opaque::publisher;
+    om::OpaqueLink linked = open;
+    linked.state = "linked";
+    linked.linked_at = 1800000100;
+    const auto never = pub::statusJson(linked, {.link_id = 4}, {}, std::nullopt);
+    c.check(never, "OpaqueCopyPublish", "an accepted copy never published");
+    const auto busy = pub::statusJson(
+        linked,
+        {.link_id = 4, .state = "behind", .reason = "host_busy", .detail = "generation 3: the copy is busy (a dump)",
+         .head_generation = 2, .incomplete_through = 1, .retention_sent = 4, .reconciled = true, .objects_sent = 12, .bytes_sent = 40960,
+         .published_at = 1800000300, .not_before = 1800000330},
+        {.objects = 12, .bytes = 40960}, 3);
+    c.check(busy, "OpaqueCopyPublish", "a copy behind a busy host");
+    auto withPublish = om::toJson(linked, peer);
+    withPublish["publish"] = busy;
+    c.check(withPublish, "OpaqueMirrorLink", "mirror.opaque.get links[] (core, linked, publishing)");
 }
 
 }

@@ -6,7 +6,7 @@ This file covers server #553: the kind, the store, the gate (slice 1, PR #569) a
 and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
 pruning, owner reads, receive outside the vault's lock). An accepted opaque copy offer (#554 slice B+C,
 `opaque-mirror.md`) creates one, empty. Its objects and manifests travel over the object lane (#554 slice D,
-`opaque-mirror.md` "The object lane"), which nothing sends over yet.
+`opaque-mirror.md` "The object lane"), sent by the core's publisher (#554 slice E, `opaque-mirror.md` "The publisher").
 
 ## Tables (migrations 184, 185)
 
@@ -77,7 +77,16 @@ Applied centrally, not per command:
   number, and generations beyond a lowered one are pruned at the next commit or `setRetention` (which prunes at once),
   never by a read-out. A raised ceiling never brings back a pruned generation.
   Pruning never touches an object: the owner's deletion is still the only way one goes (the owner deletes only objects
-  no retained generation names: slice E).
+  no retained generation names: the publisher, `opaque-mirror.md`).
+- **Invariant: nothing on this node sweeps or deletes an object, staged or committed.** Only the owner's deletion
+  instruction (`applyDeletion`) removes one; removing a hosted opaque vault as a whole will too once it is built (#554
+  G). Commits, pruning past the retention, a lowered retention and dumps never do. The publisher relies on it: a large
+  first upload leaves objects staged until later generations introduce them
+  (`OpaqueVaultDbTest.AStagedObjectStaysUntilTheOwnersDeletionWhateverElseHappens`). A future sweep of staged objects
+  would have to coordinate with the owner first.
+- The host can't tell whether a generation's manifest names objects it does not hold (it can't read the manifest):
+  a generation is complete only as far as its owner sent it (`opaque-mirror.md`, "The publisher", incomplete
+  generations).
 - Locking (#554): bytes are received into `.staging/` and verified holding nothing; only the publish step (re-check,
   rename, row) takes the vault's write turn (`Turns` in Store.cpp: one write at a time per vault in this process, the
   row lock across processes). A dump takes the vault for its whole duration (recorded decision); from the moment it
@@ -156,7 +165,7 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 - The owner side of retention is carried by the offer handshake (#554 B+C): `vaults.opaque.retained_generations`
   (default 5) or the offer's `--retention`, passed to `Store::create` as `Create::retention` on accept.
-- Transport: the publisher and recovery over the object lane (#554 E-F; the lane itself is slice D), Desktop ws
+- Transport: recovery over the object lane (#554 F; the lane is slice D, the publisher slice E), Desktop ws
   commands (Desktop #152), relay to a provider or another opaque node. The mirror link's offer handshake (#554 B+C,
   `.claude/context/opaque-mirror.md`) is the first production caller of `Store::create`: an accepted offer creates an
   empty opaque vault whose key owner is the linked server's peer row and whose fingerprint was checked against its

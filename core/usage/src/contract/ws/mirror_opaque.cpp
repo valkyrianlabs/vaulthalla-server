@@ -1,6 +1,7 @@
 // ws book: mirror.opaque.* and peer.opaque.* (core/src/protocols/ws/handler/OpaqueMirrors.cpp -> ops::opaque_mirrors,
-// mirror::opaque; #554 slice B+C, .claude/context/opaque-mirror.md). The offer handshake only: no data flows to an
-// opaque copy yet. Shapes: ops::opaque_mirrors::toJson (model OpaqueMirrorLink). The peer.opaque.* payloads are exactly
+// mirror::opaque; #554 slices B+C and E, .claude/context/opaque-mirror.md). The offer handshake, and the publisher that
+// sends an accepted copy the vault's ciphertext and encrypted manifest (mirror.opaque.sync; the bytes on the object
+// lane, the instructions here). Shapes: ops::opaque_mirrors::toJson (model OpaqueMirrorLink). The peer.opaque.* payloads are exactly
 // the members mirror/opaque/Wire.hpp allows; anything else is refused (invalid).
 //
 // Auth levels: the management commands are "human" (a signed-in person, or a full-access paired device's session:
@@ -49,8 +50,9 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .description = "Offer one of this server's vaults to a linked server as an opaque copy: the other server will "
                        "hold its ciphertext, sizes, hashes, display name and this server's node id and key "
                        "fingerprint, never its keys, names or paths. No data flows yet: an accepted offer leaves an "
-                       "empty opaque vault there. Every precondition refuses with its own code: opaque_not_key_owner, "
-                       "vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, "
+                       "empty opaque vault there (mirror.opaque.sync publishes to it). Every precondition refuses with its "
+                       "own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, "
+                       "legacy_content, opaque_bucket_only_files (a cache vault: its files may exist only in its bucket), "
                        "peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing "
                        "accepts it on its own. The vault's owner, a super admin, or a holder of "
                        "admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. "
@@ -63,7 +65,7 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_not_key_owner", "vault_pending_deletion",
                                      "vault_unavailable", "opaque_already_held", "legacy_content", "peer_not_linked",
-                                     "peer_link_down", "opaque_not_supported"}),
+                                     "peer_link_down", "opaque_not_supported", "opaque_bucket_only_files"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -113,7 +115,7 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .description = "Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, "
                        "opaque_vault_exists, opaque_no_space, peer_not_linked), then an empty opaque vault is created "
                        "here, its key owner the linked server's node id and checked key fingerprint, and the core is "
-                       "told. No data flows to it yet.",
+                       "told; the core then publishes to it (mirror.opaque.sync).",
         .payload = {omLinkRef()},
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_offer_not_pending", "opaque_fingerprint_mismatch", "opaque_vault_exists",
@@ -127,6 +129,23 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = {omLinkRef()},
         .response = {object("link", "OpaqueMirrorLink")},
         .refusal_codes = omRefusals({"opaque_offer_not_pending"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.opaque.sync",
+        .description = "Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault "
+                       "changed, then the accepted copy gets every generation it lacks, oldest first, each after the "
+                       "objects it names (the vault's VHF1 files as they are at rest, manifest segments, KEV1 recovery "
+                       "envelopes); retention reaches it and objects no generation it keeps names are deleted there. "
+                       "Only ids, sizes, hashes, numbers and ciphertext cross. What happened is the row's `publish` "
+                       "(current, behind with host_busy, peer_link_down or host_unreachable, failed with a typed "
+                       "reason): a host or link that is down is a state, not an error. It runs in the background: the "
+                       "answer is the row with publish.state publishing; mirror.opaque.get shows how it ended. No "
+                       "version or snapshot history is sent. The same people as mirror.opaque.offer.",
+        .payload = {omLinkRef()},
+        .response = {object("link", "OpaqueMirrorLink")},
+        .refusal_codes = omRefusals({"opaque_not_linked"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -172,6 +191,61 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = omGenerated("peer.opaque.cancel", {str("link_uid"), str("vault_uid"), str("reason").opt()}),
         .response = {boolean("cancelled"), str("state").opt()},
         .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // The publisher's instructions (#554 slice E; mirror/opaque/Hosted.hpp), for the opaque vault of `vault_uid`, owned
+    // by the calling server (its peer row's node id and a pinned key's fingerprint) or not_found.
+    const auto objectList = objectArray("objects", "", {str("id"), uinteger("seq"), uinteger("size"), str("hash"),
+                                                        uinteger("generation").opt()})
+                                .desc("Ids base32, hashes BLAKE2b-256 hex; generation once a generation introduced it.");
+    out.push_back({
+        .command = "peer.opaque.objects",
+        .description = "The core lists what its opaque copy holds, by sequence number then id, at most 1000 a page "
+                       "(after_seq with after_id: the page after that one). next_seq and next_id when there is more.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.objects", {str("vault_uid"), uinteger("after_seq").opt(),
+                                                       str("after_id").opt(), uinteger("limit").opt().min(1).max(1000)}),
+        .response = {objectList, uinteger("next_seq").opt(), str("next_id").opt()},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.generations",
+        .description = "The core lists the manifest generations its opaque copy retains, oldest first (the last is the "
+                       "head), with the retention the owner stated and the one in effect there.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.generations", {str("vault_uid")}),
+        .response = {objectArray("generations", "", {uinteger("generation"), str("hash"), uinteger("size"),
+                                                     str("parent_hash").opt()}),
+                     uinteger("retention"), uinteger("effective")},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.delete",
+        .description = "The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy "
+                       "retains names; answers how many went and how many were not held.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.delete",
+                               {str("vault_uid"), strArray("ids").desc("Object ids, base32 (1 to 1000).")}),
+        .response = {uinteger("deleted"), uinteger("unknown")},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.retention",
+        .description = "The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps "
+                       "the smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy "
+                       "while it is being dumped.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.retention", {str("vault_uid"), uinteger("retention").min(1).max(1000)}),
+        .response = {uinteger("retention"), uinteger("effective")},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            r.emplace_back("opaque_vault_busy");
+            return r;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 
