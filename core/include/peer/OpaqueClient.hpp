@@ -123,17 +123,25 @@ public:
                               const vh::peer::object::BodySink& onBody) = 0;
 };
 
+// Its requests share one connection while it stays clean (peer::object::exchange's KeptConnection: HTTP/1.1
+// keep-alive, a kept connection the host closed meanwhile dialed again once for a request that is safe to resend); the
+// connection closes with this object. One caller at a time.
 class HttpTransport final : public Transport {
 public:
-    // `options`: tls (LinkService::clientTls()), deadline, ioTimeout, cancelled; the rest is unused. The caller holds a
+    // `options`: tls (LinkService::clientTls()), deadline, ioTimeout, cancelled; the rest is unused. `perRequest`, when
+    // set, gives each request its own deadline (now + perRequest) in place of options.deadline. The caller holds a
     // peer::Transfers slot for the transfer, as for the sealed lane.
-    HttpTransport(Record peer, vh::peer::object::FetchOptions options);
+    HttpTransport(Record peer, vh::peer::object::FetchOptions options,
+                  std::optional<std::chrono::steady_clock::duration> perRequest = std::nullopt);
     Exchange exchange(const Request& request, const vh::peer::object::HeaderSink& onHeader,
                       const vh::peer::object::BodySink& onBody) override;
+    [[nodiscard]] const vh::peer::object::KeptConnection& connection() const noexcept { return kept_; }
 
 private:
     Record peer_;
     vh::peer::object::FetchOptions options_;
+    std::optional<std::chrono::steady_clock::duration> perRequest_;
+    vh::peer::object::KeptConnection kept_;
 };
 
 // Why a generation was refused (GenerationRefused), as the host says it.

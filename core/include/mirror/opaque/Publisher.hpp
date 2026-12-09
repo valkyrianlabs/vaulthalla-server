@@ -76,8 +76,9 @@ inline constexpr std::string_view kHostRefused = "host_refused";            // f
 using LaneFactory = std::function<std::unique_ptr<vh::peer::opaque::Transport>(const vh::peer::Record&)>;
 void setLaneForTesting(LaneFactory factory);
 // The object lane to a linked server as the publisher uses it (the test factory's, else the link's pinned TLS, each
-// request its own deadline); a recovery over the link reads through it too. The caller holds a transfer slot for the
-// real one (laneOverridden() false).
+// request its own deadline, all of them on one kept connection while the host keeps it, closed with the lane); a
+// recovery over the link reads through it too. Hold one for the whole delivery or recovery. The caller holds a transfer
+// slot for the real one (laneOverridden() false).
 [[nodiscard]] std::unique_ptr<vh::peer::opaque::Transport> laneTo(const vh::peer::Record& peer);
 [[nodiscard]] bool laneOverridden();
 // The most objects one generation introduces (0 restores the lane's bound).

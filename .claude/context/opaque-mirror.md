@@ -136,7 +136,25 @@ lane's listener, TLS 1.3 pin and per-peer connection tracking, unchanged.
   decided first (refusals, an object already held, a replayed generation via `Store::checkGeneration`, which runs the
   pre-byte checks with `introduces` empty) arrive before any body. A failed pull drops the connection unanswered.
   Object: 201 `{"outcome":"stored"}` / 200 `{"outcome":"already_held"}`; generation: 201 `{generation, hash, size}`.
-  One request per connection (Connection: close), as the sealed lane.
+- **Kept connections** (HTTP/1.1 keep-alive; the keyed sealed lane is unchanged, one request per connection): a
+  delivery's or a recovery's requests share one connection. Every request is resolved afresh on it (`resolve`: the
+  `peer` row now, the vault by uid, owner node id, pinned fingerprint, closed copy), never once per connection; a
+  `peer_revoked` answer closes it; unlinking still closes it (`peer_object::track`). Host bounds (`PeerOpaque.hpp`,
+  constants): `kIdleTimeout` 20 s for the next request (the device listener's keep-alive wait) and
+  `kMaxRequestsPerConnection` 1000 (the 1000th answer says Connection: close; the next dials through the listener,
+  which authorizes the key again); each request keeps the session's 60 s read/write inactivity limits and the body
+  limits. A PUT keeps the connection only when its body was read to its end (`peer_opaque::keepsConnection`, and the
+  parser done): an answer given before the body (a refusal, already_held, a replay) or after part of it closes the
+  connection rather than resynchronise; a failed pull drops it unanswered as before. Client (`peer::object::exchange`
+  with a `KeptConnection`, held by `HttpTransport`, which `LinkLane` keeps for the delivery's or recovery's life, each
+  request its own deadline): keeps the connection only while it is clean (the answer's Connection header, its body read
+  to the end, a request body sent whole: after an answer that came instead of 100 Continue it closes); a kept
+  connection that fails before any byte of the answer is dialed again once and the request resent when
+  `object::resendable` allows (GET, HEAD; a PUT only before its body, which waits for 100 Continue, so always at that
+  point; the lane's PUTs are idempotent besides: the same object is already_held, the same generation a replay, which
+  the publisher counts as committed); any other failure is reported as before (Interrupted), so the publisher's
+  retries see the same reasons. No pool: the lane closes with its owner. Counters: `KeptConnection::connections|
+  requests|resent` (logged at debug when a `LinkLane` ends) and `peer_opaque::counters()` on the host.
 - **Status table** (`peer::opaque::mappings()`, both halves): not_found 404, peer_revoked 403, invalid 400,
   method_not_allowed 405, too_large 413, internal 500 → Refused; opaque_not_held 404 → NotHeld; size/hash mismatch 422
   → Mismatch; object conflict 409 → Conflict; generation refused 409 (`reason`, `head`, `head_hash` in the body) →
@@ -149,11 +167,18 @@ lane's listener, TLS 1.3 pin and per-peer connection tracking, unchanged.
 - **Not on the lane:** list objects, list generations, delete objects, set retention. The keyed design carries every
   instruction on the link's ws (`peer.mirror.*`) and only bytes on HTTP, so these are the publisher's `peer.opaque.*`
   commands.
-- Tests: `OpaqueLaneAddress.*`, `OpaqueLaneMapping.*`, `OpaqueLaneClient.*` (DB-free, `test_opaque_lane.cpp`, scripted
-  transport) and `OpaqueLaneDbTest.*` (`test_opaque_lane_db.cpp`: the client through a transport that calls the
-  handler functions as the session does, against the store; no socket). The one real boundary, opt-in:
+- Tests: `OpaqueLaneAddress.*`, `OpaqueLaneMapping.*`, `OpaqueLaneClient.*`, `OpaqueLaneKeptConnection.*` (DB-free,
+  `test_opaque_lane.cpp`, scripted transport; the resend rule and the host's keep rule) and `OpaqueLaneDbTest.*`
+  (`test_opaque_lane_db.cpp`: the client through a transport that calls the handler functions as the session does,
+  against the store; no socket; `HandlerTransport` models one kept connection with the session's own keep rule and
+  counts connections, so `AKeptConnectionCarriesRequestsUntilABodyIsLeftUnread` and
+  `EveryRequestOnAKeptConnectionIsResolvedAgain` (closed copy, removed copy, key replaced, revoked) run on one).
+  `OpaquePublisherDbTest.CreateUpload…` and `OpaqueRecoverDbTest.AVaultComesBackOverTheLink…` assert one connection
+  for a delivery and for a recovery. The one real boundary, opt-in:
   `OpaqueLaneRealBoundaryDbTest.*` (`test_opaque_lane_socket_db.cpp`: the device listener over TLS 1.3, the session's
-  100 Continue and `HttpTransport`), skipped unless `VH_LIVE_TESTS=1` (no credential needed):
+  100 Continue and `HttpTransport`; and lane reuse: six requests on one connection at both ends, the copy closed and
+  the link revoked between two requests on a kept connection, an idle one closed by the host resent once on a new
+  one), skipped unless `VH_LIVE_TESTS=1` (no credential needed):
   `VH_LIVE_TESTS=1 bash bin/tests/run_unit.sh -- --gtest_filter='OpaqueLaneRealBoundary*'`.
 
 ## The publisher (#554 slice E)
@@ -215,7 +240,7 @@ The core sends a vault's ciphertext and encrypted manifest to each accepted copy
   and stamps `behind_since` (migration 188) when the copy stops being current, clearing it when current. A refused
   generation (out_of_order, conflict, stale, not staged) re-reads the host's head and objects and retries from there
   once per call (`kRereads` = 1), then backs off (the service); replay counts as committed. The real lane holds one `peer::Transfers` Background slot
-  for the delivery and gives each request its own deadline (`LinkLane`).
+  for the delivery and gives each request its own deadline, all on one kept connection (`LinkLane`, "The object lane").
 - **Surfaces:** `ops::opaque_mirrors::sync(actor, ref, background)` (the offer's rule; `opaque_not_linked` for a row not
   accepted; through `PublishService::active()->syncNow` while the service runs, else as below), CLI
   `vh mirror opaque sync <link>` (waits; prints the row with its publish lines), ws `mirror.opaque.sync` (the service's
@@ -461,14 +486,18 @@ backend: the row failed, the record kept, nothing sent, the finding at once, a m
 ## Not built (later slices of #554)
 
 Adoption after a re-pair (re-binding a copy to a rebuilt server, or a recovered vault to its copy; a copy closed by an
-unlink stays closed), lane connection reuse, ending a copy from the console (the delete dialog's choice and Remove are
+unlink stays closed), ending a copy from the console (the delete dialog's choice and Remove are
 built), the console's offer and recovery dialogs and user guide (H).
 
 ## Known limits
 
-- The object lane makes one connection per request (Connection: close), as the keyed sealed lane does, so every object
-  costs a TLS handshake. Measured in the fake (2026-12-09): a first publish of 1,000 small files made 1,002 lane
-  requests, so 1,002 TLS connections (1,000 contents, 1 segment, 1 generation), plus 3 instructions on the link's ws.
+- The object lane keeps one connection per delivery or recovery, up to the host's 1,000 requests a connection
+  (`kMaxRequestsPerConnection`). Measured in the fake (2026-12-09, `HandlerTransport` applying the session's keep rule):
+  a first publish of 1,000 small files made 1,002 lane requests (1,000 contents, 1 segment, 1 generation) over 2
+  connections, where it had made 1,002 (plus 3 instructions on the link's ws either way). An answer given before a
+  PUT's body (already_held, a refusal, a replayed generation) closes the connection, so each such answer costs the next
+  request a new connection; a pause of more than 20 s between requests (hashing a large file,
+  waiting on a ws instruction) costs one new connection. The keyed sealed lane still makes one connection per request.
 - A generation's introduced-ids list is at most 32 MiB (about a million ids): the publisher introduces the rest of a
   larger upload in later generations, so those objects stay staged on the host until then.
 - A copy catching up gets intermediate generations whose content objects this server no longer holds (a file

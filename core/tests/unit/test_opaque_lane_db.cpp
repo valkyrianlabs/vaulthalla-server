@@ -8,6 +8,9 @@
 // one, generations that follow the head and ones that don't (replay, gap, wrong parent, a first one past 1), ranged
 // reads and resume, damaged and missing bytes, busy during a dump, a revoked link; one identical refusal for another
 // caller, an unknown vault and a vault that is not opaque; and a capture of every target and header the client sent.
+// Kept connections (HandlerTransport models one with the session's own rule, peer_opaque::keepsConnection): many
+// requests on one, closed after a body left unread or half read, a failed body, an answer the client stops reading,
+// and on one connection the copy closed, the copy removed, the key replaced and the link revoked between requests.
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/opaque_lane.hpp"
@@ -596,6 +599,114 @@ TEST_F(OpaqueLaneDbTest, OnlyUidsIdsSizesHashesAndNumbersCrossTheLane) {
     // Every target names this vault's uid.
     for (const auto& c : t.captured)
         EXPECT_NE(c.target.find(vl::keykit::toBase32(v.record.vault_uid)), std::string::npos);
+}
+
+
+// ===================================================================================================== kept connections
+
+TEST_F(OpaqueLaneDbTest, AKeptConnectionCarriesRequestsUntilABodyIsLeftUnread) {
+    const auto v = host();
+    HandlerTransport t(v.owner.principal);
+    const auto a = vl::keykit::newUid();
+    const auto b = vl::keykit::newUid();
+    const auto c = vl::keykit::newUid();
+    const std::string bytesA = cipher(300000, 30);
+    ASSERT_EQ(put(t, v, a, bytesA, 1).outcome, Outcome::Stored);
+    ASSERT_EQ(put(t, v, b, cipher(10, 31), 1).outcome, Outcome::Stored);
+    ASSERT_EQ(put(t, v, c, "", 1).outcome, Outcome::Stored);
+    const std::string manifest = cipher(70, 32);
+    ASSERT_EQ(commit(t, v, 1, std::nullopt, manifest, {a, b, c}).outcome, Outcome::Committed);
+    EXPECT_EQ(read(t, lane::objectAddress(v.record.vault_uid, a)).bytes, bytesA);
+    EXPECT_EQ(lane::head(t, lane::generationAddress(v.record.vault_uid, 1)).outcome, Outcome::Complete);
+    EXPECT_EQ(read(t, lane::objectAddress(v.record.vault_uid, vl::keykit::newUid())).result.outcome, Outcome::NotHeld);
+    // Bodies read whole, refusals with their small bodies: one connection for all seven.
+    EXPECT_EQ(t.connections->requests, 7u);
+    EXPECT_EQ(t.connections->opened, 1u);
+    EXPECT_TRUE(t.connectionOpen());
+
+    // A body read to its end and then refused (the hash): the connection is still clean.
+    EXPECT_EQ(put(t, v, vl::keykit::newUid(), cipher(500, 33), 2, blake("other")).outcome, Outcome::Mismatch);
+    EXPECT_EQ(t.lastPulled, 500u);
+    EXPECT_TRUE(t.connectionOpen());
+    EXPECT_EQ(t.connections->opened, 1u);
+
+    // Answered before its body (held already): the body was never sent, so the host closes rather than resynchronise.
+    EXPECT_EQ(put(t, v, a, bytesA, 1).outcome, Outcome::AlreadyHeld);
+    EXPECT_EQ(t.lastPulled, 0u);
+    EXPECT_FALSE(t.connectionOpen());
+    // A generation refused before its body (a replay) likewise; the next request goes on a new connection.
+    EXPECT_EQ(commit(t, v, 1, std::nullopt, manifest, {a, b, c}).outcome, Outcome::GenerationRefused);
+    EXPECT_FALSE(t.connectionOpen());
+    EXPECT_EQ(t.connections->opened, 2u);
+    // Part of a body read, then refused (the introduced list names nothing staged; the manifest behind it, larger than
+    // one pull, unread): closed too.
+    EXPECT_EQ(commit(t, v, 2, blake(manifest), cipher(200000, 34), {vl::keykit::newUid()}).outcome, Outcome::NotStaged);
+    EXPECT_LT(t.lastPulled, 200000u);
+    EXPECT_FALSE(t.connectionOpen());
+    // A body whose connection fails while the host reads it: dropped unanswered.
+    t.failBodyAfter = 100;
+    EXPECT_EQ(put(t, v, vl::keykit::newUid(), cipher(1000, 35), 3).outcome, Outcome::Interrupted);
+    t.failBodyAfter.reset();
+    EXPECT_FALSE(t.connectionOpen());
+    // An answer the client stops reading (a resume on other bytes, refused before the body): the client closes it.
+    EXPECT_EQ(read(t, lane::objectAddress(v.record.vault_uid, a), {.offset = 10, .expected_hash = std::string(64, 'e')})
+                  .result.code,
+              "etag_mismatch");
+    EXPECT_FALSE(t.connectionOpen());
+    EXPECT_EQ(t.connections->opened, 5u);
+    EXPECT_EQ(t.connections->requests, 13u);
+}
+
+TEST_F(OpaqueLaneDbTest, EveryRequestOnAKeptConnectionIsResolvedAgain) {
+    const auto v = host();
+    HandlerTransport t(v.owner.principal);
+    const auto id = vl::keykit::newUid();
+    const std::string bytes = cipher(4000, 40);
+    ASSERT_EQ(put(t, v, id, bytes, 1).outcome, Outcome::Stored);
+    ASSERT_EQ(read(t, lane::objectAddress(v.record.vault_uid, id)).bytes, bytes);
+
+    // The copy closed between two requests (its link ended, slice G1): not_found on the same connection.
+    const auto w = host();
+    HandlerTransport u(w.owner.principal);
+    ASSERT_EQ(put(u, w, id, bytes, 1).outcome, Outcome::Stored);
+    ASSERT_EQ(read(u, lane::objectAddress(w.record.vault_uid, id)).bytes, bytes);
+    opq::close(w.record.vault_id);
+    const auto closed = read(u, lane::objectAddress(w.record.vault_uid, id));
+    EXPECT_EQ(closed.result.code, "not_found");
+    EXPECT_TRUE(closed.bytes.empty());
+    EXPECT_EQ(put(u, w, vl::keykit::newUid(), bytes, 2).code, "not_found");
+    EXPECT_EQ(u.connections->opened, 1u) << "the same connection, refused per request";
+
+    // The copy removed between two requests: not_found, the same bytes as for a vault never held.
+    const auto x = host();
+    HandlerTransport r(x.owner.principal);
+    ASSERT_EQ(put(r, x, id, bytes, 1).outcome, Outcome::Stored);
+    (void)opq::remove(x.record.vault_id);
+    EXPECT_EQ(read(r, lane::objectAddress(x.record.vault_uid, id)).result.code, "not_found");
+    EXPECT_EQ(lane::head(r, lane::objectAddress(x.record.vault_uid, id)).code, "not_found");
+    EXPECT_EQ(r.connections->opened, 1u);
+
+    // The link's key replaced between two requests, then the link revoked: peer_revoked, and the host closes.
+    db::Transactions::exec("replace key", [&](pqxx::work& txn) {
+        txn.exec("UPDATE peer SET spki_sha256 = $1 WHERE id = $2", pqxx::params{std::string(64, 'c'), v.owner.row.id});
+    });
+    const auto replaced = read(t, lane::objectAddress(v.record.vault_uid, id));
+    EXPECT_EQ(replaced.result.code, "peer_revoked");
+    EXPECT_EQ(replaced.result.http_status, 403u);
+    EXPECT_TRUE(replaced.bytes.empty());
+    EXPECT_FALSE(t.connectionOpen()) << "a revoked link gets its answer and nothing more on that connection";
+    db::Transactions::exec("restore key", [&](pqxx::work& txn) {
+        txn.exec("UPDATE peer SET spki_sha256 = $1 WHERE id = $2", pqxx::params{v.owner.row.spki_sha256, v.owner.row.id});
+    });
+    ASSERT_EQ(read(t, lane::objectAddress(v.record.vault_uid, id)).bytes, bytes);
+    ASSERT_TRUE(t.connectionOpen());
+    const auto opened = t.connections->opened;
+    ASSERT_TRUE(db::query::peer::Peers::revoke(v.owner.row.id));
+    EXPECT_EQ(read(t, lane::objectAddress(v.record.vault_uid, id)).result.code, "peer_revoked");
+    EXPECT_EQ(put(t, v, vl::keykit::newUid(), bytes, 2).code, "peer_revoked");
+    EXPECT_EQ(t.lastPulled, 0u);
+    EXPECT_EQ(t.connections->opened, opened + 1) << "the revoked answer closed the kept one";
+    EXPECT_FALSE(t.connectionOpen());
 }
 
 }

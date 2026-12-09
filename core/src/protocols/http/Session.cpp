@@ -44,6 +44,7 @@
 #include <poll.h>
 #include <system_error>
 #include <unistd.h>
+#include <utility>
 #include <sys/socket.h>
 #include <variant>
 #include <vector>
@@ -280,6 +281,8 @@ struct Session::Device {
     std::shared_ptr<ws::Session> principal;  // null on a pairing-only connection and a linked server's
     std::unique_ptr<HeaderParser> first;     // the request the listener already read the header of
     protocols::device::peer_object::Registration linkedRegistration{};  // a linked server's: unlinking cancels it
+    unsigned linkedRequests{0};   // a linked server's: requests this connection has carried
+    bool laneCounted{false};      // ...and whether one of them was an object lane request (peer_opaque::counters)
 };
 
 Session::Session(tcp::socket socket) : lifetime_(sessionLifetimes()), socket_(std::move(socket)) {
@@ -402,8 +405,14 @@ bool Session::read_one() {
     HeaderParser parser;
     parser.body_limit(std::numeric_limits<uint64_t>::max());
 
+    auto idle = std::chrono::milliseconds(idleTimeoutMs.load());
+    if (device_ && device_->connection.linked) {
+        // A linked server's kept connection (protocols/device/PeerOpaque.hpp): bounded in requests and idle time.
+        if (device_->linkedRequests >= protocols::device::peer_opaque::kMaxRequestsPerConnection) return false;
+        idle = std::min<std::chrono::milliseconds>(idle, protocols::device::peer_opaque::kIdleTimeout);
+    }
     beast::error_code ec;
-    stream_->setTimeout(std::chrono::milliseconds(idleTimeoutMs.load()));
+    stream_->setTimeout(idle);
     boost::beast::http::read_header(*stream_, buffer_, parser, ec);
     if (ec == boost::beast::http::error::end_of_stream || ec == boost::asio::error::eof ||
         ec == boost::asio::error::timed_out) return false;
@@ -445,6 +454,7 @@ bool Session::serve(HeaderParser& parser) {
         // A linked server: the sealed lane and the object lane alone, never as a user (design/peers/link.md "What it
         // is not given").
         if (device_->connection.linked) {
+            ++device_->linkedRequests;
             const bool opaqueLane = protocols::device::peer_opaque::isTarget(target);
             if (!opaqueLane && !protocols::device::peer_object::isTarget(target))
                 return refuse("Not found", status::not_found);
@@ -775,11 +785,12 @@ bool Session::handle_peer_object(HeaderParser& parser) {
 }
 
 // GET/HEAD /peer/opaque/<vault uid>/{o/<object id>|m/<generation>}: decided from the header alone (no body: one is
-// refused and the connection closed), then the ciphertext streams through write_stream.
+// refused and the connection closed), then the ciphertext streams through write_stream. The connection carries the
+// next request when peer_opaque::keepsConnection says so; every request is resolved afresh by serve().
 bool Session::handle_peer_opaque(HeaderParser& parser) {
     auto req = make_request_from_parser(parser);
-    const auto keepAlive = req.keep_alive();
     const bool head = req.method() == verb::head;
+    protocols::device::peer_opaque::countRequest(!std::exchange(device_->laneCounted, true));
     if (req.method() == verb::put) return handle_peer_opaque_put(parser);
     if (parser.chunked() || (parser.content_length() && *parser.content_length() > 0)) {
         auto res = Router::makeErrorResponse(req, "The object lane takes a body only with PUT", status::bad_request);
@@ -801,13 +812,18 @@ bool Session::handle_peer_opaque(HeaderParser& parser) {
         (void)write_response(std::move(res));
         return false;
     }
-    return write_response(std::move(response), head) && keepAlive;
+    const bool keep = protocols::device::peer_opaque::keepsConnection(req, response, device_->linkedRequests);
+    std::visit([keep](auto& r) { r.keep_alive(keep); }, response);
+    return write_response(std::move(response), head) && keep;
 }
 
 // PUT /peer/opaque/...: the vault's key owner sends an object or a manifest generation. The lane decides from the
 // header; the store pulls the body through a BodyStream straight from the socket into its staging file (never the
 // whole object in memory), and the first pull sends the 100 Continue the client waits for, so an answer decided
-// before (a refusal, an object already held) reaches the client before it sends a byte. The connection closes after.
+// before (a refusal, an object already held) reaches the client before it sends a byte. The connection carries the
+// next request only when the body was read to its end (peer_opaque::keepsConnection, and the parser done): an answer
+// given before the body, or after part of it, closes the connection rather than resynchronise; a failed pull drops it
+// unanswered.
 bool Session::handle_peer_opaque_put(HeaderParser& parser) {
     auto req = make_request_from_parser(parser);
     const auto contentLength = parser.chunked() || !parser.content_length()
@@ -839,19 +855,23 @@ bool Session::handle_peer_opaque_put(HeaderParser& parser) {
         return 0;
     });
     model::preview::Response response;
+    bool failed = false;
     try {
         response = protocols::device::peer_opaque::put(req, *device_->connection.linked, contentLength, body);
     } catch (const std::exception& e) {
         log::Registry::http()->error("[Session] Object lane PUT {} failed: {}", std::string(req.target()), e.what());
         response = Router::makeErrorResponse(req, "Internal error", status::internal_server_error);
+        failed = true;
     }
     if (body.failed() || stopping()) {
         log::Registry::http()->debug("[Session] Object lane PUT body failed: {}", body.failure());
         return false;  // the owner sends it again
     }
-    std::visit([](auto& res) { res.keep_alive(false); }, response);
-    (void)write_response(std::move(response));
-    return false;
+    const bool keep = !failed && parser.is_done() &&
+                      protocols::device::peer_opaque::keepsConnection(req, response, device_->linkedRequests, &body,
+                                                                      contentLength);
+    std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
+    return write_response(std::move(response)) && keep;
 }
 
 // PUT /upload/sessions/<id>/files/<file_id>?offset=: every rule is checked from the header (a refusal closes the

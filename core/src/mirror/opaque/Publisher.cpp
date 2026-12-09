@@ -72,23 +72,35 @@ bool& inlineOnly() {
     return b;
 }
 
-// The real lane: each request a fresh deadline on the link's pinned TLS (peer::object::exchange).
+// The real lane: the link's pinned TLS (peer::object::exchange), each request its own deadline, every request of the
+// delivery (or recovery) that owns it on one kept connection while the host keeps it, closed when the owner is done.
 class LinkLane final : public lane::Transport {
 public:
     explicit LinkLane(vh::peer::Record peer) : peer_(std::move(peer)) {}
+    ~LinkLane() override {
+        if (!http_) return;
+        const auto& c = http_->connection();
+        log::Registry::sync()->debug("[opaque] Object lane to server {}: {} request(s) over {} connection(s), {} resent",
+                                     peer_.id, c.requests(), c.connections(), c.resent());
+    }
+    LinkLane(const LinkLane&) = delete;
+    LinkLane& operator=(const LinkLane&) = delete;
+
     lane::Exchange exchange(const lane::Request& request, const vh::peer::object::HeaderSink& onHeader,
                             const vh::peer::object::BodySink& onBody) override {
-        const auto links = vh::peer::linkService();
-        if (!links) return {};
-        vh::peer::object::FetchOptions options;
-        options.tls = links->clientTls();
-        options.deadline = std::chrono::steady_clock::now() + kRequestDeadline;
-        lane::HttpTransport t(peer_, options);
-        return t.exchange(request, onHeader, onBody);
+        if (!http_) {
+            const auto links = vh::peer::linkService();
+            if (!links) return {};
+            vh::peer::object::FetchOptions options;
+            options.tls = links->clientTls();
+            http_ = std::make_unique<lane::HttpTransport>(peer_, std::move(options), kRequestDeadline);
+        }
+        return http_->exchange(request, onHeader, onBody);
     }
 
 private:
     vh::peer::Record peer_;
+    std::unique_ptr<lane::HttpTransport> http_;
 };
 
 bool hasLaneForTesting() {

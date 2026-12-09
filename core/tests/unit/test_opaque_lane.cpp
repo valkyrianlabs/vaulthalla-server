@@ -3,9 +3,12 @@
 // scripted transport: refusals become typed results (busy with its Retry-After, a refused generation with the head,
 // HEAD's code from X-VH-Code, 416 without a body), a resume asks for its range on the hash it continues and refuses
 // an answer for other bytes before any body, a body longer than announced is cut, an interruption keeps what arrived.
+// Kept connections: which requests may be sent again after a kept connection turned out closed, and the host's rule
+// for keeping one (the cap, a request or answer that closes, peer_revoked, a PUT body not read to its end).
 // The host half and the round trips run against the store in OpaqueLaneDbTest.
 
 #include "peer/OpaqueClient.hpp"
+#include "protocols/device/PeerOpaque.hpp"
 #include "vault/opaque/Store.hpp"
 
 #include <gtest/gtest.h>
@@ -16,6 +19,8 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -23,6 +28,9 @@ namespace vh::test_opaque_lane {
 
 namespace lane = vh::peer::opaque;
 namespace object = vh::peer::object;
+namespace po = vh::protocols::device::peer_opaque;
+namespace http = vh::protocols::http;
+namespace bhttp = boost::beast::http;
 using lane::Outcome;
 
 // Answers every request with one scripted answer and records what was asked.
@@ -313,6 +321,61 @@ TEST(OpaqueLaneClient, ReadsResumeOnTheHashTheyContinue) {
     r = lane::get(longer, what, {}, sink);
     EXPECT_EQ(r.code, "too_long");
     EXPECT_LE(got.size(), 5u);
+}
+
+// ===================================================================================================== kept connections
+
+TEST(OpaqueLaneKeptConnection, OnlyARequestNoHostCanHaveActedOnIsSentAgain) {
+    EXPECT_TRUE(object::resendable("GET", false));
+    EXPECT_TRUE(object::resendable("HEAD", false));
+    EXPECT_TRUE(object::resendable("PUT", false)) << "nothing of its body sent: it waits for 100 Continue";
+    EXPECT_FALSE(object::resendable("PUT", true));
+    EXPECT_FALSE(object::resendable("POST", false));
+    EXPECT_FALSE(object::resendable("DELETE", false));
+}
+
+TEST(OpaqueLaneKeptConnection, TheHostKeepsAConnectionOnlyWhileEveryRuleHolds) {
+    const auto requestOf = [](const bhttp::verb method, const bool keepAlive = true) {
+        http::request req{method, "/peer/opaque/x", 11};
+        req.keep_alive(keepAlive);
+        return req;
+    };
+    const auto respond = [](const http::request& req, const std::string& code = {}) -> http::model::preview::Response {
+        http::string_response res{code.empty() ? bhttp::status::ok : bhttp::status::forbidden, 11};
+        if (!code.empty()) res.set("X-VH-Code", code);
+        res.keep_alive(req.keep_alive());
+        return res;
+    };
+    const auto getReq = requestOf(bhttp::verb::get);
+    EXPECT_TRUE(po::keepsConnection(getReq, respond(getReq), 1));
+    EXPECT_TRUE(po::keepsConnection(getReq, respond(getReq), po::kMaxRequestsPerConnection - 1));
+    EXPECT_FALSE(po::keepsConnection(getReq, respond(getReq), po::kMaxRequestsPerConnection)) << "the cap's last one";
+    const auto closing = requestOf(bhttp::verb::get, false);
+    EXPECT_FALSE(po::keepsConnection(closing, respond(closing), 1)) << "the client asked to close";
+    EXPECT_FALSE(po::keepsConnection(getReq, respond(getReq, std::string(lane::kPeerRevoked)), 1)) << "revoked: nothing more";
+    EXPECT_TRUE(po::keepsConnection(getReq, respond(getReq, std::string(lane::kNotFound)), 1));
+
+    const auto putReq = requestOf(bhttp::verb::put);
+    const std::string bytes(1000, 'x');
+    std::size_t at = 0;
+    po::BodyStream whole([&](const std::span<char> out) {
+        const auto n = std::min(out.size(), bytes.size() - at);
+        std::memcpy(out.data(), bytes.data() + at, n);
+        at += n;
+        return n;
+    });
+    std::string sink(1000, '\0');
+    whole.read(sink.data(), 1000);
+    EXPECT_TRUE(po::keepsConnection(putReq, respond(putReq), 1, &whole, 1000u));
+    EXPECT_FALSE(po::keepsConnection(putReq, respond(putReq), 1, &whole, 1001u)) << "a byte left unread";
+    EXPECT_FALSE(po::keepsConnection(putReq, respond(putReq), 1, nullptr, 1000u));
+    EXPECT_FALSE(po::keepsConnection(putReq, respond(putReq), 1, &whole, std::nullopt)) << "no length: body unread";
+    po::BodyStream untouched([](std::span<char>) -> std::size_t { return 0; });
+    EXPECT_FALSE(po::keepsConnection(putReq, respond(putReq), 1, &untouched, 10u));
+    EXPECT_TRUE(po::keepsConnection(putReq, respond(putReq), 1, &untouched, 0u)) << "an empty body is read by its header";
+    po::BodyStream broken([](std::span<char>) -> std::size_t { throw std::runtime_error("reset"); });
+    (void)broken.get();
+    EXPECT_FALSE(po::keepsConnection(putReq, respond(putReq), 1, &broken, 0u));
 }
 
 }

@@ -124,7 +124,14 @@ inline constexpr std::string_view kKeyVersionHeader = "X-VH-Key-Version";
 // server that answers before it reads the body (a refusal, an object it already holds) is heard instead of being cut
 // off mid-body. The answer's header goes to `onHeader` (true: read its body, which goes to `onBody` in order; false
 // from onBody stops reading). Complete: the server answered and the body was read (or the sinks stopped); http_status
-// is its status. Interrupted, Unreachable and Cancelled as for fetch. Connection: close, one request per connection.
+// is its status. Interrupted, Unreachable and Cancelled as for fetch.
+//
+// The connection is kept in `kept` between requests (HTTP/1.1 keep-alive) while it is clean: the server's answer did
+// not say Connection: close, its body was read to the end, and a request body was sent whole (a server that answered
+// before its 100 Continue left the request unfinished, so the connection goes). Anything else closes it, and the next
+// request dials again. A kept connection the server has closed meanwhile (its idle limit, its request cap, unlinking)
+// shows as a failure before any byte of the answer: such a request is sent once more on a new connection when
+// resendable() allows it, and otherwise reported as an interruption, as on a fresh connection.
 struct RawRequest {
     std::string method{};   // "GET", "HEAD" or "PUT"
     std::string target{};
@@ -141,7 +148,37 @@ struct RawHeader {
 };
 using HeaderSink = std::function<bool(const RawHeader&)>;
 using BodySink = std::function<bool(std::span<const uint8_t>)>;
+
+// One caller's connection to one linked server, kept by exchange() between its requests; closed when this goes away.
+// Not shared between threads or callers: the object lane holds one per delivery or recovery, never a pool.
+class KeptConnection {
+public:
+    KeptConnection();
+    ~KeptConnection();
+    KeptConnection(const KeptConnection&) = delete;
+    KeptConnection& operator=(const KeptConnection&) = delete;
+
+    [[nodiscard]] uint64_t connections() const noexcept;   // connections dialed through a pinned TLS handshake
+    [[nodiscard]] uint64_t requests() const noexcept;      // requests sent, resent ones included
+    [[nodiscard]] uint64_t resent() const noexcept;        // of those, sent again: a kept connection was found closed
+    [[nodiscard]] bool open() const noexcept;
+    void close() noexcept;
+
+    struct State;   // ObjectClient.cpp
+
+private:
+    friend FetchResult exchange(const Record&, const RawRequest&, const FetchOptions&, const HeaderSink&,
+                                const BodySink&, KeptConnection&);
+    std::unique_ptr<State> state_;
+};
+
+// Whether a request whose kept connection turned out closed before any byte of the answer may be sent again on a new
+// one: GET and HEAD always; a PUT only while none of its body was sent (it waits for 100 Continue, so the server can't
+// have read any of it; the lane's PUTs are idempotent besides: the same object again is already_held, the same
+// generation again a replay).
+[[nodiscard]] bool resendable(std::string_view method, bool bodyStarted) noexcept;
+
 [[nodiscard]] FetchResult exchange(const Record& peer, const RawRequest& request, const FetchOptions& options,
-                                   const HeaderSink& onHeader, const BodySink& onBody);
+                                   const HeaderSink& onHeader, const BodySink& onBody, KeptConnection& kept);
 
 }

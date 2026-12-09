@@ -121,6 +121,8 @@ json served(const std::function<json()>& serve) {
 // Everything the core sent, as bytes (ws messages, lane targets, headers and bodies).
 struct Capture {
     std::mutex mutex;
+    // The lane's connections and requests, over every lane (one per delivery or recovery) the factory made.
+    std::shared_ptr<vh::test::opaque_lane::Connections> lane = std::make_shared<vh::test::opaque_lane::Connections>();
     std::vector<std::string> sent;
     std::vector<std::string> targets;   // "<METHOD> <target as the core sent it>"
     std::map<std::string, std::size_t> pulls;   // lane target -> body pulls
@@ -251,6 +253,7 @@ protected:
                 .peer_id = selfCore.id, .node_id = selfCore.node_id, .name = selfCore.name,
                 .spki_hex = selfCore.spki_sha256});
             const auto hostUid = hostUidOf.at(peer.id);
+            inner->connections = c->lane;
             inner->rewriteTarget = [hostUid](const std::string& target) {
                 // /peer/opaque/<26>/...: the core's vault uid becomes the copy's
                 return std::string(lane::kPrefix) + hostUid + target.substr(lane::kPrefix.size() + 26);
@@ -504,6 +507,13 @@ TEST_F(OpaquePublisherDbTest, CreateUploadOverwriteRenameAndDeleteReachTheCopyBy
     EXPECT_TRUE(first.chain_published);
     EXPECT_EQ(first.state.state, "current") << first.state.reason.value_or("") << ": " << first.state.detail.value_or("");
     EXPECT_EQ(first.state.head_generation, 1u);
+    {
+        // One delivery, one connection: three contents, the segments and the generation, each answered keep-alive.
+        std::scoped_lock lock(capture->mutex);
+        EXPECT_EQ(capture->lane->requests, capture->targets.size());
+        EXPECT_GE(capture->lane->requests, 5u);
+        EXPECT_EQ(capture->lane->opened, 1u);
+    }
     EXPECT_EQ(generationsOf(h), std::vector<uint64_t>{1});
     for (const auto* path : {"/op-folder-alpha/op-file-one.txt", "/op-file-two.txt", "/op-file-big.bin"}) {
         const auto bytes = backing(vaultId, path);

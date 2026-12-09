@@ -4,6 +4,7 @@
 #include "protocols/http/Router.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <istream>
@@ -68,5 +69,35 @@ private:
 // read), 201 {"generation", "hash", "size"} for a generation; or the refusal.
 [[nodiscard]] http::model::preview::Response put(const http::request& req, const vh::peer::Principal& caller,
                                                  std::optional<uint64_t> contentLength, BodyStream& body);
+
+// ---- one kept connection (HTTP/1.1 keep-alive on a linked server's lane connection)
+//
+// A linked server's connection may carry several lane requests, each answered as above on its own: who the caller
+// is, the vault, its owner, its pinned key and whether the copy is closed are decided again for every request, never
+// once for the connection. These bound what a kept connection can hold on to; each request keeps the session's own
+// read and write inactivity limits, and unlinking still closes it (peer_object::track).
+
+// How long the session waits for the next request on a kept connection: the device listener's keep-alive wait.
+inline constexpr std::chrono::seconds kIdleTimeout{20};
+// Requests one connection carries before it closes (the last answer says Connection: close); the next one dials again
+// through the listener, which authorizes the key afresh. About one page of the publisher's instructions' worth.
+inline constexpr unsigned kMaxRequestsPerConnection = 1000;
+
+// Whether the connection may carry another request after answering `req` with `res`: the request did not ask to
+// close, fewer than kMaxRequestsPerConnection have been served on it (`served`: this one included), the answer is not
+// peer_revoked, and for a PUT (`body` given) its body was read to the end without failing: a body left unread or
+// half read can't be skipped reliably, so the connection closes rather than resynchronise.
+[[nodiscard]] bool keepsConnection(const http::request& req, const http::model::preview::Response& res, unsigned served,
+                                   const BodyStream* body = nullptr,
+                                   std::optional<uint64_t> contentLength = std::nullopt);
+
+// Counts since start, for tests and the docs' figures: linked-server connections that carried a lane request, and the
+// lane requests (both kept by the HTTP session).
+struct Counters {
+    uint64_t connections{0};
+    uint64_t requests{0};
+};
+[[nodiscard]] Counters counters() noexcept;
+void countRequest(bool firstOnConnection) noexcept;
 
 }
