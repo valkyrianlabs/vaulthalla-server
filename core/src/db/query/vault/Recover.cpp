@@ -78,6 +78,7 @@ RecoverResult Recover::apply(const RecoverInput& in) {
         RecoverResult r;
         r.vault_id = in.vault_id;
         const auto vid = in.vault_id;
+        if (in.in_transaction) in.in_transaction(txn);
 
         // ---- the vault: S3, opaque_v1, cache strategy (nothing is downloaded until a file is read); or local (its
         //      files already in place on this node)
@@ -431,6 +432,7 @@ RecoverResult Recover::apply(const RecoverInput& in) {
             txn.exec("INSERT INTO remote_manifest_root (vault_id, epoch, root_sha256, sids) VALUES ($1, $2, $3, $4::text[])",
                      pqxx::params{vid, static_cast<int64_t>(*in.epoch), *in.root_sha256, sids});
         }
+        if (in.before_commit) in.before_commit(txn);
 
         return r;
     });

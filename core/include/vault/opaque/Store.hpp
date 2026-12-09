@@ -1,5 +1,6 @@
 #pragma once
 
+#include "db/Fwd.hpp"
 #include "ops/Error.hpp"
 #include "vault/opaque/Model.hpp"
 
@@ -217,6 +218,32 @@ struct RemoveResult {
 // in progress. NotFound when it is not an opaque vault (removed already). Audited opaque.vault.remove (ids and
 // numbers only). The only path that removes an opaque vault as a whole.
 RemoveResult remove(uint32_t vaultId);
+
+// ---- claiming (#554; mirror/opaque/Recover.hpp): this node's super admin, holding the vault's recovery material,
+// restores a kept (closed) copy as a vault here. The claim reads the held files where they are and removes the vault's
+// rows in the restored vault's transaction; its backing directory goes only after that commit.
+
+// The claim's hold on the vault for its whole duration: refused with kBusy while a dump waits or runs (or another claim
+// runs); from then on owner writes, dumps and remove() are refused with kBusy (they never wait behind a claim). Waits
+// for an owner write's publish step in progress.
+class ClaimTurn {
+public:
+    explicit ClaimTurn(uint32_t vaultId);
+    ~ClaimTurn();
+    ClaimTurn(const ClaimTurn&) = delete;
+    ClaimTurn& operator=(const ClaimTurn&) = delete;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+// In the caller's transaction: the vault's rows (as remove(), under its row lock); nullopt when it is not an opaque
+// vault (gone). The backing directory is the caller's to remove once the transaction has committed.
+std::optional<RemoveResult> removeRows(pqxx::transaction_base& txn, uint32_t vaultId);
+// In the caller's transaction: takes the vault's row lock; whether it is closed (nullopt: gone).
+[[nodiscard]] std::optional<bool> lockClosed(pqxx::transaction_base& txn, uint32_t vaultId);
+// After that commit: the vault leaves the gate; audited opaque.vault.claim (ids and numbers only).
+void claimed(uint32_t vaultId, const std::string& ownerNode, const RemoveResult& removed, uint32_t restoredVaultId);
 
 // ---- read-outs
 

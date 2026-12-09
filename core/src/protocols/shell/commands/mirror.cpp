@@ -826,8 +826,12 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
             out += fmt::format("  ended; the copy there: {}\n", l.copy_outcome.value_or("unknown"));
     } else if (l.state == "ended" && l.side == "host")
         out += fmt::format("  ended: the copy is kept here, closed (nothing reads or writes it); vh vault opaque dump {} "
-                           "saves it, vh mirror opaque remove {} deletes it\n",
-                           l.vault_id.value_or(0), l.id);
+                           "saves it, vh vault recover --from-held {} --kit <kit> claims it as a vault here, vh mirror "
+                           "opaque remove {} deletes it\n",
+                           l.vault_id.value_or(0), l.vault_id.value_or(0), l.id);
+    else if (l.state == "removed" && l.reason && *l.reason == "claimed")
+        out += "  claimed: the copy was restored here as a vault with its recovery material; it is no longer held as "
+               "an opaque copy\n";
     else if (l.state == "removed")
         out += "  removed: the copy is deleted here\n";
     else if (l.state == "linked" && j["publish"].is_object()) {

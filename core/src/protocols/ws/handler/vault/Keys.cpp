@@ -145,12 +145,23 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
         if (!payload.at(name).is_boolean()) throw ops::Invalid(std::string(name) + " must be a boolean");
         return payload.at(name).get<bool>();
     };
-    // #554 slice F: an opaque copy, read over the link, instead of a bucket.
-    if (const auto link = str("opaque_link")) {
+    // #554: an opaque copy instead of a bucket: read over the link (opaque_link), or a kept copy held here, claimed in
+    // place (opaque_vault, the opaque vault's number here).
+    const auto link = str("opaque_link");
+    std::optional<uint32_t> held;
+    if (payload.contains("opaque_vault") && !payload.at("opaque_vault").is_null()) {
+        if (!payload.at("opaque_vault").is_number_unsigned() || payload.at("opaque_vault").get<uint64_t>() == 0 ||
+            payload.at("opaque_vault").get<uint64_t>() > UINT32_MAX)
+            throw ops::Invalid("opaque_vault must be a positive integer (the opaque vault's number here)");
+        held = payload.at("opaque_vault").get<uint32_t>();
+    }
+    if (link && held) throw ops::Invalid("opaque_link and opaque_vault name two copies: give one");
+    if (link || held) {
         if ((payload.contains("api_key_id") && !payload.at("api_key_id").is_null()) || str("bucket"))
-            throw ops::Invalid("opaque_link replaces api_key_id and bucket");
+            throw ops::Invalid(std::string(link ? "opaque_link" : "opaque_vault") + " replaces api_key_id and bucket");
         req.opaque.emplace();
-        req.opaque->link = *link;
+        req.opaque->link = link;
+        req.opaque->held = held;
         if (payload.contains("generation") && !payload.at("generation").is_null()) {
             if (!payload.at("generation").is_number_unsigned() || payload.at("generation").get<uint64_t>() == 0)
                 throw ops::Invalid("generation must be a positive integer");
@@ -158,7 +169,7 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
         }
     } else {
         if (payload.contains("generation") && !payload.at("generation").is_null())
-            throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link)");
+            throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link, opaque_vault)");
         if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
             payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
             throw ops::Invalid("api_key_id is required (a positive integer)");

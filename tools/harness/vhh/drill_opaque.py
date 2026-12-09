@@ -29,7 +29,9 @@ fails the drill, and the instances are stopped and their databases dropped eithe
  10. A deletes the vault with --keep-copies and purges it; the link stays linked without a vault; A recovers it from
      the copy over the link (a salvage: A's own attestation never proves its keys): the tree byte for byte;
  11. B's operator removes the copy: A's row ends host_removed and A reports the finding;
- 12. a fresh copy published, then A unlinks B: A's row ends (unlinked), B keeps the copy closed, and nothing serves it.
+ 12. a fresh copy published, then A unlinks B: A's row ends (unlinked), B keeps the copy closed, and nothing serves it;
+ 13. B's super admin claims that kept copy in place with the kit (`vh vault recover --from-held`): B's vault equals A's
+     tree byte for byte, and the opaque copy is gone from B (rows, directory), its host row settled `claimed`.
 
 Secrets (the kit, the key status) stay in the drill's private directory, deleted unless --keep.
 """
@@ -558,6 +560,32 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         summary["lane_all"] = {"lanes": len(lanes), "requests": sum(t[1] for t in lanes),
                                "connections": sum(t[2] for t in lanes), "resent": sum(t[3] for t in lanes)}
         print(f"    every lane of the run on A: {summary['lane_all']}", flush=True)
+
+        # ------------------------------------------------------------------ 13. B claims the kept copy
+        print("vhh drill opaque: 13. B claims the kept copy in place with the kit", flush=True)
+        expected = _tree(a, VAULT)
+        alias = _sql(b, f"SELECT trim(mount_point) FROM vault WHERE id = {vb}")
+        copy_dir = b.inst.backing / alias if alias else None
+        code, res = b.vh_json("vault", "recover", "--from-held", str(vb), "--kit", "kit.json", check=False)
+        if code != 0 and res.get("error") == "salvage_required":
+            code, res = b.vh_json("vault", "recover", "--from-held", str(vb), "--kit", "kit.json", "--salvage",
+                                  "--confirm-name", VAULT, check=False)
+        opq = res.get("opaque") or {}
+        report.check(f"13: B claims the kept copy (opaque vault {vb}) with the kit ({res.get('mode')})",
+                     code == 0 and res.get("written") is True and opq.get("source") == "held"
+                     and "holds the vault's keys" in (opq.get("key_holder") or ""), json.dumps(res)[:900])
+        got = _tree(b, VAULT) if code == 0 else {}
+        report.check(f"13: B's claimed vault equals A's tree byte for byte ({len(expected)} entries)", got == expected,
+                     _diff(expected, got))
+        gone = _sql(b, f"SELECT count(*) FROM vault WHERE id = {vb}") == "0" and \
+            _sql(b, f"SELECT count(*) FROM opaque_object WHERE vault_id = {vb}") == "0" and \
+            (copy_dir is not None and not copy_dir.exists())
+        rb = _row(b, lb)
+        report.check("13: the opaque copy is gone from B (its rows and its directory), its host row removed (claimed)",
+                     gone and rb.get("state") == "removed" and rb.get("reason") == "claimed",
+                     json.dumps({"dir": str(copy_dir), "exists": bool(copy_dir and copy_dir.exists()),
+                                 "row": {k: rb.get(k) for k in ("state", "reason", "vault_id")}}))
+        summary["claim"] = {"mode": res.get("mode"), "claimed": opq.get("claimed"), "entries": len(expected)}
     except (DrillError, InstanceError, KeyboardInterrupt, subprocess.SubprocessError) as e:
         report.check("drill completed", False, str(e) or type(e).__name__)
     finally:
