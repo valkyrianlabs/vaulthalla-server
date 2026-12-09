@@ -126,7 +126,7 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "downloaded until a file is read. Paired devices only (recover_requires_device otherwise), with "
                        "a keys step-up bound to the bucket; the encryption-key Export permission and vault Create.",
         .payload = {uinteger("api_key_id").gen(gen::ref("api_key", {"id"})).opt().nullable()
-                        .desc("The API key that reaches the bucket (required unless opaque_link)."),
+                        .desc("The API key that reaches the bucket (required unless opaque_link or opaque_vault)."),
                     str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).opt().nullable()
                         .desc("The bucket holding the vault (with api_key_id)."),
                     str("opaque_link").opt().nullable().desc(
@@ -135,8 +135,17 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                         "first; refused when the copy rolled back or diverged from what this server committed there "
                         "(host_chain_rolled_back, host_chain_diverged) or lacks content (opaque_generation_incomplete). "
                         "Super admins. A dump is restored with the CLI only (vh vault recover --from-dump)."),
+                    uinteger("opaque_vault").opt().nullable().desc(
+                        "#554: instead of a bucket, claim a kept opaque copy this server holds (the opaque vault's "
+                        "number here, as vault.opaque.list shows it): only a copy whose link has ended (closed; a copy "
+                        "still linked is refused with opaque_copy_in_use, a running dump with opaque_vault_busy). It "
+                        "comes back as a local vault here, every file authenticated first; the opaque copy is gone once "
+                        "the vault is committed, and a claim that fails leaves it exactly as it was. This server then "
+                        "holds the vault's keys, given to it with this claim. Freshness unverified, as for a dump. "
+                        "Super admins, a person."),
                     uinteger("generation").opt().nullable().desc(
-                        "With opaque_link: the manifest generation to restore (default: the copy's head)."),
+                        "With opaque_link or opaque_vault: the manifest generation to restore (default: the copy's "
+                        "head)."),
                     object("kit").opt().nullable().desc("The recovery kit (vh.recovery-kit v1)."),
                     anyOf("export", {"object", "array"})
                         .alternatives({WsField{.types = {"object"}, .model = "VaultKeyImportDocument"}
@@ -161,7 +170,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                           "opaque_not_linked", "peer_link_down", "opaque_not_supported", "opaque_copy_empty",
                           "opaque_generation_not_held", "opaque_generation_incomplete", "opaque_manifest_damaged",
                           "opaque_object_damaged", "host_chain_rolled_back", "host_chain_diverged", "host_unreachable",
-                          "host_busy", "opaque_recover_no_space", "opaque_recovery_running"},
+                          "host_busy", "opaque_recover_no_space", "opaque_recovery_running", "opaque_copy_in_use",
+                          "opaque_vault_busy"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",
                            .description = "A salvage restore would create a fresh key on this node and re-encrypt "

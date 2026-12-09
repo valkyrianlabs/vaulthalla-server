@@ -1,5 +1,6 @@
 #pragma once
 
+#include "db/Fwd.hpp"
 #include "vault/opaque/Model.hpp"
 
 #include <cstdint>
@@ -94,6 +95,12 @@ public:
         uint64_t objects{}, object_bytes{}, generations{}, manifest_bytes{};
     };
     static std::optional<Removed> remove(uint32_t vaultId);
+    // The same inside the caller's transaction (#554: claiming a kept copy removes its rows in the transaction that
+    // writes the recovered vault's, so the uid is never held by both and never by neither).
+    static std::optional<Removed> remove(pqxx::transaction_base& txn, uint32_t vaultId);
+    // Takes the vault's row lock in the caller's transaction: whether it is closed; nullopt when it is not an opaque
+    // vault (gone).
+    [[nodiscard]] static std::optional<bool> lockClosed(pqxx::transaction_base& txn, uint32_t vaultId);
 };
 
 }

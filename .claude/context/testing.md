@@ -390,7 +390,9 @@ bash tools/dev/verify.sh harness                                   # unit + self
   set back) gives `host_chain_rolled_back`, nothing sent, the `vh health` finding, a manual sync still failed; end
   `--remove-copy` and offer again; B's dump recovered on C with the kit (canonical, tree by content hash); A's vault
   deleted `--keep-copies --now`, the link linked without a vault, recovered `--from-copy` as a salvage (same server);
-  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`. Not covered:
+  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`; B claims
+  that kept copy with the kit (`vh vault recover --from-held`): B's vault equals A's tree by content hash, the opaque
+  copy's rows and directory gone, its row `removed` (claimed). Not covered:
   share links through the console (no CLI: the backstop stands in), a probe of B's lane with A's key after the unlink
   (the listener refuses a revoked key before the lane; the drill checks A's recovery is refused and B's copy closed),
   a busy host during a dump, key rotation, more than one copy of a vault, a vault with an encrypted upstream.

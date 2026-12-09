@@ -389,7 +389,13 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
         "link, a copy older than the head this server committed there, or holding another chain, is refused "
         "(host_chain_rolled_back, host_chain_diverged). From a dump (or after this server lost its records) no record "
         "exists: a copy that serves an older generation it still retains can't be told from its latest, and the "
-        "report says the freshness is unverified. Version history is not included in a copy.";
+        "report says the freshness is unverified. Version history is not included in a copy. On the server that holds "
+        "a kept copy (its link ended: the owner ended it keeping the copy, or the servers were unlinked), --from-held "
+        "<copy> claims it in place: the same recovery reads the copy straight from this server's store, and once the "
+        "vault is written the opaque copy is gone; a claim that fails at any point leaves the copy exactly as it was. "
+        "A copy still linked is refused (opaque_copy_in_use), and so is one being dumped (opaque_vault_busy); super "
+        "admins only, never an agent. A claim makes this server hold the vault's keys: you give them to it with the "
+        "claim.";
     cmd->optional = {Optional::OneToMany("s3_api_key", "Name or ID of the API key that reaches the bucket (required "
                                          "unless --from-cloud restores a vault kept in managed storage, or the source "
                                          "is an opaque copy)", "api-key",
@@ -424,6 +430,10 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
                                          "Instead of a bucket: a dump of the vault's opaque copy (`vh vault opaque "
                                          "dump` on the server holding it). Read on your side and streamed",
                                          {"from-dump"}, "archive"),
+                     Optional::ManyToOne("from_held",
+                                         "Instead of a bucket: claim a kept opaque copy this server holds (its opaque "
+                                         "vault number, as `vh vault opaque list` shows it); its link must have ended",
+                                         {"from-held"}, "copy"),
                      Optional::ManyToOne("generation",
                                          "With an opaque copy: the manifest generation to restore (default: the "
                                          "copy's head, always whole)",
@@ -458,7 +468,9 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
         {"vh vault recover --from-copy 7 --kit kit.json --dry-run",
          "Show what a restore from opaque copy 7 would recover, and whether the copy holds all of it."},
         {"vh vault recover --from-dump opaque-vault.tar --kit kit.json",
-         "Restore a vault from a dump of its opaque copy, carried here from the server that held it."}
+         "Restore a vault from a dump of its opaque copy, carried here from the server that held it."},
+        {"vh vault recover --from-held 12 --kit kit.json",
+         "Claim kept opaque copy 12 held here: restore it as a vault of this server, which then holds its keys."}
     };
     return cmd;
 }

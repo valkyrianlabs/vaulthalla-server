@@ -69,6 +69,12 @@ struct Request {
         // A dump already read into staging (DumpReader::finish), or a test's source. No record of the copy exists for
         // it: a copy that serves an older generation than its latest can't be told (freshness unverified).
         std::shared_ptr<mirror::opaque::recover::Source> source{};
+        // A kept copy this server holds itself (the opaque vault's number here, as `vh vault opaque list` shows it),
+        // claimed in place: closed because its link ended, restored as a vault of this server, the opaque copy gone
+        // once the vault is committed (mirror/opaque/Recover.hpp, "Claiming a kept copy"). Super admins, a person.
+        // This server then holds the vault's keys, given to it by whoever supplied the material. No record of the copy
+        // exists for it either: freshness unverified, as for a dump.
+        std::optional<uint32_t> held{};
         std::optional<uint64_t> generation{};   // default: the copy's head
     };
     std::optional<Opaque> opaque{};

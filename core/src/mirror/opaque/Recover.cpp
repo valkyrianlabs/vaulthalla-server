@@ -3,6 +3,7 @@
 #include "crypto/id/Generator.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "crypto/util/hash.hpp"
+#include "db/Transactions.hpp"
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "db/query/peer/Peer.hpp"
@@ -16,6 +17,8 @@
 #include "peer/Transfers.hpp"
 #include "platform/Durable.hpp"
 #include "vault/Content.hpp"
+#include "vault/Retention.hpp"
+#include "vault/opaque/Gate.hpp"
 #include "vault/opaque/Store.hpp"
 #include "vault/opaque/Ustar.hpp"
 
@@ -27,6 +30,7 @@
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include <pqxx/pqxx>
 #include <sodium.h>
 
 #include <fcntl.h>
@@ -39,6 +43,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 
@@ -304,6 +309,133 @@ private:
     Held held_;
 };
 
+// ---- the held source (claiming a kept copy)
+
+constexpr std::string_view kClaimPrefix = ".opaque-claim-";
+
+std::function<void(std::string_view)>& claimHook() {
+    static std::function<void(std::string_view)> f;
+    return f;
+}
+
+class HeldSource final : public Source {
+public:
+    HeldSource(vh::vault::opaque::Record record, std::unique_ptr<Staging> staging)
+        : record_(std::move(record)), staging_(std::move(staging)) {
+        // Hard links take no space of their own: only when the held files and the staging share a filesystem.
+        struct stat a {}, b {};
+        inPlace_ = ::stat(vh::vault::opaque::vaultDirectory(record_).c_str(), &a) == 0 &&
+                   ::stat(staging_->root().c_str(), &b) == 0 && a.st_dev == b.st_dev;
+    }
+
+    std::string_view kind() const override { return "held"; }
+    ObjectId vaultUid() const override { return record_.vault_uid; }
+    std::optional<uint32_t> heldVaultId() const override { return record_.vault_id; }
+    bool stagesInPlace() const override { return inPlace_; }
+    Staging& staging() override { return *staging_; }
+
+    const Held& held() override {
+        if (read_) return held_;
+        namespace store = vh::vault::opaque;
+        for (const auto& g : store::generations(record_.vault_id)) {
+            held_.generations.push_back({g.generation, g.hash, g.parent_hash});
+            generationSize_[g.generation] = g.size;
+            if (!present(store::manifestPath(record_, g.generation), g.size))
+                held_.damaged_generations.insert(g.generation);
+        }
+        for (const auto& o : store::objects(record_.vault_id)) {
+            if (present(store::objectPath(record_, o.id), o.size)) held_.objects[o.id] = ObjectFacts{o.size, o.hash};
+            else held_.damaged.insert(o.id);
+        }
+        if (!held_.damaged.empty() || !held_.damaged_generations.empty())
+            log::Registry::storage()->warn("[opaque] Opaque vault {} holds {} object(s) and {} manifest generation(s) "
+                                           "missing or of another size than recorded; they are not used",
+                                           record_.vault_id, held_.damaged.size(), held_.damaged_generations.size());
+        read_ = true;
+        return held_;
+    }
+
+    void stageGeneration(const uint64_t generation) override {
+        const auto path = staging_->manifestPath(generation);
+        if (sfs::exists(path)) return;
+        const auto& h = held();
+        if (h.damaged_generations.contains(generation))
+            refuse(kManifestDamaged, fmt::format("the copy holds manifest generation {} damaged", generation));
+        const auto it = std::ranges::find(h.generations, generation, &replay::HostGeneration::generation);
+        if (it == h.generations.end())
+            refuse(kGenerationNotHeld, fmt::format("the copy does not hold manifest generation {}", generation));
+        stage(vh::vault::opaque::manifestPath(record_, generation), path,
+              ObjectFacts{generationSize_.at(generation), it->hash}, true,
+              fmt::format("manifest generation {}", generation));
+    }
+
+    void stageObject(const ObjectId& id) override {
+        const auto path = staging_->objectPath(id);
+        if (sfs::exists(path)) return;
+        const auto& h = held();
+        if (h.damaged.contains(id)) refuse(kObjectDamaged, fmt::format("the copy holds object {} damaged", idText(id)));
+        const auto it = h.objects.find(id);
+        if (it == h.objects.end())
+            refuse(kGenerationIncomplete, fmt::format("the copy does not hold object {}", idText(id)));
+        stage(vh::vault::opaque::objectPath(record_, id), path, it->second, false, "object " + idText(id));
+    }
+
+private:
+    static bool present(const sfs::path& path, const uint64_t size) {
+        struct stat st {};
+        return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && static_cast<uint64_t>(st.st_size) == size;
+    }
+
+    // `to` holds the held file's bytes, checked against the store's record: a hard link to it (a copy where the
+    // filesystem can't link). The held file is only ever read, never moved, written or removed.
+    void stage(const sfs::path& from, const sfs::path& to, const ObjectFacts& facts, const bool manifest,
+               const std::string& what) {
+        const auto damaged = manifest ? kManifestDamaged : kObjectDamaged;
+        const auto part = sfs::path(to.string() + ".part");
+        std::error_code ec;
+        sfs::remove(part, ec);
+        if (::link(from.c_str(), part.c_str()) != 0) {
+            const int err = errno;
+            if (err == ENOENT) refuse(damaged, fmt::format("the copy no longer holds {} on disk", what));
+            if (err != EXDEV && err != EPERM && err != EMLINK && err != ENOTSUP)
+                throw std::system_error(err, std::generic_category(), "link a held file into the staging");
+            copyFile(from, part);
+        }
+        Fd fd(::open(part.c_str(), O_RDONLY | O_CLOEXEC));
+        if (fd.v < 0) throw std::system_error(errno, std::generic_category(), "open a staged file");
+        struct stat st {};
+        if (::fstat(fd.v, &st) != 0) throw std::system_error(errno, std::generic_category(), "stat a staged file");
+        if (static_cast<uint64_t>(st.st_size) != facts.size || crypto::hash::blake2bFd(fd.v) != facts.hash) {
+            sfs::remove(part, ec);
+            refuse(damaged, fmt::format("the copy holds other bytes for {} than it recorded", what));
+        }
+        sfs::rename(part, to);
+    }
+
+    static void copyFile(const sfs::path& from, const sfs::path& to) {
+        Fd in(::open(from.c_str(), O_RDONLY | O_CLOEXEC));
+        if (in.v < 0) throw std::system_error(errno, std::generic_category(), "open a held file");
+        Fd out(::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (out.v < 0) throw std::system_error(errno, std::generic_category(), "create a staging file");
+        std::array<uint8_t, 64 * 1024> buffer{};
+        for (;;) {
+            const auto n = ::read(in.v, buffer.data(), buffer.size());
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) throw std::system_error(errno, std::generic_category(), "read a held file");
+            if (n == 0) break;
+            writeAll(out.v, std::span<const uint8_t>(buffer.data(), static_cast<std::size_t>(n)));
+        }
+        if (vh::platform::durable::sync(out.v) != 0) throw std::runtime_error("a staging file can't be flushed");
+    }
+
+    vh::vault::opaque::Record record_;
+    std::unique_ptr<Staging> staging_;
+    std::map<uint64_t, uint64_t> generationSize_{};
+    Held held_{};
+    bool read_{false};
+    bool inPlace_{false};
+};
+
 // ---- the archive
 
 std::optional<uint64_t> octal(const uint8_t* field, const std::size_t width) {
@@ -363,7 +495,8 @@ std::unique_ptr<Staging> Staging::create() {
                                  "has finished");
     const auto parent = vh::paths::getBackingPath();
     sfs::create_directories(parent);
-    // What an interrupted recovery left (none runs now: the lock above).
+    // What an interrupted claim left (none runs now: the lock above), then what an interrupted recovery left.
+    (void)sweepClaims();
     std::error_code ec;
     for (const auto& e : sfs::directory_iterator(parent, ec))
         if (e.path().filename().string().starts_with(kStagingPrefix)) {
@@ -971,6 +1104,154 @@ void unplace(const std::string& mountPoint) {
 void setBeforeLaneRequestForTesting(std::function<void()> hook) {
     std::scoped_lock lock(opaque_recover_detail::hookMutex());
     opaque_recover_detail::beforeLane() = std::move(hook);
+}
+
+// ---- claiming a kept copy
+
+std::unique_ptr<Source> heldSource(const uint32_t opaqueVaultId, std::unique_ptr<Staging> staging) {
+    auto record = vh::vault::opaque::record(opaqueVaultId);   // NotFound when it is not an opaque vault here
+    if (!staging) staging = Staging::create();
+    return std::make_unique<opaque_recover_detail::HeldSource>(std::move(record), std::move(staging));
+}
+
+namespace opaque_recover_detail {
+
+// What ends a copy still in use, for a refusal.
+[[noreturn]] void inUse(const uint32_t opaqueVaultId, const std::optional<db::query::mirror::OpaqueLink>& row) {
+    if (row && row->state == "pending")
+        refuse(kCopyInUse, fmt::format("opaque vault {} is offered by its owner, not accepted: there is no copy to "
+                                       "claim",
+                                       opaqueVaultId));
+    refuse(kCopyInUse,
+           fmt::format("opaque vault {} is still in use by its key owner{}: only a copy whose link has ended can be "
+                       "claimed. The owner ends it keeping the copy here (vh mirror opaque end <link> --keep-copy on "
+                       "its server), or unlinking the two servers ends it; then claim it",
+                       opaqueVaultId, row ? fmt::format(" (link {})", row->id) : std::string()));
+}
+
+}
+
+void requireClaimable(const uint32_t opaqueVaultId) {
+    using namespace opaque_recover_detail;
+    const auto record = vh::vault::opaque::record(opaqueVaultId);   // NotFound
+    for (const auto& row : db::query::mirror::OpaqueLinks::forVault(opaqueVaultId, "host"))
+        if (row.state == "linked" || row.state == "pending") inUse(opaqueVaultId, row);
+    if (!record.closed()) inUse(opaqueVaultId, std::nullopt);
+}
+
+ClaimedRows claimRows(pqxx::transaction_base& txn, const uint32_t opaqueVaultId,
+                      const std::optional<uint32_t> decidedBy) {
+    using namespace opaque_recover_detail;
+    namespace store = vh::vault::opaque;
+    using L = db::query::mirror::OpaqueLinks;
+    // The copy's row lock, then its host rows locked: no offer step or removal crosses the claim.
+    const auto closed = store::lockClosed(txn, opaqueVaultId);
+    if (!closed) throw ops::NotFound(fmt::format("opaque vault {} is no longer held here", opaqueVaultId));
+    for (const auto& row : L::hostRowsLocked(txn, opaqueVaultId))
+        if (row.state == "linked" || row.state == "pending") inUse(opaqueVaultId, row);
+    if (!*closed) inUse(opaqueVaultId, std::nullopt);
+    ClaimedRows out;
+    // The rows first: removing the vault sets their vault_id NULL.
+    out.links = L::settleClaimed(txn, opaqueVaultId, kClaimed, decidedBy);
+    const auto removed = store::removeRows(txn, opaqueVaultId);
+    if (!removed) throw ops::NotFound(fmt::format("opaque vault {} is no longer held here", opaqueVaultId));
+    out.objects = removed->objects;
+    out.generations = removed->generations;
+    out.bytes = removed->bytes;
+    return out;
+}
+
+std::unique_ptr<ClaimMarker> ClaimMarker::write(const uint32_t copyVaultId, const std::string& copyAlias,
+                                                const uint32_t vaultId, const std::string& mountPoint) {
+    using namespace opaque_recover_detail;
+    const auto parent = vh::paths::getBackingPath();
+    const auto path = parent / (std::string(kClaimPrefix) + randomHex(8));
+    const auto text = json{{"copy_vault_id", copyVaultId}, {"copy_alias", copyAlias}, {"vault_id", vaultId},
+                           {"mount_point", mountPoint}}
+                          .dump();
+    {
+        Fd fd(::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (fd.v < 0) throw std::system_error(errno, std::generic_category(), "create a claim marker");
+        writeAll(fd.v, std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+        if (vh::platform::durable::sync(fd.v) != 0) throw std::runtime_error("a claim marker can't be flushed");
+    }
+    {
+        Fd dir(::open(parent.c_str(), O_RDONLY | O_CLOEXEC));
+        if (dir.v >= 0) (void)vh::platform::durable::sync(dir.v);
+    }
+    return std::unique_ptr<ClaimMarker>(new ClaimMarker(path));
+}
+
+ClaimMarker::Outcome ClaimMarker::settle() {
+    using namespace opaque_recover_detail;
+    const auto marker = json::parse(readAll(path_));
+    const auto copyId = marker.at("copy_vault_id").get<uint32_t>();
+    const auto copyAlias = marker.at("copy_alias").get<std::string>();
+    const auto vaultId = marker.at("vault_id").get<uint32_t>();
+    const auto mountPoint = marker.at("mount_point").get<std::string>();
+    struct Rows {
+        bool committed{}, copyRow{}, treeRow{};
+    };
+    const auto rows = db::Transactions::exec("opaque claim settle", [&](pqxx::work& txn) {
+        const auto r = txn.exec("SELECT EXISTS (SELECT 1 FROM vault WHERE id = $1 AND trim(mount_point) = $2), "
+                                "  EXISTS (SELECT 1 FROM vault WHERE trim(mount_point) = $3), "
+                                "  EXISTS (SELECT 1 FROM vault WHERE trim(mount_point) = $2)",
+                                pqxx::params{vaultId, mountPoint, copyAlias});
+        return Rows{r[0][0].as<bool>(), r[0][1].as<bool>(), r[0][2].as<bool>()};
+    });
+    const auto backing = vh::paths::getBackingPath();
+    Outcome outcome;
+    if (rows.committed) {
+        // The restored vault owns the uid now: the copy's directory is what is left of it (never one a row names).
+        if (!rows.copyRow) (void)vh::vault::retention::removeVaultDirectory(backing, copyAlias);
+        vh::vault::opaque::retired(copyId);
+        outcome = Outcome::Committed;
+    } else {
+        // Nothing committed: the copy is as it was; the tree placed for the vault that never was goes.
+        if (!rows.treeRow) (void)vh::vault::retention::removeVaultDirectory(backing, mountPoint);
+        outcome = Outcome::RolledBack;
+    }
+    sfs::remove(path_);
+    Fd dir(::open(backing.c_str(), O_RDONLY | O_CLOEXEC));
+    if (dir.v >= 0) (void)vh::platform::durable::sync(dir.v);
+    return outcome;
+}
+
+std::size_t sweepClaims() {
+    using namespace opaque_recover_detail;
+    std::size_t settled = 0;
+    std::error_code ec;
+    for (const auto& e : sfs::directory_iterator(vh::paths::getBackingPath(), ec)) {
+        if (!e.path().filename().string().starts_with(kClaimPrefix)) continue;
+        try {
+            ClaimMarker marker(e.path());
+            const auto outcome = marker.settle();
+            ++settled;
+            log::Registry::storage()->info("[opaque] Settled what an interrupted claim left: {}",
+                                           outcome == ClaimMarker::Outcome::Committed
+                                               ? "it had committed, the copy's directory removed"
+                                               : "it had not committed, the copy kept and the placed tree removed");
+        } catch (const std::exception& ex) {
+            log::Registry::storage()->warn("[opaque] An interrupted claim's marker could not be settled yet ({}); the "
+                                           "next recovery or start-up tries again",
+                                           ex.what());
+        }
+    }
+    return settled;
+}
+
+void setClaimFaultForTesting(std::function<void(std::string_view)> hook) {
+    std::scoped_lock lock(opaque_recover_detail::hookMutex());
+    opaque_recover_detail::claimHook() = std::move(hook);
+}
+
+void claimFault(const std::string_view point) {
+    std::function<void(std::string_view)> hook;
+    {
+        std::scoped_lock lock(opaque_recover_detail::hookMutex());
+        hook = opaque_recover_detail::claimHook();
+    }
+    if (hook) hook(point);
 }
 
 }
