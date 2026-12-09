@@ -19,6 +19,7 @@ import { MIRROR_READS, cancelTarget, peerName, type MirroredVault } from '@/feat
 import { MirrorTable } from '@/features/mirrors/MirrorTable'
 import { OffersPanel } from '@/features/mirrors/OffersPanel'
 import { useHeldCounts, useMirrorList, useOffers, useOpaqueLinks, usePeers, useRelinkRequests } from '@/features/mirrors/queries'
+import { OPAQUE_OFFER_LABEL } from '@/features/mirrors/opaque/links'
 
 // Dialogs load only when someone opens one.
 const AddMirrorDialog = dynamic(() => import('@/features/mirrors/AddMirrorDialog'), { ssr: false })
@@ -27,9 +28,11 @@ const LinkSettingsDialog = dynamic(() => import('@/features/mirrors/LinkSettings
 const RelinkRequestsPanel = dynamic(() => import('@/features/mirrors/RelinkRequestsPanel'), { ssr: false })
 // Shown only while an opaque copy offer or link is open (#554).
 const OpaqueCopiesPanel = dynamic(() => import('@/features/mirrors/opaque/OpaqueCopiesPanel'), { ssr: false })
+// Offering a vault as an opaque copy (#554); the route carries only this trigger's label.
+const OfferOpaqueDialog = dynamic(() => import('@/features/mirrors/opaque/OfferOpaqueDialog'), { ssr: false })
 
 // /linked-servers/mirrors (design/peers/mirror.md): every vault mirrored with a linked server, the offers and the
-// relink requests waiting here, starting a mirror and each link's settings. Super admins (PeersGate); the same operations as `vh mirror`, and the daemon decides everything.
+// relink requests waiting here, starting a mirror, offering an opaque copy and each link's settings. Super admins (PeersGate); the same operations as `vh mirror`, and the daemon decides everything.
 export const MirroredVaultsPage = () => (
   <PeersGate denied={C.denied}>
     <MirroredVaults />
@@ -56,6 +59,7 @@ const MirroredVaults = () => {
   const { byId, linked } = usePeers()
   const held = useHeldCounts()
   const [adding, setAdding] = useState(false)
+  const [offeringOpaque, setOfferingOpaque] = useState(false)
   const [settingsFor, setSettingsFor] = useState<LinkedPeer | null>(null)
   const [error, setError] = useState<unknown>(null)
 
@@ -82,10 +86,15 @@ const MirroredVaults = () => {
     <div className="w-full">
       <MirrorHeader
         actions={
-          <Button variant="primary" onClick={() => setAdding(true)} disabled={!linked.length} data-testid="mirror-add-open">
-            <PlusIcon aria-hidden />
-            {C.addAction}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setOfferingOpaque(true)} disabled={!linked.length} data-testid="opaque-offer-open">
+              {OPAQUE_OFFER_LABEL}
+            </Button>
+            <Button variant="primary" onClick={() => setAdding(true)} disabled={!linked.length} data-testid="mirror-add-open">
+              <PlusIcon aria-hidden />
+              {C.addAction}
+            </Button>
+          </>
         }
       />
       <OffersPanel offers={offers.data?.offers ?? []} peers={byId} />
@@ -130,6 +139,15 @@ const MirroredVaults = () => {
       : null}
       {adding ?
         <AddMirrorDialog open onOpenChange={next => !next && setAdding(false)} mirrored={list.data?.vaults ?? []} peers={linked} />
+      : null}
+      {offeringOpaque ?
+        <OfferOpaqueDialog
+          open
+          onOpenChange={next => !next && setOfferingOpaque(false)}
+          peers={linked}
+          links={opaque.data ?? []}
+          mirrored={list.data?.vaults ?? []}
+        />
       : null}
       {settingsFor ? <LinkSettingsDialog peer={settingsFor} open onOpenChange={next => !next && setSettingsFor(null)} /> : null}
     </div>

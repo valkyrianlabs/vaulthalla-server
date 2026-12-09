@@ -1,0 +1,303 @@
+---
+title: Opaque Copies
+navTitle: Opaque Copies
+description: Keep an encrypted copy of a vault on a linked server that holds no usable keys, what that server can and cannot see, and how to set one up, watch it, recover from it and end it.
+order: 285
+status: published
+tags:
+  - mirroring
+  - linked-servers
+  - encryption
+  - recovery
+---
+
+# Opaque Copies
+
+An **opaque copy** keeps one of your vaults on a [linked server](/mirroring/linking-servers) as ciphertext only. The
+server that owns the keys publishes the vault's encrypted files and its encrypted manifest to the server that holds
+the copy, at once and again after every change. The server that holds the copy can store it, report on it, dump it and
+remove it. It can't open it: it holds no usable keys, and it can't read file names, folders or content.
+
+Link the two servers first. Both must run a release that has opaque copies.
+
+:::toc[On this page]{depth="2" theme="compact"}
+:::
+
+## Opaque Copy Or Mirror
+
+Both keep a vault on a second server. They differ in what that server may do with it.
+
+::docs-table[Opaque copy or mirror]{kind="generic"}
+| | [Mirror](/mirroring/mirroring-a-vault) | Opaque copy |
+| --- | --- | --- |
+| The vault's keys | Sent to the other server, wrapped to its key | Never sent; only the vault's recovery envelopes, which the other server can't open |
+| People on the other server | Can open and change the files, within the vault role you give that server | Can't open anything |
+| If the server that owns the keys is gone | The mirror can take over or detach and carry on | You rebuild the vault from the copy with your recovery kit |
+| What it follows | Every change, and deletions | The vault's current files, after every change |
+| Version and snapshot history | Optional versions on the mirror | Not part of a copy |
+
+Choose an opaque copy when the second server is somewhere you want to keep your data but not trust with it: a
+friend's server, a machine at another site, a host run by someone else. Choose a mirror when people on the second
+server should work in the vault, or when it should be able to take over by itself.
+
+An opaque copy is not a backup of what someone deletes: a deleted file leaves the copy at the next publish, once no
+manifest generation the copy keeps still names it. Keep your [backups](/vaults/backup-and-recovery).
+
+## What The Server That Holds The Copy Can And Cannot See
+
+It holds what an encrypted bucket holds, plus what it needs to keep the copy in order.
+
+::docs-table[What the server that holds the copy can see]{kind="generic"}
+| It can see | How exactly |
+| --- | --- |
+| That the vault exists, and its display name | The vault's name as it was when offered, shown in its read-outs. |
+| The vault's total size and object counts | How many encrypted objects it holds: one per file that isn't empty, plus the manifest's segments and the keys' envelopes. |
+| Each object's size | So, roughly, each file's size: there is no padding. |
+| When a file changes, and how often | An unchanged file keeps its object from one generation to the next, and each file keeps one identifier inside its encrypted object across versions, so it can tell that a file changed. Not how. |
+| Key version numbers | Each encrypted object's header names the vault key version it was sealed with, so it can tell when the keys were rotated. |
+| When changes happen | When each new manifest generation and its objects arrive. |
+| The server that owns the keys | That server's node id and the fingerprint of its key. |
+
+It also holds the vault's **recovery envelopes**: the vault's keys wrapped to your recovery recipients, exactly as an
+encrypted bucket holds them. They are useless without your recovery kit.
+
+It holds **no usable keys**, and it can't read file or folder names, paths or file contents. The manifest that lists
+them is encrypted under the vault's keys. No user names, and nothing about who uses the vault, cross the link.
+
+It is not protected against: the server that holds the copy deleting it, refusing to serve it or serving an older
+state (the server that owns the keys detects that; see [If The Copy Is Replaced Or Rolled Back](#if-the-copy-is-replaced-or-rolled-back)),
+and traffic analysis of the link. The server that owns the keys still holds every key while it runs, as for any vault
+([Who Can Read What](/vaults/encryption#who-can-read-what)).
+
+## Set One Up
+
+:::steps
+
+### Offer the vault, on the server that owns the keys
+
+```bash
+vh vault list                                          # the vault's number
+vh mirror opaque offer <vault> --to <server>           # [--retention <count>]
+```
+
+In the web console: **System › Linked servers › Mirrored vaults › Offer an opaque copy**. The dialog lists your vaults
+and the linked servers, says why a server can't be offered one now (its link is down, it runs a version without opaque
+copies, or it holds the vault already) and states what the other server will hold before you confirm. The console asks
+you to confirm it's you, since the vault's ciphertext leaves this server.
+
+### Accept it, on the server that will hold the copy
+
+```bash
+vh mirror opaque pending
+vh mirror opaque accept <link>                         # or: vh mirror opaque decline <link>
+```
+
+In the web console, the offer waits under **Opaque copies offered to this server** with **Accept** and **Decline**.
+Nothing accepts an offer on its own. Accepting creates an empty opaque vault on this server; the server that owns the
+keys publishes to it within seconds.
+
+:::
+
+An offer nobody answers expires after 7 days. Until it is accepted, the server that owns the keys can cancel it
+(`vh mirror opaque cancel <link>`, or **Cancel offer** in the console).
+
+`<server>` is a linked server's number from `vh peer list`, its name or its node id; `<link>` is the offer's number as
+`vh mirror opaque list` shows it, or its uid.
+
+### Who May
+
+::docs-table[Who may do what with opaque copies]{kind="generic"}
+| Action | Who |
+| --- | --- |
+| Offer a vault, cancel an offer, end a copy | The vault's owner, a super admin, or an admin role with **Offer vaults as opaque copies** (`admin.mirror.offer_opaque`) that may also edit the vault and assign its vault roles to that server. In the web console, the Mirrored vaults page is for super admins. Once the vault is deleted, super admins. |
+| Accept or decline an offer, remove a copy held here, dump it | Super admins of the server that holds the copy |
+| Recover a vault from a copy over the link | Super admins of the server that owns the keys |
+| Claim a kept copy in place (`--from-held`) | Super admins of the server that holds the copy, with the vault's recovery kit |
+| Recover a vault from a dump | Whoever may create a vault for its owner on the server doing the recovery, the same rule as [recovering a vault from its bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) |
+| Any of the above from an AI agent, a scoped device, or a device connected through the relay | Nobody |
+
+### Retention
+
+The copy keeps a number of **manifest generations**: the newest and the ones before it, each a complete description of
+the vault at one moment. `--retention` sets the number for this copy, 1 to 1000. Without it, the server that owns the
+keys asks for its `vaults.opaque.retained_generations` (default 5). The server that holds the copy keeps the smaller of
+that number and its own `vaults.opaque.max_retained_generations` (default 5). See
+[Configuration](/reference/configuration).
+
+Older generations let you restore the vault as it was a few changes ago. They are not version history: once a file's
+content is in no kept generation, the copy no longer holds it.
+
+## Watch It
+
+On the server that owns the keys:
+
+```bash
+vh mirror opaque info <vault>
+vh mirror opaque sync <link>       # publish now, or retry a copy that failed
+```
+
+The web console shows each copy under **Opaque copies** on the Mirrored vaults page, with **Sync now** and **End copy**.
+Publishing has one of five states:
+
+::docs-table[Opaque copy publish states]{kind="generic"}
+| State | Console | What it means | What to do |
+| --- | --- | --- | --- |
+| never published | Never published | Accepted, nothing sent yet (or there is nothing to publish). | Nothing: it starts by itself. |
+| `publishing` | Publishing | Objects and a generation are being sent. | Wait. |
+| `current` | Up to date | The copy holds the vault's newest generation. | Nothing. |
+| `behind` | Behind | The last publish stopped for a reason that passes: the link is down, the server did not answer, the copy is being dumped there, or a file changed while it was sent. It is tried again on its own; the next attempt and the last error are shown. | Usually nothing. **Sync now** skips the wait. |
+| `failed` | Publishing failed | Something needs a person: the copy is gone there, the link was revoked, the vault has content an opaque copy can't hold, or the copy rolled back or diverged. It is not retried on its own. | Fix the cause, then **Sync now**. For a copy that rolled back or diverged, see [below](#if-the-copy-is-replaced-or-rolled-back). |
+
+Two [health findings](/admin/health) report copies that need you: `system.storage.opaque_copy_behind` (an error as soon
+as a copy has failed, a warning when one has not been up to date for more than a day) and
+`system.storage.opaque_copy_removed` (the server that held a copy removed it). `vh health list` shows them.
+
+On the server that holds the copy, `vh vault opaque list` and `vh vault opaque info <vault>` show its read-outs: display
+name, storage used, object count, the key owner and the last generation received.
+
+## Recover From A Copy
+
+Recovery rebuilds the vault as a local vault on the server you run it on, from the copy and your
+[recovery kit](/vaults/secrets-and-key-export#recovery-recipients) (or a key export). It runs from `vh`; the web console
+can't run it. Try it first with `--dry-run`: it reads and checks the chosen generation's manifest and reports the file
+count, whether the copy holds everything the generation names, and how fresh it is, and writes nothing.
+
+### Over the link
+
+While this server is still the copy's key owner, and the link is up:
+
+```bash
+vh mirror opaque info <vault>                            # the copy's link number
+vh vault recover --from-copy <link> --kit <kit> --dry-run
+vh vault recover --from-copy <link> --kit <kit> [--generation <n>] [--into <name>]
+```
+
+On the same server that published the copy, the keys can't be proven by that server's own attestation, so the restore
+is a salvage, as for a bucket: add `--salvage` and confirm the vault's name (`--confirm-name <name>` without a terminal).
+Over the link, a copy that serves an older generation than the one this server recorded there, or another chain, is
+refused.
+
+### From a dump, after total loss
+
+When the server that owned the keys is gone, ask the operator of the server that holds the copy for a dump of it, and
+carry the file to your new server:
+
+```bash
+vh vault opaque list                                     # on the server that holds the copy
+vh vault opaque dump <vault> ./vault.tar
+```
+
+```bash
+vh vault recover --from-dump ./vault.tar --kit <kit> --dry-run    # on your new server
+vh vault recover --from-dump ./vault.tar --kit <kit> [--generation <n>] [--into <name>]
+```
+
+A dump works for a copy whose link has ended too. Nothing records what the copy held last, so the report says its
+freshness is **unverified**: a copy that serves an older generation it still keeps can't be told from its newest one.
+
+### Claim a kept copy on the server that holds it
+
+When a copy's link has ended and the copy was kept, a super admin of the server that holds it can turn it into a
+working vault there, without a dump, by bringing the vault's recovery kit:
+
+```bash
+vh vault opaque list                                              # on the server that holds the copy
+vh vault recover --from-held <vault> --kit <kit> --dry-run
+vh vault recover --from-held <vault> --kit <kit> [--generation <n>] [--into <name>]
+```
+
+This makes that server a holder of the vault's keys: you gave them to it with the claim. Only a copy whose link has
+ended can be claimed; one still in use by its owner is refused, and so is a claim while a dump of the copy is running.
+The copy is replaced by the vault only once the vault is complete: a claim that fails or is interrupted leaves the kept
+copy as it was. As with a dump, the report says the copy's freshness is **unverified**, and a claim that the kit can't
+fully prove asks for `--salvage`, as any recovery does.
+
+### Which generation
+
+`--generation` picks one of the generations the copy keeps; without it, the newest, which is always sent whole. Every
+file of the chosen generation is downloaded and checked before anything is written. A generation is **incomplete**
+when the copy lacks content it names: an older generation sent while the copy was catching up, whose files had been
+overwritten here since. An incomplete generation is refused with the number of files it lacks and the first of their
+names, never restored with empty files. `vh mirror opaque info` and the console say from which generation on the copy
+is restorable in full.
+
+Version and snapshot history are not part of a copy: the restored vault has the files of that generation, nothing
+older. Users, shares, roles and other settings are not in the copy: they come from your database backup.
+
+## End Or Remove A Copy
+
+### End it, on the server that owns the keys
+
+```bash
+vh mirror opaque end <link> --remove-copy    # the server that holds it deletes it
+vh mirror opaque end <link> --keep-copy      # it keeps it, closed
+```
+
+In the web console, **End copy** asks the same question, with no answer chosen for you. You must pick one:
+
+- **Remove it there:** the server that holds the copy deletes it once it is told. This can't be undone, and the vault can
+  no longer be recovered from that copy. The console asks you to confirm it's you.
+- **Keep it there, closed:** that server keeps the ciphertext, closed, until its operator removes it. Nothing reads or
+  writes a closed copy, not even the server that owns the keys; its operator can still dump it, and the vault can be
+  recovered from that dump.
+
+Publishing stops at once. The copy shows **Ending** (`ending`) until the other server has been told, which is retried
+while it is unreachable, then it ends with what became of the copy. While it is ending, the vault can't be offered to
+that server again. A server that stays unreachable for good is resolved by unlinking the two servers.
+
+### What the operator of the server that holds the copy can do
+
+Without asking anyone: decline an offer, look at the copy's read-outs, dump it, and remove it at any time:
+
+```bash
+vh mirror opaque remove <link>
+```
+
+In the web console, **Remove copy** on the copy's row. The server that owns the keys is told, the copy ends there as
+removed by the other server (`host_removed`), and its health check reports it until the vault is offered to that server again. `vh vault delete` refuses an
+opaque copy and names this command.
+
+### Unlinking
+
+[Unlinking](/mirroring/linking-servers) the two servers ends every copy between them: offers are cancelled, the server
+that owns the keys stops publishing, and the server that holds a copy keeps it, closed, until its operator removes it.
+Nothing is deleted on its own.
+
+### Deleting a vault that has copies
+
+Deleting the vault asks what happens to its copies when it is purged: `vh vault delete <vault> --remove-copies` or
+`--keep-copies`, and the same choice in the console's delete dialog. Nothing happens to the copies until the purge, and
+restoring the vault leaves them as they were. With `--keep-copies`, nothing is published to them any more, the vault can
+still be recovered from one with `vh vault recover --from-copy`, and a super admin can end one later. See
+[Deleting And Restoring Vaults](/vaults/deleting-vaults).
+
+## If The Copy Is Replaced Or Rolled Back
+
+Every publish, and every time the link comes back up, the server that owns the keys checks the copy's generations
+against what it recorded there. The server that holds the copy can't forge a generation: each is sealed under the
+vault's keys with its number inside. If the copy serves an older generation than the one recorded, or a different
+chain, the copy's publishing **fails** with "the server serves an older state than it was sent" (`host_chain_rolled_back`)
+or "the server holds another chain" (`host_chain_diverged`). Nothing is sent or deleted on either side, and the health
+finding is raised at once. **Sync now** checks again and stays failed while the copy is wrong.
+
+To resolve it, end the copy with **Remove it there** (`--remove-copy`), then offer the vault again: the new copy starts
+afresh. The same applies when the server that holds the copy no longer has it (`host_copy_missing`).
+
+## Limits
+
+- **A vault that keeps files only in its bucket is refused.** A vault with the `cache` sync strategy keeps its files in
+  its bucket and only caches them here, and a copy is published from the files this server holds. Switch it to `sync`
+  or `mirror` first (`vh vault update <vault> --sync-strategy sync`). A vault that still holds files in a legacy format
+  is refused until its format conversion finishes.
+- **A key rotation re-uploads every object.** Rotating the vault's key re-seals every file, so each becomes a new object
+  and the copy receives the whole vault again.
+- **A kept copy can't be attached again.** After **Keep it there, closed**, a new offer of the vault to that server is
+  refused until its operator removes the kept copy. Remove it, then offer the vault again.
+- **From a dump, freshness can't be verified.** Over the link, a copy that rolled back is caught while the server that
+  owns the keys still has its records; after total loss it can't be.
+- **No version history.** A copy holds the vault's current files and the few generations it keeps.
+- While a vault has an open opaque copy offer or link, switching its core role with a mirror, or a take over, is
+  refused, and a server that holds an opaque copy of a vault is not offered a mirror of it too.
+
+Command reference: [vh mirror opaque](/cli/mirror#vh-mirror-opaque), [vh vault recover](/cli/vault#vh-vault-recover) and
+[vh vault opaque](/cli/vault#vh-vault-opaque).
