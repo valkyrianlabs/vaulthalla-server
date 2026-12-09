@@ -59,6 +59,10 @@ std::string infoText(const opq::Readout& r) {
     out += fmt::format("  key owner:         node {}\n", r.owner.node_id);
     out += fmt::format("  key fingerprint:   {}\n", r.owner.key_fingerprint);
     out += fmt::format("  last generation:   {}\n", generationText(r));
+    out += fmt::format("  generations kept:  {}{}\n", r.retention.effective,
+                       r.retention.effective == r.retention.owner
+                           ? std::string()
+                           : fmt::format(" (key owner asks for {}; this server's ceiling is lower)", r.retention.owner));
     out += fmt::format("  hosted since:      {}\n", when(r.created_at));
     out += "This server holds no keys for it: `vh vault opaque dump " + std::to_string(r.vault_id) +
            " <file>` saves it as ciphertext for its key owner.\n";

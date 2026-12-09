@@ -3,20 +3,25 @@
 A vault this node hosts as ciphertext only, for a key owner elsewhere (a server core or a Vaulthalla Desktop). No keys,
 no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` is superseded: none of its terms apply.
 This file covers server #553: the kind, the store, the gate (slice 1, PR #569) and the CLI, ws and console read-outs
-and dump (slice 2). Nothing creates an opaque vault in production yet.
+and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
+pruning, owner reads, receive outside the vault's lock). Nothing creates an opaque vault in production yet.
 
-## Tables (migration 184)
+## Tables (migrations 184, 185)
 
 - `vault.type = 'opaque'` (the vault-variant marker, as `'s3'` is with its `s3` row). `vault.name` is the public display
   name, `vault.uid` the owner's vault uid (unique: a node can't hold the same vault as opaque and as its own),
   `vault.mount_point` the backing directory alias (derived from the uid, not the name), `owner_id` NULL. The kind never
   changes (trigger `vh_opaque_vault_kind_fixed`).
 - `opaque_vault`: `owner_node_id`, `owner_key_fingerprint` (both as the owner states them), `head_generation` (NULL
-  until the first). Only for a vault of type opaque (`vh_opaque_vault_subtype`).
-- `opaque_manifest_generation`: `(vault_id, generation)`, `parent_hash` (NULL exactly for generation 1),
-  `ciphertext_hash`, `size_bytes`, `received_at`.
-- `opaque_object`: `(vault_id, object_id UUID)`, `seq` (the owner's sequence number), `size_bytes`, `ciphertext_hash`,
-  `generation` (NULL while staged; FK to the generation that introduced it), `stored_at`. Index `(vault_id, seq)`.
+  until the first), `retention_owner` (the generations the owner wants kept, 1..1000; the effective number is not
+  stored). Only for a vault of type opaque (`vh_opaque_vault_subtype`). Rows from before 185 (dev databases only) took
+  5.
+- `opaque_manifest_generation`: `(vault_id, generation)`, `parent_hash` (CHECK `generation > 1 OR parent_hash IS
+  NULL`, constraint `opaque_manifest_generation_first_parent`: generation 1 never has one, a first generation past 1
+  may or may not), `ciphertext_hash`, `size_bytes`, `received_at`. Only the retained generations have rows.
+- `opaque_object`: `(vault_id, object_id UUID)`, `seq` (the owner's sequence number, not unique), `size_bytes`,
+  `ciphertext_hash`, `generation` (NULL while staged; the generation that introduced it, plain data since 185: no FK,
+  it may name a pruned generation; CHECK >= 1), `stored_at`. Index `(vault_id, seq)`.
 - Hashes: BLAKE2b-256 of the ciphertext, lower-case hex (`crypto::hash::blake2bFd`, the opaque layout's content hash).
 - Backstop `vh_opaque_vault_backstop`: BEFORE INSERT OR UPDATE OF vault_id on fs_entry, files_trashed, vault_keys,
   vault_keys_trashed, sync, s3, s3_gateway_bucket, share_link refuses an opaque vault (`opaque_vault: ...`).
@@ -45,16 +50,44 @@ Applied centrally, not per command:
 
 ## The store (`core/include/vault/opaque/Store.hpp`, trusted, beneath ops)
 
-- Owner instructions, each refused unless `callerNodeId` is the recorded `owner_node_id` (`opaque_owner_mismatch`):
-  `create` (display name 1..100, node id 1..64 and fingerprint 1..128 printable; `opaque_vault_uid_taken`),
-  `putObject` (exact size and hash or `opaque_size_mismatch` / `opaque_hash_mismatch`; same facts again: `AlreadyHeld`;
-  the id with other facts: `opaque_object_conflict`, objects never change), `commitGeneration`, `applyDeletion`
-  (returns deleted and unknown ids; the only path that deletes objects).
-- Generation rule: empty vault takes generation 1 with no parent; otherwise head + 1 stating the head's hash.
-  `GenerationRefused` (code `opaque_generation_refused`, `reason` replay | conflict | out_of_order, `head`,
+- Owner instructions, each refused unless `callerNodeId` is the recorded `owner_node_id` (`opaque_owner_mismatch`,
+  checked before anything else, busy included):
+  `create` (display name 1..100, node id 1..64 and fingerprint 1..128 printable, `retention` 1..1000 required;
+  `opaque_vault_uid_taken`), `putObject` (exact size and hash or `opaque_size_mismatch` / `opaque_hash_mismatch`; same
+  facts again: `AlreadyHeld`, reading nothing; the id with other facts: `opaque_object_conflict`, objects never
+  change), `commitGeneration`, `setRetention(keep)` (returns `Retention{owner, effective}`; audited
+  `opaque.vault.retention`), `applyDeletion` (returns deleted and unknown ids; the only path that deletes objects).
+- Generation rule (#554, Cooper 2026-12-08): a vault with no head takes any number (generation 1 never with a parent;
+  a later first one with or without, the parent recorded unverified); then only head + 1 stating the head's hash.
+  `GenerationRefused` (code `opaque_generation_refused`, `reason` replay | conflict | out_of_order | stale, `head`,
   `head_hash`): replay = a number this node has with the same bytes; conflict = same number other bytes, or next
-  number with another parent; out_of_order = a gap. Introduced objects must be staged (`opaque_objects_not_staged`).
-  Commit = file into place, then one transaction under the `opaque_vault` row lock re-checking the head.
+  number with another parent or none; out_of_order = a gap past head + 1; stale = older than the head and not held
+  (pruned, or before the first generation held). Introduced objects must be staged (`opaque_objects_not_staged`).
+  Checked before any byte is read and again at the publish step; commit = file into place, then one transaction under
+  the `opaque_vault` row lock re-checking the head and deleting the rows of all but the newest min(owner, ceiling)
+  generations; then their files go (a failed unlink is logged and left).
+- Retention: the owner states a number per vault (`Create::retention`, `setRetention`); this node's ceiling is
+  `config.yaml vaults.opaque.max_retained_generations` (`config::VaultsOpaqueConfig`, default 5, 1..1000, docs
+  `docs/reference/configuration.md` "Opaque Vaults"; `retentionCeiling()`). The effective number is never stored: it is
+  min(`retention_owner`, the ceiling as `config::Registry` holds it now), computed in every read-out (`Record` and
+  `Readout`, so ops, CLI, ws and console) and at every prune, so it can't go stale. The ceiling is read from
+  `config.yaml` at startup (not the settings API); when it changes in the registry, the next read-out shows the new
+  number, and generations beyond a lowered one are pruned at the next commit or `setRetention` (which prunes at once),
+  never by a read-out. A raised ceiling never brings back a pruned generation.
+  Pruning never touches an object: the owner's deletion is still the only way one goes (the owner deletes only objects
+  no retained generation names: slice E).
+- Locking (#554): bytes are received into `.staging/` and verified holding nothing; only the publish step (re-check,
+  rename, row) takes the vault's write turn (`Turns` in Store.cpp: one write at a time per vault in this process, the
+  row lock across processes). A dump takes the vault for its whole duration (recorded decision); from the moment it
+  asks, owner writes are refused with `opaque_vault_busy` (before reading any byte, or at their publish step), never
+  queued; the dump waits only for a publish step in progress. A concurrent put of the same id finds it held at its
+  publish step: `AlreadyHeld`, its staged copy removed.
+- Owner reads (its recovery), owner-checked, never waiting on writes or dumps: `readObject` / `readGeneration`
+  (`std::optional<ByteRange>{offset, length?}` into a `ReadSink{begin(ReadStart{size, hash, offset, length}), write}`;
+  a range starting past the end `opaque_range_not_satisfiable`, one ending past it is cut; not held (never, deleted,
+  pruned) `ops::NotFound`; held file of another size `opaque_bytes_damaged`, nothing sent; bytes not re-hashed: the
+  owner checks them; an open fd outlives a concurrent prune or deletion), `listObjects(after cursor {seq, id}, limit
+  1..10000)` (by seq then id; `next` set when the page is full), `listGenerations` (retained, oldest first).
 - Read-outs: `record`, `readout(s)` (display name, uid, key owner, storage bytes = objects + manifests, object and
   staged counts, last generation with `received_at`), `objects`, `generations`.
 - Dump: `dump(vault, DumpSink)` streams one POSIX ustar archive (`vault/opaque/Ustar.hpp`; base-256 sizes past 8 GiB) and writes nothing on this
@@ -71,8 +104,8 @@ Applied centrally, not per command:
   `opaque_bytes` only while at least one is hosted (none at zero or unknown) and raises `system.storage.no_vaults`
   only with neither backends nor opaque vaults (`DashboardOpaqueFigures.*`). `vh status` reads no vaults; `vh health` is the cards'
   findings.
-- Writes of one vault serialize on a process mutex; logs and audit (`opaque.vault.create`, `opaque.objects.delete`)
-  name object ids and generation numbers only.
+- Logs and audit (`opaque.vault.create`, `opaque.vault.retention`, `opaque.objects.delete`) name object ids and
+  generation numbers only.
 
 `ops::opaque_vaults` (`core/include/ops/OpaqueVaults.hpp`): `list`, `get`, `dump(actor, vault, sink)` for super
 admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Scope` channel Agent); audited
@@ -88,8 +121,8 @@ admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Sc
   gone; damaged members exit 0 with a stderr line. MCP: `vault opaque dump` is excluded (`usage/src/mcp/Catalog.cpp`);
   list/info stay readable.
 - ws `vault.opaque.list` (session only) and `vault.opaque.get {vault_id}` (`handler/vault/Opaque.cpp`, registered
-  with the vault key handlers), effect read; models `OpaqueVaultReadout`, `OpaqueVaultKeyOwner`,
-  `OpaqueVaultGeneration` (`core/usage/src/contract/models/opaque.cpp`, checked by `ContractModels.OpaqueVaults`). No
+  with the vault key handlers), effect read; models `OpaqueVaultReadout` (with `retention {owner, effective}`),
+  `OpaqueVaultKeyOwner`, `OpaqueVaultGeneration`, `OpaqueVaultRetention` (`core/usage/src/contract/models/opaque.cpp`, checked by `ContractModels.OpaqueVaults`). No
   ws dump: no streamed-download lane exists on ws, and the console has no business carrying the ciphertext.
 - Console: `web/src/features/vaults/opaque/` (`HostedOpaqueVaults.tsx`, `next/dynamic` from `VaultsPage` for super
   admins, hidden when there are none; every sentence in `copy.ts` so #555 renames in one pass; pure `model.ts` +
@@ -99,13 +132,15 @@ admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Sc
 
 Tests: `OpaqueDumpArchive.*` (DB-free, `test_opaque_dump_archive.cpp`: header fields, octal/base-256 sizes),
 `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`: the store, the archive via
-`core/tests/helpers/ustar.hpp`), `OpaqueVaultReadoutsDbTest.*` (`test_opaque_vault_readouts_db.cpp`: CLI, ws, the
+`core/tests/helpers/ustar.hpp`; #554: any first generation, retention and pruning with a `Ceiling` guard on the config,
+owner reads and paging, busy during a dump with the dump's sink as the hook and transfers with a `HookedBuffer` stream
+that runs a dump and other writes mid-transfer), `OpaqueVaultReadoutsDbTest.*` (`test_opaque_vault_readouts_db.cpp`: CLI, ws, the
 dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.TheClientPlansTheLocalSideLikeTheDaemonParses`.
 
 ## Decisions
 
-- A dump holds the vault's write mutex for its whole duration, bounded by the CLI socket's send timeout (a stalled
-  reader ends it). Accepted for now; to be revisited when #554 brings concurrent owner writes.
+- A dump holds the vault for its whole duration, bounded by the CLI socket's send timeout (a stalled reader ends it).
+  Kept with #554 (recorded decision): owner writes meanwhile get `opaque_vault_busy` and retry, rather than waiting.
 - Removing a hosted opaque vault is not built; it comes with link teardown in #554.
 - The read-outs are readable by agents (MCP) and read-scoped devices by design: display name, owner node id and key
   fingerprint are not secrets. Only the dump refuses agents (and is excluded from the MCP catalog).
@@ -117,14 +152,11 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 ## Not built (later slices)
 
-- #554, decided by Cooper on 2026-12-08: a hosting node accepts any number as the first generation it holds, then only
-  head + 1 (today's store requires generation 1 first). Old generations are pruned to a retention the key owner states
-  (global default 5 in its config.yaml, optional per-link override), capped by the hosting node's own ceiling in its
-  config.yaml; both sides see the effective number.
+- The owner side of retention (#554 later slices): its global default 5 in its config.yaml and the per-link override,
+  sent to the host; the host side (slice A) is built.
 - Transport: mirror-link messages (#554), Desktop ws commands (Desktop #152), relay to a provider or another opaque
   node. So who may create an opaque vault, and how the owner is authenticated, is decided there.
 - User-facing naming (#555): "opaque vault" is the working term everywhere.
-- Pruning old manifest generations (see the #554 decision above), removing a hosted opaque vault as a whole (with
-  link teardown in #554), quotas or space checks on puts, a sweep of unrecorded files left by a crash between rename
-  and row.
+- Removing a hosted opaque vault as a whole (with link teardown in #554), quotas or space checks on puts, a sweep of
+  unrecorded files left by a crash between rename and row or a failed unlink of a pruned manifest.
 - No cryptography: this node never encrypts, decrypts or holds keys.

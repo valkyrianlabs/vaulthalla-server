@@ -130,11 +130,13 @@ protected:
         std::string manifest{};
     };
 
-    // An opaque vault with `objects` objects, all but the last in generation 1.
+    // An opaque vault with `objects` objects, all but the last in generation 1. Its key owner asks for 8 generations
+    // kept, more than this server's default ceiling (5).
     static Hosted host(const std::string& name, const unsigned objects, const std::size_t size = 3000) {
         const auto t = orTag();
         Hosted h{.record = opq::create({.display_name = name + " " + t, .vault_uid = vl::keykit::newUid(),
-                                        .owner = {.node_id = "node-" + t, .key_fingerprint = "fp-" + t}})};
+                                        .owner = {.node_id = "node-" + t, .key_fingerprint = "fp-" + t},
+                                        .retention = 8})};
         std::vector<opq::ObjectId> introduced;
         for (unsigned i = 0; i < objects; ++i) {
             const auto id = vl::keykit::newUid();
@@ -239,7 +241,8 @@ TEST_F(OpaqueVaultReadoutsDbTest, TheCliListsAndShowsTheReadOutsToSuperAdminsOnl
     EXPECT_EQ(code, 0) << out;
     for (const auto& want : {v.record.display_name, v.record.owner.node_id, v.record.owner.key_fingerprint,
                              vl::keykit::toBase32(v.record.vault_uid), std::to_string(expected.storage_bytes) + " bytes",
-                             std::string("1 not in a manifest generation yet"), std::string("last generation:   1")})
+                             std::string("1 not in a manifest generation yet"), std::string("last generation:   1"),
+                             std::string("generations kept:  5 (key owner asks for 8;")})
         EXPECT_NE(out.find(want), std::string::npos) << want << " missing from:\n" << out;
 
     std::tie(code, out) = cli("vault opaque show " + id + " --json");
@@ -289,6 +292,7 @@ TEST_F(OpaqueVaultReadoutsDbTest, TheWsReadOutsAreTheContractsShapesForSuperAdmi
     EXPECT_EQ(got.at("object_count"), 2);
     EXPECT_EQ(got.at("staged_count"), 1);
     EXPECT_EQ(got.at("last_generation").at("generation"), 1);
+    EXPECT_EQ(got.at("retention"), (json{{"owner", 8}, {"effective", 5}})) << "the owner's number and the one kept here";
     EXPECT_EQ(got.at("storage_bytes"), full.objects[0].second.size() + full.objects[1].second.size() +
                                            full.manifest.size());
     EXPECT_TRUE(OpaqueVaults::get(json{{"vault_id", empty.record.vault_id}}, session)

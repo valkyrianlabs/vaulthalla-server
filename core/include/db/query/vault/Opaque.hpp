@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// The rows of opaque vaults (migration 184). Trusted: callers (vault/opaque/Store.cpp) decide; nothing here authorizes.
+// The rows of opaque vaults (migrations 184, 185). Trusted: callers (vault/opaque/Store.cpp) decide; nothing here authorizes.
 namespace vh::db::query::vault {
 
 class Opaque {
@@ -17,11 +17,13 @@ public:
     using Generation = vh::vault::opaque::Generation;
     using ObjectId = vh::vault::opaque::ObjectId;
     using KeyOwner = vh::vault::opaque::KeyOwner;
+    using Retention = vh::vault::opaque::Retention;   // Record::retention.effective is left 0 here: the store computes it
 
     // The vault row (type opaque, no owner, the given uid and backing alias) and its opaque_vault row, in one
     // transaction. Returns the vault id; nullopt (nothing written) when a vault with that uid exists.
     static std::optional<uint32_t> create(const std::string& displayName, const ObjectId& vaultUid,
-                                          const std::string& backingAlias, const KeyOwner& owner);
+                                          const std::string& backingAlias, const KeyOwner& owner,
+                                          uint32_t ownerRetention);
 
     [[nodiscard]] static std::optional<Record> get(uint32_t vaultId);
     [[nodiscard]] static std::vector<Record> list();
@@ -29,6 +31,13 @@ public:
     [[nodiscard]] static std::optional<Object> object(uint32_t vaultId, const ObjectId& id);
     // Every object, by sequence number then id.
     [[nodiscard]] static std::vector<Object> objects(uint32_t vaultId);
+    // At most `limit` objects after (seq, id) `after` (nullopt: from the first), in the same order.
+    struct After {
+        uint64_t seq{};
+        ObjectId id{};
+    };
+    [[nodiscard]] static std::vector<Object> objectsPage(uint32_t vaultId, const std::optional<After>& after,
+                                                         uint32_t limit);
     // A staged object (no generation). False when the id is taken (nothing written).
     static bool insertObject(uint32_t vaultId, const Object& object);
 
@@ -37,11 +46,24 @@ public:
     [[nodiscard]] static std::optional<Generation> generation(uint32_t vaultId, uint64_t number);
 
     enum class CommitResult { Committed, HeadMoved, ObjectsNotStaged, NoVault };
+    struct CommitOutcome {
+        CommitResult result{};
+        std::vector<uint64_t> pruned{};   // generations whose rows went (their files are the caller's to remove)
+    };
     // Under the vault's row lock: when the head is still `expectedHead` (nullopt: none yet), inserts `generation`,
-    // marks `introduced` (each staged, generation NULL) as its objects and moves the head to it. Anything else changes
-    // nothing.
-    static CommitResult commit(uint32_t vaultId, std::optional<uint64_t> expectedHead, const Generation& generation,
-                               const std::vector<ObjectId>& introduced);
+    // marks `introduced` (each staged, generation NULL) as its objects, moves the head to it and deletes the rows of the
+    // generations older than the newest min(owner's retention, `ceiling`). Objects are never touched by that. Anything
+    // else changes nothing.
+    static CommitOutcome commit(uint32_t vaultId, std::optional<uint64_t> expectedHead, const Generation& generation,
+                                const std::vector<ObjectId>& introduced, uint32_t ceiling);
+
+    // Under the vault's row lock: records the owner's retention and deletes the rows of the generations older than the
+    // newest min(it, `ceiling`) (returned as `retention.effective`). nullopt when the vault is gone.
+    struct RetentionOutcome {
+        Retention retention{};
+        std::vector<uint64_t> pruned{};
+    };
+    static std::optional<RetentionOutcome> setRetention(uint32_t vaultId, uint32_t owner, uint32_t ceiling);
 
     // Deletes the named objects of the vault; returns the ids that were there.
     static std::vector<ObjectId> deleteObjects(uint32_t vaultId, const std::vector<ObjectId>& ids);

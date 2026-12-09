@@ -495,6 +495,19 @@ are uploaded; files that change meanwhile are sent again, up to `max_passes` tim
 its bucket, and anything still newer on disk uploads with its first sync pass. Read from `config.yaml` at startup; not
 changed from the web console.
 
+## Opaque Vaults
+
+::docs-table[Opaque vaults]{#opaque-vault-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.opaque.max_retained_generations` | `5` | The most manifest generations kept of an opaque vault hosted here, 1 to 1000. |
+
+An opaque vault is hosted as ciphertext only, for a key owner on another server (`vh vault opaque`, see the
+[CLI reference](/cli/vault)). Its key owner states how many manifest generations to keep; this server keeps the smaller
+of that number and `max_retained_generations`, and drops older generations as new ones arrive. The vault's objects are
+never dropped this way: they go only when the key owner deletes them. `vh vault opaque info` shows both numbers. Read
+from `config.yaml` at startup; not changed from the web console.
+
 ## Stats Snapshots
 
 Stats snapshot settings control dashboard trend collection and how long its history is kept:

@@ -1,7 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allCopy, OPAQUE_COPY } from './copy.ts'
-import { dumpCommand, generationText, hostsOpaqueVaults, objectsText, sortVaults, type OpaqueVault } from './model.ts'
+import {
+  dumpCommand,
+  generationText,
+  hostsOpaqueVaults,
+  objectsText,
+  retentionText,
+  sortVaults,
+  type OpaqueVault,
+} from './model.ts'
 
 const vault = (over: Partial<OpaqueVault> = {}): OpaqueVault => ({
   vault_id: 12,
@@ -12,6 +20,7 @@ const vault = (over: Partial<OpaqueVault> = {}): OpaqueVault => ({
   object_count: 3,
   staged_count: 0,
   last_generation: null,
+  retention: { owner: 5, effective: 5 },
   created_at: 1_800_000_000,
   ...over,
 })
@@ -32,6 +41,11 @@ test('the last generation reads as its number and when it arrived, or none yet',
   )
   assert.match(text, /^7, received /)
   assert.doesNotMatch(text, /—/)
+})
+
+test('generations kept read as the number kept, and the key owner\'s when this server keeps fewer', () => {
+  assert.equal(retentionText(vault()), '5')
+  assert.equal(retentionText(vault({ retention: { owner: 10, effective: 5 } })), '5 (key owner asks for 10)')
 })
 
 test('vaults are listed by name, then number', () => {
