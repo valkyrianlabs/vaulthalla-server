@@ -57,7 +57,7 @@ Applied centrally, not per command:
   Commit = file into place, then one transaction under the `opaque_vault` row lock re-checking the head.
 - Read-outs: `record`, `readout(s)` (display name, uid, key owner, storage bytes = objects + manifests, object and
   staged counts, last generation with `received_at`), `objects`, `generations`.
-- Dump: `dump(vault, DumpSink)` streams one POSIX ustar archive (base-256 sizes past 8 GiB) and writes nothing on this
+- Dump: `dump(vault, DumpSink)` streams one POSIX ustar archive (`vault/opaque/Ustar.hpp`; base-256 sizes past 8 GiB) and writes nothing on this
   host: `begin(size)` once with the exact length, then `write(bytes)` pieces; a throwing sink abandons it. Members, all
   under `opaque-vault-<uid base32>/` (`dumpRootName`): `objects/<id>`, `manifests/<generation>`, then `vault.json`
   (type `vh.opaque.dump`, v 1: uid, display name, key owner, head, `dumped_at`, every object's and generation's facts
@@ -95,15 +95,34 @@ admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Sc
   `model.test.ts`). It shows the read-outs and the CLI dump command; nothing links into an opaque vault, and since the
   vault lists leave them out, no other page can reach one. `/health/storage` has an "Opaque vaults" tile.
 
-Tests: `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`: the store, the archive via
+Tests: `OpaqueDumpArchive.*` (DB-free, `test_opaque_dump_archive.cpp`: header fields, octal/base-256 sizes),
+`OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`: the store, the archive via
 `core/tests/helpers/ustar.hpp`), `OpaqueVaultReadoutsDbTest.*` (`test_opaque_vault_readouts_db.cpp`: CLI, ws, the
 dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.TheClientPlansTheLocalSideLikeTheDaemonParses`.
 
+## Decisions
+
+- A dump holds the vault's write mutex for its whole duration, bounded by the CLI socket's send timeout (a stalled
+  reader ends it). Accepted for now; to be revisited when #554 brings concurrent owner writes.
+- Removing a hosted opaque vault is not built; it comes with link teardown in #554.
+- The read-outs are readable by agents (MCP) and read-scoped devices by design: display name, owner node id and key
+  fingerprint are not secrets. Only the dump refuses agents (and is excluded from the MCP catalog).
+- The archive's member headers (`vault/opaque/Ustar.hpp`, `OpaqueDumpArchive.*`) were checked on a real dump (two
+  generations, a zero-length object) with GNU tar 1.35 (`tar --warning=all -tvf`, `tar -xf`, byte comparison) and
+  Python 3.12 `tarfile` (`errorlevel=2`, list and `extractall(filter="data")`), and a sparse archive with an
+  8 GiB + 5 member (base-256 size) with both, on 2026-12-08. No user guide page until #554 makes opaque vaults
+  reachable; the CLI reference (`docs/cli/vault.md`, `vh vault opaque`) stays.
+
 ## Not built (later slices)
 
+- #554, decided by Cooper on 2026-12-08: a hosting node accepts any number as the first generation it holds, then only
+  head + 1 (today's store requires generation 1 first). Old generations are pruned to a retention the key owner states
+  (global default 5 in its config.yaml, optional per-link override), capped by the hosting node's own ceiling in its
+  config.yaml; both sides see the effective number.
 - Transport: mirror-link messages (#554), Desktop ws commands (Desktop #152), relay to a provider or another opaque
   node. So who may create an opaque vault, and how the owner is authenticated, is decided there.
 - User-facing naming (#555): "opaque vault" is the working term everywhere.
-- Pruning old manifest generations (no owner instruction for it yet), removing a hosted opaque vault as a whole,
-  quotas or space checks on puts, a sweep of unrecorded files left by a crash between rename and row.
+- Pruning old manifest generations (see the #554 decision above), removing a hosted opaque vault as a whole (with
+  link teardown in #554), quotas or space checks on puts, a sweep of unrecorded files left by a crash between rename
+  and row.
 - No cryptography: this node never encrypts, decrypts or holds keys.

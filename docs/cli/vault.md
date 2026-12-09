@@ -979,8 +979,8 @@ share links bypass the identity check and are not recommended for protected vaul
 
 An opaque vault is one this server hosts as ciphertext only, for a key owner elsewhere: it holds no keys for it and
 can't read its contents. All this server can do with one is show its read-outs and dump it; every other command
-refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins only. See
-[Opaque Vaults](/vaults/opaque-vaults).
+refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins only. Nothing
+places an opaque vault on a server yet, so `vh vault opaque list` shows none until a later release does.
 
 ::docs-table[vh vault opaque]{#vh-vault-opaque-commands kind="commands" from="cli:vault opaque" complete}
 | Command | Arguments | Aliases | Effect | Summary |
