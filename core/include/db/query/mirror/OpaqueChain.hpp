@@ -94,6 +94,9 @@ struct LinkPublish {
     std::string state{"never"};   // never | publishing | current | behind | failed
     std::optional<std::string> reason{}, detail{};
     std::optional<uint64_t> head_generation{};
+    // That head's hash (BLAKE2b-256 of the encrypted manifest generation, migration 189): what replay detection
+    // compares the host's head with. nullopt with no head, or for a head recorded before 189.
+    std::optional<std::string> head_hash{};
     // The newest generation the host holds that names objects it was not sent (nullopt: every one it holds is whole).
     std::optional<uint64_t> incomplete_through{};
     std::optional<uint32_t> retention_sent{};

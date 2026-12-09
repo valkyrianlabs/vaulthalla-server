@@ -1,0 +1,243 @@
+#pragma once
+
+#include "crypto/SecretKey.hpp"
+#include "crypto/id/ObjectUid.hpp"
+#include "mirror/opaque/Replay.hpp"
+
+#include <vl/vaultfmt/manifest/Content.hpp>
+#include <vl/vaultfmt/manifest/Store.hpp>
+#include <vl/vaultfmt/vhf1/Format.hpp>
+
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Recovering a vault from its opaque copy (#554 slice F; .claude/context/opaque-mirror.md "Recovery"). The copy holds
+// flat ciphertext objects (VHF1 files as at rest, manifest segments, KEV1 recovery envelopes) and encrypted manifest
+// generations; this is the key owner's side that reads them back, from either of two sources behind one interface:
+//
+//   the link   an accepted copy this server still holds a core row for (`peer.opaque.objects|generations` through the
+//              wire's choke point, the bytes over the object lane's GET); the host serves only the pinned key owner,
+//              so this works while this server is still that owner (the vault lost, the server not)
+//   a dump     the archive `vh vault opaque dump` made on the hosting node (vault/opaque/Store.hpp), carried by hand;
+//              streamed into staging (never whole in memory), it needs no trust change on the host
+//
+// Everything is staged under the backing root (Staging) and authenticated before anything is written: the generation's
+// root by the manifest's own rules (vault::recover::plan over CopyStore, an ObjectStore that shows the chosen
+// generation as a bucket's root, its segments and the copy's recovery envelopes), every content object by its BLAKE2b
+// hash and by VHF1 authentication against the manifest's vault, file uid, generation, key version and size. Only then
+// is the staged tree renamed into place and the vault's rows written (ops::vault_recover); a failure or an interruption
+// leaves no vault (a leftover staging directory is swept by the next recovery). No new cryptography, format or key
+// handling: the keys come from the recovery envelopes and the customer's kit exactly as for an encrypted bucket.
+namespace vh::mirror::opaque::recover {
+
+using ObjectId = vh::crypto::id::ObjectUid;
+
+// The typed refusals (ops::Refused codes) a recovery from a copy adds to the bucket recovery's.
+inline constexpr std::string_view kNotLinked = "opaque_not_linked";                     // no accepted core row
+inline constexpr std::string_view kLinkDown = "peer_link_down";
+inline constexpr std::string_view kNotSupported = "opaque_not_supported";               // hello lacks opaque_copy
+inline constexpr std::string_view kCopyEmpty = "opaque_copy_empty";                     // no generation held
+inline constexpr std::string_view kGenerationNotHeld = "opaque_generation_not_held";    // not retained there
+inline constexpr std::string_view kGenerationIncomplete = "opaque_generation_incomplete";  // content missing
+inline constexpr std::string_view kManifestDamaged = "opaque_manifest_damaged";         // root or segments unusable
+inline constexpr std::string_view kObjectDamaged = "opaque_object_damaged";             // bytes that don't authenticate
+inline constexpr std::string_view kDumpMalformed = "opaque_dump_malformed";             // not a whole, readable dump
+inline constexpr std::string_view kSourceUnreachable = "host_unreachable";              // the link broke off
+inline constexpr std::string_view kSourceBusy = "host_busy";
+inline constexpr std::string_view kNoSpace = "opaque_recover_no_space";
+inline constexpr std::string_view kRecoveryRunning = "opaque_recovery_running";         // one at a time
+
+// How many missing files a refusal names (their count is always given).
+inline constexpr std::size_t kMissingNamed = 20;
+// A dump's index is read into memory: at most this long (about 1.5 million objects).
+inline constexpr uint64_t kMaxDumpIndexBytes = 256ull << 20;
+
+struct ObjectFacts {
+    uint64_t size{};
+    std::string hash{};   // BLAKE2b-256 of the ciphertext, lower-case hex
+};
+
+// What a copy holds, as facts only (the host can't say more).
+struct Held {
+    std::vector<replay::HostGeneration> generations{};   // oldest first; the last is the head
+    std::map<ObjectId, ObjectFacts> objects{};
+    std::set<ObjectId> damaged{};                         // a dump's members marked or found damaged (not usable)
+    std::set<uint64_t> damaged_generations{};
+};
+
+// A directory under the backing root (`.opaque-recover-<random>`) holding what a recovery downloaded (`objects/<id>`,
+// `manifests/<generation>`) and the new vault's backing tree as it is built (`tree/`); removed with this object. One
+// recovery from a copy at a time in this process (kRecoveryRunning); creating one sweeps what an interrupted one left.
+class Staging {
+public:
+    [[nodiscard]] static std::unique_ptr<Staging> create();
+    ~Staging();
+    Staging(const Staging&) = delete;
+    Staging& operator=(const Staging&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& root() const { return root_; }
+    [[nodiscard]] std::filesystem::path objectPath(const ObjectId& id) const;
+    [[nodiscard]] std::filesystem::path manifestPath(uint64_t generation) const;
+    [[nodiscard]] std::filesystem::path tree() const { return root_ / "tree"; }
+    // Bytes free where the staging (and so the vault) lives.
+    [[nodiscard]] uint64_t available() const;
+
+private:
+    Staging(std::filesystem::path root, std::unique_lock<std::mutex> lock);
+    std::filesystem::path root_;
+    std::unique_lock<std::mutex> lock_;
+};
+
+// One copy, read through either source.
+class Source {
+public:
+    virtual ~Source() = default;
+    [[nodiscard]] virtual std::string_view kind() const = 0;   // link | dump
+    [[nodiscard]] virtual ObjectId vaultUid() const = 0;
+    [[nodiscard]] virtual const Held& held() = 0;
+    // What this server recorded as committed on the copy (the link's publish row; nothing for a dump).
+    [[nodiscard]] virtual replay::Recorded recorded() const { return {}; }
+    // The newest generation this server recorded as sent incomplete there (opaque_link_publish.incomplete_through).
+    [[nodiscard]] virtual std::optional<uint64_t> incompleteThrough() const { return std::nullopt; }
+    // The hash of a generation this server's opaque chain still keeps (the vault's chain, while it exists).
+    [[nodiscard]] virtual replay::KeptHash kept() const { return {}; }
+    // The link's uid (link source only).
+    [[nodiscard]] virtual std::optional<std::string> linkUid() const { return std::nullopt; }
+    [[nodiscard]] virtual Staging& staging() = 0;
+    // Makes staging().objectPath(id) / manifestPath(generation) hold those bytes, checked against held() (size and
+    // hash) as they arrive: a download over the link (resumed when it breaks off), nothing for a dump (staged when it
+    // was read). ops::Refused: kObjectDamaged / kManifestDamaged for other bytes, kGenerationIncomplete for an object
+    // the copy no longer holds, kSourceUnreachable / kSourceBusy for the transport.
+    virtual void stageObject(const ObjectId& id) = 0;
+    virtual void stageGeneration(uint64_t generation) = 0;
+};
+
+// The link source: the core row `linkRef` names (its uid, or its id), accepted (`linked`), its peer linked and up, its
+// hello naming opaque_copy. ops::Refused (kNotLinked, kLinkDown, kNotSupported) or ops::NotFound otherwise. Reads the
+// host's listings once (held()).
+[[nodiscard]] std::unique_ptr<Source> linkSource(const std::string& linkRef, std::unique_ptr<Staging> staging);
+
+// The dump source: archive bytes fed in order, each member written into staging as it goes by (never the whole archive
+// in memory), its hash computed on the way; finish() reads the index (which comes last), checks every member against
+// it and returns the source. ops::Refused(kDumpMalformed) for anything that is not a whole dump this reader knows: a
+// member outside the one top directory or of another type, a bad header, a truncated archive.
+class DumpReader {
+public:
+    explicit DumpReader(std::unique_ptr<Staging> staging);
+    ~DumpReader();
+    DumpReader(const DumpReader&) = delete;
+    DumpReader& operator=(const DumpReader&) = delete;
+
+    void write(std::span<const uint8_t> bytes);
+    [[nodiscard]] std::unique_ptr<Source> finish();
+    [[nodiscard]] uint64_t received() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Which generation: `requested`, else the head. Checks the copy's chain against what this server recorded there first
+// (replay::check: kRolledBack / kDiverged), then that the copy holds it. ops::Refused (kCopyEmpty, kGenerationNotHeld,
+// the replay reasons).
+[[nodiscard]] uint64_t choose(Source& source, const std::optional<uint64_t>& requested);
+
+// The ObjectStore vault::recover::plan reads: the chosen generation's root as `.vaulthalla/root`, its segments as
+// `.vaulthalla/seg/<sid>`, and the copy's recovery envelopes as `.vaulthalla/key/<kid>` (every held object small
+// enough to be one, staged and kept when its bytes are a KEV1 envelope under its own content address). Content objects
+// are addressed by generation here, not by file uid, so `o/` lists nothing: the recovery checks them against the
+// manifest itself (missing(), prepare()). No provider versions; writes refused.
+class CopyStore final : public vl::vaultfmt::manifest::ObjectStore {
+public:
+    CopyStore(Source& source, uint64_t generation) : source_(source), generation_(generation) {}
+
+    [[nodiscard]] std::optional<vl::vaultfmt::manifest::StoredObject> get(
+        const std::string& key, const std::optional<std::string>& versionId) override;
+    [[nodiscard]] std::optional<std::vector<uint8_t>> getRange(const std::string& key, uint64_t offset,
+                                                              uint64_t length) override;
+    std::string putIfAbsent(const std::string& key, const std::vector<uint8_t>& bytes) override;
+    std::string putIfMatch(const std::string& key, const std::vector<uint8_t>& bytes, const std::string& etag) override;
+    [[nodiscard]] std::vector<vl::vaultfmt::manifest::ListedObject> list(const std::string& prefix) override;
+    [[nodiscard]] std::vector<vl::vaultfmt::manifest::StoredVersion> versions(const std::string&) override {
+        return {};
+    }
+    [[nodiscard]] std::vector<vl::vaultfmt::manifest::StoredVersion> versionsUnder(const std::string&) override {
+        return {};
+    }
+    void remove(const std::string& key) override;
+    [[nodiscard]] vl::vaultfmt::manifest::WriteCapability mode() const override {
+        return vl::vaultfmt::manifest::WriteCapability::Conditional;
+    }
+
+    // The manifest's loader treats a read that throws as an object it could not get, and falls back: a transport
+    // failure must never become a smaller tree. The first failure is kept and rethrown here (after a plan).
+    void rethrowIfFailed() const;
+
+private:
+    std::optional<std::vector<uint8_t>> objectBytes(const ObjectId& id);
+    template <class F>
+    auto guarded(F&& f) -> decltype(f());
+    Source& source_;
+    uint64_t generation_;
+    std::optional<std::vector<ObjectId>> envelopes_{};
+    std::exception_ptr failed_{};
+};
+
+// The manifest a plan loaded, checked as a whole: authentic, the chosen generation's own (its epoch is the
+// generation number), every segment present and matching its pin. ops::Refused(kManifestDamaged) otherwise.
+void verifyManifest(CopyStore& store, const ObjectId& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
+                    uint64_t generation);
+
+// A file of the manifest: its path, and the object that holds its content (nullopt: empty, no object).
+struct ContentFile {
+    std::string uid;
+    std::string path;
+    uint64_t plaintext_size{};
+    std::optional<ObjectId> object{};
+    std::optional<std::string> generation_b64{};
+    uint32_t key_version{};
+};
+[[nodiscard]] std::vector<ContentFile> contentFiles(const vl::vaultfmt::manifest::Content& content,
+                                                    const std::set<std::string>& skip);
+
+// The files whose content the copy does not hold (or holds damaged), before anything is downloaded.
+struct Missing {
+    uint64_t count{};
+    uint64_t damaged{};
+    std::vector<std::string> paths{};   // the first kMissingNamed
+    std::vector<std::string> uids{};    // every one (entry uids)
+};
+[[nodiscard]] Missing missing(Source& source, const std::vector<ContentFile>& files);
+
+// The new vault's backing tree, built in staging: every directory under its alias, every file's content object staged,
+// authenticated (VHF1 against the manifest) and moved to its place, every empty file created, every symlink made.
+struct Prepared {
+    std::map<std::string, std::string> aliases{};   // entry uid -> base32_alias (db::query::vault::RecoverInput)
+    uint64_t files{}, empty_files{}, dirs{}, symlinks{};
+    uint64_t bytes{};                                // ciphertext bytes placed
+    uint64_t plaintext_bytes{};
+};
+// `keys`: the key of a version (canonical or salvage), nullptr when none is held (its files must be in `skip`).
+using KeyOf = std::function<crypto::SecretKeyPtr(uint32_t keyVersion)>;
+[[nodiscard]] Prepared prepare(Source& source, const vl::vaultfmt::manifest::Content& content,
+                               const std::string& rootUid, const std::set<std::string>& skip, const KeyOf& keys);
+
+// Renames the staged tree to <backing root>/<mountPoint> (one rename: the vault's files appear at once), and back out.
+void place(Staging& staging, const std::string& mountPoint);
+void unplace(const std::string& mountPoint);
+
+// Tests: called before each lane request of a link source (a hook that cuts the link mid-recovery).
+void setBeforeLaneRequestForTesting(std::function<void()> hook);
+
+}

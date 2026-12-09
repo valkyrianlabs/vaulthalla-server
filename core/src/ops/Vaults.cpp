@@ -333,6 +333,17 @@ void requireCanRecoverInto(const Actor& actor, const unsigned int ownerId, const
                        (owner->deleted ? ", pending purge" : "") + ": a recovered vault needs a bucket no vault holds");
 }
 
+void requireCanRecoverLocalInto(const Actor& actor, const unsigned int ownerId, const std::optional<std::string>& name) {
+    requireActor(actor);
+    const auto owner = vh::identities::manager().user(ownerId);
+    if (!owner) throw NotFound("owner not found: " + std::to_string(ownerId));
+    if (!canCreateFor(actor, ownerId)) throw Denied("you do not have permission to create vaults for this owner");
+    requireLocalOwner(*owner);
+    if (name && name->empty()) throw Invalid("vault name is required");
+    if (name && db::query::vault::Vault::vaultExists(*name, ownerId))
+        throw Conflict("a vault named '" + *name + "' already exists for this owner; choose another name (--into)");
+}
+
 VaultPtr create(const Actor& actor, const Create& req) {
     requireActor(actor);
     const auto ownerId = req.owner_id.value_or(actor->id);

@@ -36,9 +36,12 @@
 //  - The count and the next attempt are kept on the link's row (opaque_link_publish.attempts, next_attempt_at,
 //    migration 188), so the status shows them. On start every vault with copies publishes its chain and every copy
 //    that is behind (or was publishing) is delivered, without a change being needed; a busy host's Retry-After holds.
-//  - A link coming up (peer::LinkService::setLinkUpObserver, set with the journal's observer) retries at once each copy
-//    on that server behind for a transport reason (peer_link_down, host_unreachable): its count is kept, and it gets at
-//    most one such retry until a scheduled attempt has run, so a flapping link does not spin.
+//  - A link coming up (peer::LinkService::setLinkUpObserver, set with the journal's observer; the one link-up hook)
+//    first runs replay detection (publisher::check, slice F) for each copy on that server, before any of them is
+//    delivered: a copy whose host rolled back or diverged is failed (needs a person) and gets nothing. Then each copy
+//    behind for a transport reason (peer_link_down, host_unreachable) is retried at once: its count is kept, and it
+//    gets at most one such retry until a scheduled attempt has run, so a flapping link does not spin. Every delivery
+//    checks the host's chain again before it sends anything (Publisher.hpp).
 //  - A manual sync (syncNow) runs through the service: never alongside another publish of the link, a failed link
 //    included, backoff skipped (a busy host's Retry-After still holds).
 //
@@ -81,6 +84,9 @@ public:
     // The vault's chain (a refusal is recorded on its links that are not being delivered).
     virtual PublishChain publishChain(uint32_t vaultId, std::time_t now) = 0;
     virtual PublishDelivered deliver(uint32_t linkId, std::time_t now) = 0;
+    // Replay detection alone (publisher::check): nothing sent. The row's state after it: failed with
+    // host_chain_rolled_back or host_chain_diverged when the host's chain contradicts what was committed there.
+    virtual PublishDelivered check(uint32_t linkId, std::time_t now) = 0;
     virtual void schedule(uint32_t linkId, uint32_t attempts, std::optional<std::time_t> nextAttemptAt) = 0;
     // A manual sync taken: the row shows publishing at once.
     virtual void markPublishing(uint32_t linkId, std::time_t now) = 0;
@@ -125,7 +131,8 @@ public:
     void noteChanged(uint32_t vaultId);
     // The accepted rows changed (an offer accepted): read them at the next pass.
     void linksChanged();
-    // A linked server's link came up (the link-up observer): its copies behind for a transport reason are due now.
+    // A linked server's link came up (the link-up observer): each of its copies is checked for replay before its next
+    // delivery, and those behind for a transport reason are due now.
     void linkUp(uint32_t peerId);
     // A manual sync of an accepted copy. False when it is not one (after reading the rows again). `wait`: returns once
     // a delivery of the link that started after this call ended (or the vault's chain was refused, or the service
@@ -172,6 +179,7 @@ private:
         bool chain_moved{false};   // the chain took a generation while this link was being delivered
         bool woke{false};          // its due comes from a link-up
         bool wake_used{false};     // a link-up retried it since its last scheduled attempt
+        std::optional<std::time_t> check_at{};   // its server's link came up: the replay check runs before any delivery
         uint64_t rounds{};         // deliveries (or chain refusals) that ended for it
     };
     struct Vault {
@@ -181,6 +189,7 @@ private:
     };
     struct Job {
         bool chain{false};
+        bool check{false};
         uint32_t id{};
     };
 
@@ -192,8 +201,10 @@ private:
     [[nodiscard]] std::optional<std::time_t> nextDueLocked() const;
     void runChain(uint32_t vaultId);
     void runDelivery(uint32_t linkId);
+    void runCheck(uint32_t linkId);
     void chainEnded(uint32_t vaultId, const PublishChain& outcome, std::time_t now);
     void deliveryEnded(uint32_t linkId, const PublishDelivered& outcome, std::time_t now);
+    void checkEnded(uint32_t linkId, const PublishDelivered& outcome, std::time_t now);
     // A retried failure: the attempt counted, the next one scheduled (caller holds mutex_). Returns the next time.
     std::time_t retryLater(Link& l, std::time_t now);
     void persist(uint32_t linkId, uint32_t attempts, std::optional<std::time_t> next);

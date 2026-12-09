@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ops/Actor.hpp"
+#include "mirror/opaque/Recover.hpp"
 #include "ops/VaultKeys.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
@@ -55,6 +56,22 @@ struct Request {
     // name, at most kMaxWriters writers, a bucket with conditional writes, every recovery grant one this server can
     // hold too; its first publish adds this node to the root's writers and keeps the others.
     bool join{false};
+    // #554 slice F: an opaque copy as the source instead of a bucket (api_key_id and bucket unset): the vault comes back
+    // as a local vault on this server, every file downloaded and authenticated (mirror/opaque/Recover.hpp) before
+    // anything is written. The keys come exactly as for a bucket: the copy's recovery envelopes opened by the kit's
+    // seed, or an export, under the same proofs, salvage rule, step-up and refusals. No join, no accept_rollback (the
+    // kit's checkpoint describes a bucket's chain, not the copy's: see Opaque).
+    struct Opaque {
+        // Read over the link: a core link's uid (or id). The copy's server serves only its pinned key owner, so this
+        // works while this server is still that owner. Its records (the head committed there, generations sent
+        // incomplete) bound the recovery: a copy that rolled back or diverged is refused.
+        std::optional<std::string> link{};
+        // A dump already read into staging (DumpReader::finish), or a test's source. No record of the copy exists for
+        // it: a copy that serves an older generation than its latest can't be told (freshness unverified).
+        std::shared_ptr<mirror::opaque::recover::Source> source{};
+        std::optional<uint64_t> generation{};   // default: the copy's head
+    };
+    std::optional<Opaque> opaque{};
 };
 
 struct Result {
@@ -71,6 +88,9 @@ struct Result {
 };
 
 [[nodiscard]] Result recover(const Actor& actor, const Request& request, vault_keys::Channel channel);
+// The checks a recovery from an opaque copy makes before reading anything (who, where, the step-up, the owner and
+// name), so the CLI refuses before it accepts a dump's bytes. recover() makes them again.
+void authorizeOpaque(const Actor& actor, const Request& request, vault_keys::Channel channel);
 [[nodiscard]] nlohmann::json toJson(const Result& result);
 
 // Test seams. The bucket a restore reads (default: a storage::s3::ManifestStore over the API key's controller,

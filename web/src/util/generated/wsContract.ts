@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'fc07c8e66ead73e590b2103ed6331b6e9f34a339a016004890b809ff4fdf1b3a'
+export const WS_CONTRACT_HASH = '0c0cc0605fc8c2ef6c16fbac5e23c7637af3f447b0e90bbcd0c94b30242fa3e6'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '0723dea672ef0fef7d192c8960f7c6b90460e45dbb3bb8cd3e4870b995ce00c2'
+export const WS_MODELS_HASH = '4bc39390069f01951cd5da7d4d238eda65a6ec6fc2b03952a95c81776f3183e8'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3581,6 +3581,22 @@ export interface WsModels {
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
   /**
+   * A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp): where the
+   * manifest and content came from, and what the copy lacks. Ids, numbers and the paths of missing files only
+   * (readable on the key owner's node, which decrypted the manifest).
+   */
+  'VaultRecoverOpaque': {
+    source: 'link' | 'dump'
+    link: string | null
+    generation: number
+    head: number
+    oldest_retained: number
+    recorded_generation: number | null
+    incomplete_through: number | null
+    missing: { count: number; damaged: number; paths: string[] }
+    history: 'not_included'
+  }
+  /**
    * What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson
    * (core/src/ops/VaultRecover.cpp) over vault::recover::toJson(Plan). Public data only: key checks,
    * attestation verdicts and counts, never key material.
@@ -3655,7 +3671,11 @@ export interface WsModels {
       left_out: number
       notes: string[]
       fresh_version?: number
+      empty_files?: number
+      bytes?: number
+      plaintext_bytes?: number
     }
+    opaque?: WsModels['VaultRecoverOpaque']
     dry_run: boolean
     written: boolean
     vault_id: number | null
@@ -11512,8 +11532,10 @@ export interface WsContract {
    */
   'vault.recover': {
     payload: {
-      api_key_id: number
-      bucket: string
+      api_key_id?: number | null
+      bucket?: string | null
+      opaque_link?: string | null
+      generation?: number | null
       kit?: object | null
       export?: WsModels['VaultKeyImportDocument'] | WsModels['VaultKeyImportDocument'][] | null
       into?: string | null
@@ -11594,7 +11616,11 @@ export interface WsContract {
         left_out: number
         notes: string[]
         fresh_version?: number
+        empty_files?: number
+        bytes?: number
+        plaintext_bytes?: number
       }
+      opaque?: WsModels['VaultRecoverOpaque']
       dry_run: boolean
       written: boolean
       vault_id: number | null

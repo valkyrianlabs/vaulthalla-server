@@ -7,6 +7,7 @@
 #include "log/Registry.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Replay.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -166,8 +167,12 @@ public:
 
     std::optional<Stop> run() {
         auto& s = report_.state;
-        if (!s.reconciled)
+        // Replay detection first, on every delivery: a copy that rolled back or diverged gets nothing.
+        if (!s.reconciled) {
             if (auto stop = reconcile()) return stop;
+        } else if (auto stop = checkHost()) {
+            return stop;
+        }
         if (auto stop = retention()) return stop;
         const auto head = C::head(vaultId_);
         if (!head) return Stop{std::string(kNever), std::string(kNothingPublished),
@@ -188,23 +193,48 @@ public:
         return deletions();
     }
 
+    // The host's retained chain against what this server recorded there and the generations it keeps (Replay.hpp), and
+    // its head one of this chain's generations. Nothing recorded changes here.
+    std::optional<Stop> checkHost() {
+        const auto gens = ask(link_, wire::kGenerations, uid());
+        if (gens.stop) return gens.stop;
+        host_.clear();
+        for (const auto& g : gens.data->at("generations")) {
+            replay::HostGeneration h{g.at("generation").get<uint64_t>(), g.at("hash").get<std::string>(), std::nullopt};
+            if (g.contains("parent_hash")) h.parent_hash = g.at("parent_hash").get<std::string>();
+            host_.push_back(std::move(h));
+        }
+        const auto& s = report_.state;
+        const auto verdict = replay::check({s.head_generation, s.head_hash}, host_, [&](const uint64_t g) {
+            const auto ours = C::generation(vaultId_, g, false);
+            return ours ? std::optional<std::string>(ours->hash) : std::nullopt;
+        });
+        if (verdict) {
+            log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: {} ({}); nothing is sent to it", link_.id,
+                                        vaultId_, verdict->reason, verdict->detail);
+            return Stop{std::string(kFailed), verdict->reason, verdict->detail};
+        }
+        if (!host_.empty()) {
+            const auto& last = host_.back();
+            const auto ours = C::generation(vaultId_, last.generation, false);
+            if (!ours || ours->hash != last.hash)
+                return Stop{std::string(kFailed), std::string(kHostDiverged),
+                            fmt::format("the copy's head is generation {}, which is not this server's", last.generation)};
+        }
+        return std::nullopt;
+    }
+
 private:
     // What the host holds: its head (one of this chain's generations, or none) and its objects.
     std::optional<Stop> reconcile() {
         auto& s = report_.state;
-        const auto gens = ask(link_, wire::kGenerations, uid());
-        if (gens.stop) return gens.stop;
-        const auto& list = gens.data->at("generations");
+        if (auto stop = checkHost()) return stop;
         const auto before = s.head_generation;
         s.head_generation.reset();
-        if (!list.empty()) {
-            const auto& last = list.back();
-            const auto g = last.at("generation").get<uint64_t>();
-            const auto ours = C::generation(vaultId_, g, false);
-            if (!ours || ours->hash != last.at("hash").get<std::string>())
-                return Stop{std::string(kFailed), std::string(kHostDiverged),
-                            fmt::format("the copy's head is generation {}, which is not this server's", g)};
-            s.head_generation = g;
+        s.head_hash.reset();
+        if (!host_.empty()) {
+            s.head_generation = host_.back().generation;
+            s.head_hash = host_.back().hash;
         }
         json page = uid();
         page["limit"] = wire::kMaxListEntries;
@@ -229,7 +259,7 @@ private:
             const auto mark = [&](const uint64_t g) {
                 s.incomplete_through = std::max(s.incomplete_through.value_or(0), g);
             };
-            if (before != s.head_generation && list.front().at("generation").get<uint64_t>() < h) mark(h - 1);
+            if (before != s.head_generation && host_.front().generation < h) mark(h - 1);
             if (!C::missingFor(vaultId_, h, link_.id).empty()) mark(h);
         }
         s.reconciled = true;
@@ -304,6 +334,7 @@ private:
                 P::markIntroduced(link_.id, introduces);
                 noteWhole();
                 s.head_generation = g;
+                s.head_hash = gen->hash;
                 s.published_at = now_;
                 ++report_.generations_sent;
                 P::save(s);
@@ -312,6 +343,7 @@ private:
                 if (r.refusal && r.refusal->reason == "replay") {   // held already: the same bytes
                     noteWhole();
                     s.head_generation = g;
+                    s.head_hash = gen->hash;
                     P::save(s);
                     return std::nullopt;
                 }
@@ -538,6 +570,7 @@ private:
     std::time_t now_;
     std::unique_ptr<lane::Transport> lane_;
     bool skipped_{false};   // the generation being sent names an object the copy goes without
+    std::vector<replay::HostGeneration> host_{};   // the host's retained chain, as last read
 };
 
 // The state a stop leaves: never stays never; otherwise behind when the reason is retried, failed when it needs a person.
@@ -573,6 +606,12 @@ void setLaneForTesting(LaneFactory factory) {
     std::scoped_lock lock(opaque_publisher_detail::seamMutex());
     opaque_publisher_detail::laneFactory() = std::move(factory);
 }
+
+std::unique_ptr<vh::peer::opaque::Transport> laneTo(const vh::peer::Record& peer) {
+    return opaque_publisher_detail::laneFor(peer);
+}
+
+bool laneOverridden() { return opaque_publisher_detail::hasLaneForTesting(); }
 
 void setIntroducesLimitForTesting(const std::size_t limit) {
     std::scoped_lock lock(opaque_publisher_detail::seamMutex());
@@ -688,6 +727,27 @@ void markPublishing(const uint32_t linkId, const std::time_t now) {
     s.state = std::string(kPublishing);
     if (!s.behind_since) s.behind_since = now;
     P::save(s);
+}
+
+Report check(const OpaqueLink& link, const std::time_t now) {
+    using namespace opaque_publisher_detail;
+    Report report;
+    const auto mutex = linkMutex(link.id);
+    std::scoped_lock lock(*mutex);
+    report.state = P::get(link.id);
+    const auto peer = link.vault_id ? db::query::peer::Peers::byId(link.peer_id) : std::nullopt;
+    if (link.side != "core" || link.state != "linked" || !link.vault_id || !peer || peer->revoked()) return report;
+    if (!wire::transport().upSince || !wire::transport().upSince(link.peer_id)) return report;
+    try {
+        Delivery d(link, *peer, report, now);
+        if (const auto stop = d.checkHost();
+            stop && (stop->reason == kHostRolledBack || stop->reason == kHostDiverged))
+            finish(report, stop, now);
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: its chain could not be checked: {}", link.id,
+                                    link.vault_id.value_or(0), e.what());
+    }
+    return report;
 }
 
 Report publish(const OpaqueLink& link, const std::time_t now) {

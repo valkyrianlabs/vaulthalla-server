@@ -367,8 +367,10 @@ not asked again before the time it named), a file changed while it was sent (`co
 is only ever sent whole), the server refused a generation again after this server re-read its head
 (`generation_refused`) or this server could not publish (`publish_error`); `failed` with a reason that needs a person,
 such as `legacy_content`, `opaque_bucket_only_files`, `peer_revoked` (the link was revoked), `host_copy_missing` (the
-other server no longer holds the copy) or `host_chain_diverged` (the copy holds a manifest generation this server did
-not publish). A copy that is behind gets the generations it missed, in order. An in-between generation whose files have
+other server no longer holds the copy), `host_chain_rolled_back` (the copy serves an older manifest generation than the
+one this server recorded there) or `host_chain_diverged` (the copy holds a manifest generation this server did not
+publish). Before it sends anything, every publish checks the copy's generations against what this server recorded
+there; a copy that rolled back or diverged gets nothing, and the record and the copy are left as they are. A copy that is behind gets the generations it missed, in order. An in-between generation whose files have
 been overwritten here since is sent without their old content; `info` then says from which generation on the copy is
 restorable in full.
 
@@ -376,9 +378,11 @@ In the background, the publisher service (`OpaqueCopyPublisher` in `vh status`) 
 last change, at most 30 seconds after the first of a burst. A copy that is `behind` is tried again after 30 seconds,
 then twice as long each time up to 15 minutes (up to a quarter less, at random), never before a busy copy's retry time;
 `content_changed` is published again within seconds at first. `info` shows the next attempt and how many failed in a
-row; a success starts over. When the other server's link comes back up, a copy that is `behind` because the link was
-down or the server did not answer is tried at once (once per scheduled attempt). A `failed` copy is not retried until
-you fix the cause and run `vh mirror opaque sync`, which also skips the wait of one that is `behind`. A key rotation is
+row; a success starts over. When the other server's link comes back up, each copy it holds is first checked the same
+way (one that rolled back or diverged fails at once), then a copy that is `behind` because the link was down or the
+server did not answer is tried at once (once per scheduled attempt). A `failed` copy is not retried until
+you fix the cause and run `vh mirror opaque sync`, which also skips the wait of one that is `behind`; a copy that rolled
+back or diverged stays `failed` while the other server's copy is still wrong. A key rotation is
 published like a change. The health finding `system.storage.opaque_copy_behind` (`vh health`) is an error as soon as a
 copy has failed, and a warning for a copy that has not been current for more than a day while it is retried.
 

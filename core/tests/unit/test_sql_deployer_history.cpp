@@ -3406,4 +3406,27 @@ TEST_F(SqlDeployerHistoryDb, OpaquePublisherRetryMigration188IsAdditiveAndIdempo
     });
 }
 
+// #554 slice F: replay detection. 189 adds the hash of the head each opaque link committed; nothing else changes, and a
+// second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueRecoverMigration189IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "189_opaque_recover.sql";
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS head_hash");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 189 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "head_hash"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "head_generation"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+    });
+}
+
 } // namespace vh_sql_deployer_history_test

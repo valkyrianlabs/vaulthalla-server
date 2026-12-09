@@ -153,6 +153,8 @@ struct RemovalPlan {
 // is valid and unprotected, the actor may use the API key, no vault already holds that bucket with that key).
 void requireCanRecoverInto(const Actor& actor, unsigned int ownerId, unsigned int apiKeyId, const std::string& bucket,
                            const std::optional<std::string>& name);
+// A local vault recovered from an opaque copy (#554 slice F): the same owner and name checks, no bucket.
+void requireCanRecoverLocalInto(const Actor& actor, unsigned int ownerId, const std::optional<std::string>& name);
 [[nodiscard]] VaultPtr update(const Actor& actor, const Update& req);
 // Schedules the deletion. On a vault already pending deletion, `now` purges it on the next pass (and
 // delete_upstream, when given, replaces the earlier choice); anything else is a Conflict.

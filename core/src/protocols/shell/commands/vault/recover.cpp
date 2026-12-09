@@ -3,6 +3,8 @@
 // never opens a path the caller names. With --from-cloud the keys come from the linked Vaulthalla Cloud account
 // instead (ops::cloud_restore), as an export the same restore proves; --from-cloud without --api-key restores a vault
 // kept in managed storage, reading its bucket with a key of this server's own (ops::cloud_storage::keyForRestore).
+// With --from-copy <link> or --from-dump <archive> the vault comes back from its opaque copy as a local vault (#554
+// slice F, ops::vault_recover Request::opaque); the dump arrives as a put transfer beside the attached material.
 
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/ClientInput.hpp"
@@ -16,6 +18,8 @@
 #include "ops/CloudStorage.hpp"
 #include "ops/VaultRecover.hpp"
 #include "ops/VaultReplicas.hpp"
+#include "protocols/shell/Transfer.hpp"
+#include "mirror/opaque/Recover.hpp"
 #include "identities/User.hpp"
 
 #include <fmt/format.h>
@@ -53,14 +57,16 @@ std::string text(const recover_ops::Result& r) {
     const auto& j = r.report;
     std::string out;
     if (r.dry_run)
-        out += fmt::format("Dry run: vault {} in the bucket (nothing was written)\n", j.value("vault_uid", ""));
+        out += fmt::format("Dry run: vault {} in the {} (nothing was written)\n", j.value("vault_uid", ""),
+                           j.contains("opaque") ? "opaque copy" : "bucket");
     else if (j.contains("join"))
         out += fmt::format("Vault {} ('{}') joined: this server is one more writer of it ({} before){}\n",
                            r.vault_id.value_or(0), r.vault_name, j["join"]["writers"].size(),
                            r.key_available ? "" : " [not started]");
     else
-        out += fmt::format("Vault {} ('{}') restored from the bucket ({}){}\n", r.vault_id.value_or(0), r.vault_name,
-                           r.mode, r.key_available ? "" : " [not started]");
+        out += fmt::format("Vault {} ('{}') restored from {} ({}){}\n", r.vault_id.value_or(0), r.vault_name,
+                           j.contains("opaque") ? "its opaque copy" : "the bucket", r.mode,
+                           r.key_available ? "" : " [not started]");
     const auto& c = j["counts"];
     out += fmt::format("  manifest: {}; {}\n", j.value("blind", false) ? "none usable (blind rebuild)" : "epoch " +
                                                (j["epoch"].is_null() ? std::string("?") : j["epoch"].dump()),
@@ -74,7 +80,7 @@ std::string text(const recover_ops::Result& r) {
         out += fmt::format("  key version {}: {} ({}{})\n", v.value("version", 0), v.value("state", ""),
                            v.value("verdict", ""), v.contains("detail") ? ": " + v["detail"].get<std::string>() : "");
     if (!j["orphans"].empty()) out += fmt::format("  {} orphan object(s) placed under /Recovered\n", j["orphans"].size());
-    if (!j["missing_objects"].empty())
+    if (!j["missing_objects"].empty() && !j.contains("opaque"))
         out += fmt::format("  {} file(s) whose object is missing from the bucket (restored as unavailable)\n",
                            j["missing_objects"].size());
     if (!j["rejected_objects"].empty())
@@ -89,6 +95,21 @@ std::string text(const recover_ops::Result& r) {
         out += fmt::format("  salvage: {} file(s) re-encrypted under key version {}, {} unrecoverable, {} skipped "
                            "(remote), {} deferred, {} failed\n", s->salvaged, s->new_version.value_or(0),
                            s->unrecoverable, s->skipped_remote, s->deferred, s->failed);
+    if (j.contains("opaque")) {
+        const auto& o = j["opaque"];
+        out += fmt::format("  source: {} of the opaque copy{}, manifest generation {} (the copy retains {} to {})\n",
+                           o.value("source", "") == "dump" ? "a dump" : "the link",
+                           o["link"].is_string() ? " " + o["link"].get<std::string>() : "", o.value("generation", 0),
+                           o.value("oldest_retained", 0), o.value("head", 0));
+        if (o["missing"].value("count", 0) > 0)
+            out += fmt::format("  {} file(s) whose content the copy does not hold (nothing was restored)\n",
+                               o["missing"].value("count", 0));
+        if (j.contains("restored"))
+            out += fmt::format("  restored on this server: {} file(s) ({} empty), {} folder(s), {} byte(s)\n",
+                               j["restored"].value("files", 0), j["restored"].value("empty_files", 0),
+                               j["restored"].value("folders", 0), j["restored"].value("plaintext_bytes", 0));
+        out += "  version history is not included in an opaque copy\n";
+    }
     if (r.note) out += "  " + *r.note + "\n";
     return out;
 }
@@ -135,6 +156,66 @@ std::variant<nlohmann::json, CommandResult> keysFromCloud(const CommandCall& cal
             return invalid(std::string(ERR) + ": " + e.what());
         }
         std::this_thread::sleep_for(std::chrono::seconds(3));
+    }
+}
+
+// `--from-dump`: the archive arrives as a put transfer (protocols/shell/Transfer.hpp), every piece fed to the dump
+// reader as it comes (each member straight into staging: never the whole archive in memory). The source, or the
+// result to stop with.
+std::variant<std::shared_ptr<vh::mirror::opaque::recover::Source>, CommandResult> receiveDump(const CommandCall& call) {
+    namespace oc = vh::mirror::opaque::recover;
+    namespace tx = vh::protocols::shell::transfer;
+    const auto* ERR = "vault recover";
+    if (!call.transfer || !call.transfer->putSize)
+        return invalid(std::string(ERR) + ": --from-dump: the archive did not come with the request (is vh older than "
+                                          "the daemon?)");
+    const auto size = *call.transfer->putSize;
+    const int fd = call.transfer->fd;
+    try {
+        auto staging = oc::Staging::create();
+        if (staging->available() < size + size / 20 + (64ull << 20))
+            return invalid(fmt::format("{}: the archive ({} bytes) does not fit this server's free space beside its "
+                                       "vaults; nothing was written [{}]",
+                                       ERR, size, oc::kNoSpace));
+        oc::DumpReader reader(std::move(staging));
+        if (!SocketIO::send_json(fd, {{"type", "transfer-ready"}, {"size", size}}))
+            return CommandResult{tx::exitcode::kTempFail, "", std::string(ERR) + ": the client went away\n"};
+        std::uint64_t received = 0, seq = 0;
+        for (;;) {
+            const auto frame = SocketIO::recv_json(fd, tx::kMaxTransferFrameBytes);
+            const auto type = frame.value("type", std::string{});
+            if (type == "data") {
+                if (!frame.contains("seq") || !frame["seq"].is_number_unsigned() ||
+                    frame["seq"].get<std::uint64_t>() != seq)
+                    return CommandResult{tx::exitcode::kDataErr, "", std::string(ERR) + ": a data frame arrived out of "
+                                                                                        "order\n"};
+                const auto bytes = frame.contains("b64") && frame["b64"].is_string()
+                                       ? tx::decodeChunk(frame["b64"].get_ref<const std::string&>())
+                                       : std::nullopt;
+                if (!bytes || bytes->empty() || bytes->size() > size - received)
+                    return CommandResult{tx::exitcode::kDataErr, "", std::string(ERR) + ": a data frame is malformed\n"};
+                reader.write(*bytes);
+                received += bytes->size();
+                ++seq;
+            } else if (type == "transfer-end") {
+                if (!frame.contains("bytes") || !frame["bytes"].is_number_unsigned() ||
+                    frame["bytes"].get<std::uint64_t>() != size || received != size)
+                    return CommandResult{tx::exitcode::kDataErr, "",
+                                         fmt::format("{}: the archive ended with {} of {} bytes; nothing was written\n",
+                                                     ERR, received, size)};
+                break;
+            } else if (type == "transfer-abort") {
+                return invalid(std::string(ERR) + ": cancelled by the client; nothing was written");
+            } else {
+                return CommandResult{tx::exitcode::kDataErr, "", std::string(ERR) + ": unexpected frame during the "
+                                                                                    "transfer\n"};
+            }
+        }
+        return std::shared_ptr<oc::Source>(reader.finish());
+    } catch (const ops::Refused& e) {
+        return invalid(std::string(ERR) + ": " + e.what() + " [" + e.code + "]");
+    } catch (const ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
     }
 }
 
@@ -186,14 +267,39 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
     }
 
     recover_ops::Request req;
+    const auto fromCopy = optVal(call, "from-copy");
+    const bool fromDump = hasFlag(call, "from-dump") || optVal(call, "from-dump").has_value();
+    if (fromCopy || fromDump) {
+        if (join) return invalid(std::string(ERR) + ": an opaque copy is restored, never joined");
+        if (fromCloud) return invalid(std::string(ERR) + ": --from-cloud reads a bucket; a copy takes --kit/--export");
+        if (fromCopy && fromDump) return invalid(std::string(ERR) + ": --from-copy and --from-dump can't be combined");
+        req.opaque.emplace();
+        if (fromCopy) req.opaque->link = *fromCopy;
+        if (const auto g = optVal(call, "generation")) {
+            try {
+                std::size_t used = 0;
+                const auto n = std::stoull(*g, &used);
+                if (used != g->size() || n == 0) throw std::invalid_argument("not positive");
+                req.opaque->generation = n;
+            } catch (const std::exception&) {
+                return invalid(std::string(ERR) + ": --generation is a manifest generation number (1 or more)");
+            }
+        }
+    } else if (optVal(call, "generation")) {
+        return invalid(std::string(ERR) + ": --generation chooses a generation of an opaque copy (--from-copy, "
+                                          "--from-dump)");
+    }
     try {
         const auto keyId = apiKeyIdFromOption(call);
         // A cloud restore or join of a managed vault gets this server's own bucket key from the cloud.
-        if (!keyId && !fromCloud) return invalid(std::string(ERR) + ": --api-key is required");
+        if (!keyId && !fromCloud && !req.opaque) return invalid(std::string(ERR) + ": --api-key is required");
         if (keyId) req.api_key_id = *keyId;
         req.bucket = optVal(call, "bucket").value_or("");
+        if (keyId && req.opaque)
+            return invalid(std::string(ERR) + ": --api-key and --bucket name a bucket; a copy is read from its link or "
+                                              "its dump");
         if (keyId && req.bucket.empty()) return invalid(std::string(ERR) + ": --bucket is required with --api-key");
-        if (!keyId && !req.bucket.empty())
+        if (!keyId && !req.bucket.empty() && !req.opaque)
             return invalid(std::string(ERR) + ": --bucket names a bucket of your own storage, with its --api-key");
         req.kit = kit.is_null() ? nullptr : &kit;
         req.exported = exported.is_null() ? nullptr : &exported;
@@ -209,6 +315,22 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
     }
     const bool json = hasFlag(call, usage->resolveFlag("json_output")->aliases);
     const auto channel = AgentCallScope::active() ? keys_ops::Channel::Agent : keys_ops::Channel::Cli;
+    // --from-copy / --from-dump (#554 slice F): the vault comes back from its opaque copy as a local vault here.
+    if (req.opaque) {
+        try {
+            recover_ops::authorizeOpaque(call.user, req, channel);
+        } catch (const ops::Refused& e) {
+            if (json) return invalid(nlohmann::json{{"error", e.code}, {"message", e.what()}}.dump(4));
+            return invalid(std::string(ERR) + ": " + e.what() + " [" + e.code + "]");
+        } catch (const ops::Error& e) {
+            return invalid(std::string(ERR) + ": " + e.what());
+        }
+        if (!req.opaque->link) {
+            auto received = receiveDump(call);
+            if (auto* stop = std::get_if<CommandResult>(&received)) return std::move(*stop);
+            req.opaque->source = std::move(std::get<std::shared_ptr<vh::mirror::opaque::recover::Source>>(received));
+        }
+    }
     // A join is refused here, before a restore request reaches the cloud (whose approval would add the replica) or a
     // bucket key is made: the flag off, an agent, a browser session, not a super admin.
     if (join) {

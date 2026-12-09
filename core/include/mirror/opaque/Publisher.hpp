@@ -30,6 +30,12 @@
 // stay staged on the host and are introduced by the next generations. A busy host (a dump) is left until its
 // Retry-After: publish() returns at once until then, it never waits or spins.
 //
+// Replay detection (slice F, Replay.hpp): every delivery first compares the host's head and retained chain with what
+// this server recorded as committed there (head generation and hash) and with the generations it keeps; a copy that
+// rolled back or diverged stops it, failed with kHostRolledBack or kHostDiverged, and nothing is sent, deleted or
+// re-recorded on either side; a person must act (never retried). check() does the same alone, run by the publisher
+// service (PublishService.hpp) for a linked server's copies when its link comes up.
+//
 // No version or snapshot history is sent: the chain describes the vault's current files only. The chain's head is
 // committed only when the copy holds everything it names (else behind, content_changed). An intermediate generation of
 // a catch-up that names content this server no longer holds is committed without it, recorded
@@ -58,6 +64,7 @@ inline constexpr std::string_view kNotLinked = "opaque_not_linked";         // f
 inline constexpr std::string_view kPeerRevoked = "peer_revoked";            // failed: the link was revoked (either end)
 inline constexpr std::string_view kCopyMissing = "host_copy_missing";       // failed: the host holds no copy for us
 inline constexpr std::string_view kHostDiverged = "host_chain_diverged";    // failed: the host's head is not ours
+inline constexpr std::string_view kHostRolledBack = "host_chain_rolled_back";  // failed: older than what was committed
 inline constexpr std::string_view kObjectConflict = "object_conflict";      // failed: an id held with other facts
 inline constexpr std::string_view kHostRefused = "host_refused";            // failed: anything else the host refused
 
@@ -68,6 +75,11 @@ inline constexpr std::string_view kHostRefused = "host_refused";            // f
 // The object lane to a linked server (tests: a transport that calls the host's handlers in process).
 using LaneFactory = std::function<std::unique_ptr<vh::peer::opaque::Transport>(const vh::peer::Record&)>;
 void setLaneForTesting(LaneFactory factory);
+// The object lane to a linked server as the publisher uses it (the test factory's, else the link's pinned TLS, each
+// request its own deadline); a recovery over the link reads through it too. The caller holds a transfer slot for the
+// real one (laneOverridden() false).
+[[nodiscard]] std::unique_ptr<vh::peer::opaque::Transport> laneTo(const vh::peer::Record& peer);
+[[nodiscard]] bool laneOverridden();
 // The most objects one generation introduces (0 restores the lane's bound).
 void setIntroducesLimitForTesting(std::size_t limit);
 [[nodiscard]] std::size_t introducesLimit();
@@ -98,6 +110,11 @@ struct ChainReport {
 ChainReport publishChain(uint32_t vaultId, const std::vector<OpaqueLink>& links, std::time_t now);
 // The row marked publishing (behind_since stamped when it was current): a manual sync the service has taken.
 void markPublishing(uint32_t linkId, std::time_t now);
+
+// Replay detection alone (no byte sent): the host's chain against the record. A contradiction leaves the link failed
+// with kHostRolledBack or kHostDiverged; otherwise the row is left as it was. Never throws for what the host does. The
+// publisher service runs it for a linked server's copies when its link comes up, before any of them is delivered.
+Report check(const OpaqueLink& link, std::time_t now);
 
 // publish() on a transfer thread of the link service (peer::Transfers::spawn, joined at shutdown), the row marked
 // publishing first; true when it was spawned. False (and nothing done) without a link service, while it is stopping,

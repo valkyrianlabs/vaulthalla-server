@@ -445,12 +445,17 @@ protected:
             ++deliveries[linkId];
             return inner_->deliver(linkId, now);
         }
+        vh::mirror::opaque::PublishDelivered check(const uint32_t linkId, const std::time_t now) override {
+            ++checks[linkId];
+            return inner_->check(linkId, now);
+        }
         void schedule(const uint32_t linkId, const uint32_t attempts, const std::optional<std::time_t> next) override {
             inner_->schedule(linkId, attempts, next);
         }
         void markPublishing(const uint32_t linkId, const std::time_t now) override { inner_->markPublishing(linkId, now); }
         std::size_t chains{0};
         std::map<uint32_t, std::size_t> deliveries;
+        std::map<uint32_t, std::size_t> checks;
 
     private:
         std::shared_ptr<vh::mirror::opaque::PublishBackend> inner_;
@@ -995,6 +1000,80 @@ TEST_F(OpaquePublisherDbTest, ACopyBehindForADayRaisesTheHealthFindingAndCurrent
     EXPECT_EQ(st.at("state"), "current") << st.dump();
     EXPECT_TRUE(ours(*s.now + 86'400 * 3).empty());
     EXPECT_TRUE(finding(*s.now + 86'400 * 3).warnings.empty());
+}
+
+// #554 slice F through the service: a link coming up runs the replay check (the one link-up hook) before anything is
+// delivered. A host that rolled back is failed with its typed reason (needs a person): the recorded head is kept,
+// nothing is sent, and system.storage.opaque_copy_behind is raised at once. A manual sync checks again and stays failed
+// while the host's chain is still wrong.
+TEST_F(OpaquePublisherDbTest, TheServiceChecksACopyForReplayWhenItsLinkComesUpAndStopsOneThatRolledBack) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-replay.txt", "OP-PLAINTEXT-MARKER-REPLAY first words");
+    const auto h = host(vaultId, 3);
+    ASSERT_EQ(sync(h).state.state, "current");
+    write(vaultId, "/op-replay.txt", "OP-PLAINTEXT-MARKER-REPLAY second words");
+    ASSERT_EQ(sync(h).state.state, "current");
+    ASSERT_EQ(pub::statusJson(*L::byId(h.link.id)).at("generation"), 2);
+    Service s({h.link.id});
+    s.at(20'000);   // start: current at the head, nothing asked
+    EXPECT_EQ(s.backend->deliveries[h.link.id], 0u);
+
+    // The host serves generation 1 as its head again.
+    const auto copy = std::to_string(h.copy.vault_id);
+    sql("DELETE FROM opaque_manifest_generation WHERE vault_id = " + copy + " AND generation = 2");
+    sql("UPDATE opaque_vault SET head_generation = 1 WHERE vault_id = " + copy);
+    const auto puts = [] {
+        std::scoped_lock lock(capture->mutex);
+        return std::ranges::count_if(capture->targets, [](const std::string& t) { return t.starts_with("PUT "); });
+    };
+    const auto before = puts();
+
+    *s.now = 20'010;
+    s.service->linkUp(h.peer.id);
+    s.at(20'010);
+    EXPECT_EQ(s.backend->checks[h.link.id], 1u);
+    EXPECT_EQ(s.backend->deliveries[h.link.id], 0u) << "nothing delivered to a copy that rolled back";
+    auto st = pub::statusJson(*L::byId(h.link.id));
+    EXPECT_EQ(st.at("state"), "failed");
+    EXPECT_EQ(st.at("reason"), std::string(pub::kHostRolledBack)) << st.dump();
+    EXPECT_EQ(st.at("generation"), 2) << "the record is kept";
+    EXPECT_TRUE(st.at("next_attempt_at").is_null());
+    EXPECT_TRUE(s.service->link(h.link.id)->needs_person);
+    EXPECT_FALSE(s.service->link(h.link.id)->due);
+    EXPECT_EQ(puts(), before);
+
+    // Raised at once, as an error.
+    auto atOnce = db::query::mirror::OpaqueLinkPublish::behindSince(0);
+    std::erase_if(atOnce, [&](const auto& b) { return b.link_id != h.link.id; });
+    ASSERT_EQ(atOnce.size(), 1u);
+    EXPECT_EQ(atOnce.front().state, "failed");
+    stats::model::DashboardCardSummary card;
+    card.severity = "healthy";
+    stats::model::addOpaqueCopyBehindFinding(card, atOnce);
+    ASSERT_EQ(card.errors.size(), 1u);
+    EXPECT_EQ(card.errors.front().code, "system.storage.opaque_copy_behind");
+    EXPECT_NE(card.errors.front().message.find(", host_chain_rolled_back) has failed"), std::string::npos)
+        << card.errors.front().message;
+
+    // Not retried on its own (a change, another link-up), and a manual sync checks again: still failed, nothing sent.
+    write(vaultId, "/op-replay.txt", "OP-PLAINTEXT-MARKER-REPLAY third words");
+    *s.now = 20'100;
+    s.service->noteChanged(vaultId);
+    s.service->linkUp(h.peer.id);
+    s.at(20'200);
+    EXPECT_EQ(s.backend->checks[h.link.id], 1u);
+    EXPECT_EQ(s.backend->deliveries[h.link.id], 0u);
+    vh::mirror::opaque::PublishService::setActiveForTesting(s.service);
+    (void)ops::opaque_mirrors::sync(superUser, std::to_string(h.link.id), true);
+    s.at(20'201);
+    EXPECT_EQ(s.backend->deliveries[h.link.id], 1u) << "the manual sync's delivery checked the chain first";
+    st = pub::statusJson(*L::byId(h.link.id));
+    EXPECT_EQ(st.at("state"), "failed");
+    EXPECT_EQ(st.at("reason"), std::string(pub::kHostRolledBack));
+    EXPECT_EQ(st.at("generation"), 2);
+    EXPECT_TRUE(s.service->link(h.link.id)->needs_person);
+    EXPECT_EQ(puts(), before);
+    EXPECT_EQ(opq::record(h.copy.vault_id).head, 1u) << "nothing overwritten there";
 }
 
 // Key rotation re-seals every file without a journal entry: its pass tells the service (ChangeLog::notifyResealed), the
