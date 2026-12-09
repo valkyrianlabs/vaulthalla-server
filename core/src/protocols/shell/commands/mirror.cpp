@@ -4,6 +4,7 @@
 #include "ops/Error.hpp"
 #include "ops/MirrorLeave.hpp"
 #include "ops/Mirrors.hpp"
+#include "ops/OpaqueMirrors.hpp"
 #include "ops/Peers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/SocketIO.hpp"
@@ -784,6 +785,131 @@ CommandResult handleRelink(const CommandCall& call) {
     return compared;
 }
 
+// ---- vh mirror opaque ... (#554 slice B+C; ops::opaque_mirrors). No data flows to an opaque copy yet.
+
+namespace opaque_mirrors = ::vh::ops::opaque_mirrors;
+
+std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
+    const auto j = opaque_mirrors::toJson(l);
+    const auto peer = j["peer"].is_object() ? fmt::format("'{}' (node {})", j["peer"].value("name", std::string("?")),
+                                                          j["peer"].value("node_id", std::string("?")))
+                                            : fmt::format("{}", l.peer_id);
+    std::string out = fmt::format("link {}  \"{}\"  {} {}  {}{}\n", l.id, l.display_name,
+                                  l.side == "core" ? "offered to" : "offered by", peer, l.state,
+                                  l.reason ? " (" + *l.reason + ")" : std::string());
+    out += fmt::format("  vault {} uid {}, {} bytes when offered, keep {} manifest generation(s){}\n",
+                       l.vault_id ? std::to_string(*l.vault_id) : std::string("-"), j.value("vault_uid", std::string()),
+                       l.size_bytes, l.retention, l.retention_override ? " (this offer's)" : "");
+    out += fmt::format("  key owner: node {}, key fingerprint {}\n", l.owner_node_id, l.owner_key_fingerprint);
+    if (l.state == "pending")
+        out += fmt::format("  it would hold ciphertext, sizes, hashes, the display name and the key owner's node id and "
+                           "key fingerprint; never keys, names or paths. vh mirror opaque accept {} | decline {}\n",
+                           l.id, l.id);
+    else if (l.state == "offered")
+        out += "  waiting for a super admin there" + std::string(l.notify ? " (not told yet)" : "") + "\n";
+    else if (l.state == "linked")
+        out += "  linked: an empty opaque copy exists there; no data flows to it yet\n";
+    if (l.last_error) out += "  last error: " + *l.last_error + "\n";
+    return out;
+}
+
+std::string opaqueLinksJson(const std::string& key, const std::vector<opaque_mirrors::OpaqueLink>& list) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& l : list) arr.push_back(opaque_mirrors::toJson(l));
+    return mirrorPretty({{key, std::move(arr)}});
+}
+
+std::string opaqueLinksText(const std::vector<opaque_mirrors::OpaqueLink>& list, const std::string& none) {
+    if (list.empty()) return none;
+    std::string out;
+    for (const auto& l : list) out += opaqueLinkText(l);
+    return out;
+}
+
+CommandResult handleOpaque(const CommandCall& call) {
+    if (call.positionals.empty()) return usage(call.constructFullArgs());
+    const auto [sub, subcall] = descend(call);
+    const auto is = [&](const char* name) { return isCommandMatch({"mirror", "opaque", name}, sub); };
+    const auto json = hasFlag(subcall, "json");
+    const auto single = [&](const char* name, auto&& op, auto&& sentence) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", name}));
+        return runMirrorOp(std::string("mirror opaque ") + name, op, [&](const opaque_mirrors::OpaqueLink& l) {
+            return json ? mirrorPretty({{"link", opaque_mirrors::toJson(l)}}) : sentence(l);
+        });
+    };
+    if (is("offer")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "offer"}));
+        const auto vault = parseUInt(subcall.positionals.at(0));
+        if (!vault || *vault == 0) return invalid("mirror opaque offer: the vault is its number (vh vault list)");
+        const auto to = optVal(subcall, "to");
+        if (!to) return invalid("mirror opaque offer: --to <linked server> is required");
+        std::optional<uint32_t> retention;
+        if (const auto r = optVal(subcall, "retention")) {
+            const auto n = parseUInt(*r);
+            if (!n || *n < 1 || *n > 1000) return invalid("mirror opaque offer: --retention is 1 to 1000");
+            retention = static_cast<uint32_t>(*n);
+        }
+        return single("offer",
+                      [&] {
+                          return opaque_mirrors::offer(subcall.user, {.vault_id = static_cast<uint32_t>(*vault),
+                                                                      .peer = *to, .retention = retention});
+                      },
+                      [&](const opaque_mirrors::OpaqueLink& l) {
+                          return fmt::format("Offered vault {} to linked server {} as an opaque copy (link {}, keep {} "
+                                             "manifest generation(s)). A super admin there accepts or declines it "
+                                             "(vh mirror opaque info {}). No data flows to it yet.\n",
+                                             *vault, l.peer_id, l.id, l.retention, *vault);
+                      });
+    }
+    if (is("cancel"))
+        return single("cancel", [&] { return opaque_mirrors::cancel(subcall.user, subcall.positionals.at(0)); },
+                      [](const opaque_mirrors::OpaqueLink& l) {
+                          return fmt::format("Cancelled opaque copy offer {}; the linked server is told (when it is "
+                                             "reachable) and removes it there.\n", l.id);
+                      });
+    if (is("accept"))
+        return single("accept", [&] { return opaque_mirrors::accept(subcall.user, subcall.positionals.at(0)); },
+                      [](const opaque_mirrors::OpaqueLink& l) {
+                          return fmt::format("Accepted: opaque vault {} holds linked server node {}'s vault as "
+                                             "ciphertext only (vh vault opaque info {}). No data flows to it yet.\n",
+                                             l.vault_id.value_or(0), l.owner_node_id, l.vault_id.value_or(0));
+                      });
+    if (is("decline"))
+        return single("decline", [&] { return opaque_mirrors::decline(subcall.user, subcall.positionals.at(0)); },
+                      [](const opaque_mirrors::OpaqueLink& l) {
+                          return fmt::format("Declined opaque copy offer {}; the linked server is told.\n", l.id);
+                      });
+    if (is("info")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "info"}));
+        const auto vault = parseUInt(subcall.positionals.at(0));
+        if (!vault || *vault == 0) return invalid("mirror opaque info: the vault is its number (vh vault list)");
+        return runMirrorOp("mirror opaque info",
+                           [&] { return opaque_mirrors::status(subcall.user, static_cast<uint32_t>(*vault)); },
+                           [&](const std::vector<opaque_mirrors::OpaqueLink>& list) {
+                               return json ? opaqueLinksJson("links", list)
+                                           : opaqueLinksText(list, "Vault " + std::to_string(*vault) +
+                                                                       " has no opaque copies.\n");
+                           });
+    }
+    if (is("list")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "list"}));
+        return runMirrorOp("mirror opaque list", [&] { return opaque_mirrors::list(subcall.user); },
+                           [&](const std::vector<opaque_mirrors::OpaqueLink>& list) {
+                               return json ? opaqueLinksJson("links", list)
+                                           : opaqueLinksText(list, "No opaque copy offers or links here.\n");
+                           });
+    }
+    if (is("pending")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "pending"}));
+        return runMirrorOp("mirror opaque pending", [&] { return opaque_mirrors::pending(subcall.user); },
+                           [&](const std::vector<opaque_mirrors::OpaqueLink>& list) {
+                               return json ? opaqueLinksJson("offers", list)
+                                           : opaqueLinksText(list, "No opaque copy offers wait here.\n");
+                           });
+    }
+    return invalid(call.constructFullArgs(), "Unknown mirror opaque subcommand: '" + std::string(sub) + "'");
+}
+
 CommandResult handleMirror(const CommandCall& call) {
     if (call.positionals.empty()) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
@@ -808,6 +934,7 @@ CommandResult handleMirror(const CommandCall& call) {
     if (is("switch")) return handleSwitch(subcall);
     if (is("takeover")) return handleTakeover(subcall);
     if (is("relink")) return handleRelink(subcall);
+    if (is("opaque")) return handleOpaque(subcall);
     return invalid(call.constructFullArgs(), "Unknown mirror subcommand: '" + std::string(sub) + "'");
 }
 

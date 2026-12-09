@@ -1,4 +1,5 @@
 #include "mirror/switching/Switch.hpp"
+#include "mirror/opaque/Offer.hpp"
 #include "mirror/leave/Leave.hpp"
 
 #include "audit/Trail.hpp"
@@ -201,6 +202,8 @@ bool switchTell(const mq::Switch& sw, vh::mirror::follow::Transport& transport) 
 // The freeze and what follows it at once (Switch.hpp begin).
 mq::Switch switchBegin(const uint32_t vaultId, const mq::SwitchAsked& asked,
                        const std::optional<std::string>& switchId, const bool acceptNoAccess) {
+    // An opaque copy follows its key owner, and moving that role is not built (#554): refused before anything freezes.
+    vh::mirror::opaque::refuseIfLinked(vaultId, "a planned switch of the core role");
     auto sw = mq::Switches::freeze(vaultId, asked, timeout(), switchId, acceptNoAccess);
     // Every writer that may have changed the vault before the freeze was visible to it: waited for before the
     // position is taken (each commits, and the sequencer numbers it, or rolls back).

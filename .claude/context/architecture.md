@@ -521,7 +521,10 @@ the starter, background contents and detach copies, so a server that links nothi
   pairing refuses a key in `peer`, `peer.pair.request` a key in `devices`. HTTP lanes answer 403 to a peer key; the
   sealed lane (`/peer/object/…`, below) is the one HTTP route it gets, and nobody else does (404).
 - **What a peer session runs:** `Router::isPeerWireCommand` (peer.hello, peer.ping, peer.endpoints,
-  peer.identity.rotate, peer.unlinked, peer.mirror.offer|answer|keys|begin|grant|cancel|tree|log|ack|notify|submit) plus meta.hello / meta.contract.get; anything else `Deny` (fail closed). A
+  peer.identity.rotate, peer.unlinked, peer.mirror.offer|answer|keys|begin|grant|cancel|tree|log|ack|notify|submit,
+  peer.opaque.offer|answer|cancel: `opaque-mirror.md`, every message through `mirror/opaque/Wire.hpp`'s allowlist) plus
+  meta.hello / meta.contract.get; anything else `Deny` (fail closed). peer.hello also carries `features` (what the
+  sender can do beyond protocol 1: `opaque_copy`), kept per connection in `peer::Health::features`. A
   pairing connection this server dialled (`Principal::pairing`) runs nothing. The wire set and `peer.pair.*` are
   refused on every other session kind; `peer.pair.*` runs on pairing-only connections. Answers on a Peer session
   (frames with `status`) go to the link's pending table (`PeerHooks::onResponse`), never to the router; an unknown one

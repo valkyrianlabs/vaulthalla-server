@@ -11,6 +11,7 @@
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "log/Registry.hpp"
+#include "mirror/opaque/Offer.hpp"
 #include "ops/Error.hpp"
 #include "rbac/resolver/PeerVault.hpp"
 #include "rbac/role/Vault.hpp"
@@ -268,6 +269,11 @@ Offer offerVault(const uint32_t vaultId, const vh::peer::Record& peer, const std
     checkLink(peer);
     const auto prepared = checkVault(vaultId);
     const auto& f = prepared.facts;
+    // A server holds a vault once: not as a keyed mirror where it holds (or is offered) an opaque copy (#554).
+    if (vh::mirror::opaque::heldOnPeer(f.vault_uid, peer.id))
+        throw ops::Refused("opaque_already_held", "vault '" + f.name + "' is offered to server '" + peer.name +
+                                                      "' as an opaque copy, or held there as one: a server holds a "
+                                                      "vault once");
     Offer o;
     o.offer_uid = vh::crypto::id::toUuid(vh::crypto::id::newObjectUid());
     o.side = "core";

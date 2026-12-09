@@ -856,6 +856,7 @@ struct convert<VaultsOpaqueConfig> {
     static Node encode(const VaultsOpaqueConfig& rhs) {
         Node node;
         node["max_retained_generations"] = rhs.max_retained_generations;
+        node["retained_generations"] = rhs.retained_generations;
         return node;
     }
 
@@ -864,6 +865,9 @@ struct convert<VaultsOpaqueConfig> {
         rhs.max_retained_generations = node["max_retained_generations"].as<uint32_t>(rhs.max_retained_generations);
         if (rhs.max_retained_generations < 1 || rhs.max_retained_generations > 1000)
             throw std::invalid_argument("vaults.opaque.max_retained_generations must be 1..1000");
+        rhs.retained_generations = node["retained_generations"].as<uint32_t>(rhs.retained_generations);
+        if (rhs.retained_generations < 1 || rhs.retained_generations > 1000)
+            throw std::invalid_argument("vaults.opaque.retained_generations must be 1..1000");
         return true;
     }
 };

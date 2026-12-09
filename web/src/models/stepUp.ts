@@ -87,7 +87,8 @@ export const identityPausedText = (seconds: number): string => {
 
 // The dialog's sentence for one request. Linking two servers asks for the device.trust family too (bound to the
 // request or the address: peer.pairing.approve:… / peer.link.start:…), but trusts a server, not a device. Mirroring a
-// vault gives a linked server its keys (keys, mirror.add:<vault>); ending one may remove the other server's copy
+// vault gives a linked server its keys (keys, mirror.add:<vault>); an opaque copy gives it the ciphertext (keys,
+// mirror.opaque.offer:<vault>); ending one may remove the other server's copy
 // (data.destroy, mirror.cancel:<vault>); taking over as a vault's core may leave the old core's last changes behind
 // (data.destroy, mirror.takeover:<vault>); relinking decides which server's data is the vault's truth (keys,
 // mirror.relink:<vault>).
@@ -96,6 +97,7 @@ export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, 
   if (request.family === 'identity' && !identityOpensVault(command)) return 'Change a protected vault’s identity check'
   if (request.family === 'device.trust' && target.startsWith('peer.')) return 'Link this server with another server'
   if (request.family === 'keys' && target.startsWith('mirror.add:')) return 'Give a linked server this vault’s keys'
+  if (request.family === 'keys' && target.startsWith('mirror.opaque.offer:')) return 'Offer this vault to a linked server as an opaque copy'
   if (request.family === 'keys' && target.startsWith('mirror.relink:')) return 'Relink a vault with a linked server'
   if (request.family === 'data.destroy' && target.startsWith('mirror.cancel:')) return 'End a vault’s mirror'
   if (request.family === 'data.destroy' && target.startsWith('mirror.takeover:')) return 'Take over as a vault’s core'

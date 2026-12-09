@@ -427,7 +427,9 @@ std::vector<std::string> peerWireSet() {
             "peer.mirror.relink.cancel", "peer.mirror.relink.state", "peer.mirror.relink.tree", "peer.mirror.relink.prepare",
             "peer.mirror.relink.go", "peer.mirror.relink.abort",
             // key rotation on a mirrored vault
-            "peer.mirror.key"};
+            "peer.mirror.key",
+            // opaque copies (#554)
+            "peer.opaque.offer", "peer.opaque.answer", "peer.opaque.cancel"};
 }
 
 // Invariant 1: a peer session can call no command outside the peer set, whatever its vault roles are.

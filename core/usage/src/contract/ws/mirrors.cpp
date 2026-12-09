@@ -147,7 +147,8 @@ std::vector<WsCommandUsage> mirrorCommands() {
                        "vault_replicated, vault_attach_running, vault_detach_running, layout_migration_running, "
                        "key_rotation_running, key_salvage_running, vault_pending_deletion, vault_unavailable, "
                        "legacy_content, key_version_missing, key_version_unattested, trashed_without_uid, "
-                       "contents_not_held, peer_not_linked, peer_link_down. Then the offer goes to the linked server. "
+                       "contents_not_held, peer_not_linked, peer_link_down, opaque_already_held (the server holds the vault as "
+                       "an opaque copy, or is offered one). Then the offer goes to the linked server. "
                        "A super admin, or someone with the vault's admin Edit and vault.roles.assign on it.",
         .payload = {mcVaultIdField(), str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server.")},
         .response = {mcOfferObject()},
@@ -156,7 +157,8 @@ std::vector<WsCommandUsage> mirrorCommands() {
                                            "key_rotation_running", "key_salvage_running", "vault_pending_deletion",
                                            "vault_unavailable", "legacy_content", "key_version_missing",
                                            "key_version_unattested", "trashed_without_uid", "contents_not_held",
-                                           "peer_not_linked", "peer_link_down", "mirror_detached_copy"}),
+                                           "peer_not_linked", "peer_link_down", "mirror_detached_copy",
+                                           "opaque_already_held"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -376,7 +378,7 @@ std::vector<WsCommandUsage> mirrorCommands() {
                                            "mirror_submissions_queued", "mirror_has_remote", "mirror_pending_changes",
                                            "mirror_contents_missing", "mirror_core_unreachable", "mirror_core_gone",
                                            "mirror_switch_refused", "mirror_orphaned", "peer_link_down",
-                                           "mirror_vault_deleting"}),
+                                           "mirror_vault_deleting", "opaque_link_exists"}),
         .client_timeout = std::chrono::milliseconds(60'000),
     });
 
@@ -431,7 +433,7 @@ std::vector<WsCommandUsage> mirrorCommands() {
                      integer("previous_owner").nullable().desc("Its owner before (the old core's person, a remote "
                                                                "account here, when it changed).")},
         .refusal_codes = mcMirrorRefusals({"mirror_not_mirror", "mirror_orphaned", "mirror_first_copy", "mirror_diverged",
-                                           "mirror_core_reachable", "mirror_name_mismatch"}),
+                                           "mirror_core_reachable", "mirror_name_mismatch", "opaque_link_exists"}),
         .client_timeout = kDefaultTimeout,
     });
 

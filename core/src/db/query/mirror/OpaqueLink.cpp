@@ -1,0 +1,234 @@
+#include "db/query/mirror/OpaqueLink.hpp"
+
+#include "db/Transactions.hpp"
+#include "ops/Error.hpp"
+
+#include <pqxx/pqxx>
+
+namespace vh::db::query::mirror {
+
+namespace opaque_link_query {
+
+constexpr const char* kColumns = R"SQL(
+    id, link_uid::text AS link_uid, side, peer_id, vault_uid::text AS vault_uid, vault_id, display_name, size_bytes,
+    retention, retention_override, owner_node_id, owner_key_fingerprint, state, notify, reason, detail, started_by,
+    decided_by, attempts, last_error,
+    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at, EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at,
+    EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at, EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at,
+    EXTRACT(EPOCH FROM finished_at)::BIGINT AS finished_at
+)SQL";
+
+std::string select(const std::string& where) { return std::string("SELECT ") + kColumns + " FROM opaque_link " + where; }
+
+bool finishedState(const std::string& s) {
+    return s == "declined" || s == "cancelled" || s == "expired" || s == "failed";
+}
+
+template <class T, class Field>
+std::optional<T> opt(const Field& f) {
+    if (f.is_null()) return std::nullopt;
+    return f.template as<T>();
+}
+
+std::optional<std::time_t> optTime(const pqxx::field_ref f) {
+    if (f.is_null()) return std::nullopt;
+    return static_cast<std::time_t>(f.as<int64_t>());
+}
+
+OpaqueLink linkFrom(const pqxx::row_ref row) {
+    OpaqueLink l;
+    l.id = row["id"].as<uint32_t>();
+    l.link_uid = row["link_uid"].as<std::string>();
+    l.side = row["side"].as<std::string>();
+    l.peer_id = row["peer_id"].as<uint32_t>();
+    l.vault_uid = vh::crypto::id::fromUuid(row["vault_uid"].as<std::string>());
+    l.vault_id = opt<uint32_t>(row["vault_id"]);
+    l.display_name = row["display_name"].as<std::string>();
+    l.size_bytes = row["size_bytes"].as<uint64_t>();
+    l.retention = row["retention"].as<uint32_t>();
+    l.retention_override = row["retention_override"].as<bool>();
+    l.owner_node_id = row["owner_node_id"].as<std::string>();
+    l.owner_key_fingerprint = row["owner_key_fingerprint"].as<std::string>();
+    l.state = row["state"].as<std::string>();
+    l.notify = row["notify"].as<bool>();
+    l.reason = opt<std::string>(row["reason"]);
+    l.detail = opt<std::string>(row["detail"]);
+    l.started_by = opt<uint32_t>(row["started_by"]);
+    l.decided_by = opt<uint32_t>(row["decided_by"]);
+    l.attempts = row["attempts"].as<uint32_t>();
+    l.last_error = opt<std::string>(row["last_error"]);
+    l.created_at = static_cast<std::time_t>(row["created_at"].as<int64_t>());
+    l.updated_at = static_cast<std::time_t>(row["updated_at"].as<int64_t>());
+    l.expires_at = static_cast<std::time_t>(row["expires_at"].as<int64_t>());
+    l.linked_at = optTime(row["linked_at"]);
+    l.finished_at = optTime(row["finished_at"]);
+    return l;
+}
+
+std::optional<std::string> clipped(const std::optional<std::string>& s, const std::size_t max) {
+    if (!s) return std::nullopt;
+    return s->size() > max ? s->substr(0, max) : *s;
+}
+
+std::optional<OpaqueLink> one(pqxx::work& txn, const std::string& where, const pqxx::params& params) {
+    const auto res = txn.exec(select(where), params);
+    if (res.empty()) return std::nullopt;
+    return linkFrom(res[0]);
+}
+
+std::vector<OpaqueLink> many(pqxx::work& txn, const std::string& where, const pqxx::params& params) {
+    std::vector<OpaqueLink> out;
+    for (const auto row : txn.exec(select(where), params)) out.push_back(linkFrom(row));
+    return out;
+}
+
+}
+
+OpaqueLink OpaqueLinks::insert(const OpaqueLink& in) {
+    using namespace opaque_link_query;
+    if (in.side != "core" && in.side != "host") throw ops::Invalid("an opaque link's side is core or host");
+    return Transactions::exec("mirror::OpaqueLinks::insert", [&](pqxx::work& txn) {
+        const auto res = txn.exec(
+            "INSERT INTO opaque_link (link_uid, side, peer_id, vault_uid, vault_id, display_name, size_bytes, retention, "
+            "  retention_override, owner_node_id, owner_key_fingerprint, state, notify, reason, detail, started_by, "
+            "  decided_by, expires_at, finished_at) "
+            "VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, "
+            "  to_timestamp($18::bigint), CASE WHEN $19 THEN CURRENT_TIMESTAMP END) "
+            "ON CONFLICT DO NOTHING RETURNING id",
+            pqxx::params{in.link_uid, in.side, in.peer_id, vh::crypto::id::toUuid(in.vault_uid), in.vault_id,
+                         in.display_name, static_cast<int64_t>(in.size_bytes), in.retention, in.retention_override,
+                         in.owner_node_id, in.owner_key_fingerprint, in.state, in.notify, clipped(in.reason, 64),
+                         clipped(in.detail, 2000), in.started_by, in.decided_by, static_cast<int64_t>(in.expires_at),
+                         finishedState(in.state)});
+        if (res.empty()) throw ops::Conflict("an offer or link of this vault with that server is open already");
+        return *one(txn, "WHERE id = $1", pqxx::params{res.one_field_ref().as<uint32_t>()});
+    });
+}
+
+std::optional<OpaqueLink> OpaqueLinks::byId(const uint32_t id) {
+    return Transactions::exec("mirror::OpaqueLinks::byId", [&](pqxx::work& txn) {
+        return opaque_link_query::one(txn, "WHERE id = $1", pqxx::params{id});
+    });
+}
+
+std::optional<OpaqueLink> OpaqueLinks::byUid(const std::string& linkUid, const std::string& side) {
+    return Transactions::exec("mirror::OpaqueLinks::byUid", [&](pqxx::work& txn) {
+        return opaque_link_query::one(txn, "WHERE link_uid = $1::uuid AND side = $2", pqxx::params{linkUid, side});
+    });
+}
+
+std::vector<OpaqueLink> OpaqueLinks::list(const std::string& side, const bool openOnly) {
+    return Transactions::exec("mirror::OpaqueLinks::list", [&](pqxx::work& txn) {
+        return opaque_link_query::many(txn,
+                                       "WHERE ($1 = '' OR side = $1) AND (NOT $2 OR finished_at IS NULL) "
+                                       "ORDER BY id DESC LIMIT 500",
+                                       pqxx::params{side, openOnly});
+    });
+}
+
+std::vector<OpaqueLink> OpaqueLinks::forVault(const uint32_t vaultId, const std::string& side) {
+    return Transactions::exec("mirror::OpaqueLinks::forVault", [&](pqxx::work& txn) {
+        return opaque_link_query::many(txn, "WHERE vault_id = $1 AND side = $2 ORDER BY id DESC LIMIT 200",
+                                       pqxx::params{vaultId, side});
+    });
+}
+
+std::optional<OpaqueLink> OpaqueLinks::open(const vh::crypto::id::ObjectUid& vaultUid, const uint32_t peerId,
+                                            const std::string& side) {
+    return Transactions::exec("mirror::OpaqueLinks::open", [&](pqxx::work& txn) {
+        return opaque_link_query::one(txn,
+                                      "WHERE vault_uid = $1::uuid AND peer_id = $2 AND side = $3 "
+                                      "AND finished_at IS NULL",
+                                      pqxx::params{vh::crypto::id::toUuid(vaultUid), peerId, side});
+    });
+}
+
+bool OpaqueLinks::anyOpenAsCore(const uint32_t vaultId) {
+    return Transactions::exec("mirror::OpaqueLinks::anyOpenAsCore", [&](pqxx::work& txn) {
+        return !txn.exec("SELECT 1 FROM opaque_link WHERE vault_id = $1 AND side = 'core' AND finished_at IS NULL "
+                         "LIMIT 1",
+                         pqxx::params{vaultId})
+                    .empty();
+    });
+}
+
+std::vector<OpaqueLink> OpaqueLinks::withWork() {
+    return Transactions::exec("mirror::OpaqueLinks::withWork", [&](pqxx::work& txn) {
+        return opaque_link_query::many(txn, "WHERE (finished_at IS NULL AND state <> 'linked') OR notify ORDER BY id",
+                                       pqxx::params{});
+    });
+}
+
+std::optional<OpaqueLink> OpaqueLinks::transition(const uint32_t id, const std::vector<std::string>& from,
+                                                  const Change& c) {
+    using namespace opaque_link_query;
+    std::string states = "{";
+    for (const auto& s : from) states += (states.size() > 1 ? "," : "") + s;
+    states += "}";
+    return Transactions::exec("mirror::OpaqueLinks::transition", [&](pqxx::work& txn) -> std::optional<OpaqueLink> {
+        const auto res = txn.exec(
+            "UPDATE opaque_link SET state = $3, notify = $4, reason = COALESCE($5, reason), "
+            "  detail = COALESCE($6, detail), decided_by = COALESCE($7, decided_by), vault_id = COALESCE($8, vault_id), "
+            "  updated_at = CURRENT_TIMESTAMP, finished_at = CASE WHEN $9 THEN CURRENT_TIMESTAMP END, "
+            "  linked_at = CASE WHEN $3 = 'linked' THEN COALESCE(linked_at, CURRENT_TIMESTAMP) ELSE linked_at END, "
+            "  attempts = 0, last_error = NULL "
+            "WHERE id = $1 AND state = ANY($2::text[]) RETURNING id",
+            pqxx::params{id, states, c.to, c.notify, clipped(c.reason, 64), clipped(c.detail, 2000), c.decided_by,
+                         c.vault_id, finishedState(c.to)});
+        if (res.empty()) return std::nullopt;
+        return one(txn, "WHERE id = $1", pqxx::params{id});
+    });
+}
+
+bool OpaqueLinks::told(const uint32_t id, const std::string& state) {
+    return Transactions::exec("mirror::OpaqueLinks::told", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE opaque_link SET notify = FALSE, attempts = 0, last_error = NULL, "
+                        "  updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND state = $2 AND notify",
+                        pqxx::params{id, state})
+                   .affected_rows() > 0;
+    });
+}
+
+void OpaqueLinks::noteAttempt(const uint32_t id, const std::string& error) {
+    Transactions::exec("mirror::OpaqueLinks::noteAttempt", [&](pqxx::work& txn) {
+        txn.exec("UPDATE opaque_link SET attempts = attempts + 1, last_error = $2, updated_at = CURRENT_TIMESTAMP "
+                 "WHERE id = $1",
+                 pqxx::params{id, opaque_link_query::clipped(error, 2000)});
+    });
+}
+
+std::size_t OpaqueLinks::dropNotices(const uint32_t peerId) {
+    return Transactions::exec("mirror::OpaqueLinks::dropNotices", [&](pqxx::work& txn) {
+        return static_cast<std::size_t>(
+            txn.exec("UPDATE opaque_link SET notify = FALSE, last_error = 'the link was unlinked before it was told', "
+                     "  updated_at = CURRENT_TIMESTAMP WHERE peer_id = $1 AND notify",
+                     pqxx::params{peerId})
+                .affected_rows());
+    });
+}
+
+std::vector<OpaqueLink> OpaqueLinks::expire() {
+    return Transactions::exec("mirror::OpaqueLinks::expire", [&](pqxx::work& txn) {
+        std::vector<OpaqueLink> out;
+        const auto res = txn.exec(
+            "UPDATE opaque_link SET state = 'expired', notify = TRUE, reason = 'offer_expired', "
+            "  detail = 'nobody answered the offer before it expired', updated_at = CURRENT_TIMESTAMP, "
+            "  finished_at = CURRENT_TIMESTAMP "
+            "WHERE state IN ('offered', 'pending') AND expires_at <= CURRENT_TIMESTAMP RETURNING id");
+        for (const auto row : res)
+            out.push_back(*opaque_link_query::one(txn, "WHERE id = $1", pqxx::params{row[0].as<uint32_t>()}));
+        return out;
+    });
+}
+
+std::size_t OpaqueLinks::sweepFinished(const std::chrono::seconds age) {
+    return Transactions::exec("mirror::OpaqueLinks::sweepFinished", [&](pqxx::work& txn) {
+        return static_cast<std::size_t>(
+            txn.exec("DELETE FROM opaque_link WHERE finished_at IS NOT NULL AND NOT notify "
+                     "  AND finished_at < CURRENT_TIMESTAMP - make_interval(secs => $1::bigint)",
+                     pqxx::params{static_cast<int64_t>(age.count())})
+                .affected_rows());
+    });
+}
+
+}

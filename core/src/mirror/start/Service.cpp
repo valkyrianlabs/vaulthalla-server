@@ -5,6 +5,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
 #include "mirror/leave/Leave.hpp"
+#include "mirror/opaque/Offer.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 
@@ -181,6 +182,8 @@ void Service::tick() {
     offerEveryVault(woken);
     // A vault this server is deleting (its retention window): its mirror is told, and told again after a link-up.
     vh::mirror::leave::syncDeletionNotices();
+    // Opaque copies (#554): the offers and answers still to tell, expiry, unlinked servers.
+    vh::mirror::opaque::Offers::instance().tick();
 }
 
 void Service::step(const Offer& o) {

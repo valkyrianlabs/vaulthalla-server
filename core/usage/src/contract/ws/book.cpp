@@ -18,7 +18,8 @@ std::vector<WsCommandUsage> commands() {
                         detail::pricingCommands(), detail::settingsCommands(), detail::emailCommands(),
                         detail::deviceCommands(), detail::peerCommands(), detail::mirrorCommands(), detail::mirrorFollowCommands(),
                         detail::mirrorLeaveCommands(), detail::mirrorRelinkCommands(), detail::vaultKeyCommands(), detail::auditCommands(),
-                        detail::healthCommands(), detail::lockboxCommands(), detail::opaqueVaultCommands()})
+                        detail::healthCommands(), detail::lockboxCommands(), detail::opaqueVaultCommands(),
+                        detail::opaqueMirrorCommands()})
         all.insert(all.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
 
     std::ranges::sort(all, {}, &WsCommandUsage::command);

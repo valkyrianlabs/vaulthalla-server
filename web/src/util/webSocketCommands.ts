@@ -1113,6 +1113,19 @@ export interface WebSocketCommandMap {
   'mirror.relink.accept': WsContract['mirror.relink.accept']
   'mirror.relink.decline': WsContract['mirror.relink.decline']
   'mirror.relink.approve': WsContract['mirror.relink.approve']
+  // Opaque copies (#554; features/mirrors/opaque): a vault offered to a linked server as ciphertext only. The handshake
+  // only: no data flows yet. Offering is CLI-first; the console lists and answers offers.
+  'mirror.opaque.offer': WsContract['mirror.opaque.offer']
+  'mirror.opaque.cancel': WsContract['mirror.opaque.cancel']
+  'mirror.opaque.get': WsContract['mirror.opaque.get']
+  'mirror.opaque.list': WsContract['mirror.opaque.list']
+  'mirror.opaque.pending': WsContract['mirror.opaque.pending']
+  'mirror.opaque.accept': WsContract['mirror.opaque.accept']
+  'mirror.opaque.decline': WsContract['mirror.opaque.decline']
+  // Between two servers only (mirror/opaque/Wire.hpp's allowlist).
+  'peer.opaque.offer': WsContract['peer.opaque.offer']
+  'peer.opaque.answer': WsContract['peer.opaque.answer']
+  'peer.opaque.cancel': WsContract['peer.opaque.cancel']
   'peer.mirror.offer': WsContract['peer.mirror.offer']
   'peer.mirror.answer': WsContract['peer.mirror.answer']
   'peer.mirror.keys': WsContract['peer.mirror.keys']

@@ -192,6 +192,7 @@ struct LinkService::Connection {
     bool closed{false};
     uint32_t peer_protocol{0};
     std::string peer_version{};
+    std::vector<std::string> peer_features{};
     std::optional<int64_t> rtt_ms{};
     int missed{0};
     bool ping_in_flight{false};
@@ -209,6 +210,7 @@ json toJson(const Health& h) {
             {"peer_protocol", opt(h.peer_protocol)},
             {"peer_version", opt(h.peer_version)},
             {"protocol_compatible", opt(h.protocol_compatible)},
+            {"features", h.connected ? json(h.features) : json(nullptr)},
             {"tls_group", opt(h.tls_group)},
             {"last_error", opt(h.last_error)},
             {"last_error_at", h.last_error_at ? json(static_cast<int64_t>(*h.last_error_at)) : json(nullptr)},
@@ -615,6 +617,7 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
                 conn->hello = true;
                 conn->peer_protocol = hello.value("peer_protocol", 0u);
                 conn->peer_version = hello.value("product_version", "");
+                conn->peer_features = featuresFrom(hello);
             }
             try {
                 db::query::peer::Peers::recordHello(conn->principal->peer_id, conn->peer_protocol, conn->peer_version);
@@ -793,7 +796,29 @@ json LinkService::ownHello() {
     return {{"node_id", protocols::device::endpoints::nodeId()},
             {"name", keys::serverName()},
             {"peer_protocol", kPeerProtocol},
-            {"product_version", VH_VERSION}};
+            {"product_version", VH_VERSION},
+            {"features", ownFeatures()}};
+}
+
+std::vector<std::string> ownFeatures() { return {std::string(kFeatureOpaqueCopy)}; }
+
+std::vector<std::string> featuresFrom(const json& hello) {
+    std::vector<std::string> out;
+    if (!hello.is_object()) return out;
+    const auto it = hello.find("features");
+    if (it == hello.end() || !it->is_array()) return out;
+    for (const auto& f : *it) {
+        if (out.size() >= kMaxPeerFeatures) break;
+        if (!f.is_string()) continue;
+        const auto& name = f.get_ref<const std::string&>();
+        if (name.empty() || name.size() > 32 ||
+            !std::ranges::all_of(name, [](const unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+            }))
+            continue;
+        if (std::ranges::find(out, name) == out.end()) out.push_back(name);
+    }
+    return out;
 }
 
 json LinkService::ownEndpoints() {
@@ -829,6 +854,7 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
             conn->hello = true;
             conn->peer_protocol = protocol;
             conn->peer_version = version;
+            conn->peer_features = featuresFrom(payload);
         }
     }
     if (!conn) throw ops::Conflict("this connection is closing");
@@ -866,6 +892,7 @@ Health LinkService::health(const uint32_t peerId) const {
         h.peer_protocol = c.peer_protocol;
         h.peer_version = c.peer_version;
         h.protocol_compatible = c.peer_protocol == kPeerProtocol;
+        h.features = c.peer_features;
         h.tls_group = c.tls_group;
     } else {
         h.next_attempt_at = st.next_attempt_wall;

@@ -390,6 +390,123 @@ std::shared_ptr<CommandUsage> mirrorAll(const std::weak_ptr<CommandUsage>& paren
     return cmd;
 }
 
+
+// ---- vh mirror opaque ... (#554 slice B+C): offering a vault as an opaque copy; no data flows yet
+
+const auto linkPos = Positional::WithAliases("link", "The offer's or link's number here (vh mirror opaque list) or its uid",
+                                             {"link"}, contract::gen::pattern("{9}"));
+
+const char* const kNoDataYet = " No data flows to an opaque copy yet: an accepted offer leaves an empty opaque vault "
+                               "on the other server.";
+
+std::shared_ptr<CommandUsage> opaqueOffer(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"offer"};
+    cmd->description = std::string("Offer one of this server's vaults to a linked server as an opaque copy: it will "
+                                   "hold the vault's ciphertext, sizes, hashes, display name and this server's node id "
+                                   "and key fingerprint, never its keys, names or paths. Checks first that the vault "
+                                   "can be offered (each refusal says why); a super admin there accepts or declines "
+                                   "(nothing accepts it on its own). --retention: the manifest generations the copy "
+                                   "is asked to keep (default: vaults.opaque.retained_generations, 5). The vault's "
+                                   "owner, super admins, or an admin role with \"Offer vaults as opaque copies\" and "
+                                   "the right to edit the vault and assign its vault roles.") + kNoDataYet;
+    cmd->positionals = {vaultPos};
+    cmd->required = {Option::Single("to", "The linked server to offer it to", "to", "server")};
+    cmd->optional = {Optional::ManyToOne("retention", "Manifest generations the copy keeps (1 to 1000)", {"retention"},
+                                         "count")};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque offer 3 --to vps", "Offer vault 3 to \"vps\" as an opaque copy."},
+                     {"vh mirror opaque offer 3 --to vps --retention 10", "The same, keeping 10 manifest generations."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueCancel(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Destructive;
+    cmd->aliases = {"cancel"};
+    cmd->description = "On the core: end an opaque copy offer the other server has not accepted yet; it goes there too "
+                       "once that server is told. An accepted copy is refused: removing one is not available yet.";
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque cancel 5", "Cancel opaque copy offer 5."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueInfo(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Read;
+    cmd->aliases = {"info", "status", "show"};
+    cmd->description = std::string("Show one vault's opaque copies on this server, its core: every offer and link, "
+                                   "its state and what it states the other server holds.") + kNoDataYet;
+    cmd->positionals = {vaultPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque info 3", "Vault 3's opaque copies."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueList(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Read;
+    cmd->aliases = {"list", "ls"};
+    cmd->description = "List every opaque copy offer and link on this server: the ones it made as a vault's core and "
+                       "the ones linked servers made it, finished ones included. Super admins only.";
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque list", "Opaque copy offers and links."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaquePending(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Read;
+    cmd->aliases = {"pending", "offers"};
+    cmd->description = "List the opaque copies linked servers offer this server that wait for a super admin: who "
+                       "offers it, its display name, size and the boundary it states. Super admins only.";
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque pending", "Opaque copy offers waiting here."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueAccept(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"accept"};
+    cmd->description = std::string("Accept an opaque copy offer: checked again (the key fingerprint against the key "
+                                   "pinned when the servers were linked, the vault's uid, space), then an empty opaque "
+                                   "vault is created here for the other server. This server holds ciphertext only, no "
+                                   "keys. Super admins only.") + kNoDataYet;
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque accept 5", "Accept opaque copy offer 5."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueDecline(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"decline"};
+    cmd->description = "Decline an opaque copy offer; the other server is told. Super admins only.";
+    cmd->positionals = {linkPos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque decline 5", "Decline opaque copy offer 5."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->aliases = {"opaque"};
+    cmd->description = std::string("Opaque copies: a linked server holds one of this server's vaults as ciphertext "
+                                   "only, with no keys, names or paths. This server stays the vault's key owner.") +
+                       kNoDataYet;
+    cmd->examples = {{"vh mirror opaque offer <vault> --to <server>", "On the key owner: offer a vault."},
+                     {"vh mirror opaque pending", "On the other server: offers waiting."},
+                     {"vh mirror opaque accept <link>", "Accept one."}};
+    cmd->subcommands = {opaqueOffer(cmd->weak_from_this()),  opaqueCancel(cmd->weak_from_this()),
+                        opaqueInfo(cmd->weak_from_this()),   opaqueList(cmd->weak_from_this()),
+                        opaquePending(cmd->weak_from_this()), opaqueAccept(cmd->weak_from_this()),
+                        opaqueDecline(cmd->weak_from_this())};
+    return cmd;
+}
 }
 
 std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
@@ -407,7 +524,7 @@ std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
                          retry(root->weak_from_this()), save(root->weak_from_this()), detach(root->weak_from_this()),
                          versions(root->weak_from_this()), resync(root->weak_from_this()),
                          switchCore(root->weak_from_this()), takeover(root->weak_from_this()),
-                         relink(root->weak_from_this())};
+                         relink(root->weak_from_this()), opaque(root->weak_from_this())};
     root->examples = {
         {"vh mirror add <vault> --to <server>", "On the core: offer a vault."},
         {"vh mirror pending", "On the other server: offers waiting."},
