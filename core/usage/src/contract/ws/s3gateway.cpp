@@ -494,7 +494,6 @@ std::vector<WsCommandUsage> s3GatewayCommands() {
              .desc("Default enforce (warning / enforced accepted)."),
          str("currency").opt().nullable().desc("Default USD."), str("max_run_cost").opt().nullable(),
          str("max_daily_cost").opt().nullable(), str("max_monthly_cost").opt().nullable(),
-         boolean("require_verified_catalog").opt().desc("Default true."),
          boolean("allow_stale_catalog").opt().desc("Default false."),
          uinteger("max_catalog_age_seconds").opt().nullable().desc("Default 43200.")},
         {object("policy", "PriceBudgetPolicy")}));

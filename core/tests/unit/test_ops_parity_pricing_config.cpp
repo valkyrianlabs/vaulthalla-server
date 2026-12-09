@@ -142,6 +142,26 @@ TEST_F(PricingConfigParityTest, VaultBudgetsNeedVaultEditOnBothSurfaces) {
     EXPECT_FALSE(hasVaultPolicy(vault->id));
 }
 
+// #565: a policy can no longer opt out of a verified catalog. The CLI refuses the old flag as an unknown option; a ws
+// client that still sends the field has it ignored, and no policy carries it.
+TEST_F(PricingConfigParityTest, TheVerifiedCatalogOptOutIsGoneFromBothSurfaces) {
+    const auto owner = seedUser("pc_verified");
+    const auto vault = s3VaultFor(owner);
+    const auto id = std::to_string(vault->id);
+    EXPECT_NE(cli("pricing budget set-vault " + id + " --max-monthly 5.00 --no-require-verified-catalog", superUser), 0);
+    EXPECT_FALSE(hasVaultPolicy(vault->id)) << "the refused command saved a policy";
+
+    json saved;
+    ASSERT_TRUE(wsOk([&] {
+        saved = protocols::ws::handler::Pricing::policyUpsert(
+            json{{"scope", "vault"}, {"vault_id", vault->id}, {"max_monthly_cost", "5.00"}, {"require_verified_catalog", false}},
+            ws(superUser));
+    }));
+    ASSERT_TRUE(saved.contains("policy")) << saved.dump();
+    EXPECT_FALSE(saved.at("policy").contains("require_verified_catalog")) << saved.dump();
+    EXPECT_TRUE(hasVaultPolicy(vault->id));
+}
+
 TEST_F(PricingConfigParityTest, BudgetTargetsAreValidatedOnBothSurfaces) {
     const auto local = ops::vaults::create(superUser, {.name = "pc_local_" + pcTag(), .type = vault::model::VaultType::Local});
     EXPECT_FALSE(wsOk([&] {

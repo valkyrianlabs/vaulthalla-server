@@ -51,7 +51,6 @@ vh::ops::pricing::PolicySpec specFromOptions(const CommandCall& call, const Pric
     vh::ops::pricing::PolicySpec spec{.scope = scope, .mode = optVal(call, "mode"), .currency = optVal(call, "currency"),
                                       .max_run_cost = optVal(call, "max-run"), .max_daily_cost = optVal(call, "max-daily"),
                                       .max_monthly_cost = optVal(call, "max-monthly"),
-                                      .require_verified_catalog = !hasFlag(call, "no-require-verified-catalog"),
                                       .allow_stale_catalog = hasFlag(call, "allow-stale-catalog")};
     if (const auto age = optVal(call, "max-catalog-age")) {
         const auto parsed = parseUInt(*age);
@@ -75,7 +74,6 @@ std::string renderPolicies(const std::vector<PriceBudgetPolicy>& policies) {
         {"Run", Align::Right, 1, 14, false, false},
         {"Daily", Align::Right, 1, 14, false, false},
         {"Monthly", Align::Right, 1, 14, false, false},
-        {"Verified", Align::Left, 3, 8, false, false},
         {"Stale", Align::Left, 3, 6, false, false},
         {"Active", Align::Left, 3, 6, false, false}
     });
@@ -91,7 +89,6 @@ std::string renderPolicies(const std::vector<PriceBudgetPolicy>& policies) {
             valueOrDash(policy.max_run_cost),
             valueOrDash(policy.max_daily_cost),
             valueOrDash(policy.max_monthly_cost),
-            boolText(policy.require_verified_catalog),
             policy.allow_stale_catalog ? "allow" : "deny",
             boolText(policy.is_active)
         });

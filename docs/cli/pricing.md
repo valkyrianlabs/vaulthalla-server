@@ -104,7 +104,6 @@ again.
 | `--max-monthly` |  | `amount` |  | Maximum monthly budget-safe S3 cost. |
 | `--max-catalog-age` |  | `seconds` |  | Maximum stale catalog age in seconds. |
 | `--allow-stale-catalog` |  | `flag` |  | Allow stale verified pricing catalog cache. |
-| `--no-require-verified-catalog` |  | `flag` |  | Do not require a strictly verified pricing catalog. |
 
 ### `vh pricing budget set-provider`
 
@@ -120,7 +119,6 @@ again.
 | `--max-monthly` |  | `amount` |  | Maximum monthly budget-safe S3 cost. |
 | `--max-catalog-age` |  | `seconds` |  | Maximum stale catalog age in seconds. |
 | `--allow-stale-catalog` |  | `flag` |  | Allow stale verified pricing catalog cache. |
-| `--no-require-verified-catalog` |  | `flag` |  | Do not require a strictly verified pricing catalog. |
 
 ### `vh pricing budget set-vault`
 
@@ -136,7 +134,6 @@ again.
 | `--max-monthly` |  | `amount` |  | Maximum monthly budget-safe S3 cost. |
 | `--max-catalog-age` |  | `seconds` |  | Maximum stale catalog age in seconds. |
 | `--allow-stale-catalog` |  | `flag` |  | Allow stale verified pricing catalog cache. |
-| `--no-require-verified-catalog` |  | `flag` |  | Do not require a strictly verified pricing catalog. |
 
 ### `vh pricing budget disable-global`
 
