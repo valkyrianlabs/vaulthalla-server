@@ -153,7 +153,7 @@ test('a copy behind shows its next attempt and last error; a failed one waits on
 })
 
 test('the copy states the boundary, that the key owner publishes, and that no history is sent', () => {
-  assert.match(C.boundary, /never gets the vault’s keys, file names or paths/)
+  assert.match(C.boundary, /never gets the vault’s keys in any form it can use, its file names or paths/)
   assert.match(C.description, /publishes the vault’s encrypted files and manifest to it, and again after every change/)
   assert.match(C.acceptBody('vps'), /vps publishes to it/)
   assert.match(C.history, /Version and snapshot history are not included/)

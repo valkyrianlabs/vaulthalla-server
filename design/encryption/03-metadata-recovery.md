@@ -17,9 +17,9 @@ and `kev1`.
 - **D1 (#344):** on a fresh node, a key version is canonical only when its original-node attestation verifies
   against the original public key pinned in customer-held recovery material; otherwise explicit salvage and
   re-encryption. A fresh server's self-attestation never proves old provenance (§6.2).
-- **D2 (#344):** customer-held recovery recipients are mandatory for managed storage and sealed vaults before
-  creation or writes; recommended but optional for self-hosted BYOS when an independently verified key export gives
-  a viable recovery path (§5.5).
+- **D2 (#344):** customer-held recovery recipients are mandatory for managed storage before creation or writes (D2
+  named sealed vaults too, a design since superseded: spec 04); recommended but optional for self-hosted BYOS when an
+  independently verified key export gives a viable recovery path (§5.5).
 - **D2 amendment (product owner, 2026-11-12; managed storage plan revision 4 §3.1 item 3):** for managed storage
   the requirement is met by the account recovery key the server pinned, added as the default recipient
   automatically; the creation request no longer carries a public key. Managed vaults are created local and attached
@@ -298,7 +298,7 @@ account, payment, registration or VL infrastructure.
 |---|---|---|---|
 | 0 | 8 | magic | `89 56 48 4B 0D 0A 1A 0A` (`\x89VHK\r\n\x1a\n`) |
 | 8 | 2 | version | `1` |
-| 10 | 2 | suite | `1` X25519 + HKDF-SHA-256 + AES-256-GCM (recovery recipients); `2` P-256 ECDH + HKDF-SHA-256 + AES-256-GCM (device grants, spec 04: Secure Enclave keys are P-256) |
+| 10 | 2 | suite | `1` X25519 + HKDF-SHA-256 + AES-256-GCM (recovery recipients); `2` P-256 ECDH + HKDF-SHA-256 + AES-256-GCM (device grants: P-256 so that a Secure Enclave key can be a recipient; nothing in this repository writes it) |
 | 12 | 1 | purpose | registry: `1` = a whole vault key version (32 bytes); `2`-`255` reserved (e.g. a threshold share, whose payload a future spec defines) |
 | 13 | 1 | recipient_class | registry: `0` = customer-controlled (recovery recipients and owner devices: every envelope this design writes); `1`-`255` reserved for separately authorized classes (e.g. custodian, threshold participant) |
 | 14 | 2 | reserved | `0` |
@@ -338,7 +338,8 @@ server. One kit can serve many vaults.
 - `recovery_seed` is 16 random bytes, written as its 26-symbol base32 form plus one check symbol
   `alphabet[SHA-256(seed)[0] >> 3]` (27 symbols; display grouping is cosmetic). It derives the keys:
   `PRK = HKDF-Extract(salt = "vh.recovery.v1", IKM = seed)`, X25519 recipient key `HKDF-Expand(PRK, "x25519", 32)`,
-  Ed25519 signing seed `HKDF-Expand(PRK, "ed25519", 32)` (used by sealed vaults, spec 04 §4). Vectors:
+  Ed25519 signing seed `HKDF-Expand(PRK, "ed25519", 32)` (the account recovery key signs its statements with it,
+  `design/cloud/key-manager.md`). Vectors:
   `recovery_seed`. The public key is enrolled on the vault (`vh vault keys recipient add <vault> --public-key …`,
   or from Desktop over the paired connection, `vault.keys.recipients.add`, step-up per #325).
 - `attestation_public_keys` pin the original node's attestation keys (`key_attestation_keys`), so a restore can
@@ -360,7 +361,6 @@ server. One kit can serve many vaults.
 | Vault | Rule | Enforced at |
 |---|---|---|
 | Managed storage (VL-managed B2), any server vault | **Amended 2026-11-12** (product owner, managed storage plan revision 4 §3.1 item 3). A managed vault starts as a local vault and becomes managed when the attach to its bucket reaches `done` (`design/cloud/managed-remotes.md`, `design/storage/attach-remote.md`). Nothing but envelopes and the layout hint is written to a managed bucket, and no vault becomes managed, until a customer-class recipient covers every key version the vault uses. The default recipient is the account recovery key this server pinned after a person confirmed its fingerprint (`design/cloud/key-manager.md`), added by the server at the attach, so no request carries a public key; without a confirmed pin the vault waits (`account_key_unconfirmed`) unless another customer recipient covers it. Removing the last recipient of a managed vault is refused | the attach (`attach-remote.md` precondition 6, re-checked at cutover), the sync pass of a managed vault (no upload without a covering recipient: `recovery_recipient_required`), recipient removal |
-| Sealed vault (spec 04) | the genesis entry must name a recovery recipient; the server refuses a genesis without one and writes before the genesis | sealed vault creation, chain append |
 | Self-hosted BYOS, `encrypt_upstream=true` | recommended, optional. Without a recipient, the vault must have a **verified export** covering every needed version (`vault.keys.status`: current `exported_version`, a Desktop confirmation with a matching key check, and no `missing_versions`); otherwise status and health report `recovery_material_missing` (degraded, never hidden) and the console shows the recommendation prominently. A rotation makes an export stale, which returns the vault to `recovery_material_missing` until re-exported. | status, health, console |
 | Local vaults, `transparent` vaults | the existing export guidance | — |
 
@@ -401,7 +401,6 @@ threshold participants) without a destructive change to VHF1, KEV1 or the manife
 | VHF1 objects | content keys are independent of who can unwrap them | none |
 | KEV1 | `recipient_class` (byte 13) names the class and `purpose` (byte 12) the payload type, both inside the authenticated prefix; a new suite can be added for a custodian's key type | every envelope written now has class `0` and purpose `1` and stays byte-identical (vectors unchanged); v1 readers reject (and a restore skips, without failing) classes and purposes they don't know: vectors `reserved_recipient_class`, `reserved_purpose_threshold_share` |
 | Manifest root | `recovery_policy` is versioned (`v`); each recipient is an **independently revocable grant** (`grant_id`, `class`, `authorized_by`, `revoked_at`); `threshold` is reserved (`null`); readers ignore unknown members and never use a grant of an unknown class to decrypt | none |
-| Sealed vault chain (spec 04 §5) | a future op (e.g. a custodial grant) would be a new `op` signed by an owner device, never by the server | none |
 
 Revocation of a grant stops new envelopes for it. It does not revoke access the recipient already had: an envelope
 it received keeps unwrapping the versions it covers, so a revocation is followed by a key rotation (and, where the
@@ -627,9 +626,9 @@ verification (spec 01 §6.3) is the same code.
 
 ### 6.5 Amendment (2026-11-17): a Mac as a key version's origin
 
-Vaulthalla Desktop keeps Desktop-only vaults with no server (vaulthalla-desktop `docs/desktop-vaults.md`). Until now a
-Mac attested nothing, so a server taking such a vault over (`vh vault recover --from-cloud`) found every version
-`unattested` and could only salvage. Decision (maintainer, 2026-11-17): **a Mac signs for the key versions it creates
+Vaulthalla Desktop keeps Desktop-held vaults (formerly "Desktop-only vaults") with no server (vaulthalla-desktop
+`docs/desktop-vaults.md`). Until now a Mac attested nothing, so a server taking such a vault over (`vh vault recover
+--from-cloud`) found every version `unattested` and could only salvage. Decision (maintainer, 2026-11-17): **a Mac signs for the key versions it creates
 the way a server does**, and the server proves a Mac-origin version exactly as it proves a server-origin one.
 
 **What a restore proves for a version today (unchanged).** With the bytes K of version v and a per-version origin
@@ -646,7 +645,7 @@ the way a server does**, and the server proves a Mac-origin version exactly as i
 | Field | Server | Mac |
 | --- | --- | --- |
 | N, node id | `device_node.node_id`, a UUID string (36 characters, hyphens) | the Mac's Vaulthalla Cloud installation id: 26 lower-case Crockford base32 symbols, no hyphen. The two forms can't be equal, so no Mac origin is ever a server's. |
-| I, vault id | the vault's local serial (1 to 2^31 - 1) | **derived from the vault uid**: `1 + (UInt32BE(uid[0..3]) mod (2^31 - 1))`, the same range. A Desktop-only vault has no local number; this one is a function of the vault itself (anyone holding the uid recomputes it, nothing new is stored), and it fits every existing field (the key check's decimal, the attestation's UInt64BE, the server's 32-bit vault ids). Two of a Mac's vaults may share an I (chance 2^-31); that proves nothing about either, because kc is keyed by each vault's own key. |
+| I, vault id | the vault's local serial (1 to 2^31 - 1) | **derived from the vault uid**: `1 + (UInt32BE(uid[0..3]) mod (2^31 - 1))`, the same range. A Desktop-held vault has no local number; this one is a function of the vault itself (anyone holding the uid recomputes it, nothing new is stored), and it fits every existing field (the key check's decimal, the attestation's UInt64BE, the server's 32-bit vault ids). Two of a Mac's vaults may share an I (chance 2^-31); that proves nothing about either, because kc is keyed by each vault's own key. |
 | signing key | Ed25519 from a TPM-sealed 32-byte seed (`KeyProvider "key_attest"`), id `key_attestation_keys.id` | Ed25519 from a 32-byte seed in the Mac's **app-only** keychain group (`<TEAM>.sh.vaulthalla.app.account`), this device only, never the group the Finder extension shares; the Secure Enclave can't hold it (it signs only P-256, and the format is Ed25519). Id: `1 + (UInt32BE(SHA-256(public key)[0..3]) mod (2^31 - 1))`, so it needs no counter; every attestation carries its public key. |
 
 A vault placed on another Mac (or adopted from a server) keeps every recorded origin: the versions the first Mac made
@@ -664,11 +663,11 @@ and call it; nothing here re-implements them.
 without an attestation, or with one that doesn't verify over its N, I, v and kc under a pinned key, is still unproven
 and the restore still stops with `salvage_required`.
 
-### 6.3 Sealed vaults
+### 6.3 Opaque copies
 
-Spec 04's manifest is written by devices under the vault content key; the same restore reads it with the sealed
-vault's recovery recipient. The new instance never holds the content key: the restore rebuilds the opaque
-namespace (uids, sizes, encrypted names) and a device holding the recovery seed rejoins (spec 04 §6).
+A vault with an opaque copy on a linked server (spec 04) can also be restored by this procedure from the copy, over the
+link or from its dump: the copy's chosen generation stands in for the bucket's root, its segments and envelopes for the
+bucket's, and the planner, D1 proofs and salvage rule run unchanged (`.claude/context/opaque-mirror.md`, "Recovery").
 
 ## 7. Catastrophic restore drill
 

@@ -803,7 +803,8 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     out += fmt::format("  key owner: node {}, key fingerprint {}\n", l.owner_node_id, l.owner_key_fingerprint);
     if (l.state == "pending")
         out += fmt::format("  it would hold ciphertext, sizes, hashes, the display name and the key owner's node id and "
-                           "key fingerprint; never keys, names or paths. vh mirror opaque accept {} | decline {}\n",
+                           "key fingerprint, and no usable keys, names or paths. vh mirror opaque accept {} | "
+                           "decline {}\n",
                            l.id, l.id);
     else if (l.state == "offered")
         out += "  waiting for a super admin there" + std::string(l.notify ? " (not told yet)" : "") + "\n";

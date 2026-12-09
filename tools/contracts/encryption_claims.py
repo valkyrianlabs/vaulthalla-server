@@ -4,12 +4,14 @@ Binding spec: `design/encryption/05-claims-and-custody.md` §1, §3.1, §6 and �
 deployment model, vault type and recovery tier, and only says what is true today: new `encrypt_upstream=true` vaults are
 `opaque_v1` ("opaquely named" objects, #371) while older ones stay `path_v0` (file and folder names visible to the
 storage provider) until WS1-c, no text calls a vault provider-blind, nothing restores a vault from the bucket alone
-(a restore needs the customer's recovery kit or export), sealed vaults don't exist yet, and Vaulthalla Cloud
-Assisted and Custodial Recovery (Tiers B and C) are planned and not implemented.
+(a restore needs the customer's recovery kit or export), no vault is called end-to-end encrypted or zero-knowledge (the
+sealed-vault design those claims were for was superseded by the opaque vault design, spec 04, whose terms #555
+settled; Desktop-held vaults get no claim until they ship), an opaque copy holds no *usable* keys (it holds the recovery
+envelopes), and Vaulthalla Cloud Assisted and Custodial Recovery (Tiers B and C) are planned and not implemented.
 
 The lint scans `docs/` (pages and `stack.toml`), `README.md` and the console sources (`web/src`). A rule matches a
 disallowed phrase; the match is accepted only when its scope carries one of the rule's approved qualifiers (for
-example "sealed vault" next to "end-to-end encrypted", or a negation such as "not provider-blind"). The scope is the
+example "opaquely named" next to "the provider only sees", or a negation such as "not provider-blind"). The scope is the
 paragraph in Markdown and TOML, and the line with its neighbours in source code, so wrapped sentences still count.
 
 Run it directly for a report: `python3 tools/contracts/encryption_claims.py [paths...]`.
@@ -33,6 +35,10 @@ _I = re.IGNORECASE
 
 # Qualifiers shared by several rules.
 SEALED = r"\bsealed[- ]vaults?\b"
+# The terms that replaced it say why it may still be named: a test or a note that the term is gone.
+RETIRED = r"\b(superseded|retired|replaced)\b"
+# A statement about keys held that says which: the copy holds wrapped recovery envelopes, so never just "no keys".
+USABLE = r"\busable\b|\bin any form (it|they) can use\b|\bthat (it|they) can use\b"
 NEGATED = r"\b(not|isn't|aren't|wasn't|never|no|nor|neither|without|cannot|can't|doesn't|don't)\b"
 PLANNED = r"\b(planned|not (yet )?(implemented|available|offered)|isn't (yet )?(implemented|available|offered)|future)\b"
 # A sentence about where storage prices come from (#547: Vaulthalla Cloud's signed price catalog is a pricing source the
@@ -86,22 +92,19 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "zero-knowledge",
         _rx(r"\bzero[- ]knowledge\b|\bzero[- ]access\b"),
-        '"zero-knowledge" is allowed only for sealed vaults and only with the metadata sentence '
-        '("The server still sees file sizes, counts and activity times.")',
-        allow_if=(_rx(SEALED + r"[\s\S]*still sees file sizes|still sees file sizes[\s\S]*" + SEALED),),
+        '"zero-knowledge" describes no vault Vaulthalla ships, and never an opaque copy (spec 04, spec 05 §6)',
     ),
     Rule(
         "end-to-end",
         _rx(r"\bend[- ]to[- ]end[- ]encrypt\w*|\bE2EE\b"),
-        '"end-to-end encrypted" describes sealed vaults only, never server vaults (spec 05 §6)',
-        allow_if=(_rx(SEALED),),
+        '"end-to-end encrypted" describes no vault until managed storage launches (spec 05 §6, §8); never server '
+        "vaults, opaque copies or Desktop-held vaults before their claims are approved",
     ),
     Rule(
         "blindness",
         _rx(r"\b(provider|operator)[- ]blind\b"),
         "no vault is provider-blind or operator-blind today (`path_v0` names are visible to the provider; spec 05 §3); "
         "never operator-blind while Valkyrian Labs could recover plaintext",
-        allow_if=(_rx(SEALED),),
         allow_in_sentence=(_rx(NEGATED + r"\s+(\w+\s+){0,2}(provider|operator)[- ]blind"),),
     ),
     Rule(
@@ -111,7 +114,7 @@ RULES: tuple[Rule, ...] = (
             r"|\bknows nothing about your\b"
         ),
         "`path_v0` objects keep their names: the provider sees file and folder names (spec 05 §6)",
-        allow_if=(_rx(r"\bopaquely named\b"), _rx(SEALED)),
+        allow_if=(_rx(r"\bopaquely named\b"),),
     ),
     Rule(
         "nobody-can-read",
@@ -122,8 +125,7 @@ RULES: tuple[Rule, ...] = (
             r"|\bneither we nor\b"
             r"|\bonly you can (decrypt|read|access)\b"
         ),
-        "whoever runs the daemon holds live vault keys (spec 05 §1): only sealed vaults may say nobody else can read",
-        allow_if=(_rx(SEALED),),
+        "whoever runs the daemon holds live vault keys (spec 05 §1): no vault may say nobody else can read it",
     ),
     Rule(
         "encrypted-storage",
@@ -133,15 +135,28 @@ RULES: tuple[Rule, ...] = (
         # A sentence about losing access to encrypted data ("never leave encrypted storage inaccessible") is no claim.
         allow_if=(
             _rx(NAME_CAVEAT),
-            _rx(SEALED),
             _rx(r"\bencrypted storage\b[^.]{0,40}\b(inaccessible|undecryptable|unreadable)\b"),
         ),
     ),
     Rule(
-        "sealed-overclaim",
+        "metadata-overclaim",
         _rx(r"\banonymous\b|\bmetadata[- ]free\b"),
-        'sealed vaults are never "anonymous" or "metadata-free" (spec 05 §6)',
-        context=_rx(SEALED + r"|\bend[- ]to[- ]end[- ]encrypt|\bE2EE\b|\bzero[- ]knowledge\b"),
+        'encrypted vaults and opaque copies are never "anonymous" or "metadata-free": sizes, counts and timing show '
+        "(spec 05 §6)",
+        context=_rx(r"\bopaque (cop(y|ies)|vaults?)\b|\bend[- ]to[- ]end[- ]encrypt|\bE2EE\b|\bzero[- ]knowledge\b"),
+    ),
+    Rule(
+        "retired-term",
+        _rx(SEALED),
+        '"sealed vault" is retired (#555): say "opaque vault" or "opaque copy" for a vault held as ciphertext only, '
+        '"Desktop-held vault" for one whose keys Vaulthalla Desktop owns (spec 04 §2)',
+        allow_if=(_rx(RETIRED),),
+    ),
+    Rule(
+        "keys-held",
+        _rx(r"\b(holds?|has|have|with|keeps?) no keys\b|\bno keys, (file )?names\b"),
+        'an opaque copy holds the recovery envelopes: say it holds "no usable keys", never "no keys" (spec 05 §6)',
+        allow_in_sentence=(_rx(USABLE),),
     ),
     Rule(
         "compliance",

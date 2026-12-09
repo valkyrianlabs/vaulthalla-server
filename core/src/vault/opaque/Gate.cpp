@@ -40,7 +40,7 @@ void publish(std::set<uint32_t> next) {
 Refused::Refused(const uint32_t vaultId, const std::string_view operation)
     : vh::ops::Refused(std::string(kCode),
                        fmt::format("vault {} is an opaque vault: this node holds its ciphertext only, without "
-                                   "its keys, and can't {}", vaultId, operation)),
+                                   "usable keys, and can't {}", vaultId, operation)),
       vault_id(vaultId) {
     opaque_gate_detail::raisedOnThisThread = vaultId;
 }

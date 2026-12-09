@@ -62,6 +62,15 @@ class DisallowedPhraseTests(unittest.TestCase):
         "Sign up at vaulthalla.cloud for key escrow.": "cloud-recovery",
         "Your account includes custody of your keys.": "custody-tie",
         "Subscribing to managed B2 enrolls you in key recovery.": "custody-tie",
+        # The sealed-vault design is superseded (spec 04, #555): its claims and its name are allowed nowhere.
+        "Sealed vaults are zero-knowledge. The server still sees file sizes, counts and activity times.": "zero-knowledge",
+        "In a sealed vault, files are end-to-end encrypted.": "end-to-end",
+        "Sealed vaults are planned.": "retired-term",
+        "Keep a sealed-vault copy on another server.": "retired-term",
+        # Opaque copies hold the recovery envelopes (spec 05 §6): never just "no keys".
+        "The server that holds the copy holds no keys.": "keys-held",
+        "A linked server holds a vault as ciphertext only: no keys, names or paths.": "keys-held",
+        "Opaque copies are anonymous and metadata-free.": "metadata-overclaim",
     }
 
     def test_every_disallowed_sample_fails_with_its_rule(self) -> None:
@@ -92,10 +101,12 @@ class AllowedWordingTests(unittest.TestCase):
         # §6 `opaque_v1`.
         "Your storage provider only ever sees encrypted, opaquely named objects. It can't see your file names, folders "
         "or contents. It can see how many objects you store, their sizes and when they change.",
-        # §6 sealed vaults and the only allowed "zero-knowledge".
-        "End-to-end encrypted: files and names are encrypted on your devices. In a sealed vault the server and storage "
-        "hold only ciphertext and wrapped keys, so neither we nor your provider can read them.",
-        "Sealed vaults are zero-knowledge. The server still sees file sizes, counts and activity times.",
+        # §6 opaque copies.
+        "The server that holds an opaque copy stores your vault's encrypted files, its encrypted manifest and its "
+        "recovery envelopes, and no usable keys. It can't read your file names, folders or contents. It can see that "
+        "the vault exists and its display name, its total size and object counts, each object's size, that a file "
+        "changed, key version numbers and when changes happen.",
+        "It never gets the vault's keys in any form it can use, its file names or paths.",
         # Negations and qualifiers.
         "`path_v0` vaults are not provider-blind: names are visible to the provider.",
         "Restoring a vault from its encrypted files alone, after the database is lost, is not possible.",
@@ -123,8 +134,8 @@ class AllowedWordingTests(unittest.TestCase):
                 self.assertEqual(claims.check_text(text), [])
 
     def test_a_qualifier_in_another_paragraph_does_not_count(self) -> None:
-        text = "Sealed vaults are planned.\n\nYour files are end-to-end encrypted.\n"
-        self.assertEqual(rule_ids(text), ["end-to-end"])
+        text = "New vaults use opaquely named objects.\n\nThe bucket only ever sees ciphertext.\n"
+        self.assertEqual(rule_ids(text), ["provider-sees-nothing"])
 
     def test_vaulthalla_cloud_as_a_price_source_is_not_a_recovery_claim(self) -> None:
         self.assertEqual(rule_ids("Vaulthalla Cloud's signed price catalog is an additional source."), [])
@@ -135,15 +146,20 @@ class AllowedWordingTests(unittest.TestCase):
 
     def test_a_negation_or_planned_in_another_sentence_does_not_count(self) -> None:
         self.assertEqual(
-            rule_ids("Vaulthalla Cloud Assisted Recovery is available today. Sealed vaults are planned."),
+            rule_ids("Vaulthalla Cloud Assisted Recovery is available today. Tier C is planned."),
             ["cloud-recovery"],
         )
         self.assertEqual(rule_ids("Valkyrian Labs can recover your data. No account needed."), ["vl-recovers"])
         self.assertEqual(rule_ids("Never lose a file. Vaults are provider-blind."), ["blindness"])
 
-    def test_sealed_overclaims_apply_only_in_sealed_context(self) -> None:
+    def test_metadata_overclaims_apply_only_in_an_encryption_context(self) -> None:
         self.assertEqual(rule_ids("Anonymous links are enabled."), [])
-        self.assertIn("sealed-overclaim", rule_ids("Sealed vaults are anonymous and metadata-free."))
+        self.assertIn("metadata-overclaim", rule_ids("An opaque vault is anonymous."))
+
+    def test_the_retired_term_may_be_named_only_as_retired(self) -> None:
+        line = "  for (const s of allCopy()) assert.doesNotMatch(s, /sealed vault/i, 'the superseded term')\n"
+        self.assertEqual(rule_ids(line, prose=False), [])
+        self.assertEqual(rule_ids("The sealed-vault design was superseded by opaque vaults."), [])
 
 
 class SeededViolationTests(unittest.TestCase):

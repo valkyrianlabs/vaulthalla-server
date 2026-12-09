@@ -8,8 +8,8 @@
 #include <vector>
 
 // What a person on the node that hosts an opaque vault may do with it (#553; .claude/context/opaque-vaults.md): read
-// its read-outs and dump it. Nothing else: its contents are ciphertext this node has no keys for, and every other
-// surface refuses it (vault/opaque/Gate.hpp). The key owner's instructions are not here: they come from whoever
+// its read-outs and dump it. Nothing else: its contents are ciphertext this node has no usable keys for, and every
+// other surface refuses it (vault/opaque/Gate.hpp). The key owner's instructions are not here: they come from whoever
 // authenticated the owner (vault/opaque/Store.hpp). Callers: `vh vault opaque list | info | dump` and ws
 // vault.opaque.list | get (no ws dump: the archive leaves this host only through the CLI's transfer frames).
 //

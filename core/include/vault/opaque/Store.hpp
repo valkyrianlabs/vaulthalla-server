@@ -22,9 +22,9 @@
 // each names the caller's node id and is refused unless it is the vault's recorded key owner. The read-outs and the dump are for this node's super admins (ops/OpaqueVaults.hpp: `vh vault
 // opaque`, ws vault.opaque.*).
 //
-// This node performs no encryption or decryption and holds no keys: it stores ciphertext and checks its BLAKE2b-256
-// (crypto::hash::blake2bFd, the content hash the opaque layout records for sealed bytes) and size. Bytes live in the
-// vault's backing directory, `<backing root>/<vault.mount_point>/`:
+// This node performs no encryption or decryption and holds no usable keys: it stores ciphertext and checks its
+// BLAKE2b-256 (crypto::hash::blake2bFd, the content hash the opaque layout records for sealed bytes) and size. Bytes
+// live in the vault's backing directory, `<backing root>/<vault.mount_point>/`:
 //   objects/<object id, base32>     one file per object, written once (O_EXCL), never changed
 //   manifests/<generation>          one file per manifest generation, written once
 //   .staging/                       bytes being received, renamed into place once verified
@@ -81,9 +81,9 @@ struct Create {
     KeyOwner owner{};
     uint32_t retention{};         // how many manifest generations the owner wants kept (kMinRetention..kMaxRetention)
 };
-// Records the vault (no keys, no tree, no engine) and publishes it to the gate; it keeps the smaller of the owner's
-// retention and this node's ceiling. Invalid for a bad field, Rejected kVaultUidTaken when this node has a vault with
-// that uid already.
+// Records the vault (no usable keys, no tree, no engine) and publishes it to the gate; it keeps the smaller of the
+// owner's retention and this node's ceiling. Invalid for a bad field, Rejected kVaultUidTaken when this node has a
+// vault with that uid already.
 Record create(const Create& request);
 
 struct PutObject {

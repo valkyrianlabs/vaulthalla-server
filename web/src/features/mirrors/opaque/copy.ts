@@ -1,20 +1,20 @@
 // Every sentence of the console's opaque copies (#554): a vault offered to a linked server, which holds it as
-// ciphertext only. In one place so the working term "opaque copy" can be renamed in one pass (#555) and model.test.ts
-// can hold it to what is built: the offer handshake and publishing (in the background after changes, and sync now; no
-// version or snapshot history), offering, ending and removing a copy. Recovering from a copy is the command line's
-// (the server refuses a browser). Pure (no React).
+// ciphertext only, in the terms settled by #555 (design/encryption/04-opaque-vaults.md §2). In one place so
+// model.test.ts can hold it to what is built: the offer handshake and publishing (in the background after changes, and
+// sync now; no version or snapshot history), offering, ending and removing a copy. Recovering from a copy is the
+// command line's (the server refuses a browser). Pure (no React).
 import { OPAQUE_OFFER_LABEL } from './links.ts'
 
 export const OPAQUE_MIRROR_COPY = {
   title: 'Opaque copies',
   description:
-    'A linked server holds a vault as ciphertext only: no keys, names or paths. The vault’s key owner offers it; a super admin on the other server accepts; the key owner then publishes the vault’s encrypted files and manifest to it, and again after every change.',
+    'A linked server holds a vault as ciphertext only: no usable keys, names or paths. The vault’s key owner offers it; a super admin on the other server accepts; the key owner then publishes the vault’s encrypted files and manifest to it, and again after every change.',
   pendingTitle: 'Opaque copies offered to this server',
   pendingDescription: 'A linked server asks this server to hold one of its vaults as ciphertext only. Nothing is accepted on its own.',
   linksTitle: 'Offers and links',
 
   boundary:
-    'This server would hold its ciphertext, sizes, hashes, its display name and the key owner’s node id and key fingerprint. It never gets the vault’s keys, file names or paths.',
+    'This server would hold its ciphertext, sizes, hashes, its display name and the key owner’s node id and key fingerprint. It never gets the vault’s keys in any form it can use, its file names or paths.',
   noDataYet: 'Accepting creates an empty opaque vault here; the key owner then publishes to it.',
 
   accept: 'Accept',
@@ -24,7 +24,7 @@ export const OPAQUE_MIRROR_COPY = {
 
   acceptTitle: (name: string) => `Hold “${name}” as an opaque copy?`,
   acceptBody: (server: string) =>
-    `${server} keeps the keys. This server would hold its ciphertext, sizes, hashes, display name and ${server}’s node id and key fingerprint; never its keys, file names or paths. An empty opaque vault is created here, and ${server} publishes to it.`,
+    `${server} keeps the keys. This server would hold its ciphertext, sizes, hashes, display name and ${server}’s node id and key fingerprint, and no usable keys, file names or paths. An empty opaque vault is created here, and ${server} publishes to it.`,
   declineTitle: (name: string) => `Decline the opaque copy of “${name}”?`,
   declineBody: (server: string) => `${server} is told. Nothing is created here.`,
   cancelTitle: (name: string) => `Cancel the offer of “${name}”?`,

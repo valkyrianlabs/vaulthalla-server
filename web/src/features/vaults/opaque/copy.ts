@@ -1,11 +1,11 @@
 // Every sentence of the console's opaque vault view (#553): vaults this server hosts as ciphertext only, for a key owner
-// elsewhere. In one place so the working term "opaque vault" can be renamed in one pass (#555) and copy.test.ts can
-// hold it to what the server can do with one: show its read-outs and dump it. Pure (no React).
+// elsewhere, in the terms settled by #555 (design/encryption/04-opaque-vaults.md §2). In one place so model.test.ts
+// can hold it to what the server can do with one: show its read-outs and dump it. Pure (no React).
 
 export const OPAQUE_COPY = {
   title: 'Opaque vaults',
   description:
-    'Hosted here as ciphertext only, for a key owner elsewhere. This server holds no keys for them: it can show what they take and dump them, nothing else.',
+    'Hosted here as ciphertext only, for a key owner elsewhere. This server holds no usable keys for them: it can show what they take and dump them, nothing else.',
   dumpHint: 'To save one for its key owner, run this on the server:',
   dumpCommandLabel: 'Copy dump command',
 

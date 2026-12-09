@@ -163,7 +163,8 @@ Provider-blindness is about the bucket. The daemon's host is inside the trust bo
   shipped transport log reveals nothing the provider doesn't already have.
 - Diagnostics and support bundles (spec 05 §5) carry object keys and entry ids, never names, unless the customer
   exports names explicitly.
-- Sealed vaults (spec 04) go further: the server never holds names at all.
+- An opaque vault (spec 04) goes further on the node that hosts it: that node never holds names at all, only
+  ciphertext and the encrypted manifest.
 
 ### 4.6 `storage_layout` and `encrypt_upstream`
 

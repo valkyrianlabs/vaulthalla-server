@@ -64,7 +64,7 @@ std::string infoText(const opq::Readout& r) {
                            ? std::string()
                            : fmt::format(" (key owner asks for {}; this server's ceiling is lower)", r.retention.owner));
     out += fmt::format("  hosted since:      {}\n", when(r.created_at));
-    out += "This server holds no keys for it: `vh vault opaque dump " + std::to_string(r.vault_id) +
+    out += "This server holds no usable keys for it: `vh vault opaque dump " + std::to_string(r.vault_id) +
            " <file>` saves it as ciphertext for its key owner.\n";
     return out;
 }

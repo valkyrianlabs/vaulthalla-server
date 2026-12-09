@@ -1,15 +1,15 @@
 # The shared vault format library (wave 4, workstream J)
 
 Status: design for review (managed storage plan of 2026-11-12, §4.11 and workstream J); items 1-8 are built (items 7 and 8: "As built"), and the server honours decision 7's writer floor (the last section). It
-covers how the server's file format, object naming and manifest code becomes one library that the server, the
-Desktop-only engine and the portal's browser reader link, what each of them needs from it, and in what order. It does
+covers how the server's file format, object naming and manifest code becomes one library that the server,
+Desktop's vault engine and the portal's browser reader link, what each of them needs from it, and in what order. It does
 not design the Desktop engine's File Provider side, the cloud's device access (workstream K) or the portal's screens.
 
 ## Decided and given
 
-- **Decided (Cooper, 2026-11-12, plan §3.1 item 7):** Desktop-only is wave 4: managed storage only, keys held on the
-  device, end to end encrypted, previews at `app.vaulthalla.cloud` decrypted in the browser. Item 3: one account
-  recovery key across deployments.
+- **Decided (Cooper, 2026-11-12, plan §3.1 item 7):** Desktop-held vaults (the plan's "Desktop-only", renamed by
+  #555) are wave 4: managed storage only, keys held on the device, end to end encrypted, previews at
+  `app.vaulthalla.cloud` decrypted in the browser. Item 3: one account recovery key across deployments.
 - **Decided (Cooper, 2026-11-14):** the library's licence is AGPL-3.0-or-later (last section).
 - **From the plan's design (§4.11), adopted here:** the bucket is the database and no database ships in the app;
   the engine is the server's own format code, extracted into a `vl-*` library with its vectors and a narrow C API;
@@ -247,7 +247,7 @@ None of these touches stored data, keys or custody, and each is pinned by tests 
 8. **Unpublished changes are durable:** the journal is flushed before an operation returns, and the engine publishes
    soon after each change, so a lost Mac costs at most the names of the last unpublished changes, never file bytes
    (spec 03 §4.3 blind rebuild) or keys (envelopes are PUT before a key version is used).
-9. **Desktop-only vaults are `version_log` from creation:** they exist only on managed B2, which rejects conditional
+9. **Desktop-held vaults are `version_log` from creation:** they exist only on managed B2, which rejects conditional
    PUT (spec 06 §1), so the engine takes the mode from the vault's record and never runs the server's probe.
 
 ## Decided by the maintainer (2026-11-14)
