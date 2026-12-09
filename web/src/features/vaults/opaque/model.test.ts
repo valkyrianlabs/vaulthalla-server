@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allCopy, OPAQUE_COPY } from './copy.ts'
-import { dumpCommand, generationText, objectsText, sortVaults, type OpaqueVault } from './model.ts'
+import { dumpCommand, generationText, hostsOpaqueVaults, objectsText, sortVaults, type OpaqueVault } from './model.ts'
 
 const vault = (over: Partial<OpaqueVault> = {}): OpaqueVault => ({
   vault_id: 12,
@@ -44,4 +44,12 @@ test('the copy promises read-outs and the dump, nothing a keyless server cannot 
   for (const text of allCopy()) {
     assert.doesNotMatch(text, /\b(open|browse|preview|share|decrypt|restore|delete|remove)\b/i, text)
   }
+})
+
+test('the storage page shows opaque vaults only while some are hosted', () => {
+  assert.equal(hostsOpaqueVaults(2), true)
+  assert.equal(hostsOpaqueVaults(0), false, 'none at zero')
+  assert.equal(hostsOpaqueVaults(null), false, 'none while unknown')
+  assert.equal(hostsOpaqueVaults(undefined), false, 'none from an older server')
+  assert.equal(hostsOpaqueVaults(Number.NaN), false)
 })

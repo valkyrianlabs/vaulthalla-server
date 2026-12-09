@@ -9,5 +9,6 @@
   recorded in the audit trail. The web console shows the same read-outs to super admins in an **Opaque vaults**
   section of **Vaults**, and nowhere else. Nothing places an opaque vault on a server yet: they arrive with a later
   change, so these show none until then.
-- The storage health page and the dashboard's storage card count opaque vaults and the bytes they take on this
-  server's disk, and a server that hosts only opaque vaults won't warn that it has no vaults.
+- On a server that hosts opaque vaults, the storage health page and the dashboard's storage card show how many and
+  the bytes they take on its disk (servers without any show nothing new), and a server that hosts only opaque vaults
+  won't warn that it has no vaults.

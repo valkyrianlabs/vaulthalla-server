@@ -67,8 +67,9 @@ Applied centrally, not per command:
   newline. `readDump(dir)` reads the extracted top directory with no database and checks every file.
 - `hostedTotals()` (vault count, object + manifest bytes; `Opaque::totals`): `stats::model::StorageBackendStats::
   snapshot()` puts them in `opaque_vault_count` / `opaque_storage_bytes` (null for `snapshotForVault` or when the
-  database can't say); the dashboard storage card shows metrics `opaque` / `opaque_bytes`, and `system.storage.
-  no_vaults` is not raised while opaque vaults are hosted. `vh status` reads no vaults; `vh health` is the cards'
+  database can't say). `stats::model::addOpaqueVaultFigures` gives the dashboard storage card metrics `opaque` /
+  `opaque_bytes` only while at least one is hosted (none at zero or unknown) and raises `system.storage.no_vaults`
+  only with neither backends nor opaque vaults (`DashboardOpaqueFigures.*`). `vh status` reads no vaults; `vh health` is the cards'
   findings.
 - Writes of one vault serialize on a process mutex; logs and audit (`opaque.vault.create`, `opaque.objects.delete`)
   name object ids and generation numbers only.
@@ -93,7 +94,8 @@ admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Sc
 - Console: `web/src/features/vaults/opaque/` (`HostedOpaqueVaults.tsx`, `next/dynamic` from `VaultsPage` for super
   admins, hidden when there are none; every sentence in `copy.ts` so #555 renames in one pass; pure `model.ts` +
   `model.test.ts`). It shows the read-outs and the CLI dump command; nothing links into an opaque vault, and since the
-  vault lists leave them out, no other page can reach one. `/health/storage` has an "Opaque vaults" tile.
+  vault lists leave them out, no other page can reach one. `/health/storage` has an "Opaque vaults" tile only while
+  `opaque_vault_count` > 0 (`hostsOpaqueVaults` in the opaque `model.ts`).
 
 Tests: `OpaqueDumpArchive.*` (DB-free, `test_opaque_dump_archive.cpp`: header fields, octal/base-256 sizes),
 `OpaqueVaultDbTest.*` (`core/tests/unit/test_opaque_vault_db.cpp`: the store, the archive via

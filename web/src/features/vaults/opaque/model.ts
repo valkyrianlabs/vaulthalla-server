@@ -22,3 +22,7 @@ export const generationText = (vault: Pick<OpaqueVault, 'last_generation'>) =>
 // Listed by display name, then number (names are the owner's and need not be unique).
 export const sortVaults = (rows: readonly OpaqueVault[]): OpaqueVault[] =>
   [...rows].sort((a, b) => a.display_name.localeCompare(b.display_name) || a.vault_id - b.vault_id)
+
+// Whether a storage figure's opaque_vault_count (stats.system.storage) says this server hosts any: the storage page
+// shows its opaque vault tile only then, never at zero or while the count is unknown (null).
+export const hostsOpaqueVaults = (count: unknown): boolean => typeof count === 'number' && Number.isFinite(count) && count > 0

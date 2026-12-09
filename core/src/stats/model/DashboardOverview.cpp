@@ -586,9 +586,6 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     dashboardOverviewAddMetric(card, "providers", "Providers", dashboardOverviewFormatCount(providerCount), "info", static_cast<double>(providerCount));
     dashboardOverviewAddMetric(card, "degraded", "Degraded", dashboardOverviewFormatCount(stats.degradedVaultCount), stats.degradedVaultCount == 0 ? "healthy" : "warning", static_cast<double>(stats.degradedVaultCount));
     dashboardOverviewAddMetric(card, "backend_errors", "Errors", dashboardOverviewFormatCount(stats.errorVaultCount), stats.errorVaultCount == 0 ? "healthy" : "error", static_cast<double>(stats.errorVaultCount));
-    // Opaque vaults (#553) have no backend, but their ciphertext is on this server's disk: counted and sized here.
-    dashboardOverviewAddMetric(card, "opaque", "Opaque", stats.opaqueVaultCount ? dashboardOverviewFormatCount(*stats.opaqueVaultCount) : "unknown", stats.opaqueVaultCount ? "info" : "unknown", stats.opaqueVaultCount ? std::optional<double>(static_cast<double>(*stats.opaqueVaultCount)) : std::nullopt);
-    dashboardOverviewAddMetric(card, "opaque_bytes", "Opaque stored", stats.opaqueStorageBytes ? dashboardOverviewFormatBytes(*stats.opaqueStorageBytes) : "unknown", stats.opaqueStorageBytes ? "info" : "unknown", stats.opaqueStorageBytes ? std::optional<double>(static_cast<double>(*stats.opaqueStorageBytes)) : std::nullopt, "bytes");
 
     if (stats.errorVaultCount > 0) {
         dashboardOverviewAddIssue(card, "system.storage.error_vaults", "error", std::to_string(stats.errorVaultCount) + " vault backend(s) are in error.", "vaults");
@@ -596,10 +593,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     if (stats.degradedVaultCount > 0) {
         dashboardOverviewAddIssue(card, "system.storage.degraded_vaults", "warning", std::to_string(stats.degradedVaultCount) + " vault backend(s) are degraded.", "vaults");
     }
-    // A server that only hosts opaque vaults (a keyless downstream node) has vaults, just no backends.
-    if (stats.vaultCountTotal == 0 && stats.opaqueVaultCount.value_or(0) == 0) {
-        dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.", "vaults");
-    }
+    addOpaqueVaultFigures(card, stats);
     addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
 
     return card;
@@ -1328,6 +1322,21 @@ void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeed
                               "A pricing source has not been chosen: this server has S3 storage and makes no price "
                               "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats) {
+    const auto hosted = stats.opaqueVaultCount.value_or(0);
+    if (hosted > 0) {
+        dashboardOverviewAddMetric(card, "opaque", "Opaque", dashboardOverviewFormatCount(hosted), "info",
+                                   static_cast<double>(hosted));
+        if (stats.opaqueStorageBytes)
+            dashboardOverviewAddMetric(card, "opaque_bytes", "Opaque stored",
+                                       dashboardOverviewFormatBytes(*stats.opaqueStorageBytes), "info",
+                                       static_cast<double>(*stats.opaqueStorageBytes), "bytes");
+    }
+    if (stats.vaultCountTotal == 0 && hosted == 0)
+        dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.",
+                                  "vaults");
 }
 
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds) {
