@@ -2,7 +2,7 @@
 
 Status: design for review (#329, workstream 2). Golden vectors: [`vectors/vectors.json`](vectors/vectors.json),
 generated and verified by [`vectors/vh_crypto_vectors.py`](vectors/vh_crypto_vectors.py) (`--check`). Those vectors
-are the cross-language contract for C++ (daemon) and Swift (Desktop, sealed vaults).
+are the cross-language contract for C++ (daemon) and Swift (Desktop, for the vaults it owns the keys of).
 
 ## 1. Decisions this spec encodes (maintainer, #329)
 
@@ -58,7 +58,7 @@ and a recovery blob is still a hard link of the backing file (`recovery.md` "Loc
 | 12 | 2 | suite | `0x0001` = AES-256-GCM chunks, HKDF-SHA-256 key schedule, HMAC-SHA-256 header tag |
 | 14 | 1 | chunk_log2 | writers: `16` (64 KiB); readers accept `10..22` |
 | 15 | 1 | kind | `1` file content, `2` manifest segment, `3` manifest root (spec 03) |
-| 16 | 4 | key_version | ≥ 1; the vault key version (server vaults) or content key version (sealed vaults) |
+| 16 | 4 | key_version | ≥ 1; the vault key version, whichever node owns the keys (a server, or Desktop for a Desktop-held vault) |
 | 20 | 4 | reserved | `0`; readers reject non-zero |
 | 24 | 16 | vault_uid | spec 01 §4.1 |
 | 40 | 16 | object_uid | `file_uid` for kind 1; `sid` for kind 2; `vault_uid` for kind 3 |
@@ -212,7 +212,7 @@ an older but authentic generation when the reader has no fresher metadata (spec 
 size and access-pattern leakage (spec 01 §3); key-committing security (GCM is not key-committing: an attacker who
 chooses two keys can craft a ciphertext that decrypts under both. Here keys are random and derived per file by HKDF,
 never attacker-chosen, and the header tag plus the AAD binding make the multi-key attack irrelevant to this
-system; sealed vaults inherit the same argument because content keys are generated on devices).
+system; Desktop-held vaults inherit the same argument because their keys are generated on the Mac that owns them).
 
 ## 6. Migration and retirement of the legacy format
 
@@ -268,7 +268,7 @@ Rules:
 | Test | Proves |
 |---|---|
 | `Vhf1Vectors` (C++, reads `vectors.json`) | byte-exact sealing of every positive vector from its params; every negative rejected with its code and chunk index; every range plan and plaintext |
-| Desktop `VHF1VectorsTests` (Swift, the same JSON) | the same in CryptoKit (sealed vaults, spec 04) |
+| Desktop `VHF1VectorsTests` (Swift, the same JSON) | the same in CryptoKit (Desktop-held vaults) |
 | `Vhf1Streaming*` | streaming writer equals one-shot; hold-back of the final chunk; 0-byte; exact multiples of the chunk size |
 | `Vhf1RangeReader*` | never returns bytes of a failed chunk; size from authenticated metadata required; sticky failure |
 | `Vhf1Upload*` (fake S3) | 0-byte, small, multipart objects are one object each; part failure → abort, nothing stored; lost Complete response reconciled; retry re-sends identical bytes |
@@ -292,4 +292,4 @@ Rules:
   Depends on WS2-b.
 - **WS2-d. Legacy format retirement** (remove legacy reader/writer; version floor + local data gate in `preinst`,
   the macOS preinstall and daemon startup). Depends on WS2-c, WS1-c and WS3-c.
-- **Desktop: VHF1 in Swift + vectors** (in `vaulthalla-desktop`, for sealed vaults). Depends on WS2-a.
+- **Desktop: VHF1 in Swift + vectors** (in `vaulthalla-desktop`, for Desktop-held vaults). Depends on WS2-a.

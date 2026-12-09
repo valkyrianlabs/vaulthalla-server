@@ -1,7 +1,8 @@
 # Opaque vaults (#553, epic #552)
 
-A vault this node hosts as ciphertext only, for a key owner elsewhere (a server core or a Vaulthalla Desktop). No keys,
-no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` is superseded: none of its terms apply.
+A vault this node hosts as ciphertext only, for a key owner elsewhere (a server core or a Vaulthalla Desktop). No usable
+keys, no names, no paths, almost no function. The design is `design/encryption/04-opaque-vaults.md`, which
+replaced the sealed-vault spec (none of its terms apply); its §2 holds the settled terms (#555).
 This file covers server #553: the kind, the store, the gate (slice 1, PR #569) and the CLI, ws and console read-outs
 and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
 pruning, owner reads, receive outside the vault's lock). An accepted opaque copy offer (#554 slice B+C,
@@ -143,7 +144,7 @@ admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Sc
   `OpaqueVaultKeyOwner`, `OpaqueVaultGeneration`, `OpaqueVaultRetention` (`core/usage/src/contract/models/opaque.cpp`, checked by `ContractModels.OpaqueVaults`). No
   ws dump: no streamed-download lane exists on ws, and the console has no business carrying the ciphertext.
 - Console: `web/src/features/vaults/opaque/` (`HostedOpaqueVaults.tsx`, `next/dynamic` from `VaultsPage` for super
-  admins, hidden when there are none; every sentence in `copy.ts` so #555 renames in one pass; pure `model.ts` +
+  admins, hidden when there are none; every sentence in `copy.ts`, in spec 04 §2's terms; pure `model.ts` +
   `model.test.ts`). It shows the read-outs and the CLI dump command; nothing links into an opaque vault, and since the
   vault lists leave them out, no other page can reach one. `/health/storage` has an "Opaque vaults" tile only while
   `opaque_vault_count` > 0 (`hostsOpaqueVaults` in the opaque `model.ts`).
@@ -177,7 +178,7 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
   `.claude/context/opaque-mirror.md`) is the first production caller of `Store::create`: an accepted offer creates an
   empty opaque vault whose key owner is the linked server's peer row and whose fingerprint was checked against its
   pinned keys.
-- User-facing naming (#555): "opaque vault" is the working term everywhere.
 - Quotas or space checks on puts, a sweep of
   unrecorded files left by a crash between rename and row or a failed unlink of a pruned manifest.
-- No cryptography: this node never encrypts, decrypts or holds keys.
+- No cryptography: this node never encrypts or decrypts and holds no usable keys (the key owner's recovery envelopes
+  are objects to it like any other).

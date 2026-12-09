@@ -1519,7 +1519,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `vh vault format status` = `ops::vault_format::status` (encryption-key View permission).
 - **The vault format library vl-vaultfmt** (#443, `design/core/vault-format-library.md`, "As built: items 7 and 8"):
   VHF1, the object keys and the encrypted manifest below are `valkyrianlabs/vl-vaultfmt` (AGPL-3.0-or-later, shared with
-  the Desktop-only engine and the portal's reader; namespaces `vl::vaultfmt::{vhf1,keys,manifest,test_support}`, headers
+  Desktop's vault engine and the portal's reader; namespaces `vl::vaultfmt::{vhf1,keys,manifest,test_support}`, headers
   `<vl/vaultfmt/...>`, the C API `vl_vaultfmt.h`), linked from the commit pinned in `subprojects/vl-vaultfmt.wrap` (a
   `git archive` tarball under `subprojects/packagecache/` until a release exists; 0.3.0 at its main `54742cb`). Server code names them fully
   (`vl::vaultfmt::manifest::Content`, or a file-scope `namespace mf = vl::vaultfmt::manifest;` alias as before); the

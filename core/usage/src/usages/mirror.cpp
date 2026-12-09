@@ -406,12 +406,13 @@ std::shared_ptr<CommandUsage> opaqueOffer(const std::weak_ptr<CommandUsage>& par
     cmd->aliases = {"offer"};
     cmd->description = std::string("Offer one of this server's vaults to a linked server as an opaque copy: it will "
                                    "hold the vault's ciphertext, sizes, hashes, display name and this server's node id "
-                                   "and key fingerprint, never its keys, names or paths. Checks first that the vault "
-                                   "can be offered (each refusal says why); a super admin there accepts or declines "
-                                   "(nothing accepts it on its own). --retention: the manifest generations the copy "
-                                   "is asked to keep (default: vaults.opaque.retained_generations, 5). The vault's "
-                                   "owner, super admins, or an admin role with \"Offer vaults as opaque copies\" and "
-                                   "the right to edit the vault and assign its vault roles.") + kPublishNote;
+                                   "and key fingerprint, and no usable keys, names or paths. Checks first that the "
+                                   "vault can be offered (each refusal says why); a super admin there accepts or "
+                                   "declines (nothing accepts it on its own). --retention: the manifest generations "
+                                   "the copy is asked to keep (default: vaults.opaque.retained_generations, 5). The "
+                                   "vault's owner, super admins, or an admin role with \"Offer vaults as opaque "
+                                   "copies\" and the right to edit the vault and assign its vault roles.") +
+                       kPublishNote;
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("to", "The linked server to offer it to", "to", "server")};
     cmd->optional = {Optional::ManyToOne("retention", "Manifest generations the copy keeps (1 to 1000)", {"retention"},
@@ -557,7 +558,8 @@ std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) 
     auto cmd = build(parent);
     cmd->aliases = {"opaque"};
     cmd->description = std::string("Opaque copies: a linked server holds one of this server's vaults as ciphertext "
-                                   "only, with no keys, names or paths. This server stays the vault's key owner.") +
+                                   "only, with no usable keys, names or paths. This server stays the vault's key "
+                                   "owner.") +
                        kPublishNote;
     cmd->examples = {{"vh mirror opaque offer <vault> --to <server>", "On the key owner: offer a vault."},
                      {"vh mirror opaque pending", "On the other server: offers waiting."},
