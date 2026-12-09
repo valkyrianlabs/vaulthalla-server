@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c1fa97e90e571ec5aa855f9b68723263ac8c2e8670c0a0e8108cc5900858964d'
+export const WS_CONTRACT_HASH = '2ddad0b74d05b68bcbc833d3dec02d03a6f0471155fd09e40cf4f7063e06b9f7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '8788c9ece2c3079ff077626645e2cc2092b0ec49ebb8e9ff1b8897a2a75b9bed'
+export const WS_MODELS_HASH = 'fee197bf663ca551f1ca98791442a893cb31d8ddbc2d1a1b1fcb70be570d14df'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1114,6 +1114,43 @@ export interface WsModels {
     accept_all: boolean
     keep_removed: boolean
     mirror_all: boolean
+  }
+  /**
+   * What an opaque copy's host holds and never gets, as every offer states it
+   * (ops::opaque_mirrors::boundaryJson; mirror/opaque/Wire.hpp kBoundary).
+   */
+  'OpaqueCopyBoundary': { version: string; holds: string[]; never: string[] }
+  /**
+   * An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554;
+   * ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that
+   * holds it as ciphertext only. No data flows to an opaque copy yet.
+   */
+  'OpaqueMirrorLink': {
+    id: number
+    link_uid: string
+    side: 'core' | 'host'
+    peer_id: number
+    peer: { id: number; node_id: string; name: string; revoked: boolean } | null
+    vault_uid: string
+    vault_id: number | null
+    display_name: string
+    size_bytes: number
+    retention: number
+    retention_override: boolean
+    owner_node_id: string
+    owner_key_fingerprint: string
+    state: 'offered' | 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed'
+    told: boolean
+    reason: string | null
+    detail: string | null
+    attempts: number
+    last_error: string | null
+    created_at: number
+    updated_at: number
+    expires_at: number
+    linked_at: number | null
+    finished_at: number | null
+    boundary: WsModels['OpaqueCopyBoundary']
   }
   /**
    * One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).
@@ -6321,9 +6358,10 @@ export interface WsContract {
    * precondition refuses with its own code: mirror_already, mirror_start_running, vault_replicated,
    * vault_attach_running, vault_detach_running, layout_migration_running, key_rotation_running,
    * key_salvage_running, vault_pending_deletion, vault_unavailable, legacy_content, key_version_missing,
-   * key_version_unattested, trashed_without_uid, contents_not_held, peer_not_linked, peer_link_down. Then the
-   * offer goes to the linked server. A super admin, or someone with the vault's admin Edit and
-   * vault.roles.assign on it.
+   * key_version_unattested, trashed_without_uid, contents_not_held, peer_not_linked, peer_link_down,
+   * opaque_already_held (the server holds the vault as an opaque copy, or is offered one). Then the offer
+   * goes to the linked server. A super admin, or someone with the vault's admin Edit and vault.roles.assign
+   * on it.
    */
   'mirror.add': {
     payload: { vault_id: number; peer: string }
@@ -6981,6 +7019,68 @@ export interface WsContract {
       set_by: number | null
       set_at: number | null
     }
+  }
+  /**
+   * Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists,
+   * opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked
+   * server's node id and checked key fingerprint, and the core is told. No data flows to it yet.
+   */
+  'mirror.opaque.accept': {
+    payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * On the core: end an opaque copy offer the other server has not accepted yet; it is removed there too once
+   * told. An accepted copy is refused (opaque_copy_held): removing one is not available yet. The same people
+   * as mirror.opaque.offer.
+   */
+  'mirror.opaque.cancel': {
+    payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * Decline an opaque copy (super admins); the core is told.
+   */
+  'mirror.opaque.decline': {
+    payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * One vault's opaque copies on the core: every offer and link, newest first. The same people as
+   * mirror.opaque.offer.
+   */
+  'mirror.opaque.get': {
+    payload: { vault_id: number }
+    response: { links: WsModels['OpaqueMirrorLink'][] }
+  }
+  /**
+   * Every opaque copy offer and link on this server, either side, newest first (finished ones included).
+   * Super admins.
+   */
+  'mirror.opaque.list': {
+    payload: null
+    response: { links: WsModels['OpaqueMirrorLink'][] }
+  }
+  /**
+   * Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its
+   * ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys,
+   * names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there. Every
+   * precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable,
+   * opaque_already_held, legacy_content, peer_not_linked, peer_link_down, opaque_not_supported. A super admin
+   * there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of
+   * admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console
+   * asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.
+   */
+  'mirror.opaque.offer': {
+    payload: { vault_id: number; peer: string; retention?: number }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * Opaque copies linked servers offer this server that wait for a super admin's answer. Super admins.
+   */
+  'mirror.opaque.pending': {
+    payload: null
+    response: { offers: WsModels['OpaqueMirrorLink'][] }
   }
   /**
    * Offers linked servers made this server that wait for a super admin's answer.
@@ -7906,6 +8006,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          features: string[] | null
           tls_group: string | null
           last_error: string | null
           last_error_at: number | null
@@ -7920,8 +8021,8 @@ export interface WsContract {
    * kept and the other answers conflict and closes.
    */
   'peer.hello': {
-    payload: { node_id: string; name: string; peer_protocol: number; product_version: string }
-    response: { node_id: string; name: string; peer_protocol: number; product_version: string }
+    payload: { node_id: string; name: string; peer_protocol: number; product_version: string; features?: string[] }
+    response: { node_id: string; name: string; peer_protocol: number; product_version: string; features?: string[] }
   }
   /**
    * The sender's next identity key, announced before it is used: signature is ECDSA P-256 / SHA-256 (DER,
@@ -8032,6 +8133,7 @@ export interface WsContract {
           peer_protocol: number | null
           peer_version: string | null
           protocol_compatible: boolean | null
+          features: string[] | null
           tls_group: string | null
           last_error: string | null
           last_error_at: number | null
@@ -8661,6 +8763,42 @@ export interface WsContract {
       more?: boolean
       core_state?: 'live' | 'paused' | 'diverged' | 'expired' | 'stopped' | 'switching' | 'rejoining' | 'forked'
     }
+  }
+  /**
+   * The host's decision on an opaque copy offer: accepted (the empty opaque vault exists there) or declined
+   * with a reason code. Answers the core's state of the offer.
+   */
+  'peer.opaque.answer': {
+    payload: { link_uid: string; decision: 'accepted' | 'declined'; reason?: string }
+    response: { state: string }
+  }
+  /**
+   * Either server ends an opaque copy offer before it was accepted (cancelled, or expired: reason
+   * offer_expired); the other removes its pending row. An accepted copy is left as it is (cancelled false).
+   */
+  'peer.opaque.cancel': {
+    payload: { link_uid: string; vault_uid: string; reason?: string }
+    response: { cancelled: boolean; state?: string }
+  }
+  /**
+   * The core offers a vault as an opaque copy: the link's id, the vault's uid, its display name, size, the
+   * manifest generations to keep, the SHA-256 of the core's attestation key and the boundary (opaque.v1:
+   * ciphertext, sizes, hashes, display name, owner node id and key fingerprint; never keys, names or paths).
+   * The receiver takes the owner's node id from the link's peer row, checks the fingerprint against the keys
+   * it pinned for that server, stores the offer (pending, or declined at once with a reason; never accepted
+   * on its own) and answers its state. The decision follows as peer.opaque.answer.
+   */
+  'peer.opaque.offer': {
+    payload: {
+      link_uid: string
+      vault_uid: string
+      display_name: string
+      size_bytes: number
+      retention: number
+      key_fingerprint: string
+      boundary: string
+    }
+    response: { link_uid: string; state: 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed' }
   }
   /**
    * Reveal nonce_a; it must match the commitment (else the request is deleted: invalid). The request is then
@@ -11753,6 +11891,13 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.keep_removed.set',
   'mirror.list',
   'mirror.mirror_all.set',
+  'mirror.opaque.accept',
+  'mirror.opaque.cancel',
+  'mirror.opaque.decline',
+  'mirror.opaque.get',
+  'mirror.opaque.list',
+  'mirror.opaque.offer',
+  'mirror.opaque.pending',
   'mirror.pending',
   'mirror.relink.accept',
   'mirror.relink.apply',
@@ -11805,6 +11950,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.mirror.switch.prepare',
   'peer.mirror.switch.request',
   'peer.mirror.tree',
+  'peer.opaque.answer',
+  'peer.opaque.cancel',
+  'peer.opaque.offer',
   'peer.pair.confirm',
   'peer.pair.request',
   'peer.pair.status',
@@ -12099,6 +12247,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'mirror.add': 'keys',
   'mirror.cancel': 'data.destroy',
   'mirror.mirror_all.set': 'keys',
+  'mirror.opaque.offer': 'keys',
   'mirror.relink.apply': 'keys',
   'mirror.relink.approve': 'keys',
   'mirror.takeover': 'data.destroy',
