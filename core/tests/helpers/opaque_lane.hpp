@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,11 +38,26 @@ struct Captured {
     std::string introduces;
 };
 
+// Connections and requests a transport (or several sharing this) carried.
+struct Connections {
+    uint64_t opened{0};
+    uint64_t requests{0};
+};
+
 // The HTTP session's part, without the socket: the request built from the client's, the body pulled through a
-// BodyStream only when the store asks for it, the response handed back as header and body chunks.
+// BodyStream only when the store asks for it, the response handed back as header and body chunks. It models one kept
+// connection the way the session and the client keep it: open from the first request, carried on while the host's
+// own rule (peer_opaque::keepsConnection, the session's) keeps it and the client read the whole answer; an
+// interruption, an answer the client stopped reading, or the host saying Connection: close ends it, and the next
+// request opens another (the client dials again).
 class HandlerTransport final : public lane::Transport {
 public:
     explicit HandlerTransport(vh::peer::Principal caller) : caller_(std::move(caller)) {}
+
+    std::shared_ptr<Connections> connections = std::make_shared<Connections>();
+    [[nodiscard]] bool connectionOpen() const { return open_; }
+    // The host closed it while it idled (unlinking, its idle limit): the next request goes on a new one.
+    void dropConnection() { open_ = false; }
 
     std::function<std::string(const std::string&)> rewriteTarget{};   // the target as the host sees it
     std::function<void(const lane::Request&)> beforeRequest{};          // a hook before each request reaches the host
@@ -59,9 +75,17 @@ public:
         for (const auto& [k, v] : request.headers) req.set(k, v);
         req.keep_alive(true);
         captured.push_back({request.method, request.target, request.headers, {}});
+        if (!open_) {
+            open_ = true;
+            served_ = 0;
+            ++connections->opened;
+        }
+        ++served_;
+        ++connections->requests;
 
         lane::Exchange ex{.status = object::FetchStatus::Complete, .address = "handler"};
         vh::protocols::http::model::preview::Response response;
+        bool keep = false;
         if (request.method == "PUT") {
             const auto length = request.bodyLength.value_or(0);
             uint64_t sent = 0;
@@ -86,13 +110,23 @@ public:
             lastPulled = body.pulled();
             captured.back().introduces = introduces;
             if (body.failed()) {
+                open_ = false;
                 ex.status = object::FetchStatus::Interrupted;   // the session drops the connection
                 return ex;
             }
+            keep = po::keepsConnection(req, response, served_, &body, length);
         } else {
             response = po::serve(req, caller_);
+            keep = po::keepsConnection(req, response, served_);
         }
+        std::visit([keep](auto& r) { r.keep_alive(keep); }, response);
         const bool head = request.method == "HEAD";
+        // The client reads the whole answer or the connection goes with it.
+        open_ = false;
+        const auto read = [&](lane::Exchange e) {
+            open_ = keep && e.status == object::FetchStatus::Complete;
+            return e;
+        };
         return std::visit(
             [&](auto& res) -> lane::Exchange {
                 using T = std::decay_t<decltype(res)>;
@@ -101,7 +135,9 @@ public:
                 ex.http_status = h.status;
                 if constexpr (std::is_same_v<T, vh::protocols::http::model::preview::StreamResponse>) {
                     h.contentLength = res.length;
-                    if (!onHeader(h) || head || !res.reader) return ex;
+                    const bool wanted = onHeader(h);
+                    if (head || !res.reader || res.length == 0) return read(ex);
+                    if (!wanted) return ex;   // an answer's body left unread
                     std::vector<uint8_t> chunk(64 * 1024);
                     uint64_t done = 0;
                     while (done < res.length) {
@@ -112,19 +148,21 @@ public:
                         auto want = std::min<uint64_t>(chunk.size(), res.length - done);
                         if (cutAfter) want = std::min<uint64_t>(want, *cutAfter - done);
                         const auto n = res.reader->read(res.offset + done, std::span<uint8_t>(chunk.data(), want));
-                        if (n == 0) break;
+                        if (n == 0) return ex;
                         done += n;
                         ex.received += n;
-                        if (!onBody(std::span<const uint8_t>(chunk.data(), n))) return ex;
+                        if (!onBody(std::span<const uint8_t>(chunk.data(), n)) && done < res.length) return ex;
                     }
-                    return ex;
+                    return read(ex);
                 } else if constexpr (std::is_same_v<T, vh::protocols::http::string_response>) {
                     h.contentLength = res.body().size();
-                    if (!onHeader(h) || head || res.body().empty()) return ex;
+                    const bool wanted = onHeader(h);
+                    if (head || res.body().empty()) return read(ex);
+                    if (!wanted) return ex;
                     ex.received = res.body().size();
                     (void)onBody(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(res.body().data()),
                                                           res.body().size()));
-                    return ex;
+                    return read(ex);
                 } else {
                     ADD_FAILURE() << "unexpected response type";
                     return ex;
@@ -135,6 +173,8 @@ public:
 
 private:
     vh::peer::Principal caller_;
+    bool open_{false};
+    unsigned served_{0};
 };
 
 

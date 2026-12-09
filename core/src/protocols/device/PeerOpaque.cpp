@@ -14,11 +14,13 @@
 #include <vl/keykit/uid.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace vh::protocols::device::peer_opaque {
@@ -320,6 +322,47 @@ http::model::preview::Response put(const http::request& req, const vh::peer::Pri
     if (!contentLength) return pod::refusal(req, pod::lane::kInvalid, "The body needs a Content-Length");
     return v.address.kind == pod::lane::Address::Kind::Object ? pod::putObject(req, v, *contentLength, body)
                                                               : pod::putGeneration(req, v, *contentLength, body);
+}
+
+bool keepsConnection(const http::request& req, const http::model::preview::Response& res, const unsigned served,
+                     const BodyStream* body, const std::optional<uint64_t> contentLength) {
+    if (!req.keep_alive() || served >= kMaxRequestsPerConnection) return false;
+    const bool answerKeeps = std::visit([](const auto& r) { return r.keep_alive(); }, res);
+    if (!answerKeeps) return false;
+    // A link revoked (or its key replaced) since the connection opened gets its answer and nothing more on it.
+    const bool revoked = std::visit(
+        [](const auto& r) {
+            const auto it = r.find("X-VH-Code");
+            return it != r.end() && std::string_view(it->value().data(), it->value().size()) == pod::lane::kPeerRevoked;
+        },
+        res);
+    if (revoked) return false;
+    if (req.method() != pod::verb::put) return true;
+    // A PUT: only once its whole body was read, and nothing failed reading it.
+    return body && contentLength && !body->failed() && body->pulled() == *contentLength;
+}
+
+namespace peer_opaque_detail {
+
+std::atomic<uint64_t>& connectionsCounted() {
+    static std::atomic<uint64_t> n{0};
+    return n;
+}
+std::atomic<uint64_t>& requestsCounted() {
+    static std::atomic<uint64_t> n{0};
+    return n;
+}
+
+}
+
+Counters counters() noexcept {
+    return {.connections = pod::connectionsCounted().load(std::memory_order_relaxed),
+            .requests = pod::requestsCounted().load(std::memory_order_relaxed)};
+}
+
+void countRequest(const bool firstOnConnection) noexcept {
+    if (firstOnConnection) pod::connectionsCounted().fetch_add(1, std::memory_order_relaxed);
+    pod::requestsCounted().fetch_add(1, std::memory_order_relaxed);
 }
 
 }

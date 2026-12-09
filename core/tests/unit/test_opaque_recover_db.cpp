@@ -125,6 +125,8 @@ json served(const std::function<json()>& serve) {
 
 struct Capture {
     std::mutex mutex;
+    // The lane's connections and requests, over every lane (one per delivery or recovery) the factory made.
+    std::shared_ptr<vh::test::opaque_lane::Connections> lane = std::make_shared<vh::test::opaque_lane::Connections>();
     std::vector<std::string> sent;
     std::vector<std::string> targets;
     void add(std::string s) {
@@ -244,6 +246,7 @@ protected:
                 .peer_id = selfCore.id, .node_id = selfCore.node_id, .name = selfCore.name,
                 .spki_hex = selfCore.spki_sha256});
             const auto hostUid = hostUidOf.at(peer.id);
+            inner->connections = c->lane;
             inner->rewriteTarget = [hostUid](const std::string& target) {
                 return std::string(lane::kPrefix) + hostUid + target.substr(lane::kPrefix.size() + 26);
             };
@@ -607,8 +610,19 @@ TEST_F(OpaqueRecoverDbTest, AVaultComesBackOverTheLinkWhileThisServerIsStillItsK
     EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, {.link = linkRef}, {.salvage = true}); }), "needs_confirmation");
     EXPECT_EQ(vaultsWithUid(o.uid), 0u);
 
+    const auto getsSoFar = [&] {
+        std::scoped_lock lock(capture->mutex);
+        return static_cast<uint64_t>(
+            std::ranges::count_if(capture->targets, [](const std::string& t) { return t.starts_with("GET "); }));
+    };
+    const auto getsBefore = getsSoFar();
+    const auto lanesBefore = *capture->lane;
     const auto r = recoverFrom(o.kit, {.link = linkRef}, {.salvage = true, .confirm_name = o.name});
     ASSERT_TRUE(r.written) << r.report.dump(2);
+    // Every manifest and object of the recovery read over one kept connection.
+    EXPECT_EQ(capture->lane->requests - lanesBefore.requests, getsSoFar() - getsBefore);
+    EXPECT_GT(capture->lane->requests - lanesBefore.requests, 4u);
+    EXPECT_EQ(capture->lane->opened - lanesBefore.opened, 1u);
     EXPECT_EQ(r.mode, "salvage");
     EXPECT_EQ(r.report.at("opaque").at("source"), "link");
     EXPECT_EQ(r.report.at("opaque").at("recorded_generation"), 2);

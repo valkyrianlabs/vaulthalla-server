@@ -233,12 +233,14 @@ Outcome outcomeFor(const unsigned status, const std::string_view code) {
     return status == 416 ? Outcome::RangeNotSatisfiable : Outcome::Refused;
 }
 
-HttpTransport::HttpTransport(Record peer, vh::peer::object::FetchOptions options)
-    : peer_(std::move(peer)), options_(std::move(options)) {}
+HttpTransport::HttpTransport(Record peer, vh::peer::object::FetchOptions options,
+                             const std::optional<std::chrono::steady_clock::duration> perRequest)
+    : peer_(std::move(peer)), options_(std::move(options)), perRequest_(perRequest) {}
 
 Exchange HttpTransport::exchange(const Request& request, const vh::peer::object::HeaderSink& onHeader,
                                  const vh::peer::object::BodySink& onBody) {
-    return vh::peer::object::exchange(peer_, request, options_, onHeader, onBody);
+    if (perRequest_) options_.deadline = std::chrono::steady_clock::now() + *perRequest_;
+    return vh::peer::object::exchange(peer_, request, options_, onHeader, onBody, kept_);
 }
 
 Result putObject(Transport& transport, const ObjectId& vault, const ObjectFacts& facts, const Source& source) {
