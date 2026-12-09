@@ -1,6 +1,7 @@
 #pragma once
 
 #include "db/query/mirror/OpaqueChain.hpp"
+#include "db/query/mirror/OpaqueLink.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 
@@ -153,6 +154,11 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
 // than kOpaqueCopyBehindAfter, as a warning. Cleared once each is current again.
 inline constexpr std::chrono::hours kOpaqueCopyBehindAfter{24};
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::BehindLink>& links);
+
+// system.storage.opaque_copy_removed (#554 slice G1): one finding per node, an error at once, listing the opaque copies
+// whose host's operator removed them (the core's rows ended host_removed: db::query::mirror::OpaqueLinks::removedByHost).
+// Cleared when the row is gone (swept 30 days after it ended) or a new copy of that vault is linked with that server.
+void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::OpaqueLink>& links);
 
 // Health classes for this node's own price bot (#547 change 4), on the price catalog card, raised only while it is
 // needed and where it can run (never on macOS):

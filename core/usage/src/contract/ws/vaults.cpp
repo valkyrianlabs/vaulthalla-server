@@ -130,7 +130,12 @@ std::vector<WsCommandUsage> vaultCommands() {
                        "[remove_copy]; mirror_copy_choice_required without it), recorded with the deletion: the mirror "
                        "is read-only for the retention window and ends with that choice at the purge (a restore keeps "
                        "it; on a deleted vault, mirror_copy alone changes the choice); a copy held here is refused (vault_mirrored: detach it; vault_orphaned_copy: remove "
-                       "it with mirror.cancel).",
+                       "it with mirror.cancel). A vault with opaque copies on linked servers takes opaque_copies (remove | keep; "
+                       "opaque_copy_choice_required naming the links without it), recorded with the deletion and acted "
+                       "on at the purge: remove ends each copy with its removal there, keep leaves the links so the "
+                       "vault can be recovered from a copy (a restore leaves the copies as they were; on a deleted "
+                       "vault, opaque_copies alone changes the choice). An opaque vault held here is refused "
+                       "(opaque_vault): its operator removes it with mirror.opaque.remove.",
         .payload = {vaultIdPayload(),
                     boolean("now").opt(),
                     boolean("delete_upstream").opt().nullable(),
@@ -138,7 +143,10 @@ std::vector<WsCommandUsage> vaultCommands() {
                     boolean("accept_key_loss").opt(),
                     str("mirror_copy").opt().nullable().oneOf({"remove", "leave"}).desc(
                         "A mirrored vault on its core: remove (the mirror removes its copy unless it keeps the vaults "
-                        "this server removes) or leave (it keeps it, orphaned). The data-destroy step-up binds remove.")},
+                        "this server removes) or leave (it keeps it, orphaned). The data-destroy step-up binds remove."),
+                    str("opaque_copies").opt().nullable().oneOf({"remove", "keep"}).desc(
+                        "A vault with opaque copies: remove (each copy is removed there at the purge) or keep (the "
+                        "links stay, to recover the vault from a copy). The data-destroy step-up binds remove.")},
         .response = {object("deletion", "VaultDeletion").nullable()},
         // A copy held here is never deleted as a vault (vault_mirrored: detach it; vault_orphaned_copy: mirror.cancel);
         // a mirrored vault on its core needs mirror_copy (mirror_copy_choice_required), and ending its mirror is a
@@ -148,6 +156,7 @@ std::vector<WsCommandUsage> vaultCommands() {
             r.emplace_back("vault_mirrored");
             r.emplace_back("vault_orphaned_copy");
             r.emplace_back("mirror_copy_choice_required");
+            r.emplace_back("opaque_copy_choice_required");
             r.emplace_back("peer_forbidden");
             return r;
         }(),

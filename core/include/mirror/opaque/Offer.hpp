@@ -35,7 +35,7 @@
 // been told yet (`notify`), asks again after a restart or a link that was down, and never holds a lock while it waits.
 // The wire handlers (protocols/ws/handler/OpaqueMirrors.cpp) only change rows and answer.
 //
-// Not built here: any object or manifest transfer, removing an accepted copy, adoption after a re-pair (#554 D-G).
+// Not built here: object and manifest transfer (Publisher.hpp), ending a copy (Teardown.hpp), adoption after a re-pair.
 namespace vh::mirror::opaque {
 
 using json = nlohmann::json;
@@ -82,7 +82,7 @@ void refuseIfLinked(uint32_t vaultId, const std::string& what);
 // What the core sends (through the wire allowlist).
 [[nodiscard]] json offerPayload(const OpaqueLink& link);
 // A person here ends an offer before the host accepted it: offered -> cancelled, the host told. A linked copy is
-// refused (opaque_copy_held: removing an accepted copy is not built yet). Audited opaque.mirror.cancel.
+// refused (opaque_copy_held: it is ended with Teardown.hpp's endOnCore). Audited opaque.mirror.cancel.
 [[nodiscard]] OpaqueLink cancelOnCore(const OpaqueLink& link, std::optional<uint32_t> actorId,
                                       const std::string& actorName);
 
@@ -107,8 +107,8 @@ void refuseIfLinked(uint32_t vaultId, const std::string& what);
 
 // ---- the service -------------------------------------------------------------------------------------------------
 
-// Tells, asks and retries what the rows say is left, expires unanswered offers, sweeps finished ones, and ends the
-// open offers of linked servers unlinked meanwhile. Driven by the mirror start service's loop
+// Tells, asks and retries what the rows say is left (offers, answers, cancels, and Teardown.hpp's ends and removals),
+// expires unanswered offers, sweeps finished ones, and ends the open rows of linked servers unlinked meanwhile. Driven by the mirror start service's loop
 // (mirror::start::Service::tick) after the link service; tests call tick() directly.
 class Offers {
 public:

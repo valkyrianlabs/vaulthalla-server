@@ -490,7 +490,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.mirror.relink.request", "peer.mirror.relink.answer", "peer.mirror.relink.propose",
                               "peer.mirror.relink.cancel", "peer.opaque.offer", "peer.opaque.answer",
                               "peer.opaque.cancel", "peer.opaque.objects", "peer.opaque.generations",
-                              "peer.opaque.delete", "peer.opaque.retention"}},
+                              "peer.opaque.delete", "peer.opaque.retention", "peer.opaque.end",
+                              "peer.opaque.removed"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},
@@ -576,7 +577,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             // Opaque copies (#554 slice B+C; mirror::opaque, ops::opaque_mirrors).
             {"opaque_not_key_owner", {"mirror.opaque.offer"}}, 
             {"opaque_not_supported", {"mirror.opaque.offer", "vault.recover"}},
-            {"opaque_copy_held", {"mirror.opaque.cancel"}}, {"opaque_offer_finished", {"mirror.opaque.cancel"}},
+            {"opaque_copy_held", {"mirror.opaque.cancel"}},
+            {"opaque_offer_finished", {"mirror.opaque.cancel", "mirror.opaque.end"}},
             {"opaque_offer_not_pending", {"mirror.opaque.accept", "mirror.opaque.decline"}},
             {"opaque_fingerprint_mismatch", {"mirror.opaque.accept"}}, {"opaque_vault_exists", {"mirror.opaque.accept"}},
             {"opaque_no_space", {"mirror.opaque.accept"}},
@@ -584,7 +586,12 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_link_exists", {"mirror.switch", "peer.mirror.switch.request", "mirror.takeover"}},
             // The publisher (#554 slice E).
             {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync", "vault.recover"}},
-            {"opaque_vault_busy", {"peer.opaque.retention"}},
+            {"opaque_vault_busy", {"peer.opaque.retention", "peer.opaque.end", "mirror.opaque.remove"}},
+            // Ending and removing a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
+            {"opaque_offer_open", {"mirror.opaque.end", "mirror.opaque.remove"}},
+            {"opaque_copy_ending", {"mirror.opaque.end"}}, {"opaque_copy_ended", {"mirror.opaque.end"}},
+            {"opaque_copy_not_held", {"mirror.opaque.remove"}}, {"opaque_offer_withdrawn", {"peer.opaque.answer"}},
+            {"opaque_copy_choice_required", {"storage.vault.remove"}},
             // Recovery from an opaque copy and replay detection (#554 slice F; ops::vault_recover, mirror::opaque).
             {"vault_uid_exists", {"vault.recover"}}, {"opaque_copy_empty", {"vault.recover"}},
             {"opaque_generation_not_held", {"vault.recover"}}, {"opaque_generation_incomplete", {"vault.recover"}},

@@ -130,6 +130,12 @@ struct Remove {
     // otherwise. A person only (never an agent, a scoped or relayed device: peer_forbidden); "remove" binds the
     // data-destroy step-up to it too.
     std::optional<std::string> mirror_copy{};
+    // A vault with opaque copies on linked servers (#554 slice G1): what its purge does to them, "remove" (each copy is
+    // ended with its removal there) or "keep" (the links stay, so the vault can be recovered from them with vh vault
+    // recover --from-copy). Required for such a vault (opaque_copy_choice_required naming the links); recorded with the
+    // deletion and acted on at the purge (a restore leaves the copies as they were). A person only; "remove" binds the
+    // data-destroy step-up to it too. On a vault already pending deletion it changes the choice.
+    std::optional<std::string> opaque_copies{};
 };
 
 // What deleting this vault would do, for the delete dialogs. Nothing changes.

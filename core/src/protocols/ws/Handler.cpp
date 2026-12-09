@@ -196,6 +196,8 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("mirror.opaque.accept", &handler::OpaqueMirrors::accept);
     r->registerPayload("mirror.opaque.decline", &handler::OpaqueMirrors::decline);
     r->registerPayload("mirror.opaque.sync", &handler::OpaqueMirrors::sync);
+    r->registerPayload("mirror.opaque.end", &handler::OpaqueMirrors::end);
+    r->registerPayload("mirror.opaque.remove", &handler::OpaqueMirrors::remove);
     r->registerPayload("peer.opaque.offer", &handler::OpaqueMirrors::offerWire);
     r->registerPayload("peer.opaque.answer", &handler::OpaqueMirrors::answerWire);
     r->registerPayload("peer.opaque.cancel", &handler::OpaqueMirrors::cancelWire);
@@ -203,6 +205,8 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.opaque.generations", &handler::OpaqueMirrors::generationsWire);
     r->registerPayload("peer.opaque.delete", &handler::OpaqueMirrors::deleteWire);
     r->registerPayload("peer.opaque.retention", &handler::OpaqueMirrors::retentionWire);
+    r->registerPayload("peer.opaque.end", &handler::OpaqueMirrors::endWire);
+    r->registerPayload("peer.opaque.removed", &handler::OpaqueMirrors::removedWire);
 
     // The server mirror's data plane (wave 3 piece B; design/peers/mirror.md "As built: following the core").
     r->registerPayload("peer.mirror.tree", &handler::MirrorFollow::tree);

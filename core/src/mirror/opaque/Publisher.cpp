@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <set>
 #include <mutex>
 #include <utility>
 
@@ -103,6 +104,16 @@ std::unique_ptr<lane::Transport> laneFor(const vh::peer::Record& peer) {
     return std::make_unique<LinkLane>(peer);
 }
 
+// Links ended in this process (#554 slice G1): a delivery under way stops before its next instruction or object.
+std::mutex& endedMutex() {
+    static std::mutex m;
+    return m;
+}
+std::set<std::string>& endedLinks() {
+    static std::set<std::string> s;
+    return s;
+}
+
 // One delivery per link at a time.
 std::shared_ptr<std::mutex> linkMutex(const uint32_t linkId) {
     static std::mutex m;
@@ -134,7 +145,12 @@ struct Answer {
     std::optional<Stop> stop;
 };
 
+Stop endedStop() {
+    return Stop{std::string(kFailed), std::string(kNotLinked), "the copy was ended: nothing more is sent to it"};
+}
+
 Answer ask(const OpaqueLink& link, const std::string_view command, const json& payload) {
+    if (isEnded(link.link_uid)) return {std::nullopt, endedStop()};
     const auto a = wire::request(link.peer_id, command, payload, kWireTimeout);
     if (!a) return {std::nullopt, Stop{std::string(kBehind), std::string(kHostUnreachable),
                                        fmt::format("{}: no answer from the linked server", command)}};
@@ -316,6 +332,7 @@ private:
             if (skipped_) s.incomplete_through = std::max(s.incomplete_through.value_or(0), g);
         };
 
+        if (isEnded(link_.link_uid)) return endedStop();
         const auto introduces = P::heldNotIntroduced(link_.id, introducesLimit());
         std::size_t offset = 0;
         const auto& bytes = gen->bytes;
@@ -475,6 +492,7 @@ private:
     }
 
     std::optional<Stop> sendObject(const ChainObject& o, const uint64_t g) {
+        if (isEnded(link_.link_uid)) return endedStop();
         std::optional<Bytes> b;
         switch (o.kind) {
             case ChainObjectKind::Content: b = content(o); break;
@@ -625,6 +643,16 @@ std::size_t introducesLimit() {
     }
     // `["<26>","<26>",...]`: 29 bytes an id after the first, within the lane's bound on the list.
     return static_cast<std::size_t>((vh::peer::opaque::kMaxIntroducesBytes - 1) / 29);
+}
+
+void noteEnded(const std::string& linkUid) {
+    std::scoped_lock lock(opaque_publisher_detail::endedMutex());
+    opaque_publisher_detail::endedLinks().insert(linkUid);
+}
+
+bool isEnded(const std::string& linkUid) {
+    std::scoped_lock lock(opaque_publisher_detail::endedMutex());
+    return opaque_publisher_detail::endedLinks().contains(linkUid);
 }
 
 Report deliver(const OpaqueLink& link, const std::time_t now) {

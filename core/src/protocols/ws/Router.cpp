@@ -331,7 +331,10 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.opaque.objects"},
         std::string_view{"peer.opaque.generations"},
         std::string_view{"peer.opaque.delete"},
-        std::string_view{"peer.opaque.retention"}
+        std::string_view{"peer.opaque.retention"},
+        // Ending a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
+        std::string_view{"peer.opaque.end"},
+        std::string_view{"peer.opaque.removed"}
     };
     return containsCommand(commands, command);
 }

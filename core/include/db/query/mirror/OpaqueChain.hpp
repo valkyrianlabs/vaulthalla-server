@@ -87,6 +87,9 @@ public:
     // The oldest generation a linked core link of the vault may still need: per link with a head, the oldest the host
     // can retain (head - retention + 1); the head when no link has one.
     [[nodiscard]] static std::optional<uint64_t> keepFrom(uint32_t vaultId);
+    // The vault's whole chain (head, generations, objects) goes, in one transaction, unless a core link of the vault is
+    // linked meanwhile (checked under the links' row locks). True when it went (or there was none).
+    static bool dropUnlessLinked(uint32_t vaultId);
 };
 
 struct LinkPublish {

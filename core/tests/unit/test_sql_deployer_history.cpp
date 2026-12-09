@@ -3429,4 +3429,85 @@ TEST_F(SqlDeployerHistoryDb, OpaqueRecoverMigration189IsAdditiveAndIdempotent) {
     });
 }
 
+// #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
+// states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
+// .closed_at; every row allowed before is allowed after, and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueTeardownMigration190AdmitsTheNewStatesAndIsIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "190_opaque_teardown.sql";
+        // ---- back to the schema before 190: 186's checks as 186 wrote them
+        for (const auto* c : {"opaque_link_state_values", "opaque_link_side_states", "opaque_link_finished_states",
+                              "opaque_link_linked_at", "opaque_link_copy_outcome_values", "opaque_link_purge_copy_values"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP CONSTRAINT IF EXISTS ") + c);
+        for (const auto* c : {"remove_copy", "copy_outcome", "purge_copy"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP COLUMN IF EXISTS ") + c);
+        txn.exec("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS closed_at");
+        // Rows in the states 190 adds (other suites' in a shared database) did not exist before it.
+        txn.exec("DELETE FROM opaque_link WHERE state IN ('ending', 'ended', 'removed')");
+        txn.exec("ALTER TABLE opaque_link "
+                 "ADD CHECK (state IN ('offered', 'pending', 'linked', 'declined', 'cancelled', 'expired', 'failed')), "
+                 "ADD CHECK ((side = 'core' AND state IN ('offered', 'linked', 'declined', 'cancelled', 'expired', "
+                 "'failed')) OR (side = 'host' AND state IN ('pending', 'linked', 'declined', 'cancelled', 'expired', "
+                 "'failed'))), "
+                 "ADD CHECK ((finished_at IS NULL) = (state IN ('offered', 'pending', 'linked'))), "
+                 "ADD CHECK ((linked_at IS NOT NULL) OR state <> 'linked')");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto stateChecks = [&] {
+            return txn.exec("SELECT count(*) FROM pg_constraint WHERE conrelid = 'opaque_link'::regclass AND contype = 'c' "
+                            "AND pg_get_constraintdef(oid) LIKE '%state%'")
+                .one_field_ref()
+                .as<int>();
+        };
+        ASSERT_EQ(stateChecks(), 4);
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 190 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_link", "remove_copy"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link", "copy_outcome"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link", "purge_copy"));
+        EXPECT_TRUE(columnExists(txn, "opaque_vault", "closed_at"));
+        EXPECT_EQ(stateChecks(), 4) << "186's four state checks replaced by four named ones";
+
+        // A second run of the file, and of the deployer, changes nothing.
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(stateChecks(), 4);
+
+        // The new states hold to their sides and to finished_at.
+        const auto peerId = txn.exec("INSERT INTO peer (node_id, name, spki_sha256, wrap_public_key) "
+                                     "VALUES ('mig190-' || md5(random()::text), 'mig190', "
+                                     "md5(random()::text) || md5(random()::text), decode(repeat('42', 32), 'hex')) "
+                                     "RETURNING id")
+                                .one_field_ref()
+                                .as<int>();
+        const auto insert = [&](const std::string& side, const std::string& state, const bool finished) {
+            pqxx::subtransaction sub(txn, "mig190_" + side + "_" + state + (finished ? "_f" : "_o"));
+            try {
+                sub.exec("INSERT INTO opaque_link (link_uid, side, peer_id, vault_uid, display_name, retention, "
+                         "owner_node_id, owner_key_fingerprint, state, expires_at, linked_at, finished_at) "
+                         "SELECT gen_random_uuid(), $1, $4, gen_random_uuid(), 'x', 5, 'n', repeat('a', 64), $2, now(), "
+                         "now(), CASE WHEN $3 THEN now() END",
+                         pqxx::params{side, state, finished, peerId});
+                sub.commit();
+                return true;
+            } catch (const std::exception&) {
+                return false;
+            }
+        };
+        EXPECT_TRUE(insert("core", "ending", false));
+        EXPECT_TRUE(insert("core", "ended", true));
+        EXPECT_TRUE(insert("host", "ended", true));
+        EXPECT_TRUE(insert("host", "removed", true));
+        EXPECT_FALSE(insert("core", "removed", true)) << "removed is the host's";
+        EXPECT_FALSE(insert("host", "ending", false)) << "ending is the core's";
+        EXPECT_FALSE(insert("core", "ending", true)) << "ending is open";
+        EXPECT_FALSE(insert("core", "ended", false)) << "ended is finished";
+    });
+}
+
 } // namespace vh_sql_deployer_history_test

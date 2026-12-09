@@ -22,6 +22,7 @@ const vault = (over: Partial<OpaqueVault> = {}): OpaqueVault => ({
   last_generation: null,
   retention: { owner: 5, effective: 5 },
   created_at: 1_800_000_000,
+  closed_at: null,
   ...over,
 })
 

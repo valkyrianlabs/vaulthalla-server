@@ -3,6 +3,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Teardown.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueMirrors.hpp"
 #include "peer/Peer.hpp"
@@ -113,6 +114,18 @@ json OpaqueMirrors::sync(const json& payload, const std::shared_ptr<Session>& se
     return {{"link", om::toJson(om::sync(actorOf(session), linkRef(payload), true))}};
 }
 
+json OpaqueMirrors::end(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    if (!payload.is_object() || !payload.contains("remove_copy") || !payload.at("remove_copy").is_boolean())
+        throw ops::Invalid("remove_copy is required: true removes the copy the other server holds, false keeps it there");
+    return {{"link", om::toJson(om::end(actorOf(session), linkRef(payload), payload.at("remove_copy").get<bool>()))}};
+}
+
+json OpaqueMirrors::remove(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    return {{"link", om::toJson(om::remove(actorOf(session), linkRef(payload)))}};
+}
+
 json OpaqueMirrors::offerWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::offerReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
@@ -139,6 +152,14 @@ json OpaqueMirrors::deleteWire(const json& payload, const std::shared_ptr<Sessio
 
 json OpaqueMirrors::retentionWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::retentionReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::endWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::endReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::removedWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::removedReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
 
 }

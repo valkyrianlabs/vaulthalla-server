@@ -315,6 +315,19 @@ static const auto mirrorCopyOpt = Optional::ManyToOne(
     "restored). On a deleted vault it changes the choice.",
     {"mirror-copy"}, "remove|leave").withGen("remove|leave", contract::gen::constant("leave"));
 
+static const auto removeCopiesFlag = Flag::Alias(
+    "remove_copies",
+    "A vault with opaque copies on linked servers: each copy is removed there when the vault is purged. Required (or "
+    "--keep-copies) for such a vault; nothing happens to the copies until the purge, and a restore leaves them as they "
+    "were. On a deleted vault it changes the choice.",
+    "remove-copies");
+static const auto keepCopiesFlag = Flag::Alias(
+    "keep_copies",
+    "A vault with opaque copies on linked servers: the copies stay where they are after the purge, and the vault can be "
+    "recovered from one with vh vault recover --from-copy (nothing is published to them any more; vh mirror opaque end "
+    "ends one later). Required (or --remove-copies) for such a vault. On a deleted vault it changes the choice.",
+    "keep-copies");
+
 static std::shared_ptr<CommandUsage> remove(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"delete", "remove", "del", "rm"};
@@ -324,13 +337,15 @@ static std::shared_ptr<CommandUsage> remove(const std::weak_ptr<CommandUsage>& p
                        "retention window. In a terminal it asks how to delete; S3 vaults are asked about their upstream data.";
     cmd->positionals = {vaultPos};
     cmd->optional = {owner, mirrorCopyOpt};
-    cmd->optional_flags = {deleteNowFlag, deleteUpstreamFlag, keepUpstreamFlag, deleteYesFlag, acceptKeyLossFlag};
+    cmd->optional_flags = {deleteNowFlag,     deleteUpstreamFlag, keepUpstreamFlag, deleteYesFlag,
+                           acceptKeyLossFlag, removeCopiesFlag,   keepCopiesFlag};
     cmd->examples = {
         {"vh vault delete 42", "Delete the vault with ID 42 (restorable until the retention window ends)."},
         {"vh vault delete myvault --owner alice", "Delete the vault named 'myvault' owned by user 'alice'."},
         {"vh vault delete 42 --now --yes", "Delete vault 42 and purge its data right away, without asking."},
         {"vh vault delete 7 --delete-upstream --yes", "Delete S3 vault 7 and the objects in its bucket when it is purged."},
-        {"vh vault delete 3 --mirror-copy remove", "Delete mirrored vault 3 and ask the linked server to remove its copy."}
+        {"vh vault delete 3 --mirror-copy remove", "Delete mirrored vault 3 and ask the linked server to remove its copy."},
+        {"vh vault delete 5 --keep-copies", "Delete vault 5 and keep its opaque copies, to recover it from one later."}
     };
     return cmd;
 }

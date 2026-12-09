@@ -8,6 +8,7 @@ pruning, owner reads, receive outside the vault's lock). An accepted opaque copy
 `opaque-mirror.md`) creates one, empty. Its objects and manifests travel over the object lane (#554 slice D,
 `opaque-mirror.md` "The object lane"), sent by the core's publisher (#554 slice E, `opaque-mirror.md` "The publisher"),
 and are read back by the owner's recovery, over the lane or from a dump (#554 slice F, `opaque-mirror.md` "Recovery").
+Ending a copy closes or removes it (#554 slice G1, `opaque-mirror.md` "Ending a copy").
 
 ## Tables (migrations 184, 185)
 
@@ -18,7 +19,7 @@ and are read back by the owner's recovery, over the lane or from a dump (#554 sl
 - `opaque_vault`: `owner_node_id`, `owner_key_fingerprint` (both as the owner states them), `head_generation` (NULL
   until the first), `retention_owner` (the generations the owner wants kept, 1..1000; the effective number is not
   stored). Only for a vault of type opaque (`vh_opaque_vault_subtype`). Rows from before 185 (dev databases only) took
-  5.
+  5. `closed_at` (migration 190): its link ended and the ciphertext is kept for this node's operator (`Store::close`).
 - `opaque_manifest_generation`: `(vault_id, generation)`, `parent_hash` (CHECK `generation > 1 OR parent_hash IS
   NULL`, constraint `opaque_manifest_generation_first_parent`: generation 1 never has one, a first generation past 1
   may or may not), `ciphertext_hash`, `size_bytes`, `received_at`. Only the retained generations have rows.
@@ -80,8 +81,8 @@ Applied centrally, not per command:
   Pruning never touches an object: the owner's deletion is still the only way one goes (the owner deletes only objects
   no retained generation names: the publisher, `opaque-mirror.md`).
 - **Invariant: nothing on this node sweeps or deletes an object, staged or committed.** Only the owner's deletion
-  instruction (`applyDeletion`) removes one; removing a hosted opaque vault as a whole will too once it is built (#554
-  G). Commits, pruning past the retention, a lowered retention and dumps never do. The publisher relies on it: a large
+  instruction (`applyDeletion`) removes one, and removing the hosted opaque vault as a whole (`Store::remove`, #554 G1:
+  the key owner's end with remove, its operator's `vh mirror opaque remove`, or a withdrawn offer's empty copy). Commits, pruning past the retention, a lowered retention and dumps never do. The publisher relies on it: a large
   first upload leaves objects staged until later generations introduce them
   (`OpaqueVaultDbTest.AStagedObjectStaysUntilTheOwnersDeletionWhateverElseHappens`). A future sweep of staged objects
   would have to coordinate with the owner first.
@@ -101,7 +102,12 @@ Applied centrally, not per command:
   owner checks them; an open fd outlives a concurrent prune or deletion), `listObjects(after cursor {seq, id}, limit
   1..10000)` (by seq then id; `next` set when the page is full), `listGenerations` (retained, oldest first).
 - Read-outs: `record`, `readout(s)` (display name, uid, key owner, storage bytes = objects + manifests, object and
-  staged counts, last generation with `received_at`), `objects`, `generations`.
+  staged counts, last generation with `received_at`, `closed_at`), `objects`, `generations`.
+- Ending (#554 G1, this node's own decisions): `close(vault)` (idempotent; every owner instruction and read is refused
+  `opaque_vault_closed` from then on, for everyone; audited `opaque.vault.close`) and `remove(vault)` (under a write
+  turn: `opaque_vault_busy` during a dump; the rows in one transaction under the row lock, then the gate's `retired`,
+  then the backing directory through `vault::retention::removeVaultDirectory`; audited `opaque.vault.remove` with
+  counts). `vh vault delete` on an opaque vault is refused `opaque_vault` naming `vh mirror opaque remove`.
 - Dump: `dump(vault, DumpSink)` streams one POSIX ustar archive (`vault/opaque/Ustar.hpp`; base-256 sizes past 8 GiB) and writes nothing on this
   host: `begin(size)` once with the exact length, then `write(bytes)` pieces; a throwing sink abandons it. Members, all
   under `opaque-vault-<uid base32>/` (`dumpRootName`): `objects/<id>`, `manifests/<generation>`, then `vault.json`
@@ -153,7 +159,7 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 - A dump holds the vault for its whole duration, bounded by the CLI socket's send timeout (a stalled reader ends it).
   Kept with #554 (recorded decision): owner writes meanwhile get `opaque_vault_busy` and retry, rather than waiting.
-- Removing a hosted opaque vault is not built; it comes with link teardown in #554.
+- Removing a hosted opaque vault is `vh mirror opaque remove` (#554 G1), never `vh vault delete`.
 - The read-outs are readable by agents (MCP) and read-scoped devices by design: display name, owner node id and key
   fingerprint are not secrets. Only the dump refuses agents (and is excluded from the MCP catalog).
 - The archive's member headers (`vault/opaque/Ustar.hpp`, `OpaqueDumpArchive.*`) were checked on a real dump (two
@@ -172,6 +178,6 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
   empty opaque vault whose key owner is the linked server's peer row and whose fingerprint was checked against its
   pinned keys.
 - User-facing naming (#555): "opaque vault" is the working term everywhere.
-- Removing a hosted opaque vault as a whole (with link teardown in #554), quotas or space checks on puts, a sweep of
+- Quotas or space checks on puts, a sweep of
   unrecorded files left by a crash between rename and row or a failed unlink of a pruned manifest.
 - No cryptography: this node never encrypts, decrypts or holds keys.

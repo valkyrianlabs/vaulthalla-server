@@ -23,7 +23,8 @@ store::ObjectId idOf(const json& v) { return *vl::keykit::fromBase32(v.get<std::
 // The opaque vault the caller owns, or the one not_found every other case gets.
 store::Record ownedBy(const vh::peer::Record& from, const json& payload) {
     const auto record = store::find(idOf(payload.at("vault_uid")));
-    if (!record || record->owner.node_id != from.node_id) throw ops::NotFound(kNotYours);
+    // A closed copy (its link ended, #554 slice G1) serves nobody: the same answer as no copy at all.
+    if (!record || record->closed() || record->owner.node_id != from.node_id) throw ops::NotFound(kNotYours);
     if (!isPinnedFingerprint(from, record->owner.key_fingerprint)) {
         log::Registry::sync()->warn("[OpaqueHosted] vault {}: refused linked server {}: its pinned attestation keys are "
                                     "not the key owner's",
@@ -41,7 +42,7 @@ auto carried(F&& f) -> decltype(f()) {
     } catch (const store::GenerationRefused& e) {
         throw ops::Refused(e.code, "the manifest generation does not follow the head held here");
     } catch (const ops::Refused& e) {
-        if (e.code == store::kOwnerMismatch) throw ops::NotFound(kNotYours);
+        if (e.code == store::kOwnerMismatch || e.code == store::kClosed) throw ops::NotFound(kNotYours);
         if (e.code == store::kBusy) throw ops::Refused(e.code, "the opaque copy is being dumped here: try again later");
         throw ops::Refused(e.code, "the opaque copy refused the instruction");
     } catch (const ops::NotFound&) {

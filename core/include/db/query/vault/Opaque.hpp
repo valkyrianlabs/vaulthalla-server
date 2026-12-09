@@ -85,6 +85,15 @@ public:
         uint64_t manifest_bytes{};
     };
     [[nodiscard]] static Totals totals();
+
+    // #554 slice G1: the vault takes no more instructions (closed_at set). False when it was closed already or is gone.
+    static bool close(uint32_t vaultId);
+    // The vault's rows, all of them (vault, opaque_vault, generations, objects), under its row lock; what they recorded.
+    // nullopt when it is not an opaque vault (gone already).
+    struct Removed {
+        uint64_t objects{}, object_bytes{}, generations{}, manifest_bytes{};
+    };
+    static std::optional<Removed> remove(uint32_t vaultId);
 };
 
 }

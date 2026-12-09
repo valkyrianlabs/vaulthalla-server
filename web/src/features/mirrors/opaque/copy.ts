@@ -53,6 +53,20 @@ export const OPAQUE_MIRROR_COPY = {
   stateCancelled: 'Cancelled',
   stateExpired: 'Expired',
   stateFailed: 'Failed',
+  stateEnding: 'Ending',
+  stateEnded: 'Ended',
+  stateRemoved: 'Removed',
+  endingNote: (removing: boolean) =>
+    removing ?
+      'Ended: nothing is published to it. The other server deletes its copy once it is told.'
+    : 'Ended: nothing is published to it. The other server keeps its copy, closed, once it is told.',
+  keptNote: 'Its link ended: the copy is kept here, closed (nothing reads or writes it), until you remove it.',
+  remove: 'Remove copy',
+  removeTitle: (name: string) => `Remove the opaque copy of “${name}”?`,
+  removeBody: (server: string) =>
+    `Its ciphertext is deleted from this server. ${server} is told if it still publishes to it. This can’t be undone.`,
+  removed: (name: string) => `Removed the opaque copy of “${name}”`,
+  removeFailed: 'The copy could not be removed.',
   notToldYet: 'not told yet',
 
   // Publishing to an accepted copy (the core's side).
@@ -83,6 +97,8 @@ export const OPAQUE_MIRROR_COPY = {
   reasonPublishError: 'this server could not publish; retrying',
   reasonCopyMissing: 'the server no longer holds the copy',
   reasonPeerRevoked: 'the link to the server was revoked',
+  reasonRolledBack: 'the server serves an older state than it was sent: end the copy with --remove-copy, then offer the vault again',
+  reasonDiverged: 'the server holds another chain: end the copy with --remove-copy, then offer the vault again',
   incompleteFrom: (through: number) =>
     `Generations up to ${through} on the copy lack content this server no longer had when they were sent: only generation ${through + 1} and later are restorable in full from it.`,
   incompleteAll: (through: number) =>

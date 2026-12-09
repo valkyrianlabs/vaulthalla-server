@@ -41,7 +41,10 @@ std::vector<WsModel> opaqueVaultModels() {
          uinteger("staged_count").desc("Objects no manifest generation names yet."),
          object("last_generation", "OpaqueVaultGeneration").nullable().desc("The head; null before the first."),
          object("retention", "OpaqueVaultRetention"),
-         integer("created_at").desc("When this server started hosting it (epoch seconds).")}));
+         integer("created_at").desc("When this server started hosting it (epoch seconds)."),
+         integer("closed_at").nullable().desc("Its link ended and it is kept here, closed: it takes no instruction "
+                                              "and serves nothing (dump or remove it). Null while its key owner "
+                                              "publishes to it.")}));
 
     out.push_back(model("OpaqueCopyBoundary",
         "What an opaque copy's host holds and never gets, as every offer states it (ops::opaque_mirrors::boundaryJson; "
@@ -101,12 +104,20 @@ std::vector<WsModel> opaqueVaultModels() {
          str("owner_node_id").desc("The key owner's node id. On the host: the linked server's, from its peer row."),
          str("owner_key_fingerprint").desc("SHA-256 of the key owner's attestation public key (hex). On the host: "
                                            "checked against the keys pinned for that server."),
-         str("state").oneOf({"offered", "pending", "linked", "declined", "cancelled", "expired", "failed"}),
+         str("state").oneOf({"offered", "pending", "linked", "ending", "ended", "removed", "declined", "cancelled",
+                             "expired", "failed"})
+             .desc("ending (core): the copy was ended, the other server not told yet; ended: the copy's link is over "
+                   "(on the host: its ciphertext kept here, closed, until removed); removed (host): deleted here."),
          boolean("told").desc("The other server was told this state."),
          str("reason").nullable().desc("A decline's, cancel's or failure's code."), str("detail").nullable(),
          uinteger("attempts"), str("last_error").nullable(), integer("created_at"), integer("updated_at"),
          integer("expires_at").desc("An offer nobody answered expires (7 days)."),
          integer("linked_at").nullable(), integer("finished_at").nullable(),
+         boolean("remove_copy").nullable().desc("The owner's choice when it ended the copy."),
+         str("copy").nullable().oneOf({"removed", "kept", "missing"}).desc(
+             "What became of the copy on the server that holds it (missing: it held no such copy)."),
+         str("purge_copy").nullable().oneOf({"remove", "keep"}).desc(
+             "core: the vault is being deleted, and this is what its purge does to the copy."),
          object("boundary", "OpaqueCopyBoundary"),
          object("publish", "OpaqueCopyPublish").nullable().desc("core, linked: how publishing goes; null on the host.")}));
 

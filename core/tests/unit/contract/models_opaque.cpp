@@ -19,7 +19,8 @@ void checkOpaqueVaultModels(Checker& c) {
                           .object_count = 3, .staged_count = 1,
                           .last_generation = opq::Generation{.generation = 2, .parent_hash = std::string(64, 'b'),
                                                              .hash = hash, .size = 512, .received_at = 1800000000},
-                          .retention = {.owner = 8, .effective = 5}, .created_at = 1799990000};
+                          .retention = {.owner = 8, .effective = 5}, .created_at = 1799990000,
+                          .closed_at = 1800000300};   // #554 slice G1: its link ended, kept here
     c.check(nlohmann::json(withHead), "OpaqueVaultReadout", "vault.opaque.get (with a head)");
     c.check(nlohmann::json(withHead.owner), "OpaqueVaultKeyOwner", "the key owner");
     c.check(nlohmann::json(*withHead.last_generation), "OpaqueVaultGeneration", "a later generation");
@@ -53,6 +54,9 @@ void checkOpaqueVaultModels(Checker& c) {
     done.last_error = "peer.opaque.answer: no answer from the linked server";
     done.linked_at = 1800000100;
     done.finished_at = 1800000200;
+    done.remove_copy = false;          // #554 slice G1: ended by its owner, the copy kept
+    done.copy_outcome = "kept";
+    done.purge_copy = "keep";
     c.check(om::toJson(done, std::nullopt), "OpaqueMirrorLink", "mirror.opaque.list links[] (finished, server unknown)");
     c.check(om::boundaryJson(), "OpaqueCopyBoundary", "the boundary an offer states");
 

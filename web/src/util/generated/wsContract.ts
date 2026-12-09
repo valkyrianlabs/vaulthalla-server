@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '0c0cc0605fc8c2ef6c16fbac5e23c7637af3f447b0e90bbcd0c94b30242fa3e6'
+export const WS_CONTRACT_HASH = 'a786e9c06906942771c530cc91984610ee2b811729a6125041adaca59db25b8c'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '4bc39390069f01951cd5da7d4d238eda65a6ec6fc2b03952a95c81776f3183e8'
+export const WS_MODELS_HASH = '4b4f879ada6a697e048a0023c08d551ab8e531dcd3774f8d04e85758f3f4020b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1164,7 +1164,7 @@ export interface WsModels {
     retention_override: boolean
     owner_node_id: string
     owner_key_fingerprint: string
-    state: 'offered' | 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed'
+    state: 'offered' | 'pending' | 'linked' | 'ending' | 'ended' | 'removed' | 'declined' | 'cancelled' | 'expired' | 'failed'
     told: boolean
     reason: string | null
     detail: string | null
@@ -1175,6 +1175,9 @@ export interface WsModels {
     expires_at: number
     linked_at: number | null
     finished_at: number | null
+    remove_copy: boolean | null
+    copy: 'removed' | 'kept' | 'missing' | null
+    purge_copy: 'remove' | 'keep' | null
     boundary: WsModels['OpaqueCopyBoundary']
     publish: WsModels['OpaqueCopyPublish'] | null
   }
@@ -1200,6 +1203,7 @@ export interface WsModels {
     last_generation: WsModels['OpaqueVaultGeneration'] | null
     retention: WsModels['OpaqueVaultRetention']
     created_at: number
+    closed_at: number | null
   }
   /**
    * How many manifest generations of an opaque vault are kept (vault::opaque::Retention to_json).
@@ -7078,8 +7082,8 @@ export interface WsContract {
   }
   /**
    * On the core: end an opaque copy offer the other server has not accepted yet; it is removed there too once
-   * told. An accepted copy is refused (opaque_copy_held): removing one is not available yet. The same people
-   * as mirror.opaque.offer.
+   * told. An accepted copy is refused (opaque_copy_held): end it with mirror.opaque.end. The same people as
+   * mirror.opaque.offer.
    */
   'mirror.opaque.cancel': {
     payload: { link: number | string }
@@ -7090,6 +7094,21 @@ export interface WsContract {
    */
   'mirror.opaque.decline': {
     payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * On the core: end an accepted opaque copy, whatever its publish state (a copy that rolled back or diverged
+   * included) and whether or not its vault still exists. remove_copy is required: true, the other server
+   * deletes the copy; false, it keeps the ciphertext, closed (nothing reads or writes it), until its operator
+   * removes it. Publishing stops at once; the row is ending until the other server is told (retried while it
+   * is unreachable), then ended with what became of the copy (copy: removed, kept, or missing when it held
+   * none). Repeating it with the same choice answers the row; another choice is refused (opaque_copy_ending,
+   * opaque_copy_ended); an offer not accepted is refused opaque_offer_open (cancel it). The same people as
+   * mirror.opaque.offer (super admins once the vault is gone). remove_copy asks the data-destroy step-up in
+   * the console, bound to the link (mirror.opaque.end:<link>).
+   */
+  'mirror.opaque.end': {
+    payload: { link: number | string; remove_copy: boolean }
     response: { link: WsModels['OpaqueMirrorLink'] }
   }
   /**
@@ -7130,6 +7149,18 @@ export interface WsContract {
   'mirror.opaque.pending': {
     payload: null
     response: { offers: WsModels['OpaqueMirrorLink'][] }
+  }
+  /**
+   * On the server that holds an opaque copy: delete it and everything of it (objects, manifest generations,
+   * staged objects), whatever its state: linked, ended and kept, or left behind by an unlink. The key owner
+   * is told (peer.opaque.removed) when it still publishes to it; nobody's consent is waited for. Repeating it
+   * answers the removed row. Refused for an offer not accepted (opaque_offer_open: decline it), a row that
+   * holds no copy (opaque_copy_not_held) and while the copy is being dumped (opaque_vault_busy). Super
+   * admins; the console asks the data-destroy step-up, bound to the link (mirror.opaque.remove:<link>).
+   */
+  'mirror.opaque.remove': {
+    payload: { link: number | string }
+    response: { link: WsModels['OpaqueMirrorLink'] }
   }
   /**
    * Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault changed,
@@ -8854,6 +8885,17 @@ export interface WsContract {
     response: { deleted: number; unknown: number }
   }
   /**
+   * The key owner ends its opaque copy: remove_copy true deletes it here (objects, generations, staged
+   * objects, rows), false keeps the ciphertext, closed (no instruction, no object lane read, for anyone).
+   * Either way the link is over here. Answers the row's state and what became of the copy (removed, kept;
+   * missing for a row that holds none); repeated, the settled state. not_found when no such copy is held here
+   * for the caller (the core takes that as missing). opaque_vault_busy while it is being dumped.
+   */
+  'peer.opaque.end': {
+    payload: { link_uid: string; vault_uid: string; remove_copy: boolean }
+    response: { state: string; copy: 'removed' | 'kept' | 'missing' }
+  }
+  /**
    * The core lists the manifest generations its opaque copy retains, oldest first (the last is the head),
    * with the retention the owner stated and the one in effect there.
    */
@@ -8896,6 +8938,15 @@ export interface WsContract {
       boundary: string
     }
     response: { link_uid: string; state: 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed' }
+  }
+  /**
+   * The server that held an opaque copy tells its key owner its operator removed it: the owner's row ends
+   * (host_removed), nothing is published to it any more, and a health finding says so. Answers the row's
+   * state.
+   */
+  'peer.opaque.removed': {
+    payload: { link_uid: string; vault_uid: string }
+    response: { state: string }
   }
   /**
    * The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps the
@@ -10973,7 +11024,12 @@ export interface WsContract {
    * without it), recorded with the deletion: the mirror is read-only for the retention window and ends with
    * that choice at the purge (a restore keeps it; on a deleted vault, mirror_copy alone changes the choice);
    * a copy held here is refused (vault_mirrored: detach it; vault_orphaned_copy: remove it with
-   * mirror.cancel).
+   * mirror.cancel). A vault with opaque copies on linked servers takes opaque_copies (remove | keep;
+   * opaque_copy_choice_required naming the links without it), recorded with the deletion and acted on at the
+   * purge: remove ends each copy with its removal there, keep leaves the links so the vault can be recovered
+   * from a copy (a restore leaves the copies as they were; on a deleted vault, opaque_copies alone changes
+   * the choice). An opaque vault held here is refused (opaque_vault): its operator removes it with
+   * mirror.opaque.remove.
    */
   'storage.vault.remove': {
     payload: {
@@ -10983,6 +11039,7 @@ export interface WsContract {
       confirm_now?: boolean
       accept_key_loss?: boolean
       mirror_copy?: 'remove' | 'leave' | null
+      opaque_copies?: 'remove' | 'keep' | null
     }
     response: { deletion: WsModels['VaultDeletion'] | null }
   }
@@ -12006,10 +12063,12 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.opaque.accept',
   'mirror.opaque.cancel',
   'mirror.opaque.decline',
+  'mirror.opaque.end',
   'mirror.opaque.get',
   'mirror.opaque.list',
   'mirror.opaque.offer',
   'mirror.opaque.pending',
+  'mirror.opaque.remove',
   'mirror.opaque.sync',
   'mirror.pending',
   'mirror.relink.accept',
@@ -12066,9 +12125,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.answer',
   'peer.opaque.cancel',
   'peer.opaque.delete',
+  'peer.opaque.end',
   'peer.opaque.generations',
   'peer.opaque.objects',
   'peer.opaque.offer',
+  'peer.opaque.removed',
   'peer.opaque.retention',
   'peer.pair.confirm',
   'peer.pair.request',
@@ -12364,7 +12425,9 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'mirror.add': 'keys',
   'mirror.cancel': 'data.destroy',
   'mirror.mirror_all.set': 'keys',
+  'mirror.opaque.end': 'data.destroy',
   'mirror.opaque.offer': 'keys',
+  'mirror.opaque.remove': 'data.destroy',
   'mirror.relink.apply': 'keys',
   'mirror.relink.approve': 'keys',
   'mirror.takeover': 'data.destroy',

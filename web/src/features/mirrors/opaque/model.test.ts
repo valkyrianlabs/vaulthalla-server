@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allCopy, OPAQUE_MIRROR_COPY as C } from './copy.ts'
-import { actionFor, incompleteNote, lastErrorOf, nextAttemptOf, openLinks, PUBLISH_TEXT, publishOf, publishReason, sideSentence, STATE_TEXT, waitsOnPerson, type OpaqueLink } from './model.ts'
+import { copiesToDecide } from './links.ts'
+import { actionFor, endNote, incompleteNote, lastErrorOf, nextAttemptOf, openLinks, PUBLISH_TEXT, publishOf, publishReason, sideSentence, STATE_TEXT, waitsOnPerson, type OpaqueLink } from './model.ts'
 
 const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   id: 4,
@@ -28,6 +29,9 @@ const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   expires_at: 1_800_600_000,
   linked_at: null,
   finished_at: null,
+  remove_copy: null,
+  copy: null,
+  purge_copy: null,
   boundary: { version: 'opaque.v1', holds: ['ciphertext'], never: ['keys', 'names', 'paths'] },
   publish: null,
   ...over,
@@ -45,8 +49,26 @@ test('a host answers a pending offer; a core cancels one not accepted and syncs 
   assert.equal(actionFor(link({ side: 'host', state: 'pending' })), 'answer')
   assert.equal(actionFor(link({ side: 'core', state: 'offered' })), 'cancel')
   assert.equal(actionFor(link({ state: 'linked' })), 'sync')
-  assert.equal(actionFor(link({ side: 'host', state: 'linked' })), null)
+  assert.equal(actionFor(link({ side: 'host', state: 'linked' })), 'remove')
   assert.equal(actionFor(link({ state: 'declined' })), null)
+})
+
+test('a host removes a copy it holds or kept; an ended copy says what becomes of it', () => {
+  assert.equal(actionFor(link({ side: 'host', state: 'ended' })), 'remove')
+  assert.equal(actionFor(link({ side: 'host', state: 'removed' })), null)
+  assert.equal(actionFor(link({ state: 'ending' })), null)
+  assert.equal(endNote(link({ state: 'ending', remove_copy: true })), C.endingNote(true))
+  assert.match(endNote(link({ state: 'ending', remove_copy: false })) ?? '', /keeps its copy/)
+  assert.equal(endNote(link({ side: 'host', state: 'ended' })), C.keptNote)
+  assert.equal(endNote(link({ state: 'linked' })), null)
+  const rows = [link({ id: 5, side: 'host', state: 'ended' }), link({ id: 6, state: 'ended' }), link({ id: 7, state: 'ending' })]
+  assert.deepEqual(openLinks(rows).map(r => r.id), [7, 5], 'a kept copy stays listed for its operator')
+  assert.match(publishReason({ reason: 'host_chain_rolled_back' }) ?? '', /--remove-copy/)
+})
+
+test('deleting a vault decides about its offered and accepted copies only', () => {
+  const rows = [link({ id: 1 }), link({ id: 2, state: 'linked' }), link({ id: 3, state: 'ended' }), link({ id: 4, side: 'host', state: 'linked' })]
+  assert.deepEqual(copiesToDecide(rows).map(r => r.id), [1, 2])
 })
 
 test('the panel lists open rows newest first', () => {
@@ -81,7 +103,8 @@ test('publishing shows on the core of an accepted copy only, with its reason in 
   assert.equal(publishOf(link({ state: 'offered', publish: publish() })), null)
   assert.equal(publishOf(link({ side: 'host', state: 'linked', publish: null })), null)
   assert.equal(publishReason(publish({ state: 'behind', reason: 'host_busy' })), C.reasonHostBusy)
-  assert.equal(publishReason(publish({ state: 'failed', reason: 'host_chain_diverged' })), 'host_chain_diverged')
+  assert.equal(publishReason(publish({ state: 'failed', reason: 'host_chain_diverged' })), C.reasonDiverged)
+  assert.equal(publishReason(publish({ state: 'failed', reason: 'object_conflict' })), 'object_conflict', 'any other as its code')
   assert.equal(publishReason(publish()), null)
   for (const s of Object.keys(PUBLISH_TEXT))
     assert.ok(PUBLISH_TEXT[s as keyof typeof PUBLISH_TEXT].label.length > 0)

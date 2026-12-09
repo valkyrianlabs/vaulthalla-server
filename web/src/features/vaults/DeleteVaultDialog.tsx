@@ -18,6 +18,7 @@ import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { useCan } from '@/lib/permissions'
 import { MIRROR_COPY } from '@/features/mirrors/copy'
 import { ChoiceCards } from '@/features/mirrors/parts'
+import { copiesToDecide } from '@/features/mirrors/opaque/links'
 
 // Safe deletion (#162), one dialog: what happens and for how long, the upstream choice for S3 vaults, the key
 // warning, then Delete (restorable) or Delete now (one more typed confirmation). Keys are exported from a terminal
@@ -25,10 +26,36 @@ import { ChoiceCards } from '@/features/mirrors/parts'
 // A vault this server mirrors to a linked server also asks what happens to the copy there (mirror_copy: remove or
 // leave), when mirror.get says it is this server's (core) or the server refuses with mirror_copy_choice_required; a
 // copy held here can't be deleted (the server refuses vault_mirrored / vault_orphaned_copy), so the dialog says so.
+// A vault with opaque copies on linked servers (#554) also asks what its purge does to them (opaque_copies: remove or
+// keep), when mirror.opaque.get lists them or the server refuses with opaque_copy_choice_required.
 
 const MIRROR_CHOICE_REQUIRED = 'mirror_copy_choice_required'
 
 type MirrorCopy = 'remove' | 'leave'
+
+const OPAQUE_CHOICE_REQUIRED = 'opaque_copy_choice_required'
+
+type OpaqueCopies = 'remove' | 'keep'
+
+const OpaqueCopiesChoice = ({ count, value, onChange }: { count: number; value: OpaqueCopies | null; onChange: (v: OpaqueCopies) => void }) => {
+  const name = useId()
+  const copies = count === 1 ? 'its opaque copy' : count > 1 ? `its ${count} opaque copies` : 'its opaque copies'
+  return (
+    <div className="mt-4">
+      <ChoiceCards
+        name={name}
+        legend={`This vault has opaque copies on linked servers: what happens to ${copies} when it is purged?`}
+        value={value}
+        onChange={onChange}
+        testId="vault-delete-opaque-copies"
+        options={[
+          { value: 'keep', title: 'Keep them', hint: 'Nothing is published to them any more, and the vault can be recovered from one (vh vault recover --from-copy).' },
+          { value: 'remove', title: 'Remove them', hint: 'The servers that hold them delete them. This can’t be undone.' },
+        ]}
+      />
+    </div>
+  )
+}
 
 const MirrorCopyChoice = ({ peer, value, onChange }: { peer: string | null; value: MirrorCopy | null; onChange: (v: MirrorCopy) => void }) => {
   const name = useId()
@@ -122,11 +149,17 @@ export const DeleteVaultDialog = ({
   // Whether the vault is mirrored (super admins; anyone else learns it from the refusal, which names the choice).
   const superAdmin = useCan({ superAdmin: true })
   const mirror = useWs('mirror.get', { vault_id: vault.id }, { enabled: open && superAdmin, retry: false, staleTime: 0, select: d => d.vault })
+  // Its opaque copies, for whoever may see them (anyone else learns of them from the refusal).
+  const opaque = useWs('mirror.opaque.get', { vault_id: vault.id }, { enabled: open, retry: false, staleTime: 0, select: d => copiesToDecide(d.links ?? []) })
+  const [opaqueCopies, setOpaqueCopies] = useState<OpaqueCopies | null>(null)
+  const [opaqueRequired, setOpaqueRequired] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setMirrorCopy(null)
     setChoiceRequired(false)
+    setOpaqueCopies(null)
+    setOpaqueRequired(false)
     setDeleteUpstream(false)
     setAcceptKeyLoss(false)
     setStep('choose')
@@ -141,7 +174,9 @@ export const DeleteVaultDialog = ({
   const mirrorPeer = mirror.data?.peer?.name || null
   const needsMirrorChoice = role === 'core' || choiceRequired
   const heldCopy = role === 'mirror' || role === 'orphaned'
-  const blocked = !p || (keyAtRisk && !acceptKeyLoss) || (needsMirrorChoice && !mirrorCopy) || heldCopy
+  const copyCount = opaque.data?.length ?? 0
+  const needsOpaqueChoice = copyCount > 0 || opaqueRequired
+  const blocked = !p || (keyAtRisk && !acceptKeyLoss) || (needsMirrorChoice && !mirrorCopy) || heldCopy || (needsOpaqueChoice && !opaqueCopies)
 
   const submit = async (now: boolean) => {
     if (!p) return
@@ -155,6 +190,7 @@ export const DeleteVaultDialog = ({
         ...(isS3 ? { delete_upstream: deleteUpstream } : {}),
         ...(keyAtRisk ? { accept_key_loss: acceptKeyLoss } : {}),
         ...(needsMirrorChoice && mirrorCopy ? { mirror_copy: mirrorCopy } : {}),
+        ...(needsOpaqueChoice && opaqueCopies ? { opaque_copies: opaqueCopies } : {}),
       })
       await invalidate('storage.vault.list', 'storage.vault.deleted.list', 'stats.system.storage')
       notify.success(
@@ -171,6 +207,7 @@ export const DeleteVaultDialog = ({
         setChoiceRequired(true)
         void mirror.refetch()
       }
+      if (isWsError(e) && e.code === OPAQUE_CHOICE_REQUIRED) setOpaqueRequired(true)
       setError(e)
       if (now) setStep('choose')
     } finally {
@@ -252,6 +289,8 @@ export const DeleteVaultDialog = ({
             : needsMirrorChoice ?
               <MirrorCopyChoice peer={mirrorPeer} value={mirrorCopy} onChange={setMirrorCopy} />
             : null}
+
+            {needsOpaqueChoice ? <OpaqueCopiesChoice count={copyCount} value={opaqueCopies} onChange={setOpaqueCopies} /> : null}
 
             {keyAtRisk ?
               <div className="border-danger-line bg-danger-soft mt-4 rounded-control border p-3" data-testid="vault-delete-key-loss" role="alert">

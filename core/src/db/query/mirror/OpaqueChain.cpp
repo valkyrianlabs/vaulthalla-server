@@ -45,6 +45,15 @@ std::optional<std::time_t> optTime(const pqxx::field_ref f) {
     return static_cast<std::time_t>(f.as<int64_t>());
 }
 
+// A link's publish record is written only while the link is linked (#554 slice G1): the row taken FOR SHARE, so a
+// delivery under way when the link ends waits for the ending's transaction (which deletes the record) and then finds
+// it not linked, writing nothing; and an ending waits for a write already under way, then deletes what it wrote.
+bool linkedForWrite(pqxx::work& txn, const uint32_t linkId) {
+    return !txn.exec("SELECT 1 FROM opaque_link WHERE id = $1 AND side = 'core' AND state = 'linked' FOR SHARE",
+                     pqxx::params{linkId})
+                .empty();
+}
+
 // A uuid[] literal for an array parameter.
 std::string uuidArray(const std::vector<ObjectId>& ids) {
     std::string out = "{";
@@ -316,6 +325,19 @@ std::optional<uint64_t> OpaqueChain::keepFrom(const uint32_t vaultId) {
 
 // ---- per link
 
+bool OpaqueChain::dropUnlessLinked(const uint32_t vaultId) {
+    return Transactions::exec("OpaqueChain::dropUnlessLinked", [&](pqxx::work& txn) {
+        if (!txn.exec("SELECT 1 FROM opaque_link WHERE vault_id = $1 AND side = 'core' AND state = 'linked' FOR SHARE",
+                      pqxx::params{vaultId})
+                 .empty())
+            return false;
+        txn.exec("DELETE FROM opaque_chain_object WHERE vault_id = $1", pqxx::params{vaultId});
+        txn.exec("DELETE FROM opaque_chain_generation WHERE vault_id = $1", pqxx::params{vaultId});
+        txn.exec("DELETE FROM opaque_chain WHERE vault_id = $1", pqxx::params{vaultId});
+        return true;
+    });
+}
+
 LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
     using namespace opaque_chain_query;
     return Transactions::exec("OpaqueLinkPublish::get", [&](pqxx::work& txn) {
@@ -350,6 +372,7 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
 
 void OpaqueLinkPublish::save(const LinkPublish& s) {
     Transactions::exec("OpaqueLinkPublish::save", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, s.link_id)) return;
         const auto detail = s.detail && s.detail->size() > 2000 ? std::optional(s.detail->substr(0, 2000)) : s.detail;
         txn.exec("INSERT INTO opaque_link_publish (link_id, state, reason, detail, head_generation, retention_sent, "
                  "  reconciled, objects_sent, bytes_sent, published_at, not_before, incomplete_through, behind_since, "
@@ -379,6 +402,7 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
 void OpaqueLinkPublish::schedule(const uint32_t linkId, const uint32_t attempts,
                                  const std::optional<std::time_t>& nextAttemptAt) {
     Transactions::exec("OpaqueLinkPublish::schedule", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         txn.exec("INSERT INTO opaque_link_publish (link_id, attempts, next_attempt_at) VALUES ($1, $2, to_timestamp($3)) "
                  "ON CONFLICT (link_id) DO UPDATE SET attempts = EXCLUDED.attempts, "
                  "  next_attempt_at = EXCLUDED.next_attempt_at, updated_at = CURRENT_TIMESTAMP",
@@ -394,7 +418,8 @@ std::vector<BehindLink> OpaqueLinkPublish::behindSince(const std::time_t cutoff)
         for (const auto r : txn.exec("SELECT p.link_id, l.vault_id, p.state, p.reason, "
                                      "  EXTRACT(EPOCH FROM COALESCE(p.behind_since, p.updated_at))::bigint "
                                      "FROM opaque_link_publish p JOIN opaque_link l ON l.id = p.link_id "
-                                     "WHERE l.side = 'core' AND l.state = 'linked' AND l.vault_id IS NOT NULL AND "
+                                     "WHERE l.side = 'core' AND l.state = 'linked' AND l.vault_id IN "
+                                     "(SELECT id FROM vault WHERE deleted_at IS NULL) AND "
                                      "(p.state = 'failed' OR (p.state IN ('behind', 'publishing') AND "
                                      "p.behind_since IS NOT NULL AND p.behind_since <= to_timestamp($1))) "
                                      "ORDER BY COALESCE(p.behind_since, p.updated_at), p.link_id",
@@ -420,6 +445,7 @@ std::optional<LinkObject> OpaqueLinkPublish::object(const uint32_t linkId, const
 void OpaqueLinkPublish::intend(const uint32_t linkId, const LinkObject& o) {
     using namespace opaque_chain_query;
     Transactions::exec("OpaqueLinkPublish::intend", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         txn.exec("INSERT INTO opaque_link_object (link_id, object_id, seq, size_bytes, hash) VALUES ($1, $2::uuid, $3, "
                  "$4, $5) ON CONFLICT (link_id, object_id) DO NOTHING",
                  pqxx::params{linkId, toUuid(o.id), static_cast<int64_t>(o.seq), static_cast<int64_t>(o.size), o.hash});
@@ -429,6 +455,7 @@ void OpaqueLinkPublish::intend(const uint32_t linkId, const LinkObject& o) {
 void OpaqueLinkPublish::markHeld(const uint32_t linkId, const ObjectId& id) {
     using namespace opaque_chain_query;
     Transactions::exec("OpaqueLinkPublish::markHeld", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         txn.exec("UPDATE opaque_link_object SET held = TRUE WHERE link_id = $1 AND object_id = $2::uuid",
                  pqxx::params{linkId, toUuid(id)});
     });
@@ -438,6 +465,7 @@ void OpaqueLinkPublish::markIntroduced(const uint32_t linkId, const std::vector<
     using namespace opaque_chain_query;
     if (ids.empty()) return;
     Transactions::exec("OpaqueLinkPublish::markIntroduced", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         txn.exec("UPDATE opaque_link_object SET introduced = TRUE WHERE link_id = $1 AND object_id = ANY ($2::uuid[])",
                  pqxx::params{linkId, uuidArray(ids)});
     });
@@ -447,6 +475,7 @@ void OpaqueLinkPublish::seed(const uint32_t linkId, const std::vector<LinkObject
     using namespace opaque_chain_query;
     if (objects.empty()) return;
     Transactions::exec("OpaqueLinkPublish::seed", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         for (const auto& o : objects)
             txn.exec("INSERT INTO opaque_link_object (link_id, object_id, seq, size_bytes, hash, held, introduced) "
                      "VALUES ($1, $2::uuid, $3, $4, $5, TRUE, $6) ON CONFLICT (link_id, object_id) DO UPDATE SET "
@@ -488,6 +517,7 @@ void OpaqueLinkPublish::forget(const uint32_t linkId, const std::vector<ObjectId
     using namespace opaque_chain_query;
     if (ids.empty()) return;
     Transactions::exec("OpaqueLinkPublish::forget", [&](pqxx::work& txn) {
+        if (!opaque_chain_query::linkedForWrite(txn, linkId)) return;
         txn.exec("DELETE FROM opaque_link_object WHERE link_id = $1 AND object_id = ANY ($2::uuid[])",
                  pqxx::params{linkId, uuidArray(ids)});
     });

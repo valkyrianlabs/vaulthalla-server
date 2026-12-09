@@ -7,8 +7,9 @@
 #include <memory>
 
 // ws mirror.opaque.* and peer.opaque.* (#554 slice B+C; ops/OpaqueMirrors.hpp, mirror/opaque/Offer.hpp). Management
-// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync) on a signed-in person's session or a
-// full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations, .delete, .retention) only on a linked server's Peer session
+// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove) on a signed-in person's
+// session or a full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations, .delete,
+// .retention; .end, .removed) only on a linked server's Peer session
 // (Router::classifyCommand, isPeerWireCommand), every message checked against mirror/opaque/Wire.hpp's allowlist.
 namespace vh::protocols::ws::handler {
 
@@ -23,6 +24,9 @@ struct OpaqueMirrors {
     static json accept(const json& payload, const std::shared_ptr<Session>& session);
     static json decline(const json& payload, const std::shared_ptr<Session>& session);
     static json sync(const json& payload, const std::shared_ptr<Session>& session);
+    // Ending a copy (#554 slice G1): the owner ends it (remove_copy required), the host's operator removes it.
+    static json end(const json& payload, const std::shared_ptr<Session>& session);
+    static json remove(const json& payload, const std::shared_ptr<Session>& session);
 
     // A linked server's session.
     static json offerWire(const json& payload, const std::shared_ptr<Session>& session);
@@ -33,6 +37,8 @@ struct OpaqueMirrors {
     static json generationsWire(const json& payload, const std::shared_ptr<Session>& session);
     static json deleteWire(const json& payload, const std::shared_ptr<Session>& session);
     static json retentionWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json endWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json removedWire(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

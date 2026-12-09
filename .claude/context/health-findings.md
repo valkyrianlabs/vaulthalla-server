@@ -31,6 +31,12 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   than `stats::model::kOpaqueCopyBehindAfter` (24 h, a constant, no config key) ago, as a warning. One finding, error
   if any listed copy failed. Cleared when each is current again (`behind_since` NULL). Tests: `OpaqueCopyBehindFinding.*` (DB-free),
   `OpaquePublisherDbTest.ACopyBehindForADayRaisesTheHealthFindingAndCurrentClearsIt`.
+- **`system.storage.opaque_copy_removed`** (#554 slice G1, card `system.storage`, error, notifies, remedy
+  `/linked-servers/mirrors#opaque-copies`): one per node listing the core's opaque copies whose host's operator removed
+  them (rows ended `host_removed`, `db::query::mirror::OpaqueLinks::removedByHost`, `addOpaqueCopyRemovedFinding`),
+  raised at once. Cleared when the row is swept (30 days after it ended) or a newer copy of that vault is linked with
+  that server. Copies of a vault pending deletion are not in `opaque_copy_behind` (nothing is published to them then).
+  Tests: `OpaqueTeardownDbTest.TheHostsOperatorRemovesALinkedCopyTheOwnerIsToldAndWarnedAndANewCopyClearsIt`.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.

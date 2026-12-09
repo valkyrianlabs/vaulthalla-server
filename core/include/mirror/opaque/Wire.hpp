@@ -36,6 +36,9 @@ inline constexpr std::string_view kObjects = "peer.opaque.objects";           //
 inline constexpr std::string_view kGenerations = "peer.opaque.generations";   // list the retained generations
 inline constexpr std::string_view kDelete = "peer.opaque.delete";             // delete objects by id
 inline constexpr std::string_view kRetention = "peer.opaque.retention";       // keep this many generations
+// Ending a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
+inline constexpr std::string_view kEnd = "peer.opaque.end";           // core -> host: the owner ends it (remove or keep)
+inline constexpr std::string_view kRemoved = "peer.opaque.removed";   // host -> core: its operator removed the copy
 
 // What the host holds of an opaque copy, named in every offer (`boundary`) and refused when the host does not know it:
 // ciphertext, sizes, hashes, the display name, the owner's node id and key fingerprint; never keys, names or paths.

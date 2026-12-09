@@ -41,8 +41,19 @@ struct OfferRequest {
 [[nodiscard]] OpaqueLink offer(const Actor& actor, const OfferRequest& request);
 
 // `ref`: the row's number here or its link uid. On the core, an offer the host has not accepted yet ends on both
-// servers (opaque_copy_held for an accepted copy: its removal is not built yet).
+// servers (opaque_copy_held for an accepted copy: end it).
 [[nodiscard]] OpaqueLink cancel(const Actor& actor, const std::string& ref);
+
+// #554 slice G1 (mirror/opaque/Teardown.hpp). On the core, the owner ends an accepted copy, whatever its publish state
+// and whether or not its vault still exists: `removeCopy` true removes the ciphertext the other server holds, false
+// keeps it there (closed, for its operator). The same people as cancel (a super admin when the vault is gone); removing
+// takes the data-destroy step-up in the console, bound to the link (mirror.opaque.end:<link>), as mirror.cancel
+// --remove-copy does for a keyed mirror's copy. Publishing stops at once; the host is told when reachable.
+[[nodiscard]] OpaqueLink end(const Actor& actor, const std::string& ref, bool removeCopy);
+// On the host, a super admin removes a copy this server holds (linked, ended and kept, or orphaned by an unlink): the
+// opaque vault and everything of it go; the owner is told when it still thinks it linked. The data-destroy step-up in
+// the console, bound to the link (mirror.opaque.remove:<link>), as removing an orphaned keyed copy asks it.
+[[nodiscard]] OpaqueLink remove(const Actor& actor, const std::string& ref);
 
 // The core's rows of one vault (offers and links, newest first).
 [[nodiscard]] std::vector<OpaqueLink> status(const Actor& actor, uint32_t vaultId);
@@ -67,7 +78,8 @@ struct OfferRequest {
 
 // {id, link_uid, side, peer: {id, node_id, name, revoked} | null, vault_uid, vault_id, display_name, size_bytes,
 //  retention, retention_override, owner_node_id, owner_key_fingerprint, state, told, reason, detail, attempts,
-//  last_error, created_at, updated_at, expires_at, linked_at, finished_at, boundary, publish}: `publish` is a core row's
+//  last_error, created_at, updated_at, expires_at, linked_at, finished_at, remove_copy, copy, purge_copy, boundary,
+//  publish}: `publish` is a core row's
 //  publish status (mirror::opaque::publisher::statusJson), null on the host's side.
 [[nodiscard]] nlohmann::json toJson(const OpaqueLink& link);
 // The same with the linked server given (nullopt: unknown here) and `publish` null: DB-free.

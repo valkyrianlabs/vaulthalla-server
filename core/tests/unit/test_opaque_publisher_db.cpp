@@ -852,8 +852,9 @@ TEST_F(OpaquePublisherDbTest, TheCliAndTheWsCommandSyncAndShowThePublishStatus) 
     const auto synced = OpaqueMirrors::sync(json{{"link", h.link.id}}, session).at("link");
     test::contract_models::Checker c;
     c.check(synced, "OpaqueMirrorLink", "mirror.opaque.sync link");
-    for (const auto& l : OpaqueMirrors::get(json{{"vault_id", vaultId}}, session).at("links"))
-        c.check(l, "OpaqueMirrorLink", "mirror.opaque.get links[]");
+    // Named first: a range-for over .at() of a temporary would read it after it is destroyed (no P2718 here).
+    const auto got = OpaqueMirrors::get(json{{"vault_id", vaultId}}, session);
+    for (const auto& l : got.at("links")) c.check(l, "OpaqueMirrorLink", "mirror.opaque.get links[]");
     EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
     EXPECT_EQ(synced.at("publish").at("generation"), 2);
 
@@ -1103,8 +1104,8 @@ TEST_F(OpaquePublisherDbTest, AKeyRotationIsPublishedOnceThoughNothingIsJournale
     ASSERT_EQ(result.status, sync::rotation::PassStatus::Finished);
     EXPECT_EQ(result.batch.rotated, 2u);
     EXPECT_EQ(s.service->vaultDue(vaultId), 20'102) << "one publish after the rotation, through the debounce";
-    for (const auto& v : db::query::fs::ChangeLog::sequence().vaults)
-        EXPECT_NE(v.vault_id, vaultId) << "rotation is not journaled";
+    const auto sequenced = db::query::fs::ChangeLog::sequence();
+    for (const auto& v : sequenced.vaults) EXPECT_NE(v.vault_id, vaultId) << "rotation is not journaled";
 
     s.at(20'102);
     EXPECT_EQ(generationsOf(h), (std::vector<uint64_t>{1, 2}));
