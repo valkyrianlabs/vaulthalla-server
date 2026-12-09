@@ -44,6 +44,8 @@ Health findings (classes, acknowledged and silenced state, `health.*`, `vh healt
 `.claude/context/health-findings.md`.
 Lockbox (one-time sealed credential requests; envelope held in memory only, migration 175; #511):
 `.claude/context/lockbox.md`.
+Opaque vaults (a vault hosted as ciphertext only for a key owner elsewhere; the one typed refusal `opaque_vault`,
+migration 184; #553, epic #552): `.claude/context/opaque-vaults.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for
