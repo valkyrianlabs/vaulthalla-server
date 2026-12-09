@@ -182,7 +182,7 @@ Each permission is named `<area>.<action>`. A role holds a set of them.
 | Health and stats | `admin.stats.view` (flag `--allow-stats-view`), `admin.stats.manage` | `view`: the console's Health area and the server, daemon and system stats behind it. `manage`: acknowledge and silence health findings. |
 | Upstream buckets | `admin.upstream.view`, `.configure`, `.provision`, `.protect`, `.unprotect`, `.destroy` | Inspect, configure, create, protect and destroy upstream buckets. |
 | Managed storage | `admin.cloud.view`, `.storage`, `.billing` | The server's link to an account and its managed storage. With `.storage`, the web console only requests managed storage for a vault (or for new vaults); the request is approved with `vh cloud storage approve` on the server or from a paired device. |
-| Linked servers | `admin.mirror.detach`, `.takeover` | Detach a mirrored vault, or take over as core when its core is gone. |
+| Linked servers | `admin.mirror.detach`, `.takeover`, `.offer_opaque` | Detach a mirrored vault, take over as core when its core is gone, or offer a vault to a linked server as an opaque copy (with the right to edit the vault and assign its vault roles). |
 
 Built-in `admin`, `auditor`, `platform_operator` and `super_admin` hold `admin.stats.view`. Only `super_admin`
 holds `admin.stats.manage`. A vault's own stats don't need either: they follow the vault (its owner, or

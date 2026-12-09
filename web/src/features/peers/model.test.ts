@@ -29,6 +29,7 @@ const down: PeerHealth = {
   peer_protocol: null,
   peer_version: null,
   protocol_compatible: null,
+  features: null,
   tls_group: null,
   last_error: null,
   last_error_at: null,

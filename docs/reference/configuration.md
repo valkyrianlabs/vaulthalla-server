@@ -500,13 +500,19 @@ changed from the web console.
 ::docs-table[Opaque vaults]{#opaque-vault-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `vaults.opaque.max_retained_generations` | `5` | The most manifest generations kept of an opaque vault hosted here, 1 to 1000. |
+| `vaults.opaque.max_retained_generations` | `5` | As a host: the most manifest generations kept of an opaque vault hosted here, 1 to 1000. |
+| `vaults.opaque.retained_generations` | `5` | As a key owner: the manifest generations this server asks each opaque copy of its own vaults to keep, 1 to 1000. |
 
-An opaque vault is hosted as ciphertext only, for a key owner on another server (`vh vault opaque`, see the
-[CLI reference](/cli/vault)). Its key owner states how many manifest generations to keep; this server keeps the smaller
-of that number and `max_retained_generations`, and drops older generations as new ones arrive. The vault's objects are
-never dropped this way: they go only when the key owner deletes them. `vh vault opaque info` shows both numbers. Read
-from `config.yaml` at startup; not changed from the web console.
+A server plays either role, or both. **As a host**, it keeps an opaque vault as ciphertext only, for a key owner on
+another server (`vh vault opaque`, see the [CLI reference](/cli/vault)). The key owner states how many manifest
+generations to keep; this server keeps the smaller of that number and `max_retained_generations`, and drops older
+generations as new ones arrive. The vault's objects are never dropped this way: they go only when the key owner deletes
+them. `vh vault opaque info` shows both numbers.
+
+**As a key owner**, it offers its own vaults to linked servers as opaque copies (`vh mirror opaque`, see the
+[CLI reference](/cli/mirror#vh-mirror-opaque)). Each offer states `retained_generations`, unless it gives its own number
+(`--retention`); the host may keep fewer, never more. Both keys are read from `config.yaml` at startup; not changed from
+the web console.
 
 ## Stats Snapshots
 

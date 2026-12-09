@@ -1,4 +1,5 @@
 #include "mirror/takeover/Takeover.hpp"
+#include "mirror/opaque/Offer.hpp"
 
 #include "audit/Trail.hpp"
 #include "db/query/device/Device.hpp"
@@ -29,6 +30,8 @@ using json = nlohmann::json;
 
 json take(const uint32_t vaultId, const std::string& confirmName, const uint32_t actorId, const std::string& actorName,
           vh::mirror::follow::Transport& transport, const std::optional<uint32_t> owner) {
+    // An opaque copy follows its key owner, and moving that role is not built (#554).
+    vh::mirror::opaque::refuseIfLinked(vaultId, "taking over as core");
     const auto mv = mq::MirrorVaults::get(vaultId);
     if (!mv) throw vh::ops::NotFound("vault " + std::to_string(vaultId) + " is not mirrored");
     if (mv->role == "core") throw vh::ops::Refused("mirror_not_mirror", "this server is the vault's core already");

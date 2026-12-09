@@ -15,6 +15,7 @@
 #include "mirror/access/Access.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/leave/Leave.hpp"
+#include "mirror/opaque/Offer.hpp"
 #include "mirror/versions/Versions.hpp"
 #include "mirror/resync/Resync.hpp"
 #include "mirror/start/Start.hpp"
@@ -114,6 +115,9 @@ Offer add(const Actor& actor, const AddRequest& request) {
     // Preconditions before the step-up: a refusal is said without asking for anything.
     vh::mirror::start::checkLink(peer);
     (void)vh::mirror::start::checkVault(vault->id);
+    if (vault->uid && vh::mirror::opaque::heldOnPeer(*vault->uid, peer.id))
+        throw Refused("opaque_already_held", "vault '" + vault->name + "' is offered to server '" + peer.name +
+                                                 "' as an opaque copy, or held there as one: a server holds a vault once");
     auth::stepup::require(auth::stepup::Family::Keys, "mirror.add:" + std::to_string(vault->id));
     return vh::mirror::start::offerVault(vault->id, peer, actor->id, actor->name());
 }

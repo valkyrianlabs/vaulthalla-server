@@ -4,7 +4,8 @@ A vault this node hosts as ciphertext only, for a key owner elsewhere (a server 
 no names, no paths, almost no function. `design/encryption/04-sealed-vaults.md` is superseded: none of its terms apply.
 This file covers server #553: the kind, the store, the gate (slice 1, PR #569) and the CLI, ws and console read-outs
 and dump (slice 2); and #554 slice A, the receiving side's store (migration 185: any first generation, retention and
-pruning, owner reads, receive outside the vault's lock). Nothing creates an opaque vault in production yet.
+pruning, owner reads, receive outside the vault's lock). An accepted opaque copy offer (#554 slice B+C,
+`opaque-mirror.md`) creates one, empty: no data flows to it yet.
 
 ## Tables (migrations 184, 185)
 
@@ -152,10 +153,12 @@ dump over a socketpair, refusals, MCP, storage totals), `CliTransferProtocol.The
 
 ## Not built (later slices)
 
-- The owner side of retention (#554 later slices): its global default 5 in its config.yaml and the per-link override,
-  sent to the host; the host side (slice A) is built.
-- Transport: mirror-link messages (#554), Desktop ws commands (Desktop #152), relay to a provider or another opaque
-  node. So who may create an opaque vault, and how the owner is authenticated, is decided there.
+- The owner side of retention is carried by the offer handshake (#554 B+C): `vaults.opaque.retained_generations`
+  (default 5) or the offer's `--retention`, passed to `Store::create` as `Create::retention` on accept.
+- Transport: mirror-link objects and manifests (#554 D-F), Desktop ws commands (Desktop #152), relay to a provider or
+  another opaque node. The mirror link's offer handshake (#554 B+C, `.claude/context/opaque-mirror.md`) is the first
+  production caller of `Store::create`: an accepted offer creates an empty opaque vault whose key owner is the
+  linked server's peer row and whose fingerprint was checked against its pinned keys.
 - User-facing naming (#555): "opaque vault" is the working term everywhere.
 - Removing a hosted opaque vault as a whole (with link teardown in #554), quotas or space checks on puts, a sweep of
   unrecorded files left by a crash between rename and row or a failed unlink of a pruned manifest.

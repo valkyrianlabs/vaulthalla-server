@@ -1,0 +1,106 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <ctime>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The one choke point for every message an opaque copy's link carries (#554; .claude/context/opaque-mirror.md). A
+// server that owns a vault's keys (the core) and a linked server that holds the vault as ciphertext only (the host)
+// exchange `peer.opaque.*` requests, and only through here: each command has an allowlist of members, each member a
+// kind (an id, a number, a short code, the vault's display name, a key fingerprint), and a message is built, checked
+// and parsed against it. Nothing else crosses: no file or folder name, path, key, user name or vault description can
+// be put in a message, because no member could carry one (the display name is the one free text, by design).
+//
+// Later slices (objects, manifests, deletions, recovery) add their commands to kCommands and their members to the
+// allowlist here, never a payload of their own.
+//
+// The capture seam (setCaptureForTesting) sees every message as it is sent, and every one that arrives, so a test can
+// read exactly what left the server.
+namespace vh::mirror::opaque::wire {
+
+using json = nlohmann::json;
+
+inline constexpr std::string_view kOffer = "peer.opaque.offer";     // core -> host: the offer (states its boundary)
+inline constexpr std::string_view kAnswer = "peer.opaque.answer";   // host -> core: accepted | declined
+inline constexpr std::string_view kCancel = "peer.opaque.cancel";   // either way: an offer ends before it was accepted
+
+// What the host holds of an opaque copy, named in every offer (`boundary`) and refused when the host does not know it:
+// ciphertext, sizes, hashes, the display name, the owner's node id and key fingerprint; never keys, names or paths.
+inline constexpr std::string_view kBoundary = "opaque.v1";
+
+inline constexpr std::size_t kMaxDisplayName = 100;   // vault::opaque::Store::create's bound
+inline constexpr uint32_t kMaxRetention = 1000;
+
+// The kinds a member may have.
+enum class Kind {
+    LinkUid,       // the link's id, a UUID, the same on both servers
+    VaultUid,      // 26 base32 symbols (vl::keykit uid)
+    DisplayName,   // 1..kMaxDisplayName bytes without control characters
+    Fingerprint,   // 64 lower-case hex digits (SHA-256)
+    Code,          // 1..48 of [a-z0-9_.]: a decision, a reason, the boundary
+    Count,         // an unsigned integer
+    Retention,     // 1..kMaxRetention
+    Flag,          // a boolean
+};
+
+struct Member {
+    std::string_view name;
+    Kind kind;
+    bool required{true};
+};
+
+// The allowlist of one command's members, and of its answer's; nullptr for a command that is not an opaque link
+// message.
+[[nodiscard]] const std::vector<Member>* allowlist(std::string_view command);
+[[nodiscard]] const std::vector<Member>* replyAllowlist(std::string_view command);
+// Every opaque link command (the router's peer wire set must admit each).
+[[nodiscard]] const std::vector<std::string_view>& commands();
+
+// Builds a message: every member must be in the command's allowlist, of its kind, and every required one present.
+// std::logic_error otherwise (a programming error: nothing is sent).
+[[nodiscard]] json build(std::string_view command, const json& members);
+// Checks a message that arrived: ops::Invalid naming the member for one that is not in the allowlist, of the wrong
+// kind, or missing. Returns it as it is (every member checked).
+[[nodiscard]] const json& parse(std::string_view command, const json& payload);
+// The answer a handler gives to `command`, built against its reply allowlist (std::logic_error otherwise) and seen by
+// the capture seam.
+[[nodiscard]] json reply(std::string_view command, const json& members);
+
+// ---- the link (or a test)
+
+struct Transport {
+    // A request over the link to a linked server, waiting for its answer frame ({status, data, error}); nullopt when
+    // not connected or no answer came.
+    std::function<std::optional<json>(uint32_t peerId, const std::string& command, const json& payload,
+                                      std::chrono::milliseconds timeout)>
+        request;
+    // When the link came up (connected now), nullopt while it is down.
+    std::function<std::optional<std::time_t>(uint32_t peerId)> upSince;
+    // Whether the linked server's peer.hello named this feature (peer::kFeatureOpaqueCopy); false while not connected.
+    std::function<bool(uint32_t peerId, std::string_view feature)> supports;
+};
+// Tests: replaces the link (an empty Transport restores it).
+void setTransportForTesting(Transport transport);
+[[nodiscard]] Transport transport();
+
+// Sends one message through the transport, checked against the allowlist first (std::logic_error, nothing sent, for
+// anything else) and seen by the capture seam.
+[[nodiscard]] std::optional<json> request(uint32_t peerId, std::string_view command, const json& payload,
+                                          std::chrono::milliseconds timeout);
+
+// ---- the capture seam
+
+enum class Direction { Sent, Received, Replied };
+using Capture = std::function<void(Direction, std::string_view command, const json& payload)>;
+// Tests: every message sent (request), every one parsed on arrival (parse) and every answer given (reply) is passed to
+// `capture` (empty: none).
+void setCaptureForTesting(Capture capture);
+
+}

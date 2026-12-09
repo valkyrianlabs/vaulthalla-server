@@ -1,0 +1,86 @@
+#pragma once
+
+#include "crypto/id/ObjectUid.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <ctime>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Opaque copies, the database side (migration 186; .claude/context/opaque-mirror.md): the offers and links each server
+// keeps of a vault offered as an opaque copy (opaque_link), side core on the server that owns the vault's keys and side
+// host on the linked server that holds it as ciphertext only. Trusted primitives: callers (mirror::opaque,
+// ops::opaque_mirrors) authorize. Nothing here is a name, a path or key material beyond the vault's display name.
+namespace vh::db::query::mirror {
+
+struct OpaqueLink {
+    uint32_t id{};
+    std::string link_uid{};   // UUID text, the same on both servers
+    std::string side{};       // core | host: this server's part in it
+    uint32_t peer_id{};
+    vh::crypto::id::ObjectUid vault_uid{};
+    std::optional<uint32_t> vault_id{};   // core: the vault offered; host: the opaque vault created on accept
+    std::string display_name{};
+    uint64_t size_bytes{};
+    uint32_t retention{};                 // the manifest generations the core asks the host to keep
+    bool retention_override{false};       // core: given for this link (else the core's default at the offer)
+    std::string owner_node_id{};          // the core's node id (host: from the authenticated peer row)
+    std::string owner_key_fingerprint{};  // SHA-256 hex of the core's attestation public key
+    // core: offered | linked | declined | cancelled | expired | failed
+    // host: pending | linked | declined | cancelled | expired | failed
+    std::string state{};
+    bool notify{false};                   // the other server has not been told this state yet
+    std::optional<std::string> reason{}, detail{};
+    std::optional<uint32_t> started_by{}, decided_by{};
+    uint32_t attempts{};
+    std::optional<std::string> last_error{};
+    std::time_t created_at{}, updated_at{}, expires_at{};
+    std::optional<std::time_t> linked_at{}, finished_at{};
+
+    [[nodiscard]] bool finished() const noexcept { return finished_at.has_value(); }
+};
+
+class OpaqueLinks {
+public:
+    // ops::Conflict when an open offer or link of the vault with that linked server exists on this side already.
+    [[nodiscard]] static OpaqueLink insert(const OpaqueLink& link);
+    [[nodiscard]] static std::optional<OpaqueLink> byId(uint32_t id);
+    [[nodiscard]] static std::optional<OpaqueLink> byUid(const std::string& linkUid, const std::string& side);
+    // Newest first. `side` empty: both; `openOnly`: offered, pending and linked rows.
+    [[nodiscard]] static std::vector<OpaqueLink> list(const std::string& side, bool openOnly);
+    // Every row of a vault on this side (`vaultId` here), newest first.
+    [[nodiscard]] static std::vector<OpaqueLink> forVault(uint32_t vaultId, const std::string& side);
+    // The open offer or link of a vault (by uid) with one linked server on this side, if any.
+    [[nodiscard]] static std::optional<OpaqueLink> open(const vh::crypto::id::ObjectUid& vaultUid, uint32_t peerId,
+                                                        const std::string& side);
+    // Whether a vault here has an open offer or link as a core (any linked server).
+    [[nodiscard]] static bool anyOpenAsCore(uint32_t vaultId);
+    // What the offer service looks at: rows not finished, or finished with the other server still to be told.
+    [[nodiscard]] static std::vector<OpaqueLink> withWork();
+
+    struct Change {
+        std::string to{};
+        bool notify{false};
+        std::optional<std::string> reason{}, detail{};
+        std::optional<uint32_t> decided_by{};
+        std::optional<uint32_t> vault_id{};
+    };
+    // Compare-and-set from one of `from` to `change.to` (finished_at set for a finished state, linked_at for linked).
+    // The row after the change, or nullopt when it was in none of them.
+    static std::optional<OpaqueLink> transition(uint32_t id, const std::vector<std::string>& from, const Change& change);
+    // The other server was told the row's state `state` (nothing changes when it moved on meanwhile).
+    static bool told(uint32_t id, const std::string& state);
+    // A failed attempt to tell the other server: counted, its error kept.
+    static void noteAttempt(uint32_t id, const std::string& error);
+    // The other server can no longer be told (its link was unlinked): queued notices of its rows are dropped.
+    static std::size_t dropNotices(uint32_t peerId);
+    // Offers not answered by expires_at (offered, pending) become `expired`, the other server to be told.
+    static std::vector<OpaqueLink> expire();
+    // Finished rows older than `age` with nothing left to tell. Returns how many went.
+    static std::size_t sweepFinished(std::chrono::seconds age);
+};
+
+}

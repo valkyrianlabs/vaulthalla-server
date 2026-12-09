@@ -52,6 +52,8 @@ std::vector<WsField> pcHealthFields() {
             str("address").nullable(), integer("rtt_ms").nullable().desc("The last peer.ping's round trip."),
             integer("peer_protocol").nullable(), str("peer_version").nullable(),
             boolean("protocol_compatible").nullable().desc("false: another major peer protocol (upgrade one)."),
+            strArray("features").nullable().desc("What the peer's peer.hello said it can do (opaque_copy ...); null "
+                                                 "while not connected."),
             str("tls_group").nullable().desc("The key exchange group the connection's TLS handshake negotiated "
                                              "(X25519MLKEM768 where both servers' OpenSSL offers it, else a classical "
                                              "one such as x25519)."),
@@ -96,7 +98,10 @@ WsField pcRequestIdField() {
 }
 
 std::vector<WsField> pcHelloFields() {
-    return {str("node_id"), str("name"), uinteger("peer_protocol").min(1).max(65535), str("product_version")};
+    return {str("node_id"), str("name"), uinteger("peer_protocol").min(1).max(65535), str("product_version"),
+            strArray("features").opt().desc("What the sender can do beyond peer protocol 1 (at most 32 names of "
+                                            "[a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an "
+                                            "opaque copy (peer.opaque.*). Missing: none.")};
 }
 
 }

@@ -27,7 +27,8 @@ vh mirror detach <vault>                       # keep a copy as a standalone vau
 ```
 
 When the core is gone for good, `vh mirror takeover` makes the copy the core; `vh mirror relink` mirrors a vault again
-with a server that still holds it and resolves how the two trees drifted.
+with a server that still holds it and resolves how the two trees drifted. `vh mirror opaque` offers a vault to a linked
+server as an opaque copy, ciphertext only; no data flows to one yet.
 
 The guide: [Mirroring A Vault](/mirroring/mirroring-a-vault), and [Mirror States And Recovery](/mirroring/states-and-recovery)
 for what each state means and the way out.
@@ -60,6 +61,7 @@ for what each state means and the way out.
 | `switch` | `<vault>` |  | write | Move a mirrored vault's core role to the other server by agreement, asked on either server: the core stops taking changes (the vault is read-only on both servers for moments), the mirror applies its last change with the same digest and nothing pending, then the roles swap in the next term. |
 | `takeover` | `<vault>` |  | write | On a mirror whose core is gone or cannot be reached: take over as the vault's core. |
 | `relink` | `<vault>` | `reconnect` | write | Mirror a vault again with a linked server that holds it too since a mirror between them ended (detached, the core ended it or the servers were unlinked, an old core rejoining or forked after a take over), and resolve how the two trees drifted. |
+| `opaque` |  |  |  | Opaque copies: a linked server holds one of this server's vaults as ciphertext only, with no keys, names or paths. |
 
 ## `vh mirror add`
 
@@ -266,4 +268,115 @@ for what each state means and the way out.
 | `--accept` |  | `flag` |  | Asked by a linked server: let it compare its copy with this vault (names, places, hashes; no contents). |
 | `--decline` |  | `flag` |  | Asked by a linked server: decline its request or its outcome (nothing changes on either server). |
 | `--approve` |  | `flag` |  | Asked by a linked server: approve the outcome it proposes (with --confirm `<name>`). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+## `vh mirror opaque`
+
+An opaque copy is one of this server's vaults held by a linked server as ciphertext only: the other server would hold
+its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, and never its keys, file
+names or paths. This server stays the vault's key owner. The vault's owner, a super admin, or an admin whose role holds
+"Offer vaults as opaque copies" (`admin.mirror.offer_opaque`) with the right to edit the vault and assign its vault
+roles offers it; a super admin on the other server accepts or declines. Nothing accepts an opaque copy on its own.
+
+:::callout[No data flows yet]{variant="warning"}
+This release has the offer and the answer only. Accepting creates an empty opaque vault on the other server and
+records the link on both; the vault's contents are not sent to it yet, and an accepted copy can't be removed from this
+command yet. Both servers must run this release (`opaque_not_supported` otherwise).
+:::
+
+```bash
+vh mirror opaque offer 3 --to vps          # on the vault's key owner
+vh mirror opaque pending                   # on the other server
+vh mirror opaque accept 5
+vh mirror opaque info 3                    # back on the key owner
+```
+
+While a vault has an open opaque copy offer or link, a planned switch of its core role (`vh mirror switch`) and a take
+over are refused with `opaque_link_exists`, and a server that holds or is offered an opaque copy of a vault is not
+offered a keyed mirror of it too (`opaque_already_held`).
+
+::docs-table[vh mirror opaque]{#vh-mirror-opaque-commands kind="commands" from="cli:mirror opaque" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `offer` | `<vault>` |  | write | Offer one of this server's vaults to a linked server as an opaque copy: it will hold the vault's ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. |
+| `cancel` | `<link>` |  | destructive | On the core: end an opaque copy offer the other server has not accepted yet; it goes there too once that server is told. |
+| `info` | `<vault>` | `status, show` | read | Show one vault's opaque copies on this server, its core: every offer and link, its state and what it states the other server holds. |
+| `list` |  | `ls` | read | List every opaque copy offer and link on this server: the ones it made as a vault's core and the ones linked servers made it, finished ones included. |
+| `pending` |  | `offers` | read | List the opaque copies linked servers offer this server that wait for a super admin: who offers it, its display name, size and the boundary it states. |
+| `accept` | `<link>` |  | write | Accept an opaque copy offer: checked again (the key fingerprint against the key pinned when the servers were linked, the vault's uid, space), then an empty opaque vault is created here for the other server. |
+| `decline` | `<link>` |  | write | Decline an opaque copy offer; the other server is told. |
+
+### `vh mirror opaque offer`
+
+::usage[vh mirror opaque offer <vault> --to <server> [--retention <count>] [--json]]
+
+Each refusal names its code: `opaque_not_key_owner` (the vault is held here for another server), `opaque_already_held`,
+`legacy_content` (convert gcm0 and unencrypted files first), `peer_link_down`, `opaque_not_supported` and others.
+`--retention` is the number of manifest generations the copy keeps; without it, `vaults.opaque.retained_generations`
+from `config.yaml` (default 5). An offer nobody answers expires after 7 days.
+
+::docs-table[vh mirror opaque offer]{kind="options" from="cli:mirror opaque offer" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--to` |  | `server` |  | yes | The linked server to offer it to. |
+| `--retention` |  | `count` |  | no | Manifest generations the copy keeps (1 to 1000). |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+
+### `vh mirror opaque cancel`
+
+::usage[vh mirror opaque cancel <link> [--json]]
+
+`<link>` is the offer's number on this server (`vh mirror opaque list`) or its uid.
+
+::docs-table[vh mirror opaque cancel]{kind="options" from="cli:mirror opaque cancel" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque info`
+
+::usage[vh mirror opaque info <vault> [--json]]
+
+::docs-table[vh mirror opaque info]{kind="options" from="cli:mirror opaque info" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque list`
+
+::usage[vh mirror opaque list [--json]]
+
+::docs-table[vh mirror opaque list]{kind="options" from="cli:mirror opaque list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque pending`
+
+::usage[vh mirror opaque pending [--json]]
+
+::docs-table[vh mirror opaque pending]{kind="options" from="cli:mirror opaque pending" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque accept`
+
+::usage[vh mirror opaque accept <link> [--json]]
+
+The new opaque vault's key owner is the linked server the offer came over, by its record here; it shows in
+`vh vault opaque list`. It is empty: no data flows to it yet.
+
+::docs-table[vh mirror opaque accept]{kind="options" from="cli:mirror opaque accept" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque decline`
+
+::usage[vh mirror opaque decline <link> [--json]]
+
+::docs-table[vh mirror opaque decline]{kind="options" from="cli:mirror opaque decline" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |

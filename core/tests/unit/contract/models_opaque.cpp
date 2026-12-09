@@ -3,6 +3,7 @@
 
 #include "model_suites.hpp"
 
+#include "ops/OpaqueMirrors.hpp"
 #include "vault/opaque/Model.hpp"
 
 #include <nlohmann/json.hpp>
@@ -27,6 +28,32 @@ void checkOpaqueVaultModels(Checker& c) {
     c.check(nlohmann::json(opq::Readout{.vault_id = 13, .display_name = "Empty", .owner = {"n", "f"},
                                         .retention = {.owner = 1, .effective = 1}}),
             "OpaqueVaultReadout", "vault.opaque.list opaque_vaults[] (no generation yet)");
+
+    // #554: an opaque copy offer as each side records it, open (nulls) and finished (every optional field set).
+    namespace om = vh::ops::opaque_mirrors;
+    om::OpaqueLink open{.id = 4, .link_uid = "0b6f5e1c-3d2a-4c8b-9e7f-1a2b3c4d5e6f", .side = "core", .peer_id = 2,
+                        .vault_uid = {}, .vault_id = 3, .display_name = "Finance", .size_bytes = 4096, .retention = 5,
+                        .owner_node_id = "node-a", .owner_key_fingerprint = hash, .state = "offered", .notify = true,
+                        .created_at = 1800000000, .updated_at = 1800000000, .expires_at = 1800600000};
+    vh::peer::Record peer;
+    peer.id = 2;
+    peer.node_id = "node-b";
+    peer.name = "vps";
+    c.check(om::toJson(open, peer), "OpaqueMirrorLink", "mirror.opaque.offer link (open)");
+    om::OpaqueLink done = open;
+    done.side = "host";
+    done.vault_id.reset();
+    done.state = "declined";
+    done.notify = false;
+    done.retention_override = true;
+    done.reason = "opaque_fingerprint_mismatch";
+    done.detail = "the key fingerprint the offer states is not of a key this server pinned";
+    done.attempts = 2;
+    done.last_error = "peer.opaque.answer: no answer from the linked server";
+    done.linked_at = 1800000100;
+    done.finished_at = 1800000200;
+    c.check(om::toJson(done, std::nullopt), "OpaqueMirrorLink", "mirror.opaque.list links[] (finished, server unknown)");
+    c.check(om::boundaryJson(), "OpaqueCopyBoundary", "the boundary an offer states");
 }
 
 }

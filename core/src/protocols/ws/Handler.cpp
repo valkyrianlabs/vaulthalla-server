@@ -32,6 +32,7 @@
 #include "protocols/ws/handler/vault/APIKeys.hpp"
 #include "protocols/ws/handler/vault/Keys.hpp"
 #include "protocols/ws/handler/vault/Opaque.hpp"
+#include "protocols/ws/handler/OpaqueMirrors.hpp"
 #include "protocols/ws/handler/Upstream.hpp"
 #include "protocols/ws/handler/Recovery.hpp"
 #include "protocols/ws/handler/share/Download.hpp"
@@ -186,6 +187,17 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.mirror.cancel", &handler::Mirrors::cancelWire);
     // Key rotation on a mirrored vault (mirror/rotate/Rotate.hpp).
     r->registerPayload("peer.mirror.key", &handler::Mirrors::key);
+    // Opaque copies (#554 slice B+C; handler/OpaqueMirrors.hpp): the offer handshake, no data yet.
+    r->registerPayload("mirror.opaque.offer", &handler::OpaqueMirrors::offer);
+    r->registerPayload("mirror.opaque.cancel", &handler::OpaqueMirrors::cancel);
+    r->registerPayload("mirror.opaque.get", &handler::OpaqueMirrors::get);
+    r->registerSessionOnlyHandler("mirror.opaque.list", &handler::OpaqueMirrors::list);
+    r->registerSessionOnlyHandler("mirror.opaque.pending", &handler::OpaqueMirrors::pending);
+    r->registerPayload("mirror.opaque.accept", &handler::OpaqueMirrors::accept);
+    r->registerPayload("mirror.opaque.decline", &handler::OpaqueMirrors::decline);
+    r->registerPayload("peer.opaque.offer", &handler::OpaqueMirrors::offerWire);
+    r->registerPayload("peer.opaque.answer", &handler::OpaqueMirrors::answerWire);
+    r->registerPayload("peer.opaque.cancel", &handler::OpaqueMirrors::cancelWire);
 
     // The server mirror's data plane (wave 3 piece B; design/peers/mirror.md "As built: following the core").
     r->registerPayload("peer.mirror.tree", &handler::MirrorFollow::tree);

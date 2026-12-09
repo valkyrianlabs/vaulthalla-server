@@ -28,6 +28,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"vault.remote.detach", "keys", kTarget, ""},
         {"vault.remote.abort", "keys", kTarget, ""},
         {"mirror.add", "keys", kTarget, "in the web console (bound to the vault): its keys go to another server"},
+        {"mirror.opaque.offer", "keys", kTarget,
+         "in the web console (bound to the vault): its ciphertext goes to another server, as for vault.remote.attach"},
         {"mirror.relink.apply", "keys", kTarget,
          "in the web console (bound to the vault): the chosen server's data becomes the vault's truth on both"},
         {"mirror.relink.approve", "keys", kTarget,

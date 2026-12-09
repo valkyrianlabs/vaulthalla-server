@@ -54,6 +54,17 @@ inline constexpr std::chrono::seconds kBackoffFloor{1};
 inline constexpr std::chrono::minutes kBackoffCap{2};
 inline constexpr std::chrono::seconds kRequestTimeout{15};
 
+// What this build can do beyond the peer protocol's major version, said in peer.hello (`features`) and kept per
+// connection: a server asks for something its peer's hello did not name only to be refused, so each capability that
+// came after protocol 1 is named here and checked before it is used (no fallback). Unknown names are ignored.
+//   opaque_copy   holds a vault as an opaque copy, ciphertext only, for its key owner (peer.opaque.*, #554)
+inline constexpr std::string_view kFeatureOpaqueCopy = "opaque_copy";
+inline constexpr std::size_t kMaxPeerFeatures = 32;
+[[nodiscard]] std::vector<std::string> ownFeatures();
+// The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
+// list is dropped, a missing or malformed list is none.
+[[nodiscard]] std::vector<std::string> featuresFrom(const nlohmann::json& hello);
+
 // A link's state as peer.list reports it. Nothing is claimed that wasn't seen: connected only after peer.hello
 // answered, and only until the socket ends.
 struct Health {
@@ -65,6 +76,7 @@ struct Health {
     std::optional<uint32_t> peer_protocol{};
     std::optional<std::string> peer_version{};
     std::optional<bool> protocol_compatible{};
+    std::vector<std::string> features{};      // what the peer's hello said it can do (kFeatureOpaqueCopy ...)
     std::optional<std::string> tls_group{};  // the key exchange the connection's TLS handshake negotiated
     std::optional<std::string> last_error{};
     std::optional<std::time_t> last_error_at{};

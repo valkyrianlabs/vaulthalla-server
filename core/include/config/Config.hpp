@@ -386,12 +386,17 @@ struct VaultsReadGrantsConfig {
     std::string gateway_endpoint{};
 };
 
-// vaults.opaque.*: the opaque vaults this node hosts as ciphertext only, for a key owner elsewhere (#554,
-// vault/opaque/Store.hpp). Read from config.yaml, not the settings API.
+// vaults.opaque.*: opaque vaults, both roles a server can play (#554). Read from config.yaml, not the settings API.
+//   - As a host (vault/opaque/Store.hpp): `max_retained_generations` caps the manifest generations it keeps of any opaque
+//     vault it holds for a key owner elsewhere.
+//   - As a key owner (mirror/opaque/Offer.hpp): `retained_generations` is the number it asks each opaque copy of its own
+//     vaults to keep, unless an offer states its own (`vh mirror opaque offer --retention`).
+// A host keeps the smaller of the owner's number and its own ceiling, and prunes older generations (never objects).
 struct VaultsOpaqueConfig {
-    // 1..1000: the most manifest generations this node keeps of an opaque vault. The key owner states how many it wants
-    // kept; this node keeps the smaller of the two and prunes older generations (never objects) as new ones arrive.
+    // 1..1000: the most manifest generations this node keeps of an opaque vault it hosts.
     uint32_t max_retained_generations = 5;  // @fact config:vaults.opaque.max_retained_generations
+    // 1..1000: the manifest generations this server, as a vault's key owner, asks each opaque copy to keep.
+    uint32_t retained_generations = 5;  // @fact config:vaults.opaque.retained_generations
 };
 
 // vaults.* retention (#162). Durations are config duration strings ("30s", "5m", "12h", "90d", "2w"; util.hpp). A

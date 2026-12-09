@@ -321,7 +321,12 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.mirror.relink.go"},
         std::string_view{"peer.mirror.relink.abort"},
         // Key rotation on a mirrored vault (handler/Mirrors.hpp).
-        std::string_view{"peer.mirror.key"}
+        std::string_view{"peer.mirror.key"},
+        // Opaque copies (#554; handler/OpaqueMirrors.hpp): exactly mirror/opaque/Wire.hpp's commands
+        // (OpaqueMirrorWire.EveryCommandIsAPeerWireCommand keeps the two lists equal).
+        std::string_view{"peer.opaque.offer"},
+        std::string_view{"peer.opaque.answer"},
+        std::string_view{"peer.opaque.cancel"}
     };
     return containsCommand(commands, command);
 }

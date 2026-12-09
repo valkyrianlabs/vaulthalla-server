@@ -46,6 +46,8 @@ Lockbox (one-time sealed credential requests; envelope held in memory only, migr
 `.claude/context/lockbox.md`.
 Opaque vaults (a vault hosted as ciphertext only for a key owner elsewhere; the one typed refusal `opaque_vault`,
 migrations 184-185; #553, #554, epic #552): `.claude/context/opaque-vaults.md`.
+Opaque copies, the offer handshake (a core offers a vault to a linked server as ciphertext only; `peer.opaque.*` through
+one allowlist choke point, migration 186; #554 slice B+C, no data flows yet): `.claude/context/opaque-mirror.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for

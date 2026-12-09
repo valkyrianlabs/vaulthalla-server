@@ -7355,6 +7355,290 @@
       "name": "MirrorSettings"
     },
     {
+      "description": "What an opaque copy's host holds and never gets, as every offer states it (ops::opaque_mirrors::boundaryJson; mirror/opaque/Wire.hpp kBoundary).",
+      "fields": [
+        {
+          "description": "The boundary's name on the wire (opaque.v1).",
+          "name": "version",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "ciphertext, sizes, hashes, display_name, owner_node_id, key_fingerprint.",
+          "items": "string",
+          "name": "holds",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "keys, names, paths.",
+          "items": "string",
+          "name": "never",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "OpaqueCopyBoundary"
+    },
+    {
+      "description": "An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554; ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that holds it as ciphertext only. No data flows to an opaque copy yet.",
+      "fields": [
+        {
+          "description": "The row's number on this server.",
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The offer's id, the same on both servers (UUID).",
+          "name": "link_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "This server's part in it.",
+          "enum": [
+            "core",
+            "host"
+          ],
+          "name": "side",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "peer_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "revoked",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "peer",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "26 base32 symbols, the same on both servers.",
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "core: the vault offered; host: the opaque vault created on accept.",
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The vault's public name, as the core gives it (at most 100 bytes).",
+          "name": "display_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What the vault held when it was offered.",
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The manifest generations the core asks the host to keep (1-1000).",
+          "minimum": 0,
+          "name": "retention",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "core: the offer named its own number (else the core's default).",
+          "name": "retention_override",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The key owner's node id. On the host: the linked server's, from its peer row.",
+          "name": "owner_node_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "SHA-256 of the key owner's attestation public key (hex). On the host: checked against the keys pinned for that server.",
+          "name": "owner_key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "offered",
+            "pending",
+            "linked",
+            "declined",
+            "cancelled",
+            "expired",
+            "failed"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The other server was told this state.",
+          "name": "told",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "A decline's, cancel's or failure's code.",
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "detail",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "attempts",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "last_error",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "created_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "An offer nobody answered expires (7 days).",
+          "name": "expires_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "linked_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "finished_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "model": "OpaqueCopyBoundary",
+          "name": "boundary",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "OpaqueMirrorLink"
+    },
+    {
       "description": "One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).",
       "fields": [
         {
@@ -26947,7 +27231,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "8788c9ece2c3079ff077626645e2cc2092b0ec49ebb8e9ff1b8897a2a75b9bed",
+  "models_hash": "fee197bf663ca551f1ca98791442a893cb31d8ddbc2d1a1b1fcb70be570d14df",
   "protocol": {
     "min": 1,
     "version": 1
@@ -43433,7 +43717,7 @@
       "client_timeout_ms": 15000,
       "command": "mirror.add",
       "confirmations": [],
-      "description": "Start mirroring one of this server's vaults to a linked server (this server stays its core). Every precondition refuses with its own code: mirror_already, mirror_start_running, vault_replicated, vault_attach_running, vault_detach_running, layout_migration_running, key_rotation_running, key_salvage_running, vault_pending_deletion, vault_unavailable, legacy_content, key_version_missing, key_version_unattested, trashed_without_uid, contents_not_held, peer_not_linked, peer_link_down. Then the offer goes to the linked server. A super admin, or someone with the vault's admin Edit and vault.roles.assign on it.",
+      "description": "Start mirroring one of this server's vaults to a linked server (this server stays its core). Every precondition refuses with its own code: mirror_already, mirror_start_running, vault_replicated, vault_attach_running, vault_detach_running, layout_migration_running, key_rotation_running, key_salvage_running, vault_pending_deletion, vault_unavailable, legacy_content, key_version_missing, key_version_unattested, trashed_without_uid, contents_not_held, peer_not_linked, peer_link_down, opaque_already_held (the server holds the vault as an opaque copy, or is offered one). Then the offer goes to the linked server. A super admin, or someone with the vault's admin Edit and vault.roles.assign on it.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -43497,6 +43781,7 @@
         "peer_not_linked",
         "peer_link_down",
         "mirror_detached_copy",
+        "opaque_already_held",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -43525,6 +43810,7 @@
         "peer_not_linked",
         "peer_link_down",
         "mirror_detached_copy",
+        "opaque_already_held",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -49442,6 +49728,501 @@
       ],
       "response_model": null,
       "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.accept",
+      "confirmations": [],
+      "description": "Accept an opaque copy (super admins): checked again (opaque_fingerprint_mismatch, opaque_vault_exists, opaque_no_space, peer_not_linked), then an empty opaque vault is created here, its key owner the linked server's node id and checked key fingerprint, and the core is told. No data flows to it yet.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "An opaque copy offer or link (vh mirror opaque list).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "mirror.opaque.link",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link",
+          "one_of": [
+            {
+              "description": "The row's number here.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its link uid.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": true,
+          "types": [
+            "integer",
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_offer_not_pending",
+        "opaque_fingerprint_mismatch",
+        "opaque_vault_exists",
+        "opaque_no_space",
+        "peer_not_linked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_offer_not_pending",
+        "opaque_fingerprint_mismatch",
+        "opaque_vault_exists",
+        "opaque_no_space",
+        "peer_not_linked"
+      ],
+      "response": [
+        {
+          "model": "OpaqueMirrorLink",
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.cancel",
+      "confirmations": [],
+      "description": "On the core: end an opaque copy offer the other server has not accepted yet; it is removed there too once told. An accepted copy is refused (opaque_copy_held): removing one is not available yet. The same people as mirror.opaque.offer.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "An opaque copy offer or link (vh mirror opaque list).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "mirror.opaque.link",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link",
+          "one_of": [
+            {
+              "description": "The row's number here.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its link uid.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": true,
+          "types": [
+            "integer",
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_copy_held",
+        "opaque_offer_finished"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_copy_held",
+        "opaque_offer_finished"
+      ],
+      "response": [
+        {
+          "model": "OpaqueMirrorLink",
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.decline",
+      "confirmations": [],
+      "description": "Decline an opaque copy (super admins); the core is told.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "An opaque copy offer or link (vh mirror opaque list).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "mirror.opaque.link",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link",
+          "one_of": [
+            {
+              "description": "The row's number here.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its link uid.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": true,
+          "types": [
+            "integer",
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_offer_not_pending"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_offer_not_pending"
+      ],
+      "response": [
+        {
+          "model": "OpaqueMirrorLink",
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.get",
+      "confirmations": [],
+      "description": "One vault's opaque copies on the core: every offer and link, newest first. The same people as mirror.opaque.offer.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "OpaqueMirrorLink",
+          "name": "links",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.list",
+      "confirmations": [],
+      "description": "Every opaque copy offer and link on this server, either side, newest first (finished ones included). Super admins.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "OpaqueMirrorLink",
+          "name": "links",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.offer",
+      "confirmations": [],
+      "description": "Offer one of this server's vaults to a linked server as an opaque copy: the other server will hold its ciphertext, sizes, hashes, display name and this server's node id and key fingerprint, never its keys, names or paths. No data flows yet: an accepted offer leaves an empty opaque vault there. Every precondition refuses with its own code: opaque_not_key_owner, vault_pending_deletion, vault_unavailable, opaque_already_held, legacy_content, peer_not_linked, peer_link_down, opaque_not_supported. A super admin there accepts it; nothing accepts it on its own. The vault's owner, a super admin, or a holder of admin.mirror.offer_opaque with the vault's admin Edit and vault.roles.assign for that server. The console asks the keys step-up, bound to the vault (mirror.opaque.offer:<vault>), as vault.remote.attach does.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The linked server.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The manifest generations the copy is asked to keep; default: vaults.opaque.retained_generations in config.yaml.",
+          "generator": {
+            "kind": "int_range",
+            "max": 1000,
+            "min": 1
+          },
+          "maximum": 1000,
+          "minimum": 1,
+          "name": "retention",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_not_key_owner",
+        "vault_pending_deletion",
+        "vault_unavailable",
+        "opaque_already_held",
+        "legacy_content",
+        "peer_not_linked",
+        "peer_link_down",
+        "opaque_not_supported",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_not_key_owner",
+        "vault_pending_deletion",
+        "vault_unavailable",
+        "opaque_already_held",
+        "legacy_content",
+        "peer_not_linked",
+        "peer_link_down",
+        "opaque_not_supported",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "model": "OpaqueMirrorLink",
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.pending",
+      "confirmations": [],
+      "description": "Opaque copies linked servers offer this server that wait for a super admin's answer. Super admins.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "OpaqueMirrorLink",
+          "name": "offers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
       "untyped_refusals": [],
       "variants": []
     },
@@ -57621,7 +58402,8 @@
         "mirror_switch_refused",
         "mirror_orphaned",
         "peer_link_down",
-        "mirror_vault_deleting"
+        "mirror_vault_deleting",
+        "opaque_link_exists"
       ],
       "refusal_kinds": [
         "denied",
@@ -57643,7 +58425,8 @@
         "mirror_switch_refused",
         "mirror_orphaned",
         "peer_link_down",
-        "mirror_vault_deleting"
+        "mirror_vault_deleting",
+        "opaque_link_exists"
       ],
       "response": [
         {
@@ -57986,6 +58769,7 @@
         "mirror_diverged",
         "mirror_core_reachable",
         "mirror_name_mismatch",
+        "opaque_link_exists",
         "step_up_required"
       ],
       "refusal_kinds": [
@@ -58001,6 +58785,7 @@
         "mirror_diverged",
         "mirror_core_reachable",
         "mirror_name_mismatch",
+        "opaque_link_exists",
         "step_up_required"
       ],
       "response": [
@@ -58774,6 +59559,16 @@
                   ]
                 },
                 {
+                  "description": "What the peer's peer.hello said it can do (opaque_copy ...); null while not connected.",
+                  "items": "string",
+                  "name": "features",
+                  "required": true,
+                  "types": [
+                    "array",
+                    "null"
+                  ]
+                },
+                {
                   "description": "The key exchange group the connection's TLS handshake negotiated (X25519MLKEM768 where both servers' OpenSSL offers it, else a classical one such as x25519).",
                   "name": "tls_group",
                   "required": true,
@@ -58896,6 +59691,23 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). Missing: none.",
+          "generator": {
+            "attrs": [
+              "features"
+            ],
+            "entity": "peer.hello",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "items": "string",
+          "name": "features",
+          "required": false,
+          "types": [
+            "array"
+          ]
         }
       ],
       "refusal_codes": [
@@ -58941,6 +59753,15 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). Missing: none.",
+          "items": "string",
+          "name": "features",
+          "required": false,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -59891,6 +60712,16 @@
                   "required": true,
                   "types": [
                     "boolean",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "What the peer's peer.hello said it can do (opaque_copy ...); null while not connected.",
+                  "items": "string",
+                  "name": "features",
+                  "required": true,
+                  "types": [
+                    "array",
                     "null"
                   ]
                 },
@@ -65866,7 +66697,8 @@
         "mirror_switch_running",
         "mirror_submissions_queued",
         "mirror_has_remote",
-        "mirror_vault_deleting"
+        "mirror_vault_deleting",
+        "opaque_link_exists"
       ],
       "refusal_kinds": [
         "denied",
@@ -65879,7 +66711,8 @@
         "mirror_switch_running",
         "mirror_submissions_queued",
         "mirror_has_remote",
-        "mirror_vault_deleting"
+        "mirror_vault_deleting",
+        "opaque_link_exists"
       ],
       "response": [
         {
@@ -66083,6 +66916,342 @@
           ],
           "name": "core_state",
           "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.opaque.answer",
+      "confirmations": [],
+      "description": "The host's decision on an opaque copy offer: accepted (the empty opaque vault exists there) or declined with a reason code. Answers the core's state of the offer.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "link_uid"
+            ],
+            "entity": "peer.opaque.answer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "accepted",
+            "declined"
+          ],
+          "name": "decision",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "reason"
+            ],
+            "entity": "peer.opaque.answer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "reason",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "response": [
+        {
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.opaque.cancel",
+      "confirmations": [],
+      "description": "Either server ends an opaque copy offer before it was accepted (cancelled, or expired: reason offer_expired); the other removes its pending row. An accepted copy is left as it is (cancelled false).",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "link_uid"
+            ],
+            "entity": "peer.opaque.cancel",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "vault_uid"
+            ],
+            "entity": "peer.opaque.cancel",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "reason"
+            ],
+            "entity": "peer.opaque.cancel",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "reason",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "response": [
+        {
+          "name": "cancelled",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "state",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.opaque.offer",
+      "confirmations": [],
+      "description": "The core offers a vault as an opaque copy: the link's id, the vault's uid, its display name, size, the manifest generations to keep, the SHA-256 of the core's attestation key and the boundary (opaque.v1: ciphertext, sizes, hashes, display name, owner node id and key fingerprint; never keys, names or paths). The receiver takes the owner's node id from the link's peer row, checks the fingerprint against the keys it pinned for that server, stores the offer (pending, or declined at once with a reason; never accepted on its own) and answers its state. The decision follows as peer.opaque.answer.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "attrs": [
+              "link_uid"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "vault_uid"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "vault_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "display_name"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "display_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "size_bytes"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "retention"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "maximum": 1000,
+          "minimum": 1,
+          "name": "retention",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "key_fingerprint"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "key_fingerprint",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "boundary"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "boundary",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_revoked"
+      ],
+      "response": [
+        {
+          "name": "link_uid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "pending",
+            "linked",
+            "declined",
+            "cancelled",
+            "expired",
+            "failed"
+          ],
+          "name": "state",
+          "required": true,
           "types": [
             "string"
           ]
@@ -88884,5 +90053,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "c1fa97e90e571ec5aa855f9b68723263ac8c2e8670c0a0e8108cc5900858964d"
+  "ws_hash": "2ddad0b74d05b68bcbc833d3dec02d03a6f0471155fd09e40cf4f7063e06b9f7"
 }

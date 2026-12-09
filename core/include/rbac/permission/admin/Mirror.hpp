@@ -12,7 +12,10 @@ namespace vh::rbac::permission {
         // admin permissions on the server that holds another server's copy of a vault, outside the shared access list,
         // so nothing the core governs can take them away. Detach turns a held copy (live, stopped, diverged, expired or
         // orphaned) into an ordinary local vault here. Takeover makes this server the core of a vault it mirrors whose
-        // core is gone (mirror.takeover, migration 168). Super admins hold every bit; no other built-in role holds any.
+        // core is gone (mirror.takeover, migration 168). OfferOpaque lets an admin offer a vault this server owns the keys
+        // of to a linked server as an opaque copy (ciphertext only there; mirror.opaque.offer, migration 186), together
+        // with the right to manage that vault and assign its vault roles (ops::opaque_mirrors). Super admins hold every
+        // bit; no other built-in role holds any.
         // Never an agent, a scoped device or a relayed session, whatever its role (ops::peer_policy::requirePerson).
         // Bit positions are persisted in admin_role.mirror_permissions (migration 167): append new bits, never
         // renumber.
@@ -20,7 +23,8 @@ namespace vh::rbac::permission {
             None = 0,
             Detach = 1 << 0,
             Takeover = 1 << 1,
-            All = Detach | Takeover
+            OfferOpaque = 1 << 2,
+            All = Detach | Takeover | OfferOpaque
         };
     }
 
@@ -35,6 +39,9 @@ namespace vh::rbac::permission {
             Entry{admin::MirrorPermissions::Takeover, "takeover",
                   "Allows taking over as core: this server becomes the core of a vault it mirrors when that vault's "
                   "core is gone."},
+            Entry{admin::MirrorPermissions::OfferOpaque, "offer_opaque",
+                  "Allows offering vaults this server owns the keys of to a linked server as opaque copies, held there "
+                  "as ciphertext only, together with the right to manage the vault and assign its vault roles."},
         };
     };
 
@@ -64,6 +71,7 @@ namespace vh::rbac::permission {
 
             [[nodiscard]] bool canDetach() const noexcept { return has(MirrorPermissions::Detach); }
             [[nodiscard]] bool canTakeover() const noexcept { return has(MirrorPermissions::Takeover); }
+            [[nodiscard]] bool canOfferOpaque() const noexcept { return has(MirrorPermissions::OfferOpaque); }
 
             static Mirror None() {
                 Mirror s;
