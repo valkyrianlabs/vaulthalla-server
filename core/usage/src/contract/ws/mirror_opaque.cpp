@@ -189,6 +189,23 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    out.push_back({
+        .command = "mirror.opaque.orphans",
+        .description = "#554: the orphaned opaque copies a linked server holds (copies whose link ended: their key owner "
+                       "ended them keeping the copy, or the servers were unlinked), as that server shows them to this "
+                       "one: only when it lets this server share vaults with it (its accept-all setting for this "
+                       "server; opaque_orphans_not_shared otherwise). Each is its number there, display name, size, "
+                       "object and manifest generation counts, the former key owner's node id, and claimable (it holds "
+                       "a claim verifier: vault.recover with opaque_orphan restores it here). Nothing else of a copy, "
+                       "and none of its ciphertext. Super admins, a person.",
+        .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
+        .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
+                                         uinteger("generations"), str("owner_node_id"), boolean("claimable")})},
+        .refusal_codes = omRefusals({"peer_not_linked", "peer_link_down", "opaque_not_supported", "host_unreachable",
+                                     "opaque_orphans_not_shared"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
     // ---- a linked server's session (mirror/opaque/Wire.hpp's allowlist)
 
     out.push_back({
@@ -321,6 +338,70 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .auth = "peer",
         .payload = omGenerated("peer.opaque.removed", {str("link_uid"), str("vault_uid")}),
         .response = {str("state")},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp, ClaimToken.hpp).
+    out.push_back({
+        .command = "peer.opaque.verifier",
+        .description = "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from "
+                       "the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the "
+                       "copy's first generation and again after a key rotation; recorded, never logged or shown. "
+                       "Answers recorded.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.verifier", {str("vault_uid"), str("verifier")}),
+        .response = {str("state").oneOf({"recorded"})},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.orphans",
+        .description = "A linked server asks which orphaned opaque copies this server holds (closed, link ended, not "
+                       "being claimed). Answered only when this server lets it share vaults with it (accept_vaults); "
+                       "opaque_orphans_not_shared otherwise. Facts only: number, display name, sizes, counts, the "
+                       "former key owner's node id, whether a claim can be verified.",
+        .auth = "peer",
+        .payload = {},
+        .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
+                                         uinteger("generations"), str("owner_node_id"), boolean("claimable")})},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            r.emplace_back("opaque_orphans_not_shared");
+            return r;
+        }(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.claim",
+        .description = "A linked server that may see this server's orphans claims one: 1 to 16 claim tokens (one per "
+                       "key version it holds), compared in constant time with the copy's verifier as one attempt. "
+                       "Wrong attempts are limited per copy and per server, then refused for a cool-down "
+                       "(opaque_claim_cooling_down); a copy with no verifier is opaque_claim_unverifiable; another "
+                       "claim under way opaque_copy_being_claimed. A match answers the claim's uid, the copy's vault "
+                       "uid and how long the claim stays open unused; the copy's generations and objects are then "
+                       "served to that server, read-only (peer.opaque.objects, .generations, the object lane's GET). "
+                       "Audited with ids only.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.claim",
+                               {uinteger("copy"), strArray("tokens").desc("Claim tokens, 64 lower-case hex digits.")}),
+        .response = {str("claim"), str("vault_uid"), uinteger("idle_seconds")},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            for (const auto* c : {"opaque_orphans_not_shared", "opaque_claim_refused", "opaque_claim_cooling_down",
+                                  "opaque_claim_unverifiable", "opaque_copy_being_claimed"})
+                r.emplace_back(c);
+            return r;
+        }(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.claim.end",
+        .description = "The claimant ends its claim (its restore finished or failed): nothing more of the copy is "
+                       "served to it. ended, or unknown for a claim that is not this server's or expired already.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.claim.end", {str("claim")}),
+        .response = {str("state").oneOf({"ended", "unknown"})},
         .refusal_codes = omWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });

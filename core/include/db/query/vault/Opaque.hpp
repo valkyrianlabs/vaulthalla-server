@@ -89,6 +89,11 @@ public:
 
     // #554 slice G1: the vault takes no more instructions (closed_at set). False when it was closed already or is gone.
     static bool close(uint32_t vaultId);
+    // #554 (migration 192): the claim verifier the key owner sent (SHA-256 of its claim token, lower-case hex), recorded
+    // while the vault is not closed. False when it is closed or gone (nothing written). Never logged.
+    static bool setClaimVerifier(uint32_t vaultId, const std::string& verifier);
+    // The recorded verifier; nullopt when none was ever sent (a copy published before 192) or the vault is gone.
+    [[nodiscard]] static std::optional<std::string> claimVerifier(uint32_t vaultId);
     // The vault's rows, all of them (vault, opaque_vault, generations, objects), under its row lock; what they recorded.
     // nullopt when it is not an opaque vault (gone already).
     struct Removed {

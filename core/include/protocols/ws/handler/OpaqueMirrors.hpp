@@ -7,9 +7,9 @@
 #include <memory>
 
 // ws mirror.opaque.* and peer.opaque.* (#554 slice B+C; ops/OpaqueMirrors.hpp, mirror/opaque/Offer.hpp). Management
-// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove) on a signed-in person's
-// session or a full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations, .delete,
-// .retention; .end, .removed) only on a linked server's Peer session
+// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove, .orphans) on a signed-in
+// person's session or a full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations,
+// .delete, .retention; .end, .removed; .verifier, .orphans, .claim, .claim.end) only on a linked server's Peer session
 // (Router::classifyCommand, isPeerWireCommand), every message checked against mirror/opaque/Wire.hpp's allowlist.
 namespace vh::protocols::ws::handler {
 
@@ -27,6 +27,8 @@ struct OpaqueMirrors {
     // Ending a copy (#554 slice G1): the owner ends it (remove_copy required), the host's operator removes it.
     static json end(const json& payload, const std::shared_ptr<Session>& session);
     static json remove(const json& payload, const std::shared_ptr<Session>& session);
+    // #554: the orphaned copies a linked server shows this one (peer: as ops::peers names one).
+    static json orphans(const json& payload, const std::shared_ptr<Session>& session);
 
     // A linked server's session.
     static json offerWire(const json& payload, const std::shared_ptr<Session>& session);
@@ -39,6 +41,11 @@ struct OpaqueMirrors {
     static json retentionWire(const json& payload, const std::shared_ptr<Session>& session);
     static json endWire(const json& payload, const std::shared_ptr<Session>& session);
     static json removedWire(const json& payload, const std::shared_ptr<Session>& session);
+    // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp, Hosted.hpp).
+    static json verifierWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json orphansWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json claimWire(const json& payload, const std::shared_ptr<Session>& session);
+    static json claimEndWire(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

@@ -51,8 +51,9 @@ one allowlist choke point, migration 186; #554 slice B+C), the object lane the c
 slice D), the publisher that sends it (the vault's opaque chain, `vh mirror opaque sync`, migration 187; slice E),
 the service that publishes after every change (`OpaqueCopyPublisher`, migration 188; slice E2), recovery from a
 copy plus replay detection (`vh vault recover --from-copy|--from-dump`, migration 189; slice F), and ending and removing
-a copy (`vh mirror opaque end|remove`, vault deletion's `--remove-copies|--keep-copies`, migration 190; slice G1):
-`.claude/context/opaque-mirror.md`.
+a copy (`vh mirror opaque end|remove`, vault deletion's `--remove-copies|--keep-copies`, migration 190; slice G1), the
+claim in place (`--from-held`) and the claim verifier with orphans claimed over the link (`vh mirror opaque orphans`,
+`vh vault recover --from-orphan`, migration 192): `.claude/context/opaque-mirror.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for

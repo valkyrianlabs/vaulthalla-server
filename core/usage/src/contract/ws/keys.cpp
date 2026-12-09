@@ -126,7 +126,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "downloaded until a file is read. Paired devices only (recover_requires_device otherwise), with "
                        "a keys step-up bound to the bucket; the encryption-key Export permission and vault Create.",
         .payload = {uinteger("api_key_id").gen(gen::ref("api_key", {"id"})).opt().nullable()
-                        .desc("The API key that reaches the bucket (required unless opaque_link or opaque_vault)."),
+                        .desc("The API key that reaches the bucket (required unless opaque_link, opaque_vault or "
+                              "opaque_orphan)."),
                     str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).opt().nullable()
                         .desc("The bucket holding the vault (with api_key_id)."),
                     str("opaque_link").opt().nullable().desc(
@@ -143,9 +144,17 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                         "the vault is committed, and a claim that fails leaves it exactly as it was. This server then "
                         "holds the vault's keys, given to it with this claim. Freshness unverified, as for a dump. "
                         "Super admins, a person."),
+                    str("opaque_orphan").opt().nullable().desc(
+                        "#554: instead of a bucket, claim an orphaned opaque copy a linked server holds, over the link "
+                        "(\"<server>:<copy>\", the copy's number as mirror.opaque.orphans lists it). This server proves "
+                        "the vault's key to the holder with claim tokens derived from the export's keys (a kit alone "
+                        "can't: opaque_claim_key_missing); the holder compares them with the copy's verifier, limits "
+                        "wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. "
+                        "A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder "
+                        "as it was. Freshness unverified, as for a dump. Super admins, a person."),
                     uinteger("generation").opt().nullable().desc(
-                        "With opaque_link or opaque_vault: the manifest generation to restore (default: the copy's "
-                        "head)."),
+                        "With opaque_link, opaque_vault or opaque_orphan: the manifest generation to restore (default: "
+                        "the copy's head)."),
                     object("kit").opt().nullable().desc("The recovery kit (vh.recovery-kit v1)."),
                     anyOf("export", {"object", "array"})
                         .alternatives({WsField{.types = {"object"}, .model = "VaultKeyImportDocument"}
@@ -171,7 +180,9 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                           "opaque_generation_not_held", "opaque_generation_incomplete", "opaque_manifest_damaged",
                           "opaque_object_damaged", "host_chain_rolled_back", "host_chain_diverged", "host_unreachable",
                           "host_busy", "opaque_recover_no_space", "opaque_recovery_running", "opaque_copy_in_use",
-                          "opaque_vault_busy"},
+                          "opaque_vault_busy", "opaque_claim_key_missing", "opaque_claim_refused",
+                          "opaque_claim_cooling_down", "opaque_claim_unverifiable", "opaque_copy_being_claimed",
+                          "opaque_orphans_not_shared", "opaque_claim_ended"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",
                            .description = "A salvage restore would create a fresh key on this node and re-encrypt "

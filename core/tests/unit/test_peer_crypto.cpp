@@ -432,7 +432,9 @@ std::vector<std::string> peerWireSet() {
             "peer.opaque.offer", "peer.opaque.answer", "peer.opaque.cancel", "peer.opaque.objects",
             "peer.opaque.generations", "peer.opaque.delete", "peer.opaque.retention",
             // ending a copy (#554 slice G1)
-            "peer.opaque.end", "peer.opaque.removed"};
+            "peer.opaque.end", "peer.opaque.removed",
+            // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp).
+            "peer.opaque.verifier", "peer.opaque.orphans", "peer.opaque.claim", "peer.opaque.claim.end"};
 }
 
 // Invariant 1: a peer session can call no command outside the peer set, whatever its vault roles are.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "db/query/mirror/OpaqueLink.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "ops/Actor.hpp"
 #include "peer/Peer.hpp"
 
@@ -54,6 +55,13 @@ struct OfferRequest {
 // opaque vault and everything of it go; the owner is told when it still thinks it linked. The data-destroy step-up in
 // the console, bound to the link (mirror.opaque.remove:<link>), as removing an orphaned keyed copy asks it.
 [[nodiscard]] OpaqueLink remove(const Actor& actor, const std::string& ref);
+
+// #554: the orphaned opaque copies the linked server `peerRef` holds and shows this server (it does so only when it lets
+// this server share vaults with it: its accept_vaults for this server), as facts only (display name, sizes, counts, the
+// former owner's node id, whether a claim can be verified there). Super admins of this server, a person. Refused as
+// mirror::opaque::orphans::listOn refuses (opaque_orphans_not_shared, peer_link_down, opaque_not_supported,
+// host_unreachable), peer_not_linked for a revoked server.
+[[nodiscard]] std::vector<vh::mirror::opaque::orphans::Orphan> orphans(const Actor& actor, const std::string& peerRef);
 
 // The core's rows of one vault (offers and links, newest first).
 [[nodiscard]] std::vector<OpaqueLink> status(const Actor& actor, uint32_t vaultId);

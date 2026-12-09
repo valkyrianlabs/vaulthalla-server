@@ -5,7 +5,9 @@
 // kept in managed storage, reading its bucket with a key of this server's own (ops::cloud_storage::keyForRestore).
 // With --from-copy <link> or --from-dump <archive> the vault comes back from its opaque copy as a local vault (#554
 // slice F, ops::vault_recover Request::opaque); the dump arrives as a put transfer beside the attached material. With
-// --from-held <copy> a kept copy this server holds is claimed in place (#554, Request::Opaque::held).
+// --from-held <copy> a kept copy this server holds is claimed in place (#554, Request::Opaque::held); with
+// --from-orphan <server>:<copy> an orphaned copy a linked server holds is claimed over the link (#554,
+// Request::Opaque::orphan: claim tokens from the export, mirror/opaque/Orphans.hpp).
 
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/ClientInput.hpp"
@@ -105,6 +107,12 @@ std::string text(const recover_ops::Result& r) {
             out += fmt::format("  source: the opaque copy held here (opaque vault {}), manifest generation {} (the copy "
                                "retains {} to {})\n",
                                o.value("opaque_vault", 0), o.value("generation", 0), o.value("oldest_retained", 0),
+                               o.value("head", 0));
+        else if (source == "orphan" && o["orphan"].is_object())
+            out += fmt::format("  source: orphaned opaque copy {} on linked server {} ({}), claimed over the link, "
+                               "manifest generation {} (the copy retains {} to {}); the copy stays there as it was\n",
+                               o["orphan"].value("copy", 0), o["orphan"].value("peer_id", 0),
+                               o["orphan"].value("peer", ""), o.value("generation", 0), o.value("oldest_retained", 0),
                                o.value("head", 0));
         else
             out += fmt::format("  source: {} of the opaque copy{}, manifest generation {} (the copy retains {} to {})\n",
@@ -290,13 +298,36 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
     const auto fromCopy = optVal(call, "from-copy");
     const bool fromDump = hasFlag(call, "from-dump") || optVal(call, "from-dump").has_value();
     const auto fromHeld = optVal(call, "from-held");
-    if (fromCopy || fromDump || fromHeld) {
+    const auto fromOrphan = optVal(call, "from-orphan");
+    if (fromCopy || fromDump || fromHeld || fromOrphan) {
         if (join) return invalid(std::string(ERR) + ": an opaque copy is restored, never joined");
         if (fromCloud) return invalid(std::string(ERR) + ": --from-cloud reads a bucket; a copy takes --kit/--export");
-        if ((fromCopy ? 1 : 0) + (fromDump ? 1 : 0) + (fromHeld ? 1 : 0) > 1)
-            return invalid(std::string(ERR) + ": --from-copy, --from-dump and --from-held can't be combined");
+        if ((fromCopy ? 1 : 0) + (fromDump ? 1 : 0) + (fromHeld ? 1 : 0) + (fromOrphan ? 1 : 0) > 1)
+            return invalid(std::string(ERR) + ": --from-copy, --from-dump, --from-held and --from-orphan can't be "
+                                              "combined");
         req.opaque.emplace();
         if (fromCopy) req.opaque->link = *fromCopy;
+        if (fromOrphan) {
+            // <server>:<copy>, split at the last colon (a server's name may hold one; the copy is a number).
+            const auto colon = fromOrphan->rfind(':');
+            uint64_t n = 0;
+            bool okNumber = colon != std::string::npos && colon > 0 && colon + 1 < fromOrphan->size();
+            if (okNumber) {
+                try {
+                    std::size_t used = 0;
+                    const auto digits = fromOrphan->substr(colon + 1);
+                    n = std::stoull(digits, &used);
+                    okNumber = used == digits.size() && n > 0 && n <= UINT32_MAX;
+                } catch (const std::exception&) {
+                    okNumber = false;
+                }
+            }
+            if (!okNumber)
+                return invalid(std::string(ERR) + ": --from-orphan is <server>:<copy>, the copy's number as vh mirror "
+                                                  "opaque orphans <server> lists it");
+            req.opaque->orphan = recover_ops::Request::Opaque::Orphan{.peer = fromOrphan->substr(0, colon),
+                                                                      .copy = static_cast<uint32_t>(n)};
+        }
         if (fromHeld) {
             try {
                 std::size_t used = 0;
@@ -320,7 +351,7 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         }
     } else if (optVal(call, "generation")) {
         return invalid(std::string(ERR) + ": --generation chooses a generation of an opaque copy (--from-copy, "
-                                          "--from-dump, --from-held)");
+                                          "--from-dump, --from-held, --from-orphan)");
     }
     try {
         const auto keyId = apiKeyIdFromOption(call);
@@ -359,7 +390,7 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         } catch (const ops::Error& e) {
             return invalid(std::string(ERR) + ": " + e.what());
         }
-        if (!req.opaque->link && !req.opaque->held) {
+        if (!req.opaque->link && !req.opaque->held && !req.opaque->orphan) {
             auto received = receiveDump(call);
             if (auto* stop = std::get_if<CommandResult>(&received)) return std::move(*stop);
             req.opaque->source = std::move(std::get<std::shared_ptr<vh::mirror::opaque::recover::Source>>(received));

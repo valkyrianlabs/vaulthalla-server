@@ -3,6 +3,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueMirrors.hpp"
@@ -126,6 +127,14 @@ json OpaqueMirrors::remove(const json& payload, const std::shared_ptr<Session>& 
     return {{"link", om::toJson(om::remove(actorOf(session), linkRef(payload)))}};
 }
 
+json OpaqueMirrors::orphans(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    json out = json::array();
+    for (const auto& o : om::orphans(actorOf(session), requiredText(payload, "peer")))
+        out.push_back(vh::mirror::opaque::orphans::toJson(o));
+    return {{"orphans", std::move(out)}};
+}
+
 json OpaqueMirrors::offerWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::offerReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
@@ -160,6 +169,22 @@ json OpaqueMirrors::endWire(const json& payload, const std::shared_ptr<Session>&
 
 json OpaqueMirrors::removedWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::removedReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::verifierWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::verifierReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::orphansWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::orphans::orphansReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::claimWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::orphans::claimReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::claimEndWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::orphans::claimEndReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
 
 }

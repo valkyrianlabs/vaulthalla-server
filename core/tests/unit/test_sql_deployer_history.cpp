@@ -3429,6 +3429,40 @@ TEST_F(SqlDeployerHistoryDb, OpaqueRecoverMigration189IsAdditiveAndIdempotent) {
     });
 }
 
+// #554: the claim verifier. 192 adds opaque_vault.claim_verifier (hex SHA-256 or NULL) and claim_verifier_at, and
+// opaque_link_publish.claim_key_version_sent; nothing existing changes and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueClaimVerifierMigration192IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "192_opaque_claim_verifier.sql";
+        txn.exec("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS claim_verifier");
+        txn.exec("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS claim_verifier_at");
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS claim_key_version_sent");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 192 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_vault", "claim_verifier"));
+        EXPECT_TRUE(columnExists(txn, "opaque_vault", "claim_verifier_at"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "claim_key_version_sent"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+
+        // The verifier is a lower-case SHA-256 or nothing; a key version sent is 1 or more.
+        for (const auto* c : {"opaque_vault_claim_verifier_hex", "opaque_link_publish_claim_key_version"})
+            EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname = $1", pqxx::params{std::string(c)})
+                          .one_field_ref()
+                          .as<int>(),
+                      1)
+                << c;
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

@@ -334,7 +334,12 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.opaque.retention"},
         // Ending a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
         std::string_view{"peer.opaque.end"},
-        std::string_view{"peer.opaque.removed"}
+        std::string_view{"peer.opaque.removed"},
+        // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp).
+        std::string_view{"peer.opaque.verifier"},
+        std::string_view{"peer.opaque.orphans"},
+        std::string_view{"peer.opaque.claim"},
+        std::string_view{"peer.opaque.claim.end"}
     };
     return containsCommand(commands, command);
 }

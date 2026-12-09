@@ -453,6 +453,87 @@ sent to Valkyrian Labs until such a service is designed, approved and explicitly
   `VaultKeyExportProvenance.*` (`test_recovery_recipients.cpp`, DB), `SqlDeployerHistoryDb.RecoveryRecipients*`,
   `recovery_tool` (meson). `vh vault recover` on a fresh node with the kit's pinned keys as the anchor: §6.4 (#371).
 
+### 5.9 The claim verifier of an opaque copy (#554)
+
+Decision (product owner, 2026-12-09, #554 "orphaned copies, claiming and retention"): when the key owner publishes an
+opaque copy (`.claude/context/opaque-mirror.md`) it also stores with it the hash of a claim token derived from the
+vault's key material with the existing key derivation; a claimant with the key derives the token and presents it; the
+holding server compares the hash and learns nothing about the key. This section specifies that construction. It adds
+no primitive, library or parameter: HKDF-SHA-256 is how KEV1 (§5.2), the recovery seed (§5.3), KAK1 and the vault label
+derive keys, and SHA-256 is how a key fingerprint and a KEV1 kid are made.
+
+**Inputs.** `K_v`, the 32 bytes of vault key version `v` (the vault's **current** version when the owner publishes);
+`vault_uid`, the vault's 16-byte uid; `v` as UInt32BE.
+
+**Derivation** (`mirror/opaque/ClaimToken.hpp`, `vh::mirror::opaque::claim::derive`):
+
+```
+PRK      = HKDF-Extract(salt = "vh.opaque.claim.v1", IKM = K_v)
+token    = HKDF-Expand(PRK, info = "vh.opaque.claim.v1" ‖ vault_uid ‖ UInt32BE(v), L = 32)
+verifier = SHA-256(token)
+```
+
+**Domain separation.** The label `vh.opaque.claim.v1` is used nowhere else; it is both the extract salt and the start
+of the expand info, so the token can't equal any other value derived from `K_v`: VHF1 derives its file keys with a fresh
+32-byte random salt and the infos `vh.f1.hdr` / `vh.f1.enc` ‖ header hash (spec 02 §3.3), KEV1 wraps under
+`vh.kev1.wrap` from a key agreement, never from `K_v`, and the key check is BLAKE2b keyed by `K_v` over
+`vh-key-check-v1` (§6.5). The vault uid and version in the info bind the token to one vault and one key version: it is
+useless for any other vault, version or purpose.
+
+**One-way.** The token is HKDF's output under a 256-bit uniformly random key: recovering `K_v` from it is breaking
+HMAC-SHA-256 as a PRF. The verifier is SHA-256 of a 256-bit pseudorandom token: recovering the token from it is a
+preimage of SHA-256. A 256-bit input needs no salt or slow hash against guessing (the reasoning of `tokenDigest` for
+refresh tokens, `crypto/util/hash.hpp`).
+
+**What is stored where.**
+
+| Where | What | Never |
+| --- | --- | --- |
+| The key owner | nothing new: the token and verifier are derived again from the key when needed; `opaque_link_publish.claim_key_version_sent` (migration 192) records the key version the last verifier sent was derived from | the token, the verifier |
+| The link | `peer.opaque.verifier {vault_uid, verifier}` (core → host, through the wire's allowlist), sent before the copy's first generation, again whenever the current key version is not the one last sent (a rotation, a salvage's fresh key) and on every delivery that reconciles; only to a host whose hello names `opaque_claim` | the token, outside a claim |
+| The holding server | `opaque_vault.claim_verifier` (hex, migration 192) and `claim_verifier_at`, replaced by each new one; not accepted for a closed copy (its link ended: the last verifier is the one a claim is checked against) | anything the verifier is derived from |
+| A claim | `peer.opaque.claim {copy, tokens}` (claimant → holder): 1 to 16 tokens, one per key version of the vault the claimant's material holds, newest first, compared as one attempt | |
+
+Neither the token nor the verifier is logged, audited, put in a report or a read-out, or shown in a command's output.
+Audit records of claims carry ids only (copy, linked server, reason code).
+
+**What the holder learns.** Whether a presented token's hash equals the verifier: one bit per attempt. It compares every
+presented token in constant time over the 32-byte hashes (`CRYPTO_memcmp`), whatever an earlier one gave. A matched
+token proves the claimant held `K_v` (or a token derived from it); it reveals nothing about `K_v`. The holder also sees
+the presented tokens themselves: tokens of other versions are as one-way as the matched one and useless elsewhere (the
+label and the info bind them), and the holder never receives a verifier for another version of an orphan (nothing is
+published to a closed copy). Wrong attempts are bounded (5 per copy and 10 per linked server within an hour, then a
+15-minute cool-down; `mirror::opaque::orphans::Limits`), though 2^256 tokens make guessing pointless; the bound limits
+noise and load.
+
+**Rotation: re-published.** The verifier is of the current key version, so a key rotation (or a salvage, which mints a
+fresh version) makes a new one, sent at the next delivery before any generation that carries the new ciphertext. Chosen
+over a token stable across rotation (for example of version 1) because a rotation is how a vault's key exposure is
+answered (§5.7: "a revocation is followed by a key rotation"): a token of a retired version must stop proving the vault.
+Consequence: a claimant must hold the key version current when the copy's link ended. Its key export must be at least
+that recent; such a claimant also holds what decrypts the copy's newest content, which is under that version after the
+rotation's re-encryption.
+
+**Which material proves it.** Every legitimate holder of the vault's keys can derive the token: the owning server, a
+key export of the current version (`vh vault keys export`, Desktop's 1Password item, §5.4), and a recovery kit through
+the vault's KEV1 envelopes (the seed unwraps `K_v`). In a claim over the link the envelopes are in the copy itself, which
+the holder releases only after a proof, so **a kit alone can't start one**: the claimant needs a key export (refused
+before anything is asked, `opaque_claim_key_missing`, naming the two routes that need no proof over the link: a claim in
+place on the holder, `vh vault recover --from-held`, and a super admin's dump there). Releasing the envelopes (or a
+new KEV1 purpose carrying the token to the recovery recipients) before the proof would let a kit alone claim; either is
+a product decision this section does not take (`.claude/context/opaque-mirror.md`, "Not built").
+
+**A copy without a verifier** (published before migration 192, or to a host without `opaque_claim`): listed with
+`claimable` false and refused (`opaque_claim_unverifiable`), naming the claim in place and the dump.
+
+**Vectors.** `key = 00 01 .. 1f`, `vault_uid = a0 a1 .. af`, `v = 3`: token
+`0bd525db03b7ac1fffaf7ea5c38200a4356315d5f311b036d97d9a0e26270308`, verifier
+`c07482039787bafc9df872089d68966261b45d92a8d457907fa8c268d0b8100c`; `v = 4`: token
+`a16bd93267159428b3596a46dec314615da6b88b14f4214358290f7578475c38`. Computed independently with Python's `hmac` and
+`hashlib` (RFC 5869 by hand) and checked by `OpaqueClaimToken.TheDerivationMatchesTheIndependentVector`. Not in
+`vectors/vectors.json`, which is a byte-identical copy of vl-keykit's (`KeykitVectors`): the construction lives in the
+server, not in a shared library.
+
 ## 6. Restore into a new instance
 
 ### 6.1 Command

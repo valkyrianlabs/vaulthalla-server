@@ -75,6 +75,17 @@ struct Request {
         // This server then holds the vault's keys, given to it by whoever supplied the material. No record of the copy
         // exists for it either: freshness unverified, as for a dump.
         std::optional<uint32_t> held{};
+        // #554: an orphaned copy a linked server holds (its link ended), claimed over the link: this server presents
+        // claim tokens derived from the vault's keys in the material (a key export: mirror/opaque/ClaimToken.hpp), the
+        // holder compares their hashes with the verifier the key owner left with the copy, and only then serves the copy
+        // to this server for the restore (mirror/opaque/Orphans.hpp). Super admins, a person, as `link`. The holder's
+        // copy stays as it was (an orphan, for its own operator). No record of the copy exists here: freshness
+        // unverified, as for a dump.
+        struct Orphan {
+            std::string peer{};    // the holding server, as ops::peers names one
+            uint32_t copy{};       // its opaque vault's number there (vh mirror opaque orphans <server>)
+        };
+        std::optional<Orphan> orphan{};
         std::optional<uint64_t> generation{};   // default: the copy's head
     };
     std::optional<Opaque> opaque{};

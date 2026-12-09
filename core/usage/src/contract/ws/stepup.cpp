@@ -23,7 +23,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"cloud.key.policy.confirm", "keys", kTarget,
          "bound to the deployment id, policy sequence and full digest; requires the paired device's approval key"},
         {"vault.recover", "keys", kTarget,
-         "bound to the bucket, or to the opaque copy's link (the console is refused recover_requires_device first)"},
+         "bound to the bucket, or to the opaque copy (its link, the copy held here, or the linked server and copy number "
+         "of an orphan claimed over the link; the console is refused recover_requires_device first)"},
         {"vault.layout.migrate", "keys", kTarget, ""},
         {"vault.remote.attach", "keys", kTarget, ""},
         {"vault.remote.detach", "keys", kTarget, ""},

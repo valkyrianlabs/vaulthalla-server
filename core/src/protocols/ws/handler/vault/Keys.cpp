@@ -155,13 +155,33 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
             throw ops::Invalid("opaque_vault must be a positive integer (the opaque vault's number here)");
         held = payload.at("opaque_vault").get<uint32_t>();
     }
-    if (link && held) throw ops::Invalid("opaque_link and opaque_vault name two copies: give one");
-    if (link || held) {
+    // An orphaned copy a linked server holds, claimed over the link: "<server>:<copy>" (split at the last colon).
+    std::optional<ops::vault_recover::Request::Opaque::Orphan> orphan;
+    if (const auto o = str("opaque_orphan")) {
+        const auto colon = o->rfind(':');
+        uint64_t n = 0;
+        bool okNumber = colon != std::string::npos && colon > 0 && colon + 1 < o->size();
+        if (okNumber) {
+            const auto digits = o->substr(colon + 1);
+            okNumber = digits.size() <= 10 && std::ranges::all_of(digits, [](const unsigned char c) {
+                           return c >= '0' && c <= '9';
+                       });
+            if (okNumber) n = std::stoull(digits);
+            okNumber = okNumber && n > 0 && n <= UINT32_MAX;
+        }
+        if (!okNumber) throw ops::Invalid("opaque_orphan is <server>:<copy>, the copy's number as mirror.opaque.orphans lists it");
+        orphan = ops::vault_recover::Request::Opaque::Orphan{.peer = o->substr(0, colon), .copy = static_cast<uint32_t>(n)};
+    }
+    if ((link ? 1 : 0) + (held ? 1 : 0) + (orphan ? 1 : 0) > 1)
+        throw ops::Invalid("opaque_link, opaque_vault and opaque_orphan name different copies: give one");
+    if (link || held || orphan) {
         if ((payload.contains("api_key_id") && !payload.at("api_key_id").is_null()) || str("bucket"))
-            throw ops::Invalid(std::string(link ? "opaque_link" : "opaque_vault") + " replaces api_key_id and bucket");
+            throw ops::Invalid(std::string(link ? "opaque_link" : held ? "opaque_vault" : "opaque_orphan") +
+                               " replaces api_key_id and bucket");
         req.opaque.emplace();
         req.opaque->link = link;
         req.opaque->held = held;
+        req.opaque->orphan = orphan;
         if (payload.contains("generation") && !payload.at("generation").is_null()) {
             if (!payload.at("generation").is_number_unsigned() || payload.at("generation").get<uint64_t>() == 0)
                 throw ops::Invalid("generation must be a positive integer");
@@ -169,7 +189,8 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
         }
     } else {
         if (payload.contains("generation") && !payload.at("generation").is_null())
-            throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link, opaque_vault)");
+            throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link, opaque_vault, "
+                               "opaque_orphan)");
         if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
             payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
             throw ops::Invalid("api_key_id is required (a positive integer)");

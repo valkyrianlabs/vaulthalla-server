@@ -217,6 +217,22 @@ only, never an agent. A claim makes this server hold the vault's keys: you give 
 vh vault recover --from-held <copy> --kit <kit> [--generation <n>] [--into <name>] [--dry-run]
 ```
 
+An orphaned copy a linked server holds (its link ended, kept there closed) is claimed over the link with
+`--from-orphan <server>:<copy>`, the copy's number as [`vh mirror opaque orphans <server>`](/cli/mirror#vh-mirror-opaque-orphans)
+lists it. That server shows and serves its orphans only to a server it lets share vaults with it. This server proves the
+vault's key with claim tokens derived from the key export (`--export`, which must hold the key version current when the
+copy's link ended); a recovery kit alone can't prove it, because its seed opens the copy's recovery envelopes only once
+the copy is served (`opaque_claim_key_missing`). The holding server compares the tokens with the copy's claim verifier,
+learns only whether they match, and then serves the copy to this server for the restore, read-only; the same recovery
+runs as for `--from-copy`, with freshness unverified as for a dump, and the copy stays there as it was. Refusals:
+`opaque_orphans_not_shared`, `opaque_claim_refused` (nothing released), `opaque_claim_cooling_down` (5 wrong attempts at
+a copy or 10 by this server within an hour, then 15 minutes), `opaque_claim_unverifiable` (a copy published before claim
+verifiers: claim it in place there or ask for a dump), `opaque_copy_being_claimed`. Super admins only, never an agent.
+
+```bash
+vh vault recover --from-orphan <server>:<copy> --kit <kit> --export <export> [--generation <n>] [--into <name>] [--dry-run]
+```
+
 The offline tool `vh-recovery` creates and maintains the kit on your own computer:
 
 ```bash
@@ -240,6 +256,7 @@ vh-recovery kit show kit.json
 | `--from-copy` |  | `link` |  | Instead of a bucket: the vault's opaque copy, read over the link (the copy's id or uid, as `vh mirror opaque list` shows it). |
 | `--from-dump` |  | `archive` |  | Instead of a bucket: a dump of the vault's opaque copy (`vh vault opaque dump` on the server holding it). Read on your side and streamed. |
 | `--from-held` |  | `copy` |  | Instead of a bucket: claim a kept opaque copy this server holds (its opaque vault number, as `vh vault opaque list` shows it); its link must have ended. |
+| `--from-orphan` |  | `orphan` |  | Instead of a bucket: claim an orphaned opaque copy a linked server holds, over the link (<server>:<copy>, as `vh mirror opaque orphans <server>` lists it); needs a key export of the vault (--export) to prove its key. |
 | `--generation` |  | `number` |  | With an opaque copy: the manifest generation to restore (default: the copy's head, always whole). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |

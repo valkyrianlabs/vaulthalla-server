@@ -664,12 +664,17 @@ std::vector<WsModel> vaultKeyModels() {
              .desc("`vh vault keys import --recovery-kit` only: what the envelopes in the bucket held.")}));
 
     out.push_back(model("VaultRecoverOpaque",
-        "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), or the claim of "
-        "a kept copy held here: where the manifest and content came from, and what the copy lacks. Ids, numbers and "
+        "A recovery from an opaque copy (#554 slice F; ops::vault_recover, mirror/opaque/Recover.hpp), the claim of "
+        "a kept copy held here, or the claim of an orphaned copy over the link: where the manifest and content came from, and what the copy lacks. Ids, numbers and "
         "the paths of missing files only (readable where the manifest was decrypted with the recovery material).",
-        {str("source").oneOf({"link", "dump", "held"}),
+        {str("source").oneOf({"link", "dump", "held", "orphan"}),
          str("link").nullable().desc("The copy's link uid (link source)."),
          uinteger("opaque_vault").nullable().desc("The opaque vault claimed here (held source)."),
+         object("orphan", "",
+                {uinteger("peer_id").desc("The linked server holding the copy."), str("peer").desc("Its name."),
+                 uinteger("copy").desc("The copy's number there.")})
+             .nullable()
+             .desc("An orphaned copy a linked server holds, claimed over the link (orphan source, #554)."),
          uinteger("generation").desc("The manifest generation restored (or examined by a dry run)."),
          uinteger("head").desc("The copy's head generation."),
          uinteger("oldest_retained").desc("The oldest generation the copy retains."),

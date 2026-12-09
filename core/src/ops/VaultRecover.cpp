@@ -18,7 +18,11 @@
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
+#include "mirror/opaque/Orphans.hpp"
+#include "mirror/opaque/Wire.hpp"
 #include "ops/PeerPolicy.hpp"
+#include "ops/Peers.hpp"
 #include "ops/Vaults.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
@@ -38,6 +42,7 @@
 #include "vault/opaque/Store.hpp"
 
 #include <fmt/format.h>
+#include <paths.h>
 #include <fmt/ranges.h>
 #include <sodium.h>
 
@@ -435,6 +440,8 @@ void requireMaterial(const Request& req) {
 
 std::string opaqueStepUp(const Request& req) {
     if (req.opaque && req.opaque->held) return "vault.recover:opaque:held:" + std::to_string(*req.opaque->held);
+    if (req.opaque && req.opaque->orphan)
+        return "vault.recover:opaque:orphan:" + req.opaque->orphan->peer + ":" + std::to_string(req.opaque->orphan->copy);
     return "vault.recover:opaque:" + (req.opaque && req.opaque->link ? *req.opaque->link : std::string("dump"));
 }
 
@@ -447,8 +454,14 @@ void authorizeOpaque(const Actor& actor, const Request& req, const vault_keys::C
     vault_keys::requireKeyMaterialAccess(actor, channel, "recover_requires_device");
     requireMaterial(req);
     if (!req.opaque) throw Invalid("not a recovery from an opaque copy");
-    if ((req.opaque->link ? 1 : 0) + (req.opaque->source ? 1 : 0) + (req.opaque->held ? 1 : 0) > 1)
-        throw Invalid("a recovery reads one opaque copy: over the link, from a dump, or held here");
+    if ((req.opaque->link ? 1 : 0) + (req.opaque->source ? 1 : 0) + (req.opaque->held ? 1 : 0) +
+            (req.opaque->orphan ? 1 : 0) >
+        1)
+        throw Invalid("a recovery reads one opaque copy: over the link, from a dump, held here, or orphaned on a linked "
+                      "server");
+    if (req.opaque->orphan && (req.opaque->orphan->peer.empty() || req.opaque->orphan->copy == 0))
+        throw Invalid("an orphaned copy is named <server>:<copy>, the copy's number as vh mirror opaque orphans "
+                      "<server> lists it");
     if (req.api_key_id != 0 || !req.bucket.empty())
         throw Invalid("a recovery from an opaque copy reads no bucket: --api-key and --bucket are for a bucket");
     if (req.join) throw Invalid("a join adds a writer to a bucket's vault; an opaque copy is restored, never joined");
@@ -461,6 +474,13 @@ void authorizeOpaque(const Actor& actor, const Request& req, const vault_keys::C
         if (!actor->isSuperAdmin())
             throw Denied(peer_policy::refusalFor(actor, "this is for super admins of this server",
                                                  "recover a vault from its opaque copy"));
+    }
+    // Claiming another server's orphaned copy over the link is this server's own act, as reading its own copy back is.
+    if (req.opaque->orphan) {
+        peer_policy::requirePerson(actor, "claim an orphaned opaque copy over the link");
+        if (!actor->isSuperAdmin())
+            throw Denied(peer_policy::refusalFor(actor, "this is for super admins of this server",
+                                                 "claim an orphaned opaque copy over the link"));
     }
     // Claiming a copy held here turns this server's ciphertext into a vault it holds the keys of: the people who accept,
     // decline and remove held copies (super admins), and a person.
@@ -643,12 +663,53 @@ constexpr std::string_view kCopyFreshnessUnverified =
 constexpr std::string_view kClaimKeyHolder =
     "this server now holds the vault's keys: you gave them to it with this claim";
 
+// The claim tokens the material can derive (mirror/opaque/ClaimToken.hpp): every key version of every exported vault
+// with a uid (narrowed to the kit's vaults when it names any), newest first, at most wire::kMaxClaimTokens; and the uids
+// they were derived under. A recovery kit alone yields no key before the copy's recovery envelopes are read, which the
+// holder serves only after a claim is proven: kKeyMissing then.
+struct ClaimTokens {
+    std::vector<std::string> tokens;
+    std::vector<crypto::id::ObjectUid> uids;
+};
+ClaimTokens claimTokensOf(const rec::Material& material) {
+    struct Candidate {
+        crypto::id::ObjectUid uid;
+        uint32_t version;
+        crypto::SecretKeyPtr key;
+    };
+    std::vector<Candidate> all;
+    for (const auto& v : material.exports) {
+        if (!v.vault_uid) continue;
+        if (material.kit && !material.kit->vaults.empty() &&
+            std::ranges::none_of(material.kit->vaults, [&](const auto& k) { return k.vault_uid == *v.vault_uid; }))
+            continue;
+        for (const auto& version : v.versions)
+            if (version.key && version.version > 0) all.push_back({*v.vault_uid, version.version, version.key});
+    }
+    if (all.empty())
+        throw Refused(std::string(mirror::opaque::orphans::kKeyMissing),
+                      "a claim over the link proves the vault's key with a claim token derived from it, and the "
+                      "material holds no key of a vault it names: add a key export of the vault (--export; a recovery "
+                      "kit alone opens the copy's recovery envelopes only once the copy is served, which needs the "
+                      "proof first). Without one, a super admin of the server holding the copy can claim it in place "
+                      "(vh vault recover --from-held) or dump it for you (vh vault opaque dump)");
+    std::ranges::sort(all, [](const Candidate& a, const Candidate& b) { return a.version > b.version; });
+    if (all.size() > mirror::opaque::wire::kMaxClaimTokens) all.resize(mirror::opaque::wire::kMaxClaimTokens);
+    ClaimTokens out;
+    for (const auto& c : all) {
+        out.tokens.push_back(mirror::opaque::claim::derive(c.key->bytes(), c.uid, c.version).hex());
+        if (std::ranges::find(out.uids, c.uid) == out.uids.end()) out.uids.push_back(c.uid);
+    }
+    return out;
+}
+
 Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys::Channel channel) {
     namespace oc = mirror::opaque::recover;
     namespace held_store = vh::vault::opaque;
     authorizeOpaque(actor, req, channel);
-    if (!req.opaque->link && !req.opaque->source && !req.opaque->held)
-        throw Invalid("a recovery from an opaque copy names the copy's link, brings its dump, or names a copy held here");
+    if (!req.opaque->link && !req.opaque->source && !req.opaque->held && !req.opaque->orphan)
+        throw Invalid("a recovery from an opaque copy names the copy's link, brings its dump, names a copy held here, "
+                      "or names an orphaned copy on a linked server");
     const auto ownerId = req.owner_id.value_or(actor->id);
     auto material = materialOf(req);
 
@@ -662,6 +723,13 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
         claimTurn = std::make_unique<held_store::ClaimTurn>(*heldId);
         oc::requireClaimable(*heldId);   // again, now that nothing else can move it
         source = oc::heldSource(*heldId, nullptr);
+    }
+    if (!source && req.opaque->orphan) {
+        // The holder is asked nothing before the material can prove the key.
+        auto tokens = claimTokensOf(material);
+        const auto holder = peers::resolveRef(req.opaque->orphan->peer);
+        source = oc::orphanSource(holder, req.opaque->orphan->copy, tokens.tokens, tokens.uids, nullptr);
+        for (auto& t : tokens.tokens) sodium_memzero(t.data(), t.size());
     }
     if (!source) source = oc::linkSource(*req.opaque->link, nullptr);
     const auto uid = source->vaultUid();
@@ -742,6 +810,10 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
         {"source", std::string(source->kind())},
         {"link", source->linkUid() ? nlohmann::json(*source->linkUid()) : nlohmann::json(nullptr)},
         {"opaque_vault", heldId ? nlohmann::json(*heldId) : nlohmann::json(nullptr)},
+        {"orphan", source->orphan() ? nlohmann::json{{"peer_id", source->orphan()->peer_id},
+                                                     {"peer", source->orphan()->peer_name},
+                                                     {"copy", source->orphan()->copy}}
+                                    : nlohmann::json(nullptr)},
         {"generation", generation},
         {"head", head},
         {"oldest_retained", held.generations.front().generation},
@@ -815,7 +887,10 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     in.created_by = ownerId;
     inodesInto(in);
     if (plan.content.vault && plan.content.vault->quota_bytes) in.quota = *plan.content.vault->quota_bytes;
-    in.description = heldId ? std::string("Claimed from the opaque copy held here")
+    in.description = heldId               ? std::string("Claimed from the opaque copy held here")
+                     : source->orphan()   ? "Claimed over the link from an orphaned opaque copy (linked server " +
+                                              std::to_string(source->orphan()->peer_id) + ", copy " +
+                                              std::to_string(source->orphan()->copy) + ")"
                      : source->linkUid() ? "Recovered from its opaque copy (link " + *source->linkUid() + ")"
                                          : std::string("Recovered from a dump of its opaque copy");
     uint32_t freshVersion = 0;
@@ -897,6 +972,10 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
 
     nlohmann::json details{{"source", std::string(source->kind())}, {"generation", generation},
                            {"link", source->linkUid() ? nlohmann::json(*source->linkUid()) : nlohmann::json(nullptr)}};
+    if (const auto o = source->orphan()) {
+        details["peer_id"] = o->peer_id;
+        details["copy"] = o->copy;
+    }
     if (heldId) {
         oc::claimFault("after_commit");
         const held_store::RemoveResult removed{.objects = claimedRows ? claimedRows->objects : 0,
@@ -925,7 +1004,9 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
             result.note = "the claim was committed, but the database's answer to it was lost; the restored vault is "
                           "complete";
     }
-    const auto from = heldId ? fmt::format("the opaque copy held here (opaque vault {})", *heldId)
+    const auto from = heldId              ? fmt::format("the opaque copy held here (opaque vault {})", *heldId)
+                      : source->orphan()  ? fmt::format("an orphaned opaque copy on linked server {} (copy {})",
+                                                        source->orphan()->peer_id, source->orphan()->copy)
                       : source->linkUid() ? "its opaque copy (link " + *source->linkUid() + ")"
                                           : std::string("a dump of its opaque copy");
     auditRecovery(actor, req, result, plan, d, vaultId, freshVersion, channel, std::move(details), from);

@@ -1134,6 +1134,8 @@ export interface WebSocketCommandMap {
   // Ending a copy (#554 slice G1): the key owner ends it (remove_copy), the server that holds it removes it.
   'mirror.opaque.end': WsContract['mirror.opaque.end']
   'mirror.opaque.remove': WsContract['mirror.opaque.remove']
+  // The orphaned copies a linked server holds and shows this server (#554): claimed with vault.recover (CLI).
+  'mirror.opaque.orphans': WsContract['mirror.opaque.orphans']
   // Between two servers only (mirror/opaque/Wire.hpp's allowlist).
   'peer.opaque.offer': WsContract['peer.opaque.offer']
   'peer.opaque.answer': WsContract['peer.opaque.answer']
@@ -1144,6 +1146,11 @@ export interface WebSocketCommandMap {
   'peer.opaque.retention': WsContract['peer.opaque.retention']
   'peer.opaque.end': WsContract['peer.opaque.end']
   'peer.opaque.removed': WsContract['peer.opaque.removed']
+  // Claiming an orphaned copy over the link (#554).
+  'peer.opaque.verifier': WsContract['peer.opaque.verifier']
+  'peer.opaque.orphans': WsContract['peer.opaque.orphans']
+  'peer.opaque.claim': WsContract['peer.opaque.claim']
+  'peer.opaque.claim.end': WsContract['peer.opaque.claim.end']
   'peer.mirror.offer': WsContract['peer.mirror.offer']
   'peer.mirror.answer': WsContract['peer.mirror.answer']
   'peer.mirror.keys': WsContract['peer.mirror.keys']

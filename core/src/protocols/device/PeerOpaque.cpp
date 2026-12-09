@@ -3,6 +3,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "ops/Error.hpp"
 #include "peer/OpaqueClient.hpp"
 #include "peer/Peer.hpp"
@@ -123,6 +124,8 @@ struct Resolved {
     store::Record record{};
     std::string caller{};   // the key owner's node id, from the caller's peer row
     lane::Address address{};
+    // A linked server whose claim of this orphaned copy was verified (mirror/opaque/Orphans.hpp): GET and HEAD only.
+    bool claim{false};
 };
 
 // The caller, the address and the vault, before anything else.
@@ -138,6 +141,17 @@ Resolved resolve(const http::request& req, const vh::peer::Principal& caller) {
     if (!address) {
         out.refusal = refusal(req, lane::kInvalid, "Not an opaque object address");
         return out;
+    }
+    // A verified claim of an orphaned copy reads it as held (closed included), and nothing else.
+    if (const auto claimed = vh::mirror::opaque::orphans::claimReader(row->id, address->vault)) {
+        const auto held = store::find(address->vault);
+        if (held && held->vault_id == *claimed) {
+            out.record = *held;
+            out.caller = row->node_id;
+            out.address = *address;
+            out.claim = true;
+            return out;
+        }
     }
     // One answer for every vault that is not this caller's: none with that uid, another kind of vault, another owner.
     const auto record = store::find(address->vault);
@@ -292,12 +306,14 @@ http::model::preview::Response serve(const http::request& req, const vh::peer::P
         http::handler::ServeSpec spec;
         std::shared_ptr<const pod::store::HeldFile> bytes;
         if (v.address.kind == pod::lane::Address::Kind::Object) {
-            auto held = pod::store::openObject(v.record.vault_id, v.caller, v.address.object);
+            auto held = v.claim ? pod::store::openObjectForClaim(v.record.vault_id, v.address.object)
+                                : pod::store::openObject(v.record.vault_id, v.caller, v.address.object);
             bytes = std::move(held.bytes);
             spec.etag = pod::lane::etagOf(held.object.hash);
             spec.extraHeaders.emplace_back(std::string(pod::lane::kSeqHeader), std::to_string(held.object.seq));
         } else {
-            auto held = pod::store::openGeneration(v.record.vault_id, v.caller, v.address.generation);
+            auto held = v.claim ? pod::store::openGenerationForClaim(v.record.vault_id, v.address.generation)
+                                : pod::store::openGeneration(v.record.vault_id, v.caller, v.address.generation);
             bytes = std::move(held.bytes);
             spec.etag = pod::lane::etagOf(held.generation.hash);
             if (held.generation.parent_hash)
@@ -319,6 +335,8 @@ http::model::preview::Response put(const http::request& req, const vh::peer::Pri
     if (req.method() != pod::verb::put) return pod::refusal(req, pod::lane::kMethodNotAllowed);
     auto v = pod::resolve(req, caller);
     if (v.refusal) return std::move(*v.refusal);
+    // A claim reads; it never writes (the same answer as a copy that is not the caller's).
+    if (v.claim) return pod::refusal(req, pod::lane::kNotFound);
     if (!contentLength) return pod::refusal(req, pod::lane::kInvalid, "The body needs a Content-Length");
     return v.address.kind == pod::lane::Address::Kind::Object ? pod::putObject(req, v, *contentLength, body)
                                                               : pod::putGeneration(req, v, *contentLength, body);

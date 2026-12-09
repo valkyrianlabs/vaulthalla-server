@@ -6,6 +6,7 @@
 #include "db/query/vault/RemoteAttach.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Replay.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -195,12 +196,15 @@ public:
 
     std::optional<Stop> run() {
         auto& s = report_.state;
+        const bool reconciling = !s.reconciled;
         // Replay detection first, on every delivery: a copy that rolled back or diverged gets nothing.
-        if (!s.reconciled) {
+        if (reconciling) {
             if (auto stop = reconcile()) return stop;
         } else if (auto stop = checkHost()) {
             return stop;
         }
+        // The claim verifier before any generation: a copy never holds ciphertext it could not be claimed by.
+        if (auto stop = verifier(reconciling)) return stop;
         if (auto stop = retention()) return stop;
         const auto head = C::head(vaultId_);
         if (!head) return Stop{std::string(kNever), std::string(kNothingPublished),
@@ -291,6 +295,33 @@ private:
             if (!C::missingFor(vaultId_, h, link_.id).empty()) mark(h);
         }
         s.reconciled = true;
+        P::save(s);
+        return std::nullopt;
+    }
+
+    // The claim verifier (#554, ClaimToken.hpp) of the vault's current key version, when the host was not sent the one of
+    // that version yet (a rotation makes a new one), and again whenever this delivery reconciled. Never logged. A host
+    // whose hello does not name peer::kFeatureOpaqueClaim (an older server) is sent none: its copy can't be claimed over
+    // the link, as a copy published before verifiers existed.
+    std::optional<Stop> verifier(const bool again) {
+        auto& s = report_.state;
+        const auto t = wire::transport();
+        if (!t.supports || !t.supports(link_.peer_id, vh::peer::kFeatureOpaqueClaim)) return std::nullopt;
+        const auto engine = runtime::Deps::get().storageManager ? runtime::Deps::get().storageManager->getEngine(vaultId_)
+                                                                : nullptr;
+        if (!engine || !engine->encryptionManager)
+            return Stop{std::string(kBehind), std::string(chain::kKeysUnavailable),
+                        "the vault's keys are not loaded yet: its claim verifier can't be made"};
+        const auto current = engine->encryptionManager->currentKey();
+        if (!current.key || current.version == 0)
+            return Stop{std::string(kBehind), std::string(chain::kKeysUnavailable),
+                        "the vault has no current key yet: its claim verifier can't be made"};
+        if (!again && s.claim_key_version_sent == current.version) return std::nullopt;
+        json p = uid();
+        p["verifier"] = claim::verifierFor(current.key->bytes(), link_.vault_uid, current.version);
+        const auto a = ask(link_, wire::kVerifier, p);
+        if (a.stop) return a.stop;
+        s.claim_key_version_sent = current.version;
         P::save(s);
         return std::nullopt;
     }

@@ -20,6 +20,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
 #include "../helpers/opaque_lane.hpp"
+#include "../helpers/parity.hpp"
 
 #include "auth/stepup/StepUp.hpp"
 #include "crypto/id/ObjectUid.hpp"
@@ -39,7 +40,10 @@
 #include "identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Hosted.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
+#include "ops/OpaqueMirrors.hpp"
 #include "mirror/opaque/Publisher.hpp"
 #include "mirror/opaque/Recover.hpp"
 #include "mirror/opaque/Replay.hpp"
@@ -196,6 +200,10 @@ protected:
     inline static std::shared_ptr<Capture> capture;
     inline static std::shared_ptr<bool> up;
     inline static std::map<uint32_t, std::string> hostUidOf;
+    // #554, claiming over the link: the vault's own uid by the holder's peer row (what the holder's database would say)
+    // and the claimant's row as the holder sees it (requests and lane reads come from it while it is set).
+    inline static std::map<uint32_t, std::string> realUidOf;
+    inline static std::optional<vh::peer::Record> claimant;
     inline static vh::peer::Record selfCore;
     inline static std::vector<std::string> secrets;
     inline static std::vector<std::vector<uint8_t>> keyBytes;
@@ -208,6 +216,8 @@ protected:
         pub::setLaneForTesting({});
         pub::setInlineForTesting(false);
         oc::setBeforeLaneRequestForTesting({});
+        vh::mirror::opaque::orphans::resetForTesting();
+        vh::mirror::opaque::orphans::setClockForTesting({});
         tearDownDbSuite();
     }
 
@@ -217,6 +227,10 @@ protected:
         capture = std::make_shared<Capture>();
         up = std::make_shared<bool>(true);
         hostUidOf.clear();
+        realUidOf.clear();
+        claimant.reset();
+        vh::mirror::opaque::orphans::resetForTesting();
+        vh::mirror::opaque::orphans::setClockForTesting({});
         secrets = {superUser->name()};
         keyBytes.clear();
         {
@@ -234,13 +248,27 @@ protected:
                  if (!*u) return std::nullopt;
                  json p = payload;
                  if (p.contains("vault_uid")) p["vault_uid"] = hostUidOf.at(peerId);
-                 const auto from = selfCore;
+                 // A claimant (another linked server) asks when one is set; the key owner otherwise.
+                 const auto from = claimant ? *claimant : selfCore;
                  if (command == wire::kObjects) return served([&] { return vh::mirror::opaque::objectsReceived(from, p); });
                  if (command == wire::kGenerations)
                      return served([&] { return vh::mirror::opaque::generationsReceived(from, p); });
                  if (command == wire::kDelete) return served([&] { return vh::mirror::opaque::deleteReceived(from, p); });
                  if (command == wire::kRetention)
                      return served([&] { return vh::mirror::opaque::retentionReceived(from, p); });
+                 if (command == wire::kVerifier)
+                     return served([&] { return vh::mirror::opaque::verifierReceived(from, p); });
+                 if (command == wire::kOrphans)
+                     return served([&] { return vh::mirror::opaque::orphans::orphansReceived(from, p); });
+                 if (command == wire::kClaim) {
+                     auto a = served([&] { return vh::mirror::opaque::orphans::claimReceived(from, p); });
+                     // The copy's uid as the holder's own database has it: the owner's (mapped here, see hostUidOf).
+                     if (a.at("status") == "OK" && realUidOf.contains(peerId))
+                         a["data"]["vault_uid"] = realUidOf.at(peerId);
+                     return a;
+                 }
+                 if (command == wire::kClaimEnd)
+                     return served([&] { return vh::mirror::opaque::orphans::claimEndReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
              },
              .upSince = [u](uint32_t) -> std::optional<std::time_t> {
@@ -249,9 +277,9 @@ protected:
              },
              .supports = [u](uint32_t, std::string_view) { return *u; }});
         pub::setLaneForTesting([c](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
+            const auto& as = claimant ? *claimant : selfCore;
             auto inner = std::make_unique<HandlerTransport>(vh::peer::Principal{
-                .peer_id = selfCore.id, .node_id = selfCore.node_id, .name = selfCore.name,
-                .spki_hex = selfCore.spki_sha256});
+                .peer_id = as.id, .node_id = as.node_id, .name = as.name, .spki_hex = as.spki_sha256});
             const auto hostUid = hostUidOf.at(peer.id);
             inner->connections = c->lane;
             inner->rewriteTarget = [hostUid](const std::string& target) {
@@ -340,6 +368,7 @@ protected:
         const auto vault = db::query::vault::Vault::getVault(vaultId);
         const auto hostUid = vl::keykit::newUid();
         hostUidOf[h.peer.id] = vl::keykit::toBase32(hostUid);
+        realUidOf[h.peer.id] = vl::keykit::toBase32(*vault->uid);
         const auto display = "Copy " + opTag();
         h.copy = opq::create({.display_name = display, .vault_uid = hostUid,
                               .owner = {.node_id = selfCore.node_id,
@@ -648,6 +677,41 @@ protected:
     static ops::vault_recover::Result claim(const Origin& o, const uint32_t copy, ops::vault_recover::Request req = {},
                                             const std::optional<uint64_t> generation = std::nullopt) {
         return recoverFrom(o.kit, {.held = copy, .generation = generation}, std::move(req));
+    }
+
+    // ---- claiming an orphaned copy over the link (#554)
+
+    // The holder's row for another linked server (the claimant), allowed to share vaults with it (accept_vaults) or not.
+    static vh::peer::Record claimantRow(const bool shares = true) {
+        auto r = newPeer("claimant", vh::peer::Key32{0x23});
+        if (shares) sql("UPDATE peer SET accept_vaults = TRUE WHERE id = " + std::to_string(r.id));
+        return r;
+    }
+
+    static json exportOf(const Origin& o) {
+        return keys::toJson(keys::exportVault(superUser, o.id, keys::Channel::Cli), "op-recover-test");
+    }
+
+    static ops::vault_recover::Request::Opaque orphanOf(const Origin& o) {
+        return {.orphan = ops::vault_recover::Request::Opaque::Orphan{.peer = std::to_string(o.host.peer.id),
+                                                                     .copy = o.host.copy.vault_id}};
+    }
+
+    // The claim token of the origin's current key version, as a holder of its key derives it.
+    static std::string tokenOf(const Origin& o) {
+        const auto current = engineOf(o.id)->encryptionManager->currentKey();
+        return vh::mirror::opaque::claim::derive(current.key->bytes(), o.uid, current.version).hex();
+    }
+
+    // What the claimant asked of the holder since `from` (requests only: "command payload" and lane lines).
+    static std::vector<std::string> sentSince(const std::size_t from) {
+        std::scoped_lock lock(capture->mutex);
+        return {capture->sent.begin() + static_cast<std::ptrdiff_t>(std::min(from, capture->sent.size())),
+                capture->sent.end()};
+    }
+    static std::size_t sentCount() {
+        std::scoped_lock lock(capture->mutex);
+        return capture->sent.size();
     }
 };
 
@@ -1332,6 +1396,280 @@ TEST_F(OpaqueRecoverDbTest, TheCliClaimsAKeptCopyAndSaysThisServerHoldsItsKeys) 
     EXPECT_NE(r.stdout_text.find("This server now holds the vault's keys: you gave them to it with this claim."),
               std::string::npos)
         << r.stdout_text;
+    const auto restored = db::query::vault::Vault::getVault(o.name, superUser->id);
+    ASSERT_TRUE(restored);
+    expectMatches(o, restored->id);
+}
+
+// ====================================================================== orphaned copies, claimed over the link (#554)
+
+// An orphan (its link ended, the copy kept closed on the holder) is listed only to a linked server the holder lets
+// share vaults with it, and only as facts; a kit alone can't prove the key, so nothing is asked; with the vault's key
+// export the claimant proves it, the copy is served for the claim and the vault comes back on the claimant (another
+// node: canonical) by content and tree, freshness unverified; the holder's copy stays exactly as it was.
+TEST_F(OpaqueRecoverDbTest, AnOrphanIsListedToAServerAllowedToShareAndClaimedOverTheLinkByContentAndTree) {
+    auto o = origin();
+    const auto exported = exportOf(o);
+    const auto copy = o.host.copy.vault_id;
+    ASSERT_TRUE(opq::claimVerifier(copy)) << "the verifier arrived with the first delivery";
+    opq::close(copy);   // the link ended; the holder keeps the ciphertext
+    const auto before = copyState(copy);
+    becomeAnotherNode(o);
+    const auto holder = std::to_string(o.host.peer.id);
+
+    claimant = claimantRow(false);
+    EXPECT_EQ(codeOf([&] { (void)ops::opaque_mirrors::orphans(superUser, holder); }), "opaque_orphans_not_shared");
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, orphanOf(o), {.exported = &exported}); }),
+              "opaque_orphans_not_shared");
+
+    claimant = claimantRow(true);
+    const auto list = ops::opaque_mirrors::orphans(superUser, holder);
+    const auto it = std::ranges::find(list, copy, &vh::mirror::opaque::orphans::Orphan::copy);
+    ASSERT_NE(it, list.end());
+    EXPECT_TRUE(it->claimable);
+    EXPECT_EQ(it->display_name, o.host.link.display_name);
+    EXPECT_EQ(it->generations, 2u);
+    EXPECT_EQ(it->objects, opq::objects(copy).size());
+    EXPECT_EQ(it->owner_node_id, selfCore.node_id);
+    EXPECT_EQ(vh::mirror::opaque::orphans::toJson(*it).size(), 7u) << "facts only: no uid, hash or fingerprint";
+
+    // A kit alone yields no key before the copy's envelopes are read: refused before anything is asked.
+    const auto mark = sentCount();
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, orphanOf(o)); }), "opaque_claim_key_missing");
+    EXPECT_EQ(sentCount(), mark);
+
+    const auto dry = recoverFrom(o.kit, orphanOf(o), {.exported = &exported, .dry_run = true});
+    EXPECT_FALSE(dry.written);
+    EXPECT_EQ(dry.report.at("opaque").at("source"), "orphan");
+    EXPECT_EQ(dry.report.at("opaque").at("orphan").at("copy"), copy);
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy)) << "the claim ended with the dry run";
+    EXPECT_EQ(vaultsWithUid(o.uid), 0u);
+
+    const auto r = recoverFrom(o.kit, orphanOf(o), {.exported = &exported});
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_EQ(r.mode, "canonical") << r.report.dump(2);
+    EXPECT_EQ(r.report.at("freshness"), "unverified");
+    EXPECT_EQ(r.report.at("opaque").at("orphan").at("peer_id"), o.host.peer.id);
+    expectMatches(o, *r.vault_id);
+    expectNoStagingLeft();
+    EXPECT_EQ(copyState(copy), before) << "the holder's copy stays an orphan, unchanged";
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy)) << "the claim was ended there";
+    // The claim's reads were GETs and listings only, and the tokens crossed once per presentation.
+    for (const auto& m : sentSince(mark)) {
+        EXPECT_FALSE(m.starts_with("PUT ")) << m.substr(0, 120);
+        EXPECT_FALSE(m.starts_with(std::string(wire::kDelete))) << m.substr(0, 120);
+        EXPECT_FALSE(m.starts_with(std::string(wire::kRetention))) << m.substr(0, 120);
+    }
+    test::contract_models::Checker c;
+    c.check(ops::vault_recover::toJson(r), "VaultRecoverResult", "vault.recover (orphan)");
+    c.check(ops::vault_recover::toJson(dry), "VaultRecoverResult", "vault.recover (orphan, dry run)");
+    EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
+}
+
+// A key that is not the vault's is refused and nothing of the copy is released; wrong attempts are bounded per copy and
+// per linked server, then refused without comparing until the cool-down has passed (injected clock).
+TEST_F(OpaqueRecoverDbTest, AWrongKeyReleasesNothingAndWrongAttemptsCoolDownPerCopyAndPerServer) {
+    auto o = origin();
+    auto other = origin();
+    const auto wrong = exportOf(other);   // another vault's key
+    const auto right = tokenOf(o);
+    opq::close(o.host.copy.vault_id);
+    opq::close(other.host.copy.vault_id);
+    claimant = claimantRow(true);
+    auto now = std::make_shared<std::time_t>(50'000);
+    vh::mirror::opaque::orphans::setClockForTesting([now] { return *now; });
+    vh::mirror::opaque::orphans::setLimitsForTesting(
+        {.per_copy = 2, .per_peer = 3, .window = std::chrono::seconds(3600), .cool_down = std::chrono::seconds(900),
+         .idle = std::chrono::seconds(600)});
+
+    const auto mark = sentCount();
+    ops::vault_recover::Request req{.exported = &wrong};
+    req.opaque = orphanOf(o);
+    EXPECT_EQ(codeOf([&] { (void)ops::vault_recover::recover(superUser, req, keys::Channel::Cli); }),
+              "opaque_claim_refused");
+    for (const auto& m : sentSince(mark)) {
+        EXPECT_FALSE(m.starts_with("GET ")) << "nothing released: " << m.substr(0, 120);
+        EXPECT_FALSE(m.starts_with(std::string(wire::kObjects))) << m.substr(0, 120);
+        EXPECT_FALSE(m.starts_with(std::string(wire::kGenerations))) << m.substr(0, 120);
+    }
+    const auto present = [&](const uint32_t copy, const std::string& token) {
+        return codeOf([&] {
+            (void)vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {token}}});
+        });
+    };
+    const auto bogus = std::string(64, 'e');
+    EXPECT_EQ(present(o.host.copy.vault_id, bogus), "opaque_claim_refused") << "the second wrong one for that copy";
+    EXPECT_EQ(present(o.host.copy.vault_id, right), "opaque_claim_cooling_down") << "refused without comparing";
+    *now += 899;
+    EXPECT_EQ(present(o.host.copy.vault_id, right), "opaque_claim_cooling_down");
+    *now += 2;
+    EXPECT_EQ(present(o.host.copy.vault_id, right), "ok") << "the cool-down passed: the right key is taken";
+
+    // Per server: its third wrong presentation within the window (over any copy) cools every copy down for it.
+    EXPECT_EQ(present(other.host.copy.vault_id, bogus), "opaque_claim_refused") << "the server's third wrong one";
+    EXPECT_EQ(present(other.host.copy.vault_id, tokenOf(other)), "opaque_claim_cooling_down")
+        << "every copy cools down for that server, the right key included";
+}
+
+// A granted claim reads that one copy, read-only, until it ends or idles out; meanwhile the copy is not an orphan (not
+// listed, not claimable by another server, not claimable in place).
+TEST_F(OpaqueRecoverDbTest, AClaimReadsOnlyItsCopyReadOnlyUntilItEndsOrIdlesOut) {
+    auto o = origin();
+    auto other = origin();   // another orphan, not this claim's
+    const auto copy = o.host.copy.vault_id;
+    opq::close(copy);
+    opq::close(other.host.copy.vault_id);
+    claimant = claimantRow(true);
+    auto now = std::make_shared<std::time_t>(60'000);
+    vh::mirror::opaque::orphans::setClockForTesting([now] { return *now; });
+    const auto hostUid = hostUidOf.at(o.host.peer.id);
+    const auto granted = vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {tokenOf(o)}}});
+    EXPECT_EQ(granted.at("vault_uid"), hostUid);
+    const auto claimUid = granted.at("claim").get<std::string>();
+
+    EXPECT_FALSE(vh::mirror::opaque::orphans::isOrphan(copy));
+    const auto listed = vh::mirror::opaque::orphans::list();
+    EXPECT_EQ(std::ranges::find(listed, copy, &vh::mirror::opaque::orphans::Orphan::copy), listed.end())
+        << "a copy being claimed is not listed";
+    const auto another = claimantRow(true);
+    EXPECT_EQ(codeOf([&] {
+                  (void)vh::mirror::opaque::orphans::claimReceived(another, {{"copy", copy}, {"tokens", {tokenOf(o)}}});
+              }),
+              "opaque_copy_being_claimed");
+    EXPECT_EQ(codeOf([&] { oc::requireClaimable(copy); }), std::string(opq::kBusy)) << "no claim in place meanwhile";
+
+    // Reads: the listings and the lane's GET; never a write, a deletion, a retention or a verifier.
+    const json uid{{"vault_uid", hostUid}};
+    EXPECT_FALSE(vh::mirror::opaque::objectsReceived(*claimant, uid).at("objects").empty());
+    EXPECT_EQ(vh::mirror::opaque::generationsReceived(*claimant, uid).at("generations").size(), 2u);
+    const auto firstId = vl::keykit::toBase32(opq::objects(copy).front().id);
+    EXPECT_EQ(codeOf([&] { (void)vh::mirror::opaque::deleteReceived(*claimant, {{"vault_uid", hostUid}, {"ids", {firstId}}}); }),
+              "not_found");
+    EXPECT_EQ(codeOf([&] { (void)vh::mirror::opaque::retentionReceived(*claimant, {{"vault_uid", hostUid}, {"retention", 2}}); }),
+              "not_found");
+    EXPECT_EQ(codeOf([&] {
+                  (void)vh::mirror::opaque::verifierReceived(*claimant,
+                                                             {{"vault_uid", hostUid}, {"verifier", std::string(64, 'a')}});
+              }),
+              "not_found");
+    {
+        HandlerTransport t(vh::peer::Principal{.peer_id = claimant->id, .node_id = claimant->node_id,
+                                               .name = claimant->name, .spki_hex = claimant->spki_sha256});
+        const auto genAddr = lane::generationAddress(*vl::keykit::fromBase32(hostUid), 2);
+        std::string body;
+        const auto got = lane::get(t, genAddr, {}, [&](const std::span<const uint8_t> b) { body.append(b.begin(), b.end()); });
+        EXPECT_EQ(got.outcome, lane::Outcome::Complete);
+        EXPECT_FALSE(body.empty());
+        const std::string bytes = "not allowed";
+        std::size_t at = 0;
+        const auto put = lane::putObject(
+            t, *vl::keykit::fromBase32(hostUid),
+            {.id = vl::keykit::newUid(), .seq = 1, .size = bytes.size(), .hash = std::string(64, '0')},
+            [&](const std::span<uint8_t> out) {
+                const auto n = std::min(out.size(), bytes.size() - at);
+                std::copy_n(bytes.data() + at, n, out.data());
+                at += n;
+                return n;
+            });
+        EXPECT_EQ(put.outcome, lane::Outcome::Refused) << "a claim never writes";
+        EXPECT_EQ(put.code, lane::kNotFound);
+    }
+    // Another copy is not this claim's.
+    EXPECT_EQ(codeOf([&] {
+                  (void)vh::mirror::opaque::objectsReceived(*claimant, {{"vault_uid", hostUidOf.at(other.host.peer.id)}});
+              }),
+              "not_found");
+
+    // Idle past the limit: the claim is over and the copy an orphan again.
+    *now += static_cast<std::time_t>(vh::mirror::opaque::orphans::limits().idle.count());
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimReader(claimant->id, *vl::keykit::fromBase32(hostUid)));
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+    EXPECT_EQ(vh::mirror::opaque::orphans::claimEndReceived(*claimant, {{"claim", claimUid}}).at("state"), "unknown");
+    // Granted again and ended by the claimant.
+    const auto again = vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {tokenOf(o)}}});
+    EXPECT_EQ(vh::mirror::opaque::orphans::claimEndReceived(*claimant, {{"claim", again.at("claim")}}).at("state"),
+              "ended");
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+    capture->add("-");
+}
+
+// A copy published before verifiers (none recorded) is listed as not claimable and refused with the two routes left; a
+// copy whose link has not ended is no orphan at all.
+TEST_F(OpaqueRecoverDbTest, ACopyWithoutAVerifierOrStillLinkedCanNotBeClaimedOverTheLink) {
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    claimant = claimantRow(true);
+    EXPECT_EQ(codeOf([&] {
+                  (void)vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {tokenOf(o)}}});
+              }),
+              "not_found")
+        << "still linked (open): no orphan";
+    opq::close(copy);
+    sql("UPDATE opaque_vault SET claim_verifier = NULL WHERE vault_id = " + std::to_string(copy));
+    const auto list = vh::mirror::opaque::orphans::list();
+    const auto it = std::ranges::find(list, copy, &vh::mirror::opaque::orphans::Orphan::copy);
+    ASSERT_NE(it, list.end());
+    EXPECT_FALSE(it->claimable);
+    try {
+        (void)vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {tokenOf(o)}}});
+        ADD_FAILURE() << "claimed without a verifier";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, vh::mirror::opaque::orphans::kUnverifiable);
+        EXPECT_NE(std::string(e.what()).find("--from-held"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find("vh vault opaque dump"), std::string::npos) << e.what();
+    }
+    // A malformed presentation is refused at the choke point.
+    EXPECT_EQ(codeOf([&] {
+                  (void)vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", json::array()}});
+              }).rfind("invalid", 0),
+              0u);
+    capture->add("-");
+}
+
+TEST_F(OpaqueRecoverDbTest, TheCliListsOrphansAndClaimsOneOverTheLink) {
+    namespace shell = vh::protocols::shell;
+    auto o = origin();
+    const auto exported = exportOf(o);
+    const auto copy = o.host.copy.vault_id;
+    opq::close(copy);
+    becomeAnotherNode(o);
+    claimant = claimantRow(true);
+    const auto holder = std::to_string(o.host.peer.id);
+    const auto router = test::parity::shellRouter();
+    protocols::shell::commands::registerMirrorCommands(router);
+    {
+        const auto [code, out] = test::parity::cli(*router, "mirror opaque orphans " + holder, superUser);
+        EXPECT_EQ(code, 0) << out;
+        EXPECT_NE(out.find("copy " + std::to_string(copy)), std::string::npos) << out;
+        EXPECT_NE(out.find("vh vault recover --from-orphan " + holder + ":" + std::to_string(copy)), std::string::npos)
+            << out;
+    }
+    {
+        const auto [code, out] = test::parity::cli(*router, "mirror opaque orphans " + holder + " --json", superUser);
+        EXPECT_EQ(code, 0) << out;
+        const auto orphans = json::parse(out).at("orphans");
+        EXPECT_TRUE(std::ranges::any_of(orphans, [&](const json& x) { return x.at("copy") == copy; })) << out;
+    }
+    const json bundle{{"type", std::string(shell::client_input::kBundleType)},
+                      {"kit", o.kit.dump()},
+                      {"export", exported.dump()}};
+    const auto run = [&](std::vector<std::pair<std::string, std::optional<std::string>>> options) {
+        shell::CommandCall call;
+        call.name = "recover";
+        call.user = superUser;
+        call.input = bundle.dump();
+        for (auto& [k, v] : options) call.options.push_back({k, v});
+        return shell::commands::vault::handle_vault_recover(call);
+    };
+    const auto bad = run({{"from-orphan", holder}});
+    EXPECT_NE(bad.exit_code, 0);
+    EXPECT_NE(bad.stderr_text.find("--from-orphan is <server>:<copy>"), std::string::npos) << bad.stderr_text;
+    const auto r = run({{"from-orphan", holder + ":" + std::to_string(copy)}});
+    EXPECT_EQ(r.exit_code, 0) << r.stderr_text;
+    EXPECT_NE(r.stdout_text.find("source: orphaned opaque copy " + std::to_string(copy)), std::string::npos)
+        << r.stdout_text;
+    EXPECT_NE(r.stdout_text.find("the copy stays there as it was"), std::string::npos) << r.stdout_text;
     const auto restored = db::query::vault::Vault::getVault(o.name, superUser->id);
     ASSERT_TRUE(restored);
     expectMatches(o, restored->id);

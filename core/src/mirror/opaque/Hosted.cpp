@@ -2,6 +2,7 @@
 
 #include "log/Registry.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "vault/opaque/Store.hpp"
@@ -34,6 +35,21 @@ store::Record ownedBy(const vh::peer::Record& from, const json& payload) {
     return *record;
 }
 
+// Who reads: the key owner, or a linked server whose claim of this (orphaned) copy was verified (Orphans.hpp). A claim
+// reads the copy as it is held, closed included; nothing else is opened to it.
+struct Reader {
+    store::Record record;
+    bool claim{false};
+};
+Reader readerOf(const vh::peer::Record& from, const json& payload) {
+    const auto uid = idOf(payload.at("vault_uid"));
+    if (const auto claimed = orphans::claimReader(from.id, uid)) {
+        const auto record = store::find(uid);
+        if (record && record->vault_id == *claimed) return {*record, true};
+    }
+    return {ownedBy(from, payload), false};
+}
+
 // A store call, its refusals re-said without local ids.
 template <class F>
 auto carried(F&& f) -> decltype(f()) {
@@ -55,14 +71,17 @@ auto carried(F&& f) -> decltype(f()) {
 json objectsReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kObjects, payload);
-    const auto record = ownedBy(from, p);
+    const auto [record, claim] = readerOf(from, p);
     if (p.contains("after_seq") != p.contains("after_id"))
         throw ops::Invalid("peer.opaque.objects: after_seq and after_id go together");
     std::optional<store::ObjectCursor> after;
     if (p.contains("after_seq")) after = store::ObjectCursor{p.at("after_seq").get<uint64_t>(), idOf(p.at("after_id"))};
     const auto limit = static_cast<uint32_t>(
         std::clamp<uint64_t>(p.value("limit", uint64_t{wire::kMaxListEntries}), 1, wire::kMaxListEntries));
-    const auto page = carried([&] { return store::listObjects(record.vault_id, from.node_id, after, limit); });
+    const auto page = carried([&, &record = record, claim = claim] {
+        return claim ? store::objectsPageForClaim(record.vault_id, after, limit)
+                     : store::listObjects(record.vault_id, from.node_id, after, limit);
+    });
     json objects = json::array();
     for (const auto& o : page.objects) {
         json e{{"id", vl::keykit::toBase32(o.id)}, {"seq", o.seq}, {"size", o.size}, {"hash", o.hash}};
@@ -80,8 +99,10 @@ json objectsReceived(const vh::peer::Record& from, const json& payload) {
 json generationsReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kGenerations, payload);
-    const auto record = ownedBy(from, p);
-    const auto list = carried([&] { return store::listGenerations(record.vault_id, from.node_id); });
+    const auto [record, claim] = readerOf(from, p);
+    const auto list = carried([&, &record = record, claim = claim] {
+        return claim ? store::generations(record.vault_id) : store::listGenerations(record.vault_id, from.node_id);
+    });
     json gens = json::array();
     // Retention is at most 1000 generations, the list's bound: the newest ones when a lowered ceiling has not pruned yet.
     const auto skip = list.size() > wire::kMaxListEntries ? list.size() - wire::kMaxListEntries : 0;
@@ -114,6 +135,16 @@ json retentionReceived(const vh::peer::Record& from, const json& payload) {
     const auto keep = p.at("retention").get<uint32_t>();
     const auto r = carried([&] { return store::setRetention(record.vault_id, from.node_id, keep); });
     return wire::reply(wire::kRetention, {{"retention", r.owner}, {"effective", r.effective}});
+}
+
+json verifierReceived(const vh::peer::Record& from, const json& payload) {
+    using namespace opaque_hosted_detail;
+    const auto& p = wire::parse(wire::kVerifier, payload);
+    const auto record = ownedBy(from, p);
+    carried([&] { store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>()); });
+    // Never the verifier itself: it is the hash of a secret only the vault's key holders can derive.
+    log::Registry::sync()->debug("[OpaqueHosted] vault {}: its key owner recorded a claim verifier", record.vault_id);
+    return wire::reply(wire::kVerifier, {{"state", "recorded"}});
 }
 
 }
