@@ -1,6 +1,7 @@
 #include "vault/opaque/Store.hpp"
 
 #include "audit/Trail.hpp"
+#include "config/Registry.hpp"
 #include "crypto/id/Generator.hpp"
 #include "crypto/util/hash.hpp"
 #include "db/query/vault/Opaque.hpp"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <condition_variable>
 #include <ctime>
 #include <fcntl.h>
 #include <map>
@@ -39,14 +41,91 @@ using Query = vh::db::query::vault::Opaque;
 constexpr std::size_t kMaxDisplayName = 100;
 constexpr std::size_t kIoChunk = 64 * 1024;
 
-// One writer per vault at a time (puts, commits, deletions, dumps); the row lock backs it across processes.
-std::mutex& vaultMutex(const uint32_t vaultId) {
+// Who holds a vault in this process: one owner write's short publish step at a time, or a dump for its whole duration.
+// The row lock backs the writes across processes.
+struct Turns {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool writing{false};
+    unsigned dumps{0};    // dumps waiting or running: owner writes are refused meanwhile, not queued
+    bool dumping{false};
+};
+
+Turns& turnsOf(const uint32_t vaultId) {
     static std::mutex mapMutex;
-    static std::map<uint32_t, std::unique_ptr<std::mutex>> mutexes;
+    static std::map<uint32_t, std::unique_ptr<Turns>> turns;
     std::scoped_lock lock(mapMutex);
-    auto& slot = mutexes[vaultId];
-    if (!slot) slot = std::make_unique<std::mutex>();
+    auto& slot = turns[vaultId];
+    if (!slot) slot = std::make_unique<Turns>();
     return *slot;
+}
+
+Rejected busy(const uint32_t vaultId) {
+    return Rejected(std::string(kBusy), fmt::format("vault {} is being dumped; retry once the dump has ended", vaultId));
+}
+
+// Refuses an owner write before it reads any byte while a dump waits or runs.
+void refuseWhileDumping(const uint32_t vaultId) {
+    auto& t = turnsOf(vaultId);
+    std::scoped_lock lock(t.mutex);
+    if (t.dumps > 0) throw busy(vaultId);
+}
+
+// An owner write's publish step: waits for another write's, refused (kBusy) once a dump waits or runs.
+class WriteTurn {
+public:
+    explicit WriteTurn(const uint32_t vaultId) : turns_(turnsOf(vaultId)) {
+        std::unique_lock lock(turns_.mutex);
+        turns_.changed.wait(lock, [&] { return turns_.dumps > 0 || !turns_.writing; });
+        if (turns_.dumps > 0) throw busy(vaultId);
+        turns_.writing = true;
+    }
+    ~WriteTurn() {
+        {
+            std::scoped_lock lock(turns_.mutex);
+            turns_.writing = false;
+        }
+        turns_.changed.notify_all();
+    }
+    WriteTurn(const WriteTurn&) = delete;
+    WriteTurn& operator=(const WriteTurn&) = delete;
+
+private:
+    Turns& turns_;
+};
+
+// A dump's hold on the vault: from the moment it asks, owner writes are refused; it starts once the write in progress
+// (and any earlier dump) has finished.
+class DumpTurn {
+public:
+    explicit DumpTurn(const uint32_t vaultId) : turns_(turnsOf(vaultId)) {
+        std::unique_lock lock(turns_.mutex);
+        ++turns_.dumps;
+        turns_.changed.wait(lock, [&] { return !turns_.writing && !turns_.dumping; });
+        turns_.dumping = true;
+    }
+    ~DumpTurn() {
+        {
+            std::scoped_lock lock(turns_.mutex);
+            turns_.dumping = false;
+            --turns_.dumps;
+        }
+        turns_.changed.notify_all();
+    }
+    DumpTurn(const DumpTurn&) = delete;
+    DumpTurn& operator=(const DumpTurn&) = delete;
+
+private:
+    Turns& turns_;
+};
+
+uint32_t ceiling() {
+    return std::clamp(vh::config::Registry::get().vaults.opaque.max_retained_generations, kMinRetention, kMaxRetention);
+}
+
+void requireRetention(const uint32_t keep) {
+    if (keep < kMinRetention || keep > kMaxRetention)
+        throw vh::ops::Invalid(fmt::format("a retention is {} to {} manifest generations", kMinRetention, kMaxRetention));
 }
 
 bool isHash(const std::string_view value) {
@@ -243,6 +322,7 @@ std::string_view to_string(const GenerationRefused::Reason reason) {
         case GenerationRefused::Reason::Replay: return "replay";
         case GenerationRefused::Reason::Conflict: return "conflict";
         case GenerationRefused::Reason::OutOfOrder: return "out_of_order";
+        case GenerationRefused::Reason::Stale: return "stale";
     }
     return "conflict";
 }
@@ -270,10 +350,13 @@ Record create(const Create& request) {
         throw vh::ops::Invalid("the key owner's node id must be 1 to 64 printable characters without spaces");
     if (!osd::isToken(request.owner.key_fingerprint, 128))
         throw vh::ops::Invalid("the key owner's key fingerprint must be 1 to 128 printable characters without spaces");
+    osd::requireRetention(request.retention);
 
     const auto uidText = vl::keykit::toBase32(request.vault_uid);
     const auto alias = vh::crypto::id::Generator({.namespace_token = uidText}).generate();
-    const auto id = osd::Query::create(name, request.vault_uid, alias, request.owner);
+    const auto id = osd::Query::create(name, request.vault_uid, alias, request.owner,
+                                       {.owner = request.retention,
+                                        .effective = std::min(request.retention, osd::ceiling())});
     if (!id)
         throw Rejected(std::string(kVaultUidTaken),
                        fmt::format("this node already has a vault with uid {}", uidText));
@@ -286,10 +369,24 @@ Record create(const Create& request) {
                                        e.what());
     }
     published(*id);
-    osd::auditOwnerAction(record, "opaque.vault.create", {{"vault_uid", uidText}},
+    osd::auditOwnerAction(record, "opaque.vault.create",
+                          {{"vault_uid", uidText}, {"retention_owner", record.retention.owner},
+                           {"retention_effective", record.retention.effective}},
                           fmt::format("[opaque] vault {} (uid {}) is hosted here as an opaque vault for key owner {}",
                                       *id, uidText, record.owner.node_id));
     return record;
+}
+
+namespace opaque_store_detail {
+
+// What a put of an object already held here answers: AlreadyHeld for the same facts, kObjectConflict for others.
+PutOutcome heldAnswer(const uint32_t vaultId, const Object& held, const PutObject& object) {
+    if (held.seq == object.seq && held.size == object.size && held.hash == object.hash) return PutOutcome::AlreadyHeld;
+    throw Rejected(std::string(kObjectConflict),
+                   fmt::format("object {} of vault {} is held with other facts: an object never changes",
+                               idText(object.id), vaultId));
+}
+
 }
 
 PutOutcome putObject(const uint32_t vaultId, const std::string_view callerNodeId, const PutObject& object,
@@ -297,21 +394,23 @@ PutOutcome putObject(const uint32_t vaultId, const std::string_view callerNodeId
     if (object.seq == 0) throw vh::ops::Invalid("an object's sequence number starts at 1");
     osd::requireHash(object.hash, "the object's hash");
 
-    std::scoped_lock lock(osd::vaultMutex(vaultId));
     const auto record = osd::requireRecord(vaultId);
     osd::requireOwner(record, callerNodeId);
+    osd::refuseWhileDumping(vaultId);
+    if (const auto held = osd::Query::object(vaultId, object.id)) return osd::heldAnswer(vaultId, *held, object);
 
+    // The transfer: into staging and checked, holding nothing.
     const auto id = osd::idText(object.id);
-    if (const auto held = osd::Query::object(vaultId, object.id)) {
-        if (held->seq == object.seq && held->size == object.size && held->hash == object.hash)
-            return PutOutcome::AlreadyHeld;
-        throw Rejected(std::string(kObjectConflict),
-                       fmt::format("object {} of vault {} is held with other facts: an object never changes", id,
-                                   vaultId));
-    }
-
     const auto staged = osd::receiveVerified(record, ciphertext, object.size, object.hash, "object " + id);
+    osd::Leftover leftover(staged);
+
+    // The publish step.
+    const osd::WriteTurn turn(vaultId);
+    (void)osd::requireRecord(vaultId);
+    if (const auto held = osd::Query::object(vaultId, object.id))   // the same id arrived meanwhile
+        return osd::heldAnswer(vaultId, *held, object);
     osd::placeFile(staged, objectPath(record, object.id));
+    leftover.keep();
     if (!osd::Query::insertObject(vaultId, {.id = object.id, .seq = object.seq, .size = object.size,
                                             .hash = object.hash}))
         throw Rejected(std::string(kObjectConflict), fmt::format("object {} of vault {} arrived twice at once", id,
@@ -321,23 +420,14 @@ PutOutcome putObject(const uint32_t vaultId, const std::string_view callerNodeId
     return PutOutcome::Stored;
 }
 
-Generation commitGeneration(const uint32_t vaultId, const std::string_view callerNodeId,
-                            const CommitGeneration& request, std::istream& manifest) {
+namespace opaque_store_detail {
+
+// Whether `request` follows the vault's head (GenerationRefused if not) and every object it introduces is staged
+// (kObjectsNotStaged if not).
+void requireFollows(const Record& record, const CommitGeneration& request) {
     using Reason = GenerationRefused::Reason;
-    if (request.generation == 0) throw vh::ops::Invalid("manifest generations are numbered from 1");
-    osd::requireHash(request.hash, "the manifest generation's hash");
-    if (request.parent_hash) osd::requireHash(*request.parent_hash, "the parent generation's hash");
-    if ((request.generation == 1) != !request.parent_hash)
-        throw vh::ops::Invalid("generation 1 follows nothing; every later generation states the hash of the one it "
-                               "follows");
-    if (osd::unique(request.introduces).size() != request.introduces.size())
-        throw vh::ops::Invalid("a generation names each object it introduces once");
-
-    std::scoped_lock lock(osd::vaultMutex(vaultId));
-    const auto record = osd::requireRecord(vaultId);
-    osd::requireOwner(record, callerNodeId);
-
-    const auto headGeneration = record.head ? osd::Query::generation(vaultId, *record.head) : std::nullopt;
+    const auto vaultId = record.vault_id;
+    const auto headGeneration = record.head ? Query::generation(vaultId, *record.head) : std::nullopt;
     const auto refuse = [&](const Reason why) {
         log::Registry::storage()->warn("[opaque] vault {}: manifest generation {} refused ({}), head {}", vaultId,
                                        request.generation, to_string(why),
@@ -346,10 +436,11 @@ Generation commitGeneration(const uint32_t vaultId, const std::string_view calle
                                 headGeneration ? std::optional<std::string>(headGeneration->hash) : std::nullopt);
     };
     if (!record.head) {
-        if (request.generation != 1) refuse(Reason::OutOfOrder);
+        // The first generation this node holds: whatever number the owner is at.
     } else if (request.generation <= *record.head) {
-        const auto stored = osd::Query::generation(vaultId, request.generation);
-        refuse(stored && stored->hash == request.hash ? Reason::Replay : Reason::Conflict);
+        const auto stored = Query::generation(vaultId, request.generation);
+        if (!stored) refuse(Reason::Stale);
+        else refuse(stored->hash == request.hash ? Reason::Replay : Reason::Conflict);
     } else if (request.generation == *record.head + 1) {
         if (!headGeneration || request.parent_hash != headGeneration->hash) refuse(Reason::Conflict);
     } else {
@@ -357,36 +448,93 @@ Generation commitGeneration(const uint32_t vaultId, const std::string_view calle
     }
 
     for (const auto& id : request.introduces) {
-        const auto held = osd::Query::object(vaultId, id);
+        const auto held = Query::object(vaultId, id);
         if (!held || held->generation)
             throw Rejected(std::string(kObjectsNotStaged),
                            fmt::format("generation {} of vault {} introduces object {}, which is {}",
-                                       request.generation, vaultId, osd::idText(id),
+                                       request.generation, vaultId, idText(id),
                                        held ? "in an earlier generation" : "not held here"));
     }
+}
 
+// The files of pruned generations (their rows are gone).
+void removeManifests(const Record& record, const std::vector<uint64_t>& generations) {
+    if (generations.empty()) return;
+    for (const auto g : generations) {
+        std::error_code ec;
+        std::filesystem::remove(manifestPath(record, g), ec);
+        if (ec)
+            log::Registry::storage()->warn("[opaque] vault {}: manifest generation {} left on disk after pruning: {}",
+                                           record.vault_id, g, ec.message());
+    }
+    try {
+        vh::fs::ops::fsyncDirectory(manifestPath(record, generations.front()).parent_path());
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[opaque] vault {}: directory sync after pruning failed: {}", record.vault_id,
+                                       e.what());
+    }
+}
+
+std::string numberList(const std::vector<uint64_t>& numbers) {
+    std::string out;
+    for (const auto n : numbers) {
+        if (!out.empty()) out += ' ';
+        out += std::to_string(n);
+    }
+    return out.empty() ? "none" : out;
+}
+
+}
+
+Generation commitGeneration(const uint32_t vaultId, const std::string_view callerNodeId,
+                            const CommitGeneration& request, std::istream& manifest) {
+    if (request.generation == 0) throw vh::ops::Invalid("manifest generations are numbered from 1");
+    osd::requireHash(request.hash, "the manifest generation's hash");
+    if (request.parent_hash) osd::requireHash(*request.parent_hash, "the parent generation's hash");
+    if (request.generation == 1 && request.parent_hash)
+        throw vh::ops::Invalid("generation 1 follows nothing: it states no parent");
+    if (osd::unique(request.introduces).size() != request.introduces.size())
+        throw vh::ops::Invalid("a generation names each object it introduces once");
+
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    osd::refuseWhileDumping(vaultId);
+    osd::requireFollows(record, request);   // before any byte is read
+
+    // The transfer: into staging and checked, holding nothing.
     const auto staged = osd::receiveVerified(record, manifest, request.size, request.hash,
                                              "manifest generation " + std::to_string(request.generation));
-    const auto target = manifestPath(record, request.generation);
+    osd::Leftover leftover(staged);
+
+    // The publish step, against the head as it is now.
+    const osd::WriteTurn turn(vaultId);
+    const auto current = osd::requireRecord(vaultId);
+    osd::requireFollows(current, request);
+    const auto target = manifestPath(current, request.generation);
     osd::placeFile(staged, target);
+    leftover.keep();
 
     const Generation generation{.generation = request.generation, .parent_hash = request.parent_hash,
                                 .hash = request.hash, .size = request.size};
-    const auto result = osd::Query::commit(vaultId, record.head, generation, request.introduces);
-    if (result != osd::Query::CommitResult::Committed) {
+    const auto outcome = osd::Query::commit(vaultId, current.head, generation, request.introduces, osd::ceiling());
+    if (outcome.result != osd::Query::CommitResult::Committed) {
         // Nothing recorded: the bytes go (the head is another process's, or an object went meanwhile).
         std::error_code ec;
         std::filesystem::remove(target, ec);
-        if (result == osd::Query::CommitResult::NoVault)
+        if (outcome.result == osd::Query::CommitResult::NoVault)
             throw vh::ops::NotFound(fmt::format("no opaque vault with ID {}", vaultId));
-        if (result == osd::Query::CommitResult::ObjectsNotStaged)
+        if (outcome.result == osd::Query::CommitResult::ObjectsNotStaged)
             throw Rejected(std::string(kObjectsNotStaged),
                            fmt::format("generation {} of vault {}: an object it introduces changed meanwhile",
                                        request.generation, vaultId));
-        refuse(Reason::Conflict);
+        throw GenerationRefused(vaultId, request.generation, GenerationRefused::Reason::Conflict, current.head,
+                                std::nullopt);
     }
-    log::Registry::storage()->info("[opaque] vault {}: manifest generation {} accepted ({} bytes), introducing {}",
-                                   vaultId, request.generation, request.size, osd::idList(request.introduces));
+    osd::removeManifests(current, outcome.pruned);
+    log::Registry::storage()->info("[opaque] vault {}: manifest generation {} accepted ({} bytes), introducing {}; "
+                                   "pruned generations: {}",
+                                   vaultId, request.generation, request.size, osd::idList(request.introduces),
+                                   osd::numberList(outcome.pruned));
     auto stored = osd::Query::generation(vaultId, request.generation);
     return stored ? *stored : generation;
 }
@@ -394,9 +542,9 @@ Generation commitGeneration(const uint32_t vaultId, const std::string_view calle
 DeletionResult applyDeletion(const uint32_t vaultId, const std::string_view callerNodeId,
                              const std::vector<ObjectId>& ids) {
     const auto named = osd::unique(ids);
-    std::scoped_lock lock(osd::vaultMutex(vaultId));
     const auto record = osd::requireRecord(vaultId);
     osd::requireOwner(record, callerNodeId);
+    const osd::WriteTurn turn(vaultId);
 
     DeletionResult out;
     out.deleted = osd::Query::deleteObjects(vaultId, named);
@@ -427,6 +575,115 @@ DeletionResult applyDeletion(const uint32_t vaultId, const std::string_view call
     return out;
 }
 
+Retention setRetention(const uint32_t vaultId, const std::string_view callerNodeId, const uint32_t keep) {
+    osd::requireRetention(keep);
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    const osd::WriteTurn turn(vaultId);
+    const auto outcome = osd::Query::setRetention(vaultId, keep, osd::ceiling());
+    if (!outcome) throw vh::ops::NotFound(fmt::format("no opaque vault with ID {}", vaultId));
+    osd::removeManifests(record, outcome->pruned);
+    osd::auditOwnerAction(record, "opaque.vault.retention",
+                          {{"retention_owner", outcome->retention.owner},
+                           {"retention_effective", outcome->retention.effective},
+                           {"pruned", outcome->pruned.size()}},
+                          fmt::format("[opaque] vault {}: key owner {} keeps {} manifest generations ({} here); pruned "
+                                      "generations: {}",
+                                      vaultId, record.owner.node_id, outcome->retention.owner,
+                                      outcome->retention.effective, osd::numberList(outcome->pruned)));
+    return outcome->retention;
+}
+
+// ---- the key owner's reads
+
+namespace opaque_store_detail {
+
+// Sends the held file at `path` (recorded `size` and `hash`), or the range of it, into `sink`.
+ReadStart readHeld(const sfs::path& path, const uint64_t size, const std::string& hash,
+                   const std::optional<ByteRange>& range, const ReadSink& sink, const std::string& what) {
+    if (!sink.write) throw std::logic_error("an opaque vault read needs a sink");
+    const Fd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+    if (fd.get() < 0) {
+        if (errno == ENOENT) throw vh::ops::NotFound(what + " is not held here");
+        throw std::system_error(errno, std::generic_category(), "open " + path.filename().string());
+    }
+    struct stat st {};
+    if (::fstat(fd.get(), &st) != 0) throw std::system_error(errno, std::generic_category(), "stat");
+    if (static_cast<uint64_t>(st.st_size) != size)
+        throw Rejected(std::string(kBytesDamaged),
+                       fmt::format("{} is damaged here: {} bytes are held, {} recorded", what, st.st_size, size));
+
+    ReadStart start{.size = size, .hash = hash};
+    if (range) {
+        if (range->offset > size)
+            throw Rejected(std::string(kRangeNotSatisfiable),
+                           fmt::format("{} has {} bytes; a range can't start at {}", what, size, range->offset));
+        start.offset = range->offset;
+        start.length = std::min(range->length.value_or(size - range->offset), size - range->offset);
+    } else {
+        start.length = size;
+    }
+    if (sink.begin) sink.begin(start);
+
+    std::array<uint8_t, kIoChunk> buffer{};
+    uint64_t sent = 0;
+    while (sent < start.length) {
+        const auto want = static_cast<std::size_t>(std::min<uint64_t>(buffer.size(), start.length - sent));
+        const auto n = ::pread(fd.get(), buffer.data(), want, static_cast<off_t>(start.offset + sent));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) throw std::system_error(errno, std::generic_category(), "read " + path.filename().string());
+        if (n == 0) throw std::runtime_error(what + " ended early while it was read");
+        sink.write(std::span<const uint8_t>(buffer.data(), static_cast<std::size_t>(n)));
+        sent += static_cast<uint64_t>(n);
+    }
+    return start;
+}
+
+}
+
+ReadStart readObject(const uint32_t vaultId, const std::string_view callerNodeId, const ObjectId& id,
+                     const std::optional<ByteRange>& range, const ReadSink& sink) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    const auto what = fmt::format("object {} of vault {}", osd::idText(id), vaultId);
+    const auto held = osd::Query::object(vaultId, id);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return osd::readHeld(objectPath(record, id), held->size, held->hash, range, sink, what);
+}
+
+ReadStart readGeneration(const uint32_t vaultId, const std::string_view callerNodeId, const uint64_t generation,
+                         const std::optional<ByteRange>& range, const ReadSink& sink) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    const auto what = fmt::format("manifest generation {} of vault {}", generation, vaultId);
+    const auto held = osd::Query::generation(vaultId, generation);
+    if (!held) throw vh::ops::NotFound(what + " is not held here");
+    return osd::readHeld(manifestPath(record, generation), held->size, held->hash, range, sink, what);
+}
+
+ObjectPage listObjects(const uint32_t vaultId, const std::string_view callerNodeId,
+                       const std::optional<ObjectCursor>& after, const uint32_t limit) {
+    if (limit < 1 || limit > kMaxObjectPage)
+        throw vh::ops::Invalid(fmt::format("a page holds 1 to {} objects", kMaxObjectPage));
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    ObjectPage page;
+    std::optional<osd::Query::After> from;
+    if (after) from = osd::Query::After{.seq = after->seq, .id = after->id};
+    page.objects = osd::Query::objectsPage(vaultId, from, limit);
+    if (page.objects.size() == limit)
+        page.next = ObjectCursor{.seq = page.objects.back().seq, .id = page.objects.back().id};
+    return page;
+}
+
+std::vector<Generation> listGenerations(const uint32_t vaultId, const std::string_view callerNodeId) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    return osd::Query::generations(vaultId);
+}
+
+uint32_t retentionCeiling() { return osd::ceiling(); }
+
 // ---- read-outs
 
 Record record(const uint32_t vaultId) { return osd::requireRecord(vaultId); }
@@ -437,7 +694,7 @@ Readout readoutOf(const Record& record) {
     Readout out{.vault_id = record.vault_id, .vault_uid = record.vault_uid, .display_name = record.display_name,
                 .owner = record.owner, .storage_bytes = usage.object_bytes + usage.manifest_bytes,
                 .object_count = usage.object_count, .staged_count = usage.staged_count,
-                .created_at = record.created_at};
+                .retention = record.retention, .created_at = record.created_at};
     if (record.head) out.last_generation = Query::generation(record.vault_id, *record.head);
     return out;
 }
@@ -565,8 +822,9 @@ DumpResult dump(const uint32_t vaultId, const DumpSink& sink) {
     using osd::Member;
     if (!sink.begin || !sink.write) throw std::logic_error("an opaque vault dump needs a sink");
 
-    std::scoped_lock lock(osd::vaultMutex(vaultId));
-    const auto record = osd::requireRecord(vaultId);
+    (void)osd::requireRecord(vaultId);   // NotFound before it holds anything
+    const osd::DumpTurn turn(vaultId);
+    const auto record = osd::requireRecord(vaultId);   // the head as of the cut
     const auto objects = osd::Query::objects(vaultId);
     const auto generations = osd::Query::generations(vaultId);
     const auto dumpedAt = std::time(nullptr);

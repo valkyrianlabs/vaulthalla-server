@@ -852,6 +852,23 @@ struct convert<VaultsReadGrantsConfig> {
 };
 
 template<>
+struct convert<VaultsOpaqueConfig> {
+    static Node encode(const VaultsOpaqueConfig& rhs) {
+        Node node;
+        node["max_retained_generations"] = rhs.max_retained_generations;
+        return node;
+    }
+
+    static bool decode(const Node& node, VaultsOpaqueConfig& rhs) {
+        if (!node.IsMap()) return false;
+        rhs.max_retained_generations = node["max_retained_generations"].as<uint32_t>(rhs.max_retained_generations);
+        if (rhs.max_retained_generations < 1 || rhs.max_retained_generations > 1000)
+            throw std::invalid_argument("vaults.opaque.max_retained_generations must be 1..1000");
+        return true;
+    }
+};
+
+template<>
 struct convert<VaultsConfig> {
     static Node encode(const VaultsConfig& rhs) {
         Node node;
@@ -862,6 +879,7 @@ struct convert<VaultsConfig> {
         node["layout_migration"] = rhs.layout_migration;
         node["remote_attach"] = rhs.remote_attach;
         node["read_grants"] = rhs.read_grants;
+        node["opaque"] = rhs.opaque;
         return node;
     }
 
@@ -877,6 +895,7 @@ struct convert<VaultsConfig> {
         if (node["remote_attach"])
             YAML::convert<VaultsRemoteAttachConfig>::decode(node["remote_attach"], rhs.remote_attach);
         if (node["read_grants"]) YAML::convert<VaultsReadGrantsConfig>::decode(node["read_grants"], rhs.read_grants);
+        if (node["opaque"]) YAML::convert<VaultsOpaqueConfig>::decode(node["opaque"], rhs.opaque);
         return true;
     }
 };

@@ -7367,7 +7367,7 @@
           ]
         },
         {
-          "description": "The hash of the generation it follows; null for generation 1.",
+          "description": "The hash of the generation it follows; null for generation 1, and for the first generation this server held when the owner stated none (a first generation's parent is recorded unverified).",
           "name": "parent_hash",
           "required": true,
           "types": [
@@ -7499,6 +7499,14 @@
           ]
         },
         {
+          "model": "OpaqueVaultRetention",
+          "name": "retention",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
           "description": "When this server started hosting it (epoch seconds).",
           "name": "created_at",
           "required": true,
@@ -7508,6 +7516,32 @@
         }
       ],
       "name": "OpaqueVaultReadout"
+    },
+    {
+      "description": "How many manifest generations of an opaque vault are kept (vault::opaque::Retention to_json).",
+      "fields": [
+        {
+          "description": "The number the key owner stated.",
+          "maximum": 1000,
+          "minimum": 1,
+          "name": "owner",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The number this server keeps: the smaller of the owner's and its own ceiling (config.yaml vaults.opaque.max_retained_generations).",
+          "maximum": 1000,
+          "minimum": 1,
+          "name": "effective",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "OpaqueVaultRetention"
     },
     {
       "description": "Filesystem operation queue and share upload figures, one vault or the system (core/src/stats/model/OperationStats.cpp to_json).",
@@ -26913,7 +26947,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "b753af01e47c4391fa1d545be64cc7004ea74406e7bbca5cb0c9ce8e9902d48a",
+  "models_hash": "8788c9ece2c3079ff077626645e2cc2092b0ec49ebb8e9ff1b8897a2a75b9bed",
   "protocol": {
     "min": 1,
     "version": 1

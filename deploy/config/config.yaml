@@ -279,6 +279,11 @@ vaults:
   read_grants:
     max_per_vault: 4                           # 1 to 32 grants per vault that are not revoked yet
     gateway_endpoint: ""                       # The S3 gateway URL written into grants (e.g. https://s3.example.com); empty: the direct listener
+  # Opaque vaults this server hosts as ciphertext only, for a key owner elsewhere. The key owner states how many
+  # manifest generations to keep; this server keeps the smaller of that and this ceiling, and prunes older ones
+  # (never the vault's objects).
+  opaque:
+    max_retained_generations: 5                # 1 to 1000
 
 
 # === ⚡ Caching & Previews ===

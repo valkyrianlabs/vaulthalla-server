@@ -32,6 +32,10 @@ void to_json(nlohmann::json& j, const Generation& generation) {
          {"received_at", static_cast<int64_t>(generation.received_at)}};
 }
 
+void to_json(nlohmann::json& j, const Retention& retention) {
+    j = {{"owner", retention.owner}, {"effective", retention.effective}};
+}
+
 void to_json(nlohmann::json& j, const Readout& readout) {
     j = {{"vault_id", readout.vault_id},
          {"vault_uid", vl::keykit::toBase32(readout.vault_uid)},
@@ -42,6 +46,7 @@ void to_json(nlohmann::json& j, const Readout& readout) {
          {"staged_count", readout.staged_count},
          {"last_generation",
           readout.last_generation ? nlohmann::json(*readout.last_generation) : nlohmann::json(nullptr)},
+         {"retention", readout.retention},
          {"created_at", static_cast<int64_t>(readout.created_at)}};
 }
 

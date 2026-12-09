@@ -13,11 +13,12 @@
 #include <string_view>
 #include <vector>
 
-// An opaque vault's store on the node that hosts it (#553; .claude/context/opaque-vaults.md): the trusted operations
-// beneath ops:: (ops/Actor.hpp). The key owner's instructions (create, put, commit, delete) come from whoever
-// authenticated the owner: the mirror link (#554) or a paired Desktop (Desktop #152), neither built yet; each names
-// the caller's node id and is refused unless it is the vault's recorded key owner. The read-outs and the dump are for
-// this node's super admins (ops/OpaqueVaults.hpp: `vh vault opaque`, ws vault.opaque.*).
+// An opaque vault's store on the node that hosts it (#553, #554; .claude/context/opaque-vaults.md): the trusted
+// operations beneath ops:: (ops/Actor.hpp). The key owner's instructions (create, put, commit, retention, delete) and
+// reads (objects, generations, listings) come from whoever authenticated the owner: the mirror link (#554) or a paired
+// Desktop (Desktop #152), neither built yet; each names the caller's node id and is refused unless it is the vault's
+// recorded key owner. The read-outs and the dump are for this node's super admins (ops/OpaqueVaults.hpp: `vh vault
+// opaque`, ws vault.opaque.*).
 //
 // This node performs no encryption or decryption and holds no keys: it stores ciphertext and checks its BLAKE2b-256
 // (crypto::hash::blake2bFd, the content hash the opaque layout records for sealed bytes) and size. Bytes live in the
@@ -25,7 +26,10 @@
 //   objects/<object id, base32>     one file per object, written once (O_EXCL), never changed
 //   manifests/<generation>          one file per manifest generation, written once
 //   .staging/                       bytes being received, renamed into place once verified
-// Writes of one vault are serialized (one process-wide mutex per vault, and the vault's row lock in the database).
+// Bytes are received into staging and verified with no lock held; only the short step that puts them in place and
+// records them is serialized per vault (in this process, and by the vault's row lock in the database). A dump holds the
+// vault for its whole duration: an owner write arriving meanwhile is refused with kBusy (retry later), never queued
+// behind it. Reads never wait: objects and generations are written once, and an open file outlives its removal.
 // Logs and audit entries name objects by id and generations by number; never anything else of the vault's.
 namespace vh::vault::opaque {
 
@@ -40,14 +44,23 @@ inline constexpr std::string_view kObjectConflict = "opaque_object_conflict";   
 inline constexpr std::string_view kObjectsNotStaged = "opaque_objects_not_staged";  // a named object is missing or
                                                                                      // already in a generation
 inline constexpr std::string_view kVaultUidTaken = "opaque_vault_uid_taken";      // a vault with this uid is here
+inline constexpr std::string_view kBusy = "opaque_vault_busy";                    // a dump is running: retry later
+inline constexpr std::string_view kRangeNotSatisfiable = "opaque_range_not_satisfiable";  // starts past the end
+inline constexpr std::string_view kBytesDamaged = "opaque_bytes_damaged";         // held bytes != the recorded size
+
+// The bounds of a retention (a number of manifest generations), for the key owner's number and this node's ceiling
+// (config.yaml vaults.opaque.max_retained_generations).
+inline constexpr uint32_t kMinRetention = 1;
+inline constexpr uint32_t kMaxRetention = 1000;
 
 // A manifest generation that does not follow the head (code "opaque_generation_refused"); nothing was stored. The
 // sender re-reads the head (`head`, `head_hash`) and retries from there.
 //   Replay      a generation this node already has, the same bytes (an old one resent, or a lost answer's retry)
-//   Conflict    a generation this node has with other bytes, or the next number stating another parent
-//   OutOfOrder  a gap: not the next number (the first generation is 1)
+//   Conflict    a generation this node has with other bytes, or the next number stating another parent (or none)
+//   OutOfOrder  a gap: past the next number
+//   Stale       older than the head and not held here: pruned, or older than the first generation this node held
 struct GenerationRefused final : vh::ops::Refused {
-    enum class Reason { Replay, Conflict, OutOfOrder };
+    enum class Reason { Replay, Conflict, OutOfOrder, Stale };
     Reason reason{};
     std::optional<uint64_t> head{};
     std::optional<std::string> head_hash{};
@@ -55,7 +68,7 @@ struct GenerationRefused final : vh::ops::Refused {
                       std::optional<std::string> headHash);
 };
 inline constexpr std::string_view kGenerationRefused = "opaque_generation_refused";
-[[nodiscard]] std::string_view to_string(GenerationRefused::Reason reason);   // replay | conflict | out_of_order
+[[nodiscard]] std::string_view to_string(GenerationRefused::Reason reason);   // replay | conflict | out_of_order | stale
 
 // ---- the key owner's instructions
 
@@ -63,9 +76,11 @@ struct Create {
     std::string display_name{};   // the vault's public name, as the owner gives it (1..100 bytes)
     ObjectId vault_uid{};         // the owner's vault uid: the same vault, the same uid
     KeyOwner owner{};
+    uint32_t retention{};         // how many manifest generations the owner wants kept (kMinRetention..kMaxRetention)
 };
-// Records the vault (no keys, no tree, no engine) and publishes it to the gate. Invalid for a bad field, Rejected
-// kVaultUidTaken when this node has a vault with that uid already.
+// Records the vault (no keys, no tree, no engine) and publishes it to the gate; it keeps the smaller of the owner's
+// retention and this node's ceiling. Invalid for a bad field, Rejected kVaultUidTaken when this node has a vault with
+// that uid already.
 Record create(const Create& request);
 
 struct PutObject {
@@ -77,7 +92,7 @@ struct PutObject {
 enum class PutOutcome { Stored, AlreadyHeld };
 // Receives an object's ciphertext from `ciphertext` (exactly `size` bytes), checks size and hash, and stores it staged
 // (no generation yet). The same object again (id, seq, size and hash) is AlreadyHeld and reads nothing; the id with
-// anything else is kObjectConflict: an object never changes.
+// anything else is kObjectConflict: an object never changes. kBusy, reading nothing, while a dump runs.
 PutOutcome putObject(uint32_t vaultId, std::string_view callerNodeId, const PutObject& object,
                      std::istream& ciphertext);
 
@@ -88,9 +103,11 @@ struct CommitGeneration {
     std::string hash{};                         // BLAKE2b-256 of the encrypted manifest
     std::vector<ObjectId> introduces{};         // staged objects that become part of it
 };
-// Accepted only if it follows the head: generation 1 with no parent on an empty vault, else head + 1 stating the
-// head's hash. GenerationRefused otherwise; kObjectsNotStaged when an object it introduces is not staged here; size
-// and hash checked as for objects. Returns the generation as stored.
+// Accepted only if it follows the head: on a vault with none yet, any number (the owner keeps one numbering for every
+// node; a first generation past 1 may state a parent, recorded unverified), else head + 1 stating the head's hash.
+// GenerationRefused otherwise; kObjectsNotStaged when an object it introduces is not staged here; size and hash
+// checked as for objects; kBusy while a dump runs. Once it is recorded, the generations older than the newest
+// `retention.effective` go (rows and files; never an object). Returns the generation as stored.
 Generation commitGeneration(uint32_t vaultId, std::string_view callerNodeId, const CommitGeneration& request,
                             std::istream& manifest);
 
@@ -101,6 +118,54 @@ struct DeletionResult {
 // The owner's deletion instruction: the named objects go (rows, then bytes), whatever generation introduced them.
 // Nothing else on this node deletes an opaque vault's objects.
 DeletionResult applyDeletion(uint32_t vaultId, std::string_view callerNodeId, const std::vector<ObjectId>& ids);
+
+// The owner's retention instruction: keep `keep` manifest generations (kMinRetention..kMaxRetention). Records it and
+// the effective number (the smaller of it and this node's ceiling), prunes what is now older, and returns both. kBusy
+// while a dump runs.
+Retention setRetention(uint32_t vaultId, std::string_view callerNodeId, uint32_t keep);
+
+// ---- the key owner's reads (its recovery): refused unless `callerNodeId` is the recorded key owner
+//
+// A whole object or generation, or a range of it, into `sink`: `begin` (optional) once with what is sent, then `write`
+// with every piece in order. ops::NotFound when it is not held here (never was, deleted or pruned);
+// kRangeNotSatisfiable when the range starts past the end (a range ending past it is cut at the end); kBytesDamaged
+// when the held file's size is not the recorded one (nothing sent). The bytes are not hashed here: the owner checks
+// them. A sink that throws ends the read.
+
+struct ByteRange {
+    uint64_t offset{};
+    std::optional<uint64_t> length{};   // nullopt: to the end
+};
+struct ReadStart {
+    uint64_t size{};       // the whole object's or generation's size
+    std::string hash{};    // its recorded BLAKE2b-256
+    uint64_t offset{};
+    uint64_t length{};     // what `write` delivers
+};
+struct ReadSink {
+    std::function<void(const ReadStart&)> begin;
+    std::function<void(std::span<const uint8_t>)> write;
+};
+ReadStart readObject(uint32_t vaultId, std::string_view callerNodeId, const ObjectId& id,
+                     const std::optional<ByteRange>& range, const ReadSink& sink);
+ReadStart readGeneration(uint32_t vaultId, std::string_view callerNodeId, uint64_t generation,
+                         const std::optional<ByteRange>& range, const ReadSink& sink);
+
+// The objects, by sequence number then id, a page at a time: at most `limit` (1..kMaxObjectPage) after `after`
+// (nullopt: from the first). `next` is where the following page starts; nullopt when this one is the last.
+inline constexpr uint32_t kMaxObjectPage = 10000;
+struct ObjectCursor {
+    uint64_t seq{};
+    ObjectId id{};
+};
+struct ObjectPage {
+    std::vector<Object> objects{};
+    std::optional<ObjectCursor> next{};
+};
+[[nodiscard]] ObjectPage listObjects(uint32_t vaultId, std::string_view callerNodeId,
+                                     const std::optional<ObjectCursor>& after, uint32_t limit);
+// The retained manifest generations, oldest first (the last is the head).
+[[nodiscard]] std::vector<Generation> listGenerations(uint32_t vaultId, std::string_view callerNodeId);
 
 // ---- read-outs
 
@@ -149,8 +214,8 @@ struct DumpResult {
     std::vector<ObjectId> damaged_objects{};
     std::vector<uint64_t> damaged_generations{};
 };
-// Streams the vault into `sink`. Writes of the vault wait while it runs (a dump is a consistent cut). NotFound when
-// `vaultId` is not an opaque vault.
+// Streams the vault into `sink`. It waits for a write in progress to be recorded; owner writes arriving while it runs
+// are refused with kBusy (a dump is a consistent cut). NotFound when `vaultId` is not an opaque vault.
 DumpResult dump(uint32_t vaultId, const DumpSink& sink);
 
 struct DumpIndex {
@@ -175,6 +240,9 @@ struct HostedTotals {
     uint64_t storage_bytes{};
 };
 [[nodiscard]] HostedTotals hostedTotals();
+
+// This node's ceiling on any opaque vault's retention (config.yaml vaults.opaque.max_retained_generations).
+[[nodiscard]] uint32_t retentionCeiling();
 
 // Where the bytes live (tests, the dump).
 [[nodiscard]] std::filesystem::path vaultDirectory(const Record& record);

@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'c1fa97e90e571ec5aa855f9b68723263ac8c2e8670c0a0e8108cc5900858964d'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b753af01e47c4391fa1d545be64cc7004ea74406e7bbca5cb0c9ce8e9902d48a'
+export const WS_MODELS_HASH = '8788c9ece2c3079ff077626645e2cc2092b0ec49ebb8e9ff1b8897a2a75b9bed'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1135,8 +1135,13 @@ export interface WsModels {
     object_count: number
     staged_count: number
     last_generation: WsModels['OpaqueVaultGeneration'] | null
+    retention: WsModels['OpaqueVaultRetention']
     created_at: number
   }
+  /**
+   * How many manifest generations of an opaque vault are kept (vault::opaque::Retention to_json).
+   */
+  'OpaqueVaultRetention': { owner: number; effective: number }
   /**
    * Filesystem operation queue and share upload figures, one vault or the system
    * (core/src/stats/model/OperationStats.cpp to_json).

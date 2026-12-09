@@ -1,9 +1,11 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
-// Opaque vaults (#553, part of #552; .claude/context/opaque-vaults.md, migration 184): a vault this node hosts as
-// ciphertext only, for a key owner elsewhere. The store (vault/opaque/Store.hpp): creation without keys, a tree or an
-// engine; objects checked byte for byte; manifest generations accepted only when they follow the head (replay, gap,
-// conflict refused with a typed error); deletion only on the owner's instruction; the read-outs; a dump readable
+// Opaque vaults (#553, #554, part of #552; .claude/context/opaque-vaults.md, migrations 184, 185): a vault this node
+// hosts as ciphertext only, for a key owner elsewhere. The store (vault/opaque/Store.hpp): creation without keys, a tree
+// or an engine; objects checked byte for byte; any first manifest generation, then only ones that follow the head
+// (replay, gap, conflict, stale refused with a typed error); retention (the smaller of the owner's number and this
+// node's ceiling) pruning generations, never objects; deletion only on the owner's instruction; the owner's reads and
+// listings; owner writes told to retry during a dump, and no transfer holding the vault; the read-outs; a dump readable
 // without this node that gives back every object and generation byte for byte. The gate (vault/opaque/Gate.hpp): every
 // surface answers with the one typed refusal, mapped the same way by ws, the CLI, HTTP and FUSE; the database backstop
 // refuses what a surface missed. And a scan: no name, path or key in any row or log line of the vault.
@@ -14,6 +16,7 @@
 #include "../helpers/ustar.hpp"
 
 #include "audit/Trail.hpp"
+#include "config/Registry.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/cloud/Storage.hpp"
 #include "db/query/mirror/Start.hpp"
@@ -67,8 +70,10 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <functional>
 #include <span>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <vector>
 
@@ -128,11 +133,50 @@ protected:
         std::string owner;   // the key owner's node id
     };
 
-    static Hosted host(const std::string& name = "Finance") {
+    static Hosted host(const std::string& name = "Finance", const uint32_t retention = 5) {
         const auto t = ovTag();
         const auto record = opq::create({.display_name = name + " " + t, .vault_uid = vl::keykit::newUid(),
-                                         .owner = {.node_id = "node-owner-" + t, .key_fingerprint = "fp-" + t}});
+                                         .owner = {.node_id = "node-owner-" + t, .key_fingerprint = "fp-" + t},
+                                         .retention = retention});
         return {record, record.owner.node_id};
+    }
+
+    // This node's retention ceiling (config.yaml vaults.opaque.max_retained_generations) for one test.
+    class Ceiling {
+    public:
+        explicit Ceiling(const uint32_t n) : saved_(config::Registry::get()) { set(n); }
+        ~Ceiling() { config::Registry::set(saved_); }
+        Ceiling(const Ceiling&) = delete;
+        Ceiling& operator=(const Ceiling&) = delete;
+        static void set(const uint32_t n) {
+            auto cfg = config::Registry::get();
+            cfg.vaults.opaque.max_retained_generations = n;
+            config::Registry::set(cfg);
+        }
+
+    private:
+        config::Config saved_;
+    };
+
+    // What an owner read sent.
+    struct Read {
+        opq::ReadStart start;
+        std::string bytes;
+        bool began{false};
+    };
+    template <class F>
+    static Read readInto(F&& read) {
+        Read r;
+        const opq::ReadSink sink{.begin = [&](const opq::ReadStart&) { r.began = true; },
+                                 .write = [&](std::span<const uint8_t> b) { r.bytes.append(b.begin(), b.end()); }};
+        r.start = read(sink);
+        return r;
+    }
+
+    static std::vector<uint64_t> numbers(const std::vector<opq::Generation>& generations) {
+        std::vector<uint64_t> out;
+        for (const auto& g : generations) out.push_back(g.generation);
+        return out;
     }
 
     static opq::PutOutcome put(const Hosted& v, const opq::ObjectId& id, const std::string& bytes, const uint64_t seq,
@@ -273,13 +317,15 @@ TEST_F(OpaqueVaultDbTest, AnOpaqueVaultHasNoKeysTreeEngineOrSync) {
 
     // The same vault uid twice, and bad fields.
     EXPECT_EQ(refusalCode([&] {
-                  (void)opq::create({.display_name = "again", .vault_uid = v.record.vault_uid, .owner = v.record.owner});
+                  (void)opq::create({.display_name = "again", .vault_uid = v.record.vault_uid, .owner = v.record.owner,
+                                     .retention = 5});
               }),
               opq::kVaultUidTaken);
-    EXPECT_THROW((void)opq::create({.display_name = "", .vault_uid = vl::keykit::newUid(), .owner = v.record.owner}),
+    EXPECT_THROW((void)opq::create({.display_name = "", .vault_uid = vl::keykit::newUid(), .owner = v.record.owner,
+                                    .retention = 5}),
                  ops::Invalid);
     EXPECT_THROW((void)opq::create({.display_name = "x", .vault_uid = vl::keykit::newUid(),
-                                    .owner = {.node_id = "has space", .key_fingerprint = "fp"}}),
+                                    .owner = {.node_id = "has space", .key_fingerprint = "fp"}, .retention = 5}),
                  ops::Invalid);
     EXPECT_THROW((void)opq::readout(v.record.vault_id + 1000), ops::NotFound);
 }
@@ -335,10 +381,8 @@ TEST_F(OpaqueVaultDbTest, AGenerationIsAcceptedOnlyWhenItFollowsTheHead) {
     ASSERT_EQ(put(v, c, cipher(300, 12), 3), opq::PutOutcome::Stored);
     const auto m1 = cipher(5000, 20), m1b = cipher(5000, 21), m2 = cipher(6000, 22), m3 = cipher(10, 23);
 
-    // An empty vault takes generation 1 only.
-    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 2, blake(m1), m2); }), Reason::OutOfOrder);
+    // Generation 1 never states a parent; nothing is accepted past a refusal.
     EXPECT_THROW((void)commit(v, 1, blake(m1), m1), ops::Invalid) << "generation 1 follows nothing";
-    EXPECT_THROW((void)commit(v, 2, std::nullopt, m2), ops::Invalid) << "a later one states its parent";
     EXPECT_THROW((void)commit(v, 1, std::nullopt, m1, {a, a}), ops::Invalid);
     EXPECT_EQ(refusalCode([&] { (void)commit(v, 1, std::nullopt, m1, {vl::keykit::newUid()}); }),
               opq::kObjectsNotStaged);
@@ -374,6 +418,7 @@ TEST_F(OpaqueVaultDbTest, AGenerationIsAcceptedOnlyWhenItFollowsTheHead) {
     }
     EXPECT_EQ(generationRefusal([&] { (void)commit(v, 1, std::nullopt, m1b); }), Reason::Conflict);
     EXPECT_EQ(generationRefusal([&] { (void)commit(v, 2, blake(m1b), m2); }), Reason::Conflict) << "another parent";
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 2, std::nullopt, m2); }), Reason::Conflict) << "no parent";
     EXPECT_EQ(generationRefusal([&] { (void)commit(v, 3, blake(m2), m3); }), Reason::OutOfOrder) << "a gap";
     EXPECT_EQ(fileBytes(opq::manifestPath(v.record, 1)), m1) << "the head's bytes untouched";
     EXPECT_FALSE(stdfs::exists(opq::manifestPath(v.record, 2)));
@@ -389,6 +434,365 @@ TEST_F(OpaqueVaultDbTest, AGenerationIsAcceptedOnlyWhenItFollowsTheHead) {
     const auto g3 = commit(v, 3, blake(m2), m3);
     EXPECT_EQ(g3.generation, 3u);
     EXPECT_EQ(opq::generations(v.record.vault_id).size(), 3u) << "every generation kept";
+}
+
+TEST_F(OpaqueVaultDbTest, TheFirstGenerationMayBeAnyNumberThenOnlyTheNextFollows) {
+    // The owner keeps one numbering for every node: a node that joins late starts wherever the owner is.
+    const auto v = host("Late");
+    const auto a = vl::keykit::newUid(), b = vl::keykit::newUid();
+    ASSERT_EQ(put(v, a, cipher(300, 80), 7), opq::PutOutcome::Stored);
+    ASSERT_EQ(put(v, b, cipher(300, 81), 8), opq::PutOutcome::Stored);
+    const auto m41 = cipher(800, 82), m42 = cipher(810, 83), m43 = cipher(820, 84);
+    const auto unseen = blake("generation 40, which this node never held");
+
+    const auto g41 = commit(v, 41, unseen, m41, {a});
+    EXPECT_EQ(g41.generation, 41u);
+    EXPECT_EQ(g41.parent_hash, unseen) << "a first generation's parent is recorded as stated, unverified";
+    EXPECT_EQ(opq::record(v.record.vault_id).head, 41u);
+    EXPECT_EQ(db::query::vault::Opaque::object(v.record.vault_id, a)->generation, 41u);
+
+    // After it, only head + 1 naming the head's hash.
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 43, blake(m42), m43); }), Reason::OutOfOrder) << "a gap";
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 42, unseen, m42); }), Reason::Conflict) << "another parent";
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 42, std::nullopt, m42); }), Reason::Conflict) << "no parent";
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 41, unseen, m41); }), Reason::Replay);
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 40, std::nullopt, cipher(10, 85)); }), Reason::Stale)
+        << "older than the first generation held";
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 1, std::nullopt, cipher(10, 86)); }), Reason::Stale);
+    try {
+        (void)commit(v, 30, std::nullopt, cipher(10, 87));
+        ADD_FAILURE() << "a stale generation was accepted";
+    } catch (const opq::GenerationRefused& e) {
+        EXPECT_EQ(opq::to_string(e.reason), "stale");
+        EXPECT_EQ(e.head, 41u);
+        EXPECT_EQ(e.head_hash, blake(m41)) << "the sender re-reads from here";
+    }
+    EXPECT_EQ(commit(v, 42, blake(m41), m42, {b}).generation, 42u);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{41, 42}));
+
+    // A first generation may also state no parent; generation 1 never states one.
+    const auto w = host("Late too");
+    EXPECT_EQ(commit(w, 9, std::nullopt, cipher(64, 88)).parent_hash, std::nullopt);
+    const auto x = host("From one");
+    EXPECT_THROW((void)commit(x, 1, unseen, cipher(64, 89)), ops::Invalid);
+    EXPECT_FALSE(opq::record(x.record.vault_id).head);
+
+    // The database holds the same line (migration 185): generation 1 never has a parent, a later one may lack one, and
+    // an object's generation is plain data (no row it must point at).
+    const auto xid = std::to_string(x.record.vault_id);
+    const auto row = [&](const std::string& generation, const std::string& parentSql) {
+        return "INSERT INTO opaque_manifest_generation (vault_id, generation, parent_hash, ciphertext_hash, size_bytes) "
+               "VALUES (" + xid + ", " + generation + ", " + parentSql + ", '" + blake(generation) + "', 1)";
+    };
+    EXPECT_THROW(sql(row("1", "'" + unseen + "'")), std::exception);
+    EXPECT_NO_THROW(sql(row("5", "NULL")));
+    EXPECT_NO_THROW(sql(row("6", "'" + unseen + "'")));
+    EXPECT_NO_THROW(sql("INSERT INTO opaque_object (vault_id, object_id, seq, size_bytes, ciphertext_hash, generation) "
+                        "VALUES (" + xid + ", '" + vh::crypto::id::toUuid(vl::keykit::newUid()) + "'::uuid, 1, 0, '" +
+                        blake("") + "', 99)"));
+}
+
+TEST_F(OpaqueVaultDbTest, RetentionKeepsTheSmallerNumberAndPruningNeverTouchesAnObject) {
+    const Ceiling ceiling(3);
+    EXPECT_EQ(opq::retentionCeiling(), 3u);
+    const auto v = host("Retained", 4);
+    EXPECT_EQ(v.record.retention.owner, 4u);
+    EXPECT_EQ(v.record.retention.effective, 3u) << "the smaller of the owner's number and this node's ceiling";
+    EXPECT_THROW((void)host("None kept", 0), ops::Invalid);
+    EXPECT_THROW((void)host("Too many", opq::kMaxRetention + 1), ops::Invalid);
+
+    std::map<uint64_t, opq::ObjectId> introduced;
+    std::map<uint64_t, std::string> manifests;
+    std::optional<std::string> parent = blake("generation 9, before this node");
+    for (uint64_t g = 10; g <= 15; ++g) {
+        introduced[g] = vl::keykit::newUid();
+        ASSERT_EQ(put(v, introduced[g], cipher(500 + g, 90 + static_cast<unsigned>(g)), g), opq::PutOutcome::Stored);
+        manifests[g] = cipher(700 + g, 110 + static_cast<unsigned>(g));
+        (void)commit(v, g, parent, manifests[g], {introduced[g]});
+        parent = blake(manifests[g]);
+    }
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{13, 14, 15}));
+    for (uint64_t g = 10; g <= 15; ++g)
+        EXPECT_EQ(stdfs::exists(opq::manifestPath(v.record, g)), g >= 13) << "manifest file of generation " << g;
+    // Every object stays, rows and bytes, its introducing generation kept as plain data.
+    const auto objects = opq::objects(v.record.vault_id);
+    ASSERT_EQ(objects.size(), 6u);
+    for (const auto& [g, id] : introduced) {
+        const auto held = db::query::vault::Opaque::object(v.record.vault_id, id);
+        ASSERT_TRUE(held) << g;
+        EXPECT_EQ(held->generation, g);
+        EXPECT_TRUE(stdfs::exists(opq::objectPath(v.record, id))) << g;
+    }
+    const auto r = opq::readout(v.record.vault_id);
+    EXPECT_EQ(r.retention.owner, 4u);
+    EXPECT_EQ(r.retention.effective, 3u);
+    EXPECT_EQ(r.last_generation->generation, 15u);
+    EXPECT_EQ(json(r).at("retention"), (json{{"owner", 4}, {"effective", 3}}));
+
+    // A pruned number is stale; a retained one resent is a replay.
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 11, blake(manifests[10]), manifests[11]); }), Reason::Stale);
+    EXPECT_EQ(generationRefusal([&] { (void)commit(v, 14, blake(manifests[13]), manifests[14]); }), Reason::Replay);
+
+    // The dump holds the retained generations and every object, and reads back without this node.
+    const auto dumped = dumpOf(v.record.vault_id);
+    EXPECT_TRUE(dumped.result.damaged_objects.empty());
+    EXPECT_TRUE(dumped.result.damaged_generations.empty());
+    const auto index = opq::readDump(extracted(dumped));
+    EXPECT_EQ(numbers(index.generations), (std::vector<uint64_t>{13, 14, 15}));
+    ASSERT_EQ(index.objects.size(), 6u);
+    for (const auto& o : index.objects) EXPECT_TRUE(o.generation && *o.generation >= 10 && *o.generation <= 15);
+    EXPECT_EQ(index.head, 15u);
+
+    // The owner changes its number: the effective one follows, capped, and what is now older goes at once.
+    EXPECT_EQ(refusalCode([&] { (void)opq::setRetention(v.record.vault_id, "node-someone-else", 1); }),
+              opq::kOwnerMismatch);
+    EXPECT_THROW((void)opq::setRetention(v.record.vault_id, v.owner, 0), ops::Invalid);
+    EXPECT_THROW((void)opq::setRetention(v.record.vault_id, v.owner, opq::kMaxRetention + 1), ops::Invalid);
+    auto kept = opq::setRetention(v.record.vault_id, v.owner, 10);
+    EXPECT_EQ(kept.owner, 10u);
+    EXPECT_EQ(kept.effective, 3u);
+    kept = opq::setRetention(v.record.vault_id, v.owner, 1);
+    EXPECT_EQ(kept.effective, 1u);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{15}));
+    EXPECT_FALSE(stdfs::exists(opq::manifestPath(v.record, 14)));
+    EXPECT_TRUE(stdfs::exists(opq::manifestPath(v.record, 15)));
+    EXPECT_EQ(opq::objects(v.record.vault_id).size(), 6u) << "objects are never pruned";
+
+    // This node's ceiling is applied again at every commit: raised, the owner's number counts.
+    (void)opq::setRetention(v.record.vault_id, v.owner, 4);
+    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 3u);
+    Ceiling::set(6);
+    const auto m16 = cipher(900, 130);
+    (void)commit(v, 16, blake(manifests[15]), m16);
+    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 4u);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{15, 16})) << "pruned stays pruned";
+    Ceiling::set(1);
+    (void)commit(v, 17, blake(m16), cipher(900, 131));
+    EXPECT_EQ(opq::record(v.record.vault_id).retention.effective, 1u);
+    EXPECT_EQ(numbers(opq::generations(v.record.vault_id)), (std::vector<uint64_t>{17}));
+
+    // An object of a pruned generation is still the owner's to delete.
+    const auto gone = opq::applyDeletion(v.record.vault_id, v.owner, {introduced[10]});
+    EXPECT_EQ(gone.deleted, std::vector<opq::ObjectId>{introduced[10]});
+    EXPECT_EQ(opq::objects(v.record.vault_id).size(), 5u);
+    EXPECT_TRUE(stdfs::is_empty(opq::vaultDirectory(v.record) / ".staging"));
+}
+
+// ---- the key owner's reads ---------------------------------------------------------------------------------------------
+
+TEST_F(OpaqueVaultDbTest, TheKeyOwnerReadsItsObjectsAndGenerationsWholeOrRanged) {
+    const auto v = host("Reads");
+    const auto a = vl::keykit::newUid(), staged = vl::keykit::newUid();
+    const auto bytes = cipher(200000, 140), m1 = cipher(5000, 141), lone = cipher(10, 142);
+    ASSERT_EQ(put(v, a, bytes, 1), opq::PutOutcome::Stored);
+    ASSERT_EQ(put(v, staged, lone, 2), opq::PutOutcome::Stored);
+    (void)commit(v, 1, std::nullopt, m1, {a});
+    const auto vid = v.record.vault_id;
+
+    const auto object = [&](const opq::ObjectId& id, const std::optional<opq::ByteRange>& range,
+                            const std::string& caller = {}) {
+        return readInto([&](const opq::ReadSink& sink) {
+            return opq::readObject(vid, caller.empty() ? v.owner : caller, id, range, sink);
+        });
+    };
+    const auto generation = [&](const uint64_t g, const std::optional<opq::ByteRange>& range) {
+        return readInto([&](const opq::ReadSink& sink) { return opq::readGeneration(vid, v.owner, g, range, sink); });
+    };
+
+    auto r = object(a, std::nullopt);
+    EXPECT_TRUE(r.began);
+    EXPECT_EQ(r.bytes, bytes) << "whole";
+    EXPECT_EQ(r.start.size, bytes.size());
+    EXPECT_EQ(r.start.hash, blake(bytes));
+    EXPECT_EQ(r.start.offset, 0u);
+    EXPECT_EQ(r.start.length, bytes.size());
+    r = object(a, opq::ByteRange{.offset = 70000, .length = 100});
+    EXPECT_EQ(r.bytes, bytes.substr(70000, 100));
+    EXPECT_EQ(r.start.length, 100u);
+    EXPECT_EQ(r.start.size, bytes.size());
+    EXPECT_EQ(object(a, opq::ByteRange{.offset = 199990}).bytes, bytes.substr(199990)) << "to the end";
+    r = object(a, opq::ByteRange{.offset = 199990, .length = 100});
+    EXPECT_EQ(r.bytes, bytes.substr(199990)) << "cut at the end";
+    EXPECT_EQ(r.start.length, 10u);
+    EXPECT_TRUE(object(a, opq::ByteRange{.offset = 200000}).bytes.empty());
+    EXPECT_EQ(refusalCode([&] { (void)object(a, opq::ByteRange{.offset = 200001}); }), opq::kRangeNotSatisfiable);
+    EXPECT_EQ(object(staged, std::nullopt).bytes, lone) << "a staged object is the owner's too";
+
+    EXPECT_EQ(generation(1, std::nullopt).bytes, m1);
+    EXPECT_EQ(generation(1, opq::ByteRange{.offset = 4000, .length = 5}).bytes, m1.substr(4000, 5));
+    EXPECT_THROW((void)generation(2, std::nullopt), ops::NotFound);
+    EXPECT_THROW((void)object(vl::keykit::newUid(), std::nullopt), ops::NotFound);
+
+    // Anyone but the key owner: refused, nothing sent.
+    bool began = false;
+    const opq::ReadSink watch{.begin = [&](const opq::ReadStart&) { began = true; },
+                              .write = [&](std::span<const uint8_t>) { began = true; }};
+    EXPECT_EQ(refusalCode([&] { (void)opq::readObject(vid, "node-someone-else", a, std::nullopt, watch); }),
+              opq::kOwnerMismatch);
+    EXPECT_EQ(refusalCode([&] { (void)opq::readGeneration(vid, "node-someone-else", 1, std::nullopt, watch); }),
+              opq::kOwnerMismatch);
+    EXPECT_EQ(refusalCode([&] { (void)opq::listObjects(vid, "node-someone-else", std::nullopt, 10); }),
+              opq::kOwnerMismatch);
+    EXPECT_EQ(refusalCode([&] { (void)opq::listGenerations(vid, "node-someone-else"); }), opq::kOwnerMismatch);
+    EXPECT_FALSE(began);
+
+    // Held bytes that no longer have the recorded size: refused before anything is sent.
+    {
+        const auto victim = opq::objectPath(v.record, staged);
+        stdfs::remove(victim);
+        std::ofstream(victim, std::ios::binary) << "short";
+    }
+    EXPECT_EQ(refusalCode([&] { (void)opq::readObject(vid, v.owner, staged, std::nullopt, watch); }),
+              opq::kBytesDamaged);
+    EXPECT_FALSE(began);
+
+    // The listing, a page at a time, by sequence number then id.
+    for (uint64_t seq = 3; seq <= 9; ++seq)
+        ASSERT_EQ(put(v, vl::keykit::newUid(), cipher(16, 150 + static_cast<unsigned>(seq)), seq),
+                  opq::PutOutcome::Stored);
+    ASSERT_EQ(put(v, vl::keykit::newUid(), cipher(16, 170), 9), opq::PutOutcome::Stored) << "seq need not be unique";
+    const auto all = opq::objects(vid);
+    ASSERT_EQ(all.size(), 10u);
+    std::vector<opq::Object> paged;
+    std::optional<opq::ObjectCursor> after;
+    int pages = 0;
+    do {
+        const auto page = opq::listObjects(vid, v.owner, after, 3);
+        EXPECT_LE(page.objects.size(), 3u);
+        paged.insert(paged.end(), page.objects.begin(), page.objects.end());
+        after = page.next;
+        ASSERT_LT(++pages, 10);
+    } while (after);
+    ASSERT_EQ(paged.size(), all.size());
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        EXPECT_EQ(paged[i].id, all[i].id) << i;
+        EXPECT_EQ(paged[i].seq, all[i].seq);
+        EXPECT_EQ(paged[i].size, all[i].size);
+        EXPECT_EQ(paged[i].hash, all[i].hash);
+    }
+    EXPECT_EQ(pages, 4);
+    const auto exact = opq::listObjects(vid, v.owner, std::nullopt, 10);
+    ASSERT_TRUE(exact.next) << "a full page says more may follow";
+    const auto beyond = opq::listObjects(vid, v.owner, exact.next, 10);
+    EXPECT_TRUE(beyond.objects.empty());
+    EXPECT_FALSE(beyond.next);
+    EXPECT_THROW((void)opq::listObjects(vid, v.owner, std::nullopt, 0), ops::Invalid);
+    EXPECT_THROW((void)opq::listObjects(vid, v.owner, std::nullopt, opq::kMaxObjectPage + 1), ops::Invalid);
+    EXPECT_EQ(numbers(opq::listGenerations(vid, v.owner)), std::vector<uint64_t>{1});
+}
+
+// ---- concurrency: dumps and transfers ----------------------------------------------------------------------------------
+
+// A stream that runs `hook` when its bytes are first asked for, then gives them: the test's seam for "while the
+// transfer is under way".
+class HookedBuffer : public std::streambuf {
+public:
+    HookedBuffer(std::string bytes, std::function<void()> hook) : bytes_(std::move(bytes)), hook_(std::move(hook)) {}
+
+protected:
+    int_type underflow() override {
+        if (gptr() && gptr() < egptr()) return traits_type::to_int_type(*gptr());
+        if (served_) return traits_type::eof();
+        served_ = true;
+        if (hook_) hook_();
+        setg(bytes_.data(), bytes_.data(), bytes_.data() + bytes_.size());
+        return bytes_.empty() ? traits_type::eof() : traits_type::to_int_type(*gptr());
+    }
+
+private:
+    std::string bytes_;
+    std::function<void()> hook_;
+    bool served_{false};
+};
+
+TEST_F(OpaqueVaultDbTest, AnOwnerWriteDuringADumpIsToldToRetryAndATransferHoldsNothing) {
+    const auto v = host("Busy");
+    const auto vid = v.record.vault_id;
+    const auto a = vl::keykit::newUid(), b = vl::keykit::newUid();
+    const auto bytesA = cipher(3000, 180), bytesB = cipher(2000, 181), m1 = cipher(400, 182), m2 = cipher(410, 183);
+    ASSERT_EQ(put(v, a, bytesA, 1), opq::PutOutcome::Stored);
+    (void)commit(v, 1, std::nullopt, m1, {a});
+
+    // The dump's sink is the hook: every owner write made while the dump holds the vault is refused, at once.
+    std::map<std::string, std::string> during;
+    std::streampos unread = -1;
+    std::string readDuring;
+    bool asked = false;
+    const auto dumped = collect([&](const opq::DumpSink& sink) {
+        return opq::dump(vid, {.begin = sink.begin, .write = [&](std::span<const uint8_t> piece) {
+            if (!asked) {
+                asked = true;
+                std::istringstream in(bytesB);
+                during["put"] = refusalCode([&] {
+                    (void)opq::putObject(vid, v.owner, {.id = b, .seq = 2, .size = bytesB.size(), .hash = blake(bytesB)},
+                                         in);
+                });
+                unread = in.tellg();
+                during["commit"] = refusalCode([&] { (void)commit(v, 2, blake(m1), m2); });
+                during["delete"] = refusalCode([&] { (void)opq::applyDeletion(vid, v.owner, {a}); });
+                during["retention"] = refusalCode([&] { (void)opq::setRetention(vid, v.owner, 2); });
+                during["stranger"] = refusalCode([&] { (void)opq::applyDeletion(vid, "node-someone-else", {a}); });
+                readDuring = readInto([&](const opq::ReadSink& s) {
+                    return opq::readObject(vid, v.owner, a, std::nullopt, s);
+                }).bytes;
+            }
+            sink.write(piece);
+        }});
+    });
+    EXPECT_TRUE(asked);
+    for (const auto* write : {"put", "commit", "delete", "retention"}) EXPECT_EQ(during[write], opq::kBusy) << write;
+    EXPECT_EQ(during["stranger"], opq::kOwnerMismatch) << "who asks is checked first";
+    EXPECT_EQ(unread, std::streampos(0)) << "a refused put reads nothing";
+    EXPECT_EQ(readDuring, bytesA) << "the owner's reads never wait";
+    EXPECT_EQ(dumped.result.objects, 1u);
+    EXPECT_FALSE(db::query::vault::Opaque::object(vid, b));
+    EXPECT_EQ(opq::record(vid).head, 1u);
+    EXPECT_EQ(opq::objects(vid).size(), 1u);
+    EXPECT_EQ(opq::record(vid).retention.owner, 5u);
+
+    // Once it has ended, the same writes go through.
+    EXPECT_EQ(put(v, b, bytesB, 2), opq::PutOutcome::Stored);
+
+    // While an object's bytes are still arriving the vault is not held: a dump runs to its end and another object and
+    // a generation are recorded meanwhile, then the first one is published too.
+    const auto c = vl::keykit::newUid(), d = vl::keykit::newUid();
+    const auto bytesC = cipher(90000, 184), bytesD = cipher(100, 185);
+    bool hooked = false;
+    HookedBuffer buffer(bytesC, [&] {
+        hooked = true;
+        EXPECT_EQ(dumpOf(vid).result.objects, 2u);
+        EXPECT_EQ(put(v, d, bytesD, 4), opq::PutOutcome::Stored);
+        EXPECT_EQ(commit(v, 2, blake(m1), m2, {b}).generation, 2u);
+    });
+    std::istream in(&buffer);
+    EXPECT_EQ(opq::putObject(vid, v.owner, {.id = c, .seq = 3, .size = bytesC.size(), .hash = blake(bytesC)}, in),
+              opq::PutOutcome::Stored);
+    EXPECT_TRUE(hooked);
+    EXPECT_EQ(fileBytes(opq::objectPath(v.record, c)), bytesC);
+    EXPECT_EQ(opq::objects(vid).size(), 4u);
+
+    // The same object sent twice at once: the second publish finds it held and answers AlreadyHeld.
+    const auto e = vl::keykit::newUid();
+    const auto bytesE = cipher(500, 186);
+    HookedBuffer twice(bytesE, [&] { EXPECT_EQ(put(v, e, bytesE, 5), opq::PutOutcome::Stored); });
+    std::istream again(&twice);
+    EXPECT_EQ(opq::putObject(vid, v.owner, {.id = e, .seq = 5, .size = bytesE.size(), .hash = blake(bytesE)}, again),
+              opq::PutOutcome::AlreadyHeld);
+    EXPECT_TRUE(stdfs::is_empty(opq::vaultDirectory(v.record) / ".staging")) << "nothing left in staging";
+
+    // A generation whose manifest is still arriving when another takes the head is refused at its publish step.
+    const auto m3 = cipher(420, 187);
+    HookedBuffer late(m3, [&] { (void)commit(v, 3, blake(m2), cipher(430, 188)); });
+    std::istream manifest(&late);
+    EXPECT_EQ(generationRefusal([&] {
+                  (void)opq::commitGeneration(vid, v.owner,
+                                              {.generation = 3, .parent_hash = blake(m2), .size = m3.size(),
+                                               .hash = blake(m3)},
+                                              manifest);
+              }),
+              Reason::Conflict);
+    EXPECT_EQ(fileBytes(opq::manifestPath(v.record, 3)), cipher(430, 188)) << "the head's bytes untouched";
+    EXPECT_TRUE(stdfs::is_empty(opq::vaultDirectory(v.record) / ".staging"));
 }
 
 // ---- deletion and retention ---------------------------------------------------------------------------------------------
@@ -721,6 +1125,14 @@ TEST_F(OpaqueVaultDbTest, NoNamePathOrKeyAppearsInAnyRowOrLogLineOfTheVault) {
     ASSERT_EQ(put(v, b, cipher(1024, 71), 2), opq::PutOutcome::Stored);
     (void)commit(v, 1, std::nullopt, cipher(512, 72), {a, b});
     (void)generationRefusal([&] { (void)commit(v, 3, blake(cipher(1, 1)), cipher(16, 73)); });
+    (void)commit(v, 2, blake(cipher(512, 72)), cipher(512, 74));
+    (void)opq::setRetention(v.record.vault_id, v.owner, 1);   // prunes generation 1
+    (void)readInto([&](const opq::ReadSink& s) { return opq::readObject(v.record.vault_id, v.owner, a, std::nullopt, s); });
+    (void)readInto([&](const opq::ReadSink& s) {
+        return opq::readGeneration(v.record.vault_id, v.owner, 2, opq::ByteRange{.offset = 1, .length = 8}, s);
+    });
+    (void)opq::listObjects(v.record.vault_id, v.owner, std::nullopt, 1);
+    (void)opq::listGenerations(v.record.vault_id, v.owner);
     (void)opq::applyDeletion(v.record.vault_id, v.owner, {b});
     (void)collect([&](const opq::DumpSink& sink) { return ops::opaque_vaults::dump(superUser, v.record.vault_id, sink); });
     (void)audit::Trail::instance()->flushNow();

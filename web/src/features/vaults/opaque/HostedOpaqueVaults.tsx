@@ -6,7 +6,7 @@ import { formatBytes, formatDate } from '@/lib/format'
 import { useWs } from '@/lib/query'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { OPAQUE_COPY as C } from './copy'
-import { dumpCommand, generationText, objectsText, sortVaults, type OpaqueVault } from './model'
+import { dumpCommand, generationText, objectsText, retentionText, sortVaults, type OpaqueVault } from './model'
 
 // Opaque vaults hosted here (#553): read-outs only, for super admins (the server refuses anyone else). They are in no
 // other vault list and nothing links into them: no files, shares, keys, sync or settings exist for one. Hidden when
@@ -29,6 +29,7 @@ const OpaqueRow = ({ v }: { v: OpaqueVault }) => (
       <Fact label={C.storage}>{formatBytes(v.storage_bytes)}</Fact>
       <Fact label={C.objects}>{objectsText(v)}</Fact>
       <Fact label={C.lastGeneration}>{generationText(v)}</Fact>
+      <Fact label={C.generationsKept}>{retentionText(v)}</Fact>
       <Fact label={C.keyOwner}>
         <span className="font-mono text-xs" title={v.key_owner.node_id}>{C.node(v.key_owner.node_id)}</span>
       </Fact>

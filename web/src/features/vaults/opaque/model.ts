@@ -19,6 +19,9 @@ export const generationText = (vault: Pick<OpaqueVault, 'last_generation'>) =>
     ? C.generation(vault.last_generation.generation, formatDateTime(vault.last_generation.received_at))
     : C.noGeneration
 
+export const retentionText = (vault: Pick<OpaqueVault, 'retention'>) =>
+  C.retention(vault.retention.effective, vault.retention.owner)
+
 // Listed by display name, then number (names are the owner's and need not be unique).
 export const sortVaults = (rows: readonly OpaqueVault[]): OpaqueVault[] =>
   [...rows].sort((a, b) => a.display_name.localeCompare(b.display_name) || a.vault_id - b.vault_id)

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-// What an opaque vault holds (migration 184; vault/opaque/Gate.hpp, Store.hpp). Nothing here is a name, a path or key
+// What an opaque vault holds (migrations 184, 185; vault/opaque/Gate.hpp, Store.hpp). Nothing here is a name, a path or key
 // material: object ids are the owner's opaque 16-byte ids, hashes are BLAKE2b-256 of ciphertext (lower-case hex).
 namespace vh::vault::opaque {
 
@@ -27,16 +27,26 @@ struct Object {
     uint64_t seq{};
     uint64_t size{};
     std::string hash{};                     // BLAKE2b-256 of the ciphertext
-    std::optional<uint64_t> generation{};   // the manifest generation that introduced it; nullopt while staged
+    // The manifest generation that introduced it, as plain data (it may since have been pruned); nullopt while staged.
+    std::optional<uint64_t> generation{};
     std::time_t stored_at{};
 };
 
 struct Generation {
     uint64_t generation{};
-    std::optional<std::string> parent_hash{};   // the generation it follows; nullopt for generation 1
+    // The hash of the generation it follows: nullopt for generation 1, and for the first generation this node held
+    // when the owner stated none (a first generation's parent is recorded as stated, unverified).
+    std::optional<std::string> parent_hash{};
     std::string hash{};                         // BLAKE2b-256 of the encrypted manifest
     uint64_t size{};
     std::time_t received_at{};
+};
+
+// How many manifest generations are kept: the number the key owner stated, and the one this node keeps, the smaller of
+// that and its own ceiling (config.yaml vaults.opaque.max_retained_generations) when it was last applied.
+struct Retention {
+    uint32_t owner{};
+    uint32_t effective{};
 };
 
 // The vault as this node records it.
@@ -47,6 +57,7 @@ struct Record {
     std::string backing_alias{};   // vault.mount_point: the directory under the backing root
     KeyOwner owner{};
     std::optional<uint64_t> head{};
+    Retention retention{};
     std::time_t created_at{};
 };
 
@@ -60,12 +71,14 @@ struct Readout {
     uint64_t object_count{};    // committed and staged
     uint64_t staged_count{};    // objects no generation names yet
     std::optional<Generation> last_generation{};
+    Retention retention{};
     std::time_t created_at{};
 };
 
 void to_json(nlohmann::json& j, const KeyOwner& owner);
 void to_json(nlohmann::json& j, const Object& object);
 void to_json(nlohmann::json& j, const Generation& generation);
+void to_json(nlohmann::json& j, const Retention& retention);
 void to_json(nlohmann::json& j, const Readout& readout);
 
 }

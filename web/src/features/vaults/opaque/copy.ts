@@ -14,12 +14,16 @@ export const OPAQUE_COPY = {
   keyOwner: 'Key owner',
   keyFingerprint: 'Key fingerprint',
   lastGeneration: 'Last generation',
+  generationsKept: 'Generations kept',
   vaultUid: 'Vault uid',
 
   objectCount: (objects: number, staged: number) =>
     staged > 0 ? `${objects} (${staged} not in a manifest generation yet)` : String(objects),
   noGeneration: 'None yet',
   generation: (n: number, when: string) => `${n}, received ${when}`,
+  // What this server keeps, and the key owner's number when this server's ceiling is lower.
+  retention: (effective: number, owner: number) =>
+    effective === owner ? String(effective) : `${effective} (key owner asks for ${owner})`,
   node: (id: string) => `Node ${id}`,
 } as const
 

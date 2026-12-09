@@ -17,10 +17,18 @@ std::vector<WsModel> opaqueVaultModels() {
     out.push_back(model("OpaqueVaultGeneration",
         "One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).",
         {uinteger("generation").desc("Numbered by the key owner from 1."),
-         str("parent_hash").nullable().desc("The hash of the generation it follows; null for generation 1."),
+         str("parent_hash").nullable().desc("The hash of the generation it follows; null for generation 1, and for "
+                                            "the first generation this server held when the owner stated none (a "
+                                            "first generation's parent is recorded unverified)."),
          str("hash").desc("BLAKE2b-256 of the encrypted manifest, lower-case hex."),
          uinteger("size").desc("Bytes."),
          integer("received_at").desc("When this server accepted it (epoch seconds).")}));
+
+    out.push_back(model("OpaqueVaultRetention",
+        "How many manifest generations of an opaque vault are kept (vault::opaque::Retention to_json).",
+        {uinteger("owner").min(1).max(1000).desc("The number the key owner stated."),
+         uinteger("effective").min(1).max(1000).desc("The number this server keeps: the smaller of the owner's and its own ceiling "
+                                    "(config.yaml vaults.opaque.max_retained_generations).")}));
 
     out.push_back(model("OpaqueVaultReadout",
         "Everything this server can say about an opaque vault it hosts (vault::opaque::Readout to_json).",
@@ -32,6 +40,7 @@ std::vector<WsModel> opaqueVaultModels() {
          uinteger("object_count").desc("Objects held, staged ones included."),
          uinteger("staged_count").desc("Objects no manifest generation names yet."),
          object("last_generation", "OpaqueVaultGeneration").nullable().desc("The head; null before the first."),
+         object("retention", "OpaqueVaultRetention"),
          integer("created_at").desc("When this server started hosting it (epoch seconds).")}));
 
     return out;

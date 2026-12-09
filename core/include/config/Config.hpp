@@ -386,6 +386,14 @@ struct VaultsReadGrantsConfig {
     std::string gateway_endpoint{};
 };
 
+// vaults.opaque.*: the opaque vaults this node hosts as ciphertext only, for a key owner elsewhere (#554,
+// vault/opaque/Store.hpp). Read from config.yaml, not the settings API.
+struct VaultsOpaqueConfig {
+    // 1..1000: the most manifest generations this node keeps of an opaque vault. The key owner states how many it wants
+    // kept; this node keeps the smaller of the two and prunes older generations (never objects) as new ones arrive.
+    uint32_t max_retained_generations = 5;  // @fact config:vaults.opaque.max_retained_generations
+};
+
 // vaults.* retention (#162). Durations are config duration strings ("30s", "5m", "12h", "90d", "2w"; util.hpp). A
 // window applies to vaults deleted after it changes: each deletion records its own purge and key-retention deadlines.
 struct VaultsConfig {
@@ -398,6 +406,7 @@ struct VaultsConfig {
     VaultsLayoutMigrationConfig layout_migration;
     VaultsRemoteAttachConfig remote_attach;
     VaultsReadGrantsConfig read_grants;
+    VaultsOpaqueConfig opaque;
 };
 
 enum class EmailProviderKind {
