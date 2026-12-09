@@ -382,6 +382,14 @@ std::optional<Opaque::Removed> Opaque::remove(pqxx::transaction_base& txn, const
     return out;
 }
 
+bool Opaque::rebind(pqxx::transaction_base& txn, const uint32_t vaultId, const std::string& ownerNodeId,
+                    const std::string& fingerprint, const uint32_t retention) {
+    return txn.exec("UPDATE opaque_vault SET owner_node_id = $2, owner_key_fingerprint = $3, retention_owner = $4, "
+                    "  closed_at = NULL WHERE vault_id = $1 AND closed_at IS NOT NULL",
+                    pqxx::params{vaultId, ownerNodeId, fingerprint, retention})
+               .affected_rows() > 0;
+}
+
 std::optional<bool> Opaque::lockClosed(pqxx::transaction_base& txn, const uint32_t vaultId) {
     const auto res = txn.exec("SELECT closed_at IS NOT NULL FROM opaque_vault WHERE vault_id = $1 FOR UPDATE",
                               pqxx::params{vaultId});

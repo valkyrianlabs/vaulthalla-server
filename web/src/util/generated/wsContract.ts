@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '064ac77dfe86abdd9efa3f92d2cc669d22298bf535e8ad158c68b77e4ecd6803'
+export const WS_CONTRACT_HASH = '0011e97b11bb4be0bca889239b5fb852936d99319b7340943d18126babac84da'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b9a57fdc42cbb732134680b46dc7904aab5394b04533c53febfe96560a796e5f'
+export const WS_MODELS_HASH = '12f941ffdf2ff89af4c2b4ecf839a8fda215144de94059b44c5456c049909db1'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3603,6 +3603,13 @@ export interface WsModels {
     history: 'not_included'
     claimed?: { objects: number; generations: number; bytes: number; links_settled: number }
     key_holder?: string
+    kept?: {
+      state: 'linked' | 'pending' | 'not_kept'
+      link: number | null
+      link_uid: string
+      reason: string | null
+      detail: string | null
+    }
   }
   /**
    * What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson
@@ -9025,6 +9032,28 @@ export interface WsContract {
     }
   }
   /**
+   * The claimant of an orphan, having restored the vault, keeps the copy as its own opaque copy: in the same
+   * claim it presents the claim tokens again with a fresh link uid, its attestation key fingerprint and the
+   * retention it asks for. This server checks the claim (live, the caller's), the tokens against the verifier
+   * (budgeted as a claim), the fingerprint against the caller's pinned keys and that the link uid was never
+   * answered unknown, then in one transaction pins the caller as the copy's key owner, opens the copy,
+   * settles the old link's ended row removed (reason rebound) and links the new one; the claim ends. Answers
+   * the row's state (linked) and the copy's head generation; asked again with the same uid, the same answer.
+   */
+  'peer.opaque.rebind': {
+    payload: { claim: string; link_uid: string; tokens: string[]; key_fingerprint: string; retention: number }
+    response: { state: string; generation: number }
+  }
+  /**
+   * The claimant asks what became of a re-bind whose answer it did not get: the state of this server's row
+   * for that link uid and caller (linked, or what it became since), or unknown, after which this server never
+   * takes a re-bind with that uid.
+   */
+  'peer.opaque.rebind.state': {
+    payload: { link_uid: string }
+    response: { state: string }
+  }
+  /**
    * The server that held an opaque copy tells its key owner its operator removed it: the owner's row ends
    * (host_removed), nothing is published to it any more, and a health finding says so. Answers the row's
    * state.
@@ -11689,6 +11718,7 @@ export interface WsContract {
       opaque_link?: string | null
       opaque_vault?: number | null
       opaque_orphan?: string | null
+      opaque_keep_copy?: boolean | null
       generation?: number | null
       kit?: object | null
       export?: WsModels['VaultKeyImportDocument'] | WsModels['VaultKeyImportDocument'][] | null
@@ -12231,6 +12261,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.objects',
   'peer.opaque.offer',
   'peer.opaque.orphans',
+  'peer.opaque.rebind',
+  'peer.opaque.rebind.state',
   'peer.opaque.removed',
   'peer.opaque.retention',
   'peer.opaque.verifier',

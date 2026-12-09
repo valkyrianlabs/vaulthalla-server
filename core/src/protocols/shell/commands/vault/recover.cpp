@@ -110,10 +110,11 @@ std::string text(const recover_ops::Result& r) {
                                o.value("head", 0));
         else if (source == "orphan" && o["orphan"].is_object())
             out += fmt::format("  source: orphaned opaque copy {} on linked server {} ({}), claimed over the link, "
-                               "manifest generation {} (the copy retains {} to {}); the copy stays there as it was\n",
+                               "manifest generation {} (the copy retains {} to {}){}\n",
                                o["orphan"].value("copy", 0), o["orphan"].value("peer_id", 0),
                                o["orphan"].value("peer", ""), o.value("generation", 0), o.value("oldest_retained", 0),
-                               o.value("head", 0));
+                               o.value("head", 0),
+                               o.contains("kept") ? "" : "; the copy stays there as it was");
         else
             out += fmt::format("  source: {} of the opaque copy{}, manifest generation {} (the copy retains {} to {})\n",
                                source == "dump" ? "a dump" : "the link",
@@ -127,6 +128,20 @@ std::string text(const recover_ops::Result& r) {
                                j["restored"].value("files", 0), j["restored"].value("empty_files", 0),
                                j["restored"].value("folders", 0), j["restored"].value("plaintext_bytes", 0));
         out += "  version history is not included in an opaque copy\n";
+        if (o.contains("kept") && o["kept"].is_object()) {
+            const auto& k = o["kept"];
+            const auto state = k.value("state", "");
+            if (state == "linked")
+                out += fmt::format("  kept: the copy on linked server {} is this vault's opaque copy now (link {}); the "
+                                   "next delivery sends only what changed\n",
+                                   o["orphan"].value("peer_id", 0), k.value("link", 0));
+            else if (state == "pending")
+                out += "  kept: not settled yet (" + k.value("detail", std::string("no answer")) +
+                       "); this server settles it with the holder once their link is up (vh mirror opaque list)\n";
+            else
+                out += "  not kept: " + k.value("detail", std::string("the holder did not take it")) +
+                       "; the vault is restored here, and the copy stays there as an orphan\n";
+        }
         if (o.contains("claimed"))
             out += fmt::format("  claimed: opaque vault {} ({} object(s), {} manifest generation(s), {} byte(s)) is no "
                                "longer held as an opaque copy\n",
@@ -307,6 +322,12 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
                                               "combined");
         req.opaque.emplace();
         if (fromCopy) req.opaque->link = *fromCopy;
+        if (hasFlag(call, "keep-copy")) {
+            if (!fromOrphan)
+                return invalid(std::string(ERR) + ": --keep-copy keeps an orphaned copy claimed over the link "
+                                                  "(--from-orphan)");
+            req.opaque->keep_copy = true;
+        }
         if (fromOrphan) {
             // <server>:<copy>, split at the last colon (a server's name may hold one; the copy is a number).
             const auto colon = fromOrphan->rfind(':');
@@ -349,6 +370,8 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
                 return invalid(std::string(ERR) + ": --generation is a manifest generation number (1 or more)");
             }
         }
+    } else if (hasFlag(call, "keep-copy")) {
+        return invalid(std::string(ERR) + ": --keep-copy keeps an orphaned copy claimed over the link (--from-orphan)");
     } else if (optVal(call, "generation")) {
         return invalid(std::string(ERR) + ": --generation chooses a generation of an opaque copy (--from-copy, "
                                           "--from-dump, --from-held, --from-orphan)");

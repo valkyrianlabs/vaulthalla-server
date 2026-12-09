@@ -237,6 +237,20 @@ verifiers: claim it in place there or ask for a dump), `opaque_copy_being_claime
 vh vault recover --from-orphan <server>:<copy> --kit <kit> [--export <export>] [--generation <n>] [--into <name>] [--dry-run]
 ```
 
+With `--keep-copy` the holding server stays the restored vault's opaque copy: once the vault is written, this server
+presents the claim token again in the same claim and the holding server re-binds the copy to it (it records this
+server as the copy's key owner, opens it and links it, in one step), and this server links it from the generation it
+restored and publishes to it from there, so the next delivery sends only what changed. The report's `kept` says
+`linked`, `pending` (the answer went missing: settled with the holder once the link is up) or `not_kept` with why; a
+failure at any point leaves the orphan as it was or the copy linked on both sides. Refused before anything is written
+for a salvage (`opaque_keep_copy_salvage`: offer the vault afresh instead), a `--generation` other than the head
+(`opaque_keep_copy_not_head`), an opaque copy of the vault with that server already here (`opaque_already_held`) and a
+holding server without it (`opaque_not_supported`).
+
+```bash
+vh vault recover --from-orphan <server>:<copy> --kit <kit> --keep-copy
+```
+
 The offline tool `vh-recovery` creates and maintains the kit on your own computer:
 
 ```bash
@@ -267,6 +281,7 @@ vh-recovery kit show kit.json
 | `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback). |
 | `--salvage` |  | `flag` |  | Versions that can't be proven: re-encrypt what their keys decrypt under a fresh key; never store the supplied keys. |
 | `--from-cloud` |  | `flag` |  | Instead of --kit or --export: have the keys relayed through a linked Vaulthalla Cloud account, which is not yet available (needs --vault-uid and a terminal). |
+| `--keep-copy` |  | `flag` |  | With --from-orphan: keep the copy on that server as this vault's opaque copy (it is re-bound to this server; the next delivery sends only what changed). Not with a salvage or --generation other than the head. |
 
 ## `vh vault deleted`
 

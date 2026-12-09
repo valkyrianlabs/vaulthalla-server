@@ -46,6 +46,9 @@ inline constexpr std::string_view kClaim = "peer.opaque.claim";          // clai
 inline constexpr std::string_view kClaimEnd = "peer.opaque.claim.end";   // claimant -> holder: the claim is over
 // A kit alone claims (#554, ClaimEnvelope.hpp): the copy's claim envelopes, the one thing released before a proof.
 inline constexpr std::string_view kClaimEnvelopes = "peer.opaque.claim.envelopes";   // claimant -> holder
+// Keeping the holder as the claimant's copy (#554, Rebind.hpp): the claim's second presentation, and its settlement.
+inline constexpr std::string_view kRebind = "peer.opaque.rebind";               // claimant -> holder
+inline constexpr std::string_view kRebindState = "peer.opaque.rebind.state";    // claimant -> holder
 
 // What the host holds of an opaque copy, named in every offer (`boundary`) and refused when the host does not know it:
 // ciphertext, sizes, hashes, the display name, the owner's node id and key fingerprint; never keys, names or paths.

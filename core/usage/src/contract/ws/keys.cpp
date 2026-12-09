@@ -155,6 +155,14 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                         "wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. "
                         "A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder "
                         "as it was. Freshness unverified, as for a dump. Super admins, a person."),
+                    boolean("opaque_keep_copy").opt().nullable().desc(
+                        "#554, with opaque_orphan: keep the holder as the restored vault's opaque copy. Once the vault "
+                        "is written the claim token is presented again and the holder re-binds the copy to this server "
+                        "(opaque.kept says linked, pending while an answer that went missing is settled, or not_kept "
+                        "with why); this server then publishes to it from the head it verified. Refused before "
+                        "anything is written for a salvage (opaque_keep_copy_salvage), a generation other than the head "
+                        "(opaque_keep_copy_not_head), an open opaque copy of the vault with that server here "
+                        "(opaque_already_held) or a holder without it (opaque_not_supported)."),
                     uinteger("generation").opt().nullable().desc(
                         "With opaque_link, opaque_vault or opaque_orphan: the manifest generation to restore (default: "
                         "the copy's head)."),
@@ -185,7 +193,8 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                           "host_busy", "opaque_recover_no_space", "opaque_recovery_running", "opaque_copy_in_use",
                           "opaque_vault_busy", "opaque_claim_key_missing", "opaque_claim_refused",
                           "opaque_claim_cooling_down", "opaque_claim_unverifiable", "opaque_copy_being_claimed",
-                          "opaque_orphans_not_shared", "opaque_claim_ended", "opaque_claim_kit_mismatch"},
+                          "opaque_orphans_not_shared", "opaque_claim_ended", "opaque_claim_kit_mismatch",
+                          "opaque_keep_copy_salvage", "opaque_keep_copy_not_head", "opaque_already_held"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",
                            .description = "A salvage restore would create a fresh key on this node and re-encrypt "

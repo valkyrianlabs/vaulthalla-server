@@ -493,7 +493,7 @@ refresh tokens, `crypto/util/hash.hpp`).
 | The key owner | nothing new: the token and verifier are derived again from the key when needed; `opaque_link_publish.claim_key_version_sent` (migration 192) records the key version the last verifier sent was derived from | the token, the verifier |
 | The link | `peer.opaque.verifier {vault_uid, verifier}` (core → host, through the wire's allowlist), sent before the copy's first generation, again whenever the current key version is not the one last sent (a rotation, a salvage's fresh key) and on every delivery that reconciles; only to a host whose hello names `opaque_claim` | the token, outside a claim |
 | The holding server | `opaque_vault.claim_verifier` (hex, migration 192) and `claim_verifier_at`, replaced by each new one; not accepted for a closed copy (its link ended: the last verifier is the one a claim is checked against) | anything the verifier is derived from |
-| A claim | `peer.opaque.claim {copy, tokens}` (claimant → holder): 1 to 16 tokens, one per key version of the vault the claimant's material holds, newest first, compared as one attempt | |
+| A claim | `peer.opaque.claim {copy, tokens}` (claimant → holder): 1 to 16 tokens, one per key version of the vault the claimant's material holds, newest first, compared as one attempt; with `--keep-copy`, presented once more in the same claim (`peer.opaque.rebind`, compared and budgeted the same way) to have the holder re-bind the copy to the claimant as its new key owner | |
 
 Neither the token nor the verifier is logged, audited, put in a report or a read-out, or shown in a command's output.
 Audit records of claims carry ids only (copy, linked server, reason code).

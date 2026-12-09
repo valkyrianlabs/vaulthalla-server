@@ -54,12 +54,14 @@ commands and members here, never a payload of their own.
 - Claiming an orphan (#554, "Orphaned copies and claiming over the link"): `peer.opaque.verifier` (core -> host:
   vault_uid, verifier Hash, optional envelopes ClaimEnvelopeList: 0..`kMaxClaimEnvelopes` = 16 of exactly 300 lower-case
   hex digits; reply state `recorded`), `peer.opaque.claim.envelopes` (claimant -> holder: copy Count; reply envelopes
-  ClaimEnvelopeList: the one answer before a proof), `peer.opaque.orphans` (claimant -> holder: no members; reply orphans
+  ClaimEnvelopeList: the one answer before a proof), `peer.opaque.rebind` (claimant -> holder: claim LinkUid, link_uid
+  LinkUid, tokens TokenList, key_fingerprint, retention; reply state, generation) and `peer.opaque.rebind.state`
+  (link_uid; reply state, `unknown` final), "Keeping the copy" below, `peer.opaque.orphans` (claimant -> holder: no members; reply orphans
   OrphanList of exactly {copy, display_name, size_bytes, objects, generations, owner_node_id (kind NodeId: 1..64
   printable, no spaces), claimable, and optional kit_claimable}), `peer.opaque.claim` (copy Count, tokens TokenList: 1..`kMaxClaimTokens` = 16
   Hash-shaped; reply claim LinkUid, vault_uid, idle_seconds) and `peer.opaque.claim.end` (claim; reply state ended |
   unknown).
-- `Router::isPeerWireCommand` admits exactly these fourteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
+- `Router::isPeerWireCommand` admits exactly these sixteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
 
 ## The protocol (`core/include/mirror/opaque/Offer.hpp`, `core/src/mirror/opaque/Offer.cpp`)
 
@@ -527,7 +529,7 @@ backend: the row failed, the record kept, nothing sent, the finding at once, a m
 ## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, `ClaimEnvelope.hpp`, migrations 192-193)
 
 Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned copies, claiming and retention"); outcome
-2 ("restore onto the claimant") without `--keep-copy`; 2026-12-10 "Yes, wrap it to the kit" (a kit alone claims: the
+2 ("restore onto the claimant"), with `--keep-copy` ("Keeping the copy" below); 2026-12-10 "Yes, wrap it to the kit" (a kit alone claims: the
 claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's §5.10.
 - **An orphan** (`orphans::isOrphan`): an opaque vault here that is closed, has no host row `linked` or `pending`, is not
   held by a claim in place (`Store::claimingInPlace`, the `ClaimTurn`) and not by a live claim over the link. Nothing of
@@ -582,7 +584,8 @@ claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's �
   listings and the lane's GET, resumed and checked the same way; a lane `not_found` is `opaque_claim_ended`) whose
   destructor ends the claim there. Slice F's recovery runs unchanged; no record of the copy here: freshness
   unverified. Report `opaque.source` `orphan`, `opaque.orphan {peer_id, peer, copy}` (model `VaultRecoverOpaque`);
-  audit `vault.recover` with `peer_id` and `copy`. The holder's copy is left an orphan, unchanged.
+  audit `vault.recover` with `peer_id` and `copy`. The holder's copy is left an orphan, unchanged, unless the claim keeps
+  it ("Keeping the copy" below).
 - **Outcome 1 from a linked server (claim in place triggered remotely): not built.** The keyed mirror's key delivery
   (`peer.mirror.keys`: every key version in a KEV1 suite-1 envelope to the receiving peer's pinned `wrap_public_key`,
   with its key check, attestation and attestation public key, proven by `vault::recover::prove` against the keys pinned
@@ -601,6 +604,67 @@ claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's �
   `.TheCliListsOrphansAndClaimsOneOverTheLink` (the recover suite's single database: the holder's row for the claimant,
   `realUidOf` mapping the copy's uid back in the claim's answer), `OpaquePublisherDbTest.TheClaimVerifierIsSent…` and
   the rotation test's verifier check, `SqlDeployerHistoryDb.OpaqueClaimVerifierMigration192*`, `ContractModels.VaultKeys`.
+
+### Keeping the copy (`--keep-copy`, `mirror/opaque/Rebind.hpp`, migration 194)
+
+Outcome 2's second half (product owner 2026-12-09: "may keep the holding server as its opaque copy without uploading
+again"). `vh vault recover --from-orphan <server>:<copy> ... --keep-copy` (ws `vault.recover` `opaque_keep_copy`,
+`Request::Opaque::keep_copy`); feature `opaque_keep_copy` in the hello. The order and each failure point (comment at the
+top of `Rebind.hpp`; `rebind::setFaultForTesting` names the points):
+1. Claimant, before anything is written: the holder's hello names the feature (`opaque_not_supported`, asked nothing);
+   after the claim, no open core row (`OpaqueLinks::open`) or unsettled re-bind (`OpaqueRebinds::pending`) of the vault
+   uid with that holder (`opaque_already_held`); the restored generation is the head (`opaque_keep_copy_not_head`);
+   after the plan, no salvage (`opaque_keep_copy_salvage`, before the dry run returns: a salvage mints a fresh current
+   version and re-seals every file of an unproven version under it in `startAndSalvage`, and the supplied keys are never
+   stored, so the held objects and roots are not the new chain's: offer the vault afresh).
+2. The restored vault's transaction (`RecoverInput::before_commit`): `rebind::record` seeds the chain
+   (`OpaqueChain::seed`: head = the copy's head, its sealed root (BLAKE2b checked against the holder's hash), every
+   segment it pins with bytes, every envelope kid and every content object of the plan's content: salt, file uid, size,
+   the holder's hash, all `first_generation` = head) and inserts the intent (`opaque_rebind`: link uid, holder, vault,
+   copy number, display name = the vault's name, size, retention = `defaultRetention()`, head and head hash, and
+   `incomplete_through` = head - 1 when the copy retains older generations, which were not authenticated here). Fault
+   `database`: all rolled back with the vault (nothing here; the claim ends with the source).
+3. After the commit and the engine start, `rebind::finish`: fault `before_rebind`, then `peer.opaque.rebind`. The
+   holder (`rebindReceived`, under one in-memory mutex): `mayShare`, the uid not fenced (`opaque_rebind_abandoned`), a
+   host row with that uid for the caller answers again (idempotent), the claim live and the caller's
+   (`orphans::claimedCopy`; else `opaque_claim_ended`), the tokens again (`orphans::verifyPresentation`, extracted from
+   `claimReceived`: budgets, cool-down, constant time, audited and charged), the fingerprint pinned
+   (`opaque_fingerprint_mismatch`); then one transaction: `Opaque::lockClosed` closed, `hostRowsLocked` none linked or
+   pending (`opaque_copy_in_use`), `settleRebound` (ended -> removed, reason `rebound`, copy kept), `Opaque::rebind`
+   (owner node id and fingerprint, `retention_owner`, closed_at NULL), a host row inserted `linked`
+   (`OpaqueLinks::insert(txn, …)` sets linked_at for a linked row); fault `holder_database` inside. After the commit:
+   the claim ends (`orphans::endClaim`), audit `opaque.claim.rebound` (ids), fault `holder_after_commit`.
+4. Claimant on the answer: fault `after_rebind`, `OpaqueRebinds::complete` (one transaction: the core row `linked`, owner
+   this node and `ownFingerprint()`; `opaque_link_publish` with head, head hash, incomplete_through, retention_sent,
+   reconciled false; the intent deleted; fault `complete` inside), `PublishService::linksChanged`, audit
+   `opaque.mirror.rebound`. Any failure of 3 or 4: `peer.opaque.rebind.state` (the holder's same mutex: its row's
+   state for that uid and caller, or `unknown`, after which that uid is fenced) settles it at once (taken -> complete;
+   unknown -> `abandon`: the intent deleted, `chain::forget`); when that can't be asked either, the report says
+   `pending` and the intent stays.
+5. `Offers::tick` calls `rebind::settle()`: each intent whose holder is up and names the feature is asked the state and
+   settled, except one a recovery in this process is still finishing (`rebind::InFlight`, held from before the restore's
+   commit until `finish` returns: the first two-daemon drill found the service's tick asking the holder between the
+   commit and the request, the holder answering `unknown` and fencing the uid, so the re-bind was refused); a holder unlinked (revoked, gone) is abandoned (the holder's `endUnlinked` closes a linked copy of an
+   unlinked server). The holder has nothing half-done: its step is one transaction and the fence makes `unknown` final
+   (in memory: a restart also drops every claim, without which no re-bind is taken).
+After it the copy is an ordinary linked copy: the first delivery reconciles (replay check against the seeded record,
+the host's head one of the seeded chain's roots by hash, `opaque_link_object` seeded from the listing), sends the new
+owner's verifier and envelopes (`claim_key_version_sent` NULL), then only the objects later generations name that the
+copy does not hold; objects only older retained generations name are deleted there (those generations are recorded
+incomplete). Report `opaque.kept {state linked|pending|not_kept, link, link_uid, reason, detail}` (model
+`VaultRecoverOpaque`); CLI lines "kept:" / "not kept:"; the holder's `vh mirror opaque list` shows the old row
+"re-bound".
+- Tests (`test_opaque_recover_db.cpp`, the single database with the claimant's row pinned to this node's attestation key
+  and A's own core row deleted as another server's): `.AKeptCopyIsReboundToTheClaimantAndTheNextDeliverySendsOnlyWhatChanged`
+  (`settle()` leaving the intent in flight alone, then owner, open, rows, record, chain head, then one change: one
+  generation, every PUT object one the copy never held),
+  `.KeepingACopyIsRefusedBeforeAnythingIsWritten…` (salvage on the same node, an older generation, an open row, a holder
+  without the feature, keep without an orphan; the copy byte for byte as it was),
+  `.EachFailurePointOfTheReBindLeavesTheOrphanOrALinkedCopyAndIsSettled` (all six points, each on its own orphan:
+  database rolled back and retried, holder_database not kept and fenced, before_rebind pending then abandoned by
+  `settle`, holder_after_commit linked through the state question, after_rebind and complete pending then linked by
+  `settle`; after each, exactly one of orphan or linked on both sides), `.AReBindLeftUnsettledIsAbandonedWhenTheHolderIsUnlinked`,
+  `OpaqueRebindWire.*`, `SqlDeployerHistoryDb.OpaqueRebindMigration194*`.
 
 ## Ending a copy (#554 slice G1, `mirror/opaque/Teardown.hpp`, migration 190)
 
@@ -693,12 +757,20 @@ refused canonical attempt and the salvage), likely for the same reason as step 1
 loop slept through the wake-up of a finished job (above, "Link up"). Nothing the drill showed contradicts this record
 otherwise.
 
+The kit and keep-copy steps (2026-12-09, after the claim envelopes and `--keep-copy`; 66 checks in about 154 s): D saw
+`kit_claimable`; a wrong kit was `opaque_claim_kit_mismatch` with only an `opaque.claim.envelopes` audit on B; the kit
+alone restored A's tree on D, canonical once step 12 pins the kit again to the vault step 10's salvage left (before
+that, every claim of it was a salvage, as noted above: confirmed); D deleted that vault and claimed again with the kit
+and `--keep-copy`: canonical, kept `linked`, B's copy open and owned by D with one row linked to D and the old one
+`rebound`; a change on D reached B as the next generation with 2 objects sent (306 held), both new there; D ended it
+`--keep-copy` and B claimed the orphan in place with D's change in it. Defect found and fixed: the offer service's
+`settle()` asked the holder between the restore's commit and the re-bind request, the holder answered `unknown` and
+fenced the uid (now `rebind::InFlight`).
+
 ## Not built (later slices of #554)
 
-Adoption after a re-pair (decided 2026-12-09: not built). Keeping the holder as the claimant's opaque copy after a claim
-over the link (`--keep-copy`: re-binding the orphan to the claimant with a second presentation, a new verifier and the
-claimant's chain seeded from the generations it authenticated) is not built: a claimed orphan stays an orphan.
-Triggering a claim in place from a linked server (outcome 1 remotely; above). Retention of
+Adoption after a re-pair (decided 2026-12-09: not built). Keeping a copy after a salvage or of an older generation
+(refused: offer the vault afresh). Triggering a claim in place from a linked server (outcome 1 remotely; above). Retention of
 orphans (the owner's and the holder's N days, per linked server and per copy) is not built. Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
 `vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
 guide.

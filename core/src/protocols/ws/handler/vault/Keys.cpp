@@ -182,12 +182,18 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
         req.opaque->link = link;
         req.opaque->held = held;
         req.opaque->orphan = orphan;
+        if (payload.contains("opaque_keep_copy") && !payload.at("opaque_keep_copy").is_null()) {
+            if (!payload.at("opaque_keep_copy").is_boolean()) throw ops::Invalid("opaque_keep_copy must be a boolean");
+            req.opaque->keep_copy = payload.at("opaque_keep_copy").get<bool>();
+        }
         if (payload.contains("generation") && !payload.at("generation").is_null()) {
             if (!payload.at("generation").is_number_unsigned() || payload.at("generation").get<uint64_t>() == 0)
                 throw ops::Invalid("generation must be a positive integer");
             req.opaque->generation = payload.at("generation").get<uint64_t>();
         }
     } else {
+        if (payload.contains("opaque_keep_copy") && payload.at("opaque_keep_copy") == true)
+            throw ops::Invalid("opaque_keep_copy keeps an orphaned copy claimed over the link (opaque_orphan)");
         if (payload.contains("generation") && !payload.at("generation").is_null())
             throw ops::Invalid("generation chooses a generation of an opaque copy (opaque_link, opaque_vault, "
                                "opaque_orphan)");

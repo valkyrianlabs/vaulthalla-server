@@ -8,3 +8,14 @@
   kit_claimable (sent only to servers naming opaque_claim_kit).
 - vh vault recover --from-orphan and ws vault.recover opaque_orphan take a recovery kit alone: the envelope addressed to
   the kit's seed yields the claim token; new refusal opaque_claim_kit_mismatch.
+- Add vh vault recover --from-orphan ... --keep-copy and ws vault.recover opaque_keep_copy (#554,
+  mirror/opaque/Rebind.hpp): after the restore commits, peer.opaque.rebind (the claim's tokens presented again, a new
+  link uid, the claimant's key fingerprint and retention) has the holder pin the claimant as the copy's owner, open it,
+  settle the old host row removed (reason rebound) and link a new one in one transaction; the claimant's restore
+  transaction seeds its opaque chain with the copy's head and records the intent (migration 194: opaque_rebind), and the
+  answer links it (core row linked, publish record from the verified head). peer.opaque.rebind.state settles a lost
+  answer (unknown is final on the holder); the offer service settles what is left once the link is up. New hello
+  feature opaque_keep_copy; refusals opaque_keep_copy_salvage, opaque_keep_copy_not_head, opaque_rebind_abandoned;
+  report opaque.kept; audits opaque.claim.rebound and opaque.mirror.rebound.
+- Extend the opaque drill: D keeps B's orphan with --keep-copy, a change on D reaches B as only the changed objects,
+  and B's row is linked to D.

@@ -20,6 +20,11 @@
 #include "ops/Error.hpp"
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
+#include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Rebind.hpp"
+#include "db/query/mirror/OpaqueLink.hpp"
+#include "peer/Links.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/PeerPolicy.hpp"
@@ -31,6 +36,7 @@
 #include "storage/BucketCapability.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ManifestStore.hpp"
+#include <vl/keykit/uid.hpp>
 #include <vl/vaultfmt/manifest/Objects.hpp>
 #include <vl/vaultfmt/manifest/Store.hpp>
 #include "vault/APIKeyManager.hpp"
@@ -461,6 +467,8 @@ void authorizeOpaque(const Actor& actor, const Request& req, const vault_keys::C
         1)
         throw Invalid("a recovery reads one opaque copy: over the link, from a dump, held here, or orphaned on a linked "
                       "server");
+    if (req.opaque->keep_copy && !req.opaque->orphan)
+        throw Invalid("keeping the copy is for an orphaned copy claimed over the link (--from-orphan)");
     if (req.opaque->orphan && (req.opaque->orphan->peer.empty() || req.opaque->orphan->copy == 0))
         throw Invalid("an orphaned copy is named <server>:<copy>, the copy's number as vh mirror opaque orphans "
                       "<server> lists it");
@@ -766,6 +774,10 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     const auto heldId = req.opaque->held;
     std::unique_ptr<held_store::ClaimTurn> claimTurn;
     std::shared_ptr<oc::Source> source = req.opaque->source;
+    // The claim tokens live until the end: a kept copy presents them again (rebind::finish). Cleansed on destruction.
+    ClaimTokens tokens;
+    std::optional<vh::peer::Record> holder;
+    const bool keep = req.opaque->orphan && req.opaque->keep_copy;
     if (heldId) {
         oc::requireClaimable(*heldId);
         claimTurn = std::make_unique<held_store::ClaimTurn>(*heldId);
@@ -775,11 +787,18 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     if (!source && req.opaque->orphan) {
         // The holder is asked nothing before the material can prove the key, but for a kit alone the copy's claim
         // envelopes: the one thing it releases before a proof.
-        const auto holder = peers::resolveRef(req.opaque->orphan->peer);
+        holder = peers::resolveRef(req.opaque->orphan->peer);
         const auto copy = req.opaque->orphan->copy;
-        ClaimTokens tokens;
-        claimTokensOf(material, [&] { return mirror::opaque::orphans::envelopesOn(holder, copy); }, tokens);
-        source = oc::orphanSource(holder, copy, tokens.tokens, tokens.uids, nullptr);
+        if (keep) {
+            const auto t = mirror::opaque::wire::transport();
+            if (t.upSince && t.upSince(holder->id) &&
+                (!t.supports || !t.supports(holder->id, vh::peer::kFeatureOpaqueKeepCopy)))
+                throw Refused("opaque_not_supported", "the server holding the copy can't keep it as this server's "
+                                                      "opaque copy (its Vaulthalla is older): restore it without "
+                                                      "--keep-copy and offer the vault to it afresh");
+        }
+        claimTokensOf(material, [&] { return mirror::opaque::orphans::envelopesOn(*holder, copy); }, tokens);
+        source = oc::orphanSource(*holder, copy, tokens.tokens, tokens.uids, nullptr);
     }
     if (!source) source = oc::linkSource(*req.opaque->link, nullptr);
     const auto uid = source->vaultUid();
@@ -787,6 +806,19 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     const auto generation = oc::choose(*source, req.opaque->generation);
     const auto& held = source->held();
     const auto head = held.generations.back().generation;
+    // Keeping the copy (mirror/opaque/Rebind.hpp, step 1): refused before anything is written.
+    if (keep) {
+        if (db::query::mirror::OpaqueLinks::open(uid, holder->id, "core") ||
+            db::query::mirror::OpaqueRebinds::pending(uid, holder->id))
+            throw Refused("opaque_already_held",
+                          "this server already has an opaque copy (or a re-bind) of that vault with that server: "
+                          "restore it without --keep-copy, or end that copy first");
+        if (generation != head)
+            throw Refused(std::string(mirror::opaque::rebind::kNotHead),
+                          fmt::format("a kept copy continues from its head (generation {}); generation {} can be "
+                                      "restored without --keep-copy",
+                                      head, generation));
+    }
 
     // A kit's (or the cloud's) checkpoint is a position on the vault's bucket chain (remote_manifest_state), never on
     // its opaque chain: applied here it would refuse every copy of a vault that also has a bucket. The copy is held to
@@ -848,6 +880,15 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
     result.mode = d.salvage ? "salvage" : "canonical";
     result.report["mode"] = result.mode;
     result.report["unrecoverable_files"] = d.skip.size();
+    // A salvage mints a fresh key version and re-seals under it (startAndSalvage): the held objects are not under the
+    // restored vault's keys, so the copy can't continue its chain. Refused before anything is downloaded or written.
+    if (keep && d.salvage)
+        throw Refused(std::string(mirror::opaque::rebind::kSalvage),
+                      fmt::format("this restore is a salvage (key version(s) {} are not proven by your material): it "
+                                  "re-keys the vault under a fresh key, which the held copy is not under, so the copy "
+                                  "can't be kept. Restore without --keep-copy, then offer the vault to that server "
+                                  "afresh once its operator has removed the orphan; nothing was written",
+                                  versionList(d.blocking)));
 
     // Before anything is downloaded: the copy holds every object the generation names, and this server did not record
     // it as sent incomplete.
@@ -903,6 +944,53 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
         throw Refused(std::string(lacking.damaged ? oc::kObjectDamaged : oc::kGenerationIncomplete),
                       incompleteText() + ". Nothing was written; no file is restored empty or left out");
     requireSalvageConsent(req, result, plan, d, heldId ? "the opaque copy held here" : "its opaque copy");
+
+    // Keeping the copy (Rebind.hpp, step 2's material): the head generation as this recovery authenticated it (its
+    // sealed root, the segments it pins and the objects it names), read from the staging before anything moves.
+    mirror::opaque::rebind::Seed seed;
+    if (keep) {
+        const auto& top = held.generations.back();
+        const auto root = store.get(std::string(mf::kRootKey), std::nullopt);
+        if (!root || top.generation != generation)
+            throw Refused(std::string(oc::kManifestDamaged), "the copy's head can't be read again to keep the copy");
+        seed.generation = generation;
+        seed.root = root->bytes;
+        seed.hash = top.hash;
+        seed.parent_hash = top.parent_hash;
+        const auto doc = mf::openRoot(seed.root, uid, lookup);
+        const auto factsOf = [&](const crypto::id::ObjectUid& id) -> const oc::ObjectFacts* {
+            const auto it = held.objects.find(id);
+            return it == held.objects.end() ? nullptr : &it->second;
+        };
+        for (const auto& s : doc.segments) {
+            const auto sid = vl::keykit::fromBase32(s.sid);
+            const auto bytes = sid ? store.get(mf::segmentKey(s.sid), std::nullopt) : std::nullopt;
+            if (!sid || !bytes) throw Refused(std::string(oc::kManifestDamaged), "a segment of the copy's head is gone");
+            const auto* f = factsOf(*sid);
+            seed.objects.push_back({.id = *sid, .kind = "segment", .size = bytes->bytes.size(),
+                                    .hash = f ? std::optional<std::string>(f->hash) : std::nullopt,
+                                    .generation = std::nullopt, .file_uid = std::nullopt, .bytes = bytes->bytes});
+        }
+        for (const auto& k : doc.keys)
+            if (k.envelopes)
+                for (const auto& kid : *k.envelopes)
+                    if (const auto id = vl::keykit::fromBase32(kid)) {
+                        const auto* f = factsOf(*id);
+                        seed.objects.push_back({.id = *id, .kind = "envelope", .size = f ? f->size : 0,
+                                                .hash = f ? std::optional<std::string>(f->hash) : std::nullopt,
+                                                .generation = std::nullopt, .file_uid = std::nullopt,
+                                                .bytes = std::nullopt});
+                    }
+        for (const auto& e : plan.content.entries)
+            if (e.kind == mf::EntryKind::File && !e.trashed && e.generation && e.object)
+                if (const auto file = vl::keykit::fromBase32(e.uid)) {
+                    const auto id = mirror::opaque::chain::contentId(*e.generation);
+                    const auto* f = factsOf(id);
+                    seed.objects.push_back({.id = id, .kind = "content", .size = e.object->size,
+                                            .hash = f ? std::optional<std::string>(f->hash) : std::nullopt,
+                                            .generation = e.generation, .file_uid = *file, .bytes = std::nullopt});
+                }
+    }
 
     // Everything downloaded (or, held here, linked) and authenticated, laid out as the vault's backing tree in staging.
     uint64_t needed = 0;
@@ -962,6 +1050,32 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
         marker = oc::ClaimMarker::write(*heldId, record.backing_alias, vaultId, in.mount_point);
         in.in_transaction = [&](pqxx::transaction_base& txn) { claimedRows = oc::claimRows(txn, *heldId, actor->id); };
         in.before_commit = [](pqxx::transaction_base&) { oc::claimFault("database"); };
+    }
+    // Keeping the copy (Rebind.hpp, step 2): the chain seeded and the intent recorded in the vault's own transaction;
+    // the offer service's settle() leaves it alone until finish() below has returned.
+    mirror::opaque::rebind::Intent intent;
+    std::optional<mirror::opaque::rebind::InFlight> finishing;
+    if (keep) {
+        intent.link_uid = crypto::id::toUuid(crypto::id::newObjectUid());
+        finishing.emplace(intent.link_uid);
+        intent.peer_id = holder->id;
+        intent.vault_id = vaultId;
+        intent.vault_uid = uid;
+        intent.copy = req.opaque->orphan->copy;
+        intent.display_name = result.vault_name.substr(0, mirror::opaque::wire::kMaxDisplayName);
+        for (const auto& [id, f] : held.objects) intent.size_bytes += f.size;
+        intent.retention = mirror::opaque::defaultRetention();
+        intent.head_generation = generation;
+        intent.head_hash = seed.hash;
+        // Older generations the copy retains were not authenticated here and their content is not named by this
+        // chain: they are recorded as incomplete (never restorable in full from it), as a reconcile records a head it
+        // did not send.
+        if (held.generations.front().generation < generation) intent.incomplete_through = generation - 1;
+        intent.started_by = actor->id;
+        in.before_commit = [&](pqxx::transaction_base& txn) {
+            mirror::opaque::rebind::record(txn, intent, seed);
+            mirror::opaque::rebind::fault("database");
+        };
     }
 
     // The files appear at once (one rename), then the rows; rows that can't be written take the files back out.
@@ -1066,6 +1180,16 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
                                            plan.recovery_policy->account_policy->signature, "the restored manifest root");
     std::shared_ptr<storage::Engine> engine;
     (void)startAndSalvage(actor, result, plan, d, vaultId, channel, engine);
+    // Keeping the copy (Rebind.hpp, steps 3 to 6): the token presented again in the same claim; the outcome reported.
+    if (keep) {
+        const auto o = mirror::opaque::rebind::finish(*holder, intent.link_uid, source->orphan()->claim, tokens.tokens,
+                                                      mirror::opaque::ownFingerprint());
+        result.report["opaque"]["kept"] = {{"state", o.state},
+                                           {"link", o.link_id ? nlohmann::json(*o.link_id) : nlohmann::json(nullptr)},
+                                           {"link_uid", o.link_uid},
+                                           {"reason", o.reason ? nlohmann::json(*o.reason) : nlohmann::json(nullptr)},
+                                           {"detail", o.detail ? nlohmann::json(*o.detail) : nlohmann::json(nullptr)}};
+    }
     return result;
 }
 

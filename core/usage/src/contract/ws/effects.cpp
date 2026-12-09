@@ -221,6 +221,8 @@ std::vector<WsEffect> effectTable() {
         {"peer.opaque.claim", "read"},
         {"peer.opaque.claim.end", "write"},
         {"peer.opaque.claim.envelopes", "read"},
+        {"peer.opaque.rebind", "write"},
+        {"peer.opaque.rebind.state", "read"},
         {"peer.opaque.delete", "destructive"},
         {"peer.opaque.end", "destructive"},
         {"peer.opaque.generations", "read"},

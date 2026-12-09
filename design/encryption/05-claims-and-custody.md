@@ -101,6 +101,13 @@ ended, how many recovery recipients the vault had and their recipient ids (hashe
 key or any of the copy. Wording: say the holder holds "a claim verifier and claim envelopes, and no usable keys"; never
 that a claim needs nothing from the holder, or that a kit is not involved.
 
+*Keeping the copy (#554, `--keep-copy`).* A claimant that restored the vault may present the token once more in the
+same claim to have the holder re-bind the copy to it: the holder then takes that server as the copy's key owner (its
+node id and pinned attestation key), with an owner's instructions (publish, delete objects, set retention, end).
+Nothing about the custody of keys changes: the holder still holds ciphertext, sizes, hashes and the new owner's claim
+verifier and envelopes, and no usable keys. The proof is the same one bit as the claim's; the trust it moves is the
+copy's ownership, from a key owner that is gone to the one that proved the key.
+
 **Planned, no claims: Desktop-only (D).** Amended 2026-11-12: a later wave (plan revision 4 §3.1 item 7) adds model
 **D**, Vaulthalla Desktop with VL-managed storage and no server: device-held keys, the Mac writing the same bucket
 format, previews decrypted in the browser. It has no column and no allowed wording until its own design is approved

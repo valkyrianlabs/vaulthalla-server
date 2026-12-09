@@ -280,4 +280,23 @@ TEST(OpaqueClaimEnvelope, TheRecipientsDigestIsOfTheSetAndTheWireCarriesOnlyEnve
     EXPECT_THROW((void)claim::envelopeFromHex("abc"), std::invalid_argument);
 }
 
+// Keeping the holder as the claimant's copy (Rebind.hpp): the second presentation carries the claim, a fresh link uid,
+// the tokens, the claimant's key fingerprint and the retention it asks for; nothing else.
+TEST(OpaqueRebindWire, TheReBindCarriesTheClaimTokensAndIdsOnly) {
+    const std::string uuid = "0b9f0d4e-1f0a-4c55-9f0d-6c1a2b3c4d5e";
+    const std::string hex(64, 'a');
+    const json ok{{"claim", uuid}, {"link_uid", uuid}, {"tokens", {hex}}, {"key_fingerprint", hex}, {"retention", 5}};
+    EXPECT_NO_THROW((void)wire::build(wire::kRebind, ok));
+    auto extra = ok;
+    extra["vault_uid"] = vl::keykit::toBase32(vectorUid());
+    EXPECT_THROW((void)wire::parse(wire::kRebind, extra), ops::Invalid);
+    auto noTokens = ok;
+    noTokens.erase("tokens");
+    EXPECT_THROW((void)wire::parse(wire::kRebind, noTokens), ops::Invalid);
+    EXPECT_NO_THROW((void)wire::reply(wire::kRebind, {{"state", "linked"}, {"generation", 3}}));
+    EXPECT_NO_THROW((void)wire::build(wire::kRebindState, {{"link_uid", uuid}}));
+    EXPECT_NO_THROW((void)wire::reply(wire::kRebindState, {{"state", "unknown"}}));
+    EXPECT_THROW((void)wire::reply(wire::kRebindState, {{"state", "linked"}, {"generation", 3}}), std::logic_error);
+}
+
 }

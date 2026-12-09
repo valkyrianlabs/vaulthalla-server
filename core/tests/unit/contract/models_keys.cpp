@@ -355,6 +355,18 @@ nlohmann::json orphanClaimResult() {
     return j;
 }
 
+// The same with opaque_keep_copy (#554, mirror/opaque/Rebind.hpp): the holder kept as this vault's opaque copy, and one
+// whose answer went missing.
+nlohmann::json keptOrphanClaimResult(const bool linked) {
+    auto j = orphanClaimResult();
+    j["opaque"]["kept"] = {{"state", linked ? "linked" : "pending"},
+                           {"link", linked ? nlohmann::json(9) : nlohmann::json(nullptr)},
+                           {"link_uid", "0b9f0d4e-1f0a-4c55-9f0d-6c1a2b3c4d5e"},
+                           {"reason", linked ? nlohmann::json(nullptr) : nlohmann::json("rebind_unsettled")},
+                           {"detail", linked ? nlohmann::json(nullptr) : nlohmann::json("no answer from that server")}};
+    return j;
+}
+
 }
 
 namespace vh::test::contract_models {
@@ -379,6 +391,8 @@ void checkVaultKeyModels(Checker& c) {
     c.check(t::recoverFromCopyResult(), "VaultRecoverResult", "vault.recover opaque_link (written)");
     c.check(t::claimResult(), "VaultRecoverResult", "vault.recover opaque_vault (claimed)");
     c.check(t::orphanClaimResult(), "VaultRecoverResult", "vault.recover opaque_orphan (claimed over the link)");
+    c.check(t::keptOrphanClaimResult(true), "VaultRecoverResult", "vault.recover opaque_keep_copy (linked)");
+    c.check(t::keptOrphanClaimResult(false), "VaultRecoverResult", "vault.recover opaque_keep_copy (pending)");
 
     namespace rr = ops::recovery_recipients;
     c.check(rr::toJson(rr::RecipientList{.vault_id = 12, .vault_name = "archive",

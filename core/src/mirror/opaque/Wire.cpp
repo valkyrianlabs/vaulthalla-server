@@ -147,6 +147,25 @@ const std::vector<Member>& claimEnvelopesReply() {
     static const std::vector<Member> m{{"envelopes", K::ClaimEnvelopeList}};
     return m;
 }
+// Keeping the holder as the claimant's copy (#554, Rebind.hpp).
+const std::vector<Member>& rebindMembers() {
+    static const std::vector<Member> m{{"claim", K::LinkUid},           {"link_uid", K::LinkUid},
+                                       {"tokens", K::TokenList},        {"key_fingerprint", K::Fingerprint},
+                                       {"retention", K::Retention}};
+    return m;
+}
+const std::vector<Member>& rebindReply() {
+    static const std::vector<Member> m{{"state", K::Code}, {"generation", K::Count}};
+    return m;
+}
+const std::vector<Member>& rebindStateMembers() {
+    static const std::vector<Member> m{{"link_uid", K::LinkUid}};
+    return m;
+}
+const std::vector<Member>& rebindStateReply() {
+    static const std::vector<Member> m{{"state", K::Code}};
+    return m;
+}
 
 bool isCodeChar(const unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; }
 bool isHexLower(const unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
@@ -347,6 +366,8 @@ const std::vector<Member>* allowlist(const std::string_view command) {
     if (command == kClaim) return &claimMembers();
     if (command == kClaimEnd) return &claimEndMembers();
     if (command == kClaimEnvelopes) return &claimEnvelopesMembers();
+    if (command == kRebind) return &rebindMembers();
+    if (command == kRebindState) return &rebindStateMembers();
     return nullptr;
 }
 
@@ -366,13 +387,15 @@ const std::vector<Member>* replyAllowlist(const std::string_view command) {
     if (command == kClaim) return &claimReply();
     if (command == kClaimEnd) return &claimEndReply();
     if (command == kClaimEnvelopes) return &claimEnvelopesReply();
+    if (command == kRebind) return &rebindReply();
+    if (command == kRebindState) return &rebindStateReply();
     return nullptr;
 }
 
 const std::vector<std::string_view>& commands() {
     static const std::vector<std::string_view> all{kOffer,     kAnswer,  kCancel, kObjects, kGenerations, kDelete,
                                                    kRetention, kEnd,     kRemoved, kVerifier, kOrphans,  kClaim,
-                                                   kClaimEnd, kClaimEnvelopes};
+                                                   kClaimEnd, kClaimEnvelopes, kRebind, kRebindState};
     return all;
 }
 

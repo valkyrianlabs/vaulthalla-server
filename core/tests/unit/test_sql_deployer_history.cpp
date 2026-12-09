@@ -3501,6 +3501,35 @@ TEST_F(SqlDeployerHistoryDb, OpaqueClaimEnvelopeMigration193IsAdditiveAndIdempot
     });
 }
 
+// #554, keeping the holder as the claimant's copy: 194 adds opaque_rebind (the claimant's unsettled re-binds: one per
+// vault uid and holder, its link uid unique); nothing existing changes and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueRebindMigration194IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "194_opaque_rebind.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_rebind");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 194 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        for (const auto* c : {"link_uid", "peer_id", "vault_id", "vault_uid", "copy", "head_generation", "head_hash",
+                              "incomplete_through", "retention"})
+            EXPECT_TRUE(columnExists(txn, "opaque_rebind", c)) << c;
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        const auto unique = txn.exec("SELECT count(*) FROM pg_indexes WHERE tablename = 'opaque_rebind' AND indexdef "
+                                     "LIKE '%UNIQUE%'")
+                                .one_field_ref()
+                                .as<int>();
+        EXPECT_GE(unique, 2) << "the link uid, and one per vault uid and holder";
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

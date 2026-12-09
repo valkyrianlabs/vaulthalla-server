@@ -113,6 +113,11 @@ public:
     // Takes the vault's row lock in the caller's transaction: whether it is closed; nullopt when it is not an opaque
     // vault (gone).
     [[nodiscard]] static std::optional<bool> lockClosed(pqxx::transaction_base& txn, uint32_t vaultId);
+    // Re-binding a kept copy (#554, mirror/opaque/Rebind.hpp), inside the holder's transaction: the closed vault's key
+    // owner becomes `ownerNodeId` with `fingerprint`, its owner retention `retention`, and it is opened (closed_at
+    // NULL). False (nothing written) when it is not closed or gone.
+    static bool rebind(pqxx::transaction_base& txn, uint32_t vaultId, const std::string& ownerNodeId,
+                       const std::string& fingerprint, uint32_t retention);
 };
 
 }

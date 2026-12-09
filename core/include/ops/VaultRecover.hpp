@@ -86,6 +86,12 @@ struct Request {
             uint32_t copy{};       // its opaque vault's number there (vh mirror opaque orphans <server>)
         };
         std::optional<Orphan> orphan{};
+        // #554, with `orphan`: keep the holder as this server's opaque copy of the restored vault (mirror/opaque/
+        // Rebind.hpp): once the vault is committed, the claim token is presented again and the holder re-binds the copy
+        // to this server, which publishes to it from the head it verified. Refused before anything is written for a
+        // salvage (rebind::kSalvage), a generation other than the head (rebind::kNotHead), an open opaque row of the
+        // vault with that server here (opaque_already_held) and a holder without opaque_keep_copy.
+        bool keep_copy{false};
         std::optional<uint64_t> generation{};   // default: the copy's head
     };
     std::optional<Opaque> opaque{};

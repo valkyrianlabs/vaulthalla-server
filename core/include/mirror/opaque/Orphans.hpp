@@ -97,6 +97,13 @@ struct Orphan {
 [[nodiscard]] std::optional<uint32_t> claimReader(uint32_t peerId, const vh::crypto::id::ObjectUid& vaultUid);
 // Whether a granted, live claim over the link holds opaque vault `copy`.
 [[nodiscard]] bool claimedOverTheLink(uint32_t copy);
+// For the re-bind (Rebind.hpp): the copy a live claim `claim` of `peerId` holds (refreshing it), nullopt otherwise;
+// a presentation of `tokens` for `copy` checked as a claim's (the budgets, the cool-down, the verifier compared in
+// constant time; audited and charged as a claim's refusal), throwing ops::Refused (kCoolingDown, kUnverifiable,
+// kRefused); and the claim ended there without an answer to anyone (the copy is the claimant's now).
+[[nodiscard]] std::optional<uint32_t> claimedCopy(uint32_t peerId, const std::string& claim);
+void verifyPresentation(const vh::peer::Record& from, uint32_t copy, const json& tokens);
+void endClaim(const std::string& claim);
 
 // Tests.
 void setClockForTesting(std::function<std::time_t()> clock);   // empty: the wall clock

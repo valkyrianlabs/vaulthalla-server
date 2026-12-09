@@ -73,13 +73,13 @@ std::optional<std::string> clipped(const std::optional<std::string>& s, const st
     return s->size() > max ? s->substr(0, max) : *s;
 }
 
-std::optional<OpaqueLink> one(pqxx::work& txn, const std::string& where, const pqxx::params& params) {
+std::optional<OpaqueLink> one(pqxx::transaction_base& txn, const std::string& where, const pqxx::params& params) {
     const auto res = txn.exec(select(where), params);
     if (res.empty()) return std::nullopt;
     return linkFrom(res[0]);
 }
 
-std::vector<OpaqueLink> many(pqxx::work& txn, const std::string& where, const pqxx::params& params) {
+std::vector<OpaqueLink> many(pqxx::transaction_base& txn, const std::string& where, const pqxx::params& params) {
     std::vector<OpaqueLink> out;
     for (const auto row : txn.exec(select(where), params)) out.push_back(linkFrom(row));
     return out;
@@ -88,24 +88,27 @@ std::vector<OpaqueLink> many(pqxx::work& txn, const std::string& where, const pq
 }
 
 OpaqueLink OpaqueLinks::insert(const OpaqueLink& in) {
+    return Transactions::exec("mirror::OpaqueLinks::insert", [&](pqxx::work& txn) { return insert(txn, in); });
+}
+
+OpaqueLink OpaqueLinks::insert(pqxx::transaction_base& txn, const OpaqueLink& in) {
     using namespace opaque_link_query;
     if (in.side != "core" && in.side != "host") throw ops::Invalid("an opaque link's side is core or host");
-    return Transactions::exec("mirror::OpaqueLinks::insert", [&](pqxx::work& txn) {
-        const auto res = txn.exec(
-            "INSERT INTO opaque_link (link_uid, side, peer_id, vault_uid, vault_id, display_name, size_bytes, retention, "
-            "  retention_override, owner_node_id, owner_key_fingerprint, state, notify, reason, detail, started_by, "
-            "  decided_by, expires_at, finished_at) "
-            "VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, "
-            "  to_timestamp($18::bigint), CASE WHEN $19 THEN CURRENT_TIMESTAMP END) "
-            "ON CONFLICT DO NOTHING RETURNING id",
-            pqxx::params{in.link_uid, in.side, in.peer_id, vh::crypto::id::toUuid(in.vault_uid), in.vault_id,
-                         in.display_name, static_cast<int64_t>(in.size_bytes), in.retention, in.retention_override,
-                         in.owner_node_id, in.owner_key_fingerprint, in.state, in.notify, clipped(in.reason, 64),
-                         clipped(in.detail, 2000), in.started_by, in.decided_by, static_cast<int64_t>(in.expires_at),
-                         finishedState(in.state)});
-        if (res.empty()) throw ops::Conflict("an offer or link of this vault with that server is open already");
-        return *one(txn, "WHERE id = $1", pqxx::params{res.one_field_ref().as<uint32_t>()});
-    });
+    const auto res = txn.exec(
+        "INSERT INTO opaque_link (link_uid, side, peer_id, vault_uid, vault_id, display_name, size_bytes, retention, "
+        "  retention_override, owner_node_id, owner_key_fingerprint, state, notify, reason, detail, started_by, "
+        "  decided_by, expires_at, finished_at, linked_at) "
+        "VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, "
+        "  to_timestamp($18::bigint), CASE WHEN $19 THEN CURRENT_TIMESTAMP END, "
+        "  CASE WHEN $12 = 'linked' THEN CURRENT_TIMESTAMP END) "
+        "ON CONFLICT DO NOTHING RETURNING id",
+        pqxx::params{in.link_uid, in.side, in.peer_id, vh::crypto::id::toUuid(in.vault_uid), in.vault_id,
+                     in.display_name, static_cast<int64_t>(in.size_bytes), in.retention, in.retention_override,
+                     in.owner_node_id, in.owner_key_fingerprint, in.state, in.notify, clipped(in.reason, 64),
+                     clipped(in.detail, 2000), in.started_by, in.decided_by, static_cast<int64_t>(in.expires_at),
+                     finishedState(in.state)});
+    if (res.empty()) throw ops::Conflict("an offer or link of this vault with that server is open already");
+    return *one(txn, "WHERE id = $1", pqxx::params{res.one_field_ref().as<uint32_t>()});
 }
 
 std::optional<OpaqueLink> OpaqueLinks::byId(const uint32_t id) {
@@ -308,6 +311,142 @@ std::vector<OpaqueLink> OpaqueLinks::hostRowsLocked(pqxx::transaction_base& txn,
                                    pqxx::params{vaultId}))
         out.push_back(opaque_link_query::linkFrom(row));
     return out;
+}
+
+std::vector<uint32_t> OpaqueLinks::settleRebound(pqxx::transaction_base& txn, const uint32_t vaultId) {
+    std::vector<uint32_t> out;
+    for (const auto row :
+         txn.exec("UPDATE opaque_link SET state = 'removed', notify = FALSE, reason = 'rebound', "
+                  "  detail = 'the kept copy was re-bound to the linked server that claimed it: it is that server''s "
+                  "opaque copy now, under a new link', "
+                  "  copy_outcome = 'kept', purge_copy = NULL, attempts = 0, last_error = NULL, "
+                  "  updated_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP "
+                  "WHERE vault_id = $1 AND side = 'host' AND state = 'ended' RETURNING id",
+                  pqxx::params{vaultId}))
+        out.push_back(row[0].as<uint32_t>());
+    return out;
+}
+
+// ---- re-binds asked for on this server, the claimant (migration 194)
+
+namespace opaque_rebind_query {
+
+constexpr const char* kColumns = R"SQL(
+    id, link_uid::text, peer_id, vault_id, vault_uid::text, copy, display_name, size_bytes, retention, head_generation,
+    head_hash, incomplete_through, started_by, attempts, last_error
+)SQL";
+
+OpaqueRebind rowFrom(const pqxx::row_ref r) {
+    OpaqueRebind o;
+    o.id = r[0].as<uint32_t>();
+    o.link_uid = r[1].as<std::string>();
+    o.peer_id = r[2].as<uint32_t>();
+    o.vault_id = opaque_link_query::opt<uint32_t>(r[3]);
+    o.vault_uid = vh::crypto::id::fromUuid(r[4].as<std::string>());
+    o.copy = r[5].as<uint32_t>();
+    o.display_name = r[6].as<std::string>();
+    o.size_bytes = r[7].as<uint64_t>();
+    o.retention = r[8].as<uint32_t>();
+    o.head_generation = r[9].as<uint64_t>();
+    o.head_hash = r[10].as<std::string>();
+    o.incomplete_through = opaque_link_query::opt<uint64_t>(r[11]);
+    o.started_by = opaque_link_query::opt<uint32_t>(r[12]);
+    o.attempts = r[13].as<uint32_t>();
+    o.last_error = opaque_link_query::opt<std::string>(r[14]);
+    return o;
+}
+
+}
+
+void OpaqueRebinds::insert(pqxx::transaction_base& txn, const OpaqueRebind& r) {
+    txn.exec("INSERT INTO opaque_rebind (link_uid, peer_id, vault_id, vault_uid, copy, display_name, size_bytes, "
+             "  retention, head_generation, head_hash, incomplete_through, started_by) "
+             "VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12)",
+             pqxx::params{r.link_uid, r.peer_id, r.vault_id, vh::crypto::id::toUuid(r.vault_uid), r.copy,
+                          r.display_name, static_cast<int64_t>(r.size_bytes), r.retention,
+                          static_cast<int64_t>(r.head_generation), r.head_hash,
+                          r.incomplete_through ? std::optional<int64_t>(*r.incomplete_through) : std::nullopt,
+                          r.started_by});
+}
+
+std::optional<OpaqueRebind> OpaqueRebinds::byUid(const std::string& linkUid) {
+    return Transactions::exec("mirror::OpaqueRebinds::byUid", [&](pqxx::work& txn) -> std::optional<OpaqueRebind> {
+        const auto r = txn.exec(std::string("SELECT ") + opaque_rebind_query::kColumns +
+                                    " FROM opaque_rebind WHERE link_uid = $1::uuid",
+                                pqxx::params{linkUid});
+        if (r.empty()) return std::nullopt;
+        return opaque_rebind_query::rowFrom(r[0]);
+    });
+}
+
+std::vector<OpaqueRebind> OpaqueRebinds::all() {
+    return Transactions::exec("mirror::OpaqueRebinds::all", [&](pqxx::work& txn) {
+        std::vector<OpaqueRebind> out;
+        for (const auto r : txn.exec(std::string("SELECT ") + opaque_rebind_query::kColumns +
+                                     " FROM opaque_rebind ORDER BY id"))
+            out.push_back(opaque_rebind_query::rowFrom(r));
+        return out;
+    });
+}
+
+bool OpaqueRebinds::pending(const vh::crypto::id::ObjectUid& vaultUid, const uint32_t peerId) {
+    return Transactions::exec("mirror::OpaqueRebinds::pending", [&](pqxx::work& txn) {
+        return !txn.exec("SELECT 1 FROM opaque_rebind WHERE vault_uid = $1::uuid AND peer_id = $2",
+                         pqxx::params{vh::crypto::id::toUuid(vaultUid), peerId})
+                    .empty();
+    });
+}
+
+std::optional<OpaqueLink> OpaqueRebinds::complete(const uint32_t id, const std::string& ownNodeId,
+                                                  const std::string& ownFingerprint,
+                                                  const std::function<void(pqxx::transaction_base&)>& beforeCommit) {
+    return Transactions::exec("mirror::OpaqueRebinds::complete", [&](pqxx::work& txn) -> std::optional<OpaqueLink> {
+        const auto r = txn.exec(std::string("SELECT ") + opaque_rebind_query::kColumns +
+                                    " FROM opaque_rebind WHERE id = $1 FOR UPDATE",
+                                pqxx::params{id});
+        if (r.empty()) return std::nullopt;
+        const auto row = opaque_rebind_query::rowFrom(r[0]);
+        OpaqueLink l;
+        l.link_uid = row.link_uid;
+        l.side = "core";
+        l.peer_id = row.peer_id;
+        l.vault_uid = row.vault_uid;
+        l.vault_id = row.vault_id;
+        l.display_name = row.display_name;
+        l.size_bytes = row.size_bytes;
+        l.retention = row.retention;
+        l.owner_node_id = ownNodeId;
+        l.owner_key_fingerprint = ownFingerprint;
+        l.state = "linked";
+        l.started_by = row.started_by;
+        l.expires_at = std::time(nullptr);
+        const auto link = OpaqueLinks::insert(txn, l);
+        // The publish record starts from the head the claimant verified (its replay record), at the retention the
+        // holder was told; not reconciled, so the first delivery reads the holder's listing and seeds what it holds.
+        txn.exec("INSERT INTO opaque_link_publish (link_id, state, head_generation, head_hash, incomplete_through, "
+                 "  retention_sent, reconciled) VALUES ($1, 'never', $2, $3, $4, $5, FALSE)",
+                 pqxx::params{link.id, static_cast<int64_t>(row.head_generation), row.head_hash,
+                              row.incomplete_through ? std::optional<int64_t>(*row.incomplete_through) : std::nullopt,
+                              row.retention});
+        txn.exec("DELETE FROM opaque_rebind WHERE id = $1", pqxx::params{id});
+        if (beforeCommit) beforeCommit(txn);
+        return link;
+    });
+}
+
+std::optional<std::optional<uint32_t>> OpaqueRebinds::abandon(const uint32_t id) {
+    return Transactions::exec("mirror::OpaqueRebinds::abandon", [&](pqxx::work& txn) -> std::optional<std::optional<uint32_t>> {
+        const auto r = txn.exec("DELETE FROM opaque_rebind WHERE id = $1 RETURNING vault_id", pqxx::params{id});
+        if (r.empty()) return std::nullopt;
+        return opaque_link_query::opt<uint32_t>(r[0][0]);
+    });
+}
+
+void OpaqueRebinds::noteAttempt(const uint32_t id, const std::string& error) {
+    Transactions::exec("mirror::OpaqueRebinds::noteAttempt", [&](pqxx::work& txn) {
+        txn.exec("UPDATE opaque_rebind SET attempts = attempts + 1, last_error = $2 WHERE id = $1",
+                 pqxx::params{id, error.size() > 2000 ? error.substr(0, 2000) : error});
+    });
 }
 
 std::vector<uint32_t> OpaqueLinks::settleClaimed(pqxx::transaction_base& txn, const uint32_t vaultId,

@@ -325,6 +325,30 @@ std::optional<uint64_t> OpaqueChain::keepFrom(const uint32_t vaultId) {
 
 // ---- per link
 
+void OpaqueChain::seed(pqxx::transaction_base& txn, const uint32_t vaultId, const uint64_t generation,
+                       const std::vector<uint8_t>& root, const std::string& hash,
+                       const std::optional<std::string>& parentHash, const std::vector<SeedObject>& objects) {
+    using namespace opaque_chain_query;
+    if (root.empty() || generation == 0) throw std::invalid_argument("a seeded chain starts at a sealed root");
+    if (blakeHex(root) != hash) throw std::runtime_error("the seeded root is not the generation the copy holds");
+    const auto g = static_cast<int64_t>(generation);
+    const auto created = txn.exec("INSERT INTO opaque_chain (vault_id, head_generation) VALUES ($1, $2) "
+                                  "ON CONFLICT (vault_id) DO NOTHING RETURNING 1",
+                                  pqxx::params{vaultId, g});
+    if (created.empty()) throw std::runtime_error("the vault has an opaque chain already");
+    txn.exec("INSERT INTO opaque_chain_generation (vault_id, generation, root_sha256, hash, parent_hash, size_bytes, "
+             "  bytes) VALUES ($1, $2, $3, $4, $5, $6, $7::bytea)",
+             pqxx::params{vaultId, g, vl::vaultfmt::manifest::sha256Hex(root), hash, parentHash,
+                          static_cast<int64_t>(root.size()), encoding::to_hex_bytea(root)});
+    for (const auto& o : objects)
+        txn.exec("INSERT INTO opaque_chain_object (vault_id, object_id, kind, size_bytes, hash, generation, file_uid, "
+                 "  first_generation, bytes) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7::uuid, $8, $9::bytea) "
+                 "ON CONFLICT (vault_id, object_id) DO NOTHING",
+                 pqxx::params{vaultId, toUuid(o.id), o.kind, static_cast<int64_t>(o.size), o.hash, o.generation,
+                              o.file_uid ? std::optional<std::string>(toUuid(*o.file_uid)) : std::nullopt, g,
+                              o.bytes ? std::optional<std::string>(encoding::to_hex_bytea(*o.bytes)) : std::nullopt});
+}
+
 bool OpaqueChain::dropUnlessLinked(const uint32_t vaultId) {
     return Transactions::exec("OpaqueChain::dropUnlessLinked", [&](pqxx::work& txn) {
         if (!txn.exec("SELECT 1 FROM opaque_link WHERE vault_id = $1 AND side = 'core' AND state = 'linked' FOR SHARE",

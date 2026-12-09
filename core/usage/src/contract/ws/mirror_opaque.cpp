@@ -431,6 +431,43 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         }(),
         .client_timeout = kDefaultTimeout,
     });
+    out.push_back({
+        .command = "peer.opaque.rebind",
+        .description = "The claimant of an orphan, having restored the vault, keeps the copy as its own opaque copy: in "
+                       "the same claim it presents the claim tokens again with a fresh link uid, its attestation key "
+                       "fingerprint and the retention it asks for. This server checks the claim (live, the caller's), "
+                       "the tokens against the verifier (budgeted as a claim), the fingerprint against the caller's "
+                       "pinned keys and that the link uid was never answered unknown, then in one transaction pins the "
+                       "caller as the copy's key owner, opens the copy, settles the old link's ended row removed "
+                       "(reason rebound) and links the new one; the claim ends. Answers the row's state (linked) and "
+                       "the copy's head generation; asked again with the same uid, the same answer.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.rebind",
+                               {str("claim"), str("link_uid"),
+                                strArray("tokens").desc("Claim tokens, 64 lower-case hex digits."),
+                                str("key_fingerprint"), uinteger("retention").min(1).max(1000)}),
+        .response = {str("state"), uinteger("generation")},
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            for (const auto* c : {"opaque_orphans_not_shared", "opaque_claim_ended", "opaque_claim_refused",
+                                  "opaque_claim_cooling_down", "opaque_rebind_abandoned", "opaque_fingerprint_mismatch",
+                                  "opaque_copy_in_use"})
+                r.emplace_back(c);
+            return r;
+        }(),
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "peer.opaque.rebind.state",
+        .description = "The claimant asks what became of a re-bind whose answer it did not get: the state of this "
+                       "server's row for that link uid and caller (linked, or what it became since), or unknown, after "
+                       "which this server never takes a re-bind with that uid.",
+        .auth = "peer",
+        .payload = omGenerated("peer.opaque.rebind.state", {str("link_uid")}),
+        .response = {str("state")},
+        .refusal_codes = omWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
 
     return out;
 }

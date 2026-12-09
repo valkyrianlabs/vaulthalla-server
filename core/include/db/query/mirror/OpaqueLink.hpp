@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,10 +51,50 @@ struct OpaqueLink {
     [[nodiscard]] bool finished() const noexcept { return finished_at.has_value(); }
 };
 
+// A re-bind asked for on this server, the claimant, and not settled yet (#554, migration 194; mirror/opaque/Rebind.hpp).
+struct OpaqueRebind {
+    uint32_t id{};
+    std::string link_uid{};
+    uint32_t peer_id{};                   // the holder
+    std::optional<uint32_t> vault_id{};   // the restored vault (NULL once deleted)
+    vh::crypto::id::ObjectUid vault_uid{};
+    uint32_t copy{};                      // the copy's number on the holder
+    std::string display_name{};
+    uint64_t size_bytes{};
+    uint32_t retention{};
+    uint64_t head_generation{};
+    std::string head_hash{};
+    std::optional<uint64_t> incomplete_through{};
+    std::optional<uint32_t> started_by{};
+    uint32_t attempts{};
+    std::optional<std::string> last_error{};
+};
+
+class OpaqueRebinds {
+public:
+    // In the restored vault's transaction (with the chain seeded).
+    static void insert(pqxx::transaction_base& txn, const OpaqueRebind& rebind);
+    [[nodiscard]] static std::optional<OpaqueRebind> byUid(const std::string& linkUid);
+    [[nodiscard]] static std::vector<OpaqueRebind> all();
+    // Whether one is unsettled for the vault (by uid) with that server.
+    [[nodiscard]] static bool pending(const vh::crypto::id::ObjectUid& vaultUid, uint32_t peerId);
+    // The holder took it: in one transaction the core row `linked` (owner this node and fingerprint) and its publish
+    // record (head, head hash, incomplete_through, retention sent, not reconciled), the intent removed;
+    // `beforeCommit` runs last inside it. nullopt when it was settled already.
+    [[nodiscard]] static std::optional<OpaqueLink> complete(uint32_t id, const std::string& ownNodeId,
+                                                            const std::string& ownFingerprint,
+                                                            const std::function<void(pqxx::transaction_base&)>& beforeCommit);
+    // Not taken: the intent goes. Its vault id (nullopt when it was settled already; an inner nullopt for a vault gone).
+    [[nodiscard]] static std::optional<std::optional<uint32_t>> abandon(uint32_t id);
+    static void noteAttempt(uint32_t id, const std::string& error);
+};
+
 class OpaqueLinks {
 public:
     // ops::Conflict when an open offer or link of the vault with that linked server exists on this side already.
+    // A row inserted `linked` gets linked_at now.
     [[nodiscard]] static OpaqueLink insert(const OpaqueLink& link);
+    [[nodiscard]] static OpaqueLink insert(pqxx::transaction_base& txn, const OpaqueLink& link);
     [[nodiscard]] static std::optional<OpaqueLink> byId(uint32_t id);
     [[nodiscard]] static std::optional<OpaqueLink> byUid(const std::string& linkUid, const std::string& side);
     // Newest first. `side` empty: both; `openOnly`: offered, pending and linked rows.
@@ -112,6 +153,10 @@ public:
     [[nodiscard]] static std::vector<OpaqueLink> hostRowsLocked(pqxx::transaction_base& txn, uint32_t vaultId);
     static std::vector<uint32_t> settleClaimed(pqxx::transaction_base& txn, uint32_t vaultId, std::string_view reason,
                                                std::optional<uint32_t> decidedBy);
+    // Re-binding a kept copy to the server that claimed it (#554, mirror/opaque/Rebind.hpp), inside the holder's
+    // transaction: the opaque vault's `ended` host rows settled `removed`, reason `rebound`, the copy kept (it is the
+    // claimant's copy now, under a new row). Returns the ids settled.
+    static std::vector<uint32_t> settleRebound(pqxx::transaction_base& txn, uint32_t vaultId);
     // Finished rows older than `age` with nothing left to tell. Returns how many went. A host's `ended` row stays: the
     // ciphertext it describes is still here, until its operator removes it.
     static std::size_t sweepFinished(std::chrono::seconds age);

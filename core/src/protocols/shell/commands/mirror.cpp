@@ -832,6 +832,9 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     else if (l.state == "removed" && l.reason && *l.reason == "claimed")
         out += "  claimed: the copy was restored here as a vault with its recovery material; it is no longer held as "
                "an opaque copy\n";
+    else if (l.state == "removed" && l.reason && *l.reason == "rebound")
+        out += "  re-bound: the linked server that claimed the copy keeps it as its own opaque copy, under a new link "
+               "(still held here)\n";
     else if (l.state == "removed")
         out += "  removed: the copy is deleted here\n";
     else if (l.state == "linked" && j["publish"].is_object()) {

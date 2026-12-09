@@ -397,8 +397,13 @@ bash tools/dev/verify.sh harness                                   # unit + self
   `opaque.claim.granted` in B's `audit_event` and B's copy unchanged; a wrong kit (another `vh-recovery` seed pinned to
   the same vault) is `opaque_claim_kit_mismatch` with an `opaque.claim.envelopes` audit on B and no grant or new
   refusal; the kit alone restores A's tree by content hash on D (the claim token from its claim envelope; retried with
-  `--salvage` if asked), B's copy unchanged and closed, one grant audited; then B claims
-  that kept copy with the kit (`vh vault recover --from-held`): B's vault equals A's tree by content hash, the opaque
+  `--salvage` if asked), B's copy unchanged and closed, one grant audited; D deletes that vault and claims again with
+  the kit alone and `--keep-copy` (canonical: step 12 pins the kit again to the vault as step 10 left it, once its
+  salvage pass has re-sealed every file under one key version): D's tree by content hash, B's copy open, owned by D,
+  one host row linked to D's link uid, B's old row `removed` (rebound); a file changed on D reaches B as the next
+  generation with D's `objects_sent` small and equal to the new object ids on B; D ends it `--keep-copy` and B holds an
+  orphan again; then B claims
+  that kept copy with the kit (`vh vault recover --from-held`): B's vault equals D's tree (A's with D's change) by content hash, the opaque
   copy's rows and directory gone, its row `removed` (claimed). Not covered:
   share links through the console (no CLI: the backstop stands in), a probe of B's lane with A's key after the unlink
   (the listener refuses a revoked key before the lane; the drill checks A's recovery is refused and B's copy closed),

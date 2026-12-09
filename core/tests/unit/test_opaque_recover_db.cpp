@@ -45,6 +45,7 @@
 #include "mirror/opaque/Orphans.hpp"
 #include "ops/OpaqueMirrors.hpp"
 #include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Rebind.hpp"
 #include "mirror/opaque/Recover.hpp"
 #include "mirror/opaque/Replay.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -204,8 +205,9 @@ protected:
     // and the claimant's row as the holder sees it (requests and lane reads come from it while it is set).
     inline static std::map<uint32_t, std::string> realUidOf;
     inline static std::optional<vh::peer::Record> claimant;
-    // The holder's hello lacks opaque_claim_kit (a server without kit claims).
+    // The holder's hello lacks opaque_claim_kit (a server without kit claims), or opaque_keep_copy.
     inline static bool noKitFeature{false};
+    inline static bool noKeepFeature{false};
     inline static vh::peer::Record selfCore;
     inline static std::vector<std::string> secrets;
     inline static std::vector<std::vector<uint8_t>> keyBytes;
@@ -232,6 +234,9 @@ protected:
         realUidOf.clear();
         claimant.reset();
         noKitFeature = false;
+        noKeepFeature = false;
+        vh::mirror::opaque::rebind::resetForTesting();
+        vh::mirror::opaque::rebind::setFaultForTesting({});
         vh::mirror::opaque::orphans::resetForTesting();
         vh::mirror::opaque::orphans::setClockForTesting({});
         secrets = {superUser->name()};
@@ -274,6 +279,10 @@ protected:
                      return served([&] { return vh::mirror::opaque::orphans::claimEndReceived(from, p); });
                  if (command == wire::kClaimEnvelopes)
                      return served([&] { return vh::mirror::opaque::orphans::claimEnvelopesReceived(from, p); });
+                 if (command == wire::kRebind)
+                     return served([&] { return vh::mirror::opaque::rebind::rebindReceived(from, p); });
+                 if (command == wire::kRebindState)
+                     return served([&] { return vh::mirror::opaque::rebind::rebindStateReceived(from, p); });
                  return json{{"status", "ERROR"}, {"data", {{"code", "denied"}}}, {"error", "not here"}};
              },
              .upSince = [u](uint32_t) -> std::optional<std::time_t> {
@@ -281,7 +290,8 @@ protected:
                  return 1000;
              },
              .supports = [u](uint32_t, std::string_view feature) {
-                 return *u && !(noKitFeature && feature == vh::peer::kFeatureOpaqueClaimKit);
+                 return *u && !(noKitFeature && feature == vh::peer::kFeatureOpaqueClaimKit) &&
+                        !(noKeepFeature && feature == vh::peer::kFeatureOpaqueKeepCopy);
              }});
         pub::setLaneForTesting([c](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
             const auto& as = claimant ? *claimant : selfCore;
@@ -299,6 +309,7 @@ protected:
 
     void TearDown() override {
         if (!IsSkipped()) expectNothingSecretWasSent();
+        vh::mirror::opaque::rebind::setFaultForTesting({});
         wire::setTransportForTesting({});
         pub::setLaneForTesting({});
         oc::setBeforeLaneRequestForTesting({});
@@ -719,6 +730,90 @@ protected:
     static std::size_t sentCount() {
         std::scoped_lock lock(capture->mutex);
         return capture->sent.size();
+    }
+
+    // ---- keeping the holder as the claimant's copy (#554, mirror/opaque/Rebind.hpp)
+
+    // The claimant as the holder sees it: allowed to share vaults, its pinned attestation key this node's current one
+    // (what it presents as its key fingerprint), so a re-bind pins it.
+    static vh::peer::Record keepClaimantRow() {
+        vh::peer::Key32 k{};
+        const auto pk = vh::vault::attestation::currentPublicKey();
+        std::copy_n(pk.begin(), std::min(pk.size(), k.size()), k.begin());
+        auto r = newPeer("keeper", k);
+        sql("UPDATE peer SET accept_vaults = TRUE WHERE id = " + std::to_string(r.id));
+        return r;
+    }
+
+    // The old link's host row as the holder's database has it once the link ended (kept), under the copy's own uid
+    // there.
+    static OpaqueLink endedHostRow(const Origin& o) {
+        OpaqueLink l;
+        l.link_uid = crypto::id::toUuid(crypto::id::newObjectUid());
+        l.side = "host";
+        l.peer_id = selfCore.id;
+        l.vault_uid = *vl::keykit::fromBase32(hostUidOf.at(o.host.peer.id));
+        l.vault_id = o.host.copy.vault_id;
+        l.display_name = o.host.link.display_name;
+        l.retention = 5;
+        l.owner_node_id = selfCore.node_id;
+        l.owner_key_fingerprint = o.host.link.owner_key_fingerprint;
+        l.state = "pending";
+        l.expires_at = std::time(nullptr) + 3600;
+        auto h = *L::transition(L::insert(l).id, {"pending"}, {.to = "linked"});
+        return *L::transition(h.id, {"linked"}, {.to = "ended", .reason = std::string("unlinked"),
+                                                 .copy_outcome = std::string("kept")});
+    }
+
+    static ops::vault_recover::Request::Opaque keepOf(const Origin& o) {
+        auto s = orphanOf(o);
+        s.keep_copy = true;
+        return s;
+    }
+
+    // Exactly one of the two consistent states, never a copy bound to nobody or to two owners: the orphan as it was
+    // (closed, the old owner, no open host row) with no link here, or the copy linked to the claimant on both sides.
+    // A re-bind still unsettled here (`pendingOk`) may sit beside either.
+    static void expectConsistent(const Origin& o, const std::string& linkUid, const bool pendingOk = false) {
+        const auto copy = o.host.copy.vault_id;
+        const auto rec = opq::record(copy);
+        std::vector<OpaqueLink> open;
+        for (const auto& row : L::forVault(copy, "host"))
+            if (row.state == "linked" || row.state == "pending") open.push_back(row);
+        const bool orphan = rec.closed() && rec.owner.node_id == selfCore.node_id && open.empty();
+        const bool linked = !rec.closed() && rec.owner.node_id == claimant->node_id && open.size() == 1 &&
+                            open[0].link_uid == linkUid && open[0].peer_id == claimant->id;
+        EXPECT_TRUE(orphan != linked) << "the copy is " << (orphan ? "both" : "neither") << " an orphan and linked";
+        const auto core = L::byUid(linkUid, "core");
+        const auto pending = db::query::mirror::OpaqueRebinds::byUid(linkUid);
+        if (pending) {
+            EXPECT_TRUE(pendingOk) << "a re-bind is left unsettled";
+            EXPECT_FALSE(core) << "an unsettled re-bind has no link yet";
+            return;
+        }
+        if (linked) {
+            ASSERT_TRUE(core) << "linked on the holder, so linked here";
+            EXPECT_EQ(core->state, "linked");
+            EXPECT_EQ(core->peer_id, o.host.peer.id);
+        } else {
+            EXPECT_FALSE(core) << "an orphan there, and no link here";
+        }
+    }
+
+    // The object ids the lane PUT since `from` (targets "PUT /peer/opaque/<uid>/o/<id>").
+    static std::set<std::string> putObjectsSince(const std::size_t from) {
+        std::scoped_lock lock(capture->mutex);
+        std::set<std::string> out;
+        for (std::size_t i = from; i < capture->targets.size(); ++i)
+            if (capture->targets[i].starts_with("PUT ")) {
+                const auto at = capture->targets[i].find("/o/");
+                if (at != std::string::npos) out.insert(capture->targets[i].substr(at + 3));
+            }
+        return out;
+    }
+    static std::size_t targetCount() {
+        std::scoped_lock lock(capture->mutex);
+        return capture->targets.size();
     }
 };
 
@@ -1740,6 +1835,264 @@ TEST_F(OpaqueRecoverDbTest, ACopyWithoutClaimEnvelopesRefusesAKitAloneAndAKeyExp
     const auto r = recoverFrom(o.kit, orphanOf(o), {.exported = &exported});
     ASSERT_TRUE(r.written) << r.report.dump(2);
     expectMatches(o, *r.vault_id);
+}
+
+// ============================================ keeping the holder as the claimant's copy (#554, mirror/opaque/Rebind.hpp)
+
+// With --keep-copy the claim restores the vault and then re-binds the orphan to the claimant: the holder pins the
+// claimant as the copy's owner, opens it, settles the old link's ended row (rebound) and links the new one; the
+// claimant links it from the head it verified (its chain seeded, its replay record that head). A change then reaches
+// the copy as one new generation whose objects are only the new ones: nothing the copy held is sent again.
+TEST_F(OpaqueRecoverDbTest, AKeptCopyIsReboundToTheClaimantAndTheNextDeliverySendsOnlyWhatChanged) {
+    namespace rb = vh::mirror::opaque::rebind;
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    const auto oldRow = endedHostRow(o);
+    opq::close(copy);
+    const auto headBefore = *opq::record(copy).head;
+    const auto headHash = opq::generations(copy).back().hash;
+    std::set<std::string> heldBefore;
+    for (const auto& x : opq::objects(copy)) heldBefore.insert(vl::keykit::toBase32(x.id));
+    becomeAnotherNode(o);
+    sql("DELETE FROM opaque_link WHERE id = " + std::to_string(o.host.link.id));   // A's row: another server's
+    claimant = keepClaimantRow();
+
+    // The offer service's settle() runs on its own thread: while the recovery is finishing its intent it is left alone
+    // (asked early, the holder would answer unknown, and that answer is final).
+    auto settledEarly = std::make_shared<std::optional<std::size_t>>();
+    rb::setFaultForTesting([settledEarly](const std::string_view at) {
+        if (at == "before_rebind") *settledEarly = rb::settle();
+    });
+    const auto r = recoverFrom(o.kit, keepOf(o));
+    rb::setFaultForTesting({});
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_EQ(settledEarly->value_or(99), 0u) << "the intent in flight was left alone";
+    EXPECT_EQ(r.mode, "canonical");
+    expectMatches(o, *r.vault_id);
+    const auto kept = r.report.at("opaque").at("kept");
+    ASSERT_EQ(kept.at("state"), "linked") << kept.dump();
+    const auto linkUid = kept.at("link_uid").get<std::string>();
+    expectConsistent(o, linkUid);
+
+    // The holder: owned by the claimant, open, one linked row; the old link's row settled; no claim left.
+    const auto rec = opq::record(copy);
+    EXPECT_FALSE(rec.closed());
+    EXPECT_EQ(rec.owner.node_id, claimant->node_id);
+    EXPECT_EQ(rec.owner.key_fingerprint, vh::mirror::opaque::ownFingerprint());
+    const auto old = L::byId(oldRow.id);
+    EXPECT_EQ(old->state, "removed");
+    EXPECT_EQ(old->reason.value_or(""), rb::kRebound);
+    EXPECT_EQ(old->copy_outcome.value_or(""), "kept");
+    EXPECT_FALSE(vh::mirror::opaque::orphans::isOrphan(copy));
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy)) << "the claim ended with the re-bind";
+
+    // The claimant: linked from the head it verified; its chain seeded there; nothing left to settle.
+    const auto core = L::byUid(linkUid, "core");
+    ASSERT_TRUE(core);
+    EXPECT_EQ(core->vault_id, r.vault_id);
+    EXPECT_EQ(core->owner_key_fingerprint, vh::mirror::opaque::ownFingerprint());
+    const auto record = db::query::mirror::OpaqueLinkPublish::get(core->id);
+    EXPECT_EQ(record.head_generation, headBefore);
+    EXPECT_EQ(record.head_hash, headHash) << "the replay record starts from the head it verified";
+    EXPECT_FALSE(record.reconciled);
+    EXPECT_EQ(db::query::mirror::OpaqueChain::head(*r.vault_id), headBefore);
+    EXPECT_FALSE(db::query::mirror::OpaqueRebinds::pending(o.uid, o.host.peer.id));
+    EXPECT_EQ(rb::settle(), 0u) << "nothing to settle";
+
+    // The next change: one generation, and only objects the copy never held.
+    Origin restored = o;
+    restored.id = *r.vault_id;
+    keyBytes.emplace_back(engineOf(restored.id)->encryptionManager->currentKey().key->bytes().begin(),
+                          engineOf(restored.id)->encryptionManager->currentKey().key->bytes().end());
+    write(restored, "/op-two.txt", "OP-RECOVER-MARKER-TWO-C changed after the copy was kept");
+    const auto mark = targetCount();
+    const auto delivered = pub::publish(*core, 30'000);
+    ASSERT_EQ(delivered.state.state, "current") << delivered.state.detail.value_or("");
+    EXPECT_EQ(delivered.generations_sent, 1u);
+    const auto puts = putObjectsSince(mark);
+    EXPECT_GE(puts.size(), 1u);
+    EXPECT_EQ(delivered.objects_sent, puts.size());
+    for (const auto& id : puts) EXPECT_FALSE(heldBefore.contains(id)) << id << " was held already: sent again";
+    EXPECT_LT(puts.size(), heldBefore.size()) << "not a full upload";
+    EXPECT_EQ(opq::record(copy).head, headBefore + 1);
+    EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(core->id).head_generation, headBefore + 1);
+    EXPECT_TRUE(opq::claimVerifier(copy)) << "the new owner sent its verifier";
+    EXPECT_FALSE(opq::claimEnvelopes(copy).empty()) << "and its claim envelopes";
+    // The copy restores what the claimant has now (its own recovery over the link would be a salvage here: same node).
+    test::contract_models::Checker c;
+    c.check(ops::vault_recover::toJson(r), "VaultRecoverResult", "vault.recover (orphan, kept)");
+    EXPECT_TRUE(c.problems().empty()) << ::testing::PrintToString(c.problems());
+}
+
+// Refused before anything is written: a salvage (the vault re-keyed: the held objects are not under its keys), a
+// generation other than the head, an open opaque row of the vault with that server here, a holder without the
+// feature, and keeping anything but an orphan claimed over the link. The orphan stays exactly as it was.
+TEST_F(OpaqueRecoverDbTest, KeepingACopyIsRefusedBeforeAnythingIsWrittenForASalvageAnOlderGenerationAnOpenRowOrAnOlderHolder) {
+    namespace rb = vh::mirror::opaque::rebind;
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    opq::close(copy);
+    const auto before = copyState(copy);
+    loseVault(o);   // this node still: its own attestation proves no key, so the restore is a salvage
+    const auto aRow = *L::byId(o.host.link.id);
+    sql("DELETE FROM opaque_link WHERE id = " + std::to_string(o.host.link.id));
+    claimant = keepClaimantRow();
+
+    try {
+        (void)recoverFrom(o.kit, keepOf(o));
+        ADD_FAILURE() << "a salvage kept the copy";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, rb::kSalvage);
+        EXPECT_NE(std::string(e.what()).find("afresh"), std::string::npos) << e.what();
+    }
+    EXPECT_EQ(vaultsWithUid(o.uid), 0u);
+    auto older = keepOf(o);
+    older.generation = 1;
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, older); }), rb::kNotHead);
+    auto openRow = aRow;
+    openRow.link_uid = crypto::id::toUuid(crypto::id::newObjectUid());
+    openRow.state = "offered";
+    const auto inserted = L::insert(openRow);
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, keepOf(o)); }), "opaque_already_held");
+    sql("DELETE FROM opaque_link WHERE id = " + std::to_string(inserted.id));
+    noKeepFeature = true;
+    const auto mark = sentCount();
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, keepOf(o)); }), "opaque_not_supported");
+    EXPECT_EQ(sentCount(), mark) << "a holder without it is asked nothing";
+    noKeepFeature = false;
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, {.held = copy, .keep_copy = true}); }).rfind("invalid", 0), 0u);
+
+    EXPECT_EQ(vaultsWithUid(o.uid), 0u);
+    EXPECT_TRUE(db::query::mirror::OpaqueRebinds::all().empty());
+    EXPECT_EQ(copyState(copy), before);
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+}
+
+// Each failure point of the re-bind leaves either the orphan as it was or a linked copy on both sides, never a copy
+// bound to nobody or to two owners; what the claimant could not settle at once (no answer) is settled once the link is
+// up, and a link uid the holder answered unknown for is never taken afterwards.
+TEST_F(OpaqueRecoverDbTest, EachFailurePointOfTheReBindLeavesTheOrphanOrALinkedCopyAndIsSettled) {
+    namespace rb = vh::mirror::opaque::rebind;
+    const std::vector<std::string> points{"database",            "holder_database", "before_rebind",
+                                          "holder_after_commit", "after_rebind",    "complete"};
+    std::vector<Origin> origins;
+    for (std::size_t i = 0; i < points.size(); ++i) origins.push_back(origin());
+    for (auto& o : origins) {
+        opq::close(o.host.copy.vault_id);
+        sql("DELETE FROM opaque_link WHERE id = " + std::to_string(o.host.link.id));
+    }
+    for (std::size_t i = 0; i + 1 < origins.size(); ++i) loseVault(origins[i]);
+    becomeAnotherNode(origins.back());
+    claimant = keepClaimantRow();
+
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& point = points[i];
+        const auto& o = origins[i];
+        SCOPED_TRACE(point);
+        const auto copy = o.host.copy.vault_id;
+        const auto before = copyState(copy);
+        // The fault fires once; without an answer to be had afterwards for the points that model a crash here.
+        const bool cutLink = point == "before_rebind" || point == "after_rebind" || point == "complete";
+        auto fired = std::make_shared<bool>(false);
+        rb::setFaultForTesting([point, fired, cutLink](const std::string_view at) {
+            if (at != point || *fired) return;
+            *fired = true;
+            if (cutLink) *up = false;
+            throw std::runtime_error("injected fault at " + std::string(at));
+        });
+        std::optional<ops::vault_recover::Result> r;
+        std::string code = "ok";
+        try {
+            r = recoverFrom(o.kit, keepOf(o));
+        } catch (const ops::Error& e) {
+            code = e.what();
+        } catch (const std::exception& e) {
+            code = e.what();
+        }
+        rb::setFaultForTesting({});
+        *up = true;
+        EXPECT_TRUE(*fired);
+
+        if (point == "database") {
+            EXPECT_FALSE(r) << "rolled back with the vault";
+            EXPECT_EQ(vaultsWithUid(o.uid), 0u);
+            EXPECT_TRUE(db::query::mirror::OpaqueRebinds::all().empty());
+            EXPECT_EQ(copyState(copy), before);
+            // A retry succeeds.
+            const auto again = recoverFrom(o.kit, keepOf(o));
+            ASSERT_TRUE(again.written);
+            const auto k = again.report.at("opaque").at("kept");
+            EXPECT_EQ(k.at("state"), "linked");
+            expectConsistent(o, k.at("link_uid").get<std::string>());
+            continue;
+        }
+        ASSERT_TRUE(r) << code;
+        ASSERT_TRUE(r->written);
+        expectMatches(o, *r->vault_id);
+        const auto k = r->report.at("opaque").at("kept");
+        const auto linkUid = k.at("link_uid").get<std::string>();
+        if (point == "holder_database") {
+            EXPECT_EQ(k.at("state"), "not_kept") << k.dump();
+            expectConsistent(o, linkUid);
+            EXPECT_EQ(copyState(copy), before) << "the orphan exactly as it was";
+            EXPECT_FALSE(db::query::mirror::OpaqueChain::head(*r->vault_id)) << "the seeded chain went";
+            // Answered unknown: never taken afterwards.
+            EXPECT_EQ(codeOf([&] {
+                          (void)rb::rebindReceived(*claimant, {{"claim", crypto::id::toUuid(crypto::id::newObjectUid())},
+                                                               {"link_uid", linkUid},
+                                                               {"tokens", {std::string(64, 'a')}},
+                                                               {"key_fingerprint", vh::mirror::opaque::ownFingerprint()},
+                                                               {"retention", 5}});
+                      }),
+                      rb::kAbandoned);
+        } else if (point == "holder_after_commit") {
+            EXPECT_EQ(k.at("state"), "linked") << "the lost answer was asked for: " << k.dump();
+            expectConsistent(o, linkUid);
+        } else if (point == "before_rebind") {
+            EXPECT_EQ(k.at("state"), "pending") << k.dump();
+            expectConsistent(o, linkUid, true);
+            EXPECT_EQ(rb::settle(), 1u) << "settled once the link is up";
+            expectConsistent(o, linkUid);
+            EXPECT_FALSE(L::byUid(linkUid, "core")) << "never asked: not taken";
+            EXPECT_TRUE(opq::record(copy).closed());
+        } else {   // after_rebind, complete: the holder took it, the claimant settles once it can ask
+            EXPECT_EQ(k.at("state"), "pending") << k.dump();
+            expectConsistent(o, linkUid, true);
+            EXPECT_FALSE(opq::record(copy).closed()) << "the holder linked it";
+            EXPECT_EQ(rb::settle(), 1u);
+            expectConsistent(o, linkUid);
+            ASSERT_TRUE(L::byUid(linkUid, "core"));
+            EXPECT_EQ(L::byUid(linkUid, "core")->state, "linked");
+        }
+    }
+    EXPECT_TRUE(db::query::mirror::OpaqueRebinds::all().empty());
+}
+
+// A re-bind left unsettled when the holder is unlinked is settled as not taken (the holder closes a linked copy of an
+// unlinked server itself), its seeded chain gone with it.
+TEST_F(OpaqueRecoverDbTest, AReBindLeftUnsettledIsAbandonedWhenTheHolderIsUnlinked) {
+    namespace rb = vh::mirror::opaque::rebind;
+    auto o = origin();
+    opq::close(o.host.copy.vault_id);
+    sql("DELETE FROM opaque_link WHERE id = " + std::to_string(o.host.link.id));
+    becomeAnotherNode(o);
+    claimant = keepClaimantRow();
+    rb::setFaultForTesting([](const std::string_view at) {
+        if (at != "before_rebind") return;
+        *up = false;
+        throw std::runtime_error("injected");
+    });
+    const auto r = recoverFrom(o.kit, keepOf(o));
+    rb::setFaultForTesting({});
+    *up = true;
+    ASSERT_TRUE(r.written);
+    EXPECT_EQ(r.report.at("opaque").at("kept").at("state"), "pending");
+    EXPECT_TRUE(db::query::mirror::OpaqueChain::head(*r.vault_id));
+    (void)db::query::peer::Peers::revoke(o.host.peer.id);
+    EXPECT_EQ(rb::settle(), 1u);
+    EXPECT_TRUE(db::query::mirror::OpaqueRebinds::all().empty());
+    EXPECT_FALSE(db::query::mirror::OpaqueChain::head(*r.vault_id));
+    EXPECT_TRUE(db::query::vault::Vault::getVault(*r.vault_id)) << "the vault stays here";
 }
 
 TEST_F(OpaqueRecoverDbTest, TheCliListsOrphansAndClaimsOneOverTheLink) {

@@ -36,8 +36,13 @@ fails the drill, and the instances are stopped and their databases dropped eithe
      in B's audit trail); a wrong kit is refused and B released nothing but the claim envelopes (audited, no grant); D
      claims it over the link with the kit alone (`vh vault recover --from-orphan`, the claim token from the claim
      envelope addressed to the kit): D's vault equals A's tree byte for byte, and B's copy stays as it was, an orphan;
- 14. B's super admin claims that kept copy in place with the kit (`vh vault recover --from-held`): B's vault equals A's
-     tree byte for byte, and the opaque copy is gone from B (rows, directory), its host row settled `claimed`.
+     D deletes that vault and claims the orphan again with the kit alone and `--keep-copy`: D's vault equals A's tree,
+     B's copy is open, owned by D and linked to D on both servers (B's old row re-bound); a change on D reaches B as a
+     new generation whose objects are only new ones (D's `objects_sent`, B's new object ids), then D ends the copy
+     keeping it there (`vh mirror opaque end --keep-copy`), so B holds an orphan again;
+ 14. B's super admin claims that kept copy in place with the kit (`vh vault recover --from-held`): B's vault equals D's
+     tree (A's with D's change) byte for byte, and the opaque copy is gone from B (rows, directory), its host row (D's
+     link) settled `claimed`.
 
 Secrets (the kit, the key status) stay in the drill's private directory, deleted unless --keep.
 """
@@ -536,6 +541,15 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         # ------------------------------------------------------------------ 12. unlink with a live copy
         print("vhh drill opaque: 12. a fresh copy, then A unlinks B", flush=True)
         va = int(_sql(a, f"SELECT id FROM vault WHERE name = '{VAULT}' AND deleted_at IS NULL"))
+        # The kit pinned the vault as it was before step 10's recovery (its vault id there): pinned again to the vault
+        # as it is now, so later restores of it can be canonical (a salvage can't keep a copy).
+        _wait("A's salvage pass finished (the vault under one key version)", lambda: _sql(a, (
+            "SELECT count(DISTINCT f.encrypted_with_key_version) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+            f"WHERE e.vault_id = {va} AND f.size_bytes > 0")) == "1" or None, timeout=180)
+        code, status = a.vh_json("vault", "keys", "status", str(va))
+        status_path = _write_private(private / "status-a2.json", {"vaults": [status["vaults"][0]]}, admin)
+        subprocess.run(["runuser", "-u", admin, "--", str(recovery), "kit", "add-vault", str(kit), "--status",
+                        str(status_path)], check=True, capture_output=True, timeout=60)
         code, j, text = _json(a, "mirror", "opaque", "offer", str(va), "--to", node_b)
         la = int(j.get("link", {}).get("id") or 0)
         offer = _wait("B's pending offer", lambda: [o for o in _json(b, "mirror", "opaque", "pending")[1].get(
@@ -647,6 +661,67 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
                      _b_state(b, vb) == before_d and closed == "true" and granted == claims and ended == claims,
                      json.dumps({"closed": closed, "granted": granted, "ended": ended, "claims": claims}))
         summary["orphan_claim"] = {"mode": res.get("mode"), "entries": len(expected)}
+
+        # ---- keeping the copy: D claims it again with --keep-copy, and B's copy becomes D's
+        print("vhh drill opaque: 13. D keeps B's orphan as its own opaque copy (--keep-copy)", flush=True)
+        vd = int(_sql(d, f"SELECT id FROM vault WHERE name = '{VAULT}' AND deleted_at IS NULL"))
+        d.vh("vault", "delete", str(vd), "--now", "--yes")
+        _wait("D's restored vault purged", lambda: _sql(d, f"SELECT count(*) FROM vault WHERE id = {vd}") == "0" or None,
+              timeout=180)
+        code, res = d.vh_json("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--kit", "kit.json", "--keep-copy",
+                              check=False)
+        opq = res.get("opaque") or {}
+        kept = opq.get("kept") or {}
+        report.check(f"13: D claims the orphan again with the kit alone and --keep-copy ({res.get('mode')}): restored and "
+                     "kept (linked)",
+                     code == 0 and res.get("written") is True and res.get("mode") == "canonical"
+                     and kept.get("state") == "linked",
+                     json.dumps({"code": code, "mode": res.get("mode"), "kept": kept, "error": res.get("error"),
+                                 "note": res.get("note"), "raw": str(res.get("raw", ""))[:300]})[:900])
+        got = _tree(d, VAULT) if code == 0 else {}
+        report.check(f"13: D's vault equals A's tree byte for byte again ({len(expected)} entries)", got == expected,
+                     _diff(expected, got))
+        ld = int(kept.get("link") or 0)
+        link_uid = kept.get("link_uid") or ""
+        rows_b = [r for r in _rows(b) if r.get("link_uid") == link_uid]
+        old_b = _row(b, lb)
+        owner = _sql(b, f"SELECT owner_node_id FROM opaque_vault WHERE vault_id = {vb}")
+        closed = _sql(b, f"SELECT (closed_at IS NOT NULL)::text FROM opaque_vault WHERE vault_id = {vb}")
+        report.check("13: B's copy is D's now: open, its key owner D, a row linked to D on both servers, B's old row "
+                     "re-bound",
+                     bool(ld) and _core(d, ld).get("state") == "linked" and len(rows_b) == 1
+                     and rows_b[0].get("state") == "linked" and owner == node_d and closed == "false"
+                     and old_b.get("state") == "removed" and old_b.get("reason") == "rebound",
+                     json.dumps({"d": _core(d, ld).get("state") if ld else None, "b": rows_b[:1], "owner": owner,
+                                 "closed": closed, "old": {k: old_b.get(k) for k in ("state", "reason")}})[:900])
+        cur_d = _wait("D's kept copy current", lambda: _current(d, ld), timeout=240)
+        g_d = _pub(cur_d)["generation"]
+        sent_before = int(_pub(cur_d).get("objects_sent") or 0)
+        held_before = _b_state(b, vb)["objects"]
+        d.sh(f"printf 'changed on D after keeping the copy\n' > MNT/{VAULT}/ledger-archive/ledger-entry-new1.txt",
+             timeout=120)
+        cur_d = _wait("D's change delivered to B", lambda: _current(d, ld, after=g_d), timeout=240)
+        sent = int(_pub(cur_d).get("objects_sent") or 0) - sent_before
+        held_after = _b_state(b, vb)["objects"]
+        new_on_b = held_after - held_before
+        summary["keep_copy"] = {"objects_sent_first": sent_before, "objects_sent_change": sent,
+                                "objects_held": len(held_after), "new_on_b": len(new_on_b)}
+        print(f"    kept copy: {sent_before} object(s) sent before the change, {sent} for it, B holds "
+              f"{len(held_after)}", flush=True)
+        report.check(f"13: the change reached B as a new generation of only new objects ({sent} sent for it, all new on "
+                     f"B; {sent_before} before it, out of {len(held_before)} held)",
+                     _b_state(b, vb)["head"] == _pub(cur_d)["generation"] and 1 <= sent <= 10
+                     and sent_before <= 10 and len(new_on_b) == sent, json.dumps(summary["keep_copy"]))
+        # What B's copy holds from now on: D's vault, with D's change (step 14 claims it).
+        kept_tree = _tree(d, VAULT)
+        code, j, text = _json(d, "mirror", "opaque", "end", str(ld), "--keep-copy")
+        lb = int(rows_b[0]["id"]) if rows_b else lb
+        ended = _wait("B's copy closed again", lambda: _sql(b, (
+            f"SELECT (closed_at IS NOT NULL)::text FROM opaque_vault WHERE vault_id = {vb}")) == "true" or None,
+                      timeout=90)
+        report.check("13: D ends its copy keeping it there: B holds an orphan again", code == 0 and bool(ended)
+                     and _row(b, lb).get("state") == "ended", text[-300:])
+        summary["orphan_claim_kept"] = {"mode": res.get("mode"), "kept": kept.get("state")}
         d.close()
         found = d.inst.sanitizer_reports()
         report.check(f"{d.inst.run_id}: no sanitizer report", not found, "; ".join(found)[:600])
@@ -655,7 +730,7 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
 
         # ------------------------------------------------------------------ 14. B claims the kept copy
         print("vhh drill opaque: 14. B claims the kept copy in place with the kit", flush=True)
-        expected = _tree(a, VAULT)
+        expected = kept_tree   # the copy was D's last: A's tree with D's change
         alias = _sql(b, f"SELECT trim(mount_point) FROM vault WHERE id = {vb}")
         copy_dir = b.inst.backing / alias if alias else None
         code, res = b.vh_json("vault", "recover", "--from-held", str(vb), "--kit", "kit.json", check=False)
@@ -667,7 +742,8 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
                      code == 0 and res.get("written") is True and opq.get("source") == "held"
                      and "holds the vault's keys" in (opq.get("key_holder") or ""), json.dumps(res)[:900])
         got = _tree(b, VAULT) if code == 0 else {}
-        report.check(f"14: B's claimed vault equals A's tree byte for byte ({len(expected)} entries)", got == expected,
+        report.check(f"14: B's claimed vault equals D's tree byte for byte (A's with D's change; {len(expected)} entries)",
+                     got == expected,
                      _diff(expected, got))
         gone = _sql(b, f"SELECT count(*) FROM vault WHERE id = {vb}") == "0" and \
             _sql(b, f"SELECT count(*) FROM opaque_object WHERE vault_id = {vb}") == "0" and \

@@ -200,21 +200,7 @@ json orphansReceived(const vh::peer::Record& from, const json& payload) {
     return wire::reply(wire::kOrphans, {{"orphans", std::move(orphans)}});
 }
 
-json claimReceived(const vh::peer::Record& from, const json& payload) {
-    const auto& p = wire::parse(wire::kClaim, payload);
-    ood::requireShares(from);
-    const auto copyNumber = p.at("copy").get<uint64_t>();
-    if (copyNumber == 0 || copyNumber > UINT32_MAX) throw ops::NotFound(ood::kNoOrphan);
-    const auto copy = static_cast<uint32_t>(copyNumber);
-    // The same answer for a number that is no opaque vault, one that is not an orphan, and one being claimed in place.
-    std::optional<ood::store::Record> record;
-    try {
-        record = ood::store::record(copy);
-    } catch (const ops::NotFound&) {
-        throw ops::NotFound(ood::kNoOrphan);
-    }
-    if (!record->closed() || !ood::linkOver(copy) || ood::store::claimingInPlace(copy)) throw ops::NotFound(ood::kNoOrphan);
-
+void verifyPresentation(const vh::peer::Record& from, const uint32_t copy, const json& tokens) {
     auto& s = ood::state();
     std::unique_lock lock(s.mutex);
     const auto now = ood::nowLocked(s);
@@ -231,10 +217,6 @@ json claimReceived(const vh::peer::Record& from, const json& payload) {
         throw ops::Refused(std::string(kCoolingDown),
                            fmt::format("too many wrong claim attempts lately: try again in {} s", until - now));
     }
-    for (const auto& [uid, c] : s.claims)
-        if (c.vault_id == copy && c.peer_id != from.id)
-            throw ops::Refused(std::string(kBeingClaimed), "another claim of that copy is under way here");
-
     const auto verifier = ood::store::claimVerifier(copy);
     if (!verifier) {
         lock.unlock();
@@ -249,7 +231,7 @@ json claimReceived(const vh::peer::Record& from, const json& payload) {
     }
     // Every token compared, whatever the first gave: the time taken says nothing about which one (if any) matched.
     bool matched = false;
-    for (const auto& t : p.at("tokens")) matched = claim::matches(t.get_ref<const std::string&>(), *verifier) || matched;
+    for (const auto& t : tokens) matched = claim::matches(t.get_ref<const std::string&>(), *verifier) || matched;
     if (!matched) {
         ood::fail(copyBudget, now, s.limits.per_copy, s.limits);
         ood::fail(peerBudget, now, s.limits.per_peer, s.limits);
@@ -260,6 +242,56 @@ json claimReceived(const vh::peer::Record& from, const json& payload) {
                                copy, from.id));
         throw ops::Refused(std::string(kRefused), "no claim token proved the vault's key: nothing was released");
     }
+}
+
+std::optional<uint32_t> claimedCopy(const uint32_t peerId, const std::string& claimUid) {
+    auto& s = ood::state();
+    std::scoped_lock lock(s.mutex);
+    const auto now = ood::nowLocked(s);
+    ood::expireLocked(s, now);
+    const auto it = s.claims.find(claimUid);
+    if (it == s.claims.end() || it->second.peer_id != peerId) return std::nullopt;
+    it->second.last_used = now;
+    return it->second.vault_id;
+}
+
+void endClaim(const std::string& claimUid) {
+    auto& s = ood::state();
+    std::scoped_lock lock(s.mutex);
+    s.claims.erase(claimUid);
+}
+
+json claimReceived(const vh::peer::Record& from, const json& payload) {
+    const auto& p = wire::parse(wire::kClaim, payload);
+    ood::requireShares(from);
+    const auto copyNumber = p.at("copy").get<uint64_t>();
+    if (copyNumber == 0 || copyNumber > UINT32_MAX) throw ops::NotFound(ood::kNoOrphan);
+    const auto copy = static_cast<uint32_t>(copyNumber);
+    // The same answer for a number that is no opaque vault, one that is not an orphan, and one being claimed in place.
+    std::optional<ood::store::Record> record;
+    try {
+        record = ood::store::record(copy);
+    } catch (const ops::NotFound&) {
+        throw ops::NotFound(ood::kNoOrphan);
+    }
+    if (!record->closed() || !ood::linkOver(copy) || ood::store::claimingInPlace(copy)) throw ops::NotFound(ood::kNoOrphan);
+
+    const auto otherClaim = [&](ood::State& st) {
+        for (const auto& [uid, c] : st.claims)
+            if (c.vault_id == copy && c.peer_id != from.id)
+                throw ops::Refused(std::string(kBeingClaimed), "another claim of that copy is under way here");
+    };
+    auto& s = ood::state();
+    {
+        std::scoped_lock lock(s.mutex);
+        ood::expireLocked(s, ood::nowLocked(s));
+        otherClaim(s);
+    }
+    verifyPresentation(from, copy, p.at("tokens"));
+    std::unique_lock lock(s.mutex);
+    const auto now = ood::nowLocked(s);
+    ood::expireLocked(s, now);
+    otherClaim(s);
     // One claim per copy; the same server claiming again replaces its own.
     std::erase_if(s.claims, [&](const auto& kv) { return kv.second.vault_id == copy; });
     const auto uid = ood::newClaimUid();

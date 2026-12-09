@@ -4,6 +4,7 @@
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
+#include "mirror/opaque/Rebind.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueMirrors.hpp"
@@ -189,6 +190,14 @@ json OpaqueMirrors::claimEndWire(const json& payload, const std::shared_ptr<Sess
 
 json OpaqueMirrors::claimEnvelopesWire(const json& payload, const std::shared_ptr<Session>& session) {
     return vh::mirror::opaque::orphans::claimEnvelopesReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::rebindWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::rebind::rebindReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
+}
+
+json OpaqueMirrors::rebindStateWire(const json& payload, const std::shared_ptr<Session>& session) {
+    return vh::mirror::opaque::rebind::rebindStateReceived(ws_opaque_mirrors_detail::peerOf(session), payload);
 }
 
 }
