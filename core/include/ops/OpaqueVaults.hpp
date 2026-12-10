@@ -13,8 +13,10 @@
 // authenticated the owner (vault/opaque/Store.hpp). Callers: `vh vault opaque list | info | dump` and ws
 // vault.opaque.list | get (no ws dump: the archive leaves this host only through the CLI's transfer frames).
 //
-// Who: this node's super admins, an authorizing account (Denied otherwise). The dump also refuses an agent (`vh mcp`):
-// what leaves the vault is a person's decision. Audited: opaque.vault.dump, finished or abandoned.
+// Who: this node's super admins, or an admin whose role holds "Dump opaque vaults" (admin.mirror.dump_opaque, #554,
+// migration 197), an authorizing account (Denied otherwise). Only on this node: there is no ws dump and nothing over a
+// link reaches it. The dump also refuses an agent (`vh mcp`): what leaves the vault is a person's decision. Audited:
+// opaque.vault.dump, finished or abandoned.
 namespace vh::ops::opaque_vaults {
 
 [[nodiscard]] std::vector<vh::vault::opaque::Readout> list(const Actor& actor);

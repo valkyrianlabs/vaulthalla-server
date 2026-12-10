@@ -22,7 +22,10 @@ Plan of record: the first comment on #554 (slices A to H).
   `finished_at` is set exactly for the finished states (linked is open). One open row per (vault_uid, peer_id, side).
   Finished rows are swept after 30 days; linked rows stay.
 - `admin.mirror.offer_opaque`: bit 2 of `admin_role.mirror_permissions` (`rbac/permission/admin/Mirror.hpp`
-  `MirrorPermissions::OfferOpaque`), super_admin only among the built-in roles.
+  `MirrorPermissions::OfferOpaque`), super_admin only among the built-in roles. `admin.mirror.dump_opaque` (bit 3,
+  migration 197; product owner 2026-12-09: only a super admin or a privileged admin on the holding node dumps an
+  orphan's ciphertext): lists the opaque vaults held here and dumps them through the CLI here (`ops::opaque_vaults`),
+  super_admin only among the built-in roles; never over a link.
 - Retention: the owner's number (the offer's `--retention`, else `vaults.opaque.retained_generations`) is on both
   `opaque_link` rows and is passed to `vault::opaque::Store::create` as `Create::retention` on accept; the host's
   read-outs show it with the effective number, the smaller of it and `vaults.opaque.max_retained_generations` (slice A).

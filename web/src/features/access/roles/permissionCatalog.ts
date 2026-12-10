@@ -77,6 +77,7 @@ const LEAF_LABELS: Record<string, string> = {
   detach: 'Detach mirrored vaults',
   takeover: 'Take over as core',
   offer_opaque: 'Offer vaults as opaque copies',
+  dump_opaque: 'Dump opaque vaults',
   preview: 'Preview',
   upload: 'Upload',
   download: 'Download',

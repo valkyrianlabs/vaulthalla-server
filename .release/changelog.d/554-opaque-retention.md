@@ -17,3 +17,6 @@
 - Add migration 196: opaque_peer_retention; opaque_link retain_days, retain_days_override, retain_days_told,
   holder_keep_removed, holder_days, holder_at_end, holder_reported_at, copy_discard_at; opaque_vault owner_retain_days,
   keep_removed, own_days, own_days_override, at_end.
+- Add admin.mirror.dump_opaque (bit 3 of admin_role.mirror_permissions, migration 197; granted to super_admin only):
+  ops::opaque_vaults list, get and dump admit an admin holding it besides super admins (the dump still refuses agents
+  and has no ws command); role editor label "Dump opaque vaults".

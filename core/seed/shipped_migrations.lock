@@ -147,3 +147,4 @@ current    e2114eca4160313dc6587cf3ab5d6cb55bcbc05e4172043dbd6413b71b4202db  192
 current    1040916a3cb5926fa5dc325d548a26009dfee253d3652c3d6ecf71426c937ba3  193_opaque_claim_envelope.sql  unreleased
 current    6277ce2ff3cae76a6cd5973343de79157f5a59b4314ec39f59507e988a293177  194_opaque_rebind.sql  unreleased
 current    a0b653aea00dcd34749bc2263daf0e904e47b0df3b08da678258a9e5b2b6f3a5  196_opaque_retention.sql  unreleased
+current    146be8219af926364b7a0ae6b2d3f146221165c7436037a51375ea0977eff876  197_admin_mirror_dump_opaque.sql  unreleased

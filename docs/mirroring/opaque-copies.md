@@ -117,7 +117,8 @@ An offer nobody answers expires after 7 days. Until it is accepted, the server t
 | Action | Who |
 | --- | --- |
 | Offer a vault, cancel an offer, end a copy | The vault's owner, a super admin, or an admin role with **Offer vaults as opaque copies** (`admin.mirror.offer_opaque`) that may also edit the vault and assign its vault roles to that server. In the web console, the Mirrored vaults page is for super admins. Once the vault is deleted, super admins. |
-| Accept or decline an offer, remove a copy held here, dump it | Super admins of the server that holds the copy |
+| Accept or decline an offer, remove a copy held here | Super admins of the server that holds the copy |
+| List the copies held here and dump one (`vh vault opaque list`, `dump`), an orphan included | Super admins of the server that holds the copy, or an admin role there with **Dump opaque vaults** (`admin.mirror.dump_opaque`); from `vh` on that server only, never over a link |
 | Recover a vault from a copy over the link | Super admins of the server that owns the keys |
 | Claim a kept copy in place (`--from-held`) | Super admins of the server that holds the copy, with the vault's recovery kit |
 | Set how long copies are kept once their link ends (`vh mirror opaque retain`, `retain-default`) | Super admins, each server for its own part: the server that owns the keys sets what it asks, the server that holds a copy sets what it does |

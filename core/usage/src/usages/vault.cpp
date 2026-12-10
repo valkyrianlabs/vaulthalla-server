@@ -1667,7 +1667,7 @@ static std::shared_ptr<CommandUsage> opaque_list(const std::weak_ptr<CommandUsag
     cmd->effect = CommandEffect::Read;
     cmd->description = "List the opaque vaults this server hosts: each one's display name, storage used, object "
                        "count, key owner and last manifest generation. This server holds no usable keys for them and "
-                       "can't read their contents. Super admins only.";
+                       "can't read their contents. Super admins, or an admin role with \"Dump opaque vaults\".";
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh vault opaque list", "The opaque vaults hosted here."},
                      {"vh vault opaque list --json", "The same, as JSON (ws vault.opaque.list's rows)."}};
@@ -1680,7 +1680,8 @@ static std::shared_ptr<CommandUsage> opaque_info(const std::weak_ptr<CommandUsag
     cmd->effect = CommandEffect::Read;
     cmd->description = "Show one opaque vault's read-outs: display name, the owner's vault uid, storage used, object "
                        "count (and how many no manifest generation names yet), the key owner's node id and key "
-                       "fingerprint, and the last manifest generation with when it arrived. Super admins only.";
+                       "fingerprint, and the last manifest generation with when it arrived (and a closed copy's discard "
+                       "date). Super admins, or an admin role with \"Dump opaque vaults\".";
     cmd->positionals = {opaqueVaultPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh vault opaque info 12", "The read-outs of opaque vault 12."}};
@@ -1696,8 +1697,8 @@ static std::shared_ptr<CommandUsage> opaque_dump(const std::weak_ptr<CommandUsag
         "object, every encrypted manifest generation and an index (vault.json) with their sizes and BLAKE2b-256 "
         "hashes. Nothing is written on the server. Extracted, the archive plus the key owner's keys restores the vault "
         "without this server; held bytes that no longer match their record are included as they are and marked "
-        "damaged in the index. Writes from the key owner wait while it runs. Super admins only, never an agent; "
-        "audited.";
+        "damaged in the index. Writes from the key owner wait while it runs. Super admins, or an admin role with "
+        "\"Dump opaque vaults\" (admin.mirror.dump_opaque), on this server only; never an agent; audited.";
     cmd->positionals = {opaqueVaultPos, Positional::Alias("dest", "The local file to write, or - for stdout", "dest",
                                                           contract::gen::constant("-"))};
     cmd->examples = {{"vh vault opaque dump 12 ./vault-12.tar", "Save opaque vault 12 as ./vault-12.tar."},

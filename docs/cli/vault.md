@@ -1057,7 +1057,9 @@ share links bypass the identity check and are not recommended for protected vaul
 
 An opaque vault is one this server hosts as ciphertext only, for a key owner elsewhere: it holds no usable keys for it
 and can't read its contents. All this server can do with one is show its read-outs and dump it; every other command
-refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins only. Accepting
+refuses it with exit status 77 and `opaque_vault`, and it appears in no other vault list. Super admins, or an admin
+whose role holds **Dump opaque vaults** (`admin.mirror.dump_opaque`), from `vh` on this server; nothing over a link
+reaches these commands. Accepting
 an opaque copy a linked server offers (`vh mirror opaque accept`, see [vh mirror](/cli/mirror#vh-mirror-opaque))
 creates one here; it holds what its key owner publishes to it (after every change there): the vault's encrypted
 files, its encrypted manifest generations and its recovery envelopes, none of which this server can open.
@@ -1066,7 +1068,7 @@ files, its encrypted manifest generations and its recovery envelopes, none of wh
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `list` |  | `ls` | read | List the opaque vaults this server hosts: each one's display name, storage used, object count, key owner and last manifest generation. |
-| `info` | `<vault>` | `show, get` | read | Show one opaque vault's read-outs: display name, the owner's vault uid, storage used, object count (and how many no manifest generation names yet), the key owner's node id and key fingerprint, and the last manifest generation with when it arrived. |
+| `info` | `<vault>` | `show, get` | read | Show one opaque vault's read-outs: display name, the owner's vault uid, storage used, object count (and how many no manifest generation names yet), the key owner's node id and key fingerprint, and the last manifest generation with when it arrived (and a closed copy's discard date). |
 | `dump` | `<vault> <dest>` |  | read | Stream the whole opaque vault as ciphertext to a local file (or - for stdout): one tar archive of every object, every encrypted manifest generation and an index (vault.json) with their sizes and BLAKE2b-256 hashes. |
 
 ### `vh vault opaque list`
@@ -1095,7 +1097,9 @@ files, its encrypted manifest generations and its recovery envelopes, none of wh
 
 Streams the vault to the machine `vh` runs on: `<dest>` is a local file, or `-` for standard output. Nothing is
 written on the server, and the file is kept only when every byte arrived. Writes from the key owner wait while the
-dump runs. A person runs it: an agent (`vh mcp`) is refused. Each dump is recorded in the audit trail.
+dump runs. A person runs it: an agent (`vh mcp`) is refused. Each dump is recorded in the audit trail. This is the
+only way the ciphertext of an orphaned copy leaves this server other than a proven claim
+([vh mirror opaque orphans](/cli/mirror#vh-mirror-opaque-orphans)).
 
 ```bash
 vh vault opaque dump 12 ./vault-12.tar

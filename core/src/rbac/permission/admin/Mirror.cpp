@@ -12,6 +12,7 @@ namespace vh::rbac::permission::admin {
         oss << in << "Detach: " << bool_to_string(canDetach()) << "\n";
         oss << in << "Takeover: " << bool_to_string(canTakeover()) << "\n";
         oss << in << "Offer opaque: " << bool_to_string(canOfferOpaque()) << "\n";
+        oss << in << "Dump opaque: " << bool_to_string(canDumpOpaque()) << "\n";
         return oss.str();
     }
 
@@ -23,7 +24,8 @@ namespace vh::rbac::permission::admin {
     void Mirror::fromMask(const Mask mask) { unpackWithOwn(mask); }
 
     void to_json(nlohmann::json &j, const Mirror &s) {
-        j = {{"detach", s.canDetach()}, {"takeover", s.canTakeover()}, {"offer_opaque", s.canOfferOpaque()}};
+        j = {{"detach", s.canDetach()}, {"takeover", s.canTakeover()}, {"offer_opaque", s.canOfferOpaque()},
+             {"dump_opaque", s.canDumpOpaque()}};
     }
 
     void from_json(const nlohmann::json &j, Mirror &s) {
@@ -31,5 +33,6 @@ namespace vh::rbac::permission::admin {
         if (j.value("detach", false)) s.grant(MirrorPermissions::Detach);
         if (j.value("takeover", false)) s.grant(MirrorPermissions::Takeover);
         if (j.value("offer_opaque", false)) s.grant(MirrorPermissions::OfferOpaque);
+        if (j.value("dump_opaque", false)) s.grant(MirrorPermissions::DumpOpaque);
     }
 }
