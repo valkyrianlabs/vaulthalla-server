@@ -325,6 +325,30 @@ std::optional<uint64_t> OpaqueChain::keepFrom(const uint32_t vaultId) {
 
 // ---- per link
 
+void OpaqueChain::seed(pqxx::transaction_base& txn, const uint32_t vaultId, const uint64_t generation,
+                       const std::vector<uint8_t>& root, const std::string& hash,
+                       const std::optional<std::string>& parentHash, const std::vector<SeedObject>& objects) {
+    using namespace opaque_chain_query;
+    if (root.empty() || generation == 0) throw std::invalid_argument("a seeded chain starts at a sealed root");
+    if (blakeHex(root) != hash) throw std::runtime_error("the seeded root is not the generation the copy holds");
+    const auto g = static_cast<int64_t>(generation);
+    const auto created = txn.exec("INSERT INTO opaque_chain (vault_id, head_generation) VALUES ($1, $2) "
+                                  "ON CONFLICT (vault_id) DO NOTHING RETURNING 1",
+                                  pqxx::params{vaultId, g});
+    if (created.empty()) throw std::runtime_error("the vault has an opaque chain already");
+    txn.exec("INSERT INTO opaque_chain_generation (vault_id, generation, root_sha256, hash, parent_hash, size_bytes, "
+             "  bytes) VALUES ($1, $2, $3, $4, $5, $6, $7::bytea)",
+             pqxx::params{vaultId, g, vl::vaultfmt::manifest::sha256Hex(root), hash, parentHash,
+                          static_cast<int64_t>(root.size()), encoding::to_hex_bytea(root)});
+    for (const auto& o : objects)
+        txn.exec("INSERT INTO opaque_chain_object (vault_id, object_id, kind, size_bytes, hash, generation, file_uid, "
+                 "  first_generation, bytes) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7::uuid, $8, $9::bytea) "
+                 "ON CONFLICT (vault_id, object_id) DO NOTHING",
+                 pqxx::params{vaultId, toUuid(o.id), o.kind, static_cast<int64_t>(o.size), o.hash, o.generation,
+                              o.file_uid ? std::optional<std::string>(toUuid(*o.file_uid)) : std::nullopt, g,
+                              o.bytes ? std::optional<std::string>(encoding::to_hex_bytea(*o.bytes)) : std::nullopt});
+}
+
 bool OpaqueChain::dropUnlessLinked(const uint32_t vaultId) {
     return Transactions::exec("OpaqueChain::dropUnlessLinked", [&](pqxx::work& txn) {
         if (!txn.exec("SELECT 1 FROM opaque_link WHERE vault_id = $1 AND side = 'core' AND state = 'linked' FOR SHARE",
@@ -347,8 +371,9 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
                                 "objects_sent, bytes_sent, EXTRACT(EPOCH FROM published_at)::bigint, "
                                 "EXTRACT(EPOCH FROM not_before)::bigint, incomplete_through, "
                                 "EXTRACT(EPOCH FROM behind_since)::bigint, attempts, "
-                                "EXTRACT(EPOCH FROM next_attempt_at)::bigint, head_hash, claim_key_version_sent "
-                                "FROM opaque_link_publish WHERE link_id = $1",
+                                "EXTRACT(EPOCH FROM next_attempt_at)::bigint, head_hash, claim_key_version_sent, "
+                                "claim_recipients_sent, claim_holder_fingerprint_sent FROM opaque_link_publish "
+                                "WHERE link_id = $1",
                                 pqxx::params{linkId});
         if (r.empty()) return s;
         s.state = r[0][0].as<std::string>();
@@ -367,6 +392,8 @@ LinkPublish OpaqueLinkPublish::get(const uint32_t linkId) {
         s.next_attempt_at = optTime(r[0][13]);
         s.head_hash = opt<std::string>(r[0][14]);
         s.claim_key_version_sent = opt<uint32_t>(r[0][15]);
+        s.claim_recipients_sent = opt<std::string>(r[0][16]);
+        s.claim_holder_fingerprint_sent = opt<std::string>(r[0][17]);
         return s;
     });
 }
@@ -377,9 +404,9 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
         const auto detail = s.detail && s.detail->size() > 2000 ? std::optional(s.detail->substr(0, 2000)) : s.detail;
         txn.exec("INSERT INTO opaque_link_publish (link_id, state, reason, detail, head_generation, retention_sent, "
                  "  reconciled, objects_sent, bytes_sent, published_at, not_before, incomplete_through, behind_since, "
-                 "  head_hash, claim_key_version_sent, updated_at) "
+                 "  head_hash, claim_key_version_sent, claim_recipients_sent, claim_holder_fingerprint_sent, updated_at) "
                  "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), to_timestamp($11), $12, "
-                 "  to_timestamp($13), $14, $15, CURRENT_TIMESTAMP) "
+                 "  to_timestamp($13), $14, $15, $16, $17, CURRENT_TIMESTAMP) "
                  "ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason, "
                  "  detail = EXCLUDED.detail, head_generation = EXCLUDED.head_generation, "
                  "  retention_sent = EXCLUDED.retention_sent, reconciled = EXCLUDED.reconciled, "
@@ -387,6 +414,8 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
                  "  published_at = EXCLUDED.published_at, not_before = EXCLUDED.not_before, "
                  "  incomplete_through = EXCLUDED.incomplete_through, behind_since = EXCLUDED.behind_since, "
                  "  head_hash = EXCLUDED.head_hash, claim_key_version_sent = EXCLUDED.claim_key_version_sent, "
+                 "  claim_recipients_sent = EXCLUDED.claim_recipients_sent, "
+                 "  claim_holder_fingerprint_sent = EXCLUDED.claim_holder_fingerprint_sent, "
                  "  updated_at = CURRENT_TIMESTAMP",
                  pqxx::params{s.link_id, s.state, s.reason, detail,
                               s.head_generation ? std::optional<int64_t>(*s.head_generation) : std::nullopt,
@@ -398,7 +427,8 @@ void OpaqueLinkPublish::save(const LinkPublish& s) {
                               s.behind_since ? std::optional<int64_t>(*s.behind_since) : std::nullopt,
                               s.head_generation ? s.head_hash : std::nullopt,
                               s.claim_key_version_sent ? std::optional<int64_t>(*s.claim_key_version_sent)
-                                                       : std::nullopt});
+                                                       : std::nullopt,
+                              s.claim_recipients_sent, s.claim_holder_fingerprint_sent});
     });
 }
 

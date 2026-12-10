@@ -36,6 +36,7 @@
 #include "fs/model/File.hpp"
 #include "identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
@@ -192,6 +193,7 @@ protected:
     inline static std::shared_ptr<bool> up;
     inline static std::set<uint32_t> downPeers;                 // links that are down (the rest follow `up`)
     inline static bool noClaimFeature{false};                   // the host's hello lacks opaque_claim (an older one)
+    inline static bool noKitFeature{false};                     // ... or only opaque_claim_kit
     inline static std::map<std::string, std::string> toHost;   // core uid (base32) -> host uid, by host peer id
     inline static std::map<uint32_t, std::string> hostUidOf;  // host peer id -> host uid (base32)
     inline static vh::peer::Record selfCore;                   // the core, as the host sees it
@@ -219,6 +221,7 @@ protected:
         hostUidOf.clear();
         downPeers.clear();
         noClaimFeature = false;
+        noKitFeature = false;
         secrets = {superUser->name()};
         keyBytes.clear();
         {
@@ -252,7 +255,8 @@ protected:
                  return 1000;
              },
              .supports = [u](uint32_t, const std::string_view feature) {
-                 return *u && !(noClaimFeature && feature == vh::peer::kFeatureOpaqueClaim);
+                 return *u && !(noClaimFeature && feature == vh::peer::kFeatureOpaqueClaim) &&
+                        !(noKitFeature && feature == vh::peer::kFeatureOpaqueClaimKit);
              }});
         const auto b = busy;
         pub::setLaneForTesting([c, b](const vh::peer::Record& peer) -> std::unique_ptr<lane::Transport> {
@@ -304,15 +308,37 @@ protected:
     }
 
     static vh::peer::Record newPeer(const std::string& prefix, const vh::peer::Key32& attest) {
+        return newPeerWithKeys(prefix, {attest});
+    }
+    static vh::peer::Record newPeerWithKeys(const std::string& prefix, const std::vector<vh::peer::Key32>& attest) {
         db::query::peer::NewPeer p;
         p.node_id = prefix + "-" + opTag();
         p.name = p.node_id;
         std::array<uint8_t, 32> spki{};
         randombytes_buf(spki.data(), spki.size());
         p.spki_sha256 = hexOf(spki);
-        p.attest_public_keys = {attest};
+        p.attest_public_keys = attest;
         p.wrap_public_key.fill(0x42);
         return db::query::peer::Peers::insert(p);
+    }
+    // This node's current attestation public key: in this one database the holder's own, so a host row pinning it last
+    // (a card lists a server's keys oldest first) is what the key owner binds the claim verifier to (ClaimToken.hpp).
+    static vh::peer::Key32 ownAttestKey() {
+        vh::peer::Key32 k{};
+        const auto pk = vh::vault::attestation::currentPublicKey();
+        std::copy_n(pk.begin(), std::min(pk.size(), k.size()), k.begin());
+        return k;
+    }
+    // Its fingerprint's bytes: what the claim verifier of a copy held here is bound to.
+    static vh::mirror::opaque::claim::Fingerprint holderFp() {
+        return *vh::mirror::opaque::claim::fingerprintBytes(vh::mirror::opaque::fingerprintOf(ownAttestKey()));
+    }
+    static void pinHostKeys(const vh::peer::Record& peer, const std::vector<vh::peer::Key32>& keys) {
+        json arr = json::array();
+        for (const auto& k : keys) arr.push_back(crypto::util::b64_encode(std::vector<uint8_t>(k.begin(), k.end())));
+        db::Transactions::exec("opaque publisher pins", [&](pqxx::work& txn) {
+            txn.exec("UPDATE peer SET attest_public_keys = $2::jsonb WHERE id = $1", pqxx::params{peer.id, arr.dump()});
+        });
     }
 
     // A local vault whose names are all secrets the capture check looks for.
@@ -361,7 +387,7 @@ protected:
     // A linked server holding an accepted (empty) copy of the vault: its opaque vault and the core's linked row.
     static Host host(const uint32_t vaultId, const uint32_t retention = 3) {
         Host h;
-        h.peer = newPeer("host", vh::peer::Key32{0x17});
+        h.peer = newPeerWithKeys("host", {vh::peer::Key32{0x17}, ownAttestKey()});
         const auto vault = db::query::vault::Vault::getVault(vaultId);
         const auto hostUid = vl::keykit::newUid();
         hostUidOf[h.peer.id] = vl::keykit::toBase32(hostUid);
@@ -1135,7 +1161,7 @@ TEST_F(OpaquePublisherDbTest, AKeyRotationIsPublishedOnceThoughNothingIsJournale
     const auto current = engine->encryptionManager->currentKey();
     EXPECT_EQ(opq::claimVerifier(h.copy.vault_id),
               vh::mirror::opaque::claim::verifierFor(current.key->bytes(), *db::query::vault::Vault::getVault(vaultId)->uid,
-                                                     current.version));
+                                                     current.version, holderFp()));
     EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_key_version_sent, current.version);
 }
 
@@ -1158,8 +1184,12 @@ TEST_F(OpaquePublisherDbTest, TheClaimVerifierIsSentBeforeTheFirstGenerationAndO
     const auto current = engine->encryptionManager->currentKey();
     const auto uid = *db::query::vault::Vault::getVault(vaultId)->uid;
     EXPECT_EQ(opq::claimVerifier(h.copy.vault_id),
-              vh::mirror::opaque::claim::verifierFor(current.key->bytes(), uid, current.version));
+              vh::mirror::opaque::claim::verifierFor(current.key->bytes(), uid, current.version, holderFp()));
     EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_key_version_sent, current.version);
+    EXPECT_EQ(opq::claimHolderFingerprint(h.copy.vault_id), vh::mirror::opaque::ownFingerprint())
+        << "bound to the holder's key as the owner pinned it (the newest of its pinned keys)";
+    EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_holder_fingerprint_sent,
+              vh::mirror::opaque::ownFingerprint());
     {
         // Before any generation: the first lane PUT comes after the verifier.
         std::scoped_lock lock(capture->mutex);
@@ -1180,6 +1210,151 @@ TEST_F(OpaquePublisherDbTest, TheClaimVerifierIsSentBeforeTheFirstGenerationAndO
     ASSERT_EQ(sync(old).state.state, "current") << "an older host is still published to";
     EXPECT_FALSE(opq::claimVerifier(old.copy.vault_id)) << "and holds no verifier: no claim over the link";
     EXPECT_EQ(verifiers(), 1);
+}
+
+// #554, the verifier bound to the holder (spec 03 §5.9): the owner binds it to the newest attestation key it pinned for
+// the host and sends it again when that pinned key changes. A host whose current key is not the one stated refuses it
+// (opaque_claim_key_stale) and drops the verifier and envelopes it held; the delivery still goes on, and the refusal
+// is not repeated until something changes. Pinned back to the host's current key, the next delivery binds to it again.
+TEST_F(OpaquePublisherDbTest, TheVerifierIsBoundToTheHostsPinnedKeyAndSentAgainWhenThatPinChanges) {
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-pin.txt", "OP-PLAINTEXT-MARKER-PIN first");
+    const auto h = host(vaultId);
+    const auto verifiers = [&] {
+        std::scoped_lock lock(capture->mutex);
+        return std::ranges::count_if(capture->sent, [](const std::string& m) {
+            return m.starts_with(std::string(wire::kVerifier) + " ");
+        });
+    };
+    ASSERT_EQ(sync(h).state.state, "current");
+    ASSERT_EQ(verifiers(), 1);
+    ASSERT_TRUE(opq::claimVerifier(h.copy.vault_id));
+
+    // The owner's pin goes stale: the newest key pinned for the host is not the host's current one.
+    const vh::peer::Key32 stale{0x55};
+    pinHostKeys(h.peer, {ownAttestKey(), stale});
+    write(vaultId, "/op-pin.txt", "OP-PLAINTEXT-MARKER-PIN second");
+    const auto r = sync(h);
+    EXPECT_EQ(r.state.state, "current") << "the copy is still published to";
+    EXPECT_EQ(verifiers(), 2) << "another pinned key: sent again";
+    EXPECT_FALSE(opq::claimVerifier(h.copy.vault_id)) << "refused, and the verifier it held is dropped";
+    EXPECT_FALSE(opq::claimHolderFingerprint(h.copy.vault_id));
+    EXPECT_EQ(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_holder_fingerprint_sent,
+              vh::mirror::opaque::fingerprintOf(stale));
+    write(vaultId, "/op-pin.txt", "OP-PLAINTEXT-MARKER-PIN third");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 2) << "nothing changed: the refusal is not repeated";
+
+    pinHostKeys(h.peer, {stale, ownAttestKey()});
+    write(vaultId, "/op-pin.txt", "OP-PLAINTEXT-MARKER-PIN fourth");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 3) << "the host's current key pinned again: sent again";
+    const auto current = engineOf(vaultId)->encryptionManager->currentKey();
+    EXPECT_EQ(opq::claimVerifier(h.copy.vault_id),
+              vh::mirror::opaque::claim::verifierFor(current.key->bytes(), *db::query::vault::Vault::getVault(vaultId)->uid,
+                                                     current.version, holderFp()));
+    EXPECT_EQ(opq::claimHolderFingerprint(h.copy.vault_id), vh::mirror::opaque::ownFingerprint());
+
+    // The host itself: a verifier stating another key is refused with the typed code, whatever its verifier.
+    const json p{{"vault_uid", hostUidOf.at(h.peer.id)},
+                 {"verifier", std::string(64, 'a')},
+                 {"holder_key_fingerprint", vh::mirror::opaque::fingerprintOf(stale)}};
+    try {
+        (void)vh::mirror::opaque::verifierReceived(selfCore, p);
+        ADD_FAILURE() << "a verifier bound to another key was recorded";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, "opaque_claim_key_stale");
+    }
+    EXPECT_FALSE(opq::claimVerifier(h.copy.vault_id));
+}
+
+// #554, a kit alone claims (spec 03 §5.10): with the verifier the copy gets the claim token wrapped to each usable
+// recovery recipient of the vault, and each opens with that recipient's seed to the token whose hash is the verifier.
+// A recipient added or revoked sends the verifier and its envelopes again (the revoked one's envelope is not among
+// them); a key rotation replaces them with the new version's; a host whose hello lacks opaque_claim_kit gets the
+// verifier alone. The envelopes hold no key byte (the capture check).
+TEST_F(OpaquePublisherDbTest, TheClaimEnvelopesGoWithTheVerifierToEachRecoveryRecipientAndAreReplacedAsAWhole) {
+    namespace claim = vh::mirror::opaque::claim;
+    const auto vaultId = coreVault();
+    write(vaultId, "/op-envelope.txt", "OP-PLAINTEXT-MARKER-ENVELOPE first");
+    const auto uid = *db::query::vault::Vault::getVault(vaultId)->uid;
+    const auto engine = engineOf(vaultId);
+    const auto enroll = [&](const vl::keykit::RecoverySeed& seed, const std::string& label) {
+        secrets.push_back(label);
+        return ops::recovery_recipients::add(superUser, {.vault_id = vaultId,
+                                                         .public_key = crypto::util::b64_encode(seed.x25519PublicKey()),
+                                                         .label = label},
+                                             ops::vault_keys::Channel::Cli);
+    };
+    const auto seedA = vl::keykit::RecoverySeed::generate();
+    const auto seedB = vl::keykit::RecoverySeed::generate();
+    (void)enroll(seedA, "op-envelope-kit-a");
+    const auto h = host(vaultId);
+    const auto verifiers = [&] {
+        std::scoped_lock lock(capture->mutex);
+        return std::ranges::count_if(capture->sent, [](const std::string& m) {
+            return m.starts_with(std::string(wire::kVerifier) + " ");
+        });
+    };
+    // Which seeds open the copy's envelopes, each to the token whose hash is the verifier, of the current version.
+    const auto opens = [&](const vl::keykit::RecoverySeed& seed) {
+        const auto current = engine->encryptionManager->currentKey();
+        const auto verifier = opq::claimVerifier(h.copy.vault_id);
+        int n = 0;
+        for (const auto& e : opq::claimEnvelopes(h.copy.vault_id)) {
+            try {
+                const auto t = claim::unwrapToken(e, holderFp(), seed.x25519SecretKey().bytes());
+                EXPECT_EQ(t.key_version, current.version);
+                EXPECT_EQ(t.vault_uid, uid);
+                EXPECT_EQ(claim::verifierOf(t.token), verifier.value_or(""));
+                ++n;
+            } catch (const vl::keykit::kev1::Error& x) {
+                EXPECT_EQ(x.code(), vl::keykit::kev1::ErrorCode::RecipientMismatch);
+            }
+        }
+        return n;
+    };
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 1);
+    EXPECT_EQ(opq::claimEnvelopes(h.copy.vault_id).size(), 1u);
+    EXPECT_EQ(opens(seedA), 1);
+    EXPECT_EQ(opens(seedB), 0);
+    EXPECT_TRUE(db::query::mirror::OpaqueLinkPublish::get(h.link.id).claim_recipients_sent);
+
+    write(vaultId, "/op-envelope.txt", "OP-PLAINTEXT-MARKER-ENVELOPE second");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 1) << "the same version and recipients: nothing sent again";
+
+    const auto grantB = enroll(seedB, "op-envelope-kit-b");
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 2) << "a recipient added: the verifier and its envelopes again";
+    EXPECT_EQ(opq::claimEnvelopes(h.copy.vault_id).size(), 2u);
+    EXPECT_EQ(opens(seedA), 1);
+    EXPECT_EQ(opens(seedB), 1);
+
+    (void)ops::recovery_recipients::revoke(superUser, vaultId, grantB.recipient.grant_id, ops::vault_keys::Channel::Cli);
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 3) << "a recipient revoked: sent again without its envelope";
+    EXPECT_EQ(opq::claimEnvelopes(h.copy.vault_id).size(), 1u);
+    EXPECT_EQ(opens(seedB), 0) << "the revoked recipient's envelope is not kept";
+
+    const auto before = engine->encryptionManager->currentKey().version;
+    engine->encryptionManager->prepare_key_rotation();
+    keyBytes.emplace_back(engine->encryptionManager->currentKey().key->bytes().begin(),
+                          engine->encryptionManager->currentKey().key->bytes().end());
+    ASSERT_GT(engine->encryptionManager->currentKey().version, before);
+    ASSERT_EQ(sync(h).state.state, "current");
+    EXPECT_EQ(verifiers(), 4) << "a new key version: the new token's verifier and envelopes";
+    EXPECT_EQ(opens(seedA), 1) << "of the new version only: the retired version's envelope was replaced";
+
+    noKitFeature = true;
+    const auto vault2 = coreVault();
+    write(vault2, "/op-envelope-old.txt", "OP-PLAINTEXT-MARKER-ENVELOPE older host");
+    const auto old = host(vault2);
+    ASSERT_EQ(sync(old).state.state, "current");
+    EXPECT_TRUE(opq::claimVerifier(old.copy.vault_id)) << "a host without kit claims holds the verifier";
+    EXPECT_TRUE(opq::claimEnvelopes(old.copy.vault_id).empty()) << "and no envelope: a kit alone can't claim its copy";
+    EXPECT_FALSE(db::query::mirror::OpaqueLinkPublish::get(old.link.id).claim_recipients_sent);
 }
 
 // The journal's observer is set only while this server has accepted copies; once the last goes the ws change push

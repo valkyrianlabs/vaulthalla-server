@@ -3463,6 +3463,111 @@ TEST_F(SqlDeployerHistoryDb, OpaqueClaimVerifierMigration192IsAdditiveAndIdempot
     });
 }
 
+// #554, a kit alone claims: 193 adds opaque_claim_envelope (at most 16 envelopes of exactly 150 bytes per opaque vault,
+// gone with it) and opaque_link_publish.claim_recipients_sent; nothing existing changes and a second run changes
+// nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueClaimEnvelopeMigration193IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "193_opaque_claim_envelope.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_claim_envelope");
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS claim_recipients_sent");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 193 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_claim_envelope", "envelope"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "claim_recipients_sent"));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        for (const auto* c : {"opaque_link_publish_claim_recipients_hex"})
+            EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname = $1", pqxx::params{std::string(c)})
+                          .one_field_ref()
+                          .as<int>(),
+                      1)
+                << c;
+        // An envelope is exactly 150 bytes, at positions 0..15.
+        const auto checks = txn.exec("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                     "'opaque_claim_envelope'::regclass AND contype = 'c'");
+        std::string defs;
+        for (const auto r : checks) defs += r[0].as<std::string>() + "\n";
+        EXPECT_NE(defs.find("150"), std::string::npos) << defs;
+        EXPECT_NE(defs.find("15"), std::string::npos) << defs;
+    });
+}
+
+// #554, keeping the holder as the claimant's copy: 194 adds opaque_rebind (the claimant's unsettled re-binds: one per
+// vault uid and holder, its link uid unique); nothing existing changes and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueRebindMigration194IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "194_opaque_rebind.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_rebind");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 194 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        for (const auto* c : {"link_uid", "peer_id", "vault_id", "vault_uid", "copy", "head_generation", "head_hash",
+                              "incomplete_through", "retention"})
+            EXPECT_TRUE(columnExists(txn, "opaque_rebind", c)) << c;
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        const auto unique = txn.exec("SELECT count(*) FROM pg_indexes WHERE tablename = 'opaque_rebind' AND indexdef "
+                                     "LIKE '%UNIQUE%'")
+                                .one_field_ref()
+                                .as<int>();
+        EXPECT_GE(unique, 2) << "the link uid, and one per vault uid and holder";
+    });
+}
+
+// #554, the claim verifier bound to its holder: 195 adds opaque_vault.claim_holder_fingerprint (set exactly when a
+// verifier is: unbound verifiers recorded before it are dropped with their envelopes) and
+// opaque_link_publish.claim_holder_fingerprint_sent; a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueClaimHolderBindingMigration195DropsUnboundVerifiersAndIsIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "195_opaque_claim_holder_binding.sql";
+        txn.exec("ALTER TABLE opaque_vault DROP CONSTRAINT IF EXISTS opaque_vault_claim_verifier_bound");
+        txn.exec("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS claim_holder_fingerprint");
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS claim_holder_fingerprint_sent");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 195 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_vault", "claim_holder_fingerprint"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "claim_holder_fingerprint_sent"));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_vault WHERE claim_verifier IS NOT NULL").one_field_ref().as<int>(),
+                  0)
+            << "every verifier recorded before 195 was unbound: dropped";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_claim_envelope").one_field_ref().as<int>(), 0)
+            << "and their envelopes with them";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        for (const auto* c : {"opaque_vault_claim_holder_fingerprint_hex", "opaque_vault_claim_verifier_bound",
+                              "opaque_link_publish_claim_holder_fingerprint_hex"})
+            EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname = $1", pqxx::params{std::string(c)})
+                          .one_field_ref()
+                          .as<int>(),
+                      1)
+                << c;
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

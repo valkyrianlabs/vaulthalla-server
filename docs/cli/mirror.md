@@ -487,7 +487,8 @@ The orphaned opaque copies the linked server `<peer>` holds, as it shows them to
 ended, kept there closed. That server answers only when it lets this server share vaults with it (its super admin ran
 `vh mirror accept-all <this server> on` there; `opaque_orphans_not_shared` otherwise), and shows for each its number
 there, display name, size, object and manifest generation counts, the former key owner's node id, and whether it can be
-claimed over the link (it holds a claim verifier). Nothing else of a copy is shown, and none of its ciphertext. Claim one
+claimed over the link (it holds a claim verifier) and whether the vault's recovery kit alone can claim it (it holds
+claim envelopes too; otherwise the claim needs a key export). Nothing else of a copy is shown, and none of its ciphertext. Claim one
 with [`vh vault recover --from-orphan <peer>:<copy>`](/cli/vault#vh-vault-recover). Super admins only.
 
 ::docs-table[vh mirror opaque orphans]{kind="options" from="cli:mirror opaque orphans" complete}

@@ -129,6 +129,7 @@ public:
         uint32_t peer_id{};
         std::string peer_name{};
         uint32_t copy{};
+        std::string claim{};   // the claim's uid there (a re-bind presents it again: Rebind.hpp)
     };
     [[nodiscard]] virtual std::optional<OrphanRef> orphan() const { return std::nullopt; }
     // Whether staging an object takes no space of its own (the held source links the held files): no free-space check.

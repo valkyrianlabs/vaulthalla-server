@@ -312,7 +312,7 @@ public:
 
     std::string_view kind() const override { return "orphan"; }
     std::optional<OrphanRef> orphan() const override {
-        return OrphanRef{.peer_id = holder_.id, .peer_name = holder_.name, .copy = copy_};
+        return OrphanRef{.peer_id = holder_.id, .peer_name = holder_.name, .copy = copy_, .claim = claim_};
     }
 
 private:

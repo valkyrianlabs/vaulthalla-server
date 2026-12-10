@@ -4,6 +4,7 @@
 #include "ops/Error.hpp"
 #include "vault/opaque/Model.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -206,8 +207,16 @@ struct ObjectPage {
 // The owner's claim verifier (#554, migration 192; mirror/opaque/ClaimToken.hpp): SHA-256 of the claim token it derived
 // from the vault's current key version, 64 lower-case hex digits (Invalid otherwise). Recorded as sent, replacing the
 // previous one (a key rotation makes a new one). Never logged, audited or shown. Refused like every owner instruction
-// (kOwnerMismatch, kClosed).
-void setClaimVerifier(uint32_t vaultId, std::string_view callerNodeId, const std::string& verifier);
+// (kOwnerMismatch, kClosed). `envelopes` (migration 193; mirror/opaque/ClaimEnvelope.hpp, whose reader the caller has
+// checked them with) replace the recorded claim envelopes with it: at most kMaxClaimEnvelopes, each kClaimEnvelopeBytes
+// (Invalid otherwise); none recorded when empty. `holderFingerprint` (migration 195): this server's attestation key
+// fingerprint they are bound to (a SHA-256 in lower-case hex; Invalid otherwise; the caller checked it is its own).
+// clearClaimVerifier drops all three (a replacement this server refused: an old verifier is never kept); refused alike.
+inline constexpr std::size_t kMaxClaimEnvelopes = 16;
+inline constexpr std::size_t kClaimEnvelopeBytes = 150;
+void setClaimVerifier(uint32_t vaultId, std::string_view callerNodeId, const std::string& verifier,
+                      const std::string& holderFingerprint, const std::vector<std::vector<uint8_t>>& envelopes = {});
+void clearClaimVerifier(uint32_t vaultId, std::string_view callerNodeId);
 
 // ---- a verified claim's reads (#554; mirror/opaque/Orphans.hpp): no owner check, a closed vault served
 //
@@ -218,6 +227,12 @@ void setClaimVerifier(uint32_t vaultId, std::string_view callerNodeId, const std
 [[nodiscard]] ObjectPage objectsPageForClaim(uint32_t vaultId, const std::optional<ObjectCursor>& after, uint32_t limit);
 // The recorded verifier (nullopt: none was sent, a copy published before migration 192). For the claim service only.
 [[nodiscard]] std::optional<std::string> claimVerifier(uint32_t vaultId);
+// The fingerprint it is bound to (nullopt exactly when there is no verifier): what a claimant derives with.
+[[nodiscard]] std::optional<std::string> claimHolderFingerprint(uint32_t vaultId);
+// The recorded claim envelopes (empty: none, a copy published without them). For the claim service only: the one thing
+// it hands a linked server before a proof.
+[[nodiscard]] std::vector<std::vector<uint8_t>> claimEnvelopes(uint32_t vaultId);
+[[nodiscard]] std::size_t claimEnvelopeCount(uint32_t vaultId);
 // Whether a claim in place (ClaimTurn) holds the vault now.
 [[nodiscard]] bool claimingInPlace(uint32_t vaultId);
 

@@ -1,6 +1,7 @@
 #include "db/query/vault/Opaque.hpp"
 
 #include "db/Transactions.hpp"
+#include "db/encoding/bytea.hpp"
 
 #include <pqxx/pqxx>
 
@@ -314,18 +315,65 @@ bool Opaque::close(const uint32_t vaultId) {
     });
 }
 
-bool Opaque::setClaimVerifier(const uint32_t vaultId, const std::string& verifier) {
+bool Opaque::setClaimVerifier(const uint32_t vaultId, const std::string& verifier, const std::string& holderFingerprint,
+                              const std::vector<std::vector<uint8_t>>& envelopes) {
     return Transactions::exec("Opaque::setClaimVerifier", [&](pqxx::work& txn) {
-        return txn.exec("UPDATE opaque_vault SET claim_verifier = $2, claim_verifier_at = CURRENT_TIMESTAMP "
-                        "WHERE vault_id = $1 AND closed_at IS NULL",
-                        pqxx::params{vaultId, verifier})
-                   .affected_rows() > 0;
+        const auto set = txn.exec("UPDATE opaque_vault SET claim_verifier = $2, claim_holder_fingerprint = $3, "
+                                  "  claim_verifier_at = CURRENT_TIMESTAMP "
+                                  "WHERE vault_id = $1 AND closed_at IS NULL",
+                                  pqxx::params{vaultId, verifier, holderFingerprint})
+                             .affected_rows() > 0;
+        if (!set) return false;
+        // The envelopes go with the verifier they were sent with: replaced as a whole, never kept from an older one.
+        txn.exec("DELETE FROM opaque_claim_envelope WHERE vault_id = $1", pqxx::params{vaultId});
+        for (std::size_t i = 0; i < envelopes.size(); ++i)
+            txn.exec("INSERT INTO opaque_claim_envelope (vault_id, position, envelope) VALUES ($1, $2, $3::bytea)",
+                     pqxx::params{vaultId, static_cast<int>(i), encoding::to_hex_bytea(envelopes[i])});
+        return true;
+    });
+}
+
+bool Opaque::clearClaimVerifier(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::clearClaimVerifier", [&](pqxx::work& txn) {
+        const auto set = txn.exec("UPDATE opaque_vault SET claim_verifier = NULL, claim_holder_fingerprint = NULL, "
+                                  "  claim_verifier_at = NULL WHERE vault_id = $1 AND closed_at IS NULL",
+                                  pqxx::params{vaultId})
+                             .affected_rows() > 0;
+        if (set) txn.exec("DELETE FROM opaque_claim_envelope WHERE vault_id = $1", pqxx::params{vaultId});
+        return set;
+    });
+}
+
+std::vector<std::vector<uint8_t>> Opaque::claimEnvelopes(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimEnvelopes", [&](pqxx::work& txn) {
+        std::vector<std::vector<uint8_t>> out;
+        for (const auto r : txn.exec("SELECT envelope FROM opaque_claim_envelope WHERE vault_id = $1 ORDER BY position",
+                                     pqxx::params{vaultId}))
+            out.push_back(encoding::from_hex_bytea(r[0].as<std::string>()));
+        return out;
+    });
+}
+
+std::size_t Opaque::claimEnvelopeCount(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimEnvelopeCount", [&](pqxx::work& txn) {
+        return txn.exec("SELECT count(*) FROM opaque_claim_envelope WHERE vault_id = $1", pqxx::params{vaultId})
+            .one_field_ref()
+            .as<std::size_t>();
     });
 }
 
 std::optional<std::string> Opaque::claimVerifier(const uint32_t vaultId) {
     return Transactions::exec("Opaque::claimVerifier", [&](pqxx::work& txn) -> std::optional<std::string> {
         const auto r = txn.exec("SELECT claim_verifier FROM opaque_vault WHERE vault_id = $1", pqxx::params{vaultId});
+        if (r.empty() || r[0][0].is_null()) return std::nullopt;
+        return r[0][0].as<std::string>();
+    });
+}
+
+std::optional<std::string> Opaque::claimHolderFingerprint(const uint32_t vaultId) {
+    return Transactions::exec("Opaque::claimHolderFingerprint", [&](pqxx::work& txn) -> std::optional<std::string> {
+        const auto r =
+            txn.exec("SELECT claim_holder_fingerprint FROM opaque_vault WHERE vault_id = $1", pqxx::params{vaultId});
         if (r.empty() || r[0][0].is_null()) return std::nullopt;
         return r[0][0].as<std::string>();
     });
@@ -353,6 +401,14 @@ std::optional<Opaque::Removed> Opaque::remove(pqxx::transaction_base& txn, const
     // Cascades to opaque_vault, its generations and objects; an opaque link row keeps its vault_id as NULL.
     txn.exec("DELETE FROM vault WHERE id = $1 AND type = 'opaque'", pqxx::params{vaultId});
     return out;
+}
+
+bool Opaque::rebind(pqxx::transaction_base& txn, const uint32_t vaultId, const std::string& ownerNodeId,
+                    const std::string& fingerprint, const uint32_t retention) {
+    return txn.exec("UPDATE opaque_vault SET owner_node_id = $2, owner_key_fingerprint = $3, retention_owner = $4, "
+                    "  closed_at = NULL WHERE vault_id = $1 AND closed_at IS NOT NULL",
+                    pqxx::params{vaultId, ownerNodeId, fingerprint, retention})
+               .affected_rows() > 0;
 }
 
 std::optional<bool> Opaque::lockClosed(pqxx::transaction_base& txn, const uint32_t vaultId) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto/id/ObjectUid.hpp"
+#include "db/Fwd.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -49,6 +50,17 @@ struct NamedObject {
     std::optional<ObjectId> file_uid{};
 };
 
+// One object a seeded head names (OpaqueChain::seed).
+struct SeedObject {
+    ObjectId id{};
+    std::string kind{};                            // content | segment | envelope
+    uint64_t size{};
+    std::optional<std::string> hash{};
+    std::optional<std::string> generation{};       // content: the VHF1 salt, hex
+    std::optional<ObjectId> file_uid{};            // content
+    std::optional<std::vector<uint8_t>> bytes{};   // segments (and envelopes when read)
+};
+
 // The content object's backing file as the catalog has it now.
 struct ContentFile {
     std::filesystem::path path{};
@@ -90,6 +102,13 @@ public:
     // The vault's whole chain (head, generations, objects) goes, in one transaction, unless a core link of the vault is
     // linked meanwhile (checked under the links' row locks). True when it went (or there was none).
     static bool dropUnlessLinked(uint32_t vaultId);
+    // A vault restored from an opaque copy it keeps (#554, mirror/opaque/Rebind.hpp), inside the restore's transaction:
+    // its chain starts at the copy's head `generation` (the sealed root `root`, whose BLAKE2b is `hash` and parent
+    // `parentHash` as the holder holds them) naming exactly `objects` (first_generation = generation). The vault must
+    // have no chain yet (std::runtime_error otherwise).
+    static void seed(pqxx::transaction_base& txn, uint32_t vaultId, uint64_t generation, const std::vector<uint8_t>& root,
+                     const std::string& hash, const std::optional<std::string>& parentHash,
+                     const std::vector<SeedObject>& objects);
 };
 
 struct LinkPublish {
@@ -106,6 +125,12 @@ struct LinkPublish {
     // The key version the claim verifier last sent to the copy was derived from (#554, migration 192); never the
     // verifier itself.
     std::optional<uint32_t> claim_key_version_sent{};
+    // SHA-256 (hex) over the sorted recipient ids the claim envelopes sent with that verifier were wrapped to (#554,
+    // migration 193; empty set: SHA-256 of nothing); nullopt when none were sent (a host without opaque_claim_kit).
+    std::optional<std::string> claim_recipients_sent{};
+    // The fingerprint of the host's pinned attestation key that verifier was bound to (#554, migration 195), accepted
+    // or refused as not the host's current key; nullopt before one was sent.
+    std::optional<std::string> claim_holder_fingerprint_sent{};
     bool reconciled{false};
     uint64_t objects_sent{}, bytes_sent{};
     std::optional<std::time_t> published_at{}, not_before{};

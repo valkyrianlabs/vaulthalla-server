@@ -339,7 +339,11 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.opaque.verifier"},
         std::string_view{"peer.opaque.orphans"},
         std::string_view{"peer.opaque.claim"},
-        std::string_view{"peer.opaque.claim.end"}
+        std::string_view{"peer.opaque.claim.end"},
+        std::string_view{"peer.opaque.claim.envelopes"},
+        // Keeping the holder as the claimant's copy (#554; mirror/opaque/Rebind.hpp).
+        std::string_view{"peer.opaque.rebind"},
+        std::string_view{"peer.opaque.rebind.state"}
     };
     return containsCommand(commands, command);
 }

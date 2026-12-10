@@ -3,6 +3,7 @@
 #include "db/Fwd.hpp"
 #include "vault/opaque/Model.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -91,9 +92,22 @@ public:
     static bool close(uint32_t vaultId);
     // #554 (migration 192): the claim verifier the key owner sent (SHA-256 of its claim token, lower-case hex), recorded
     // while the vault is not closed. False when it is closed or gone (nothing written). Never logged.
-    static bool setClaimVerifier(uint32_t vaultId, const std::string& verifier);
+    // The claim envelopes sent with it (migration 193, at most 16, each 150 bytes) replace the recorded ones in the
+    // same transaction: none recorded when `envelopes` is empty.
+    // Migration 195: `holderFingerprint`, this server's attestation key fingerprint the verifier and envelopes are bound
+    // to, is recorded with them.
+    static bool setClaimVerifier(uint32_t vaultId, const std::string& verifier, const std::string& holderFingerprint,
+                                 const std::vector<std::vector<uint8_t>>& envelopes = {});
+    // The verifier, its fingerprint and its envelopes dropped (a replacement this server refused: the old one is never
+    // kept). False when the vault is closed or gone (nothing changed).
+    static bool clearClaimVerifier(uint32_t vaultId);
     // The recorded verifier; nullopt when none was ever sent (a copy published before 192) or the vault is gone.
     [[nodiscard]] static std::optional<std::string> claimVerifier(uint32_t vaultId);
+    // The fingerprint the recorded verifier is bound to (migration 195); nullopt exactly when there is no verifier.
+    [[nodiscard]] static std::optional<std::string> claimHolderFingerprint(uint32_t vaultId);
+    // The recorded claim envelopes (#554, migration 193), in the order they were sent; empty when none.
+    [[nodiscard]] static std::vector<std::vector<uint8_t>> claimEnvelopes(uint32_t vaultId);
+    [[nodiscard]] static std::size_t claimEnvelopeCount(uint32_t vaultId);
     // The vault's rows, all of them (vault, opaque_vault, generations, objects), under its row lock; what they recorded.
     // nullopt when it is not an opaque vault (gone already).
     struct Removed {
@@ -106,6 +120,11 @@ public:
     // Takes the vault's row lock in the caller's transaction: whether it is closed; nullopt when it is not an opaque
     // vault (gone).
     [[nodiscard]] static std::optional<bool> lockClosed(pqxx::transaction_base& txn, uint32_t vaultId);
+    // Re-binding a kept copy (#554, mirror/opaque/Rebind.hpp), inside the holder's transaction: the closed vault's key
+    // owner becomes `ownerNodeId` with `fingerprint`, its owner retention `retention`, and it is opened (closed_at
+    // NULL). False (nothing written) when it is not closed or gone.
+    static bool rebind(pqxx::transaction_base& txn, uint32_t vaultId, const std::string& ownerNodeId,
+                       const std::string& fingerprint, uint32_t retention);
 };
 
 }

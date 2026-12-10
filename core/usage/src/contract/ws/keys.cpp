@@ -147,11 +147,26 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                     str("opaque_orphan").opt().nullable().desc(
                         "#554: instead of a bucket, claim an orphaned opaque copy a linked server holds, over the link "
                         "(\"<server>:<copy>\", the copy's number as mirror.opaque.orphans lists it). This server proves "
-                        "the vault's key to the holder with claim tokens derived from the export's keys (a kit alone "
-                        "can't: opaque_claim_key_missing); the holder compares them with the copy's verifier, limits "
+                        "the vault's key to the holder with claim tokens derived from the export's keys, or, with a kit "
+                        "alone, from the copy's claim envelopes (the token wrapped to the vault's recovery recipients, "
+                        "the one thing the holder hands out before a proof): a copy holding none, or a holder without "
+                        "them, is opaque_claim_key_missing (a key export still works), and envelopes none of which is "
+                        "addressed to the kit opaque_claim_kit_mismatch; the holder compares them with the copy's verifier, limits "
                         "wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. "
+                        "Tokens and envelopes are bound to the holder's attestation key as its orphan listing states "
+                        "it, used only when this server pinned that key for the holder (opaque_claim_key_unpinned "
+                        "before anything is presented otherwise), so an envelope made for another server does not "
+                        "open (opaque_claim_kit_mismatch). "
                         "A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder "
                         "as it was. Freshness unverified, as for a dump. Super admins, a person."),
+                    boolean("opaque_keep_copy").opt().nullable().desc(
+                        "#554, with opaque_orphan: keep the holder as the restored vault's opaque copy. Once the vault "
+                        "is written the claim token is presented again and the holder re-binds the copy to this server "
+                        "(opaque.kept says linked, pending while an answer that went missing is settled, or not_kept "
+                        "with why); this server then publishes to it from the head it verified. Refused before "
+                        "anything is written for a salvage (opaque_keep_copy_salvage), a generation other than the head "
+                        "(opaque_keep_copy_not_head), an open opaque copy of the vault with that server here "
+                        "(opaque_already_held) or a holder without it (opaque_not_supported)."),
                     uinteger("generation").opt().nullable().desc(
                         "With opaque_link, opaque_vault or opaque_orphan: the manifest generation to restore (default: "
                         "the copy's head)."),
@@ -182,7 +197,9 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                           "host_busy", "opaque_recover_no_space", "opaque_recovery_running", "opaque_copy_in_use",
                           "opaque_vault_busy", "opaque_claim_key_missing", "opaque_claim_refused",
                           "opaque_claim_cooling_down", "opaque_claim_unverifiable", "opaque_copy_being_claimed",
-                          "opaque_orphans_not_shared", "opaque_claim_ended"},
+                          "opaque_orphans_not_shared", "opaque_claim_ended", "opaque_claim_kit_mismatch",
+                          "opaque_claim_key_unpinned",
+                          "opaque_keep_copy_salvage", "opaque_keep_copy_not_head", "opaque_already_held"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",
                            .description = "A salvage restore would create a fresh key on this node and re-encrypt "

@@ -492,7 +492,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.opaque.cancel", "peer.opaque.objects", "peer.opaque.generations",
                               "peer.opaque.delete", "peer.opaque.retention", "peer.opaque.end",
                               "peer.opaque.removed", "peer.opaque.verifier", "peer.opaque.orphans",
-                              "peer.opaque.claim", "peer.opaque.claim.end"}},
+                              "peer.opaque.claim", "peer.opaque.claim.end",
+                              "peer.opaque.claim.envelopes", "peer.opaque.rebind", "peer.opaque.rebind.state"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},
@@ -582,9 +583,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_copy_held", {"mirror.opaque.cancel"}},
             {"opaque_offer_finished", {"mirror.opaque.cancel", "mirror.opaque.end"}},
             {"opaque_offer_not_pending", {"mirror.opaque.accept", "mirror.opaque.decline"}},
-            {"opaque_fingerprint_mismatch", {"mirror.opaque.accept"}}, {"opaque_vault_exists", {"mirror.opaque.accept"}},
+            {"opaque_fingerprint_mismatch", {"mirror.opaque.accept", "peer.opaque.rebind"}}, {"opaque_vault_exists", {"mirror.opaque.accept"}},
             {"opaque_no_space", {"mirror.opaque.accept"}},
-            {"opaque_already_held", {"mirror.opaque.offer", "mirror.add"}},
+            {"opaque_already_held", {"mirror.opaque.offer", "mirror.add", "vault.recover"}},
             {"opaque_link_exists", {"mirror.switch", "peer.mirror.switch.request", "mirror.takeover"}},
             // The publisher (#554 slice E).
             {"opaque_bucket_only_files", {"mirror.opaque.offer"}}, {"opaque_not_linked", {"mirror.opaque.sync", "vault.recover"}},
@@ -602,15 +603,19 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"host_unreachable", {"vault.recover", "mirror.opaque.orphans"}}, {"host_busy", {"vault.recover"}},
             {"opaque_recover_no_space", {"vault.recover"}}, {"opaque_recovery_running", {"vault.recover"}},
             // Claiming a kept copy held here (#554; mirror/opaque/Recover.hpp).
-            {"opaque_copy_in_use", {"vault.recover"}},
+            {"opaque_copy_in_use", {"vault.recover", "peer.opaque.rebind"}},
             // Orphaned copies and claiming them over the link (#554; mirror/opaque/Orphans.hpp).
             {"opaque_orphans_not_shared", {"mirror.opaque.orphans", "peer.opaque.orphans", "peer.opaque.claim",
-                                           "vault.recover"}},
-            {"opaque_claim_refused", {"peer.opaque.claim", "vault.recover"}},
-            {"opaque_claim_cooling_down", {"peer.opaque.claim", "vault.recover"}},
+                                           "peer.opaque.claim.envelopes", "peer.opaque.rebind", "vault.recover"}},
+            {"opaque_claim_refused", {"peer.opaque.claim", "peer.opaque.rebind", "vault.recover"}},
+            {"opaque_claim_cooling_down", {"peer.opaque.claim", "peer.opaque.rebind", "vault.recover"}},
+            {"opaque_rebind_abandoned", {"peer.opaque.rebind"}},
             {"opaque_claim_unverifiable", {"peer.opaque.claim", "vault.recover"}},
-            {"opaque_copy_being_claimed", {"peer.opaque.claim", "vault.recover"}},
-            {"opaque_claim_key_missing", {"vault.recover"}}, {"opaque_claim_ended", {"vault.recover"}},
+            {"opaque_copy_being_claimed", {"peer.opaque.claim", "peer.opaque.claim.envelopes", "vault.recover"}},
+            {"opaque_claim_key_missing", {"vault.recover"}}, {"opaque_claim_ended", {"vault.recover", "peer.opaque.rebind"}},
+            {"opaque_claim_kit_mismatch", {"vault.recover"}}, {"opaque_claim_key_unpinned", {"vault.recover"}},
+            {"opaque_claim_key_stale", {"peer.opaque.verifier"}},
+            {"opaque_keep_copy_salvage", {"vault.recover"}}, {"opaque_keep_copy_not_head", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;
         if ((code == "no_pairing_window" || code == "rate_limited" || code == "device_unknown") &&

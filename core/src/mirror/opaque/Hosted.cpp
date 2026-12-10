@@ -1,6 +1,7 @@
 #include "mirror/opaque/Hosted.hpp"
 
 #include "log/Registry.hpp"
+#include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -10,6 +11,9 @@
 #include <vl/keykit/uid.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace vh::mirror::opaque {
 
@@ -20,6 +24,7 @@ namespace store = vh::vault::opaque;
 constexpr const char* kNotYours = "no opaque copy with that uid is held here for this server";
 
 store::ObjectId idOf(const json& v) { return *vl::keykit::fromBase32(v.get<std::string>()); }
+
 
 // The opaque vault the caller owns, or the one not_found every other case gets.
 store::Record ownedBy(const vh::peer::Record& from, const json& payload) {
@@ -141,9 +146,42 @@ json verifierReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kVerifier, payload);
     const auto record = ownedBy(from, p);
-    carried([&] { store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>()); });
-    // Never the verifier itself: it is the hash of a secret only the vault's key holders can derive.
-    log::Registry::sync()->debug("[OpaqueHosted] vault {}: its key owner recorded a claim verifier", record.vault_id);
+    // The verifier is bound to this server's attestation key as the key owner pinned it (ClaimToken.hpp): taken only
+    // when that is this server's current key. Otherwise the owner's pin is stale (this server's key changed since the
+    // pair was made): refused, and the verifier and envelopes held so far are dropped, since the owner replaced them
+    // (a retired key version's verifier must not keep proving the vault).
+    const auto& bound = p.at("holder_key_fingerprint").get_ref<const std::string&>();
+    if (bound != ownFingerprint()) {
+        carried([&] { store::clearClaimVerifier(record.vault_id, from.node_id); });
+        log::Registry::sync()->warn("[OpaqueHosted] vault {}: refused the claim verifier of linked server {}: it is "
+                                    "bound to an attestation key that is not this server's current one",
+                                    record.vault_id, from.id);
+        throw ops::Refused(std::string(orphans::kKeyStale),
+                           "the claim verifier is bound to an attestation key of this server that is not its current "
+                           "one (the key this server's pin holds for it is stale): it was not recorded, and the copy "
+                           "can't be claimed over the link until it is bound to this server's current key");
+    }
+    // The claim envelopes (ClaimEnvelope.hpp), checked as this server can check them: each a claim envelope by its
+    // authenticated prefix's structure (purpose, suite, class, length). It can't open them; the claimant does.
+    std::vector<std::vector<uint8_t>> envelopes;
+    if (p.contains("envelopes"))
+        for (const auto& e : p.at("envelopes")) {
+            const auto bytes = claim::envelopeFromHex(e.get_ref<const std::string&>());
+            try {
+                (void)claim::inspectEnvelope(bytes);
+            } catch (const std::exception&) {
+                throw ops::Invalid("peer.opaque.verifier: envelopes must hold claim envelopes");
+            }
+            envelopes.push_back(bytes);
+        }
+    carried([&] {
+        store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>(), bound, envelopes);
+    });
+    // Never the verifier or an envelope itself: the verifier is the hash of a secret only the vault's key holders can
+    // derive, and the envelopes are for its recovery recipients.
+    log::Registry::sync()->debug("[OpaqueHosted] vault {}: its key owner recorded a claim verifier ({} claim "
+                                 "envelope(s))",
+                                 record.vault_id, envelopes.size());
     return wire::reply(wire::kVerifier, {{"state", "recorded"}});
 }
 

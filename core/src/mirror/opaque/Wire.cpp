@@ -105,7 +105,13 @@ const std::vector<Member>& removedReply() {
 
 // Claiming an orphaned copy over the link (#554).
 const std::vector<Member>& verifierMembers() {
-    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"verifier", K::Hash}};
+    // holder_key_fingerprint: the fingerprint of the host's attestation key (as the core pinned it) the token, and so
+    // the verifier and the envelopes, are bound to (ClaimToken.hpp); the host takes it only when it is its own current
+    // key's. envelopes: the claim token wrapped to the vault's recovery recipients (ClaimEnvelope.hpp), sent with the
+    // verifier only to a host whose hello names peer::kFeatureOpaqueClaimKit; absent or empty, the host holds none.
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"verifier", K::Hash},
+                                       {"holder_key_fingerprint", K::Fingerprint},
+                                       {"envelopes", K::ClaimEnvelopeList, false}};
     return m;
 }
 const std::vector<Member>& verifierReply() {
@@ -133,6 +139,33 @@ const std::vector<Member>& claimEndMembers() {
     return m;
 }
 const std::vector<Member>& claimEndReply() {
+    static const std::vector<Member> m{{"state", K::Code}};
+    return m;
+}
+const std::vector<Member>& claimEnvelopesMembers() {
+    static const std::vector<Member> m{{"copy", K::Count}};
+    return m;
+}
+const std::vector<Member>& claimEnvelopesReply() {
+    static const std::vector<Member> m{{"envelopes", K::ClaimEnvelopeList}};
+    return m;
+}
+// Keeping the holder as the claimant's copy (#554, Rebind.hpp).
+const std::vector<Member>& rebindMembers() {
+    static const std::vector<Member> m{{"claim", K::LinkUid},           {"link_uid", K::LinkUid},
+                                       {"tokens", K::TokenList},        {"key_fingerprint", K::Fingerprint},
+                                       {"retention", K::Retention}};
+    return m;
+}
+const std::vector<Member>& rebindReply() {
+    static const std::vector<Member> m{{"state", K::Code}, {"generation", K::Count}};
+    return m;
+}
+const std::vector<Member>& rebindStateMembers() {
+    static const std::vector<Member> m{{"link_uid", K::LinkUid}};
+    return m;
+}
+const std::vector<Member>& rebindStateReply() {
     static const std::vector<Member> m{{"state", K::Code}};
     return m;
 }
@@ -186,12 +219,20 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
                                 {{"copy", K::Count}, {"display_name", K::DisplayName}, {"size_bytes", K::Count},
                                  {"objects", K::Count}, {"generations", K::Count}, {"owner_node_id", K::NodeId},
                                  {"claimable", K::Flag}},
-                                {});
+                                {{"kit_claimable", K::Flag}, {"holder_key_fingerprint", K::Fingerprint}});
         case K::TokenList:
             if (!v.is_array() || v.empty() || v.size() > kMaxClaimTokens)
                 return fmt::format("must be an array of 1 to {} tokens", kMaxClaimTokens);
             for (const auto& t : v)
                 if (wrongKind(K::Hash, t)) return "must hold tokens (64 lower-case hex digits)";
+            return std::nullopt;
+        case K::ClaimEnvelopeList:
+            if (!v.is_array() || v.size() > kMaxClaimEnvelopes)
+                return fmt::format("must be an array of at most {} envelopes", kMaxClaimEnvelopes);
+            for (const auto& e : v)
+                if (!e.is_string() || e.get_ref<const std::string&>().size() != kClaimEnvelopeHexSize ||
+                    !std::ranges::all_of(e.get_ref<const std::string&>(), [](const unsigned char c) { return isHexLower(c); }))
+                    return fmt::format("must hold envelopes ({} lower-case hex digits)", kClaimEnvelopeHexSize);
             return std::nullopt;
         case K::Flag:
             if (!v.is_boolean()) return "must be a boolean";
@@ -327,6 +368,9 @@ const std::vector<Member>* allowlist(const std::string_view command) {
     if (command == kOrphans) return &orphansMembers();
     if (command == kClaim) return &claimMembers();
     if (command == kClaimEnd) return &claimEndMembers();
+    if (command == kClaimEnvelopes) return &claimEnvelopesMembers();
+    if (command == kRebind) return &rebindMembers();
+    if (command == kRebindState) return &rebindStateMembers();
     return nullptr;
 }
 
@@ -345,13 +389,16 @@ const std::vector<Member>* replyAllowlist(const std::string_view command) {
     if (command == kOrphans) return &orphansReply();
     if (command == kClaim) return &claimReply();
     if (command == kClaimEnd) return &claimEndReply();
+    if (command == kClaimEnvelopes) return &claimEnvelopesReply();
+    if (command == kRebind) return &rebindReply();
+    if (command == kRebindState) return &rebindStateReply();
     return nullptr;
 }
 
 const std::vector<std::string_view>& commands() {
     static const std::vector<std::string_view> all{kOffer,     kAnswer,  kCancel, kObjects, kGenerations, kDelete,
                                                    kRetention, kEnd,     kRemoved, kVerifier, kOrphans,  kClaim,
-                                                   kClaimEnd};
+                                                   kClaimEnd, kClaimEnvelopes, kRebind, kRebindState};
     return all;
 }
 

@@ -3,6 +3,7 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/PublishService.hpp"
+#include "mirror/opaque/Rebind.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "mirror/opaque/Wire.hpp"
 
@@ -517,6 +518,13 @@ void Offers::tick() {
             std::scoped_lock lock(mutex_);
             retryAt_[l.id] = SteadyClock::now() + kRetryAfter;
         }
+    }
+    // Re-binds this server asked for and does not know the outcome of (Rebind.hpp, step 7): settled by asking the
+    // holder once its link is up.
+    try {
+        (void)rebind::settle();
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[OpaqueOffers] Opaque copy re-binds not settled: {}", e.what());
     }
 }
 

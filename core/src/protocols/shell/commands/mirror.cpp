@@ -833,6 +833,9 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     else if (l.state == "removed" && l.reason && *l.reason == "claimed")
         out += "  claimed: the copy was restored here as a vault with its recovery material; it is no longer held as "
                "an opaque copy\n";
+    else if (l.state == "removed" && l.reason && *l.reason == "rebound")
+        out += "  re-bound: the linked server that claimed the copy keeps it as its own opaque copy, under a new link "
+               "(still held here)\n";
     else if (l.state == "removed")
         out += "  removed: the copy is deleted here\n";
     else if (l.state == "linked" && j["publish"].is_object()) {
@@ -1023,8 +1026,13 @@ CommandResult handleOpaque(const CommandCall& call) {
                     text += fmt::format("  copy {}  \"{}\"  {} bytes, {} object(s), {} manifest generation(s), former key "
                                         "owner {}; {}\n",
                                         o.copy, o.display_name, o.size_bytes, o.objects, o.generations, o.owner_node_id,
-                                        o.claimable ? fmt::format("claim it over the link: vh vault recover "
-                                                                  "--from-orphan {}:{} --export <file>",
+                                        o.kit_claimable
+                                            ? fmt::format("claim it over the link: vh vault recover --from-orphan {}:{} "
+                                                          "--kit <file> (or --export <file>)",
+                                                          server, o.copy)
+                                        : o.claimable ? fmt::format("claim it over the link: vh vault recover "
+                                                                  "--from-orphan {}:{} --export <file> (it holds no "
+                                                                  "claim envelope, so a kit alone can't)",
                                                                   server, o.copy)
                                                     : std::string("published before claim verifiers: a super admin "
                                                                   "there claims it in place or dumps it"));

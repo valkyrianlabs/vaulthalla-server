@@ -1151,6 +1151,11 @@ export interface WebSocketCommandMap {
   'peer.opaque.orphans': WsContract['peer.opaque.orphans']
   'peer.opaque.claim': WsContract['peer.opaque.claim']
   'peer.opaque.claim.end': WsContract['peer.opaque.claim.end']
+  // A recovery kit alone claims (#554): the copy's claim envelopes, released before any proof.
+  'peer.opaque.claim.envelopes': WsContract['peer.opaque.claim.envelopes']
+  // Keeping the holder as the claimant's opaque copy (#554): the claim's second presentation and its settlement.
+  'peer.opaque.rebind': WsContract['peer.opaque.rebind']
+  'peer.opaque.rebind.state': WsContract['peer.opaque.rebind.state']
   'peer.mirror.offer': WsContract['peer.mirror.offer']
   'peer.mirror.answer': WsContract['peer.mirror.answer']
   'peer.mirror.keys': WsContract['peer.mirror.keys']

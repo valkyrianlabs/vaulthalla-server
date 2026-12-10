@@ -562,8 +562,9 @@ std::shared_ptr<CommandUsage> opaqueOrphans(const std::weak_ptr<CommandUsage>& p
                        "owner ended them and kept them there, or the servers were unlinked), shown only when that "
                        "server lets this one share vaults with it (vh mirror accept-all <this server> on, set there). "
                        "Each shows its number there, display name, size, objects, manifest generations, the former key "
-                       "owner's node id, and whether it can be claimed over the link (it holds a claim verifier: "
-                       "vh vault recover --from-orphan <server>:<copy>). Nothing else of a copy is shown, and none of "
+                       "owner's node id, whether it can be claimed over the link (it holds a claim verifier: "
+                       "vh vault recover --from-orphan <server>:<copy>) and whether a recovery kit alone can claim it "
+                       "(it holds claim envelopes too; otherwise the claim needs a key export). Nothing else of a copy is shown, and none of "
                        "its ciphertext leaves that server without a proven claim. Super admins only.";
     cmd->positionals = {peerPos};
     cmd->optional_flags = {jsonFlag};

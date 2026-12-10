@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto/id/ObjectUid.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
 #include "peer/Peer.hpp"
 
 #include <nlohmann/json.hpp>
@@ -32,6 +33,11 @@
 //     commands and the object lane's GET/HEAD; never a write, a deletion or a retention change). A copy with no
 //     verifier (published before migration 192) is refused (kUnverifiable) naming the two routes left: a super admin
 //     here claims it in place (`vh vault recover --from-held`) or dumps it (`vh vault opaque dump`).
+//   - A recovery kit alone claims too (product owner, 2026-12-10): the key owner leaves the claim token wrapped to the
+//     vault's recovery recipients with the copy (ClaimEnvelope.hpp, migration 193), and this server hands those
+//     envelopes, and nothing else, to a server allowed to see the orphan, before any proof
+//     (`peer.opaque.claim.envelopes`; at most 16 of 150 bytes, audited with ids and a count). The listing says only
+//     whether a copy has them (kit_claimable). The claimant opens the one addressed to its seed and presents the token.
 //   - The copy itself stays an orphan, unchanged: claiming over the link restores the vault on the claimant and leaves
 //     this server's copy to its own operator (remove it, keep it).
 //
@@ -49,6 +55,11 @@ inline constexpr std::string_view kCoolingDown = "opaque_claim_cooling_down";   
 inline constexpr std::string_view kBeingClaimed = "opaque_copy_being_claimed";   // another claim holds the copy
 inline constexpr std::string_view kKeyMissing = "opaque_claim_key_missing";      // (claimant) no key to derive from
 inline constexpr std::string_view kClaimEnded = "opaque_claim_ended";            // (claimant) the claim expired there
+// The claim's proof is bound to the holder's attestation key (ClaimToken.hpp):
+inline constexpr std::string_view kKeyStale = "opaque_claim_key_stale";        // (holder) a verifier bound to a key
+                                                                               // not its current one: the owner's pin
+inline constexpr std::string_view kKeyUnpinned = "opaque_claim_key_unpinned";  // (claimant) bound to a key it has not
+                                                                               // pinned for that holder
 
 // The bounds of a claim (fixed; tests may narrow them).
 struct Limits {
@@ -67,6 +78,10 @@ struct Orphan {
     uint64_t generations{};
     std::string owner_node_id{};     // the former key owner's node id
     bool claimable{false};           // a claim verifier is held: it can be claimed over the link
+    bool kit_claimable{false};       // claim envelopes are held too: a recovery kit alone can claim it
+    // The holder's attestation key fingerprint its verifier and envelopes are bound to (when claimable). Stated on the
+    // wire only (peer.opaque.orphans), never in toJson: the claimant uses it only when it pinned that key for the holder.
+    std::optional<std::string> holder_key_fingerprint{};
 };
 
 // ---- the holding server
@@ -82,12 +97,22 @@ struct Orphan {
 [[nodiscard]] json orphansReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json claimReceived(const vh::peer::Record& from, const json& payload);
 [[nodiscard]] json claimEndReceived(const vh::peer::Record& from, const json& payload);
+// The copy's claim envelopes (empty when it holds none), for a server that may see it; the same not_found as a claim
+// for a number that is no orphan here. Released before any proof: audited opaque.claim.envelopes with ids and a count.
+[[nodiscard]] json claimEnvelopesReceived(const vh::peer::Record& from, const json& payload);
 
 // The opaque vault a granted, live claim of `peerId` reads (by the vault uid it addresses), refreshing its idle time;
 // nullopt otherwise. Called by the read paths only (Hosted.cpp's objects and generations, the object lane's GET/HEAD).
 [[nodiscard]] std::optional<uint32_t> claimReader(uint32_t peerId, const vh::crypto::id::ObjectUid& vaultUid);
 // Whether a granted, live claim over the link holds opaque vault `copy`.
 [[nodiscard]] bool claimedOverTheLink(uint32_t copy);
+// For the re-bind (Rebind.hpp): the copy a live claim `claim` of `peerId` holds (refreshing it), nullopt otherwise;
+// a presentation of `tokens` for `copy` checked as a claim's (the budgets, the cool-down, the verifier compared in
+// constant time; audited and charged as a claim's refusal), throwing ops::Refused (kCoolingDown, kUnverifiable,
+// kRefused); and the claim ended there without an answer to anyone (the copy is the claimant's now).
+[[nodiscard]] std::optional<uint32_t> claimedCopy(uint32_t peerId, const std::string& claim);
+void verifyPresentation(const vh::peer::Record& from, uint32_t copy, const json& tokens);
+void endClaim(const std::string& claim);
 
 // Tests.
 void setClockForTesting(std::function<std::time_t()> clock);   // empty: the wall clock
@@ -114,7 +139,15 @@ struct Granted {
 };
 // Presents `tokens` (hex, 1..wire::kMaxClaimTokens) for copy `copy` on `holder` (`peer.opaque.claim`).
 [[nodiscard]] Granted claimOn(const vh::peer::Record& holder, uint32_t copy, const std::vector<std::string>& tokens);
+// The fingerprint copy `copy`'s claim proof is bound to on `holder`, as the holder states it in its orphan listing,
+// when it is of an attestation key this server pinned for that holder (Offer.hpp isPinnedFingerprint); the raw bytes a
+// token is derived and an envelope opened with. ops::NotFound for no such orphan there; ops::Refused kUnverifiable
+// (no verifier held), kKeyUnpinned (a key this server has not pinned for it: nothing is presented), and listOn's.
+[[nodiscard]] claim::Fingerprint boundFingerprintOn(const vh::peer::Record& holder, uint32_t copy);
 // Ends a claim there (`peer.opaque.claim.end`); never throws (an unreachable holder lets it expire).
 void endClaimOn(const vh::peer::Record& holder, const std::string& claim) noexcept;
+// The claim envelopes copy `copy` on `holder` holds (`peer.opaque.claim.envelopes`), as bytes; empty when it holds
+// none. ops::Refused(opaque_not_supported) when its hello lacks peer::kFeatureOpaqueClaimKit; the rest as request().
+[[nodiscard]] std::vector<std::vector<uint8_t>> envelopesOn(const vh::peer::Record& holder, uint32_t copy);
 
 }

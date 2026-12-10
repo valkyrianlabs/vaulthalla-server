@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '1161e3cbdf2055a41d4ed6a8d886a3f9722a96c9ef29a43861fca6bb5e3d12f7'
+export const WS_CONTRACT_HASH = '1e94d46164a7a0564f141167c4bdae192e988f1eafd87926d55e677b7f5a86f1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b9a57fdc42cbb732134680b46dc7904aab5394b04533c53febfe96560a796e5f'
+export const WS_MODELS_HASH = '12f941ffdf2ff89af4c2b4ecf839a8fda215144de94059b44c5456c049909db1'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3603,6 +3603,13 @@ export interface WsModels {
     history: 'not_included'
     claimed?: { objects: number; generations: number; bytes: number; links_settled: number }
     key_holder?: string
+    kept?: {
+      state: 'linked' | 'pending' | 'not_kept'
+      link: number | null
+      link_uid: string
+      reason: string | null
+      detail: string | null
+    }
   }
   /**
    * What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson
@@ -7154,8 +7161,10 @@ export interface WsContract {
    * them keeping the copy, or the servers were unlinked), as that server shows them to this one: only when it
    * lets this server share vaults with it (its accept-all setting for this server; opaque_orphans_not_shared
    * otherwise). Each is its number there, display name, size, object and manifest generation counts, the
-   * former key owner's node id, and claimable (it holds a claim verifier: vault.recover with opaque_orphan
-   * restores it here). Nothing else of a copy, and none of its ciphertext. Super admins, a person.
+   * former key owner's node id, claimable (it holds a claim verifier: vault.recover with opaque_orphan
+   * restores it here) and kit_claimable (it holds claim envelopes too, so a recovery kit alone can claim it;
+   * absent from a server without kit claims). Nothing else of a copy, and none of its ciphertext. Super
+   * admins, a person.
    */
   'mirror.opaque.orphans': {
     payload: { peer: string }
@@ -7168,6 +7177,8 @@ export interface WsContract {
         generations: number
         owner_node_id: string
         claimable: boolean
+        kit_claimable?: boolean
+        holder_key_fingerprint?: string
       }[]
     }
   }
@@ -8927,6 +8938,17 @@ export interface WsContract {
     response: { state: 'ended' | 'unknown' }
   }
   /**
+   * A linked server that may see this server's orphans asks for one's claim envelopes: the claim token its
+   * key owner wrapped to the vault's recovery recipients (KEV1, purpose 3), which only the holder of a
+   * recipient's recovery kit can open. The one thing released before a proof: at most 16, 150 bytes each
+   * (hex), empty when the copy holds none; audited with ids and a count. The same not_found as a claim for a
+   * number that is no orphan here; another claim under way opaque_copy_being_claimed.
+   */
+  'peer.opaque.claim.envelopes': {
+    payload: { copy: number }
+    response: { envelopes: string[] }
+  }
+  /**
    * The core deletes objects of its opaque copy by id (1 to 1000), only ones no generation the copy retains
    * names; answers how many went and how many were not held.
    */
@@ -8993,7 +9015,8 @@ export interface WsContract {
    * A linked server asks which orphaned opaque copies this server holds (closed, link ended, not being
    * claimed). Answered only when this server lets it share vaults with it (accept_vaults);
    * opaque_orphans_not_shared otherwise. Facts only: number, display name, sizes, counts, the former key
-   * owner's node id, whether a claim can be verified.
+   * owner's node id, whether a claim can be verified and, when it can, the fingerprint of this server's
+   * attestation key the claim's proof is bound to.
    */
   'peer.opaque.orphans': {
     payload: Record<string, never>
@@ -9006,8 +9029,32 @@ export interface WsContract {
         generations: number
         owner_node_id: string
         claimable: boolean
+        kit_claimable?: boolean
+        holder_key_fingerprint?: string
       }[]
     }
+  }
+  /**
+   * The claimant of an orphan, having restored the vault, keeps the copy as its own opaque copy: in the same
+   * claim it presents the claim tokens again with a fresh link uid, its attestation key fingerprint and the
+   * retention it asks for. This server checks the claim (live, the caller's), the tokens against the verifier
+   * (budgeted as a claim), the fingerprint against the caller's pinned keys and that the link uid was never
+   * answered unknown, then in one transaction pins the caller as the copy's key owner, opens the copy,
+   * settles the old link's ended row removed (reason rebound) and links the new one; the claim ends. Answers
+   * the row's state (linked) and the copy's head generation; asked again with the same uid, the same answer.
+   */
+  'peer.opaque.rebind': {
+    payload: { claim: string; link_uid: string; tokens: string[]; key_fingerprint: string; retention: number }
+    response: { state: string; generation: number }
+  }
+  /**
+   * The claimant asks what became of a re-bind whose answer it did not get: the state of this server's row
+   * for that link uid and caller (linked, or what it became since), or unknown, after which this server never
+   * takes a re-bind with that uid.
+   */
+  'peer.opaque.rebind.state': {
+    payload: { link_uid: string }
+    response: { state: string }
   }
   /**
    * The server that held an opaque copy tells its key owner its operator removed it: the owner's row ends
@@ -9029,11 +9076,18 @@ export interface WsContract {
   }
   /**
    * The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's
-   * current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the copy's first generation and
-   * again after a key rotation; recorded, never logged or shown. Answers recorded.
+   * current key version and bound to this server (HKDF-SHA-256, label vh.opaque.claim.v1, with
+   * holder_key_fingerprint: the fingerprint of this server's attestation key as the key owner pinned it).
+   * Sent before the copy's first generation, again after a key rotation and when that pinned key changes;
+   * recorded, never logged or shown. Refused opaque_claim_key_stale when holder_key_fingerprint is not of
+   * this server's current attestation key (the owner's pin is stale): the verifier and envelopes held so far
+   * are dropped. To a server whose hello names opaque_claim_kit, with envelopes: the token wrapped to each of
+   * the vault's recovery recipients (KEV1, purpose 3, label vh.kev1.claim, the same fingerprint
+   * authenticated; at most 16, 150 bytes each, hex), replacing the ones held, so a recovery kit alone can
+   * claim the copy. Answers recorded.
    */
   'peer.opaque.verifier': {
-    payload: { vault_uid: string; verifier: string }
+    payload: { vault_uid: string; verifier: string; holder_key_fingerprint: string; envelopes?: string[] }
     response: { state: 'recorded' }
   }
   /**
@@ -11671,6 +11725,7 @@ export interface WsContract {
       opaque_link?: string | null
       opaque_vault?: number | null
       opaque_orphan?: string | null
+      opaque_keep_copy?: boolean | null
       generation?: number | null
       kit?: object | null
       export?: WsModels['VaultKeyImportDocument'] | WsModels['VaultKeyImportDocument'][] | null
@@ -12206,12 +12261,15 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.cancel',
   'peer.opaque.claim',
   'peer.opaque.claim.end',
+  'peer.opaque.claim.envelopes',
   'peer.opaque.delete',
   'peer.opaque.end',
   'peer.opaque.generations',
   'peer.opaque.objects',
   'peer.opaque.offer',
   'peer.opaque.orphans',
+  'peer.opaque.rebind',
+  'peer.opaque.rebind.state',
   'peer.opaque.removed',
   'peer.opaque.retention',
   'peer.opaque.verifier',

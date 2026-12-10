@@ -693,7 +693,16 @@ std::vector<WsModel> vaultKeyModels() {
                  uinteger("links_settled").desc("Host rows of the copy settled removed (reason claimed).")})
              .opt()
              .desc("A claim that was written: what the opaque copy held, no longer held as one."),
-         str("key_holder").opt().desc("A claim that was written: that this server now holds the vault's keys.")}));
+         str("key_holder").opt().desc("A claim that was written: that this server now holds the vault's keys."),
+         object("kept", "",
+                {str("state").oneOf({"linked", "pending", "not_kept"}),
+                 uinteger("link").nullable().desc("This server's opaque link to the kept copy, once linked."),
+                 str("link_uid").desc("The link's uid, the same on both servers."),
+                 str("reason").nullable().desc("Why not (yet): a code."),
+                 str("detail").nullable().desc("The holder's or this server's words.")})
+             .opt()
+             .desc("An orphan claimed with opaque_keep_copy (#554): what became of keeping it as this vault's opaque "
+                   "copy.")}));
 
     out.push_back(model("VaultRecoverResult",
         "What `vh vault recover` / vault.recover read and did (#371, spec 03 §6): ops::vault_recover::toJson "

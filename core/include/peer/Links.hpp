@@ -60,9 +60,21 @@ inline constexpr std::chrono::seconds kRequestTimeout{15};
 //   opaque_copy   holds a vault as an opaque copy, ciphertext only, for its key owner (peer.opaque.*, #554)
 //   opaque_claim  takes claim verifiers and serves orphaned copies to a proven claimant (peer.opaque.verifier, .orphans,
 //                 .claim, .claim.end; #554)
+//   opaque_claim_kit
+//                 takes claim envelopes with the verifier and hands them to a claimant before the proof, so a
+//                 recovery kit alone can claim (peer.opaque.verifier's envelopes, .claim.envelopes, the orphan list's
+//                 kit_claimable; #554, mirror/opaque/ClaimEnvelope.hpp)
+//   opaque_keep_copy
+//                 re-binds an orphan to the server that claimed it over the link (peer.opaque.rebind, .rebind.state;
+//                 #554, mirror/opaque/Rebind.hpp)
 inline constexpr std::string_view kFeatureOpaqueCopy = "opaque_copy";
 // It holds and checks claim verifiers and serves orphaned copies to a proven claimant (#554, mirror/opaque/Orphans.hpp).
 inline constexpr std::string_view kFeatureOpaqueClaim = "opaque_claim";
+// It holds claim envelopes and releases them to a claimant before the proof (#554, mirror/opaque/ClaimEnvelope.hpp).
+inline constexpr std::string_view kFeatureOpaqueClaimKit = "opaque_claim_kit";
+// It re-binds an orphan it holds to the server that claimed it, as that server's opaque copy (peer.opaque.rebind,
+// .rebind.state; #554, mirror/opaque/Rebind.hpp).
+inline constexpr std::string_view kFeatureOpaqueKeepCopy = "opaque_keep_copy";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
