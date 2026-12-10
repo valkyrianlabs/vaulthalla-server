@@ -7387,6 +7387,140 @@
       "name": "OpaqueCopyBoundary"
     },
     {
+      "description": "How long this server keeps a copy it holds once its link ends, and where each part comes from (#554; mirror::opaque::retention::policyJson).",
+      "fields": [
+        {
+          "description": "The opaque vault's number here.",
+          "minimum": 0,
+          "name": "copy",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The days its key owner asks (null: off).",
+          "name": "owner_ask_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Kept when its owner asks to remove it (closed, with the retention clock).",
+          "name": "keep_removed",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "This server's own retention in days (null: none).",
+          "name": "own_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When the retention ends: discard, or hold with no deadline.",
+          "enum": [
+            "discard",
+            "hold"
+          ],
+          "name": "at_end",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The retention that applies: the longer of the owner's ask and this server's own; null: none (kept until someone removes it).",
+          "name": "days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Where each setting comes from: this copy's own, its linked server's, or the default.",
+          "fields": [
+            {
+              "enum": [
+                "copy",
+                "server",
+                "default"
+              ],
+              "name": "keep_removed",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "copy",
+                "server",
+                "default"
+              ],
+              "name": "own_days",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "copy",
+                "server",
+                "default"
+              ],
+              "name": "at_end",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "sources",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "When the copy closed (the retention's clock starts).",
+          "name": "closed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When the sweeper discards it; null while open or held.",
+          "name": "discard_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Closed with no deadline: kept until a claim or an operator removes it.",
+          "name": "held",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "name": "OpaqueCopyPolicy"
+    },
+    {
       "description": "How publishing to an accepted opaque copy goes, on its core (#554 slice E; mirror::opaque::publisher::statusJson). The copy holds the vault's current files only: version and snapshot history are not sent, and a generation is restorable in full from the copy only past incomplete_through.",
       "fields": [
         {
@@ -7548,6 +7682,126 @@
         }
       ],
       "name": "OpaqueCopyPublish"
+    },
+    {
+      "description": "An opaque copy's retention once its link ends, as one server sees it (#554; mirror::opaque::retention::linkJson). Key owner (core): the ask and what the holder reported; holder (host): the owner's ask and this server's policy.",
+      "fields": [
+        {
+          "description": "core: the days asked of the holder (null: off).",
+          "name": "ask_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "core: this copy's own ask, its linked server's, or none.",
+          "enum": [
+            "copy",
+            "server",
+            "default"
+          ],
+          "name": "ask_source",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "core: the holder was told the ask in effect.",
+          "name": "told",
+          "required": true,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "description": "core: what the holder last reported it will do once the link ends; null: nothing reported yet (or a holder without the feature).",
+          "fields": [
+            {
+              "name": "keep_removed",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "days",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "enum": [
+                "discard",
+                "hold"
+              ],
+              "name": "at_end",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "reported_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "name": "holder",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "host: the days the key owner asks (null: off).",
+          "name": "owner_ask_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "host: this server's policy for the copy; null without one held here.",
+          "model": "OpaqueCopyPolicy",
+          "name": "policy",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "A copy whose link ended: when the holder discards it (core: as it reported at the end).",
+          "name": "discard_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "A copy whose link ended, kept with no deadline.",
+          "name": "held",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "name": "OpaqueCopyRetention"
     },
     {
       "description": "An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554; ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that holds it as ciphertext only.",
@@ -7839,6 +8093,16 @@
           ]
         },
         {
+          "description": "#554: how long the copy is kept once its link ends.",
+          "model": "OpaqueCopyRetention",
+          "name": "retain",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "core, linked: how publishing goes; null on the host.",
           "model": "OpaqueCopyPublish",
           "name": "publish",
@@ -7850,6 +8114,97 @@
         }
       ],
       "name": "OpaqueMirrorLink"
+    },
+    {
+      "description": "This server's opaque copy retention settings for one linked server (#554; ops::opaque_mirrors::toJson(OpaquePeerRetention)). A copy's own setting overrides each.",
+      "fields": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "peer",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "As key owner: the days asked of that server for its copies (null: off).",
+          "name": "ask_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "As holder: keep that server's copies it asks to remove.",
+          "name": "keep_removed",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "As holder: this server's own retention in days (null: none).",
+          "name": "own_days",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "As holder: what happens when a copy's retention ends.",
+          "enum": [
+            "discard",
+            "hold"
+          ],
+          "name": "at_end",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "set_by",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "set_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "OpaqueServerRetention"
     },
     {
       "description": "One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).",
@@ -8014,6 +8369,15 @@
         {
           "description": "Its link ended and it is kept here, closed: it takes no instruction and serves nothing (dump or remove it). Null while its key owner publishes to it.",
           "name": "closed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "#554: closed, with a retention that ends in discard: when the retention sweeper discards it (epoch seconds). Null otherwise: held with no deadline, or still linked.",
+          "name": "discard_at",
           "required": true,
           "types": [
             "integer",
@@ -27761,7 +28125,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "12f941ffdf2ff89af4c2b4ecf839a8fda215144de94059b44c5456c049909db1",
+  "models_hash": "0c7265cf19e5e22ac41c3e39177c2f4ae186f36d2a89fc4cf16b0cfd1799a01b",
   "protocol": {
     "min": 1,
     "version": 1
@@ -50937,6 +51301,15 @@
               "types": [
                 "string"
               ]
+            },
+            {
+              "description": "When that server discards it at the end of its retention (epoch seconds); null: held with no deadline, or a server that does not say.",
+              "name": "discard_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
             }
           ],
           "items": "object",
@@ -51066,6 +51439,444 @@
         {
           "model": "OpaqueMirrorLink",
           "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "step_up": "data.destroy",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.retain",
+      "confirmations": [],
+      "description": "#554: how long one opaque copy is kept once its link ends. On the key owner's row only ask_days (the days the server holding it is asked to keep it; default: that server's ask from mirror.opaque.retain_default.set; told to it by the offer service). On the holding server's row only its own policy for the copy, each overriding the linked server's: keep_removed (keep it when its owner asks to remove it), days (its own retention; the longer of it and the owner's ask applies, counted from when the copy closes) and at_end (discard, or hold with no deadline). With nothing set nothing changes: removals are followed and a kept copy stays until someone removes it. Answers the row, whose retain shows the ask and what the holder reported (key owner) or the policy and discard date (holder). Super admins, a person; turning at_end to discard asks the data-destroy step-up in the console, bound to the link (mirror.opaque.retain:<link>).",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "An opaque copy offer or link (vh mirror opaque list).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "mirror.opaque.link",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link",
+          "one_of": [
+            {
+              "description": "The row's number here.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its link uid.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": true,
+          "types": [
+            "integer",
+            "string"
+          ]
+        },
+        {
+          "description": "As key owner: the days the server holding the copy is asked to keep it once its link ends.",
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "30",
+              "off",
+              "default"
+            ]
+          },
+          "name": "ask_days",
+          "one_of": [
+            {
+              "description": "Days, 1 to 36500 (0: off).",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "off, or default (a copy: its linked server's ask).",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "integer",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: keep a copy its owner asks to remove, closed, with its retention clock.",
+          "generator": {
+            "kind": "bool"
+          },
+          "name": "keep_removed",
+          "one_of": [
+            {
+              "description": "Keep (true) or follow (false) the owner's removal.",
+              "name": "",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "default (a copy: its linked server's setting; a server: off).",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "boolean",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: this server's own retention in days; the longer of it and the owner's ask applies.",
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "30",
+              "none",
+              "default"
+            ]
+          },
+          "name": "days",
+          "one_of": [
+            {
+              "description": "Days, 0 to 36500 (0: a zero-length period).",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "none (the owner's ask decides), or default.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "integer",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: when the retention ends, discard the copy or hold it with no deadline (the default).",
+          "enum": [
+            "discard",
+            "hold",
+            "default"
+          ],
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "hold",
+              "default"
+            ]
+          },
+          "name": "at_end",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_copy_not_held",
+        "step_up_required"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "opaque_copy_not_held",
+        "step_up_required"
+      ],
+      "response": [
+        {
+          "model": "OpaqueMirrorLink",
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "step_up": "data.destroy",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.retain_default",
+      "confirmations": [],
+      "description": "#554: this server's opaque copy retention settings for one linked server: what it asks that server to keep its copies for (ask_days) and, for the copies it holds for that server, whether it keeps those that server asks to remove (keep_removed), its own retention (own_days) and what happens at its end (at_end). Defaults when nothing was set: no ask, removals followed, no own retention, hold. Super admins, a person.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The linked server (id, node id, key or name).",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "model": "OpaqueServerRetention",
+          "name": "settings",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "mirror.opaque.retain_default.set",
+      "confirmations": [],
+      "description": "#554: change this server's opaque copy retention settings for one linked server (the default for each copy, which a copy's own setting overrides: mirror.opaque.retain); absent members are left as they are, default restores one. The ask reaches that server's copies at the offer service's next pass. Audited opaque.retention.server. Super admins, a person; turning at_end to discard asks the data-destroy step-up in the console, bound to the linked server (mirror.opaque.retain_default:<peer id>).",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The linked server.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "As key owner: the days the server holding the copy is asked to keep it once its link ends.",
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "30",
+              "off",
+              "default"
+            ]
+          },
+          "name": "ask_days",
+          "one_of": [
+            {
+              "description": "Days, 1 to 36500 (0: off).",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "off, or default (a copy: its linked server's ask).",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "integer",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: keep a copy its owner asks to remove, closed, with its retention clock.",
+          "generator": {
+            "kind": "bool"
+          },
+          "name": "keep_removed",
+          "one_of": [
+            {
+              "description": "Keep (true) or follow (false) the owner's removal.",
+              "name": "",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "default (a copy: its linked server's setting; a server: off).",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "boolean",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: this server's own retention in days; the longer of it and the owner's ask applies.",
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "30",
+              "none",
+              "default"
+            ]
+          },
+          "name": "days",
+          "one_of": [
+            {
+              "description": "Days, 0 to 36500 (0: a zero-length period).",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "none (the owner's ask decides), or default.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "integer",
+            "string"
+          ]
+        },
+        {
+          "description": "As holder: when the retention ends, discard the copy or hold it with no deadline (the default).",
+          "enum": [
+            "discard",
+            "hold",
+            "default"
+          ],
+          "generator": {
+            "kind": "one_of",
+            "values": [
+              "hold",
+              "default"
+            ]
+          },
+          "name": "at_end",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "step_up_required"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden",
+        "step_up_required"
+      ],
+      "response": [
+        {
+          "model": "OpaqueServerRetention",
+          "name": "settings",
           "required": true,
           "types": [
             "object"
@@ -68334,7 +69145,7 @@
       "client_timeout_ms": 15000,
       "command": "peer.opaque.end",
       "confirmations": [],
-      "description": "The key owner ends its opaque copy: remove_copy true deletes it here (objects, generations, staged objects, rows), false keeps the ciphertext, closed (no instruction, no object lane read, for anyone). Either way the link is over here. Answers the row's state and what became of the copy (removed, kept; missing for a row that holds none); repeated, the settled state. not_found when no such copy is held here for the caller (the core takes that as missing). opaque_vault_busy while it is being dumped.",
+      "description": "The key owner ends its opaque copy: remove_copy true deletes it here (objects, generations, staged objects, rows), false keeps the ciphertext, closed (no instruction, no object lane read, for anyone). Either way the link is over here. Answers the row's state and what became of the copy (removed, kept; missing for a row that holds none); repeated, the settled state. not_found when no such copy is held here for the caller (the core takes that as missing). opaque_vault_busy while it is being dumped. With opaque_retention in both hellos (#554): retain_days is the owner's ask as it stands; a removal is kept instead when this server keeps that server's removed copies; and the answer reports what this server does with a kept copy (its discard date, or held).",
       "effect": "destructive",
       "input": "payload",
       "operation": null,
@@ -68383,6 +69194,23 @@
           "types": [
             "boolean"
           ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "retain_days"
+            ],
+            "entity": "peer.opaque.end",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
         }
       ],
       "refusal_codes": [
@@ -68422,6 +69250,45 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The holder keeps the copy when its owner asks to remove it.",
+          "name": "keep_removed",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The retention in days the holder applies once the link ends (the longer of the owner's ask and its own); absent: none, the copy is kept until someone removes it.",
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What happens when that retention ends: discard, or hold (kept with no deadline, waiting for a claim).",
+          "enum": [
+            "discard",
+            "hold"
+          ],
+          "name": "at_end",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "A kept copy's end of retention, when the holder discards it (epoch seconds); absent with the report: held with no deadline.",
+          "minimum": 0,
+          "name": "discard_at",
+          "required": false,
+          "types": [
+            "integer"
+          ]
         }
       ],
       "response_model": null,
@@ -68433,7 +69300,7 @@
       "client_timeout_ms": 15000,
       "command": "peer.opaque.generations",
       "confirmations": [],
-      "description": "The core lists the manifest generations its opaque copy retains, oldest first (the last is the head), with the retention the owner stated and the one in effect there.",
+      "description": "The core lists the manifest generations its opaque copy retains, oldest first (the last is the head), with the retention the owner stated and the one in effect there; to its key owner, when both hellos name opaque_retention, what the holder will do with the copy once its link ends.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -68525,6 +69392,36 @@
           "required": true,
           "types": [
             "integer"
+          ]
+        },
+        {
+          "description": "The holder keeps the copy when its owner asks to remove it.",
+          "name": "keep_removed",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The retention in days the holder applies once the link ends (the longer of the owner's ask and its own); absent: none, the copy is kept until someone removes it.",
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What happens when that retention ends: discard, or hold (kept with no deadline, waiting for a claim).",
+          "enum": [
+            "discard",
+            "hold"
+          ],
+          "name": "at_end",
+          "required": false,
+          "types": [
+            "string"
           ]
         }
       ],
@@ -68809,6 +69706,24 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The days the owner asks the receiver to keep the copy once its link ends (0: off); only to a server whose hello names opaque_retention.",
+          "generator": {
+            "attrs": [
+              "retain_days"
+            ],
+            "entity": "peer.opaque.offer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
         }
       ],
       "refusal_codes": [
@@ -68951,6 +69866,14 @@
               "required": false,
               "types": [
                 "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "discard_at",
+              "required": false,
+              "types": [
+                "integer"
               ]
             }
           ],
@@ -69237,7 +70160,7 @@
       "client_timeout_ms": 15000,
       "command": "peer.opaque.retention",
       "confirmations": [],
-      "description": "The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps the smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy while it is being dumped.",
+      "description": "The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps the smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy while it is being dumped. retain_days (#554, to a server whose hello names opaque_retention): the days the owner asks the holder to keep the copy once its link ends (0: off), recorded on the copy; the answer then reports what the holder will do. At least one of the two.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -69269,7 +70192,24 @@
           "maximum": 1000,
           "minimum": 1,
           "name": "retention",
-          "required": true,
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "retain_days"
+            ],
+            "entity": "peer.opaque.retention",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
           "types": [
             "integer"
           ]
@@ -69308,6 +70248,36 @@
           "required": true,
           "types": [
             "integer"
+          ]
+        },
+        {
+          "description": "The holder keeps the copy when its owner asks to remove it.",
+          "name": "keep_removed",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The retention in days the holder applies once the link ends (the longer of the owner's ask and its own); absent: none, the copy is kept until someone removes it.",
+          "maximum": 36500,
+          "minimum": 0,
+          "name": "retain_days",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What happens when that retention ends: discard, or hold (kept with no deadline, waiting for a claim).",
+          "enum": [
+            "discard",
+            "hold"
+          ],
+          "name": "at_end",
+          "required": false,
+          "types": [
+            "string"
           ]
         }
       ],
@@ -92356,5 +93326,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "1e94d46164a7a0564f141167c4bdae192e988f1eafd87926d55e677b7f5a86f1"
+  "ws_hash": "148a9213e74af249d76480a391865a8abbea1c9c5cb470fc5cf25876ff5e11f7"
 }
