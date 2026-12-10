@@ -1,5 +1,159 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.38.0 -->
+## 1.38.0 — Opaque copies: a second server can hold a vault as ciphertext only
+
+_Released 2026-12-10_
+
+This release adds opaque copies. A linked server can keep one of your vaults as ciphertext only, with no usable keys,
+so a server you want to keep your data on but not trust with it can still be where you recover from. Your server
+publishes the copy after every change, and you can rebuild the vault from it with your recovery kit, over the link or
+from a dump after the original server is gone. The release also adds retention for orphaned keyed mirrors, removes the
+price budget option `--no-require-verified-catalog`, and makes bucket restores stop instead of rebuilding blind when a
+read fails.
+
+**Use Vaulthalla Desktop 0.13.0 or later with this server.** The released Desktop 0.12.0's Cost screen reads a price
+budget field this server no longer sends, so it can't show budget policies (see Storage costs below). Opaque copies,
+and the retention ask and report for copies and mirrors, need both linked servers on this release.
+
+### Opaque copies
+
+- **A linked server can now hold one of your vaults as an opaque copy: ciphertext only, with no usable keys.** The
+  server that owns the vault's keys publishes its encrypted files and manifest to the other server a few seconds after
+  every change. The holding server can store, report on, dump and remove the copy, but can't read file or folder names,
+  paths or contents, and no user names cross the link. It sees what an encrypted bucket shows (the display name, sizes,
+  object counts, when files change, key rotations, the key owner's node id and key fingerprint) and holds the vault's
+  recovery envelopes, which only your recovery kit opens. [Opaque Copies](https://vaulthalla.io/docs/server/mirroring/opaque-copies)
+  has the full list and when to choose a copy instead of a mirror.
+- On the holding server the copy is an **opaque vault**: every other feature refuses it with the code `opaque_vault`
+  (exit code 77 in the CLI, HTTP 403). `vh vault opaque list` and `vh vault opaque info <vault>` show its read-outs, as
+  does the **Opaque vaults** section of **Vaults** in the web console.
+- **A copy can't be forged or silently rolled back.** Every byte is checked against its size and hash, and the server
+  that owns the keys checks the copy's generations whenever the link comes up and before each publish or recovery. A
+  copy that serves an older state (`host_chain_rolled_back`) or another chain (`host_chain_diverged`) stops publishing:
+  end it with `--remove-copy` and offer the vault again.
+- **A copy is not a backup.** It holds the current files and a few manifest generations (`--retention` per offer,
+  otherwise `vaults.opaque.retained_generations`, default 5, capped by the holder's
+  `vaults.opaque.max_retained_generations`), and no version or snapshot history.
+
+- **Offer, accept, watch.** On the server that owns the keys, run `vh mirror opaque offer <vault> --to <server>`, or use
+  **Offer an opaque copy** on **System › Linked servers › Mirrored vaults**, which says which servers can take a copy
+  and what they will hold, and asks you to confirm it's you. A super admin of the other server accepts or declines
+  (`vh mirror opaque pending`, `vh mirror opaque accept <link>`, or **Opaque copies offered to this server** in the
+  console); nothing accepts an offer on its own. Publishing then runs in the background (`OpaqueCopyPublisher`) and
+  retries a copy it can't reach. `vh mirror opaque info <vault>` and the console show each copy's state and last error;
+  `vh mirror opaque sync <link>` or **Sync now** publishes at once. The health findings
+  `system.storage.opaque_copy_behind` and `system.storage.opaque_copy_removed` report copies that need you.
+- **Who may offer and end copies:** the vault's owner, a super admin, or an admin whose role holds the new permission
+  **Offer vaults as opaque copies** (`admin.mirror.offer_opaque`) and who may edit the vault and assign its vault roles
+  to that server; never an AI agent, a scoped device or a relayed device. A paired Vaulthalla Desktop (a full-access
+  device connected directly) can offer a vault, end a copy with its removal and remove a copy held on its server
+  without a console approval; the permissions still decide, and each use is audited.
+- **Limits.** A vault with the `cache` sync strategy is refused (`opaque_bucket_only_files`). A key rotation re-uploads
+  every object. While a vault has an open offer or copy, switching its core role with a mirror, or a take over, is
+  refused (`opaque_link_exists`).
+
+- **Recover a vault from a copy**, from `vh`, with the vault's recovery kit (or a key export). Every file of the chosen
+  generation (`--generation`, the newest by default) is checked before anything is written, an incomplete generation is
+  refused with the files it lacks, and `--dry-run` writes nothing. Users, shares and roles are not in a copy.
+  - **Over the link**, while your server is still the copy's key owner:
+    `vh vault recover --from-copy <link> --kit <kit>` (a salvage, `--salvage`, on the server that published it).
+  - **From a dump**, after the original server is gone: the holder's operator runs
+    `vh vault opaque dump <vault> ./vault.tar`, and you run `vh vault recover --from-dump ./vault.tar --kit <kit>`.
+  - **In place on the holder**, for a copy whose link has ended: a super admin there runs
+    `vh vault recover --from-held <vault> --kit <kit>`, and that server then holds the vault's keys.
+  - **An orphan, from another linked server** that the holder lets share vaults with it
+    (`vh mirror accept-all <server> on`, set on the holder): `vh mirror opaque orphans <server>`, then
+    `vh vault recover --from-orphan <server>:<copy> --kit <kit> [--export <export>]`. No ciphertext leaves the holder
+    until the claim is proven against the copy's claim verifier, which the holder checks without learning the key. The
+    kit alone works for a copy that holds claim envelopes, otherwise a key export is needed
+    (`opaque_claim_key_missing`). The proof is bound to the holder's identity key as the two servers pinned it, so it
+    can't be used at another server. Wrong attempts are limited and audited with numbers only.
+  - **Keep the holder as your copy:** add `--keep-copy` to an orphan claim, and the holder becomes your restored
+    vault's opaque copy without a new upload. Refused for a salvage or an older generation; the copy's older
+    generations are dropped.
+- **Freshness.** Over the link, a rolled-back copy is caught. From a dump, a claim in place or an orphan, the report
+  says freshness is unverified.
+
+- **End or remove a copy.** On the server that owns the keys, `vh mirror opaque end <link> --remove-copy` has the holder
+  delete the copy and `--keep-copy` leaves it there, closed; the console's **End copy** asks the same, with no answer
+  chosen for you. The holder's operator can remove a copy at any time with `vh mirror opaque remove <link>`
+  (**Remove copy** in the console). Unlinking two servers ends their copies, and the holder keeps each one, closed. Deleting a
+  vault with copies needs `vh vault delete <vault> --remove-copies` or `--keep-copies`.
+- **How long a kept copy stays.** Each server sets its own part, per linked server and per copy
+  (`vh mirror opaque retain-default <server>`, `vh mirror opaque retain <link>`). The key owner can ask for a number of
+  days (`--ask <days>`, off by default). The holder decides whether it keeps copies it is asked to remove
+  (`--keep-removed on`), its own days (`--days`; the longer of the two applies) and what happens at the end
+  (`--at-end discard`, or `hold`, the default: kept with no deadline, waiting for a claim). Each side sees the other's
+  choice and the discard date, or that the copy is held. With the defaults nothing is discarded; a copy is discarded
+  only as an orphan past its date, never while linked, claimed or dumped, and each discard is audited
+  (`opaque.copy.discard`).
+- **New admin permission: Dump opaque vaults** (`admin.mirror.dump_opaque`): lets an admin who is not a super admin
+  list and dump the opaque vaults a server holds (`vh vault opaque list`, `info`, `dump`), orphans included, from `vh`
+  on that server only, never over a link and never by an agent. Only super admins hold it by default.
+
+- **Not in this release.** The web console has no flow for recovering from a copy, for retention, for orphans or for
+  claims: they run from `vh`. A claim in place can't be started from a linked server. A copy can't be kept after a
+  salvage or of an older generation: offer the vault afresh once the orphan is removed.
+
+### Mirrored vaults
+
+- **How long an orphaned mirror is kept.** When a mirror ends and its copy is kept on the other server (the core ended
+  it without removal, the servers were unlinked, or the vault was deleted with `--mirror-copy leave`), each server now
+  says, for its own part, per linked server and per mirror, how long that orphaned copy stays. The core can ask the
+  mirror to keep it a number of days (`vh mirror retain <vault> --ask <days>`, or for every mirror on that server
+  `vh mirror retain-default <server> --ask <days>`; off by default). The mirror decides what it does: whether it keeps a
+  mirror its core asks to remove (`--keep-removed on`, the same setting as `vh mirror keep-removed`, now also per
+  mirror), its own number of days (`--days`; the longer of its own and the core's ask applies) and what happens when
+  they run out (`--at-end discard`, which removes the orphaned copy with its keys, or `hold`, the default: it stays with
+  no deadline). The days count from when the copy was orphaned. Taking an orphaned copy over stays `vh mirror detach`.
+- **Each side sees the other's decision.** The core's ask goes with the offer, again whenever it changes, and with the
+  cancel; the mirror reports back what it will do, and when a mirror ends with its copy kept, the date it will remove
+  it, or that it holds it. `vh mirror info` and `vh mirror retain` show it on both servers.
+- **Removal is never implicit.** With every setting at its default nothing changes: a removal follows `keep-removed`
+  as before, and an orphaned copy stays until someone detaches, relinks or removes it. An orphaned copy is removed only
+  once its days have run out and the mirror said discard, never a live mirror, and never while it is being relinked,
+  detached, copied or offered. Each removal is in the audit trail (`mirror.copy.discard`). In the web console's API,
+  turning mirrors to discard asks you to confirm it's you.
+- Both servers must run this release for the ask and the report; with an older one on the other end, nothing is asked
+  or reported, and the mirror's own settings still apply.
+
+### Recovery
+
+- **A bucket restore no longer guesses past a failed read.** If reading the bucket's manifest root fails while
+  `vh vault recover` picks the key that opens it (a network or provider error), the restore now stops with that error so
+  you can run it again, instead of going on in a way that could rebuild the vault without its names and folders.
+
+- **A bucket restore no longer falls back to a blind rebuild because one request failed.** When a bucket's current
+  manifest root is missing or damaged, a restore reads the newest authentic root the provider still keeps as an older
+  version. If the request that lists those versions failed at that moment (a dropped connection, a 503), the restore
+  used to conclude that no root was kept and rebuilt the vault blind: file contents came back under `/Recovered`, but
+  names, the folder tree, empty files, folders and symlinks were lost. It now refuses with "the bucket can't be read
+  for a restore", writes nothing, and the same restore succeeds when run again. The same holds when the read of a
+  damaged manifest segment falls back to its older versions. A provider that keeps no versions at all, such as
+  Cloudflare R2, is unchanged: it has nothing retained to read.
+
+### Storage costs
+
+- **Breaking: the price budget option `--no-require-verified-catalog` is gone.** Since 1.36.0 every price catalog the
+  server uses is strictly verified, so a budget policy that said it did not require a verified catalog changed
+  nothing: the server was already strict. The option is now removed everywhere: the flag on `vh pricing budget
+  set-global`, `set-provider` and `set-vault` and on `vh s3-gateway budget set-key` and `set-key-vault`, the
+  **Require a verified catalog** switch in the web console's budget policy dialog, the **Verified** column of
+  `vh pricing budget list`, and the `require_verified_catalog` field of the WebSocket budget commands
+  (`pricing.budget.policy.upsert`, `s3.gateway.budget.policy.upsert`) and of every budget policy they return.
+  Every policy requires a verified catalog, with no way to turn it off.
+  - **Your policies are kept.** On upgrade every budget policy keeps its scope, mode, currency, limits, stale-catalog
+    settings and ledger. A policy that had the option turned off is now strict like every other, which is how the
+    server already treated it, so no budget decides differently.
+  - **What to do:** remove `--no-require-verified-catalog` from any script that sets budgets; `vh` now rejects it as an
+    unknown option. A WebSocket client that still sends `require_verified_catalog` has it ignored. A client that reads
+    the field from a budget policy no longer finds it: upgrade Vaulthalla Desktop to a release that no longer needs it
+    (released together with this server release) before or when you upgrade the server, or its Cost screen can't
+    show budget policies.
+  - Price estimates still say whether their catalog was verified (`catalog_verified`, the "Catalog verified" line);
+    it is always yes.
+
 <!-- vl-release:entry version=1.37.0 -->
 ## 1.37.0 — An overwrite right after a start no longer leaves a file unreadable, and failing syncs are a health finding
 
