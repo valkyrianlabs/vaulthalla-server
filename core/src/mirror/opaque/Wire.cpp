@@ -105,9 +105,12 @@ const std::vector<Member>& removedReply() {
 
 // Claiming an orphaned copy over the link (#554).
 const std::vector<Member>& verifierMembers() {
-    // envelopes: the claim token wrapped to the vault's recovery recipients (ClaimEnvelope.hpp), sent with the verifier
-    // only to a host whose hello names peer::kFeatureOpaqueClaimKit; absent or empty, the host holds none.
+    // holder_key_fingerprint: the fingerprint of the host's attestation key (as the core pinned it) the token, and so
+    // the verifier and the envelopes, are bound to (ClaimToken.hpp); the host takes it only when it is its own current
+    // key's. envelopes: the claim token wrapped to the vault's recovery recipients (ClaimEnvelope.hpp), sent with the
+    // verifier only to a host whose hello names peer::kFeatureOpaqueClaimKit; absent or empty, the host holds none.
     static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"verifier", K::Hash},
+                                       {"holder_key_fingerprint", K::Fingerprint},
                                        {"envelopes", K::ClaimEnvelopeList, false}};
     return m;
 }
@@ -216,7 +219,7 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
                                 {{"copy", K::Count}, {"display_name", K::DisplayName}, {"size_bytes", K::Count},
                                  {"objects", K::Count}, {"generations", K::Count}, {"owner_node_id", K::NodeId},
                                  {"claimable", K::Flag}},
-                                {{"kit_claimable", K::Flag}});
+                                {{"kit_claimable", K::Flag}, {"holder_key_fingerprint", K::Fingerprint}});
         case K::TokenList:
             if (!v.is_array() || v.empty() || v.size() > kMaxClaimTokens)
                 return fmt::format("must be an array of 1 to {} tokens", kMaxClaimTokens);

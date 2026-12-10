@@ -83,8 +83,11 @@ serve it or serve an older state; the owning server detects an older or other ch
 delivery, link-up and recovery over the link), never from a dump after total loss. Wording: §6.
 
 *Claim verifier (#554, spec 03 §5.9).* The holding server also stores, per copy, SHA-256 of a claim token derived
-(HKDF-SHA-256, label `vh.opaque.claim.v1`) from the vault's current key version. It is not usable key material: it opens
-nothing, and recovering the token or the key from it is a preimage of SHA-256 and a break of HKDF. Once the copy's link
+(HKDF-SHA-256, label `vh.opaque.claim.v1`) from the vault's current key version and bound to that holder (its
+attestation key's fingerprint, as the pair pinned it, is in the derivation). It is not usable key material: it opens
+nothing, and recovering the token or the key from it is a preimage of SHA-256 and a break of HKDF. A token presented to
+one holder proves nothing at any other server holding a copy of the vault, so a holder can't pass on what a claimant
+presented to it, and a claimant derives and opens envelopes only for a holder key it pinned itself. Once the copy's link
 has ended, a linked server the holder lets share vaults with it (`accept_vaults`) may see the copy's display name, sizes,
 counts and former owner's node id, and may claim it by presenting tokens; the holder learns whether one matches, and
 only then serves that server the copy's ciphertext (the same bytes a dump holds) for a restore there. The verifier adds
@@ -94,7 +97,8 @@ proven the key.
 *Claim envelopes (#554, spec 03 §5.10; product owner, 2026-12-10).* With the verifier the holding server stores the
 same claim token wrapped to each of the vault's recovery recipients (KEV1 purpose 3, at most 16 of 150 bytes), so that
 a recovery kit alone can claim. They are not usable key material for the holder either: each opens only with a
-recipient's seed, and what it holds is the token, never a key. They are **the one thing the holder releases before a
+recipient's seed, and what it holds is the token, never a key; each authenticates the holder it was made for, so
+envelopes copied from another holder don't open. They are **the one thing the holder releases before a
 proof**: to a linked server allowed to see the orphan, on request, with nothing else, audited with ids and a count.
 Such a server learns from them what the holder sees on them: the vault uid, the key version current when the link
 ended, how many recovery recipients the vault had and their recipient ids (hashes of public keys); never a token, a

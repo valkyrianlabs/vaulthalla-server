@@ -17,5 +17,14 @@
   answer (unknown is final on the holder); the offer service settles what is left once the link is up. New hello
   feature opaque_keep_copy; refusals opaque_keep_copy_salvage, opaque_keep_copy_not_head, opaque_rebind_abandoned;
   report opaque.kept; audits opaque.claim.rebound and opaque.mirror.rebound.
+- Bind the opaque claim token to the holding server (#554, design/encryption/03-metadata-recovery.md §5.9-§5.10): the
+  HKDF info ends with the SHA-256 fingerprint of the holder's attestation public key and the claim envelope's wrap info
+  authenticates it after vh.kev1.claim (KEV1 layout unchanged). The owner binds to the newest key it pinned for the host
+  and sends peer.opaque.verifier again when that changes (new member holder_key_fingerprint;
+  opaque_link_publish.claim_holder_fingerprint_sent); the holder takes it only for its current key (new refusal
+  opaque_claim_key_stale, which drops what it held) and states it in the orphan list (holder_key_fingerprint); the
+  claimant derives and unwraps only with a fingerprint it pinned for that holder (new refusal opaque_claim_key_unpinned,
+  before anything is presented). Migration 195: opaque_vault.claim_holder_fingerprint (with the verifier, both or
+  neither; unbound verifiers and their envelopes dropped).
 - Extend the opaque drill: D keeps B's orphan with --keep-copy, a change on D reaches B as only the changed objects,
   and B's row is linked to D.

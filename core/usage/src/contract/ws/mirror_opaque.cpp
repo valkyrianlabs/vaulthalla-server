@@ -203,7 +203,7 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
                                          uinteger("generations"), str("owner_node_id"), boolean("claimable"),
-                                         boolean("kit_claimable").opt()})},
+                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt()})},
         .refusal_codes = omRefusals({"peer_not_linked", "peer_link_down", "opaque_not_supported", "host_unreachable",
                                      "opaque_orphans_not_shared"}),
         .client_timeout = kDefaultTimeout,
@@ -349,17 +349,26 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
     out.push_back({
         .command = "peer.opaque.verifier",
         .description = "The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from "
-                       "the vault's current key version (HKDF-SHA-256, label vh.opaque.claim.v1). Sent before the "
-                       "copy's first generation and again after a key rotation; recorded, never logged or shown. To a "
-                       "server whose hello names opaque_claim_kit, with envelopes: the token wrapped to each of the "
-                       "vault's recovery recipients (KEV1, purpose 3, label vh.kev1.claim; at most 16, 150 bytes each, "
-                       "hex), replacing the ones held, so a recovery kit alone can claim the copy. Answers recorded.",
+                       "the vault's current key version and bound to this server (HKDF-SHA-256, label "
+                       "vh.opaque.claim.v1, with holder_key_fingerprint: the fingerprint of this server's attestation "
+                       "key as the key owner pinned it). Sent before the copy's first generation, again after a key "
+                       "rotation and when that pinned key changes; recorded, never logged or shown. Refused "
+                       "opaque_claim_key_stale when holder_key_fingerprint is not of this server's current attestation "
+                       "key (the owner's pin is stale): the verifier and envelopes held so far are dropped. To a server "
+                       "whose hello names opaque_claim_kit, with envelopes: the token wrapped to each of the vault's "
+                       "recovery recipients (KEV1, purpose 3, label vh.kev1.claim, the same fingerprint authenticated; "
+                       "at most 16, 150 bytes each, hex), replacing the ones held, so a recovery kit alone can claim the "
+                       "copy. Answers recorded.",
         .auth = "peer",
         .payload = omGenerated("peer.opaque.verifier",
-                               {str("vault_uid"), str("verifier"),
+                               {str("vault_uid"), str("verifier"), str("holder_key_fingerprint"),
                                 strArray("envelopes").opt().desc("Claim envelopes, 300 lower-case hex digits each.")}),
         .response = {str("state").oneOf({"recorded"})},
-        .refusal_codes = omWireRefusals(),
+        .refusal_codes = [] {
+            auto r = omWireRefusals();
+            r.emplace_back("opaque_claim_key_stale");
+            return r;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
@@ -367,12 +376,13 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .description = "A linked server asks which orphaned opaque copies this server holds (closed, link ended, not "
                        "being claimed). Answered only when this server lets it share vaults with it (accept_vaults); "
                        "opaque_orphans_not_shared otherwise. Facts only: number, display name, sizes, counts, the "
-                       "former key owner's node id, whether a claim can be verified.",
+                       "former key owner's node id, whether a claim can be verified and, when it can, the fingerprint "
+                       "of this server's attestation key the claim's proof is bound to.",
         .auth = "peer",
         .payload = {},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
                                          uinteger("generations"), str("owner_node_id"), boolean("claimable"),
-                                         boolean("kit_claimable").opt()})},
+                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt()})},
         .refusal_codes = [] {
             auto r = omWireRefusals();
             r.emplace_back("opaque_orphans_not_shared");

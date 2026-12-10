@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto/id/ObjectUid.hpp"
+#include "mirror/opaque/ClaimToken.hpp"
 #include "peer/Peer.hpp"
 
 #include <nlohmann/json.hpp>
@@ -54,6 +55,11 @@ inline constexpr std::string_view kCoolingDown = "opaque_claim_cooling_down";   
 inline constexpr std::string_view kBeingClaimed = "opaque_copy_being_claimed";   // another claim holds the copy
 inline constexpr std::string_view kKeyMissing = "opaque_claim_key_missing";      // (claimant) no key to derive from
 inline constexpr std::string_view kClaimEnded = "opaque_claim_ended";            // (claimant) the claim expired there
+// The claim's proof is bound to the holder's attestation key (ClaimToken.hpp):
+inline constexpr std::string_view kKeyStale = "opaque_claim_key_stale";        // (holder) a verifier bound to a key
+                                                                               // not its current one: the owner's pin
+inline constexpr std::string_view kKeyUnpinned = "opaque_claim_key_unpinned";  // (claimant) bound to a key it has not
+                                                                               // pinned for that holder
 
 // The bounds of a claim (fixed; tests may narrow them).
 struct Limits {
@@ -73,6 +79,9 @@ struct Orphan {
     std::string owner_node_id{};     // the former key owner's node id
     bool claimable{false};           // a claim verifier is held: it can be claimed over the link
     bool kit_claimable{false};       // claim envelopes are held too: a recovery kit alone can claim it
+    // The holder's attestation key fingerprint its verifier and envelopes are bound to (when claimable). Stated on the
+    // wire only (peer.opaque.orphans), never in toJson: the claimant uses it only when it pinned that key for the holder.
+    std::optional<std::string> holder_key_fingerprint{};
 };
 
 // ---- the holding server
@@ -130,6 +139,11 @@ struct Granted {
 };
 // Presents `tokens` (hex, 1..wire::kMaxClaimTokens) for copy `copy` on `holder` (`peer.opaque.claim`).
 [[nodiscard]] Granted claimOn(const vh::peer::Record& holder, uint32_t copy, const std::vector<std::string>& tokens);
+// The fingerprint copy `copy`'s claim proof is bound to on `holder`, as the holder states it in its orphan listing,
+// when it is of an attestation key this server pinned for that holder (Offer.hpp isPinnedFingerprint); the raw bytes a
+// token is derived and an envelope opened with. ops::NotFound for no such orphan there; ops::Refused kUnverifiable
+// (no verifier held), kKeyUnpinned (a key this server has not pinned for it: nothing is presented), and listOn's.
+[[nodiscard]] claim::Fingerprint boundFingerprintOn(const vh::peer::Record& holder, uint32_t copy);
 // Ends a claim there (`peer.opaque.claim.end`); never throws (an unreachable holder lets it expire).
 void endClaimOn(const vh::peer::Record& holder, const std::string& claim) noexcept;
 // The claim envelopes copy `copy` on `holder` holds (`peer.opaque.claim.envelopes`), as bytes; empty when it holds

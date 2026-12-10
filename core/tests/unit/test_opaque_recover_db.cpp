@@ -338,15 +338,26 @@ protected:
     }
 
     static vh::peer::Record newPeer(const std::string& prefix, const vh::peer::Key32& attest) {
+        return newPeerWithKeys(prefix, {attest});
+    }
+    static vh::peer::Record newPeerWithKeys(const std::string& prefix, const std::vector<vh::peer::Key32>& attest) {
         db::query::peer::NewPeer p;
         p.node_id = prefix + "-" + opTag();
         p.name = p.node_id;
         std::array<uint8_t, 32> spki{};
         randombytes_buf(spki.data(), spki.size());
         p.spki_sha256 = hexOf(spki);
-        p.attest_public_keys = {attest};
+        p.attest_public_keys = attest;
         p.wrap_public_key.fill(0x42);
         return db::query::peer::Peers::insert(p);
+    }
+    // This node's current attestation public key: in this one database the holder's own, so a host row pinning it last
+    // (a card lists a server's keys oldest first) is what the key owner binds the claim verifier to (ClaimToken.hpp).
+    static vh::peer::Key32 ownAttestKey() {
+        vh::peer::Key32 k{};
+        const auto pk = vh::vault::attestation::currentPublicKey();
+        std::copy_n(pk.begin(), std::min(pk.size(), k.size()), k.begin());
+        return k;
     }
 
     static std::shared_ptr<storage::Engine> engineOf(const uint32_t vaultId) {
@@ -382,7 +393,7 @@ protected:
 
     static Host host(const uint32_t vaultId, const uint32_t retention = 5) {
         Host h;
-        h.peer = newPeer("host", vh::peer::Key32{0x17});
+        h.peer = newPeerWithKeys("host", {vh::peer::Key32{0x17}, ownAttestKey()});
         const auto vault = db::query::vault::Vault::getVault(vaultId);
         const auto hostUid = vl::keykit::newUid();
         hostUidOf[h.peer.id] = vl::keykit::toBase32(hostUid);
@@ -512,6 +523,22 @@ protected:
         const auto fresh = vl::keykit::SecretBytes::random(32);
         provider.updateMasterKey(fresh.bytes());
         vault::attestation::resetForTesting();
+        // In this one database the holder is this process too, and its attestation key just changed: every host row
+        // pins its new key as well (newest last, as a card lists them), keeping the old one the copies' verifiers are
+        // bound to, as a server that paired after the change would.
+        for (const auto& kv : hostUidOf) {
+            auto keys = db::query::peer::Peers::byId(kv.first)->attest_public_keys;
+            keys.push_back(ownAttestKey());
+            pinKeys(kv.first, keys);
+        }
+    }
+
+    static void pinKeys(const uint32_t peerId, const std::vector<vh::peer::Key32>& keys) {
+        json arr = json::array();
+        for (const auto& k : keys) arr.push_back(crypto::util::b64_encode(std::vector<uint8_t>(k.begin(), k.end())));
+        db::Transactions::exec("opaque recover pins", [&](pqxx::work& txn) {
+            txn.exec("UPDATE peer SET attest_public_keys = $2::jsonb WHERE id = $1", pqxx::params{peerId, arr.dump()});
+        });
     }
 
     // The archive the hosting node makes, as it would make it on its own database: the copy under the owner's vault
@@ -715,10 +742,15 @@ protected:
                                                                      .copy = o.host.copy.vault_id}};
     }
 
-    // The claim token of the origin's current key version, as a holder of its key derives it.
-    static std::string tokenOf(const Origin& o) {
+    // The claim token of the origin's current key version for its holder, as a holder of its key derives it: bound to
+    // the key fingerprint the holder's verifier is bound to (`holder`, when given: another holder's).
+    static std::string tokenOf(const Origin& o, const std::optional<std::string>& holder = std::nullopt) {
         const auto current = engineOf(o.id)->encryptionManager->currentKey();
-        return vh::mirror::opaque::claim::derive(current.key->bytes(), o.uid, current.version).hex();
+        const auto fp =
+            holder ? *holder : opq::claimHolderFingerprint(o.host.copy.vault_id).value_or(std::string(64, '0'));
+        return vh::mirror::opaque::claim::derive(current.key->bytes(), o.uid, current.version,
+                                                 *vh::mirror::opaque::claim::fingerprintBytes(fp))
+            .hex();
     }
 
     // What the claimant asked of the holder since `from` (requests only: "command payload" and lane lines).
@@ -1649,8 +1681,10 @@ TEST_F(OpaqueRecoverDbTest, AClaimReadsOnlyItsCopyReadOnlyUntilItEndsOrIdlesOut)
     EXPECT_EQ(codeOf([&] { (void)vh::mirror::opaque::retentionReceived(*claimant, {{"vault_uid", hostUid}, {"retention", 2}}); }),
               "not_found");
     EXPECT_EQ(codeOf([&] {
-                  (void)vh::mirror::opaque::verifierReceived(*claimant,
-                                                             {{"vault_uid", hostUid}, {"verifier", std::string(64, 'a')}});
+                  (void)vh::mirror::opaque::verifierReceived(
+                      *claimant, {{"vault_uid", hostUid},
+                                  {"verifier", std::string(64, 'a')},
+                                  {"holder_key_fingerprint", vh::mirror::opaque::ownFingerprint()}});
               }),
               "not_found");
     {
@@ -1706,7 +1740,8 @@ TEST_F(OpaqueRecoverDbTest, ACopyWithoutAVerifierOrStillLinkedCanNotBeClaimedOve
               "not_found")
         << "still linked (open): no orphan";
     opq::close(copy);
-    sql("UPDATE opaque_vault SET claim_verifier = NULL WHERE vault_id = " + std::to_string(copy));
+    sql("UPDATE opaque_vault SET claim_verifier = NULL, claim_holder_fingerprint = NULL WHERE vault_id = " +
+        std::to_string(copy));
     const auto list = vh::mirror::opaque::orphans::list();
     const auto it = std::ranges::find(list, copy, &vh::mirror::opaque::orphans::Orphan::copy);
     ASSERT_NE(it, list.end());
@@ -1755,9 +1790,10 @@ TEST_F(OpaqueRecoverDbTest, AKitAloneClaimsAnOrphanFromItsClaimEnvelopeByContent
     EXPECT_EQ(copyState(copy), before) << "the holder's copy stays an orphan, unchanged";
     EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy));
     const auto sent = sentSince(mark);
-    ASSERT_GE(sent.size(), 2u);
+    ASSERT_GE(sent.size(), 3u);
     EXPECT_TRUE(sent[0].starts_with(std::string(wire::kClaimEnvelopes) + " ")) << "the envelopes first: " << sent[0];
-    EXPECT_TRUE(sent[1].starts_with(std::string(wire::kClaim) + " ")) << "then one presentation: " << sent[1];
+    EXPECT_TRUE(sent[1].starts_with(std::string(wire::kOrphans) + " ")) << "the key they are bound to: " << sent[1];
+    EXPECT_TRUE(sent[2].starts_with(std::string(wire::kClaim) + " ")) << "then one presentation: " << sent[2];
     EXPECT_EQ(std::ranges::count_if(sent, [](const std::string& m) {
                   return m.starts_with(std::string(wire::kClaimEnvelopes) + " ");
               }),
@@ -1765,7 +1801,8 @@ TEST_F(OpaqueRecoverDbTest, AKitAloneClaimsAnOrphanFromItsClaimEnvelopeByContent
 }
 
 // A kit none of the envelopes is addressed to is refused before anything is presented: the holder released the
-// envelopes and nothing else (no claim, no listing, no byte of the copy), and no wrong attempt was charged.
+// envelopes and its orphan listing (the key they are bound to) and nothing else (no claim, no byte of the copy), and no
+// wrong attempt was charged.
 TEST_F(OpaqueRecoverDbTest, AWrongKitIsRefusedAndNothingButTheClaimEnvelopesWasReleased) {
     auto o = origin();
     auto other = origin();   // another vault, its kit a recipient of that vault only
@@ -1785,8 +1822,9 @@ TEST_F(OpaqueRecoverDbTest, AWrongKitIsRefusedAndNothingButTheClaimEnvelopesWasR
         EXPECT_NE(std::string(e.what()).find("--export"), std::string::npos) << e.what();
     }
     const auto sent = sentSince(mark);
-    ASSERT_EQ(sent.size(), 1u) << ::testing::PrintToString(sent);
+    ASSERT_EQ(sent.size(), 2u) << ::testing::PrintToString(sent);
     EXPECT_TRUE(sent[0].starts_with(std::string(wire::kClaimEnvelopes) + " ")) << sent[0];
+    EXPECT_TRUE(sent[1].starts_with(std::string(wire::kOrphans) + " ")) << "the key the envelopes are bound to";
     EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy));
     EXPECT_EQ(vaultsWithUid(o.uid), 0u);
     EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
@@ -1795,6 +1833,96 @@ TEST_F(OpaqueRecoverDbTest, AWrongKitIsRefusedAndNothingButTheClaimEnvelopesWasR
     // Nothing was presented, so nothing was charged: the right kit claims at once.
     vh::mirror::opaque::orphans::setLimitsForTesting({.per_copy = 1, .per_peer = 1});
     const auto r = recoverFrom(o.kit, orphanOf(o));
+    EXPECT_TRUE(r.written) << r.report.dump(2);
+}
+
+// #554, the proof bound to the holder (spec 03 §5.9): a token a claimant derived for another server holding a copy of
+// the same vault (here: bound to that server's key) proves nothing at this one, so a holder can't relay what it was
+// given to another holder; the token bound to this holder is taken.
+TEST_F(OpaqueRecoverDbTest, ATokenDerivedForAnotherHolderIsRefusedByThisOne) {
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    opq::close(copy);
+    claimant = claimantRow(true);
+    const auto present = [&](const std::string& token) {
+        return codeOf([&] {
+            (void)vh::mirror::opaque::orphans::claimReceived(*claimant, {{"copy", copy}, {"tokens", {token}}});
+        });
+    };
+    const auto otherHolder = vh::mirror::opaque::fingerprintOf(vh::peer::Key32{0x31});
+    ASSERT_NE(otherHolder, opq::claimHolderFingerprint(copy).value_or(""));
+    EXPECT_EQ(present(tokenOf(o, otherHolder)), "opaque_claim_refused") << "another holder's token (a relay)";
+    EXPECT_FALSE(vh::mirror::opaque::orphans::claimedOverTheLink(copy));
+    EXPECT_EQ(present(tokenOf(o)), "ok") << "the same vault and version, bound to this holder";
+}
+
+// An envelope another holder was given, handed out by this one as its own, does not open for the claimant: it opens
+// envelopes only with the fingerprint this holder's listing states and the claimant pinned for it, and the wrap
+// authenticates the fingerprint it was made with. Refused before anything is presented.
+TEST_F(OpaqueRecoverDbTest, AClaimEnvelopeCopiedFromAnotherHolderDoesNotOpenAndNothingIsPresented) {
+    namespace claim = vh::mirror::opaque::claim;
+    auto o = origin();
+    const auto copy = o.host.copy.vault_id;
+    const auto current = engineOf(o.id)->encryptionManager->currentKey();
+    const auto otherHolder = *claim::fingerprintBytes(vh::mirror::opaque::fingerprintOf(vh::peer::Key32{0x31}));
+    const auto token = claim::derive(current.key->bytes(), o.uid, current.version, otherHolder);
+    const auto seed = vl::keykit::parseKit(o.kit).seed.x25519PublicKey();
+    const auto forOther = claim::wrapToken(token, o.uid, current.version, otherHolder, seed);
+    sql("DELETE FROM opaque_claim_envelope WHERE vault_id = " + std::to_string(copy));
+    sql("INSERT INTO opaque_claim_envelope (vault_id, position, envelope) VALUES (" + std::to_string(copy) +
+        ", 0, decode('" + claim::envelopeHex(forOther) + "', 'hex'))");
+    opq::close(copy);
+    claimant = claimantRow(true);
+
+    const auto mark = sentCount();
+    EXPECT_EQ(codeOf([&] { (void)recoverFrom(o.kit, orphanOf(o)); }), "opaque_claim_kit_mismatch");
+    for (const auto& m : sentSince(mark)) {
+        EXPECT_FALSE(m.starts_with(std::string(wire::kClaim) + " ")) << "nothing presented: " << m.substr(0, 120);
+        EXPECT_FALSE(m.starts_with("GET ")) << m.substr(0, 120);
+    }
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+}
+
+// A copy whose proof is bound to a key this server has not pinned for the holder is refused before anything is
+// presented (no wrong attempt charged; the holder released its listing, nothing else): with a key export and with a
+// kit alone. With the key pinned the same claim succeeds at once.
+TEST_F(OpaqueRecoverDbTest, ABoundKeyThisServerHasNotPinnedForTheHolderIsRefusedBeforeAnythingIsPresented) {
+    auto o = origin();
+    const auto exported = exportOf(o);
+    const auto copy = o.host.copy.vault_id;
+    const auto pinned = db::query::peer::Peers::byId(o.host.peer.id)->attest_public_keys;
+    opq::close(copy);
+    becomeAnotherNode(o);
+    claimant = claimantRow(true);
+    pinKeys(o.host.peer.id, {vh::peer::Key32{0x17}});   // this server pins another key of the holder only
+
+    for (const auto* with : {"export", "kit"}) {
+        const auto mark = sentCount();
+        try {
+            if (std::string(with) == "export") (void)recoverFrom(o.kit, orphanOf(o), {.exported = &exported});
+            else (void)recoverFrom(o.kit, orphanOf(o));
+            ADD_FAILURE() << with << ": claimed with a bound key this server has not pinned";
+        } catch (const ops::Refused& e) {
+            EXPECT_EQ(e.code, vh::mirror::opaque::orphans::kKeyUnpinned) << with;
+            EXPECT_NE(std::string(e.what()).find("has not pinned for that server"), std::string::npos) << e.what();
+        }
+        // The holder's listing (and, for a kit, the envelopes); never a claim.
+        const auto sent = sentSince(mark);
+        EXPECT_EQ(std::ranges::count_if(sent, [](const std::string& m) {
+                      return m.starts_with(std::string(wire::kOrphans) + " ");
+                  }),
+                  1)
+            << with;
+        for (const auto& m : sent) {
+            EXPECT_FALSE(m.starts_with(std::string(wire::kClaim) + " ")) << with << ": " << m.substr(0, 120);
+            EXPECT_FALSE(m.starts_with("GET ")) << with << ": " << m.substr(0, 120);
+        }
+    }
+    EXPECT_TRUE(vh::mirror::opaque::orphans::isOrphan(copy));
+
+    pinKeys(o.host.peer.id, pinned);
+    vh::mirror::opaque::orphans::setLimitsForTesting({.per_copy = 1, .per_peer = 1});
+    const auto r = recoverFrom(o.kit, orphanOf(o), {.exported = &exported});
     EXPECT_TRUE(r.written) << r.report.dump(2);
 }
 

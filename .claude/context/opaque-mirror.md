@@ -526,11 +526,35 @@ streamed over a socketpair; after every test the capture check), `SqlDeployerHis
 a person, a manual sync that stays failed) and `OpaquePublisherDbTest.TheServiceChecksACopyForReplay*` (the database
 backend: the row failed, the record kept, nothing sent, the finding at once, a manual sync still failed).
 
-## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, `ClaimEnvelope.hpp`, migrations 192-193)
+## Orphaned copies and claiming over the link (#554, `mirror/opaque/Orphans.hpp`, `ClaimToken.hpp`, `ClaimEnvelope.hpp`, migrations 192-193, 195)
 
 Product owner's decisions, 2026-12-09 (#554 comments "adoption" and "orphaned copies, claiming and retention"); outcome
 2 ("restore onto the claimant"), with `--keep-copy` ("Keeping the copy" below); 2026-12-10 "Yes, wrap it to the kit" (a kit alone claims: the
 claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's §5.10.
+- **Bound to the holder** (product owner 2026-12-09, migration 195; spec 03 §5.9): the token's HKDF info ends with
+  `holder_fp`, the raw 32 bytes of `fingerprintOf` (Offer.hpp: SHA-256 of an attestation public key, the function
+  `owner_key_fingerprint` uses) of the holder's attestation key; the claim envelope's wrap info is
+  `vh.kev1.claim ‖ holder_fp ‖ prefix` (KEV1 bytes unchanged). Without it the token was the same at every holder of the
+  vault, so a linked holder given a claimant's token (or able to hand out envelopes copied from another holder) could
+  claim at another holder, and with `--keep-copy` re-bind that holder's copy to itself; node ids are self-chosen, so
+  the pinned attestation key is the binding. Owner: `Delivery::verifier` binds to the newest key pinned for the host
+  (`peer.attest_public_keys.back()`, the card's order: the key it signed with when paired), sends
+  `holder_key_fingerprint` with the verifier, and re-sends when that differs from
+  `opaque_link_publish.claim_holder_fingerprint_sent` (no key pinned: no verifier, as to a host without the feature).
+  Holder: `verifierReceived` takes it only when it equals `ownFingerprint()`; otherwise `clearClaimVerifier` (verifier,
+  fingerprint, envelopes) and `orphans::kKeyStale` (`opaque_claim_key_stale`); the publisher logs a warning, records
+  the attempt as sent (no retry until the version, recipients or pin change, or a reconcile) and goes on with the
+  delivery. Stored as `opaque_vault.claim_holder_fingerprint` (CHECK both-or-neither with the verifier; 195 dropped
+  every unbound verifier and its envelopes) and stated in the wire listing as `holder_key_fingerprint` (claimable
+  copies only; not in `toJson`, so not on ws/CLI). Claimant: `orphans::boundFingerprintOn` (the listing; not listed:
+  not_found; not claimable: `opaque_claim_unverifiable`; not `isPinnedFingerprint` for the claimant's row of the
+  holder: `orphans::kKeyUnpinned`, `opaque_claim_key_unpinned`, before anything is presented, nothing charged).
+  `claimTokensOf` asks it lazily: after the export's keys are found, or after the envelopes arrive (so a holder
+  without kit claims is still asked nothing). An envelope made for another holder is `wrap_auth_failed`, so the kit
+  path refuses `opaque_claim_kit_mismatch`. A key export still presents a token per exported vault and version (the
+  copy's uid is unknown before the claim's answer; narrowed by a kit's vault list): bound, none works elsewhere.
+  Holder key rotation: an orphan bound to an older key stays claimable by a claimant that pinned that key; pins are set
+  at pairing and never updated here, so after a holder's rotation the owner's verifiers are refused until a re-pair.
 - **An orphan** (`orphans::isOrphan`): an opaque vault here that is closed, has no host row `linked` or `pending`, is not
   held by a claim in place (`Store::claimingInPlace`, the `ClaimTurn`) and not by a live claim over the link. Nothing of
   its ciphertext leaves this server to a server that has not proven the vault's key.
@@ -542,8 +566,9 @@ claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's �
   Refused `opaque_orphans_not_shared` otherwise, for the listing and for a claim.
 - **The listing** (`peer.opaque.orphans`, `orphans::list`): per orphan its number here (the opaque vault id), display
   name, storage bytes, object count, retained generation count, the former owner's node id, `claimable` (a verifier is
-  held) and `kit_claimable` (claim envelopes too; sent only to a server whose hello names `opaque_claim_kit`, an older
-  one would refuse the answer for the member). Nothing else: no uid, hash, fingerprint or retention.
+  held), `kit_claimable` (claim envelopes too; sent only to a server whose hello names `opaque_claim_kit`, an older
+  one would refuse the answer for the member) and, for a claimable copy, `holder_key_fingerprint` (this server's key
+  the proof is bound to; wire only). Nothing else: no uid, hash or retention.
 - **The claim envelopes before a proof** (`peer.opaque.claim.envelopes`, `orphans::claimEnvelopesReceived`): to a
   server `mayShare` allows, for an orphan only (the claim's not_found otherwise; another server's live claim
   `opaque_copy_being_claimed`), the stored envelopes and nothing else, audited `opaque.claim.envelopes` with the copy,
@@ -572,10 +597,10 @@ claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's �
 - **The claimant** (`ops::vault_recover` `Request::Opaque::orphan {peer, copy}`; CLI `vh vault recover --from-orphan
   <server>:<copy>` split at the last colon; ws `vault.recover` `opaque_orphan` "server:copy"): super admins, a person,
   `requireKeyMaterialAccess` and the keys step-up `vault.recover:opaque:orphan:<server>:<copy>`, as the link source.
-  Tokens (`claimTokensOf`): every key version of every exported vault with a uid (narrowed to the kit's vaults when it
-  names any), newest first, at most 16. Without such a key and with a kit: `orphans::envelopesOn` (refused
+  Tokens (`claimTokensOf`, bound as above): every key version of every exported vault with a uid (narrowed to the kit's
+  vaults when it names any), newest first, at most 16. Without such a key and with a kit: `orphans::envelopesOn` (refused
   `opaque_not_supported` before asking a holder whose hello lacks `opaque_claim_kit`) and each envelope the kit's seed
-  opens (`claim::unwrapToken`, a vault the kit names when it names any) gives one token; no kit, no envelope held, or a
+  opens with the bound fingerprint (`claim::unwrapToken`, a vault the kit names when it names any) gives one token; no kit, no envelope held, or a
   holder without the feature is `opaque_claim_key_missing` naming the export ("a key export of the vault still works");
   envelopes none of which opens is `opaque_claim_kit_mismatch` before anything is presented. Tokens are hex in a
   `ClaimTokens` that `sodium_memzero`s them on destruction; an opened token is a `claim::Token` (cleansed). `recover::orphanSource`:
@@ -592,8 +617,16 @@ claim envelopes). The verifier's construction is spec 03 §5.9, the envelope's �
   at pairing) could carry the keys to the holder; the proof would have to be anchored on the copy's recorded
   `owner_key_fingerprint` (the original owner's attestation key) rather than the claimant's pins, and it would move key
   custody to a server the claimant does not run: a custody decision, left to the product owner.
-- Tests: `OpaqueClaimToken.*` (DB-free, `test_opaque_claim_token.cpp`: an independent vector, separation by key, uid and
-  version, malformed inputs never match, the claim messages' allowlists), `OpaqueClaimEnvelope.*` (same file: an
+- Tests: `OpaqueClaimToken.*` (DB-free, `test_opaque_claim_token.cpp`: an independent vector (bound to a holder
+  fingerprint, plus another holder's token), separation by key, uid, version and holder, malformed inputs never match,
+  the claim messages' allowlists), `OpaqueClaimEnvelope.AnEnvelopeMadeForAnotherHolderDoesNotOpen`,
+  `OpaqueRecoverDbTest.ATokenDerivedForAnotherHolderIsRefusedByThisOne` (the relay),
+  `.AClaimEnvelopeCopiedFromAnotherHolderDoesNotOpenAndNothingIsPresented`,
+  `.ABoundKeyThisServerHasNotPinnedForTheHolderIsRefusedBeforeAnythingIsPresented` (export and kit, then claimed with
+  the pin restored), `OpaquePublisherDbTest.TheVerifierIsBoundToTheHostsPinnedKeyAndSentAgainWhenThatPinChanges` (stale
+  pin refused and dropped, not repeated, re-bound; the holder's typed refusal), `SqlDeployerHistoryDb.
+  OpaqueClaimHolderBindingMigration195*`. The DB suites' host rows pin `{0x17, this node's key}` (newest last), and
+  `becomeAnotherNode` appends the new key to them (in one database the holder's key changes with the claimant's), `OpaqueClaimEnvelope.*` (same file: an
   independent vector computed with Python's `cryptography`, the wrap equal to vl-keykit's KEV1 byte for byte with
   purpose 1 and `vh.kev1.wrap`, neither envelope read as the other in either direction (purpose and label), the reader's
   checks in KEV1's order, the recipients digest and the envelope members' allowlists),

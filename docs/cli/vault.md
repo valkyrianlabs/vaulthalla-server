@@ -226,7 +226,10 @@ wrapped to the vault's recovery recipients, which the holding server hands out b
 only a recipient's kit opens. A copy holding no claim envelope (published by a release without them, or while the vault
 had no recovery recipient), or a holding server without them, is refused for a kit alone (`opaque_claim_key_missing`; a
 key export still works); a kit none of the envelopes is addressed to is refused before anything is presented
-(`opaque_claim_kit_mismatch`). The holding server compares the tokens with the copy's claim verifier,
+(`opaque_claim_kit_mismatch`). Tokens and envelopes are bound to the holding server's identity key as its orphan
+listing states it, used only when this server pinned that key for it (`opaque_claim_key_unpinned` before anything is
+presented otherwise), so they are of no use at another server holding a copy of the vault and envelopes copied from one
+don't open. The holding server compares the tokens with the copy's claim verifier,
 learns only whether they match, and then serves the copy to this server for the restore, read-only; the same recovery
 runs as for `--from-copy`, with freshness unverified as for a dump, and the copy stays there as it was. Refusals:
 `opaque_orphans_not_shared`, `opaque_claim_refused` (nothing released), `opaque_claim_cooling_down` (5 wrong attempts at

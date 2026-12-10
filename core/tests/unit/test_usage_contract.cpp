@@ -613,7 +613,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             {"opaque_claim_unverifiable", {"peer.opaque.claim", "vault.recover"}},
             {"opaque_copy_being_claimed", {"peer.opaque.claim", "peer.opaque.claim.envelopes", "vault.recover"}},
             {"opaque_claim_key_missing", {"vault.recover"}}, {"opaque_claim_ended", {"vault.recover", "peer.opaque.rebind"}},
-            {"opaque_claim_kit_mismatch", {"vault.recover"}},
+            {"opaque_claim_kit_mismatch", {"vault.recover"}}, {"opaque_claim_key_unpinned", {"vault.recover"}},
+            {"opaque_claim_key_stale", {"peer.opaque.verifier"}},
             {"opaque_keep_copy_salvage", {"vault.recover"}}, {"opaque_keep_copy_not_head", {"vault.recover"}},
         };
         if (const auto m = kMirrorCodes.find(code); m != kMirrorCodes.end() && m->second.contains(command)) return true;

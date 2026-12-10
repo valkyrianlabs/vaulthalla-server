@@ -12,6 +12,16 @@
   (published by a release without them, or while the vault had no recovery recipient) still needs a key export
   (`opaque_claim_key_missing`, which now says so), and a kit none of the envelopes is addressed to is refused before
   anything is presented (`opaque_claim_kit_mismatch`). Both servers must run this release for a kit alone to claim.
+- **A claim over the link works only at the server that holds the copy.** The claim token, its verifier and the claim
+  envelopes are bound to the identity key of the server holding the copy, as the servers pinned it when they linked:
+  a server you claim a copy from can't use what you presented at another server holding a copy of the same vault, and
+  envelopes one server copied from another don't open (`opaque_claim_kit_mismatch`). `vh vault recover --from-orphan`
+  uses only a key your server pinned for the holding server and otherwise refuses before presenting anything
+  (`opaque_claim_key_unpinned`; the claim in place there still works). A holding server takes a verifier only for its
+  own current identity key (`opaque_claim_key_stale` otherwise, and the verifier it held is dropped; publishing goes
+  on, but that copy can't be claimed over the link until its key owner pins the server's current key). Verifiers
+  recorded by earlier builds of this release are dropped on upgrade and sent again, bound, at the next delivery; a
+  copy whose link already ended keeps none and is claimed in place or from a dump.
 - **A claimed orphan can stay as your opaque copy.** `vh vault recover --from-orphan <server>:<copy> --kit <kit>
   --keep-copy` restores the vault and then keeps the server that held the orphan as the vault's opaque copy, without
   uploading it again: your server presents the claim token a second time, the other server records your server as the

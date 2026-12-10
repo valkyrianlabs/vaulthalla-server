@@ -153,6 +153,10 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                         "them, is opaque_claim_key_missing (a key export still works), and envelopes none of which is "
                         "addressed to the kit opaque_claim_kit_mismatch; the holder compares them with the copy's verifier, limits "
                         "wrong attempts (opaque_claim_refused, opaque_claim_cooling_down) and serves the copy only then. "
+                        "Tokens and envelopes are bound to the holder's attestation key as its orphan listing states "
+                        "it, used only when this server pinned that key for the holder (opaque_claim_key_unpinned "
+                        "before anything is presented otherwise), so an envelope made for another server does not "
+                        "open (opaque_claim_kit_mismatch). "
                         "A copy without a verifier is refused (opaque_claim_unverifiable). The copy stays on the holder "
                         "as it was. Freshness unverified, as for a dump. Super admins, a person."),
                     boolean("opaque_keep_copy").opt().nullable().desc(
@@ -194,6 +198,7 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                           "opaque_vault_busy", "opaque_claim_key_missing", "opaque_claim_refused",
                           "opaque_claim_cooling_down", "opaque_claim_unverifiable", "opaque_copy_being_claimed",
                           "opaque_orphans_not_shared", "opaque_claim_ended", "opaque_claim_kit_mismatch",
+                          "opaque_claim_key_unpinned",
                           "opaque_keep_copy_salvage", "opaque_keep_copy_not_head", "opaque_already_held"},
         .confirmations = {{.code = "vault_recover_salvage",
                            .accept_field = "confirm_name",

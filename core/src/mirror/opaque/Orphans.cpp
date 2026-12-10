@@ -8,6 +8,7 @@
 #include "log/Registry.hpp"
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
+#include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -31,6 +32,10 @@ using L = db::query::mirror::OpaqueLinks;
 
 constexpr std::chrono::seconds kWireTimeout{30};
 constexpr const char* kNoOrphan = "no orphaned copy with that number is held here";
+constexpr const char* kNoVerifier =
+    "that copy was published before claim verifiers existed, so it can't be claimed over the link; a super admin of "
+    "the server that holds it can claim it in place (vh vault recover --from-held) or dump it for you (vh vault opaque "
+    "dump)";
 
 struct Budget {
     uint32_t failures{};
@@ -166,6 +171,7 @@ std::vector<Orphan> list() {
                        .owner_node_id = r.owner.node_id,
                        .claimable = ood::store::claimVerifier(r.vault_id).has_value()});
         out.back().kit_claimable = out.back().claimable && ood::store::claimEnvelopeCount(r.vault_id) > 0;
+        if (out.back().claimable) out.back().holder_key_fingerprint = ood::store::claimHolderFingerprint(r.vault_id);
     }
     std::ranges::sort(out, {}, &Orphan::copy);
     return out;
@@ -195,6 +201,8 @@ json orphansReceived(const vh::peer::Record& from, const json& payload) {
     for (const auto& o : all) {
         auto j = toJson(o);
         if (!kit) j.erase("kit_claimable");
+        // What a claimant derives its token and opens an envelope with (only when it pinned that key for this server).
+        if (o.holder_key_fingerprint) j["holder_key_fingerprint"] = *o.holder_key_fingerprint;
         orphans.push_back(std::move(j));
     }
     return wire::reply(wire::kOrphans, {{"orphans", std::move(orphans)}});
@@ -224,10 +232,7 @@ void verifyPresentation(const vh::peer::Record& from, const uint32_t copy, const
                    fmt::format("[opaque] a claim of opaque vault {} by linked server {} was refused: the copy holds "
                                "no claim verifier",
                                copy, from.id));
-        throw ops::Refused(std::string(kUnverifiable),
-                           "that copy was published before claim verifiers existed, so it can't be claimed over the "
-                           "link; a super admin of the server that holds it can claim it in place (vh vault recover "
-                           "--from-held) or dump it for you (vh vault opaque dump)");
+        throw ops::Refused(std::string(kUnverifiable), ood::kNoVerifier);
     }
     // Every token compared, whatever the first gave: the time taken says nothing about which one (if any) matched.
     bool matched = false;
@@ -437,7 +442,7 @@ std::vector<std::vector<uint8_t>> envelopesOn(const vh::peer::Record& holder, co
 std::vector<Orphan> listOn(const vh::peer::Record& holder) {
     const auto a = ood::ask(holder, wire::kOrphans, json::object());
     std::vector<Orphan> out;
-    for (const auto& o : a.at("orphans"))
+    for (const auto& o : a.at("orphans")) {
         out.push_back({.copy = static_cast<uint32_t>(std::min<uint64_t>(o.at("copy").get<uint64_t>(), UINT32_MAX)),
                        .display_name = o.at("display_name").get<std::string>(),
                        .size_bytes = o.at("size_bytes").get<uint64_t>(),
@@ -446,7 +451,26 @@ std::vector<Orphan> listOn(const vh::peer::Record& holder) {
                        .owner_node_id = o.at("owner_node_id").get<std::string>(),
                        .claimable = o.at("claimable").get<bool>(),
                        .kit_claimable = o.value("kit_claimable", false)});
+        if (o.contains("holder_key_fingerprint"))
+            out.back().holder_key_fingerprint = o.at("holder_key_fingerprint").get<std::string>();
+    }
     return out;
+}
+
+claim::Fingerprint boundFingerprintOn(const vh::peer::Record& holder, const uint32_t copy) {
+    const auto all = listOn(holder);
+    const auto it = std::ranges::find(all, copy, &Orphan::copy);
+    if (it == all.end()) throw ops::NotFound(ood::kNoOrphan);
+    const auto bytes = it->holder_key_fingerprint ? claim::fingerprintBytes(*it->holder_key_fingerprint) : std::nullopt;
+    if (!it->claimable || !bytes) throw ops::Refused(std::string(kUnverifiable), ood::kNoVerifier);
+    // Only a key this server pinned for that server when the pair was made: a holder can't state another holder's key
+    // (a copy's proof, or an envelope, made for that other server) as its own.
+    if (!isPinnedFingerprint(holder, *it->holder_key_fingerprint))
+        throw ops::Refused(std::string(kKeyUnpinned),
+                           "this copy's proof is bound to an identity key this server has not pinned for that server: "
+                           "nothing was presented; the claim in place on the server holding it remains (vh vault "
+                           "recover --from-held there)");
+    return *bytes;
 }
 
 }

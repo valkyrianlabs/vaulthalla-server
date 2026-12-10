@@ -40,7 +40,8 @@ inline constexpr std::string_view kRetention = "peer.opaque.retention";       //
 inline constexpr std::string_view kEnd = "peer.opaque.end";           // core -> host: the owner ends it (remove or keep)
 inline constexpr std::string_view kRemoved = "peer.opaque.removed";   // host -> core: its operator removed the copy
 // Claiming an orphaned copy over the link (#554; mirror/opaque/Orphans.hpp, ClaimToken.hpp).
-inline constexpr std::string_view kVerifier = "peer.opaque.verifier";    // core -> host: the copy's claim verifier
+inline constexpr std::string_view kVerifier = "peer.opaque.verifier";    // core -> host: the copy's claim verifier,
+                                                                         // bound to the host's pinned key fingerprint
 inline constexpr std::string_view kOrphans = "peer.opaque.orphans";      // claimant -> holder: list its orphaned copies
 inline constexpr std::string_view kClaim = "peer.opaque.claim";          // claimant -> holder: present claim tokens
 inline constexpr std::string_view kClaimEnd = "peer.opaque.claim.end";   // claimant -> holder: the claim is over
@@ -82,9 +83,11 @@ enum class Kind {
     GenerationList,   // 0..kMaxListEntries of {generation: Count, hash: Hash, size: Count, parent_hash?: Hash}
     NodeId,        // a server's node id: 1..64 printable ASCII characters without spaces
     // 0..kMaxListEntries of {copy: Count, display_name: DisplayName, size_bytes: Count, objects: Count,
-    // generations: Count, owner_node_id: NodeId, claimable: Flag, kit_claimable?: Flag}: what a holder shows of its
-    // orphaned copies (kit_claimable: it holds claim envelopes too, so a recovery kit alone can claim it; sent only to a
-    // server whose hello names peer::kFeatureOpaqueClaimKit)
+    // generations: Count, owner_node_id: NodeId, claimable: Flag, kit_claimable?: Flag,
+    // holder_key_fingerprint?: Fingerprint}: what a holder shows of its orphaned copies (kit_claimable: it holds claim
+    // envelopes too, so a recovery kit alone can claim it; sent only to a server whose hello names
+    // peer::kFeatureOpaqueClaimKit; holder_key_fingerprint: the attestation key fingerprint of the holder its verifier
+    // is bound to, present exactly when claimable)
     OrphanList,
     TokenList,     // 1..kMaxClaimTokens of Hash-shaped claim tokens (64 lower-case hex digits)
     // 0..kMaxClaimEnvelopes claim envelopes, each kClaimEnvelopeHexSize lower-case hex digits (ClaimEnvelope.hpp)

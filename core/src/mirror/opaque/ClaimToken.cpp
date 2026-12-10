@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -86,7 +87,14 @@ Token::~Token() { OPENSSL_cleanse(bytes_.data(), bytes_.size()); }
 
 std::string Token::hex() const { return claim_token_detail::hexOf(bytes_); }
 
-Token derive(const std::span<const uint8_t> key, const crypto::id::ObjectUid& vaultUid, const uint32_t keyVersion) {
+std::optional<Fingerprint> fingerprintBytes(const std::string_view hex) {
+    Fingerprint out{};
+    if (!claim_token_detail::parseHex32(hex, out)) return std::nullopt;
+    return out;
+}
+
+Token derive(const std::span<const uint8_t> key, const crypto::id::ObjectUid& vaultUid, const uint32_t keyVersion,
+             const Fingerprint& holder) {
     if (key.size() != 32) throw std::invalid_argument("a claim token is derived from a 32-byte vault key");
     if (keyVersion == 0) throw std::invalid_argument("a claim token names a key version of at least 1");
     const std::span<const uint8_t> label(reinterpret_cast<const uint8_t*>(kLabel.data()), kLabel.size());
@@ -96,6 +104,7 @@ Token derive(const std::span<const uint8_t> key, const crypto::id::ObjectUid& va
     info.push_back(static_cast<uint8_t>(keyVersion >> 16));
     info.push_back(static_cast<uint8_t>(keyVersion >> 8));
     info.push_back(static_cast<uint8_t>(keyVersion));
+    info.insert(info.end(), holder.begin(), holder.end());
     Token token;
     claim_token_detail::hkdfSha256(key, label, info, token.mutableBytes());
     return token;
@@ -106,8 +115,8 @@ std::string verifierOf(const Token& token) {
 }
 
 std::string verifierFor(const std::span<const uint8_t> key, const crypto::id::ObjectUid& vaultUid,
-                        const uint32_t keyVersion) {
-    return verifierOf(derive(key, vaultUid, keyVersion));
+                        const uint32_t keyVersion, const Fingerprint& holder) {
+    return verifierOf(derive(key, vaultUid, keyVersion, holder));
 }
 
 bool matches(const std::string_view presentedHex, const std::string_view verifierHex) {
