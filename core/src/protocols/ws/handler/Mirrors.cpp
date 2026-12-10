@@ -1,6 +1,7 @@
 #include "protocols/ws/handler/Mirrors.hpp"
 
 #include "db/query/peer/Peer.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "mirror/rotate/Rotate.hpp"
 #include "mirror/start/Start.hpp"
 #include "ops/Error.hpp"
@@ -123,6 +124,25 @@ json Mirrors::keepRemovedSet(const json& payload, const std::shared_ptr<Session>
     if (!payload.contains("enabled") || !payload.at("enabled").is_boolean()) throw ops::Invalid("enabled is required (a boolean)");
     const auto set = mirrors::setKeepRemoved(mirrorActorOf(session), peerRef, payload.at("enabled").get<bool>());
     return mirrors::toJson(set, ::vh::ops::peers::resolveRef(peerRef));
+}
+
+json Mirrors::retain(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto vaultId = mirrorRequiredId(payload, "vault_id");
+    const auto change = ::vh::mirror::retention::changeFrom(payload);
+    return {{"vault", mirrors::toJson(mirrors::retain(mirrorActorOf(session), vaultId, change))}};
+}
+
+json Mirrors::retainDefault(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto peerRef = mirrorRequiredText(payload, "peer");
+    const auto settings = mirrors::retainDefault(mirrorActorOf(session), peerRef);
+    return {{"settings", mirrors::toJson(settings, ::vh::ops::peers::resolveRef(peerRef))}};
+}
+
+json Mirrors::retainDefaultSet(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto peerRef = mirrorRequiredText(payload, "peer");
+    const auto change = ::vh::mirror::retention::changeFrom(payload);
+    const auto settings = mirrors::setRetainDefault(mirrorActorOf(session), peerRef, change);
+    return {{"settings", mirrors::toJson(settings, ::vh::ops::peers::resolveRef(peerRef))}};
 }
 
 json Mirrors::mirrorAllSet(const json& payload, const std::shared_ptr<Session>& session) {

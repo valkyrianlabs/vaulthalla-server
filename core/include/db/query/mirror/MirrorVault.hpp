@@ -160,7 +160,8 @@ public:
 
     // The core ended a finished mirror and this server keeps its copy (wave 3, the ending rule): the `mirror` row
     // becomes `orphaned`; the last recorded grant and the pending-contents rows stay (rbac::mirrored resolves an
-    // orphaned copy like a mirror). False when the vault has no `mirror` row here.
+    // orphaned copy like a mirror). Its orphaned_at is now: the retention clock (migration 198,
+    // mirror/retention/Retention.hpp). False when the vault has no `mirror` row here.
     static bool orphan(uint32_t vaultId);
 
     // ---- the owner once this server is the vault's core (take over, a planned switch; Cooper, 2026-12-02: a vault whose

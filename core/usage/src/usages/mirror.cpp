@@ -128,8 +128,9 @@ std::shared_ptr<CommandUsage> keep(const std::weak_ptr<CommandUsage>& parent) {
     cmd->effect = CommandEffect::Write;
     cmd->aliases = {"keep-removed"};
     cmd->description = "Whether this server keeps the vaults a linked server (their core) removes: with it on, a "
-                       "removal the core asks for leaves the copy here as an orphaned copy (off by default). Super "
-                       "admins only; audited.";
+                       "removal the core asks for leaves the copy here as an orphaned copy (off by default). The same "
+                       "setting as vh mirror retain-default --keep-removed; a mirror's own (vh mirror retain "
+                       "--keep-removed) overrides it. Super admins only; audited.";
     cmd->positionals = {peerPos, Positional::Alias("state", "on or off", "state", contract::gen::constant("off"))};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror keep-removed vps on", "Keep every vault \"vps\" removes, orphaned."}};
@@ -635,6 +636,72 @@ std::shared_ptr<CommandUsage> opaqueRetainDefault(const std::weak_ptr<CommandUsa
     return cmd;
 }
 
+// #554 retention of keyed mirrors (mirror/retention/Retention.hpp): how long an orphaned mirror is kept. The same flags
+// as the opaque commands'.
+std::vector<Optional> keyedRetainOptions(const bool perMirror) {
+    const std::string inherit = perMirror ? ", or default (the linked server's setting)" : ", or default";
+    return {Optional::ManyToOne("ask", "As core: days the mirror node is asked to keep a mirror once orphaned (1 to "
+                                       "36500), off" + inherit,
+                                {"ask"}, "days"),
+            Optional::ManyToOne("keep_removed", "As mirror node: keep a mirror its core asks to remove, orphaned (on, "
+                                                "off" + inherit + ")",
+                                {"keep-removed"}, "state"),
+            Optional::ManyToOne("days", "As mirror node: this server's own retention in days (0 to 36500), none" +
+                                            inherit,
+                                {"days"}, "days"),
+            Optional::ManyToOne("at_end", "As mirror node: when the retention ends, discard or hold" + inherit,
+                                {"at-end"}, "action")};
+}
+
+const char* const kKeyedRetainNote = " The retention that applies is the longer of the core's ask and the mirror "
+                                     "node's own, counted from when the copy was orphaned; when it ends the copy is "
+                                     "removed with its keys (at_end discard) or held orphaned with no deadline (hold, the "
+                                     "default). A copy has a removal date only with a retention and discard. With "
+                                     "nothing set nothing changes: removals follow keep-removed and an orphaned copy "
+                                     "stays until someone detaches, relinks or removes it. Taking a copy over stays vh "
+                                     "mirror detach.";
+
+std::shared_ptr<CommandUsage> retain(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"retain"};
+    cmd->description = std::string("How long one vault's mirror is kept once orphaned. On the core, only --ask "
+                                   "(default: the linked server's ask, vh mirror retain-default), once the mirror has "
+                                   "begun; the mirror node is told with the next grant. On the server that holds the "
+                                   "copy, only its own policy, each overriding the linked server's: --keep-removed, "
+                                   "--days, --at-end. Without options it shows the mirror (the ask and what the mirror "
+                                   "node reported on the core; the policy and its removal date on the mirror node).") +
+                       kKeyedRetainNote + " Super admins only; audited.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = keyedRetainOptions(true);
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror retain 3 --ask 30", "On the core: ask that vault 3's mirror be kept 30 days."},
+                     {"vh mirror retain 7 --days 90 --at-end discard",
+                      "On the mirror node: keep vault 7 at least 90 days once orphaned, then remove it."},
+                     {"vh mirror retain 7 --at-end hold", "Hold it orphaned with no deadline."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> retainDefault(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"retain-default"};
+    cmd->description = std::string("This server's keyed mirror retention settings for one linked server: the default "
+                                   "for each mirror, which vh mirror retain overrides. --ask is what this server asks "
+                                   "that server to keep its orphaned mirrors for; --keep-removed (the same setting as vh "
+                                   "mirror keep-removed), --days and --at-end are what this server does with the mirrors "
+                                   "it holds for that server. Without options it shows them.") +
+                       kKeyedRetainNote + " Super admins only; audited.";
+    cmd->positionals = {peerPos};
+    cmd->optional = keyedRetainOptions(false);
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror retain-default vps --ask 30",
+                      "Ask \"vps\" to keep this server's mirrors 30 days once orphaned."},
+                     {"vh mirror retain-default vps --keep-removed on --days 60 --at-end discard",
+                      "Keep the mirrors \"vps\" asks to remove, 60 days at least, then remove them."}};
+    return cmd;
+}
+
 std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
     cmd->aliases = {"opaque"};
@@ -672,7 +739,8 @@ std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
                          decline(root->weak_from_this()), cancel(root->weak_from_this()), list(root->weak_from_this()),
                          info(root->weak_from_this()),    acceptAll(root->weak_from_this()),
                          mirrorAll(root->weak_from_this()),
-                         keep(root->weak_from_this()),    held(root->weak_from_this()),    discard(root->weak_from_this()),
+                         keep(root->weak_from_this()),    retain(root->weak_from_this()),
+                         retainDefault(root->weak_from_this()), held(root->weak_from_this()),    discard(root->weak_from_this()),
                          retry(root->weak_from_this()), save(root->weak_from_this()), detach(root->weak_from_this()),
                          versions(root->weak_from_this()), resync(root->weak_from_this()),
                          switchCore(root->weak_from_this()), takeover(root->weak_from_this()),

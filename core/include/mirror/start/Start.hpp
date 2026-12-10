@@ -139,6 +139,10 @@ void removeCopy(uint32_t vaultId);
 // A super admin here removes an orphaned copy (ops::mirrors authorizes, with the data-destroy step-up). Audited
 // mirror.remove.
 void removeOrphaned(uint32_t vaultId, std::optional<uint32_t> actorId, const std::string& actorName);
+// The retention sweeper's way through the same removal (mirror/retention/Retention.hpp): under stepMutex, only while the
+// vault is still an orphaned copy and `stillDue` (asked under the lock) says so. True when it was removed; the caller
+// audits. Never a mirror that is not orphaned.
+bool removeOrphanedIf(uint32_t vaultId, const std::function<bool()>& stillDue);
 // Linked servers unlinked meanwhile (any path: unlink, peer.unlinked, a rotation that dropped the link): the vaults this
 // server holds as their copies become orphaned (kept), the mirrors this server is the core of end (core row and log
 // dropped), and the notices still queued for them are dropped (unlinking invalidated the trust; a queued removal is

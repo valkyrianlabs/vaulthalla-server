@@ -139,6 +139,11 @@ std::vector<WsStepUp> stepUpTable() {
         {"mirror.opaque.retain_default.set", "data.destroy", kTarget,
          "when it turns a linked server's copies held here to discard at the end of their retention (bound to the "
          "linked server)"},
+        {"mirror.retain", "data.destroy", kTarget,
+         "when it turns an orphaned mirror held here to discard at the end of its retention (bound to the vault)"},
+        {"mirror.retain_default.set", "data.destroy", kTarget,
+         "when it turns a linked server's mirrors held here to discard at the end of their retention (bound to the "
+         "linked server)"},
         {"mirror.takeover", "data.destroy", kTarget,
          "bound to the vault: the old core's changes this server never received are left to the merge when it returns"},
         {"recovery.point.delete", "data.destroy", kTarget, ""},

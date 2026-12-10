@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '1e94d46164a7a0564f141167c4bdae192e988f1eafd87926d55e677b7f5a86f1'
+export const WS_CONTRACT_HASH = '43966f73a48922dc3299c0c059312fd127cac4dd50786474eab886c04454d81f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '12f941ffdf2ff89af4c2b4ecf839a8fda215144de94059b44c5456c049909db1'
+export const WS_MODELS_HASH = 'e1099f9ca43cd5e72717c0921bc3db1726a135fd1e5a359956a251dfdf851a75'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1093,10 +1093,60 @@ export interface WsModels {
     allowed?: boolean
   }
   /**
+   * How long this server keeps a mirror it holds once orphaned, and where each part comes from (#554;
+   * mirror::retention::policyJson).
+   */
+  'MirrorCopyPolicy': {
+    vault_id: number
+    core_ask_days: number | null
+    keep_removed: boolean
+    own_days: number | null
+    at_end: 'discard' | 'hold'
+    days: number | null
+    sources: {
+      keep_removed: 'mirror' | 'server' | 'default'
+      own_days: 'mirror' | 'server' | 'default'
+      at_end: 'mirror' | 'server' | 'default'
+    }
+    orphaned_at: number | null
+    discard_at: number | null
+    held: boolean
+  }
+  /**
    * A mirrored vault's first copy (ops::mirrors::toJson(Status)): on the mirror, how far it got; on the core,
    * whether its mirror acknowledged it (the core can't tell how many entries arrived).
    */
   'MirrorFirstCopy': { finished: boolean; entries_copied: number | null; entries_total: number | null }
+  /**
+   * A mirrored vault's retention once orphaned, as one server sees it (#554;
+   * mirror::retention::mirroredJson). Core: the ask and what the mirror node reported (at the end of the
+   * mirror: the ask it ended with and the node's date or held); mirror node: the core's ask and this server's
+   * policy.
+   */
+  'MirrorRetention': {
+    side: 'core' | 'mirror'
+    ask_days: number | null
+    ask_source: 'mirror' | 'server' | 'default' | 'at_end' | null
+    told: boolean | null
+    holder: { keep_removed: boolean; days: number | null; at_end: 'discard' | 'hold'; reported_at: number | null } | null
+    core_ask_days: number | null
+    policy: WsModels['MirrorCopyPolicy'] | null
+    discard_at: number | null
+    held: boolean
+  }
+  /**
+   * This server's keyed mirror retention settings for one linked server (#554;
+   * ops::mirrors::toJson(MirrorPeerRetention)). A mirror's own setting overrides each.
+   */
+  'MirrorServerRetention': {
+    peer: { id: number; node_id: string; name: string }
+    ask_days: number | null
+    keep_removed: boolean
+    own_days: number | null
+    at_end: 'discard' | 'hold'
+    set_by: number | null
+    set_at: number | null
+  }
   /**
    * The settings that apply to a mirrored vault's row (ops::mirrors::toJson(Status)): on a mirror, the
    * versions it keeps of what its core replaces or deletes; for the row's linked server, this server's link
@@ -1121,6 +1171,26 @@ export interface WsModels {
    */
   'OpaqueCopyBoundary': { version: string; holds: string[]; never: string[] }
   /**
+   * How long this server keeps a copy it holds once its link ends, and where each part comes from (#554;
+   * mirror::opaque::retention::policyJson).
+   */
+  'OpaqueCopyPolicy': {
+    copy: number
+    owner_ask_days: number | null
+    keep_removed: boolean
+    own_days: number | null
+    at_end: 'discard' | 'hold'
+    days: number | null
+    sources: {
+      keep_removed: 'copy' | 'server' | 'default'
+      own_days: 'copy' | 'server' | 'default'
+      at_end: 'copy' | 'server' | 'default'
+    }
+    closed_at: number | null
+    discard_at: number | null
+    held: boolean
+  }
+  /**
    * How publishing to an accepted opaque copy goes, on its core (#554 slice E;
    * mirror::opaque::publisher::statusJson). The copy holds the vault's current files only: version and
    * snapshot history are not sent, and a generation is restorable in full from the copy only past
@@ -1144,6 +1214,26 @@ export interface WsModels {
     attempts: number
     behind_since: number | null
     history: 'not_included'
+  }
+  /**
+   * An opaque copy's retention once its link ends, as one server sees it (#554;
+   * mirror::opaque::retention::linkJson). Key owner (core): the ask and what the holder reported; holder
+   * (host): the owner's ask and this server's policy.
+   */
+  'OpaqueCopyRetention': {
+    ask_days: number | null
+    ask_source: 'copy' | 'server' | 'default' | null
+    told: boolean | null
+    holder: {
+      keep_removed: boolean
+      days: number | null
+      at_end: 'discard' | 'hold' | null
+      reported_at: number | null
+    } | null
+    owner_ask_days: number | null
+    policy: WsModels['OpaqueCopyPolicy'] | null
+    discard_at: number | null
+    held: boolean
   }
   /**
    * An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554;
@@ -1179,7 +1269,21 @@ export interface WsModels {
     copy: 'removed' | 'kept' | 'missing' | null
     purge_copy: 'remove' | 'keep' | null
     boundary: WsModels['OpaqueCopyBoundary']
+    retain: WsModels['OpaqueCopyRetention'] | null
     publish: WsModels['OpaqueCopyPublish'] | null
+  }
+  /**
+   * This server's opaque copy retention settings for one linked server (#554;
+   * ops::opaque_mirrors::toJson(OpaquePeerRetention)). A copy's own setting overrides each.
+   */
+  'OpaqueServerRetention': {
+    peer: { id: number; node_id: string; name: string }
+    ask_days: number | null
+    keep_removed: boolean
+    own_days: number | null
+    at_end: 'discard' | 'hold'
+    set_by: number | null
+    set_at: number | null
   }
   /**
    * One encrypted manifest generation of an opaque vault (vault::opaque::Generation to_json).
@@ -1204,6 +1308,7 @@ export interface WsModels {
     retention: WsModels['OpaqueVaultRetention']
     created_at: number
     closed_at: number | null
+    discard_at: number | null
   }
   /**
    * How many manifest generations of an opaque vault are kept (vault::opaque::Retention to_json).
@@ -6842,6 +6947,7 @@ export interface WsContract {
         link_up: boolean
         confirmed_at: number | null
         settings: WsModels['MirrorSettings'] | null
+        retain: WsModels['MirrorRetention'] | null
       }
     }
   }
@@ -7061,6 +7167,7 @@ export interface WsContract {
         link_up: boolean
         confirmed_at: number | null
         settings: WsModels['MirrorSettings'] | null
+        retain: WsModels['MirrorRetention'] | null
       }[]
     }
   }
@@ -7179,6 +7286,7 @@ export interface WsContract {
         claimable: boolean
         kit_claimable?: boolean
         holder_key_fingerprint?: string
+        discard_at: number | null
       }[]
     }
   }
@@ -7201,6 +7309,55 @@ export interface WsContract {
   'mirror.opaque.remove': {
     payload: { link: number | string }
     response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * #554: how long one opaque copy is kept once its link ends. On the key owner's row only ask_days (the days
+   * the server holding it is asked to keep it; default: that server's ask from
+   * mirror.opaque.retain_default.set; told to it by the offer service). On the holding server's row only its
+   * own policy for the copy, each overriding the linked server's: keep_removed (keep it when its owner asks
+   * to remove it), days (its own retention; the longer of it and the owner's ask applies, counted from when
+   * the copy closes) and at_end (discard, or hold with no deadline). With nothing set nothing changes:
+   * removals are followed and a kept copy stays until someone removes it. Answers the row, whose retain shows
+   * the ask and what the holder reported (key owner) or the policy and discard date (holder). Super admins, a
+   * person; turning at_end to discard asks the data-destroy step-up in the console, bound to the link
+   * (mirror.opaque.retain:<link>).
+   */
+  'mirror.opaque.retain': {
+    payload: {
+      link: number | string
+      ask_days?: number | string
+      keep_removed?: boolean | string
+      days?: number | string
+      at_end?: 'discard' | 'hold' | 'default'
+    }
+    response: { link: WsModels['OpaqueMirrorLink'] }
+  }
+  /**
+   * #554: this server's opaque copy retention settings for one linked server: what it asks that server to
+   * keep its copies for (ask_days) and, for the copies it holds for that server, whether it keeps those that
+   * server asks to remove (keep_removed), its own retention (own_days) and what happens at its end (at_end).
+   * Defaults when nothing was set: no ask, removals followed, no own retention, hold. Super admins, a person.
+   */
+  'mirror.opaque.retain_default': {
+    payload: { peer: string }
+    response: { settings: WsModels['OpaqueServerRetention'] }
+  }
+  /**
+   * #554: change this server's opaque copy retention settings for one linked server (the default for each
+   * copy, which a copy's own setting overrides: mirror.opaque.retain); absent members are left as they are,
+   * default restores one. The ask reaches that server's copies at the offer service's next pass. Audited
+   * opaque.retention.server. Super admins, a person; turning at_end to discard asks the data-destroy step-up
+   * in the console, bound to the linked server (mirror.opaque.retain_default:<peer id>).
+   */
+  'mirror.opaque.retain_default.set': {
+    payload: {
+      peer: string
+      ask_days?: number | string
+      keep_removed?: boolean | string
+      days?: number | string
+      at_end?: 'discard' | 'hold' | 'default'
+    }
+    response: { settings: WsModels['OpaqueServerRetention'] }
   }
   /**
    * Sync now, on the core: the vault's opaque manifest chain takes a new generation when the vault changed,
@@ -7998,6 +8155,151 @@ export interface WsContract {
     response: { vault_id: number; state: string; copy_finished: boolean; term: number; held: number; entries: number }
   }
   /**
+   * #554: how long one vault's mirror is kept once orphaned. On the core only ask_days (the days the server
+   * holding the mirror is asked to keep it; default: that server's ask from mirror.retain_default.set; sent
+   * with the next grant), once the mirror has begun (invalid before: the linked server's ask applies until
+   * then). On the server that holds the copy only its own policy, each overriding the linked server's:
+   * keep_removed (keep it, orphaned, when its core asks to remove it), days (its own retention; the longer of
+   * it and the core's ask applies, counted from when the copy was orphaned) and at_end (discard, or hold with
+   * no deadline). With nothing set nothing changes: removals follow keep_removed as before and an orphaned
+   * copy stays until someone detaches, relinks or removes it. Answers the vault as mirror.get shows it, whose
+   * retain shows the ask and the node's report (core) or the policy and discard date (mirror node). Super
+   * admins, a person; turning at_end to discard on the mirror node asks the data-destroy step-up in the
+   * console, bound to the vault (mirror.retain:<vault>).
+   */
+  'mirror.retain': {
+    payload: {
+      vault_id: number
+      ask_days?: number | string
+      keep_removed?: boolean | string
+      days?: number | string
+      at_end?: 'discard' | 'hold' | 'default'
+    }
+    response: {
+      vault: {
+        vault_id: number
+        vault_name: string
+        role: 'core' | 'mirror' | 'orphaned' | 'starting' | 'detached' | 'none'
+        peer: { id: number; node_id: string; name: string; revoked: boolean } | null
+        term: number | null
+        last_seq: number | null
+        state: 'starting' | 'live' | 'paused' | 'diverged' | 'expired' | 'stopped' | 'switching' | 'rejoining' | 'forked' | null
+        grant: {
+          role_name: string
+          files: number
+          directories: number
+          sync: number
+          roles: number
+          granted_by_node: string
+          granted_at: number
+        } | null
+        acked: { term: number; seq: number } | null
+        created_at: number | null
+        start: {
+          id: number
+          offer_uid: string
+          side: 'core' | 'mirror'
+          peer_id: number
+          vault_uid: string
+          vault_id: number | null
+          core_vault_id: number
+          term: number
+          name: string
+          description: string
+          quota: number
+          size_bytes: number
+          file_count: number
+          history: boolean
+          owner: { node: string; id: number; name: string }
+          role: { role_name: string; files: number; directories: number; sync: number; roles: number } | null
+          state: 'offered' | 'pending' | 'accepted' | 'keys_acked' | 'installed' | 'started' | 'declined' | 'cancelled' | 'expired' | 'failed' | 'orphaned' | 'detached'
+          step: string
+          told: boolean
+          remove_copy: boolean
+          copy: 'removed' | 'kept' | 'none' | 'detached' | null
+          reason: string | null
+          detail: string | null
+          attempts: number
+          last_error: string | null
+          created_at: number
+          updated_at: number
+          expires_at: number
+          finished_at: number | null
+        } | null
+        switch: {
+          switch_id: string
+          side: 'core' | 'mirror'
+          phase: 'requested' | 'draining' | 'preparing' | 'prepared' | 'switched' | 'abandoned'
+          term: number
+          reason: string | null
+          created_at: number
+          ended_at: number | null
+        } | null
+        takeover: {
+          term: number
+          fork: { term: number; seq: number }
+          peer_id: number
+          contents_missing: number
+          created_at: number
+        } | null
+        advice: string | null
+        detached: {
+          id: number
+          side: 'mirror' | 'core'
+          vault_id: number
+          peer_id: number
+          fork: { term: number; seq: number }
+          digest_matched: boolean | null
+          was_state: string | null
+          missing: number
+          owner_id: number | null
+          detached_by: number | null
+          detached_at: number
+          rekeyed_at: number | null
+          rekey_recommended: boolean
+        } | null
+        rekey_recommended: boolean
+        deleting: { deleting: boolean; purge_after: number; copy: 'remove' | 'leave'; here?: string } | null
+        stop_reason: string | null
+        pending_changes: number
+        first_copy: WsModels['MirrorFirstCopy'] | null
+        link_up: boolean
+        confirmed_at: number | null
+        settings: WsModels['MirrorSettings'] | null
+        retain: WsModels['MirrorRetention'] | null
+      }
+    }
+  }
+  /**
+   * #554: this server's keyed mirror retention settings for one linked server: what it asks that server to
+   * keep its orphaned mirrors for (ask_days) and, for the mirrors it holds for that server, whether it keeps
+   * those that server asks to remove (keep_removed: mirror.keep_removed.set), its own retention (own_days)
+   * and what happens at its end (at_end). Defaults when nothing was set: no ask, removals followed, no own
+   * retention, hold. Super admins, a person.
+   */
+  'mirror.retain_default': {
+    payload: { peer: string }
+    response: { settings: WsModels['MirrorServerRetention'] }
+  }
+  /**
+   * #554: change this server's keyed mirror retention settings for one linked server (the default for each
+   * mirror, which a mirror's own setting overrides: mirror.retain); absent members are left as they are,
+   * default restores one; keep_removed is the same setting as mirror.keep_removed.set. The ask reaches that
+   * server's mirrors with their next grant. Audited mirror.retention.server. Super admins, a person; turning
+   * at_end to discard asks the data-destroy step-up in the console, bound to the linked server
+   * (mirror.retain_default:<peer id>).
+   */
+  'mirror.retain_default.set': {
+    payload: {
+      peer: string
+      ask_days?: number | string
+      keep_removed?: boolean | string
+      days?: number | string
+      at_end?: 'discard' | 'hold' | 'default'
+    }
+    response: { settings: WsModels['MirrorServerRetention'] }
+  }
+  /**
    * A planned switch of the core role between the two servers of a mirrored vault, asked on either server:
    * the core stops taking changes (the vault is read-only on both servers, reason mirror_switching), numbers
    * its last change, waits for the mirror to apply it with the same digest and nothing pending, then both
@@ -8331,11 +8633,27 @@ export interface WsContract {
    * Either side cancels a start, or the core ends a mirror (remove_copy: it asks the mirror to remove its
    * copy). The core drops its core row and log. The mirror removes a copy whose first copy isn't finished; a
    * finished one it removes when asked and its keep setting is off, and otherwise keeps orphaned (read-only,
-   * the last grant kept). Answers what it did.
+   * the last grant kept). Answers what it did. With mirror_retention in both hellos (#554): retain_days is
+   * the core's ask as it stood when it ended the mirror, recorded on the copy first; the keep setting is the
+   * mirror's own keep_removed, else the link's; and the answer reports what the mirror node does with a kept
+   * copy (its discard date, or held).
    */
   'peer.mirror.cancel': {
-    payload: { offer_uid?: string | null; vault_uid: string; reason?: string; remove_copy?: boolean }
-    response: { cancelled: boolean; copy: 'removed' | 'kept' | 'none' }
+    payload: {
+      offer_uid?: string | null
+      vault_uid: string
+      reason?: string
+      remove_copy?: boolean
+      retain_days?: number
+    }
+    response: {
+      cancelled: boolean
+      copy: 'removed' | 'kept' | 'none'
+      keep_removed?: boolean
+      retain_days?: number
+      at_end?: 'discard' | 'hold'
+      discard_at?: number
+    }
   }
   /**
    * The core says whether it is deleting a mirrored vault (its retention window): deleting with the date the
@@ -8361,14 +8679,17 @@ export interface WsContract {
   /**
    * What the core grants the mirror server for a vault now (its role's name and actual permissions; null:
    * nothing). Sent at begin, on every link-up and whenever it changes. Kept only for a vault the sender is
-   * the core of (else not_found).
+   * the core of (else not_found). With mirror_retention in both hellos (#554): retain_days is the core's ask
+   * (the grant is re-sent when it changes), recorded on the mirror, and the answer reports what the mirror
+   * node will do with the copy once orphaned.
    */
   'peer.mirror.grant': {
     payload: {
       vault_uid: string
       grant: { role_name: string; files: number; directories: number; sync: number; roles: number } | null
+      retain_days?: number
     }
-    response: { recorded: boolean }
+    response: { recorded: boolean; keep_removed?: boolean; retain_days?: number; at_end?: 'discard' | 'hold' }
   }
   /**
    * A key rotation on the core of a mirrored vault, before anything is sealed under the new version: that
@@ -8475,7 +8796,9 @@ export interface WsContract {
    * description, quota, size, file count, history (false), its owner (home node, id there, name) and the role
    * it proposes. The receiver stores it (pending, or accepted when its link accepts every vault from the
    * sender, or declined at once with a reason) and answers its state; the decision follows as
-   * peer.mirror.answer.
+   * peer.mirror.answer. With mirror_retention in both hellos (#554): retain_days is the core's ask, recorded
+   * with the offer, and the answer reports what the receiver will do with a mirror from that server once
+   * orphaned (its settings for it).
    */
   'peer.mirror.offer': {
     payload: {
@@ -8493,10 +8816,14 @@ export interface WsContract {
       owner: { node: string; id: number; name?: string }
       role: { role_name: string; files: number; directories: number; sync: number; roles: number } | null
       expires_at?: number
+      retain_days?: number
     }
     response: {
       offer_uid: string
       state: 'pending' | 'accepted' | 'declined' | 'installed' | 'started' | 'cancelled' | 'expired' | 'failed'
+      keep_removed?: boolean
+      retain_days?: number
+      at_end?: 'discard' | 'hold'
     }
   }
   /**
@@ -8961,15 +9288,26 @@ export interface WsContract {
    * objects, rows), false keeps the ciphertext, closed (no instruction, no object lane read, for anyone).
    * Either way the link is over here. Answers the row's state and what became of the copy (removed, kept;
    * missing for a row that holds none); repeated, the settled state. not_found when no such copy is held here
-   * for the caller (the core takes that as missing). opaque_vault_busy while it is being dumped.
+   * for the caller (the core takes that as missing). opaque_vault_busy while it is being dumped. With
+   * opaque_retention in both hellos (#554): retain_days is the owner's ask as it stands; a removal is kept
+   * instead when this server keeps that server's removed copies; and the answer reports what this server does
+   * with a kept copy (its discard date, or held).
    */
   'peer.opaque.end': {
-    payload: { link_uid: string; vault_uid: string; remove_copy: boolean }
-    response: { state: string; copy: 'removed' | 'kept' | 'missing' }
+    payload: { link_uid: string; vault_uid: string; remove_copy: boolean; retain_days?: number }
+    response: {
+      state: string
+      copy: 'removed' | 'kept' | 'missing'
+      keep_removed?: boolean
+      retain_days?: number
+      at_end?: 'discard' | 'hold'
+      discard_at?: number
+    }
   }
   /**
    * The core lists the manifest generations its opaque copy retains, oldest first (the last is the head),
-   * with the retention the owner stated and the one in effect there.
+   * with the retention the owner stated and the one in effect there; to its key owner, when both hellos name
+   * opaque_retention, what the holder will do with the copy once its link ends.
    */
   'peer.opaque.generations': {
     payload: { vault_uid: string }
@@ -8977,6 +9315,9 @@ export interface WsContract {
       generations: { generation: number; hash: string; size: number; parent_hash?: string }[]
       retention: number
       effective: number
+      keep_removed?: boolean
+      retain_days?: number
+      at_end?: 'discard' | 'hold'
     }
   }
   /**
@@ -9008,6 +9349,7 @@ export interface WsContract {
       retention: number
       key_fingerprint: string
       boundary: string
+      retain_days?: number
     }
     response: { link_uid: string; state: 'pending' | 'linked' | 'declined' | 'cancelled' | 'expired' | 'failed' }
   }
@@ -9031,6 +9373,7 @@ export interface WsContract {
         claimable: boolean
         kit_claimable?: boolean
         holder_key_fingerprint?: string
+        discard_at?: number
       }[]
     }
   }
@@ -9068,11 +9411,19 @@ export interface WsContract {
   /**
    * The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps the
    * smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy while it is
-   * being dumped.
+   * being dumped. retain_days (#554, to a server whose hello names opaque_retention): the days the owner asks
+   * the holder to keep the copy once its link ends (0: off), recorded on the copy; the answer then reports
+   * what the holder will do. At least one of the two.
    */
   'peer.opaque.retention': {
-    payload: { vault_uid: string; retention: number }
-    response: { retention: number; effective: number }
+    payload: { vault_uid: string; retention?: number; retain_days?: number }
+    response: {
+      retention: number
+      effective: number
+      keep_removed?: boolean
+      retain_days?: number
+      at_end?: 'discard' | 'hold'
+    }
   }
   /**
    * The key owner sends its opaque copy's claim verifier: SHA-256 of the claim token derived from the vault's
@@ -12204,6 +12555,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.opaque.orphans',
   'mirror.opaque.pending',
   'mirror.opaque.remove',
+  'mirror.opaque.retain',
+  'mirror.opaque.retain_default',
+  'mirror.opaque.retain_default.set',
   'mirror.opaque.sync',
   'mirror.pending',
   'mirror.relink.accept',
@@ -12216,6 +12570,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.relink.pending',
   'mirror.relink.plan',
   'mirror.resync',
+  'mirror.retain',
+  'mirror.retain_default',
+  'mirror.retain_default.set',
   'mirror.switch',
   'mirror.takeover',
   'mirror.versions.set',
@@ -12570,8 +12927,12 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'mirror.opaque.end': 'data.destroy',
   'mirror.opaque.offer': 'keys',
   'mirror.opaque.remove': 'data.destroy',
+  'mirror.opaque.retain': 'data.destroy',
+  'mirror.opaque.retain_default.set': 'data.destroy',
   'mirror.relink.apply': 'keys',
   'mirror.relink.approve': 'keys',
+  'mirror.retain': 'data.destroy',
+  'mirror.retain_default.set': 'data.destroy',
   'mirror.takeover': 'data.destroy',
   'peer.link.start': 'device.trust',
   'peer.pairing.approve': 'device.trust',

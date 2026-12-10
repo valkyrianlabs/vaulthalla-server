@@ -596,8 +596,9 @@ uint32_t MirrorStart::createMirrorVault(const NewMirrorVault& in) {
         }
 
         // ---- this server mirrors the vault (no grant yet: nobody has access), and the offer says so
-        txn.exec("INSERT INTO mirror_vault (vault_id, peer_id, role, term) VALUES ($1, $2, 'mirror', $3)",
-                 pqxx::params{in.vault_id, in.peer_id, static_cast<int64_t>(in.term)});
+        txn.exec("INSERT INTO mirror_vault (vault_id, peer_id, role, term, core_ask_days) VALUES ($1, $2, 'mirror', $3, "
+                 "  NULLIF($4::integer, 0))",
+                 pqxx::params{in.vault_id, in.peer_id, static_cast<int64_t>(in.term), in.core_ask_days});
         txn.exec("UPDATE mirror_offer SET state = 'installed', notify = FALSE, vault_id = $2, attempts = 0, "
                  "  last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
                  pqxx::params{in.offer_id, in.vault_id});

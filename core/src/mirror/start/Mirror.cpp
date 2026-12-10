@@ -5,6 +5,7 @@
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/Generator.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "db/query/mirror/MirrorRetention.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "db/query/vault/Key.hpp"
@@ -12,6 +13,7 @@
 #include "log/Registry.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/leave/Leave.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "ops/Error.hpp"
 #include "peer/Keys.hpp"
 #include "runtime/Deps.hpp"
@@ -33,6 +35,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <set>
 
 namespace vh::mirror::start {
@@ -272,8 +275,14 @@ Offer cancelOnMirror(const Offer& offer, const std::optional<uint32_t> actorId, 
 json offerReceived(const vh::peer::Record& from, const json& payload) {
     using namespace start_mirror_detail;
     auto o = offerFrom(from, payload);
-    if (const auto existing = Q::offerByUid(o.offer_uid, "mirror"))
-        return {{"offer_uid", requireFrom(*existing, from).offer_uid}, {"state", existing->state}};
+    // The core's retention ask (#554; only from a core whose hello names the feature): recorded with the offer, the
+    // mirror row's once the keys are installed.
+    const auto retainDays = vh::mirror::retention::askFrom(payload);
+    if (const auto existing = Q::offerByUid(o.offer_uid, "mirror")) {
+        json answer{{"offer_uid", requireFrom(*existing, from).offer_uid}, {"state", existing->state}};
+        vh::mirror::retention::addReport(answer, from.id, existing->vault_id, retainDays);
+        return answer;
+    }
 
     // An earlier start of the same vault from the same server that never got its keys gives way to this one.
     if (const auto earlier = Q::activeOffer(o.vault_uid, "mirror")) {
@@ -295,6 +304,7 @@ json offerReceived(const vh::peer::Record& from, const json& payload) {
     }
     o.notify = o.state != "pending";
     const auto stored = Q::insertOffer(o);
+    if (retainDays) vh::db::query::mirror::MirrorRetention::setOfferAsk(stored.id, retainDays);
     audit::record({.action = "mirror.offer", .outcome = audit::Outcome::Info,
                    .details = {{"peer", from.id}, {"node_id", from.node_id}, {"side", "mirror"},
                                {"core_vault_id", stored.core_vault_id}, {"files", stored.file_count},
@@ -311,7 +321,10 @@ json offerReceived(const vh::peer::Record& from, const json& payload) {
                       fmt::format("[mirror] this server accepted linked server {}'s offer of its vault {} (the link "
                                   "accepts every vault from it)", from.node_id, stored.core_vault_id));
     Service::instance()->wake();
-    return {{"offer_uid", stored.offer_uid}, {"state", stored.state}};
+    json answer{{"offer_uid", stored.offer_uid}, {"state", stored.state}};
+    // What this server will do with a mirror from that server once orphaned (its settings for it, the ask with them).
+    vh::mirror::retention::addReport(answer, from.id, std::nullopt, retainDays);
+    return answer;
 }
 
 json keysReceived(const vh::peer::Record& from, const json& payload) {
@@ -426,6 +439,7 @@ json keysReceived(const vh::peer::Record& from, const json& payload) {
     in.description = offer.description;
     in.quota = offer.quota;
     in.owner = offer.owner;
+    in.core_ask_days = vh::db::query::mirror::MirrorRetention::offer(offer.id).retain_days;
     in.mount_point = vh::crypto::id::Generator({.namespace_token = offer.name}).generate();
     const vh::vault::master::Writer writer(true);
     std::vector<uint32_t> versions;
@@ -504,8 +518,13 @@ json grantReceived(const vh::peer::Record& from, const json& payload) {
     const auto vaultId = heldFrom(uidOf(payload, "vault_uid"), from);
     // The grant of a vault that is not that server's (another core, none, this server's own): never kept.
     if (!vaultId) throw ops::NotFound("this server holds no such vault for that server");
+    const auto retainDays = vh::mirror::retention::askFrom(payload);
     applyGrant(*vaultId, roleOf(payload.contains("grant") ? payload.at("grant") : json(nullptr)), from);
-    return {{"recorded", true}};
+    // The core's retention ask, re-sent with the grant whenever it changes (#554).
+    if (retainDays) vh::mirror::retention::askReceived(*vaultId, *retainDays);
+    json answer{{"recorded", true}};
+    vh::mirror::retention::addReport(answer, from.id, vaultId, retainDays);
+    return answer;
 }
 
 json cancelReceived(const vh::peer::Record& from, const json& payload) {
@@ -531,6 +550,8 @@ json cancelReceived(const vh::peer::Record& from, const json& payload) {
     // otherwise kept, orphaned. No extra confirmation here: the trust holds until a party acts to end it.
     const bool removeAsked = payload.contains("remove_copy") && payload.at("remove_copy").is_boolean() &&
                              payload.at("remove_copy").get<bool>();
+    // The core's retention ask as it stood when it ended the mirror (#554): the copy's, before anything is decided.
+    const auto retainDays = vh::mirror::retention::askFrom(payload);
     std::optional<Offer> offer;
     if (offerUid) offer = Q::offerByUid(*offerUid, "mirror");
     if (!offer) offer = Q::activeOffer(vaultUid, "mirror");
@@ -542,11 +563,13 @@ json cancelReceived(const vh::peer::Record& from, const json& payload) {
     {
         std::scoped_lock lock(stepMutex());
         const auto row = held ? MirrorVaults::get(*held) : std::nullopt;
+        if (held && retainDays) vh::mirror::retention::askReceived(*held, *retainDays);
         if (held && row && row->role == "orphaned") {
             copy = "kept";  // told again (a retry): it stays as it was left
         } else if (held) {
             const bool finished = firstCopyFinished(*held);
-            const bool keepSet = Q::keepVaults(from.id).enabled;
+            // This mirror's own keep_removed, else this link's (peer.keep_vaults; #554).
+            const bool keepSet = vh::mirror::retention::keepsRemoved(*held, from.id);
             if (!finished || (removeAsked && !keepSet)) {
                 removeCopy(*held);
                 copy = "removed";
@@ -573,7 +596,19 @@ json cancelReceived(const vh::peer::Record& from, const json& payload) {
                                                 : std::string()),
                   spdlog::level::warn);
     Service::instance()->wake();
-    return {{"cancelled", true}, {"copy", copy}};
+    json answer{{"cancelled", true}, {"copy", copy}};
+    // What this server does with a copy it kept: the policy, and its discard date (absent: held) (#554).
+    vh::mirror::retention::addReport(answer, from.id, copy == "kept" ? held : std::nullopt, retainDays, true);
+    return answer;
+}
+
+bool removeOrphanedIf(const uint32_t vaultId, const std::function<bool()>& stillDue) {
+    std::scoped_lock lock(stepMutex());
+    const auto row = vh::db::query::mirror::MirrorVaults::get(vaultId);
+    if (!row || row->role != "orphaned") return false;
+    if (stillDue && !stillDue()) return false;
+    removeCopy(vaultId);
+    return true;
 }
 
 bool awaitingBegin(const uint32_t vaultId) {
@@ -595,10 +630,8 @@ bool firstCopyFinished(const uint32_t vaultId) {
 void removeOrphaned(const uint32_t vaultId, const std::optional<uint32_t> actorId, const std::string& actorName) {
     const auto row = vh::db::query::mirror::MirrorVaults::get(vaultId);
     if (!row || row->role != "orphaned") throw ops::Conflict("vault " + std::to_string(vaultId) + " is not an orphaned copy");
-    {
-        std::scoped_lock lock(stepMutex());
-        removeCopy(vaultId);
-    }
+    if (!removeOrphanedIf(vaultId, {}))
+        throw ops::Conflict("vault " + std::to_string(vaultId) + " is not an orphaned copy any more");
     audit::record({.action = "mirror.remove", .actor_id = actorId, .actor = actorName, .vault_id = vaultId,
                    .details = {{"peer", row->peer_id}, {"side", "mirror"}, {"role", "orphaned"}}},
                   fmt::format("[mirror] {} removed vault {}, an orphaned copy of linked server {}'s vault, with its keys",

@@ -773,7 +773,8 @@ incomplete). Report `opaque.kept {state linked|pending|not_kept, link, link_uid,
 
 Product owner's decisions, 2026-12-09 (#554 comment "orphaned copies, claiming and retention", and in the session:
 "specify at both device pair and per vault mirror level"). Built 2026-12-09 for opaque copies; keyed mirrors (part 2 of
-the brief) are not built here (see "Not built").
+the brief) are `architecture.md` "Keyed mirror retention" (migration 198), sharing `mirror/RetentionRule.hpp` and this
+side's flag and report parsing.
 - **Settings.** Per linked server: `opaque_peer_retention` (one row per peer, written only once a super admin sets
   something; `db::query::mirror::OpaqueRetention`): `ask_days` (as key owner; NULL off), `keep_removed` (as holder;
   false), `own_days` (as holder; NULL none, 0 a zero-length period), `at_end` (as holder; `hold`). Per copy: core
@@ -866,9 +867,7 @@ fenced the uid (now `rebind::InFlight`).
 ## Not built (later slices of #554)
 
 Adoption after a re-pair (decided 2026-12-09: not built). Keeping a copy after a salvage or of an older generation
-(refused: offer the vault afresh). Triggering a claim in place from a linked server (outcome 1 remotely; above). Retention of
-keyed (standard) mirrors' orphaned copies (part 2 of the retention brief: the mirror node's own days and end choice, the
-core's ask travelling with `peer.mirror.offer`) is not built; opaque copies' retention is ("How long a copy is kept"). Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
+(refused: offer the vault afresh). Triggering a claim in place from a linked server (outcome 1 remotely; above). Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
 `vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
 guide.
 

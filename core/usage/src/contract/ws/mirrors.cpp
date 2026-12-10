@@ -114,7 +114,55 @@ std::vector<WsField> mcMirroredFields() {
             boolean("link_up").desc("The link to the row's linked server is up now."),
             integer("confirmed_at").nullable().desc("When the last position was acknowledged (core: by its mirror; "
                                                     "mirror: to its core)."),
-            object("settings", "MirrorSettings").nullable().desc("null without a linked server.")};
+            object("settings", "MirrorSettings").nullable().desc("null without a linked server."),
+            object("retain", "MirrorRetention").nullable().desc(
+                "#554: how long the copy is kept once orphaned (the core's ask and what the mirror node reported, or "
+                "this node's policy); null when there is nothing to show.")};
+}
+
+// What the mirror node reports it will do with a copy once orphaned (#554 retention; mirror/retention/Retention.hpp), in
+// answers to the core, only between servers whose hello names mirror_retention.
+std::vector<WsField> mcReport(std::vector<WsField> fields) {
+    fields.push_back(boolean("keep_removed").opt().desc("The node keeps the copy, orphaned, when its core asks to "
+                                                        "remove it."));
+    fields.push_back(uinteger("retain_days").opt().max(36500).desc(
+        "The retention in days the node applies once the copy is orphaned (the longer of the core's ask and its own); "
+        "absent: none, the copy is kept until someone detaches, relinks or removes it."));
+    fields.push_back(str("at_end").opt().oneOf({"discard", "hold"}).desc(
+        "What happens when that retention ends: discard, or hold (kept orphaned with no deadline)."));
+    return fields;
+}
+
+WsField mcAsk(const char* what) {
+    return uinteger("retain_days").opt().max(36500).desc(
+        std::string("The days the core asks the receiver to keep its copy once orphaned (0: off), ") + what +
+        "; only to a server whose hello names mirror_retention.");
+}
+
+// The members of mirror.retain and .retain_default.set: what a person changes (absent: left as it is).
+std::vector<WsField> mcRetainFields() {
+    return {anyOf("ask_days", {"integer", "string"})
+                .opt()
+                .alternatives({alt({"integer"}).desc("Days, 1 to 36500 (0: off)."),
+                               alt({"string"}).desc("off, or default (a mirror: its linked server's ask).")})
+                .gen(gen::oneOf({"30", "off", "default"}))
+                .desc("As core: the days the server holding the mirror is asked to keep it once orphaned."),
+            anyOf("keep_removed", {"boolean", "string"})
+                .opt()
+                .alternatives({alt({"boolean"}).desc("Keep (true) or follow (false) the core's removal."),
+                               alt({"string"}).desc("default (a mirror: its linked server's setting; a server: off).")})
+                .gen(gen::boolean())
+                .desc("As mirror node: keep a mirror its core asks to remove, orphaned, with its retention clock."),
+            anyOf("days", {"integer", "string"})
+                .opt()
+                .alternatives({alt({"integer"}).desc("Days, 0 to 36500 (0: a zero-length period)."),
+                               alt({"string"}).desc("none (the core's ask decides), or default.")})
+                .gen(gen::oneOf({"30", "none", "default"}))
+                .desc("As mirror node: this server's own retention in days; the longer of it and the core's ask "
+                      "applies."),
+            str("at_end").opt().oneOf({"discard", "hold", "default"}).gen(gen::oneOf({"hold", "default"})).desc(
+                "As mirror node: when the retention ends, discard the orphaned copy or hold it with no deadline (the "
+                "default).")};
 }
 
 WsField mcVaultIdField() { return vaultId(); }
@@ -240,6 +288,62 @@ std::vector<WsCommandUsage> mirrorCommands() {
         .payload = {str("peer").gen(gen::ref("peer", {"id"})), boolean("enabled").gen(gen::boolean())},
         .response = {object("peer", "", {uinteger("id"), str("node_id"), str("name")}), boolean("enabled"),
                      integer("set_by").nullable(), integer("set_at").nullable()},
+        .refusal_codes = mcMirrorRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // How long an orphaned mirror is kept (#554; mirror/retention/Retention.hpp).
+    out.push_back({
+        .command = "mirror.retain",
+        .description = "#554: how long one vault's mirror is kept once orphaned. On the core only ask_days (the days "
+                       "the server holding the mirror is asked to keep it; default: that server's ask from "
+                       "mirror.retain_default.set; sent with the next grant), once the mirror has begun (invalid before: "
+                       "the linked server's ask applies until then). On the server that holds the copy only its own "
+                       "policy, each overriding the linked server's: keep_removed (keep it, orphaned, when its core asks "
+                       "to remove it), days (its own retention; the longer of it and the core's ask applies, counted from "
+                       "when the copy was orphaned) and at_end (discard, or hold with no deadline). With nothing set "
+                       "nothing changes: removals follow keep_removed as before and an orphaned copy stays until someone "
+                       "detaches, relinks or removes it. Answers the vault as mirror.get shows it, whose retain shows the "
+                       "ask and the node's report (core) or the policy and discard date (mirror node). Super admins, a "
+                       "person; turning at_end to discard on the mirror node asks the data-destroy step-up in the "
+                       "console, bound to the vault (mirror.retain:<vault>).",
+        .payload = [] {
+            auto f = mcRetainFields();
+            f.insert(f.begin(), mcVaultIdField());
+            return f;
+        }(),
+        .response = {object("vault", "", mcMirroredFields())},
+        .refusal_codes = mcMirrorRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.retain_default",
+        .description = "#554: this server's keyed mirror retention settings for one linked server: what it asks that "
+                       "server to keep its orphaned mirrors for (ask_days) and, for the mirrors it holds for that "
+                       "server, whether it keeps those that server asks to remove (keep_removed: mirror.keep_removed.set), "
+                       "its own retention (own_days) and what happens at its end (at_end). Defaults when nothing was "
+                       "set: no ask, removals followed, no own retention, hold. Super admins, a person.",
+        .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
+        .response = {object("settings", "MirrorServerRetention")},
+        .refusal_codes = mcMirrorRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.retain_default.set",
+        .description = "#554: change this server's keyed mirror retention settings for one linked server (the default "
+                       "for each mirror, which a mirror's own setting overrides: mirror.retain); absent members are left "
+                       "as they are, default restores one; keep_removed is the same setting as mirror.keep_removed.set. "
+                       "The ask reaches that server's mirrors with their next grant. Audited mirror.retention.server. "
+                       "Super admins, a person; turning at_end to discard asks the data-destroy step-up in the console, "
+                       "bound to the linked server (mirror.retain_default:<peer id>).",
+        .payload = [] {
+            auto f = mcRetainFields();
+            f.insert(f.begin(), str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server."));
+            return f;
+        }(),
+        .response = {object("settings", "MirrorServerRetention")},
         .refusal_codes = mcMirrorRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -445,15 +549,18 @@ std::vector<WsCommandUsage> mirrorCommands() {
                        "name, description, quota, size, file count, history (false), its owner (home node, id there, "
                        "name) and the role it proposes. The receiver stores it (pending, or accepted when its link "
                        "accepts every vault from the sender, or declined at once with a reason) and answers its state; "
-                       "the decision follows as peer.mirror.answer.",
+                       "the decision follows as peer.mirror.answer. With mirror_retention in both hellos (#554): "
+                       "retain_days is the core's ask, recorded with the offer, and the answer reports what the receiver "
+                       "will do with a mirror from that server once orphaned (its settings for it).",
         .auth = "peer",
         .payload = mcGenerated("peer.mirror.offer", {str("offer_uid"), str("vault_uid"), uinteger("core_vault_id"), str("root_uid"), uinteger("term"),
                     str("name"), str("description").opt(), uinteger("quota"), uinteger("size_bytes"),
                     uinteger("file_count"), boolean("history"),
                     object("owner", "", {str("node"), uinteger("id"), str("name").opt()}),
-                    mcRoleObject("role", "The proposed role; null: none."), integer("expires_at").opt()}),
-        .response = {str("offer_uid"), str("state").oneOf({"pending", "accepted", "declined", "installed", "started",
-                                                           "cancelled", "expired", "failed"})},
+                    mcRoleObject("role", "The proposed role; null: none."), integer("expires_at").opt(),
+                    mcAsk("the linked server's ask (a mirror has no own ask before it begins)")}),
+        .response = mcReport({str("offer_uid"), str("state").oneOf({"pending", "accepted", "declined", "installed",
+                                                                    "started", "cancelled", "expired", "failed"})}),
         .refusal_codes = mcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -509,10 +616,13 @@ std::vector<WsCommandUsage> mirrorCommands() {
         .command = "peer.mirror.grant",
         .description = "What the core grants the mirror server for a vault now (its role's name and actual "
                        "permissions; null: nothing). Sent at begin, on every link-up and whenever it changes. Kept only "
-                       "for a vault the sender is the core of (else not_found).",
+                       "for a vault the sender is the core of (else not_found). With mirror_retention in both hellos "
+                       "(#554): retain_days is the core's ask (the grant is re-sent when it changes), recorded on the "
+                       "mirror, and the answer reports what the mirror node will do with the copy once orphaned.",
         .auth = "peer",
-        .payload = mcGenerated("peer.mirror.grant", {str("vault_uid"), mcRoleObject("grant", "null: the core grants nothing now.")}),
-        .response = {boolean("recorded")},
+        .payload = mcGenerated("peer.mirror.grant", {str("vault_uid"), mcRoleObject("grant", "null: the core grants nothing now."),
+                                                      mcAsk("as it stands now")}),
+        .response = mcReport({boolean("recorded")}),
         .refusal_codes = mcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -522,14 +632,24 @@ std::vector<WsCommandUsage> mirrorCommands() {
         .description = "Either side cancels a start, or the core ends a mirror (remove_copy: it asks the mirror to "
                        "remove its copy). The core drops its core row and log. The mirror removes a copy whose first "
                        "copy isn't finished; a finished one it removes when asked and its keep setting is off, and "
-                       "otherwise keeps orphaned (read-only, the last grant kept). Answers what it did.",
+                       "otherwise keeps orphaned (read-only, the last grant kept). Answers what it did. With "
+                       "mirror_retention in both hellos (#554): retain_days is the core's ask as it stood when it ended "
+                       "the mirror, recorded on the copy first; the keep setting is the mirror's own keep_removed, else "
+                       "the link's; and the answer reports what the mirror node does with a kept copy (its discard date, "
+                       "or held).",
         .auth = "peer",
         .payload = mcGenerated("peer.mirror.cancel", {str("offer_uid").opt().nullable(), str("vault_uid"), str("reason").opt(),
-                                                       boolean("remove_copy").opt()}),
-        .response = {boolean("cancelled"),
-                     str("copy").oneOf({"removed", "kept", "none"}).desc(
-                         "What the mirror did with its copy: removed (the first copy wasn't finished, or removal was "
-                         "asked and its link keeps nothing), kept (orphaned), or none (it held none).")},
+                                                       boolean("remove_copy").opt(), mcAsk("as it stood at the end")}),
+        .response = [] {
+            auto f = mcReport({boolean("cancelled"),
+                               str("copy").oneOf({"removed", "kept", "none"}).desc(
+                                   "What the mirror did with its copy: removed (the first copy wasn't finished, or "
+                                   "removal was asked and it keeps nothing), kept (orphaned), or none (it held none).")});
+            f.push_back(uinteger("discard_at").opt().desc(
+                "A kept copy's end of retention, when the mirror node removes it (epoch seconds); absent with the "
+                "report: held with no deadline."));
+            return f;
+        }(),
         .refusal_codes = mcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });

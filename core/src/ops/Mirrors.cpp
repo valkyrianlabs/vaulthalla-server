@@ -16,6 +16,7 @@
 #include "mirror/follow/Follower.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "mirror/versions/Versions.hpp"
 #include "mirror/resync/Resync.hpp"
 #include "mirror/start/Start.hpp"
@@ -350,6 +351,43 @@ db::query::mirror::AcceptVaults setKeepRemoved(const Actor& actor, const std::st
     return Q::keepVaults(peer.id);
 }
 
+Mirrored retain(const Actor& actor, const uint32_t vaultId, const vh::mirror::retention::Change& change) {
+    using namespace ops_mirrors_detail;
+    requireSuperAdmin(actor, "set how long a vault's mirror is kept once orphaned");
+    (void)liveVault(vaultId);
+    // An orphaned copy that goes when its retention ends is data destroyed later: the data-destroy step-up, bound to the
+    // vault (only on the server that holds the copy: the core's ask destroys nothing there by itself).
+    if (change.at_end && *change.at_end == std::optional<std::string>("discard") &&
+        vh::db::query::mirror::MirrorRetention::copy(vaultId))
+        auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.retain:" + std::to_string(vaultId));
+    vh::mirror::retention::setForMirror(vaultId, change, actor->id, actor->name());
+    return get(actor, vaultId);
+}
+
+db::query::mirror::MirrorPeerRetention retainDefault(const Actor& actor, const std::string& peerRef) {
+    using namespace ops_mirrors_detail;
+    requireSuperAdmin(actor, "see how long a linked server's orphaned mirrors are kept");
+    return db::query::mirror::MirrorRetention::peer(peers::resolveRef(peerRef).id);
+}
+
+db::query::mirror::MirrorPeerRetention setRetainDefault(const Actor& actor, const std::string& peerRef,
+                                                        const vh::mirror::retention::Change& change) {
+    using namespace ops_mirrors_detail;
+    requireSuperAdmin(actor, "set how long a linked server's orphaned mirrors are kept");
+    const auto peer = peers::resolveRef(peerRef);
+    if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
+    if (change.at_end && *change.at_end == std::optional<std::string>("discard"))
+        auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.retain_default:" + std::to_string(peer.id));
+    return vh::mirror::retention::setForServer(peer.id, change, actor->id, actor->name());
+}
+
+nlohmann::json toJson(const db::query::mirror::MirrorPeerRetention& settings, const vh::peer::Record& peer) {
+    auto j = vh::mirror::retention::serverJson(settings);
+    j.erase("peer_id");
+    j["peer"] = {{"id", peer.id}, {"node_id", peer.node_id}, {"name", peer.name}};
+    return j;
+}
+
 db::query::mirror::AcceptVaults mirrorAll(const Actor& actor, const std::string& peerRef) {
     using namespace ops_mirrors_detail;
     requireSuperAdmin(actor, "see which linked servers this server mirrors every vault to");
@@ -508,6 +546,8 @@ nlohmann::json toJson(const Mirrored& m) {
     // is due and what it does to the copy, or null.
     j["deleting"] = m.row ? vh::mirror::leave::deletionOf(m.vault_id) : nlohmann::json(nullptr);
     j["stop_reason"] = m.row && m.row->stop_reason ? nlohmann::json(*m.row->stop_reason) : nlohmann::json(nullptr);
+    // #554: how long the copy is kept once orphaned (the core's ask and the node's report, or this node's policy).
+    j["retain"] = vh::mirror::retention::mirroredJson(m.vault_id, m.role, m.start);
     // What the console shows beside the row: pending changes, the first copy, the link, the last acknowledgement, the
     // settings.
     const auto status = toJson(statusOf(m));

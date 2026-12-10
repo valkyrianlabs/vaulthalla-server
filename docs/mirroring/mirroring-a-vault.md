@@ -84,7 +84,7 @@ These settings are per linked server and off by default.
 | --- | --- | --- |
 | `vh mirror mirror-all <server> on` | Core | Offer that server every vault not mirrored yet, and each new vault as it is created. An offer it declined, or that ended, is not made again until the setting is turned off and on. A vault the checks refuse is tried again later. |
 | `vh mirror accept-all <server> on` | Mirror | Accept every vault that server offers, without asking. With the core's `mirror-all` on too, mirroring needs nobody on either side. |
-| `vh mirror keep-removed <server> on` | Mirror | When that server ends a mirror and asks to remove the copy, keep it here as an orphaned copy instead. |
+| `vh mirror keep-removed <server> on` | Mirror | When that server ends a mirror and asks to remove the copy, keep it here as an orphaned copy instead. The same setting as `vh mirror retain-default <server> --keep-removed on` (see [How Long An Orphaned Mirror Is Kept](#how-long-an-orphaned-mirror-is-kept)). |
 | `vh mirror versions <vault> on` | Mirror | Keep versions of what the core replaces or deletes (see below). |
 
 Turn any of them off with `off` in place of `on`. The console has them under **Mirrored vaults › Per linked server ›
@@ -205,5 +205,68 @@ A copy held for another server is never deleted as a vault: detach it, or remove
 | On the mirror, a live copy | `vh mirror detach <vault>` | Leaves the mirror with the files as a vault of this server. See [Detach](/mirroring/states-and-recovery#leave-with-the-files-detach). |
 
 A live mirror is left from the mirror's side with `vh mirror detach`, never `cancel`.
+
+## How Long An Orphaned Mirror Is Kept
+
+An orphaned copy stays on the mirror until someone detaches, relinks or removes it. Each server can say more than that,
+for its own part, per linked server and per mirror:
+
+::docs-table[Who sets what about an orphaned mirror]{kind="generic"}
+| Setting | Set on | Default | What it does |
+| --- | --- | --- | --- |
+| Ask (`--ask <days>`) | The core | Off | Asks the mirror to keep its copy that many days once it is orphaned. It goes with the offer, again whenever it changes, and with the cancel. |
+| Keep removed mirrors (`--keep-removed on`) | The mirror | Off | Keeps a mirror its core asks to remove (`--remove-copy`, or the purge of a vault deleted with `--mirror-copy remove`) as an orphaned copy instead. Per linked server this is `vh mirror keep-removed`. |
+| Own retention (`--days <days>`) | The mirror | None | Its own number of days. It can only lengthen what is asked: the longer of the two applies. |
+| At the end (`--at-end discard` or `hold`) | The mirror | Hold | When the days run out, remove the orphaned copy with its keys, or hold it with no deadline. |
+
+The days count from when the copy was orphaned: when the core ended the mirror and the mirror kept it, when the two
+servers were unlinked, or when the vault's purge left it there. An orphaned copy gets a removal date only when a number
+of days applies and the mirror says discard; otherwise it is held. With every setting at its default nothing changes
+from before: a removal follows `keep-removed`, and an orphaned copy stays until someone acts.
+
+Per linked server, on either server (each sees only its own part):
+
+```bash
+vh mirror retain-default <server>                                  # show
+vh mirror retain-default <server> --ask 30                         # on the core
+vh mirror retain-default <server> --keep-removed on --days 60 --at-end discard   # on the mirror
+```
+
+Per mirror, by its vault's number on that server, which overrides the linked server's setting (`default` goes back to
+it):
+
+```bash
+vh mirror retain <vault>                                           # show
+vh mirror retain <vault> --ask 90                                  # on the core, once the mirror has begun
+vh mirror retain <vault> --at-end hold                             # on the mirror
+```
+
+The core sets only its ask and the mirror only what it does: each refuses the other's options. Until a mirror has begun
+(its first copy started), the core's ask is the linked server's. Turning a mirror (or a linked server's mirrors) to
+discard is a decision to delete it later: in the web console it asks you to confirm it's you. Changes are recorded in the
+audit trail. Super admins only.
+
+Taking an orphaned copy over stays a person's decision: `vh mirror detach <vault>` makes it this server's own vault
+(it needs an owner here, and the re-key pass is recommended afterwards). Nothing does it automatically.
+
+### What each server sees
+
+- **The core** shows, in `vh mirror info` and `vh mirror retain`, its ask for the mirror and where it comes from, whether
+  the mirror has acknowledged it, and what the mirror reports it will do: whether it keeps a mirror it is asked to
+  remove, how many days it keeps an orphaned copy, and whether it then removes or holds it. The report comes with the
+  offer's answer and every change of the ask. Once the mirror ends there and the copy is kept, it shows the date the
+  mirror will remove it, or that the mirror holds it.
+- **The mirror** shows the core's ask, its own policy for the mirror and where each part comes from (this mirror's own
+  setting, the linked server's, or the default), and for an orphaned copy its removal date or that it is held.
+
+Both servers must run a release that has this; with an older one on the other end, nothing is asked and nothing is
+reported, and the mirror's own settings still apply.
+
+### Removal at the end
+
+The mirror checks every minute, and at start-up, for orphaned copies past their date, and removes one with its keys as
+`vh mirror cancel` would. Never a mirror that is not orphaned, and never while a relink, a detach, a copy of it
+(`vh mirror detach --copy`), a start or a planned switch of it is open: it is tried again later. Each removal is recorded
+in the audit trail (`mirror.copy.discard`) with the vault's number, the days and the dates.
 
 Related reference: [vh mirror](/cli/mirror), [vh vault delete](/cli/vault).

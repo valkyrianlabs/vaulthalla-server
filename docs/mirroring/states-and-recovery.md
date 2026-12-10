@@ -167,6 +167,12 @@ vh mirror cancel <vault>                 # remove it and its keys from this serv
 vh mirror relink <vault> --with <server> # mirror it again with the server that holds it too
 ```
 
+How long it is kept is the two servers' settings: the core may ask for a number of days, and the mirror may add its own
+and choose to remove the copy or hold it when they run out. By default it is held with no deadline. `vh mirror info
+<vault>` shows the removal date or that it is held. See
+[How Long An Orphaned Mirror Is Kept](/mirroring/mirroring-a-vault#how-long-an-orphaned-mirror-is-kept). Taking it over
+is always `vh mirror detach`, a person's decision.
+
 ## Leave With The Files (Detach)
 
 The server holding a copy can always walk away with it as an ordinary vault of its own, whatever state the copy is in

@@ -1098,6 +1098,10 @@ export interface WebSocketCommandMap {
   'mirror.get': WsContract['mirror.get']
   'mirror.accept_all.set': WsContract['mirror.accept_all.set']
   'mirror.keep_removed.set': WsContract['mirror.keep_removed.set']
+  // How long an orphaned mirror is kept (#554 retention): per mirror, and per linked server (CLI-first).
+  'mirror.retain': WsContract['mirror.retain']
+  'mirror.retain_default': WsContract['mirror.retain_default']
+  'mirror.retain_default.set': WsContract['mirror.retain_default.set']
   // On the core: offer every vault (new ones included) to a linked server (super admins; keys step-up to turn on).
   'mirror.mirror_all.set': WsContract['mirror.mirror_all.set']
   // Changes made here that the core refused: held changes and conflict copies (super admins).

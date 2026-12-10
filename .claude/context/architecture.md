@@ -869,7 +869,8 @@ the log are piece B. Full text: mirror.md "As built: starting a mirror".
 - **Ending** (owner's rule, 2026-11-26; mirror.md "Ending a mirror from the core, and deleting"): the core's cancel
   drops its core row and log at once and sends `peer.mirror.cancel {remove_copy}` (queued while the link is down);
   the mirror removes an unfinished copy (`firstCopyFinished`, rewired to piece B's flag at the merge), removes a
-  finished one when asked and `peer.keep_vaults` is off, else `MirrorVaults::orphan` (offer state orphaned); its
+  finished one when asked and its keep-removed (the mirror's own, else `peer.keep_vaults`; #554 retention below) is off,
+  else `MirrorVaults::orphan` (offer state orphaned, `orphaned_at` set); its
   answer's `copy` is stored as the core offer's `copy_outcome`. The mirror's own cancel removes an uncompleted start,
   refuses a live one (`mirror_detach_required`), removes an orphaned copy (data.destroy, audited mirror.remove).
   `reconcileUnlinked` (every pass): an unlinked server's queued notices dropped, its copies orphaned, its core rows
@@ -883,6 +884,53 @@ the log are piece B. Full text: mirror.md "As built: starting a mirror".
   Test instances only: `VH_TEST_FAULT_DIR/mirror-copy-hold` and `mirror-contents-hold` (the drill's holds).
 - Tests: `MirrorStartDbTest.*` (`test_mirror_start_db.cpp`); Tier B `vhh drill peers` steps 7 (a whole mirror) and 8
   (ending it).
+
+### Keyed mirror retention (`mirror/retention/`, `db::query::mirror::MirrorRetention`, migration 198; #554)
+
+How long an orphaned keyed mirror is kept: the keyed half of the retention brief, opaque copies' being
+`opaque-mirror.md` "How long a copy is kept". Both follow `mirror/RetentionRule.hpp` (period = the longer of the ask and
+the holder's own days; a date only when the clock started, a period applies and at_end is discard), and the keyed side
+reuses the opaque side's flag parsing (`Change`, `daysFrom`, `keepFrom`, `atEndFrom`, `changeFrom`) and report parsing
+(`reportFrom`). Product owner's decisions, 2026-12-09 (#554 "orphaned copies, claiming and retention").
+- **Settings.** Per linked server: `mirror_peer_retention` (row only once set): `ask_days` (as core; NULL off),
+  `own_days` (as mirror node; NULL none, 0 a zero-length period), `at_end` (`hold`); keep-removed stays
+  `peer.keep_vaults` (`vh mirror keep-removed` = `retain-default --keep-removed`; `MirrorRetention::setPeer` writes it only
+  when it changes, its source is "server" once `keep_vaults_set_at` is set). Per mirror, on the vault's `mirror_vault`
+  row: core row `ask_days` + `ask_override` (settable once the core row exists: before the begin the linked server's ask
+  applies, `Invalid` otherwise), `ask_told`, `holder_*` (the node's last report); mirror/orphaned row `core_ask_days`
+  (received), overrides `keep_removed`, `own_days` + `own_days_override`, `at_end`, and `orphaned_at` (set by
+  `MirrorVaults::orphan`, so on every orphaning path: the core's cancel, `reconcileUnlinked`, the purge with the copy
+  left, `detachedReceived` during a switch; rows orphaned before 198 count from the upgrade). `mirror_offer`:
+  `retain_days` (core: what the offer carried, then the ask at the end that `cancelOnCore` snapshots before dropping
+  the core row; mirror: the ask received, copied into the new row by `createMirrorVault`), core `holder_*` and
+  `copy_discard_at` (the node's answer to the offer and to the cancel).
+- **The policy** (`retention::resolve`, pure; `policyOf(vault)`): each part mirror > server > default with its source;
+  `keepsRemoved(vault, peer)` replaces `keepVaults(peer)` in `cancelReceived` and `deletingReceived`.
+- **The wire** (hello feature `mirror_retention`, `peer::kFeatureMirrorRetention`; `retention::supported` reads the
+  link's hello, `setSupportedForTesting` in tests; neither member sent or answered without it): `retain_days` (0..36500,
+  0 off) on `peer.mirror.offer` (the linked server's ask, recorded on the offer when told), `peer.mirror.grant` (the ask
+  in the grant's fingerprint, so `syncGrants` re-sends the grant when either changes; at the begin the fingerprint and
+  `ask_told` take the offer's told ask, so nothing extra is sent with defaults) and `peer.mirror.cancel` (the snapshot).
+  The node's report (`keep_removed`, `retain_days` absent = none, `at_end`; `retention::addReport`) answers all three,
+  the cancel's with `discard_at` for a kept copy with a date. The core records it (`recordTold` on the core row,
+  `recordOfferReport` on the offer).
+- **The sweeper** (`retention::sweep(now)`; `sweepIfDue()` from `start::Service::tick` right after the opaque offers'
+  tick, at most once a minute, the first tick included): each orphaned row whose date is at or before `now`, skipped
+  (`waiting`) while `MirrorRetention::busy` (an open relink, a running `mirror_copy` job, an open offer of its uid, an
+  open switch); removed through `start::removeOrphanedIf` (the removal `removeOrphaned` uses: under `stepMutex()`, still
+  orphaned, still due and idle re-checked under the lock; detach and relink's steps take the same lock, and
+  `mirror::copy::start` now inserts its job under it too). Audited `mirror.copy.discard` (vault, peer,
+  `retention_expired`, days, ask, own days, at_end, orphaned_at, discard_at). Never a mirror that is not orphaned.
+- **Surfaces.** `ops::mirrors::retain(actor, vault, Change)` (answers `get`), `retainDefault`/`setRetainDefault`: super
+  admins, a person; data.destroy step-up only when at_end turns to discard on the node (`mirror.retain:<vault>`,
+  `mirror.retain_default:<peer id>`). Audited `mirror.retention.mirror`, `mirror.retention.server`. ws `mirror.retain
+  {vault_id, ask_days?, keep_removed?, days?, at_end?}`, `mirror.retain_default {peer}`, `mirror.retain_default.set`;
+  CLI `vh mirror retain <vault> [--ask|--keep-removed|--days|--at-end]`, `vh mirror retain-default <server> [...]`.
+  Visibility: `retain` on every mirror.get/list row (`retention::mirroredJson`, model `MirrorRetention`: core view with
+  ask, source mirror|server|default|at_end, told, holder, discard_at/held for a mirror ended with its copy kept; node view
+  with `MirrorCopyPolicy`), and the CLI's `mirror info`/`retain` text. No console work (the generated contract only).
+- Tests: `MirrorRetentionDbTest.*` (`test_mirror_retention_db.cpp`), the contract models in `models_vaults.cpp`,
+  `SqlDeployerHistoryDb.MirrorRetentionMigration198*`.
 
 ### Leaving a mirror (`mirror/leave/`, `mirror/versions/`, `ops::mirrors` in `ops/MirrorLeave.*`, migration 167)
 

@@ -1070,6 +1070,44 @@ def _ending_rule(a: Node, b: Node, faults_b: Path, node_a: str, node_b: str, rep
     b.vh("mirror", "cancel", str(bv2))
     b.vh("mirror", "keep-removed", node_a, "off")
 
+    # 8b, retention (#554, mirror/retention/Retention.hpp): A's ask reaches B with the offer and with a change, B reports
+    # back, B's own policy for this mirror keeps it when A asks removal, A sees the date, and B's sweeper removes it.
+    a.vh("mirror", "retain-default", node_b, "--ask", "30")
+    v5, bv5, uid5 = mirrored("retained")
+    _wait("B holding A's ask", lambda: _sql(b, f"SELECT core_ask_days FROM mirror_vault WHERE vault_id = {bv5}") == "30"
+          or None, timeout=60)
+    told5 = _wait("A told B's report", lambda: (lambda r: r if r and r.get("told") and r.get("holder") else None)(
+        _mirror_info(a, v5).get("retain")), timeout=60)
+    report.check("8b: A's ask (30 days, its linked server's) reaches B with the offer; B reports keep_removed off, 30 "
+                 "days, hold",
+                 told5.get("ask_days") == 30 and told5.get("ask_source") == "server"
+                 and told5["holder"].get("days") == 30 and told5["holder"].get("at_end") == "hold"
+                 and not told5["holder"].get("keep_removed"), json.dumps(told5)[:300])
+    b.vh("mirror", "retain", str(bv5), "--keep-removed", "on", "--days", "0", "--at-end", "discard")
+    a.vh("mirror", "retain", str(v5), "--ask", "off")
+    _wait("B holding A's changed ask (off)", lambda: _sql(b, "SELECT coalesce(core_ask_days::text, 'off') FROM "
+                                                             f"mirror_vault WHERE vault_id = {bv5}") == "off" or None,
+          timeout=60)
+    node_b_view = (_mirror_info(b, bv5).get("retain") or {}).get("policy") or {}
+    report.check("8b: B shows its own policy for the mirror (keep removed, 0 days, discard; each from the mirror)",
+                 node_b_view.get("keep_removed") is True and node_b_view.get("own_days") == 0
+                 and node_b_view.get("at_end") == "discard"
+                 and (node_b_view.get("sources") or {}).get("at_end") == "mirror", json.dumps(node_b_view)[:300])
+    a.vh("mirror", "cancel", str(v5), "--remove-copy")
+    ended5 = _wait("A told B's date", lambda: (lambda r: r if r and r.get("discard_at") else None)(
+        _mirror_info(a, v5).get("retain")), timeout=60)
+    report.check("8b: A's --remove-copy is kept by B's own keep_removed, and A shows the date B gave",
+                 told(v5) == "kept" and isinstance(ended5.get("discard_at"), int), json.dumps(ended5)[:300])
+    _wait("B's sweeper removing the orphaned copy", lambda: _sql(b, f"SELECT count(*) FROM vault WHERE uid = '{uid5}'")
+          == "0" or None, timeout=120)
+    audited = _wait("B's mirror.copy.discard audit", lambda: _sql(
+        b, f"SELECT count(*) FROM audit_event WHERE action = 'mirror.copy.discard' AND vault_id = {bv5}") == "1" or None,
+        timeout=60)
+    report.check("8b: B's retention sweeper removes the orphaned copy past its date with its keys, audited "
+                 "mirror.copy.discard",
+                 bool(audited) and _sql(b, f"SELECT count(*) FROM vault_keys WHERE vault_id = {bv5}") == "0")
+    a.vh("mirror", "retain-default", node_b, "--ask", "off")
+
     v3, bv3, uid3 = mirrored("removed")
     a.vh("mirror", "cancel", str(v3), "--remove-copy")
     _wait("B's copy removed", lambda: _sql(b, f"SELECT count(*) FROM vault WHERE uid = '{uid3}'") == "0" or None, timeout=60)

@@ -18,6 +18,7 @@
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
+#include "mirror/start/Start.hpp"
 #include "ops/Error.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
@@ -34,6 +35,8 @@
 #include <cerrno>
 #include <filesystem>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <system_error>
@@ -296,9 +299,17 @@ Job start(const Request& request, const std::optional<uint32_t> actorId, const s
                                        "sealed bytes and the reserve", p.quota, p.sealed_bytes));
 
     const uint64_t entries = p.entries.empty() ? 0 : p.entries.size() - 1;   // the root is the new vault's own
-    auto job = mq::MirrorCopies::insert({.source_vault_id = request.source_vault_id, .name = name,
-                                         .owner_id = request.owner_id, .requested_by = actorId,
-                                         .entries_total = entries, .bytes_total = p.bytes, .skipped = p.skipped});
+    std::optional<Job> inserted;
+    {
+        // Under the start's lock: the retention sweeper (mirror/retention/Retention.hpp) never removes an orphaned copy
+        // a copy job has started reading, and a job never starts on one it is removing.
+        std::scoped_lock step(vh::mirror::start::stepMutex());
+        requireHeld(request.source_vault_id);
+        inserted = mq::MirrorCopies::insert({.source_vault_id = request.source_vault_id, .name = name,
+                                             .owner_id = request.owner_id, .requested_by = actorId,
+                                             .entries_total = entries, .bytes_total = p.bytes, .skipped = p.skipped});
+    }
+    auto job = std::move(*inserted);
     audit::record({.action = "mirror.detach.copy", .actor_id = actorId, .actor = actorName,
                    .vault_id = request.source_vault_id,
                    .details = {{"copy", job.id}, {"owner", request.owner_id}, {"entries", entries},
