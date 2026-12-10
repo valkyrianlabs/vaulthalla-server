@@ -153,7 +153,7 @@ protected:
         laneRequests.clear();
         beforeLaneRequest = {};
         hostUp = true;
-        host = newPeer("host", vh::peer::Key32{0x17});
+        host = newPeerWithKeys("host", {vh::peer::Key32{0x17}, ownAttestKey()});
         {
             vh::peer::Key32 k{};
             const auto key = vh::vault::attestation::currentPublicKey();
@@ -230,15 +230,26 @@ protected:
     }
 
     static vh::peer::Record newPeer(const std::string& prefix, const vh::peer::Key32& attest) {
+        return newPeerWithKeys(prefix, {attest});
+    }
+    static vh::peer::Record newPeerWithKeys(const std::string& prefix, const std::vector<vh::peer::Key32>& attest) {
         db::query::peer::NewPeer p;
         p.node_id = prefix + "-" + otTag();
         p.name = p.node_id;
         std::array<uint8_t, 32> spki{};
         randombytes_buf(spki.data(), spki.size());
         p.spki_sha256 = hexOf(spki);
-        p.attest_public_keys = {attest};
+        p.attest_public_keys = attest;
         p.wrap_public_key.fill(0x42);
         return db::query::peer::Peers::insert(p);
+    }
+    // This node's current attestation public key: in this one database the holder's own, so a host row pinning it last
+    // (a card lists a server's keys oldest first) is what the key owner binds the claim verifier to (ClaimToken.hpp).
+    static vh::peer::Key32 ownAttestKey() {
+        vh::peer::Key32 k{};
+        const auto pk = vh::vault::attestation::currentPublicKey();
+        std::copy_n(pk.begin(), std::min(pk.size(), k.size()), k.begin());
+        return k;
     }
 
     static void sql(const std::string& statement) {

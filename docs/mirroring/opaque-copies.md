@@ -273,6 +273,15 @@ own. The copy stays on the other server as it was, an orphan for its operator to
 - **Copies from before claim verifiers** (published by a release without them, or to a server running one) show as not
   claimable and are refused (`opaque_claim_unverifiable`): a super admin of the server that holds the copy can claim it
   in place or dump it for you.
+- **Tied to the server that holds the copy.** The claim token, and the claim envelopes, work only at the server the
+  copy is on: they are bound to that server's identity key as the two servers pinned it when they linked, so a server
+  you present them to can't use them at another server holding a copy of the same vault, and envelopes copied from
+  another server don't open (`opaque_claim_kit_mismatch`). Your server uses only a key it pinned for that server;
+  otherwise it refuses before presenting anything (`opaque_claim_key_unpinned`), and the claim in place on that server
+  still works.
+- **When the holding server's identity key changes.** A copy stays claimable over the link by a server that pinned
+  the key the copy's proof was bound to; another server is refused as above. Until the key owner pins that server's
+  new key, the copies it publishes there can't be claimed over the link.
 - As with a dump, the report says the copy's freshness is **unverified**.
 
 ### Keep the copy
@@ -288,8 +297,10 @@ Once your vault is restored, your server presents the claim token a second time 
 server to re-bind the copy to it. That server checks the token again, records your server as the copy's key owner, and
 opens and links the copy, all in one step; your server then links it too, starting from the generation it just
 restored and checked. From then on it is an ordinary opaque copy of your vault: changes reach it on their own, and the
-first one sends only what changed. `vh mirror opaque list` shows it on both servers; the other server's old row for
-the copy reads as re-bound.
+first one sends only what changed. The kept copy's history starts from the generation that was restored: older
+generations the other server still kept are dropped at the first delivery (the content only they name is deleted
+there), so they can't be restored any more. `vh mirror opaque list` shows it on both
+servers; the other server's old row for the copy reads as re-bound.
 
 A failure at any point leaves either the orphan as it was or a copy linked on both servers, never a copy that belongs to
 no one or to two servers. If your server loses the other server's answer, the report says the copy is **pending** and

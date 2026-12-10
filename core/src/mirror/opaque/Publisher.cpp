@@ -10,6 +10,7 @@
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Replay.hpp"
 #include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -38,6 +39,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <mutex>
 #include <utility>
 
@@ -159,6 +161,7 @@ struct Stop {
 struct Answer {
     std::optional<json> data;
     std::optional<Stop> stop;
+    std::string code{};   // the host's refusal code, when it refused
 };
 
 Stop endedStop() {
@@ -185,7 +188,8 @@ Answer ask(const OpaqueLink& link, const std::string_view command, const json& p
     if (code == "not_found")   // the host answers alike for a copy it removed and one that is not ours
         return {std::nullopt, Stop{std::string(kFailed), std::string(kCopyMissing),
                                    fmt::format("{}: the server holds no copy of this vault for this server", command)}};
-    return {std::nullopt, Stop{std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {}", command, error)}};
+    return {std::nullopt, Stop{std::string(kFailed), std::string(kHostRefused), fmt::format("{}: {}", command, error)},
+            code};
 }
 
 uint32_t wantedRetention(const OpaqueLink& link) {
@@ -195,7 +199,8 @@ uint32_t wantedRetention(const OpaqueLink& link) {
 class Delivery {
 public:
     Delivery(const OpaqueLink& link, const vh::peer::Record& peer, Report& report, const std::time_t now)
-        : link_(link), vaultId_(*link.vault_id), report_(report), now_(now), lane_(laneFor(peer)) {}
+        : link_(link), vaultId_(*link.vault_id), report_(report), now_(now), lane_(laneFor(peer)),
+          holderKeys_(peer.attest_public_keys) {}
 
     std::optional<Stop> run() {
         auto& s = report_.state;
@@ -316,6 +321,14 @@ private:
     // revoked: its envelope is not sent again, and the host replaces the set as a whole) as well as on a new key version;
     // the host never keeps an envelope of a retired version or of a revoked recipient. The token is cleansed on scope
     // exit (claim::Token).
+    //
+    // The token is bound to the host (spec 03 §5.9): derived with the fingerprint (fingerprintOf, Offer.hpp) of the
+    // host's newest attestation key pinned here (the last its card listed: the key it signed with when the pair was
+    // made), and the envelopes authenticate the same fingerprint, so no other server holding a copy of the vault can use
+    // them. Sent again when that pinned key changes (opaque_link_publish.claim_holder_fingerprint_sent). A host whose
+    // current key is another one refuses it (orphans::kKeyStale) and drops what it held: the delivery goes on, the copy
+    // can't be claimed over the link until this server pins the host's current key, and the refusal is not retried until
+    // the key version, the recipients or the pinned key change (or a reconcile).
     std::optional<Stop> verifier(const bool again) {
         auto& s = report_.state;
         const auto t = wire::transport();
@@ -340,17 +353,26 @@ private:
             for (const auto& g : recipients) ids.push_back(g.recipient_id);
             digest = claim::recipientsDigest(std::move(ids));
         }
-        if (!again && s.claim_key_version_sent == current.version && s.claim_recipients_sent == digest)
+        // No attestation key of the host pinned here (a card may list none): nothing to bind a verifier to, so none is
+        // sent, as to a host without the feature.
+        if (holderKeys_.empty()) return std::nullopt;
+        const auto holderFingerprint = fingerprintOf(holderKeys_.back());
+        if (!again && s.claim_key_version_sent == current.version && s.claim_recipients_sent == digest &&
+            s.claim_holder_fingerprint_sent == holderFingerprint)
             return std::nullopt;
-        const auto token = claim::derive(current.key->bytes(), link_.vault_uid, current.version);
+        const auto holder = claim::fingerprintBytes(holderFingerprint);
+        if (!holder) throw std::logic_error("a key fingerprint is 64 lower-case hex digits");
+        const auto token = claim::derive(current.key->bytes(), link_.vault_uid, current.version, *holder);
         json p = uid();
         p["verifier"] = claim::verifierOf(token);
+        p["holder_key_fingerprint"] = holderFingerprint;
         if (kit) {
             json envelopes = json::array();
             for (const auto& g : recipients) {
                 try {
                     envelopes.push_back(
-                        claim::envelopeHex(claim::wrapToken(token, link_.vault_uid, current.version, g.public_key)));
+                        claim::envelopeHex(
+                            claim::wrapToken(token, link_.vault_uid, current.version, *holder, g.public_key)));
                 } catch (const std::exception& e) {
                     log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: no claim envelope for recovery "
                                                 "grant {} ({})",
@@ -360,9 +382,16 @@ private:
             p["envelopes"] = std::move(envelopes);
         }
         const auto a = ask(link_, wire::kVerifier, p);
-        if (a.stop) return a.stop;
+        if (a.stop && a.code == orphans::kKeyStale)
+            log::Registry::sync()->warn("[opaque] Opaque copy {} of vault {}: the linked server's current attestation "
+                                        "key is not the one pinned here, so it refused the claim verifier; the copy "
+                                        "can't be claimed over the link until this server pins that key",
+                                        link_.id, vaultId_);
+        else if (a.stop)
+            return a.stop;
         s.claim_key_version_sent = current.version;
         s.claim_recipients_sent = digest;
+        s.claim_holder_fingerprint_sent = holderFingerprint;
         P::save(s);
         return std::nullopt;
     }
@@ -671,6 +700,7 @@ private:
     Report& report_;
     std::time_t now_;
     std::unique_ptr<lane::Transport> lane_;
+    std::vector<vh::peer::Key32> holderKeys_;   // the host's attestation keys as pinned here, oldest first
     bool skipped_{false};   // the generation being sent names an object the copy goes without
     std::vector<replay::HostGeneration> host_{};   // the host's retained chain, as last read
 };

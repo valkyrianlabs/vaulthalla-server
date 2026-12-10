@@ -3534,6 +3534,44 @@ TEST_F(SqlDeployerHistoryDb, OpaqueRebindMigration194IsAdditiveAndIdempotent) {
     });
 }
 
+// #554, the claim verifier bound to its holder: 195 adds opaque_vault.claim_holder_fingerprint (set exactly when a
+// verifier is: unbound verifiers recorded before it are dropped with their envelopes) and
+// opaque_link_publish.claim_holder_fingerprint_sent; a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueClaimHolderBindingMigration195DropsUnboundVerifiersAndIsIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "195_opaque_claim_holder_binding.sql";
+        txn.exec("ALTER TABLE opaque_vault DROP CONSTRAINT IF EXISTS opaque_vault_claim_verifier_bound");
+        txn.exec("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS claim_holder_fingerprint");
+        txn.exec("ALTER TABLE opaque_link_publish DROP COLUMN IF EXISTS claim_holder_fingerprint_sent");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 195 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_TRUE(columnExists(txn, "opaque_vault", "claim_holder_fingerprint"));
+        EXPECT_TRUE(columnExists(txn, "opaque_link_publish", "claim_holder_fingerprint_sent"));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_vault WHERE claim_verifier IS NOT NULL").one_field_ref().as<int>(),
+                  0)
+            << "every verifier recorded before 195 was unbound: dropped";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_claim_envelope").one_field_ref().as<int>(), 0)
+            << "and their envelopes with them";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        for (const auto* c : {"opaque_vault_claim_holder_fingerprint_hex", "opaque_vault_claim_verifier_bound",
+                              "opaque_link_publish_claim_holder_fingerprint_hex"})
+            EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname = $1", pqxx::params{std::string(c)})
+                          .one_field_ref()
+                          .as<int>(),
+                      1)
+                << c;
+    });
+}
+
 // #554: who may dump an opaque vault. 197 adds admin.mirror.dump_opaque (bit 3), which super_admin holds as the fresh seed
 // gives it and no other built-in role; nothing else changes, and a second run changes nothing.
 TEST_F(SqlDeployerHistoryDb, DumpOpaquePermissionMigration197MatchesFreshSeedAndIsIdempotent) {

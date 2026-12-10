@@ -755,17 +755,26 @@ std::vector<Generation> listGenerations(const uint32_t vaultId, const std::strin
 }
 
 void setClaimVerifier(const uint32_t vaultId, const std::string_view callerNodeId, const std::string& verifier,
-                      const std::vector<std::vector<uint8_t>>& envelopes) {
+                      const std::string& holderFingerprint, const std::vector<std::vector<uint8_t>>& envelopes) {
     const auto record = osd::requireRecord(vaultId);
     osd::requireOwner(record, callerNodeId);
     if (!osd::isHash(verifier)) throw vh::ops::Invalid("a claim verifier is a SHA-256 hash in lower-case hex");
+    if (!osd::isHash(holderFingerprint))
+        throw vh::ops::Invalid("a claim verifier's key fingerprint is a SHA-256 hash in lower-case hex");
     if (envelopes.size() > kMaxClaimEnvelopes)
         throw vh::ops::Invalid(fmt::format("at most {} claim envelopes are held for a copy", kMaxClaimEnvelopes));
     for (const auto& e : envelopes)
         if (e.size() != kClaimEnvelopeBytes)
             throw vh::ops::Invalid(fmt::format("a claim envelope is {} bytes", kClaimEnvelopeBytes));
     // Closed between the check and the write: the same refusal.
-    if (!osd::Query::setClaimVerifier(vaultId, verifier, envelopes))
+    if (!osd::Query::setClaimVerifier(vaultId, verifier, holderFingerprint, envelopes))
+        throw Rejected(std::string(kClosed), fmt::format("vault {} is closed: its link ended", vaultId));
+}
+
+void clearClaimVerifier(const uint32_t vaultId, const std::string_view callerNodeId) {
+    const auto record = osd::requireRecord(vaultId);
+    osd::requireOwner(record, callerNodeId);
+    if (!osd::Query::clearClaimVerifier(vaultId))
         throw Rejected(std::string(kClosed), fmt::format("vault {} is closed: its link ended", vaultId));
 }
 
@@ -799,6 +808,10 @@ ObjectPage objectsPageForClaim(const uint32_t vaultId, const std::optional<Objec
 }
 
 std::optional<std::string> claimVerifier(const uint32_t vaultId) { return osd::Query::claimVerifier(vaultId); }
+
+std::optional<std::string> claimHolderFingerprint(const uint32_t vaultId) {
+    return osd::Query::claimHolderFingerprint(vaultId);
+}
 
 std::vector<std::vector<uint8_t>> claimEnvelopes(const uint32_t vaultId) { return osd::Query::claimEnvelopes(vaultId); }
 

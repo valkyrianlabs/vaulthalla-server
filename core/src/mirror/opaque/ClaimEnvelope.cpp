@@ -106,12 +106,15 @@ bool agree(EVP_PKEY* mine, EVP_PKEY* peer, Wiped<32>& z) {
     return acc != 0;
 }
 
-// K_wrap = HKDF-SHA-256(salt = epk ‖ rpk, IKM = Z, info = label ‖ prefix), 32 bytes: KEV1's derivation (§5.2).
+// K_wrap = HKDF-SHA-256(salt = epk ‖ rpk, IKM = Z, info = label ‖ context ‖ prefix), 32 bytes: KEV1's derivation
+// (§5.2), whose context is empty; a claim envelope's is the holder's fingerprint.
 void deriveKey(const std::span<const uint8_t> z, const std::span<const uint8_t> epk, const std::span<const uint8_t> rpk,
-               const std::string_view label, const std::span<const uint8_t> prefix, const std::span<uint8_t> out) {
+               const std::string_view label, const std::span<const uint8_t> context,
+               const std::span<const uint8_t> prefix, const std::span<uint8_t> out) {
     std::vector<uint8_t> salt(epk.begin(), epk.end());
     salt.insert(salt.end(), rpk.begin(), rpk.end());
     std::vector<uint8_t> info(label.begin(), label.end());
+    info.insert(info.end(), context.begin(), context.end());
     info.insert(info.end(), prefix.begin(), prefix.end());
     const std::unique_ptr<EVP_KDF, KdfDeleter> kdf(EVP_KDF_fetch(nullptr, "HKDF", nullptr));
     if (!kdf) throw std::runtime_error("OpenSSL HKDF is unavailable");
@@ -190,7 +193,7 @@ void checkLength(const std::span<const uint8_t> env) {
 std::vector<uint8_t> seal(const uint8_t purpose, const std::string_view label, const std::span<const uint8_t> payload,
                           const uint32_t keyVersion, const crypto::id::ObjectUid& vaultUid,
                           const std::span<const uint8_t> recipientPublicKey,
-                          const std::span<const uint8_t> ephemeralSecret) {
+                          const std::span<const uint8_t> ephemeralSecret, const std::span<const uint8_t> context) {
     if (payload.size() != 32) throw std::invalid_argument("a KEV1 payload is 32 bytes");
     if (keyVersion == 0) throw std::invalid_argument("KEV1 key versions start at 1");
     const auto peer = x25519(recipientPublicKey, false);
@@ -218,7 +221,7 @@ std::vector<uint8_t> seal(const uint8_t purpose, const std::string_view label, c
     env.insert(env.end(), epk.begin(), epk.end());
 
     Wiped<32> kWrap;
-    deriveKey(z.bytes, epk, recipientPublicKey, label, env, kWrap.bytes);
+    deriveKey(z.bytes, epk, recipientPublicKey, label, context, env, kWrap.bytes);
     const auto wrapped = aeadSeal(kWrap.bytes, payload, env);
     env.insert(env.end(), wrapped.begin(), wrapped.end());
     return env;
@@ -230,7 +233,8 @@ struct Opened {
 };
 
 Opened open(const uint8_t purpose, const std::string_view label, const std::span<const uint8_t> env,
-            const std::span<const uint8_t> recipientSecretKey, const std::span<uint8_t, 32> payload) {
+            const std::span<const uint8_t> recipientSecretKey, const std::span<const uint8_t> context,
+            const std::span<uint8_t, 32> payload) {
     checkPrefix(env, purpose);
     Opened out;
     out.key_version = be32(env.data() + kOffKeyVersion);
@@ -252,7 +256,7 @@ Opened open(const uint8_t purpose, const std::string_view label, const std::span
     Wiped<32> z;
     if (!agree(mine.get(), peer.get(), z)) throw Error(ErrorCode::BadEphemeral);
     Wiped<32> kWrap;
-    deriveKey(z.bytes, epk, rpk, label, prefix, kWrap.bytes);
+    deriveKey(z.bytes, epk, rpk, label, context, prefix, kWrap.bytes);
     if (!aeadOpen(kWrap.bytes, env.subspan(kPrefixSize), prefix, payload)) throw Error(ErrorCode::WrapAuthFailed);
     if (out.key_version == 0) {
         OPENSSL_cleanse(payload.data(), payload.size());
@@ -266,10 +270,10 @@ Opened open(const uint8_t purpose, const std::string_view label, const std::span
 namespace ced = claim_envelope_detail;
 
 std::vector<uint8_t> wrapToken(const Token& token, const crypto::id::ObjectUid& vaultUid, const uint32_t keyVersion,
-                               const std::span<const uint8_t> recipientPublicKey,
+                               const Fingerprint& holder, const std::span<const uint8_t> recipientPublicKey,
                                const std::span<const uint8_t> ephemeralSecretForTesting) {
     return ced::seal(kEnvelopePurpose, kEnvelopeLabel, token.bytes(), keyVersion, vaultUid, recipientPublicKey,
-                     ephemeralSecretForTesting);
+                     ephemeralSecretForTesting, holder);
 }
 
 EnvelopeHeader inspectEnvelope(const std::span<const uint8_t> envelope) {
@@ -282,10 +286,11 @@ EnvelopeHeader inspectEnvelope(const std::span<const uint8_t> envelope) {
     return h;
 }
 
-OpenedToken unwrapToken(const std::span<const uint8_t> envelope, const std::span<const uint8_t> recipientSecretKey) {
+OpenedToken unwrapToken(const std::span<const uint8_t> envelope, const Fingerprint& holder,
+                        const std::span<const uint8_t> recipientSecretKey) {
     OpenedToken out;
     const auto opened =
-        ced::open(kEnvelopePurpose, kEnvelopeLabel, envelope, recipientSecretKey, out.token.mutableBytes());
+        ced::open(kEnvelopePurpose, kEnvelopeLabel, envelope, recipientSecretKey, holder, out.token.mutableBytes());
     out.key_version = opened.key_version;
     out.vault_uid = opened.vault_uid;
     return out;
@@ -332,14 +337,15 @@ namespace envelope_testing {
 std::vector<uint8_t> seal(const uint8_t purpose, const std::string_view label, const std::span<const uint8_t> payload,
                           const uint32_t keyVersion, const crypto::id::ObjectUid& vaultUid,
                           const std::span<const uint8_t> recipientPublicKey,
-                          const std::span<const uint8_t> ephemeralSecret) {
-    return ced::seal(purpose, label, payload, keyVersion, vaultUid, recipientPublicKey, ephemeralSecret);
+                          const std::span<const uint8_t> ephemeralSecret, const std::span<const uint8_t> context) {
+    return ced::seal(purpose, label, payload, keyVersion, vaultUid, recipientPublicKey, ephemeralSecret, context);
 }
 
 std::array<uint8_t, 32> open(const uint8_t purpose, const std::string_view label, const std::span<const uint8_t> envelope,
-                             const std::span<const uint8_t> recipientSecretKey) {
+                             const std::span<const uint8_t> recipientSecretKey,
+                             const std::span<const uint8_t> context) {
     std::array<uint8_t, 32> payload{};
-    (void)ced::open(purpose, label, envelope, recipientSecretKey, payload);
+    (void)ced::open(purpose, label, envelope, recipientSecretKey, context, payload);
     return payload;
 }
 

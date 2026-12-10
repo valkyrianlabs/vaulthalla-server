@@ -54,7 +54,7 @@ copy plus replay detection (`vh vault recover --from-copy|--from-dump`, migratio
 a copy (`vh mirror opaque end|remove`, vault deletion's `--remove-copies|--keep-copies`, migration 190; slice G1), the
 claim in place (`--from-held`) and the claim verifier with orphans claimed over the link (`vh mirror opaque orphans`,
 `vh vault recover --from-orphan`, migration 192; a kit alone through claim envelopes, migration 193; `--keep-copy`
-re-binding the orphan to the claimant, migration 194):
+re-binding the orphan to the claimant, migration 194; the proof bound to the holder's attestation key, migration 195):
 `.claude/context/opaque-mirror.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).

@@ -170,6 +170,21 @@ json verifierReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kVerifier, payload);
     const auto record = ownedBy(from, p);
+    // The verifier is bound to this server's attestation key as the key owner pinned it (ClaimToken.hpp): taken only
+    // when that is this server's current key. Otherwise the owner's pin is stale (this server's key changed since the
+    // pair was made): refused, and the verifier and envelopes held so far are dropped, since the owner replaced them
+    // (a retired key version's verifier must not keep proving the vault).
+    const auto& bound = p.at("holder_key_fingerprint").get_ref<const std::string&>();
+    if (bound != ownFingerprint()) {
+        carried([&] { store::clearClaimVerifier(record.vault_id, from.node_id); });
+        log::Registry::sync()->warn("[OpaqueHosted] vault {}: refused the claim verifier of linked server {}: it is "
+                                    "bound to an attestation key that is not this server's current one",
+                                    record.vault_id, from.id);
+        throw ops::Refused(std::string(orphans::kKeyStale),
+                           "the claim verifier is bound to an attestation key of this server that is not its current "
+                           "one (the key this server's pin holds for it is stale): it was not recorded, and the copy "
+                           "can't be claimed over the link until it is bound to this server's current key");
+    }
     // The claim envelopes (ClaimEnvelope.hpp), checked as this server can check them: each a claim envelope by its
     // authenticated prefix's structure (purpose, suite, class, length). It can't open them; the claimant does.
     std::vector<std::vector<uint8_t>> envelopes;
@@ -184,7 +199,7 @@ json verifierReceived(const vh::peer::Record& from, const json& payload) {
             envelopes.push_back(bytes);
         }
     carried([&] {
-        store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>(), envelopes);
+        store::setClaimVerifier(record.vault_id, from.node_id, p.at("verifier").get<std::string>(), bound, envelopes);
     });
     // Never the verifier or an envelope itself: the verifier is the hash of a secret only the vault's key holders can
     // derive, and the envelopes are for its recovery recipients.

@@ -128,6 +128,9 @@ struct LinkPublish {
     // SHA-256 (hex) over the sorted recipient ids the claim envelopes sent with that verifier were wrapped to (#554,
     // migration 193; empty set: SHA-256 of nothing); nullopt when none were sent (a host without opaque_claim_kit).
     std::optional<std::string> claim_recipients_sent{};
+    // The fingerprint of the host's pinned attestation key that verifier was bound to (#554, migration 195), accepted
+    // or refused as not the host's current key; nullopt before one was sent.
+    std::optional<std::string> claim_holder_fingerprint_sent{};
     bool reconciled{false};
     uint64_t objects_sent{}, bytes_sent{};
     std::optional<std::time_t> published_at{}, not_before{};
