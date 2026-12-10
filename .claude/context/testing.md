@@ -390,10 +390,16 @@ bash tools/dev/verify.sh harness                                   # unit + self
   set back) gives `host_chain_rolled_back`, nothing sent, the `vh health` finding, a manual sync still failed; end
   `--remove-copy` and offer again; B's dump recovered on C with the kit (canonical, tree by content hash); A's vault
   deleted `--keep-copies --now`, the link linked without a vault, recovered `--from-copy` as a salvage (same server);
-  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); a fresh copy, then `vh peer unlink`; that kept
-  copy is an orphan: D (a fourth instance with a device listener, paired with B) gets `opaque_orphans_not_shared` from
+  B's `vh mirror opaque remove` (host_removed, `opaque_copy_removed`); retention (11b, #554): two small vaults offered
+  and published, B's `retain-default <A> --days 30 --at-end discard` and one copy held per copy (`retain --at-end
+  hold`), A's `retain --ask 7` told and B's report (30 days, discard) shown on A, then `--ask off` told (a holder can't
+  shorten an owner's ask, so the zero-length step below needs it off), both ended `--keep-copy`: the date
+  (close + 30 days) in B's `vault opaque info`, on A's row and in A's orphan listing of B (accept-all on for it), none
+  for the held copy; then that copy's own `--days 0` and B's sweeper discards it within a minute (row `removed`
+  `retention_expired`, one `opaque.copy.discard` audit) while the held one stays (removed after); a fresh copy, then
+  `vh peer unlink`; that kept copy is an orphan: D (a fourth instance with a device listener, paired with B) gets `opaque_orphans_not_shared` from
   `vh mirror opaque orphans` until B runs `vh mirror accept-all <D> on`, then sees the eight facts (`kit_claimable`
-  true); a claim with another vault's key export (`--from-orphan`) is `opaque_claim_refused` with no
+  true) and a null `discard_at`; a claim with another vault's key export (`--from-orphan`) is `opaque_claim_refused` with no
   `opaque.claim.granted` in B's `audit_event` and B's copy unchanged; a wrong kit (another `vh-recovery` seed pinned to
   the same vault) is `opaque_claim_kit_mismatch` with an `opaque.claim.envelopes` audit on B and no grant or new
   refusal; the kit alone restores A's tree by content hash on D (the claim token from its claim envelope; retried with

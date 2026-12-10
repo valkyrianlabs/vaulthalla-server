@@ -47,8 +47,28 @@ struct OpaqueLink {
     std::optional<std::string> last_error{};
     std::time_t created_at{}, updated_at{}, expires_at{};
     std::optional<std::time_t> linked_at{}, finished_at{};
+    // How long the copy is kept once its link ends (#554, migration 196; mirror/opaque/Retention.hpp).
+    // core: with retain_days_override, this copy's own ask in days (nullopt: off); without it, the linked server's ask
+    // applies. host: the owner's ask as the offer carried it (nullopt: off).
+    std::optional<uint32_t> retain_days{};
+    bool retain_days_override{false};
+    std::optional<uint32_t> retain_days_told{};     // core: the ask the holder was last told (0: off)
+    // core: what the holder last reported it will do with the copy once its link ends, and when it said so.
+    std::optional<bool> holder_keep_removed{};
+    std::optional<uint32_t> holder_days{};          // the period it applies (nullopt: none, kept until removed)
+    std::optional<std::string> holder_at_end{};     // discard | hold
+    std::optional<std::time_t> holder_reported_at{};
+    std::optional<std::time_t> copy_discard_at{};   // core: when the holder said it discards the copy it kept
 
     [[nodiscard]] bool finished() const noexcept { return finished_at.has_value(); }
+};
+
+// What a holder reports it will do with a copy once its link ends (Retention.hpp), as the key owner records it.
+struct HolderReport {
+    bool keep_removed{false};
+    std::optional<uint32_t> days{};
+    std::string at_end{};
+    std::optional<std::time_t> discard_at{};
 };
 
 // A re-bind asked for on this server, the claimant, and not settled yet (#554, migration 194; mirror/opaque/Rebind.hpp).
@@ -160,6 +180,17 @@ public:
     // Finished rows older than `age` with nothing left to tell. Returns how many went. A host's `ended` row stays: the
     // ciphertext it describes is still here, until its operator removes it.
     static std::size_t sweepFinished(std::chrono::seconds age);
+
+    // ---- retention (#554, migration 196; mirror/opaque/Retention.hpp)
+    // core: this copy's own ask (`override` false: the linked server's ask applies, `days` ignored; true: `days`,
+    // nullopt for off). host: the owner's ask as received (`override` ignored).
+    static void setRetainDays(uint32_t id, std::optional<uint32_t> days, bool override);
+    // core: the holder was told the ask `told` (0: off), with what it reported back (nullopt: it reported nothing).
+    static void recordTold(uint32_t id, std::optional<uint32_t> told, const std::optional<HolderReport>& report);
+    // core: the holder's report alone (a delivery's peer.opaque.generations, an end's answer).
+    static void recordReport(uint32_t id, const HolderReport& report);
+    // Core rows that are linked, to linked servers (what the owner's ask goes to).
+    [[nodiscard]] static std::vector<OpaqueLink> linkedAsCore();
 };
 
 }

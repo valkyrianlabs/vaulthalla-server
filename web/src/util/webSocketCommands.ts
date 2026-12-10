@@ -1136,6 +1136,10 @@ export interface WebSocketCommandMap {
   'mirror.opaque.remove': WsContract['mirror.opaque.remove']
   // The orphaned copies a linked server holds and shows this server (#554): claimed with vault.recover (CLI).
   'mirror.opaque.orphans': WsContract['mirror.opaque.orphans']
+  // How long a copy whose link has ended is kept (#554 retention): per copy, and per linked server (CLI-first).
+  'mirror.opaque.retain': WsContract['mirror.opaque.retain']
+  'mirror.opaque.retain_default': WsContract['mirror.opaque.retain_default']
+  'mirror.opaque.retain_default.set': WsContract['mirror.opaque.retain_default.set']
   // Between two servers only (mirror/opaque/Wire.hpp's allowlist).
   'peer.opaque.offer': WsContract['peer.opaque.offer']
   'peer.opaque.answer': WsContract['peer.opaque.answer']

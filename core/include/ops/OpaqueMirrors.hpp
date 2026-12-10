@@ -1,6 +1,8 @@
 #pragma once
 
 #include "db/query/mirror/OpaqueLink.hpp"
+#include "db/query/mirror/OpaqueRetention.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "ops/Actor.hpp"
 #include "peer/Peer.hpp"
@@ -63,6 +65,20 @@ struct OfferRequest {
 // host_unreachable), peer_not_linked for a revoked server.
 [[nodiscard]] std::vector<vh::mirror::opaque::orphans::Orphan> orphans(const Actor& actor, const std::string& peerRef);
 
+// #554 retention (mirror/opaque/Retention.hpp): how long a copy whose link has ended is kept. Super admins of this
+// server, a person (never an agent, scoped or relayed device). `retain`: one copy; on the core (the key owner) only
+// the ask (`change.ask`), on the server that holds it only its own policy (keep_removed, own_days, at_end; Invalid
+// otherwise). `setRetainDefault`: a linked server's settings here, both sides. Turning at_end to discard (the copy goes
+// when its retention ends) takes the data-destroy step-up in the console, bound to the link
+// (mirror.opaque.retain:<link>) or the linked server (mirror.opaque.retain_default:<peer id>); nothing else asks one.
+[[nodiscard]] OpaqueLink retain(const Actor& actor, const std::string& ref,
+                                const vh::mirror::opaque::retention::Change& change);
+[[nodiscard]] db::query::mirror::OpaquePeerRetention retainDefault(const Actor& actor, const std::string& peerRef);
+[[nodiscard]] db::query::mirror::OpaquePeerRetention setRetainDefault(const Actor& actor, const std::string& peerRef,
+                                                                      const vh::mirror::opaque::retention::Change& change);
+// {peer: {id, node_id, name}, ask_days, keep_removed, own_days, at_end, set_by, set_at}.
+[[nodiscard]] nlohmann::json toJson(const db::query::mirror::OpaquePeerRetention& settings, const vh::peer::Record& peer);
+
 // The core's rows of one vault (offers and links, newest first).
 [[nodiscard]] std::vector<OpaqueLink> status(const Actor& actor, uint32_t vaultId);
 // Every row on this server, both sides, newest first (finished ones included).
@@ -87,7 +103,7 @@ struct OfferRequest {
 // {id, link_uid, side, peer: {id, node_id, name, revoked} | null, vault_uid, vault_id, display_name, size_bytes,
 //  retention, retention_override, owner_node_id, owner_key_fingerprint, state, told, reason, detail, attempts,
 //  last_error, created_at, updated_at, expires_at, linked_at, finished_at, remove_copy, copy, purge_copy, boundary,
-//  publish}: `publish` is a core row's
+//  retain (mirror::opaque::retention::linkJson), publish}: `publish` is a core row's
 //  publish status (mirror::opaque::publisher::statusJson), null on the host's side.
 [[nodiscard]] nlohmann::json toJson(const OpaqueLink& link);
 // The same with the linked server given (nullopt: unknown here) and `publish` null: DB-free.

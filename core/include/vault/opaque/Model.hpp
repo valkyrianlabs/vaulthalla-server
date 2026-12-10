@@ -79,6 +79,9 @@ struct Readout {
     Retention retention{};
     std::time_t created_at{};
     std::optional<std::time_t> closed_at{};   // its link ended: kept here for the operator (dump or remove)
+    // Closed, with a retention that ends in discard (#554, mirror/opaque/Retention.hpp): when the sweeper discards it.
+    // Filled by ops::opaque_vaults (the store does not know linked servers); nullopt otherwise.
+    std::optional<std::time_t> discard_at{};
 };
 
 void to_json(nlohmann::json& j, const KeyOwner& owner);

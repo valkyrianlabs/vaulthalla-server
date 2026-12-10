@@ -163,6 +163,11 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                               "OnlyTheOffersPeopleEndOnlySuperAdminsRemoveNeverAnAgentAndTheConsoleStepsUp"},
         {"mirror.opaque.remove", "needs an opaque copy held here: OpaqueTeardownDbTest."
                                  "OnlyTheOffersPeopleEndOnlySuperAdminsRemoveNeverAnAgentAndTheConsoleStepsUp"},
+        {"mirror.opaque.retain", "only when a copy held here turns to discard: OpaqueRetentionDbTest."
+                                 "OnlySuperAdminsSetItEachSideOnlyItsOwnPartAndDiscardStepsUpInTheConsole"},
+        {"mirror.opaque.retain_default.set", "only when a linked server's copies held here turn to discard: "
+                                             "OpaqueRetentionDbTest."
+                                             "OnlySuperAdminsSetItEachSideOnlyItsOwnPartAndDiscardStepsUpInTheConsole"},
         {"mirror.relink.apply", "needs two servers that once mirrored the vault: MirrorRelinkDbTest.OnlyASuperAdminPerson..."},
         {"mirror.relink.approve", "needs an outcome a linked server proposed: MirrorRelinkDbTest.OnlyASuperAdminPerson..."},
         {"vault.keys.import", "console: import_requires_device first; needs a sealed vault key (test_vault_keys)"},

@@ -44,7 +44,10 @@ std::vector<WsModel> opaqueVaultModels() {
          integer("created_at").desc("When this server started hosting it (epoch seconds)."),
          integer("closed_at").nullable().desc("Its link ended and it is kept here, closed: it takes no instruction "
                                               "and serves nothing (dump or remove it). Null while its key owner "
-                                              "publishes to it.")}));
+                                              "publishes to it."),
+         integer("discard_at").nullable().desc("#554: closed, with a retention that ends in discard: when the "
+                                               "retention sweeper discards it (epoch seconds). Null otherwise: held "
+                                               "with no deadline, or still linked.")}));
 
     out.push_back(model("OpaqueCopyBoundary",
         "What an opaque copy's host holds and never gets, as every offer states it (ops::opaque_mirrors::boundaryJson; "
@@ -86,6 +89,54 @@ std::vector<WsModel> opaqueVaultModels() {
              "health finding system.storage.opaque_copy_behind."),
          str("history").oneOf({"not_included"}).desc("Version and snapshot history: never sent in this version.")}));
 
+    out.push_back(model("OpaqueCopyPolicy",
+        "How long this server keeps a copy it holds once its link ends, and where each part comes from (#554; "
+        "mirror::opaque::retention::policyJson).",
+        {uinteger("copy").desc("The opaque vault's number here."),
+         integer("owner_ask_days").nullable().desc("The days its key owner asks (null: off)."),
+         boolean("keep_removed").desc("Kept when its owner asks to remove it (closed, with the retention clock)."),
+         integer("own_days").nullable().desc("This server's own retention in days (null: none)."),
+         str("at_end").oneOf({"discard", "hold"}).desc("When the retention ends: discard, or hold with no deadline."),
+         integer("days").nullable().desc("The retention that applies: the longer of the owner's ask and this "
+                                         "server's own; null: none (kept until someone removes it)."),
+         object("sources", "", {str("keep_removed").oneOf({"copy", "server", "default"}),
+                                str("own_days").oneOf({"copy", "server", "default"}),
+                                str("at_end").oneOf({"copy", "server", "default"})})
+             .desc("Where each setting comes from: this copy's own, its linked server's, or the default."),
+         integer("closed_at").nullable().desc("When the copy closed (the retention's clock starts)."),
+         integer("discard_at").nullable().desc("When the sweeper discards it; null while open or held."),
+         boolean("held").desc("Closed with no deadline: kept until a claim or an operator removes it.")}));
+
+    out.push_back(model("OpaqueCopyRetention",
+        "An opaque copy's retention once its link ends, as one server sees it (#554; "
+        "mirror::opaque::retention::linkJson). Key owner (core): the ask and what the holder reported; holder (host): "
+        "the owner's ask and this server's policy.",
+        {integer("ask_days").nullable().desc("core: the days asked of the holder (null: off)."),
+         str("ask_source").nullable().oneOf({"copy", "server", "default"}).desc(
+             "core: this copy's own ask, its linked server's, or none."),
+         boolean("told").nullable().desc("core: the holder was told the ask in effect."),
+         object("holder", "", {boolean("keep_removed"), integer("days").nullable(),
+                               str("at_end").nullable().oneOf({"discard", "hold"}), integer("reported_at").nullable()})
+             .nullable()
+             .desc("core: what the holder last reported it will do once the link ends; null: nothing reported yet (or "
+                   "a holder without the feature)."),
+         integer("owner_ask_days").nullable().desc("host: the days the key owner asks (null: off)."),
+         object("policy", "OpaqueCopyPolicy").nullable().desc("host: this server's policy for the copy; null "
+                                                              "without one held here."),
+         integer("discard_at").nullable().desc("A copy whose link ended: when the holder discards it (core: as it "
+                                               "reported at the end)."),
+         boolean("held").desc("A copy whose link ended, kept with no deadline.")}));
+
+    out.push_back(model("OpaqueServerRetention",
+        "This server's opaque copy retention settings for one linked server (#554; "
+        "ops::opaque_mirrors::toJson(OpaquePeerRetention)). A copy's own setting overrides each.",
+        {object("peer", "", {uinteger("id"), str("node_id"), str("name")}),
+         integer("ask_days").nullable().desc("As key owner: the days asked of that server for its copies (null: off)."),
+         boolean("keep_removed").desc("As holder: keep that server's copies it asks to remove."),
+         integer("own_days").nullable().desc("As holder: this server's own retention in days (null: none)."),
+         str("at_end").oneOf({"discard", "hold"}).desc("As holder: what happens when a copy's retention ends."),
+         integer("set_by").nullable(), integer("set_at").nullable()}));
+
     out.push_back(model("OpaqueMirrorLink",
         "An offer of a vault as an opaque copy, or the link once accepted, as one server records it (#554; "
         "ops::opaque_mirrors::toJson). Side core on the server that owns the vault's keys, host on the server that "
@@ -119,6 +170,7 @@ std::vector<WsModel> opaqueVaultModels() {
          str("purge_copy").nullable().oneOf({"remove", "keep"}).desc(
              "core: the vault is being deleted, and this is what its purge does to the copy."),
          object("boundary", "OpaqueCopyBoundary"),
+         object("retain", "OpaqueCopyRetention").nullable().desc("#554: how long the copy is kept once its link ends."),
          object("publish", "OpaqueCopyPublish").nullable().desc("core, linked: how publishing goes; null on the host.")}));
 
     return out;

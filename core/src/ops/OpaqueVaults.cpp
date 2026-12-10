@@ -3,6 +3,8 @@
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "identities/User.hpp"
+#include "mirror/opaque/Retention.hpp"
+#include "ops/Error.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -17,6 +19,15 @@ void requireSuperAdmin(const Actor& actor, const std::string& what) {
         throw Denied("opaque vaults are for this node's super admins: you can't " + what);
 }
 
+// A closed copy's discard date, when its retention ends in discard (#554, mirror/opaque/Retention.hpp).
+void withDiscardDate(vh::vault::opaque::Readout& r) {
+    if (!r.closed_at) return;
+    try {
+        r.discard_at = vh::mirror::opaque::retention::policyOf(r.vault_id).discard_at;
+    } catch (const vh::ops::NotFound&) {
+    }
+}
+
 void requirePerson(const std::string& what) {
     const auto* scope = auth::stepup::Scope::current();
     if (scope && scope->channel() == auth::stepup::Channel::Agent)
@@ -27,12 +38,16 @@ void requirePerson(const std::string& what) {
 
 std::vector<vh::vault::opaque::Readout> list(const Actor& actor) {
     opaque_ops_detail::requireSuperAdmin(actor, "list opaque vaults");
-    return vh::vault::opaque::readouts();
+    auto rows = vh::vault::opaque::readouts();
+    for (auto& r : rows) opaque_ops_detail::withDiscardDate(r);
+    return rows;
 }
 
 vh::vault::opaque::Readout get(const Actor& actor, const uint32_t vaultId) {
     opaque_ops_detail::requireSuperAdmin(actor, "read an opaque vault's read-outs");
-    return vh::vault::opaque::readout(vaultId);
+    auto r = vh::vault::opaque::readout(vaultId);
+    opaque_ops_detail::withDiscardDate(r);
+    return r;
 }
 
 vh::vault::opaque::DumpResult dump(const Actor& actor, const uint32_t vaultId,

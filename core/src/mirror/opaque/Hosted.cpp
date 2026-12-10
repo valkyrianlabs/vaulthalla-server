@@ -4,6 +4,7 @@
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "vault/opaque/Store.hpp"
@@ -53,6 +54,16 @@ Reader readerOf(const vh::peer::Record& from, const json& payload) {
         if (record && record->vault_id == *claimed) return {*record, true};
     }
     return {ownedBy(from, payload), false};
+}
+
+// The holder's retention report (Retention.hpp) added to an answer for the key owner `from`, when its hello names
+// opaque_retention.
+void withReport(json& out, const vh::peer::Record& from, const uint32_t vaultId) {
+    if (!retention::supported(from.id)) return;
+    try {
+        out.update(retention::reportOf(retention::policyOf(vaultId)));
+    } catch (const ops::NotFound&) {
+    }
 }
 
 // A store call, its refusals re-said without local ids.
@@ -118,9 +129,13 @@ json generationsReceived(const vh::peer::Record& from, const json& payload) {
         gens.push_back(std::move(e));
     }
     const auto fresh = store::record(record.vault_id);
-    return wire::reply(wire::kGenerations, {{"generations", std::move(gens)},
-                                            {"retention", fresh.retention.owner},
-                                            {"effective", fresh.retention.effective}});
+    json out{{"generations", std::move(gens)},
+             {"retention", fresh.retention.owner},
+             {"effective", fresh.retention.effective}};
+    // What this server will do with the copy once its link ends (Retention.hpp), to its key owner on every delivery,
+    // when its hello names opaque_retention; never to a claimant.
+    if (!claim) withReport(out, from, record.vault_id);
+    return wire::reply(wire::kGenerations, out);
 }
 
 json deleteReceived(const vh::peer::Record& from, const json& payload) {
@@ -136,10 +151,19 @@ json deleteReceived(const vh::peer::Record& from, const json& payload) {
 json retentionReceived(const vh::peer::Record& from, const json& payload) {
     using namespace opaque_hosted_detail;
     const auto& p = wire::parse(wire::kRetention, payload);
+    if (!p.contains("retention") && !p.contains("retain_days"))
+        throw ops::Invalid("peer.opaque.retention: retention or retain_days is required");
     const auto record = ownedBy(from, p);
-    const auto keep = p.at("retention").get<uint32_t>();
-    const auto r = carried([&] { return store::setRetention(record.vault_id, from.node_id, keep); });
-    return wire::reply(wire::kRetention, {{"retention", r.owner}, {"effective", r.effective}});
+    store::Retention r = record.retention;
+    if (p.contains("retention")) {
+        const auto keep = p.at("retention").get<uint32_t>();
+        r = carried([&] { return store::setRetention(record.vault_id, from.node_id, keep); });
+    }
+    // The owner's ask for the copy once its link ends (Retention.hpp): recorded on the copy.
+    if (p.contains("retain_days")) retention::askReceived(record.vault_id, p.at("retain_days").get<uint32_t>());
+    json out{{"retention", r.owner}, {"effective", r.effective}};
+    withReport(out, from, record.vault_id);
+    return wire::reply(wire::kRetention, out);
 }
 
 json verifierReceived(const vh::peer::Record& from, const json& payload) {

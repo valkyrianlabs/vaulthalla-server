@@ -4,6 +4,7 @@
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Rebind.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "mirror/opaque/Wire.hpp"
 
@@ -12,6 +13,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
+#include "db/query/mirror/OpaqueRetention.hpp"
 #include "db/query/mirror/Start.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
@@ -219,13 +221,17 @@ OpaqueLink offerVault(const uint32_t vaultId, const vh::peer::Record& peer, cons
 }
 
 json offerPayload(const OpaqueLink& l) {
-    return wire::build(wire::kOffer, {{"link_uid", l.link_uid},
-                                      {"vault_uid", vl::keykit::toBase32(l.vault_uid)},
-                                      {"display_name", l.display_name},
-                                      {"size_bytes", l.size_bytes},
-                                      {"retention", l.retention},
-                                      {"key_fingerprint", l.owner_key_fingerprint},
-                                      {"boundary", wire::kBoundary}});
+    json members{{"link_uid", l.link_uid},
+                 {"vault_uid", vl::keykit::toBase32(l.vault_uid)},
+                 {"display_name", l.display_name},
+                 {"size_bytes", l.size_bytes},
+                 {"retention", l.retention},
+                 {"key_fingerprint", l.owner_key_fingerprint},
+                 {"boundary", wire::kBoundary}};
+    // The days this server asks the host to keep the copy once its link ends (Retention.hpp), as they stand now; only
+    // to a host that knows the member.
+    if (retention::supported(l.peer_id)) members["retain_days"] = retention::wireAsk(l);
+    return wire::build(wire::kOffer, members);
 }
 
 OpaqueLink cancelOnCore(const OpaqueLink& link, const std::optional<uint32_t> actorId, const std::string& actorName) {
@@ -314,6 +320,8 @@ OpaqueLink accept(const OpaqueLink& offer, const std::optional<uint32_t> actorId
         }
         moved = L::transition(now->id, {"pending"},
                               {.to = "linked", .notify = true, .decided_by = actorId, .vault_id = record.vault_id});
+        // The owner's ask as the offer carried it goes with the copy (Retention.hpp).
+        if (moved) vh::db::query::mirror::OpaqueRetention::setOwnerAsk(record.vault_id, now->retain_days);
     }
     if (!moved) throw ops::Conflict("the offer moved on meanwhile");
     audit::record({.action = "opaque.mirror.accept", .actor_id = actorId, .actor = actorName,
@@ -364,6 +372,8 @@ json offerReceived(const vh::peer::Record& from, const json& payload) {
     o.display_name = p.at("display_name").get<std::string>();
     o.size_bytes = p.at("size_bytes").get<uint64_t>();
     o.retention = p.at("retention").get<uint32_t>();
+    // The owner's ask for the copy once its link ends (Retention.hpp): recorded, shown, applied once accepted.
+    if (const auto days = p.value("retain_days", uint32_t{0}); days > 0) o.retain_days = days;
     // Who owns the keys: the server on the other end of this link, by its row. The payload names no owner.
     o.owner_node_id = from.node_id;
     o.owner_key_fingerprint = p.at("key_fingerprint").get<std::string>();
@@ -519,6 +529,18 @@ void Offers::tick() {
             retryAt_[l.id] = SteadyClock::now() + kRetryAfter;
         }
     }
+    // Retention (Retention.hpp): the owner's ask to each holder that was not told it (or whose report is old), and on
+    // the holder the sweeper, at most once a minute.
+    try {
+        retention::tellAsks();
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[OpaqueOffers] Opaque copy retention asks not sent: {}", e.what());
+    }
+    try {
+        retention::sweepIfDue();
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[OpaqueOffers] Opaque copy retention sweep: {}", e.what());
+    }
     // Re-binds this server asked for and does not know the outcome of (Rebind.hpp, step 7): settled by asking the
     // holder once its link is up.
     try {
@@ -547,9 +569,13 @@ void Offers::step(const OpaqueLink& l) {
     };
 
     if (l.side == "core" && l.state == "offered") {
-        const auto a = ask(wire::kOffer, offerPayload(l));
-        if (ok(a)) (void)L::told(l.id, "offered");   // the decision follows as peer.opaque.answer
-        else if (a && finalOfferRefusal(codeOf(*a))) {
+        const auto payload = offerPayload(l);
+        const auto a = ask(wire::kOffer, payload);
+        if (ok(a)) {
+            (void)L::told(l.id, "offered");   // the decision follows as peer.opaque.answer
+            if (payload.contains("retain_days"))
+                L::recordTold(l.id, payload.at("retain_days").get<uint32_t>(), std::nullopt);
+        } else if (a && finalOfferRefusal(codeOf(*a))) {
             (void)L::transition(l.id, {"offered"},
                                 {.to = "failed", .notify = false, .reason = codeOf(*a), .detail = errorOf(a)});
             audit::record({.action = "opaque.mirror.offer", .outcome = audit::Outcome::Failure, .vault_id = l.vault_id,
@@ -572,7 +598,7 @@ void Offers::step(const OpaqueLink& l) {
     }
     if (l.side == "core" && l.state == "ending") {   // the owner ended the copy (Teardown.hpp)
         const auto a = ask(wire::kEnd, endPayload(l));
-        if (ok(a)) endTold(l, dataOf(*a).value("copy", std::string(kCopyMissing)));
+        if (ok(a)) endTold(l, dataOf(*a).value("copy", std::string(kCopyMissing)), retention::reportFrom(dataOf(*a)));
         else if (a && codeOf(*a) == "not_found") endTold(l, std::string(kCopyMissing));   // no such copy there
         return;
     }

@@ -67,6 +67,10 @@ inline constexpr std::chrono::seconds kRequestTimeout{15};
 //   opaque_keep_copy
 //                 re-binds an orphan to the server that claimed it over the link (peer.opaque.rebind, .rebind.state;
 //                 #554, mirror/opaque/Rebind.hpp)
+//   opaque_retention
+//                 takes the owner's retention ask for a copy whose link ends and reports what it will do with it
+//                 (retain_days and the report members of peer.opaque.offer, .retention, .generations, .end; the
+//                 orphan list's discard_at; #554, mirror/opaque/Retention.hpp)
 inline constexpr std::string_view kFeatureOpaqueCopy = "opaque_copy";
 // It holds and checks claim verifiers and serves orphaned copies to a proven claimant (#554, mirror/opaque/Orphans.hpp).
 inline constexpr std::string_view kFeatureOpaqueClaim = "opaque_claim";
@@ -75,6 +79,9 @@ inline constexpr std::string_view kFeatureOpaqueClaimKit = "opaque_claim_kit";
 // It re-binds an orphan it holds to the server that claimed it, as that server's opaque copy (peer.opaque.rebind,
 // .rebind.state; #554, mirror/opaque/Rebind.hpp).
 inline constexpr std::string_view kFeatureOpaqueKeepCopy = "opaque_keep_copy";
+// It takes the owner's retention ask for a copy and reports how long it keeps a copy whose link ended (#554,
+// mirror/opaque/Retention.hpp).
+inline constexpr std::string_view kFeatureOpaqueRetention = "opaque_retention";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the

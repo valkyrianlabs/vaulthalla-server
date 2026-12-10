@@ -73,6 +73,9 @@ struct Orphan {
     std::string owner_node_id{};     // the former key owner's node id
     bool claimable{false};           // a claim verifier is held: it can be claimed over the link
     bool kit_claimable{false};       // claim envelopes are held too: a recovery kit alone can claim it
+    // When its retention ends and the holder discards it (#554, Retention.hpp); nullopt: held with no deadline (or a
+    // holder that does not say: its hello lacks peer::kFeatureOpaqueRetention).
+    std::optional<std::time_t> discard_at{};
 };
 
 // ---- the holding server
@@ -83,6 +86,9 @@ struct Orphan {
 [[nodiscard]] std::vector<Orphan> list();
 // Whether opaque vault `copy` is an orphan here (closed, its link over, not being claimed).
 [[nodiscard]] bool isOrphan(uint32_t copy);
+// For the retention sweeper (Retention.hpp): runs `discard` only while `copy` is an orphan, holding the claims' lock
+// so no claim over the link is granted meanwhile (a claim already granted keeps it). Whether it ran.
+bool discardIfOrphan(uint32_t copy, const std::function<void()>& discard);
 
 // The wire (a linked server's session; every message through Wire.hpp's allowlist).
 [[nodiscard]] json orphansReceived(const vh::peer::Record& from, const json& payload);

@@ -789,6 +789,70 @@ CommandResult handleRelink(const CommandCall& call) {
 
 namespace opaque_mirrors = ::vh::ops::opaque_mirrors;
 
+std::string utcText(const int64_t t) {
+    if (t <= 0) return "-";
+    const auto tt = static_cast<std::time_t>(t);
+    std::tm tm{};
+    gmtime_r(&tt, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M UTC", &tm);
+    return buf;
+}
+
+std::string daysText(const nlohmann::json& v, const char* none) {
+    return v.is_number() ? fmt::format("{} day(s)", v.get<int64_t>()) : std::string(none);
+}
+
+// How long the copy is kept once its link ends (#554, mirror/opaque/Retention.hpp), from the row's `retain`.
+std::string opaqueRetainText(const opaque_mirrors::OpaqueLink& l, const nlohmann::json& r) {
+    if (!r.is_object()) return {};
+    std::string out;
+    if (l.side == "core") {
+        const auto source = r.value("ask_source", std::string("default"));
+        out += fmt::format("  once its link ends: asks the holder to keep it {}{}{}\n",
+                           daysText(r["ask_days"], "for no set time (no ask)"),
+                           source == "copy" ? " (this copy's ask)" : source == "server" ? " (the linked server's ask)" : "",
+                           r.value("told", false) || l.state != "linked" ? "" : ", not told yet");
+        if (r["holder"].is_object()) {
+            const auto& h = r["holder"];
+            out += fmt::format("  the holder reports: {}; it keeps a closed copy {}, then {} it\n",
+                               h.value("keep_removed", false) ? "it keeps copies it is asked to remove"
+                                                              : "it removes a copy it is asked to remove",
+                               daysText(h["days"], "until someone removes it"),
+                               h.value("at_end", std::string("hold")) == "discard" ? "discards" : "holds");
+        }
+        if (r["discard_at"].is_number())
+            out += fmt::format("  the holder discards the copy at {}\n", utcText(r["discard_at"].get<int64_t>()));
+        else if (r.value("held", false))
+            out += "  the holder holds the copy with no deadline\n";
+        return out;
+    }
+    out += fmt::format("  its key owner asks to keep it {} once its link ends\n",
+                       daysText(r["owner_ask_days"], "for no set time (no ask)"));
+    if (r["policy"].is_object()) {
+        const auto& p = r["policy"];
+        const auto& src = p["sources"];
+        out += fmt::format("  this server {} it if its owner asks to remove it ({}); keeps it {} once closed ({}), then "
+                           "{} it ({})\n",
+                           p.value("keep_removed", false) ? "keeps" : "removes",
+                           src.value("keep_removed", std::string("default")),
+                           daysText(p["days"], "until someone removes it"),
+                           p["own_days"].is_number()
+                               ? fmt::format("own {} from {}, the longer of it and the ask",
+                                             daysText(p["own_days"], ""), src.value("own_days", std::string("default")))
+                               : std::string("the owner's ask"),
+                           p.value("at_end", std::string("hold")) == "discard" ? "discards" : "holds",
+                           src.value("at_end", std::string("default")));
+        if (p["discard_at"].is_number())
+            out += fmt::format("  closed: the retention sweeper discards it at {}\n",
+                               utcText(p["discard_at"].get<int64_t>()));
+        else if (p.value("held", false))
+            out += "  closed: held with no deadline (a claim, vh vault recover --from-held, or vh mirror opaque remove "
+                   "ends it)\n";
+    }
+    return out;
+}
+
 std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     const auto j = opaque_mirrors::toJson(l);
     const auto peer = j["peer"].is_object() ? fmt::format("'{}' (node {})", j["peer"].value("name", std::string("?")),
@@ -886,8 +950,37 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     if (l.side == "core" && l.purge_copy)
         out += fmt::format("  the vault is being deleted: its purge {} this copy\n",
                            *l.purge_copy == "remove" ? "removes" : "keeps");
+    if (l.state != "removed" && l.state != "declined" && l.state != "cancelled" && l.state != "expired" &&
+        l.state != "failed" && !(l.side == "core" && l.state == "ended" && l.copy_outcome != std::optional<std::string>("kept")))
+        out += opaqueRetainText(l, j["retain"]);
     if (l.last_error) out += "  last error: " + *l.last_error + "\n";
     return out;
+}
+
+// A linked server's retention settings here (vh mirror opaque retain-default).
+std::string opaqueRetainDefaultText(const nlohmann::json& j) {
+    const auto& peer = j["peer"];
+    std::string out = fmt::format("Opaque copy retention for linked server '{}' (node {}):\n",
+                                  peer.value("name", std::string("?")), peer.value("node_id", std::string("?")));
+    out += fmt::format("  this server asks it to keep this server's copies {} once their link ends\n",
+                       daysText(j["ask_days"], "for no set time (no ask)"));
+    out += fmt::format("  copies held here for it: {} a copy it asks to remove; own retention {}; when the retention "
+                       "ends, {} the copy\n",
+                       j.value("keep_removed", false) ? "keep" : "remove",
+                       daysText(j["own_days"], "none (its ask decides)"),
+                       j.value("at_end", std::string("hold")) == "discard" ? "discard" : "hold");
+    return out;
+}
+
+// The --ask, --keep-removed, --days and --at-end options of retain and retain-default (ops::Invalid for a bad value).
+vh::mirror::opaque::retention::Change retainChange(const CommandCall& call) {
+    namespace rt = vh::mirror::opaque::retention;
+    rt::Change c;
+    if (const auto v = optVal(call, "ask")) c.ask = rt::daysFrom(*v, "--ask", false);
+    if (const auto v = optVal(call, "keep-removed")) c.keep_removed = rt::keepFrom(*v);
+    if (const auto v = optVal(call, "days")) c.own_days = rt::daysFrom(*v, "--days", true);
+    if (const auto v = optVal(call, "at-end")) c.at_end = rt::atEndFrom(*v);
+    return c;
 }
 
 std::string opaqueLinksJson(const std::string& key, const std::vector<opaque_mirrors::OpaqueLink>& list) {
@@ -1009,6 +1102,40 @@ CommandResult handleOpaque(const CommandCall& call) {
                                            : opaqueLinksText(list, "No opaque copy offers wait here.\n");
                            });
     }
+    if (is("retain")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "retain"}));
+        const auto ref = subcall.positionals.at(0);
+        return runMirrorOp(
+            "mirror opaque retain",
+            [&] {
+                const auto change = retainChange(subcall);
+                if (change.empty()) {
+                    // Showing it: the row as the list shows it (the same people).
+                    for (const auto& l : opaque_mirrors::list(subcall.user))
+                        if (std::to_string(l.id) == ref || l.link_uid == ref) return l;
+                    throw ::vh::ops::NotFound("no opaque copy offer or link '" + ref + "' (vh mirror opaque list)");
+                }
+                return opaque_mirrors::retain(subcall.user, ref, change);
+            },
+            [&](const opaque_mirrors::OpaqueLink& l) {
+                return json ? mirrorPretty({{"link", opaque_mirrors::toJson(l)}}) : opaqueLinkText(l);
+            });
+    }
+    if (is("retain-default")) {
+        validatePositionals(subcall, resolveUsage({"mirror", "opaque", "retain-default"}));
+        const auto server = subcall.positionals.at(0);
+        return runMirrorOp(
+            "mirror opaque retain-default",
+            [&] {
+                const auto change = retainChange(subcall);
+                return change.empty() ? opaque_mirrors::retainDefault(subcall.user, server)
+                                      : opaque_mirrors::setRetainDefault(subcall.user, server, change);
+            },
+            [&](const ::vh::db::query::mirror::OpaquePeerRetention& settings) {
+                const auto j = opaque_mirrors::toJson(settings, ::vh::ops::peers::resolveRef(server));
+                return json ? mirrorPretty({{"settings", j}}) : opaqueRetainDefaultText(j);
+            });
+    }
     if (is("orphans")) {
         validatePositionals(subcall, resolveUsage({"mirror", "opaque", "orphans"}));
         const auto server = subcall.positionals.at(0);
@@ -1022,7 +1149,7 @@ CommandResult handleOpaque(const CommandCall& call) {
                 }
                 if (list.empty()) return "Linked server " + server + " shows no orphaned opaque copies.\n";
                 std::string text = "Orphaned opaque copies on linked server " + server + ":\n";
-                for (const auto& o : list)
+                for (const auto& o : list) {
                     text += fmt::format("  copy {}  \"{}\"  {} bytes, {} object(s), {} manifest generation(s), former key "
                                         "owner {}; {}\n",
                                         o.copy, o.display_name, o.size_bytes, o.objects, o.generations, o.owner_node_id,
@@ -1036,6 +1163,10 @@ CommandResult handleOpaque(const CommandCall& call) {
                                                                   server, o.copy)
                                                     : std::string("published before claim verifiers: a super admin "
                                                                   "there claims it in place or dumps it"));
+                    text += o.discard_at ? fmt::format("    that server discards it at {} (its retention ends)\n",
+                                                       utcText(static_cast<int64_t>(*o.discard_at)))
+                                         : std::string("    held there with no deadline\n");
+                }
                 return text;
             });
     }

@@ -838,7 +838,7 @@ json LinkService::ownHello() {
 
 std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
-            std::string(kFeatureOpaqueKeepCopy)};
+            std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {

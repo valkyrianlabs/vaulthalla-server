@@ -4,6 +4,7 @@
 #include "model_suites.hpp"
 
 #include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "ops/OpaqueMirrors.hpp"
 #include "vault/opaque/Model.hpp"
 
@@ -20,7 +21,8 @@ void checkOpaqueVaultModels(Checker& c) {
                           .last_generation = opq::Generation{.generation = 2, .parent_hash = std::string(64, 'b'),
                                                              .hash = hash, .size = 512, .received_at = 1800000000},
                           .retention = {.owner = 8, .effective = 5}, .created_at = 1799990000,
-                          .closed_at = 1800000300};   // #554 slice G1: its link ended, kept here
+                          .closed_at = 1800000300,    // #554 slice G1: its link ended, kept here
+                          .discard_at = 1800864300};  // #554 retention: discarded 10 days later
     c.check(nlohmann::json(withHead), "OpaqueVaultReadout", "vault.opaque.get (with a head)");
     c.check(nlohmann::json(withHead.owner), "OpaqueVaultKeyOwner", "the key owner");
     c.check(nlohmann::json(*withHead.last_generation), "OpaqueVaultGeneration", "a later generation");
@@ -82,6 +84,39 @@ void checkOpaqueVaultModels(Checker& c) {
     auto withPublish = om::toJson(linked, peer);
     withPublish["publish"] = busy;
     c.check(withPublish, "OpaqueMirrorLink", "mirror.opaque.get links[] (core, linked, publishing)");
+
+    // #554 retention: a core row ended and kept with the holder's report and date; a host row with its policy; a
+    // linked server's settings.
+    namespace rt = vh::mirror::opaque::retention;
+    om::OpaqueLink ended = linked;
+    ended.state = "ended";
+    ended.copy_outcome = "kept";
+    ended.retain_days = 30;
+    ended.retain_days_override = true;
+    ended.retain_days_told = 30;
+    ended.holder_keep_removed = true;
+    ended.holder_days = 30;
+    ended.holder_at_end = "discard";
+    ended.holder_reported_at = 1800000300;
+    ended.copy_discard_at = 1802592300;
+    auto coreRetain = om::toJson(ended, peer);
+    coreRetain["retain"] = rt::linkJson(ended, std::nullopt, std::nullopt);
+    c.check(coreRetain, "OpaqueMirrorLink", "mirror.opaque.retain link (core, ended, kept with a date)");
+    c.check(coreRetain["retain"], "OpaqueCopyRetention", "a core row's retention");
+    om::OpaqueLink hostRow = done;
+    hostRow.state = "ended";
+    hostRow.vault_id = 12;
+    const auto policy = rt::resolve({.vault_id = 12, .peer_id = 2, .owner_ask = 30, .own_days_override = true,
+                                     .own_days = 45, .closed_at = 1800000300},
+                                    {.peer_id = 2, .keep_removed = true, .at_end = "discard", .set = true});
+    auto hostRetain = om::toJson(hostRow, peer);
+    hostRetain["retain"] = rt::linkJson(hostRow, std::nullopt, policy);
+    c.check(hostRetain, "OpaqueMirrorLink", "mirror.opaque.retain link (host, closed, dated)");
+    c.check(rt::policyJson(policy), "OpaqueCopyPolicy", "a held copy's policy");
+    vh::db::query::mirror::OpaquePeerRetention settings{.peer_id = 2, .ask_days = 14, .keep_removed = true,
+                                                        .own_days = 60, .at_end = "discard", .set = true,
+                                                        .set_by = 1, .set_at = 1800000000};
+    c.check(om::toJson(settings, peer), "OpaqueServerRetention", "mirror.opaque.retain_default settings");
 }
 
 }

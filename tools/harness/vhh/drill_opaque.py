@@ -29,6 +29,12 @@ fails the drill, and the instances are stopped and their databases dropped eithe
  10. A deletes the vault with --keep-copies and purges it; the link stays linked without a vault; A recovers it from
      the copy over the link (a salvage: A's own attestation never proves its keys): the tree byte for byte;
  11. B's operator removes the copy: A's row ends host_removed and A reports the finding;
+ 11b. retention (#554, mirror/opaque/Retention.hpp): two small vaults offered and published; B sets 30 days then discard
+     for A's copies and holds one copy per copy; A asks 7 days and shows B's report, then turns the ask off (told);
+     both ended keeping the copies: B's
+     `vault opaque info`, A's row and A's orphan listing (B lets A share for it) show the date 30 days from the close,
+     none for the held one; B sets the other copy's own days to 0 and its sweeper discards it within a minute (row
+     removed retention_expired, audited opaque.copy.discard) while the held copy stays; B then removes that one;
  12. a fresh copy published, then A unlinks B: A's row ends (unlinked), B keeps the copy closed, and nothing serves it;
  13. that kept copy is an orphan on B; D, a fourth server linked with B, sees none of B's orphans until B lets it share
      vaults with it (`vh mirror accept-all <D> on`), then sees it as facts only (`vh mirror opaque orphans`; a kit alone
@@ -538,6 +544,99 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         report.check("11: A reports system.storage.opaque_copy_removed",
                      *_finding(a, "system.storage.opaque_copy_removed"))
 
+        # ------------------------------------------------------------------ 11b. retention of a kept copy
+        print("vhh drill opaque: 11b. retention: the holder's period, the date both sides see, the sweeper", flush=True)
+        ret: dict[str, dict] = {}
+        for name in ("opaque-ret-discard", "opaque-ret-hold"):
+            a.vh("vault", "create", name, "--local")
+            vid = int(_sql(a, f"SELECT id FROM vault WHERE name = '{name}' AND deleted_at IS NULL"))
+            _wait(f"A's mount showing {name}", lambda name=name: (a.inst.mount / name).is_dir() or None, timeout=60)
+            a.sh(f"echo 'retained words {secrets.token_hex(8)}' > MNT/{name}/kept.txt")
+            _wait(f"{name} sealed", lambda vid=vid: _sql(a, (
+                "SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+                f"WHERE e.vault_id = {vid} AND length(f.encryption_iv) = 44")) == "1" or None, timeout=120)
+            uid = _b32(_sql(a, f"SELECT uid FROM vault WHERE id = {vid}"))
+            code, j, text = _json(a, "mirror", "opaque", "offer", str(vid), "--to", node_b)
+            l_a = int(j.get("link", {}).get("id") or 0)
+            pend = _wait(f"B's pending offer of {name}", lambda uid=uid: [o for o in _json(b, "mirror", "opaque",
+                                                                                          "pending")[1].get(
+                "offers", []) if o.get("vault_uid") == uid], timeout=60)[0]
+            b.vh("mirror", "opaque", "accept", str(pend["id"]))
+            _wait(f"{name} current", lambda l_a=l_a: _current(a, l_a), timeout=240)
+            ret[name] = {"la": l_a, "lb": int(pend["id"]), "vb": _host_vault(b, uid)}
+        # B's policy for A's copies: 30 days of its own, then discard; the hold copy overrides it per copy. A asks 7.
+        code, j, text = _json(b, "mirror", "opaque", "retain-default", node_a, "--days", "30", "--at-end", "discard")
+        report.check("11b: B sets its retention for A's copies (30 days, then discard)",
+                     code == 0 and j.get("settings", {}).get("own_days") == 30
+                     and j.get("settings", {}).get("at_end") == "discard", text[-300:])
+        code, j, text = _json(b, "mirror", "opaque", "retain", str(ret["opaque-ret-hold"]["lb"]), "--at-end", "hold")
+        report.check("11b: B holds one copy with no deadline (its own setting over the linked server's)",
+                     code == 0 and (j.get("link", {}).get("retain") or {}).get("policy", {}).get("at_end") == "hold",
+                     text[-300:])
+        l_disc = ret["opaque-ret-discard"]
+        code, j, text = _json(a, "mirror", "opaque", "retain", str(l_disc["la"]), "--ask", "7")
+        told = _wait("A's ask told to B, B's report back", lambda: (lambda r: r if (r.get("retain") or {}).get("told")
+                     and ((r.get("retain") or {}).get("holder") or {}).get("days") == 30 else None)(_core(a, l_disc["la"])),
+                     timeout=60)
+        report.check("11b: A's ask (7 days) reaches B, and A shows B's report: 30 days, then discard",
+                     told.get("retain", {}).get("holder", {}).get("at_end") == "discard"
+                     and _sql(b, f"SELECT owner_retain_days FROM opaque_vault WHERE vault_id = {l_disc['vb']}") == "7",
+                     json.dumps(told.get("retain"))[:400])
+        # The ask back to off (told to B too), so the copy's own period alone decides below: the longer of the owner's
+        # ask and the holder's own applies, and a holder can't shorten what the owner asked.
+        a.vh("mirror", "opaque", "retain", str(l_disc["la"]), "--ask", "off")
+        _wait("A's ask off told to B", lambda: (lambda r: r if (r.get("retain") or {}).get("told")
+                                                 and (r.get("retain") or {}).get("ask_days") is None else None)(
+            _core(a, l_disc["la"])), timeout=60)
+        report.check("11b: A's ask turned off reaches B too",
+                     _sql(b, f"SELECT COALESCE(owner_retain_days::text, 'off') FROM opaque_vault "
+                             f"WHERE vault_id = {l_disc['vb']}") == "off")
+        for name in ret:
+            a.vh("mirror", "opaque", "end", str(ret[name]["la"]), "--keep-copy")
+        for name in ret:
+            _wait(f"{name} ended on A", lambda name=name: (lambda r: r if r.get("state") == "ended" else None)(
+                _core(a, ret[name]["la"])), timeout=90)
+        closed_at = int(_sql(b, "SELECT EXTRACT(EPOCH FROM closed_at)::BIGINT FROM opaque_vault "
+                                f"WHERE vault_id = {l_disc['vb']}") or 0)
+        code, info = b.vh_json("vault", "opaque", "info", str(l_disc["vb"]))
+        held_info = b.vh_json("vault", "opaque", "info", str(ret["opaque-ret-hold"]["vb"]))[1]
+        report.check("11b: on B the closed copy shows its discard date (30 days from its close), the held one none",
+                     code == 0 and closed_at > 0 and info.get("opaque_vault", {}).get("discard_at") == closed_at + 30 * 86400
+                     and held_info.get("opaque_vault", {}).get("discard_at") is None,
+                     json.dumps({"closed_at": closed_at, "discard_at": info.get("opaque_vault", {}).get("discard_at")}))
+        ra = _core(a, l_disc["la"])
+        report.check("11b: A, the key owner, shows the date B reported at the end",
+                     (ra.get("retain") or {}).get("discard_at") == closed_at + 30 * 86400
+                     and (_core(a, ret["opaque-ret-hold"]["la"]).get("retain") or {}).get("held") is True,
+                     json.dumps(ra.get("retain"))[:400])
+        b.vh("mirror", "accept-all", node_a, "on")
+        code, j, text = _json(a, "mirror", "opaque", "orphans", node_b)
+        listed = {o.get("copy"): o for o in j.get("orphans", [])}
+        report.check("11b: a server listing B's orphans sees the date, and none for the held copy",
+                     code == 0 and listed.get(l_disc["vb"], {}).get("discard_at") == closed_at + 30 * 86400
+                     and listed.get(ret["opaque-ret-hold"]["vb"], {}).get("discard_at", "missing") is None,
+                     text[-400:])
+        b.vh("mirror", "accept-all", node_a, "off")
+        # A zero-length period of its own: the sweeper (every minute on B) discards it and audits it; the held copy stays.
+        code, j, text = _json(b, "mirror", "opaque", "retain", str(l_disc["lb"]), "--days", "0")
+        report.check("11b: B gives the closed copy a zero-length period of its own (its date is its close)",
+                     code == 0 and ((j.get("link", {}).get("retain") or {}).get("policy") or {}).get("discard_at")
+                     == closed_at, text[-300:])
+        gone = _wait("B's sweeper discarding the copy", lambda: _sql(
+            b, f"SELECT count(*) FROM opaque_vault WHERE vault_id = {l_disc['vb']}") == "0" or None, timeout=150)
+        rb = _row(b, l_disc["lb"])
+        audits = int(_sql(b, "SELECT count(*) FROM audit_event WHERE action = 'opaque.copy.discard' "
+                             f"AND vault_id = {l_disc['vb']}"))
+        report.check("11b: B's sweeper discards the copy whose retention ended (row removed, retention_expired; audited)",
+                     bool(gone) and rb.get("state") == "removed" and rb.get("reason") == "retention_expired"
+                     and audits == 1, json.dumps({"row": {k: rb.get(k) for k in ("state", "reason")}, "audits": audits}))
+        vh_hold = ret["opaque-ret-hold"]["vb"]
+        report.check("11b: the held copy is not discarded",
+                     _sql(b, f"SELECT (closed_at IS NOT NULL)::text FROM opaque_vault WHERE vault_id = {vh_hold}") == "true")
+        b.vh("mirror", "opaque", "remove", str(ret["opaque-ret-hold"]["lb"]))
+        b.vh("mirror", "opaque", "retain-default", node_a, "--days", "default", "--at-end", "default")
+        summary["retention"] = {"closed_at": closed_at, "discard_after_days": 30}
+
         # ------------------------------------------------------------------ 12. unlink with a live copy
         print("vhh drill opaque: 12. a fresh copy, then A unlinks B", flush=True)
         va = int(_sql(a, f"SELECT id FROM vault WHERE name = '{VAULT}' AND deleted_at IS NULL"))
@@ -603,7 +702,7 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
                      and orphan.get("owner_node_id") == node_a
                      and orphan.get("display_name") == VAULT and set(orphan) == {
                          "copy", "display_name", "size_bytes", "objects", "generations", "owner_node_id", "claimable",
-                         "kit_claimable"},
+                         "kit_claimable", "discard_at"} and orphan.get("discard_at") is None,
                      text[-600:])
         before_d = _b_state(b, vb)
         code, res = d.vh_json("vault", "recover", "--from-orphan", f"{node_b}:{vb}", "--export", "export-decoy.json",

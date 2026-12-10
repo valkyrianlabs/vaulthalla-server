@@ -951,10 +951,12 @@ TEST_F(OpaqueTeardownDbTest, TheCliAndTheWsCommandsEndAndRemoveAndAnswerTheModel
     EXPECT_EQ(removed.at("state"), "removed");
     EXPECT_EQ(removed.at("copy"), "removed");
 
-    // What crosses for an end is exactly the allowlisted members: ids and a flag.
+    // What crosses for an end is exactly the allowlisted members: ids, a flag, and to a host whose hello names
+    // opaque_retention (every feature here) the owner's retention ask in days (#554; 0: off).
     const auto payload = oq::endPayload(*L::byId(d.core.id));
-    EXPECT_EQ(payload.size(), 3u);
+    EXPECT_EQ(payload.size(), 4u);
     EXPECT_TRUE(payload.contains("link_uid") && payload.contains("vault_uid") && payload.contains("remove_copy"));
+    EXPECT_EQ(payload.value("retain_days", 99u), 0u);
 }
 
 }

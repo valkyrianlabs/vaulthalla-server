@@ -11,6 +11,7 @@
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Replay.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -232,6 +233,9 @@ public:
     std::optional<Stop> checkHost() {
         const auto gens = ask(link_, wire::kGenerations, uid());
         if (gens.stop) return gens.stop;
+        // What the holder reports it will do with the copy once its link ends (Retention.hpp), kept for the owner's view.
+        if (const auto report = vh::mirror::opaque::retention::reportFrom(*gens.data))
+            vh::db::query::mirror::OpaqueLinks::recordReport(link_.id, *report);
         host_.clear();
         for (const auto& g : gens.data->at("generations")) {
             replay::HostGeneration h{g.at("generation").get<uint64_t>(), g.at("hash").get<std::string>(), std::nullopt};

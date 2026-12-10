@@ -593,7 +593,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
             // Ending and removing a copy (#554 slice G1; mirror/opaque/Teardown.hpp).
             {"opaque_offer_open", {"mirror.opaque.end", "mirror.opaque.remove"}},
             {"opaque_copy_ending", {"mirror.opaque.end"}}, {"opaque_copy_ended", {"mirror.opaque.end"}},
-            {"opaque_copy_not_held", {"mirror.opaque.remove"}}, {"opaque_offer_withdrawn", {"peer.opaque.answer"}},
+            {"opaque_copy_not_held", {"mirror.opaque.remove", "mirror.opaque.retain"}}, {"opaque_offer_withdrawn", {"peer.opaque.answer"}},
             {"opaque_copy_choice_required", {"storage.vault.remove"}},
             // Recovery from an opaque copy and replay detection (#554 slice F; ops::vault_recover, mirror::opaque).
             {"vault_uid_exists", {"vault.recover"}}, {"opaque_copy_empty", {"vault.recover"}},

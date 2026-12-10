@@ -3530,6 +3530,59 @@ TEST_F(SqlDeployerHistoryDb, OpaqueRebindMigration194IsAdditiveAndIdempotent) {
     });
 }
 
+// #554 retention: how long a copy whose link has ended is kept. 196 adds opaque_peer_retention, nullable columns (and two
+// defaulted booleans) on opaque_link and opaque_vault and their named checks; nothing existing changes, and a second
+// run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueRetentionMigration196IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "196_opaque_retention.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_peer_retention");
+        for (const auto* c : {"opaque_link_retain_days_range", "opaque_link_retain_days_told_range",
+                              "opaque_link_holder_days_range", "opaque_link_holder_at_end_values"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP CONSTRAINT IF EXISTS ") + c);
+        for (const auto* c : {"retain_days", "retain_days_override", "retain_days_told", "holder_keep_removed",
+                              "holder_days", "holder_at_end", "holder_reported_at", "copy_discard_at"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP COLUMN IF EXISTS ") + c);
+        txn.exec("ALTER TABLE opaque_vault DROP CONSTRAINT IF EXISTS opaque_vault_retention_values");
+        for (const auto* c : {"owner_retain_days", "keep_removed", "own_days", "own_days_override", "at_end"})
+            txn.exec(std::string("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS ") + c);
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto links = txn.exec("SELECT count(*) FROM opaque_link").one_field_ref().as<int64_t>();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 196 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        for (const auto* c : {"peer_id", "ask_days", "keep_removed", "own_days", "at_end", "set_by", "set_at"})
+            EXPECT_TRUE(columnExists(txn, "opaque_peer_retention", c)) << c;
+        for (const auto* c : {"retain_days", "retain_days_override", "retain_days_told", "holder_keep_removed",
+                              "holder_days", "holder_at_end", "holder_reported_at", "copy_discard_at"})
+            EXPECT_TRUE(columnExists(txn, "opaque_link", c)) << c;
+        for (const auto* c : {"owner_retain_days", "keep_removed", "own_days", "own_days_override", "at_end"})
+            EXPECT_TRUE(columnExists(txn, "opaque_vault", c)) << c;
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_link").one_field_ref().as<int64_t>(), links);
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_link WHERE retain_days IS NOT NULL OR retain_days_override "
+                           "OR holder_reported_at IS NOT NULL")
+                      .one_field_ref()
+                      .as<int64_t>(),
+                  0)
+            << "existing rows ask nothing and were told nothing";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname IN ('opaque_link_retain_days_range', "
+                           "'opaque_link_retain_days_told_range', 'opaque_link_holder_days_range', "
+                           "'opaque_link_holder_at_end_values', 'opaque_vault_retention_values')")
+                      .one_field_ref()
+                      .as<int>(),
+                  5)
+            << "each named check once, however many runs";
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

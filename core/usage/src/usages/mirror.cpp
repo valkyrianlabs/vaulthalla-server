@@ -572,6 +572,69 @@ std::shared_ptr<CommandUsage> opaqueOrphans(const std::weak_ptr<CommandUsage>& p
     return cmd;
 }
 
+// #554 retention (mirror/opaque/Retention.hpp): how long a copy whose link has ended is kept.
+std::vector<Optional> retainOptions(const bool perCopy) {
+    const std::string inherit = perCopy ? ", or default (the linked server's setting)" : ", or default";
+    return {Optional::ManyToOne("ask", "As key owner: days the holder is asked to keep a copy once its link ends "
+                                       "(1 to 36500), off" + inherit,
+                                {"ask"}, "days"),
+            Optional::ManyToOne("keep_removed", "As holder: keep a copy its owner asks to remove (on, off" + inherit +
+                                                    ")",
+                                {"keep-removed"}, "state"),
+            Optional::ManyToOne("days", "As holder: this server's own retention in days (0 to 36500), none" + inherit,
+                                {"days"}, "days"),
+            Optional::ManyToOne("at_end", "As holder: when the retention ends, discard or hold" + inherit,
+                                {"at-end"}, "action")};
+}
+
+const char* const kRetainNote = " The retention that applies is the longer of the key owner's ask and the holding "
+                                "server's own, counted from when the copy closes; when it ends the copy is discarded "
+                                "(at_end discard) or held with no deadline (hold, the default), an orphan waiting for "
+                                "a claim. A copy has a discard date only with a retention and discard. With nothing "
+                                "set nothing changes: removals are followed and a kept copy stays until someone "
+                                "removes it.";
+
+std::shared_ptr<CommandUsage> opaqueRetain(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"retain"};
+    cmd->description = std::string("How long one opaque copy is kept once its link ends. On the key owner, only "
+                                   "--ask (default: the linked server's ask, vh mirror opaque retain-default); the "
+                                   "holder is told it. On the server that holds the copy, only its own policy, each "
+                                   "overriding the linked server's: --keep-removed, --days, --at-end. Without options "
+                                   "it shows the copy (the ask and what the holder reported on the key owner; the "
+                                   "policy and its discard date on the holder).") +
+                       kRetainNote + " Super admins only; audited.";
+    cmd->positionals = {linkPos};
+    cmd->optional = retainOptions(true);
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque retain 5 --ask 30", "On the key owner: ask that copy 5 be kept 30 days."},
+                     {"vh mirror opaque retain 7 --days 90 --at-end discard",
+                      "On the holder: keep copy 7 at least 90 days after its link ends, then discard it."},
+                     {"vh mirror opaque retain 7 --at-end hold", "Hold it with no deadline, waiting for a claim."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> opaqueRetainDefault(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"retain-default"};
+    cmd->description = std::string("This server's opaque copy retention settings for one linked server: the default "
+                                   "for each copy, which vh mirror opaque retain overrides. --ask is what this server "
+                                   "asks that server to keep its copies for; --keep-removed, --days and --at-end are "
+                                   "what this server does with the copies it holds for that server. Without options "
+                                   "it shows them.") +
+                       kRetainNote + " Super admins only; audited.";
+    cmd->positionals = {peerPos};
+    cmd->optional = retainOptions(false);
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh mirror opaque retain-default vps --ask 30",
+                      "Ask \"vps\" to keep this server's copies 30 days after their link ends."},
+                     {"vh mirror opaque retain-default vps --keep-removed on --days 60 --at-end discard",
+                      "Keep the copies \"vps\" asks to remove, 60 days at least, then discard them."}};
+    return cmd;
+}
+
 std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
     cmd->aliases = {"opaque"};
@@ -585,13 +648,15 @@ std::shared_ptr<CommandUsage> opaque(const std::weak_ptr<CommandUsage>& parent) 
                      {"vh mirror opaque sync <link>", "On the key owner: publish to an accepted copy now."},
                      {"vh mirror opaque end <link> --remove-copy", "On the key owner: end a copy."},
                      {"vh mirror opaque remove <link>", "On the server that holds it: delete a copy."},
-                     {"vh mirror opaque orphans <server>", "The orphaned copies a linked server holds."}};
+                     {"vh mirror opaque orphans <server>", "The orphaned copies a linked server holds."},
+                     {"vh mirror opaque retain <link> --ask 30", "How long a copy is kept once its link ends."}};
     cmd->subcommands = {opaqueOffer(cmd->weak_from_this()),  opaqueCancel(cmd->weak_from_this()),
                         opaqueEnd(cmd->weak_from_this()),    opaqueRemove(cmd->weak_from_this()),
                         opaqueInfo(cmd->weak_from_this()),   opaqueSync(cmd->weak_from_this()),
                         opaqueList(cmd->weak_from_this()),
                         opaquePending(cmd->weak_from_this()), opaqueAccept(cmd->weak_from_this()),
-                        opaqueDecline(cmd->weak_from_this()), opaqueOrphans(cmd->weak_from_this())};
+                        opaqueDecline(cmd->weak_from_this()), opaqueOrphans(cmd->weak_from_this()),
+                        opaqueRetain(cmd->weak_from_this()),  opaqueRetainDefault(cmd->weak_from_this())};
     return cmd;
 }
 }
