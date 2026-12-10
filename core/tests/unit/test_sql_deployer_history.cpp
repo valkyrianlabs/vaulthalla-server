@@ -3668,6 +3668,64 @@ TEST_F(SqlDeployerHistoryDb, OpaqueRetentionMigration196IsAdditiveAndIdempotent)
     });
 }
 
+// #554: how long an orphaned keyed mirror is kept. 198 adds mirror_peer_retention and nullable columns (two booleans with
+// defaults) to mirror_vault and mirror_offer, with named checks; rows already orphaned get orphaned_at (their clock
+// starts at the upgrade); nothing else changes, and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, MirrorRetentionMigration198IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "198_mirror_retention.sql";
+        txn.exec("DROP TABLE IF EXISTS mirror_peer_retention");
+        txn.exec("ALTER TABLE mirror_vault DROP CONSTRAINT IF EXISTS mirror_vault_retention_values");
+        txn.exec("ALTER TABLE mirror_offer DROP CONSTRAINT IF EXISTS mirror_offer_retention_values");
+        for (const auto* c : {"ask_days", "ask_override", "ask_told", "holder_keep_removed", "holder_days", "holder_at_end",
+                              "holder_reported_at", "core_ask_days", "keep_removed", "own_days", "own_days_override",
+                              "at_end", "orphaned_at"})
+            txn.exec(std::string("ALTER TABLE mirror_vault DROP COLUMN IF EXISTS ") + c);
+        for (const auto* c : {"retain_days", "holder_keep_removed", "holder_days", "holder_at_end", "holder_reported_at",
+                              "copy_discard_at"})
+            txn.exec(std::string("ALTER TABLE mirror_offer DROP COLUMN IF EXISTS ") + c);
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto rows = txn.exec("SELECT count(*) FROM mirror_vault").one_field_ref().as<int64_t>();
+        const auto orphans = txn.exec("SELECT count(*) FROM mirror_vault WHERE role = 'orphaned'").one_field_ref().as<int64_t>();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 198 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        for (const auto* c : {"peer_id", "ask_days", "own_days", "at_end", "set_by", "set_at"})
+            EXPECT_TRUE(columnExists(txn, "mirror_peer_retention", c)) << c;
+        for (const auto* c : {"ask_days", "ask_override", "ask_told", "holder_keep_removed", "holder_days", "holder_at_end",
+                              "holder_reported_at", "core_ask_days", "keep_removed", "own_days", "own_days_override",
+                              "at_end", "orphaned_at"})
+            EXPECT_TRUE(columnExists(txn, "mirror_vault", c)) << c;
+        for (const auto* c : {"retain_days", "holder_keep_removed", "holder_days", "holder_at_end", "holder_reported_at",
+                              "copy_discard_at"})
+            EXPECT_TRUE(columnExists(txn, "mirror_offer", c)) << c;
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM mirror_vault").one_field_ref().as<int64_t>(), rows);
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM mirror_vault WHERE orphaned_at IS NOT NULL").one_field_ref().as<int64_t>(),
+                  orphans)
+            << "exactly the orphaned rows start their clock";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM mirror_vault WHERE ask_override OR own_days_override OR ask_days IS NOT "
+                           "NULL OR own_days IS NOT NULL OR at_end IS NOT NULL OR keep_removed IS NOT NULL")
+                      .one_field_ref()
+                      .as<int64_t>(),
+                  0)
+            << "existing mirrors ask nothing and override nothing";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname IN ('mirror_vault_retention_values', "
+                           "'mirror_offer_retention_values')")
+                      .one_field_ref()
+                      .as<int>(),
+                  2)
+            << "each named check once, however many runs";
+    });
+}
+
 // #554 slice G1: ending and removing an opaque copy. 190 adds three nullable columns to opaque_link, admits the new
 // states (ending, ended, removed) by replacing 186's unnamed state checks with named ones, and adds opaque_vault
 // .closed_at; every row allowed before is allowed after, and a second run changes nothing.

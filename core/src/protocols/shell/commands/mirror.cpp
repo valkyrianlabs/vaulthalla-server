@@ -58,6 +58,68 @@ std::string offerLine(const mirrors::Offer& o) {
                        o.reason ? " " + *o.reason : std::string());
 }
 
+std::string keyedDays(const nlohmann::json& v, const char* none) {
+    return v.is_number() ? fmt::format("{} day(s)", v.get<int64_t>()) : std::string(none);
+}
+
+std::string keyedWhen(const nlohmann::json& v) {
+    if (!v.is_number()) return "-";
+    const auto at = static_cast<std::time_t>(v.get<int64_t>());
+    char when[32] = {};
+    std::tm tm{};
+    if (gmtime_r(&at, &tm)) (void)std::strftime(when, sizeof when, "%Y-%m-%d %H:%M UTC", &tm);
+    return when;
+}
+
+// How long the copy is kept once orphaned (#554, mirror/retention/Retention.hpp), from the row's `retain`.
+std::string keyedRetainText(const nlohmann::json& r) {
+    if (!r.is_object()) return {};
+    std::string out;
+    if (r.value("side", std::string()) == "core") {
+        const auto source = r["ask_source"].is_string() ? r["ask_source"].get<std::string>() : std::string("default");
+        out += fmt::format("  once orphaned there: {} the mirror node to keep it {}{}{}\n",
+                           source == "at_end" ? "the cancel asked" : "asks",
+                           keyedDays(r["ask_days"], "for no set time (no ask)"),
+                           source == "mirror" ? " (this mirror's ask)" : source == "server" ? " (the linked server's ask)" : "",
+                           r["told"].is_boolean() && !r["told"].get<bool>() ? ", not acknowledged yet" : "");
+        if (r["holder"].is_object()) {
+            const auto& h = r["holder"];
+            out += fmt::format("  the mirror node reports: it {} a mirror it is asked to remove; it keeps an orphaned copy "
+                               "{}, then {} it\n",
+                               h.value("keep_removed", false) ? "keeps" : "removes",
+                               keyedDays(h["days"], "until someone removes it"),
+                               h.value("at_end", std::string("hold")) == "discard" ? "removes" : "holds");
+        }
+        if (r["discard_at"].is_number())
+            out += fmt::format("  the mirror node removes its orphaned copy at {}\n", keyedWhen(r["discard_at"]));
+        else if (r.value("held", false))
+            out += "  the mirror node holds its orphaned copy with no deadline\n";
+        return out;
+    }
+    out += fmt::format("  its core asks to keep it {} once orphaned\n",
+                       keyedDays(r["core_ask_days"], "for no set time (no ask)"));
+    if (r["policy"].is_object()) {
+        const auto& p = r["policy"];
+        const auto& src = p["sources"];
+        out += fmt::format("  this server {} it if its core asks to remove it ({}); keeps it {} once orphaned ({}), then "
+                           "{} it ({})\n",
+                           p.value("keep_removed", false) ? "keeps" : "removes",
+                           src.value("keep_removed", std::string("default")),
+                           keyedDays(p["days"], "until someone removes it"),
+                           p["own_days"].is_number()
+                               ? fmt::format("own {} from {}, the longer of it and the ask", keyedDays(p["own_days"], ""),
+                                             src.value("own_days", std::string("default")))
+                               : std::string("the core's ask"),
+                           p.value("at_end", std::string("hold")) == "discard" ? "removes" : "holds",
+                           src.value("at_end", std::string("default")));
+        if (p["discard_at"].is_number())
+            out += fmt::format("  orphaned: the retention sweeper removes it at {}\n", keyedWhen(p["discard_at"]));
+        else if (p.value("held", false))
+            out += "  orphaned: held with no deadline (vh mirror detach, relink or cancel ends it)\n";
+    }
+    return out;
+}
+
 std::string mirroredText(const mirrors::Mirrored& m) {
     const auto j = mirrors::toJson(m);
     std::string out = fmt::format("vault {} \"{}\": {}", m.vault_id, m.vault_name, m.role);
@@ -108,6 +170,7 @@ std::string mirroredText(const mirrors::Mirrored& m) {
         out += fmt::format("  linked server {} detached its copy of this vault at ({}, {}); the mirror ended here. Both "
                            "servers hold its keys: a key rotation here is recommended\n",
                            m.detached->peer_id, m.detached->fork.term, m.detached->fork.seq);
+    out += keyedRetainText(j.value("retain", nlohmann::json(nullptr)));
     return out;
 }
 
@@ -1173,6 +1236,58 @@ CommandResult handleOpaque(const CommandCall& call) {
     return invalid(call.constructFullArgs(), "Unknown mirror opaque subcommand: '" + std::string(sub) + "'");
 }
 
+// A linked server's keyed mirror retention settings here (vh mirror retain-default).
+std::string keyedRetainDefaultText(const nlohmann::json& j) {
+    const auto& peer = j["peer"];
+    std::string out = fmt::format("Mirror retention for linked server '{}' (node {}):\n",
+                                  peer.value("name", std::string("?")), peer.value("node_id", std::string("?")));
+    out += fmt::format("  this server asks it to keep this server's mirrors {} once orphaned\n",
+                       keyedDays(j["ask_days"], "for no set time (no ask)"));
+    out += fmt::format("  mirrors held here for it: {} a mirror it asks to remove; own retention {}; when the retention "
+                       "ends, {} the orphaned copy\n",
+                       j.value("keep_removed", false) ? "keep" : "remove",
+                       keyedDays(j["own_days"], "none (its ask decides)"),
+                       j.value("at_end", std::string("hold")) == "discard" ? "remove" : "hold");
+    return out;
+}
+
+CommandResult handleRetain(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"mirror", "retain"}));
+    const auto json = hasFlag(call, "json");
+    const auto vault = parseUInt(call.positionals.at(0));
+    if (!vault) return invalid("mirror retain: the vault is its number (vh vault list)");
+    const auto vaultId = static_cast<uint32_t>(*vault);
+    return runMirrorOp(
+        "mirror retain",
+        [&] {
+            const auto change = retainChange(call);
+            return change.empty() ? mirrors::get(call.user, vaultId) : mirrors::retain(call.user, vaultId, change);
+        },
+        [&](const mirrors::Mirrored& m) {
+            if (json) return mirrorPretty({{"vault", mirrors::toJson(m)}});
+            const auto text = keyedRetainText(mirrors::toJson(m).value("retain", nlohmann::json(nullptr)));
+            return fmt::format("vault {} \"{}\": {}\n", m.vault_id, m.vault_name, m.role) +
+                   (text.empty() ? std::string("  not mirrored here: nothing to keep\n") : text);
+        });
+}
+
+CommandResult handleRetainDefault(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"mirror", "retain-default"}));
+    const auto json = hasFlag(call, "json");
+    const auto& server = call.positionals.at(0);
+    return runMirrorOp(
+        "mirror retain-default",
+        [&] {
+            const auto change = retainChange(call);
+            return change.empty() ? mirrors::retainDefault(call.user, server)
+                                  : mirrors::setRetainDefault(call.user, server, change);
+        },
+        [&](const ::vh::db::query::mirror::MirrorPeerRetention& settings) {
+            const auto j = mirrors::toJson(settings, ::vh::ops::peers::resolveRef(server));
+            return json ? mirrorPretty({{"settings", j}}) : keyedRetainDefaultText(j);
+        });
+}
+
 CommandResult handleMirror(const CommandCall& call) {
     if (call.positionals.empty()) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
@@ -1187,6 +1302,8 @@ CommandResult handleMirror(const CommandCall& call) {
     if (is("accept-all")) return handleAcceptAll(subcall);
     if (is("mirror-all")) return handleMirrorAll(subcall);
     if (is("keep-removed")) return handleKeep(subcall);
+    if (is("retain")) return handleRetain(subcall);
+    if (is("retain-default")) return handleRetainDefault(subcall);
     if (is("held")) return handleHeld(subcall);
     if (is("save")) return handleHeldGet(subcall);
     if (is("discard")) return handleHeldDecision(subcall, false);

@@ -5,6 +5,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/SecretKey.hpp"
 #include "db/query/device/Device.hpp"
+#include "db/query/mirror/MirrorRetention.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/LayoutMigration.hpp"
@@ -12,6 +13,7 @@
 #include "db/query/vault/RemoteDetach.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "ops/Error.hpp"
 #include "rbac/resolver/PeerVault.hpp"
 #include "rbac/role/Vault.hpp"
@@ -383,13 +385,17 @@ bool cancelOnCore(const uint32_t vaultId, const std::string& reason, const bool 
     }
     if (!offer && !row) return false;
     const auto peerId = row ? row->peer_id : offer->peer_id;
+    // The retention ask as it stands now (#554): the core row's own goes with the row, so the cancel carries this.
+    const auto askAtEnd = vh::mirror::retention::wireAsk(vaultId, peerId);
     if (row) {
         (void)MirrorVaults::remove(vaultId);
         vh::mirror::submit::contents::dropStagedOf(vaultId);   // what the mirror sent and never committed
     }
-    if (offer)
+    if (offer) {
         (void)Q::transition(offer->id, {"offered", "accepted", "keys_acked", "started"},
                             {.to = "cancelled", .notify = tell, .reason = reason, .remove_copy = removeCopy});
+        vh::db::query::mirror::MirrorRetention::setOfferAsk(offer->id, askAtEnd);
+    }
     audit::record({.action = "mirror.cancel", .actor_id = actorId, .actor = by, .vault_id = vaultId,
                    .details = {{"peer", peerId}, {"side", "core"}, {"reason", reason},
                                {"started", row.has_value()}, {"remove_copy", removeCopy},

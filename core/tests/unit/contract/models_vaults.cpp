@@ -296,6 +296,38 @@ void checkVaultModels(Checker& c) {
     c.check(coreJson.at("settings"), "MirrorSettings", "a core's linked server");
     const auto none = mirrors::toJson(mirrors::Status{});
     EXPECT_TRUE(none.at("first_copy").is_null() && none.at("settings").is_null() && none.at("confirmed_at").is_null());
+
+    // #554 retention of keyed mirrors: the core's view (asked, told, reported; ended with a date), the mirror node's
+    // policy (orphaned with a date, and held), a linked server's settings.
+    namespace rt = vh::mirror::retention;
+    const auto coreView = rt::coreJson({.ask = 30, .source = "mirror", .told = true,
+                                        .holder = db::query::mirror::HolderReport{.keep_removed = true, .days = 45,
+                                                                                  .at_end = "discard"},
+                                        .reported_at = kT0});
+    c.check(coreView, "MirrorRetention", "a core's mirror, the ask acknowledged and the node's report");
+    c.check(rt::coreJson({.source = "at_end", .holder = db::query::mirror::HolderReport{.at_end = "hold"},
+                          .reported_at = kT0, .held = true}),
+            "MirrorRetention", "a mirror ended here, its copy held");
+    c.check(rt::coreJson({.source = "default"}), "MirrorRetention", "a core's mirror with nothing asked or reported");
+    const auto dated = rt::resolve({.vault_id = 12, .peer_id = 2, .role = "orphaned", .core_ask = 30,
+                                    .own_days_override = true, .own_days = 45, .orphaned_at = kT0},
+                                   {.peer_id = 2, .keep_removed = true, .keep_removed_set = true, .at_end = "discard",
+                                    .set = true});
+    ASSERT_TRUE(dated.discard_at.has_value());
+    c.check(rt::copyJson(dated), "MirrorRetention", "an orphaned mirror with a removal date");
+    c.check(rt::policyJson(dated), "MirrorCopyPolicy", "an orphaned mirror's policy");
+    const auto held = rt::resolve({.vault_id = 13, .peer_id = 2, .role = "orphaned", .orphaned_at = kT0}, {.peer_id = 2});
+    EXPECT_TRUE(held.held());
+    c.check(rt::copyJson(held), "MirrorRetention", "an orphaned mirror held with no deadline");
+    vh::peer::Record peer;
+    peer.id = 2;
+    peer.node_id = "node-two";
+    peer.name = "two";
+    c.check(mirrors::toJson(db::query::mirror::MirrorPeerRetention{.peer_id = 2, .ask_days = 14, .keep_removed = true,
+                                                                   .own_days = 60, .at_end = "discard", .set = true,
+                                                                   .set_by = 1, .set_at = kT0},
+                            peer),
+            "MirrorServerRetention", "mirror.retain_default settings");
 }
 
 }

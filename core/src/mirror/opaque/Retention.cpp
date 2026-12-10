@@ -3,6 +3,7 @@
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/Wire.hpp"
+#include "mirror/RetentionRule.hpp"
 
 #include "audit/Trail.hpp"
 #include "log/Registry.hpp"
@@ -52,8 +53,7 @@ bool digitsOnly(const std::string& s) {
 
 std::optional<std::time_t> discardAt(const std::optional<std::time_t> closedAt, const std::optional<uint32_t> days,
                                      const std::string& atEnd) {
-    if (!closedAt || !days || atEnd != kDiscard) return std::nullopt;
-    return *closedAt + static_cast<std::time_t>(*days) * kDay;
+    return vh::mirror::retention_rule::discardAt(closedAt, days, atEnd);
 }
 
 json optionalJson(const std::optional<uint32_t>& v) { return v ? json(*v) : json(nullptr); }
@@ -154,9 +154,7 @@ Policy resolve(const db::query::mirror::OpaqueCopyRetention& c, const db::query:
         p.at_end = s.at_end;
         p.at_end_source = "server";
     }
-    if (p.owner_ask && p.own_days) p.days = std::max(*p.owner_ask, *p.own_days);
-    else if (p.owner_ask) p.days = p.owner_ask;
-    else p.days = p.own_days;
+    p.days = vh::mirror::retention_rule::effectiveDays(p.owner_ask, p.own_days);
     p.closed_at = c.closed_at;
     p.discard_at = ord::discardAt(p.closed_at, p.days, p.at_end);
     return p;

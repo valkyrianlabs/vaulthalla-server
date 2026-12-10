@@ -52,6 +52,8 @@ for what each state means and the way out.
 | `accept-all` | `<peer> <state>` |  | write | Whether this server accepts every vault a linked server offers without asking (off by default). |
 | `mirror-all` | `<peer> <state>` |  | write | On the core: whether this server mirrors every vault it owns to a linked server, new ones included (off by default). |
 | `keep-removed` | `<peer> <state>` |  | write | Whether this server keeps the vaults a linked server (their core) removes: with it on, a removal the core asks for leaves the copy here as an orphaned copy (off by default). |
+| `retain` | `<vault>` |  | write | How long one vault's mirror is kept once orphaned. |
+| `retain-default` | `<peer>` |  | write | This server's keyed mirror retention settings for one linked server: the default for each mirror, which vh mirror retain overrides. |
 | `held` |  |  | read | List the changes made here to a vault this server mirrors that its core refused (held: the entry went back to the core's state and the change is kept, with the reason) or turned into a conflict copy. |
 | `discard` | `<held>` |  | destructive | Drop a held change (or dismiss a conflict copy's record); nothing in the vault changes. |
 | `retry` | `<held>` |  | write | Send a held change to the vault's core again, as the person who made it (after the core's grant changed, say); it comes back in the log, or is held again. |
@@ -156,6 +158,59 @@ for what each state means and the way out.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+The same setting as `vh mirror retain-default <peer> --keep-removed`; a mirror's own `vh mirror retain <vault>
+--keep-removed` overrides it.
+
+## `vh mirror retain`
+
+::usage[vh mirror retain <vault> [--ask <days>] [--keep-removed <state>] [--days <days>] [--at-end <action>] [--json]]
+
+How long one vault's mirror is kept once orphaned ([How Long An Orphaned Mirror Is Kept](/mirroring/mirroring-a-vault#how-long-an-orphaned-mirror-is-kept)).
+On the core, only `--ask`: the days the mirror is asked to keep its copy once orphaned (`off`, or `default` for the
+linked server's ask from `retain-default`), once the mirror has begun; the mirror is told with the next grant. On the
+server that holds the copy, only its own policy for it, each overriding the linked server's (`default` goes back to
+it): `--keep-removed on` keeps the copy, orphaned, when its core asks to remove it, `--days` is this server's own
+retention (`none` leaves it to the core's ask; the longer of the two applies, counted from when the copy was orphaned),
+`--at-end discard` removes the orphaned copy with its keys when the retention ends and `hold` (the default) keeps it with
+no deadline. Each server refuses the other's options. Without options it shows the mirror: on the core its ask, whether
+the mirror acknowledged it and what the mirror reported it will do (and, for a mirror that ended with its copy kept, its
+removal date or that it is held); on the mirror the core's ask, the policy with where each part comes from and, once
+orphaned, the removal date or that it is held. Taking an orphaned copy over stays `vh mirror detach`. Super admins only;
+in the web console `--at-end discard` asks you to confirm it's you.
+
+::docs-table[vh mirror retain]{kind="options" from="cli:mirror retain" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--ask` |  | `days` |  | no | As core: days the mirror node is asked to keep a mirror once orphaned (1 to 36500), off, or default (the linked server's setting). |
+| `--keep-removed` |  | `state` |  | no | As mirror node: keep a mirror its core asks to remove, orphaned (on, off, or default (the linked server's setting)). |
+| `--days` |  | `days` |  | no | As mirror node: this server's own retention in days (0 to 36500), none, or default (the linked server's setting). |
+| `--at-end` |  | `action` |  | no | As mirror node: when the retention ends, discard or hold, or default (the linked server's setting). |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+
+## `vh mirror retain-default`
+
+::usage[vh mirror retain-default <peer> [--ask <days>] [--keep-removed <state>] [--days <days>] [--at-end <action>] [--json]]
+
+This server's settings for the linked server `<peer>`, both sides: `--ask`, what it asks that server to keep this
+server's mirrors for once orphaned (default off); `--keep-removed` (the same setting as `vh mirror keep-removed`),
+`--days` and `--at-end`, what it does with the mirrors it holds for that server (defaults: removals followed, no own
+retention, hold). A mirror's own setting (`vh mirror retain`) overrides each. Without options it shows them. Super
+admins only; in the web console `--at-end discard` asks you to confirm it's you.
+
+```bash
+vh mirror retain-default vps --ask 30
+vh mirror retain-default vps --keep-removed on --days 60 --at-end discard
+```
+
+::docs-table[vh mirror retain-default]{kind="options" from="cli:mirror retain-default" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--ask` |  | `days` |  | no | As core: days the mirror node is asked to keep a mirror once orphaned (1 to 36500), off, or default. |
+| `--keep-removed` |  | `state` |  | no | As mirror node: keep a mirror its core asks to remove, orphaned (on, off, or default). |
+| `--days` |  | `days` |  | no | As mirror node: this server's own retention in days (0 to 36500), none, or default. |
+| `--at-end` |  | `action` |  | no | As mirror node: when the retention ends, discard or hold, or default. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
 ## `vh mirror held`
 

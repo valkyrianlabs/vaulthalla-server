@@ -117,6 +117,7 @@ struct NewMirrorVault {
     uint64_t quota{};
     OfferOwner owner{};
     std::vector<MirrorKeyRow> keys{};
+    std::optional<uint32_t> core_ask_days{};   // the core's retention ask the offer carried (migration 198; 0: off)
 };
 
 class MirrorStart {

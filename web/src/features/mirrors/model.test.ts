@@ -46,6 +46,7 @@ const row = (over: Partial<MirroredVault> = {}): MirroredVault => ({
   link_up: true,
   confirmed_at: null,
   settings: null,
+  retain: null,
   ...over,
 })
 

@@ -285,6 +285,59 @@ std::vector<WsModel> vaultModels() {
          boolean("mirror_all").desc("This server, as core, offers the linked server every vault "
                                     "(mirror.mirror_all.set).")}));
 
+    // #554 retention of keyed mirrors (mirror/retention/Retention.hpp).
+    out.push_back(model("MirrorCopyPolicy",
+        "How long this server keeps a mirror it holds once orphaned, and where each part comes from (#554; "
+        "mirror::retention::policyJson).",
+        {uinteger("vault_id").desc("The vault here."),
+         integer("core_ask_days").nullable().desc("The days its core asks (null: off)."),
+         boolean("keep_removed").desc("Kept, orphaned, when its core asks to remove it."),
+         integer("own_days").nullable().desc("This server's own retention in days (null: none)."),
+         str("at_end").oneOf({"discard", "hold"}).desc("When the retention ends: discard, or hold with no deadline."),
+         integer("days").nullable().desc("The retention that applies: the longer of the core's ask and this server's "
+                                         "own; null: none (kept until someone detaches, relinks or removes it)."),
+         object("sources", "", {str("keep_removed").oneOf({"mirror", "server", "default"}),
+                                str("own_days").oneOf({"mirror", "server", "default"}),
+                                str("at_end").oneOf({"mirror", "server", "default"})})
+             .desc("Where each setting comes from: this mirror's own, its linked server's, or the default."),
+         integer("orphaned_at").nullable().desc("When the copy was orphaned (the retention's clock starts)."),
+         integer("discard_at").nullable().desc("When the sweeper removes it; null while live or held."),
+         boolean("held").desc("Orphaned with no deadline: kept until someone detaches, relinks or removes it.")}));
+
+    out.push_back(model("MirrorRetention",
+        "A mirrored vault's retention once orphaned, as one server sees it (#554; mirror::retention::mirroredJson). Core: "
+        "the ask and what the mirror node reported (at the end of the mirror: the ask it ended with and the node's date "
+        "or held); mirror node: the core's ask and this server's policy.",
+        {str("side").oneOf({"core", "mirror"}),
+         integer("ask_days").nullable().desc("core: the days asked of the mirror node (null: off)."),
+         str("ask_source").nullable().oneOf({"mirror", "server", "default", "at_end"}).desc(
+             "core: this mirror's own ask, its linked server's, none, or (a mirror ended here) the ask the cancel "
+             "carried."),
+         boolean("told").nullable().desc("core: the mirror node acknowledged the ask in effect; null: a node without "
+                                         "the feature, or a mirror that ended."),
+         object("holder", "", {boolean("keep_removed"), integer("days").nullable(),
+                               str("at_end").oneOf({"discard", "hold"}), integer("reported_at").nullable()})
+             .nullable()
+             .desc("core: what the mirror node last reported it will do once the copy is orphaned; null: nothing "
+                   "reported yet (or a node without the feature)."),
+         integer("core_ask_days").nullable().desc("mirror: the days the core asks (null: off)."),
+         object("policy", "MirrorCopyPolicy").nullable().desc("mirror: this server's policy for the copy."),
+         integer("discard_at").nullable().desc("An orphaned copy's date: when it is removed (core: as the node said at "
+                                               "the cancel)."),
+         boolean("held").desc("An orphaned copy kept with no deadline.")}));
+
+    out.push_back(model("MirrorServerRetention",
+        "This server's keyed mirror retention settings for one linked server (#554; "
+        "ops::mirrors::toJson(MirrorPeerRetention)). A mirror's own setting overrides each.",
+        {object("peer", "", {uinteger("id"), str("node_id"), str("name")}),
+         integer("ask_days").nullable().desc("As core: the days asked of that server for its mirrors (null: off)."),
+         boolean("keep_removed").desc("As mirror node: keep that server's mirrors it asks to remove "
+                                      "(mirror.keep_removed.set)."),
+         integer("own_days").nullable().desc("As mirror node: this server's own retention in days (null: none)."),
+         str("at_end").oneOf({"discard", "hold"}).desc("As mirror node: what happens when an orphaned copy's retention "
+                                                       "ends."),
+         integer("set_by").nullable(), integer("set_at").nullable()}));
+
     return out;
 }
 

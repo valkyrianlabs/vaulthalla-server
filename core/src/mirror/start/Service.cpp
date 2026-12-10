@@ -1,11 +1,13 @@
 #include "mirror/start/Start.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/query/mirror/MirrorRetention.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 
@@ -53,6 +55,11 @@ Transport linkTransport() {
 }
 
 bool ok(const std::optional<json>& answer) { return answer && answer->value("status", "") == "OK"; }
+
+// What the grant to a mirror is compared by: the grant, and the retention ask when the mirror node takes one (#554).
+std::string grantFingerprint(const json& grant, const std::optional<uint32_t> ask) {
+    return ask ? grant.dump() + "|retain_days=" + std::to_string(*ask) : grant.dump();
+}
 
 json dataOf(const json& answer) {
     if (const auto d = answer.find("data"); d != answer.end() && d->is_object()) return *d;
@@ -184,6 +191,13 @@ void Service::tick() {
     vh::mirror::leave::syncDeletionNotices();
     // Opaque copies (#554): the offers and answers still to tell, expiry, unlinked servers.
     vh::mirror::opaque::Offers::instance().tick();
+    // Keyed mirrors' retention (#554, mirror/retention/Retention.hpp): orphaned copies past their date, at most once a
+    // minute (the first tick after start-up included), beside the opaque sweeper's.
+    try {
+        vh::mirror::retention::sweepIfDue();
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[MirrorStarter] Mirror retention sweep: {}", e.what());
+    }
 }
 
 void Service::step(const Offer& o) {
@@ -203,16 +217,36 @@ void Service::step(const Offer& o) {
         }
         return answer;
     };
+    // The core's retention ask goes only to a mirror node whose hello names the feature (#554).
+    const bool retains = o.side == "core" && vh::mirror::retention::supported(o.peer_id);
     const auto cancelPayload = [&] {
-        return json{{"offer_uid", o.offer_uid}, {"vault_uid", vl::keykit::toBase32(o.vault_uid)},
-                    {"reason", o.reason.value_or("cancelled")}, {"remove_copy", o.side == "core" && o.remove_copy}};
+        json p{{"offer_uid", o.offer_uid}, {"vault_uid", vl::keykit::toBase32(o.vault_uid)},
+               {"reason", o.reason.value_or("cancelled")}, {"remove_copy", o.side == "core" && o.remove_copy}};
+        // The ask as it stood when the mirror was cancelled here (cancelOnCore recorded it on the offer).
+        if (retains && o.state == "cancelled")
+            p["retain_days"] = vh::db::query::mirror::MirrorRetention::offer(o.id).retain_days.value_or(0);
+        return p;
+    };
+    const auto recordReport = [&](const std::optional<json>& a) {
+        if (!retains || !ok(a)) return;
+        if (const auto report = vh::mirror::retention::reportFrom(dataOf(*a)))
+            vh::db::query::mirror::MirrorRetention::recordOfferReport(o.id, *report);
     };
 
     if (o.side == "core") {
         if (o.state == "offered" && o.notify) {
-            const auto a = ask("peer.mirror.offer", offerPayload(o), std::chrono::seconds(15));
+            auto payload = offerPayload(o);
+            // The linked server's ask (a mirror has no own ask before it begins), to a node that takes one.
+            std::optional<uint32_t> retainDays;
+            if (retains && o.vault_id) {
+                retainDays = vh::mirror::retention::wireAsk(*o.vault_id, o.peer_id);
+                payload["retain_days"] = *retainDays;
+            }
+            const auto a = ask("peer.mirror.offer", payload, std::chrono::seconds(15));
             if (ok(a)) {
                 (void)Q::told(o.id, "offered");
+                if (retainDays) vh::db::query::mirror::MirrorRetention::setOfferAsk(o.id, retainDays);
+                recordReport(a);
                 // The answer can come with the offer (a link set to accept, or a refusal at once): it is sent again as
                 // peer.mirror.answer anyway, so this only saves a round.
             }
@@ -254,9 +288,15 @@ void Service::step(const Offer& o) {
             const auto a = ask("peer.mirror.begin", beginPayload(o), std::chrono::seconds(15));
             if (ok(a) && Q::transition(o.id, {"keys_acked"}, {.to = "started", .notify = false})) {
                 const auto grant = grantFor(o.peer_id, *o.vault_id);
+                // The ask the offer told the mirror node (and what it answered) is the core row's now: the next grant
+                // carries the ask only when it changed since.
+                const auto told = vh::db::query::mirror::MirrorRetention::offer(o.id);
+                if (retains && told.retain_days)
+                    vh::db::query::mirror::MirrorRetention::recordTold(*o.vault_id, *told.retain_days, told.holder);
                 {
                     std::scoped_lock lock(mutex_);
-                    sentGrants_[*o.vault_id] = {grant.dump(), t.upSince(o.peer_id).value_or(0)};
+                    sentGrants_[*o.vault_id] = {grantFingerprint(grant, retains ? told.retain_days : std::nullopt),
+                                                t.upSince(o.peer_id).value_or(0)};
                 }
                 audit::record({.action = "mirror.start", .vault_id = o.vault_id,
                                .details = {{"peer", o.peer_id}, {"node_id", peer->node_id}, {"side", "core"},
@@ -270,6 +310,8 @@ void Service::step(const Offer& o) {
             const auto a = ask("peer.mirror.cancel", cancelPayload(), std::chrono::seconds(15));
             if (ok(a) || (a && codeOf(*a) == "not_found")) {
                 (void)Q::told(o.id, o.state);
+                // What the mirror node will do with a copy it kept (#554): its report and the date, or held.
+                recordReport(a);
                 // What the mirror did with its copy: recorded and shown (mirror info), audited.
                 const auto copy = ok(a) ? dataOf(*a).value("copy", std::string("none")) : std::string("none");
                 const auto outcome = copy == "removed" || copy == "kept" ? copy : std::string("none");
@@ -365,22 +407,30 @@ void Service::syncGrants() {
         // A vault being deleted keeps the grant the mirror holds (its copy stays readable for the window).
         if (!facts || facts->deleted) continue;
         const auto grant = grantFor(row.peer_id, row.vault_id);
-        const auto fingerprint = grant.dump();
+        // The retention ask rides the grant (#554): re-sent when it changes, only to a node that takes one.
+        std::optional<uint32_t> retainDays;
+        if (vh::mirror::retention::supported(row.peer_id))
+            retainDays = vh::mirror::retention::wireAsk(row.vault_id, row.peer_id);
+        const auto fingerprint = grantFingerprint(grant, retainDays);
         {
             std::scoped_lock lock(mutex_);
             const auto it = sentGrants_.find(row.vault_id);
             // Sent already over this connection: nothing changed.
             if (it != sentGrants_.end() && it->second.first == fingerprint && it->second.second == *up) continue;
         }
-        const auto a = t.request(row.peer_id, "peer.mirror.grant",
-                                 json{{"vault_uid", vl::keykit::toBase32(facts->vault_uid)}, {"grant", grant}},
-                                 std::chrono::seconds(15));
+        json payload{{"vault_uid", vl::keykit::toBase32(facts->vault_uid)}, {"grant", grant}};
+        if (retainDays) payload["retain_days"] = *retainDays;
+        const auto a = t.request(row.peer_id, "peer.mirror.grant", payload, std::chrono::seconds(15));
         // A refusal (the mirror holds no such vault any more) is not asked again until the grant or the link changes;
         // no answer is.
         if (a) {
             std::scoped_lock lock(mutex_);
             sentGrants_[row.vault_id] = {fingerprint, *up};
         }
+        // The node acknowledged the ask, and says what it will do with the copy once orphaned.
+        if (retainDays && ok(a))
+            vh::db::query::mirror::MirrorRetention::recordTold(row.vault_id, *retainDays,
+                                                               vh::mirror::retention::reportFrom(dataOf(*a)));
     }
     std::scoped_lock lock(mutex_);
     std::erase_if(sentGrants_, [&](const auto& kv) { return !cores.contains(kv.first); });

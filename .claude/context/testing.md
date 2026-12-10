@@ -374,6 +374,15 @@ bash tools/dev/verify.sh harness                                   # unit + self
   then (cleanup_after moved in the instance's database) complete with no path-named key left. DB-backed unit suite
   `LayoutMigration*` (`test_layout_migration.cpp`: the VersionedBucket fake with `md5Etags`, `lockVersion`,
   `setLegalHold`, `refuseDeletes`, `tamper`, injected faults; crash resume via `RunDeps::afterStep`).
+- Keyed mirror retention (#554, `architecture.md` "Keyed mirror retention"): `MirrorRetentionDbTest.*`
+  (`test_mirror_retention_db.cpp`; one database, a scripted other server through `mirror::start::setTransportForTesting`,
+  the hello feature through `mirror::retention::setSupportedForTesting`, the sweeper given its clock): defaults change
+  nothing and a server without the feature is sent nothing; the ask with the offer, a change (the grant re-sent only
+  then) and the cancel, the node's report and the date shown on the core; the node's policy (server, mirror, which
+  wins), its own keep_removed keeping a removal; the sweeper (zero-length period, the clock moved, held, live, a copy job
+  reading it, the first tick); who may and the step-up; CLI and ws with the contract's models. Two daemons: `vhh drill
+  peers` step 8b (A's ask told with the offer and a change, B's report on A, B's own keep-removed/0 days/discard keeping
+  A's `--remove-copy`, the date on A, B's sweeper removing the copy within a minute, one `mirror.copy.discard` audit).
 - Opaque copy drill (#554, `opaque-mirror.md`): `vhh/drill_opaque.py` (`vhh drill opaque`, ~2 min, 300 files; `--files`
   only lowers it). Three private instances with their own database and swtpm, A and B on device listeners, linked by
   the real pairing (helpers imported from `drill_peers.py`), C never linked; their debug sync log goes to the console

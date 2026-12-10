@@ -1,10 +1,12 @@
 #pragma once
 
 #include "db/query/mirror/Detach.hpp"
+#include "db/query/mirror/MirrorRetention.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/mirror/Pending.hpp"
 #include "db/query/mirror/Start.hpp"
 #include "mirror/relink/Relink.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "mirror/versions/Versions.hpp"
 #include "ops/Actor.hpp"
 #include "peer/Peer.hpp"
@@ -117,6 +119,20 @@ struct Status {
 // here, orphaned, instead. Super admins; audited mirror.keep_removed.set.
 [[nodiscard]] db::query::mirror::AcceptVaults keepRemoved(const Actor& actor, const std::string& peer);
 [[nodiscard]] db::query::mirror::AcceptVaults setKeepRemoved(const Actor& actor, const std::string& peer, bool enabled);
+
+// #554 retention (mirror/retention/Retention.hpp): how long an orphaned mirror is kept. Super admins of this server, a
+// person (never an agent, scoped or relayed device). `retain`: one mirror, by its vault here; on its core only the ask
+// (`change.ask`, once the mirror has begun), on the server that holds it only its own policy (keep_removed, own_days,
+// at_end; Invalid otherwise). `setRetainDefault`: a linked server's settings here, both sides; its keep_removed is the
+// keep-removed setting above (peer.keep_vaults). Turning at_end to discard (an orphaned copy goes when its retention
+// ends) takes the data-destroy step-up in the console, bound to the vault (mirror.retain:<vault>) or the linked server
+// (mirror.retain_default:<peer id>); nothing else asks one. Answers the mirror as get() shows it.
+[[nodiscard]] Mirrored retain(const Actor& actor, uint32_t vaultId, const vh::mirror::retention::Change& change);
+[[nodiscard]] db::query::mirror::MirrorPeerRetention retainDefault(const Actor& actor, const std::string& peer);
+[[nodiscard]] db::query::mirror::MirrorPeerRetention setRetainDefault(const Actor& actor, const std::string& peer,
+                                                                      const vh::mirror::retention::Change& change);
+// {peer: {id, node_id, name}, ask_days, keep_removed, own_days, at_end, set_by, set_at}.
+[[nodiscard]] nlohmann::json toJson(const db::query::mirror::MirrorPeerRetention& settings, const vh::peer::Record& peer);
 // On the core, the link's "mirror every vault to this server" (default off): every vault this server owns that is not
 // mirrored yet, and each new one, is offered to the linked server (mirror::start::Service; with the receiver's
 // accept-all on it is fully automatic). Super admins, a person only (never an agent, a scoped or relayed device);

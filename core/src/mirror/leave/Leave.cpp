@@ -15,6 +15,7 @@
 #include "fs/tree_apply/TreeApply.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
+#include "mirror/retention/Retention.hpp"
 #include "mirror/start/Start.hpp"
 #include "mirror/submit/Contents.hpp"
 #include "mirror/submit/Local.hpp"
@@ -367,7 +368,8 @@ json deletingReceived(const vh::peer::Record& from, const json& payload) {
         const auto& copy = field(payload, "copy");
         if (!copy.is_string() || (copy.get<std::string>() != "remove" && copy.get<std::string>() != "leave"))
             throw ops::Invalid("copy is remove or leave");
-        const bool keep = mq::MirrorStart::keepVaults(from.id).enabled;
+        // This mirror's own keep_removed, else this link's (peer.keep_vaults; #554 retention).
+        const bool keep = vh::mirror::retention::keepsRemoved(*vaultId, from.id);
         const auto outcome = copy.get<std::string>() == "remove" && !keep ? "removed" : "kept as an orphaned copy";
         changed = mq::MirrorDetach::pauseForCore(*vaultId, std::string(kCoreDeletingReason),
                                                  {{"purge_after", purgeAfter}, {"copy", copy.get<std::string>()},
