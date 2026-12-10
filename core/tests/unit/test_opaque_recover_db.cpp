@@ -1566,7 +1566,8 @@ TEST_F(OpaqueRecoverDbTest, AnOrphanIsListedToAServerAllowedToShareAndClaimedOve
     EXPECT_EQ(it->objects, opq::objects(copy).size());
     EXPECT_EQ(it->owner_node_id, selfCore.node_id);
     EXPECT_TRUE(it->kit_claimable) << "the copy holds claim envelopes (the vault has a recovery recipient)";
-    EXPECT_EQ(vh::mirror::opaque::orphans::toJson(*it).size(), 8u) << "facts only: no uid, hash or fingerprint";
+    // Facts only: no uid, hash or fingerprint (#554 retention added discard_at, a date or null).
+    EXPECT_EQ(vh::mirror::opaque::orphans::toJson(*it).size(), 9u) << "facts only: no uid, hash or fingerprint";
 
     const auto mark = sentCount();
 

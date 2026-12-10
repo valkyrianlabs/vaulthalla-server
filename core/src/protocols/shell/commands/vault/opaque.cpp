@@ -64,6 +64,11 @@ std::string infoText(const opq::Readout& r) {
                            ? std::string()
                            : fmt::format(" (key owner asks for {}; this server's ceiling is lower)", r.retention.owner));
     out += fmt::format("  hosted since:      {}\n", when(r.created_at));
+    // #554 retention (mirror/opaque/Retention.hpp): a closed copy is discarded at its date, or held.
+    if (r.closed_at)
+        out += fmt::format("  closed:            {}; {}\n", when(*r.closed_at),
+                           r.discard_at ? "discarded at " + when(*r.discard_at) + " (its retention ends)"
+                                        : std::string("held with no deadline (vh mirror opaque retain)"));
     out += "This server holds no usable keys for it: `vh vault opaque dump " + std::to_string(r.vault_id) +
            " <file>` saves it as ciphertext for its key owner.\n";
     return out;

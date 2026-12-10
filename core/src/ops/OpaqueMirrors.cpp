@@ -8,6 +8,7 @@
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
@@ -198,6 +199,41 @@ OpaqueLink sync(const Actor& actor, const std::string& ref, const bool backgroun
     return L::byId(link.id).value_or(link);
 }
 
+OpaqueLink retain(const Actor& actor, const std::string& ref, const vh::mirror::opaque::retention::Change& change) {
+    using namespace ops_opaque_mirrors_detail;
+    requireSuperAdmin(actor, "set how long an opaque copy is kept once its link ends");
+    const auto link = linkByRef(ref);
+    // A copy that goes when its retention ends is data destroyed later: the data-destroy step-up, bound to the link.
+    if (link.side == "host" && change.at_end && *change.at_end == std::optional<std::string>("discard"))
+        auth::stepup::require(auth::stepup::Family::DataDestroy, "mirror.opaque.retain:" + std::to_string(link.id));
+    return vh::mirror::opaque::retention::setForCopy(link, change, actor->id, actor->name());
+}
+
+db::query::mirror::OpaquePeerRetention retainDefault(const Actor& actor, const std::string& peerRef) {
+    using namespace ops_opaque_mirrors_detail;
+    requireSuperAdmin(actor, "see how long a linked server's opaque copies are kept");
+    return db::query::mirror::OpaqueRetention::peer(peers::resolveRef(peerRef).id);
+}
+
+db::query::mirror::OpaquePeerRetention setRetainDefault(const Actor& actor, const std::string& peerRef,
+                                                        const vh::mirror::opaque::retention::Change& change) {
+    using namespace ops_opaque_mirrors_detail;
+    requireSuperAdmin(actor, "set how long a linked server's opaque copies are kept");
+    const auto peer = peers::resolveRef(peerRef);
+    if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
+    if (change.at_end && *change.at_end == std::optional<std::string>("discard"))
+        auth::stepup::require(auth::stepup::Family::DataDestroy,
+                              "mirror.opaque.retain_default:" + std::to_string(peer.id));
+    return vh::mirror::opaque::retention::setForServer(peer.id, change, actor->id, actor->name());
+}
+
+nlohmann::json toJson(const db::query::mirror::OpaquePeerRetention& settings, const vh::peer::Record& peer) {
+    auto j = vh::mirror::opaque::retention::serverJson(settings);
+    j.erase("peer_id");
+    j["peer"] = {{"id", peer.id}, {"node_id", peer.node_id}, {"name", peer.name}};
+    return j;
+}
+
 std::vector<OpaqueLink> status(const Actor& actor, const uint32_t vaultId) {
     using namespace ops_opaque_mirrors_detail;
     requireActor(actor);
@@ -253,6 +289,8 @@ nlohmann::json boundaryJson() {
 
 nlohmann::json toJson(const OpaqueLink& l) {
     auto j = toJson(l, db::query::peer::Peers::byId(l.peer_id));
+    // How long the copy is kept once its link ends: the ask and the holder's report, or this server's policy (#554).
+    j["retain"] = vh::mirror::opaque::retention::linkJson(l);
     // An ended copy (or one ending) is no longer published to: its record went with it (#554 slice G1).
     if (l.side == "core" && l.state != "ending" && l.state != "ended") j["publish"] = vh::mirror::opaque::publisher::statusJson(l);
     return j;
@@ -294,6 +332,7 @@ nlohmann::json toJson(const OpaqueLink& l, const std::optional<vh::peer::Record>
             {"copy", opt(l.copy_outcome)},
             {"purge_copy", opt(l.purge_copy)},
             {"boundary", boundaryJson()},
+            {"retain", nullptr},
             {"publish", nullptr}};
 }
 

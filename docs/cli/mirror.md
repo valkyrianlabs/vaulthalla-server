@@ -316,6 +316,8 @@ offered a keyed mirror of it too (`opaque_already_held`).
 | `accept` | `<link>` |  | write | Accept an opaque copy offer: checked again (the key fingerprint against the key pinned when the servers were linked, the vault's uid, space), then an empty opaque vault is created here for the other server. |
 | `decline` | `<link>` |  | write | Decline an opaque copy offer; the other server is told. |
 | `orphans` | `<peer>` |  | read | List the orphaned opaque copies a linked server holds: copies whose link has ended (their key owner ended them and kept them there, or the servers were unlinked), shown only when that server lets this one share vaults with it (vh mirror accept-all <this server> on, set there). |
+| `retain` | `<link>` |  | write | How long one opaque copy is kept once its link ends. |
+| `retain-default` | `<peer>` |  | write | This server's opaque copy retention settings for one linked server: the default for each copy, which vh mirror opaque retain overrides. |
 
 ### `vh mirror opaque offer`
 
@@ -495,3 +497,52 @@ with [`vh vault recover --from-orphan <peer>:<copy>`](/cli/vault#vh-vault-recove
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh mirror opaque retain`
+
+::usage[vh mirror opaque retain <link> [--ask <days>] [--keep-removed <state>] [--days <days>] [--at-end <action>] [--json]]
+
+How long one copy is kept once its link ends ([How Long A Copy Is Kept](/mirroring/opaque-copies#how-long-a-copy-is-kept)).
+On the server that owns the vault's keys, only `--ask`: the days the server holding the copy is asked to keep it
+(`off`, or `default` for the linked server's ask from `retain-default`); that server is told at once when it is
+reachable. On the server that holds the copy, only its own policy for it, each overriding the linked server's (`default`
+goes back to it): `--keep-removed on` keeps the copy when its owner asks to remove it, `--days` is this server's own
+retention (`none` leaves it to the owner's ask; the longer of the two applies, counted from when the copy closed),
+`--at-end discard` discards it when the retention ends and `hold` (the default) keeps it with no deadline. Each server
+refuses the other's options. Without options it shows the copy: on the key owner its ask, whether the other server was
+told and what that server reported it will do (and, for a copy that ended and was kept, its discard date or that it is
+held); on the server that holds it the owner's ask, the policy with where each part comes from and, once closed, the
+discard date or that it is held. Super admins only; in the web console `--at-end discard` asks you to confirm it's you.
+
+::docs-table[vh mirror opaque retain]{kind="options" from="cli:mirror opaque retain" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--ask` |  | `days` |  | no | As key owner: days the holder is asked to keep a copy once its link ends (1 to 36500), off, or default (the linked server's setting). |
+| `--keep-removed` |  | `state` |  | no | As holder: keep a copy its owner asks to remove (on, off, or default (the linked server's setting)). |
+| `--days` |  | `days` |  | no | As holder: this server's own retention in days (0 to 36500), none, or default (the linked server's setting). |
+| `--at-end` |  | `action` |  | no | As holder: when the retention ends, discard or hold, or default (the linked server's setting). |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+
+### `vh mirror opaque retain-default`
+
+::usage[vh mirror opaque retain-default <peer> [--ask <days>] [--keep-removed <state>] [--days <days>] [--at-end <action>] [--json]]
+
+This server's settings for the linked server `<peer>`, both sides: `--ask`, what it asks that server to keep this
+server's copies for once their link ends (default off); `--keep-removed`, `--days` and `--at-end`, what it does with the
+copies it holds for that server (defaults: removals followed, no own retention, hold). A copy's own setting
+(`vh mirror opaque retain`) overrides each. Without options it shows them. Super admins only; in the web console
+`--at-end discard` asks you to confirm it's you.
+
+```bash
+vh mirror opaque retain-default vps --ask 30
+vh mirror opaque retain-default vps --keep-removed on --days 60 --at-end discard
+```
+
+::docs-table[vh mirror opaque retain-default]{kind="options" from="cli:mirror opaque retain-default" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--ask` |  | `days` |  | no | As key owner: days the holder is asked to keep a copy once its link ends (1 to 36500), off, or default. |
+| `--keep-removed` |  | `state` |  | no | As holder: keep a copy its owner asks to remove (on, off, or default). |
+| `--days` |  | `days` |  | no | As holder: this server's own retention in days (0 to 36500), none, or default. |
+| `--at-end` |  | `action` |  | no | As holder: when the retention ends, discard or hold, or default. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |

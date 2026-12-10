@@ -198,6 +198,10 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("mirror.opaque.sync", &handler::OpaqueMirrors::sync);
     r->registerPayload("mirror.opaque.end", &handler::OpaqueMirrors::end);
     r->registerPayload("mirror.opaque.remove", &handler::OpaqueMirrors::remove);
+    // How long a copy whose link has ended is kept (#554; mirror/opaque/Retention.hpp).
+    r->registerPayload("mirror.opaque.retain", &handler::OpaqueMirrors::retain);
+    r->registerPayload("mirror.opaque.retain_default", &handler::OpaqueMirrors::retainDefault);
+    r->registerPayload("mirror.opaque.retain_default.set", &handler::OpaqueMirrors::retainDefaultSet);
     r->registerPayload("peer.opaque.offer", &handler::OpaqueMirrors::offerWire);
     r->registerPayload("peer.opaque.answer", &handler::OpaqueMirrors::answerWire);
     r->registerPayload("peer.opaque.cancel", &handler::OpaqueMirrors::cancelWire);

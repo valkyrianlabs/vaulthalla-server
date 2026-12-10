@@ -24,8 +24,20 @@ const std::vector<Member>& offerMembers() {
     static const std::vector<Member> m{{"link_uid", K::LinkUid},       {"vault_uid", K::VaultUid},
                                        {"display_name", K::DisplayName}, {"size_bytes", K::Count},
                                        {"retention", K::Retention},     {"key_fingerprint", K::Fingerprint},
-                                       {"boundary", K::Code}};
+                                       {"boundary", K::Code},
+                                       // #554 retention: the days the owner asks the holder to keep the copy once its
+                                       // link ends (0: off); only to a host whose hello names opaque_retention.
+                                       {"retain_days", K::Days, false}};
     return m;
+}
+// What the holder will do with a copy once its link ends (#554, Retention.hpp), in the answers the key owner gets
+// (peer.opaque.generations, .retention, .end), only when its hello names opaque_retention: whether it keeps the copy
+// when the owner asks to remove it, the retention in days it will apply (absent: none, the copy is kept until someone
+// removes it), and what happens at the end of it (discard | hold).
+void withRetentionReport(std::vector<Member>& m) {
+    m.push_back({"keep_removed", K::Flag, false});
+    m.push_back({"retain_days", K::Days, false});
+    m.push_back({"at_end", K::Code, false});
 }
 const std::vector<Member>& answerMembers() {
     static const std::vector<Member> m{{"link_uid", K::LinkUid}, {"decision", K::Code}, {"reason", K::Code, false}};
@@ -64,8 +76,12 @@ const std::vector<Member>& generationsMembers() {
     return m;
 }
 const std::vector<Member>& generationsReply() {
-    static const std::vector<Member> m{{"generations", K::GenerationList}, {"retention", K::Retention},
-                                       {"effective", K::Retention}};
+    static const std::vector<Member> m = [] {
+        std::vector<Member> v{{"generations", K::GenerationList}, {"retention", K::Retention},
+                              {"effective", K::Retention}};
+        withRetentionReport(v);
+        return v;
+    }();
     return m;
 }
 const std::vector<Member>& deleteMembers() {
@@ -76,22 +92,39 @@ const std::vector<Member>& deleteReply() {
     static const std::vector<Member> m{{"deleted", K::Count}, {"unknown", K::Count}};
     return m;
 }
+// The owner's retention instructions: the manifest generations to keep (the publisher's), and the days it asks the
+// holder to keep the copy once its link ends (#554 retention; 0: off). At least one of the two.
 const std::vector<Member>& retentionMembers() {
-    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"retention", K::Retention}};
+    static const std::vector<Member> m{{"vault_uid", K::VaultUid}, {"retention", K::Retention, false},
+                                       {"retain_days", K::Days, false}};
     return m;
 }
 const std::vector<Member>& retentionReply() {
-    static const std::vector<Member> m{{"retention", K::Retention}, {"effective", K::Retention}};
+    static const std::vector<Member> m = [] {
+        std::vector<Member> v{{"retention", K::Retention}, {"effective", K::Retention}};
+        withRetentionReport(v);
+        return v;
+    }();
     return m;
 }
 
 // Ending a copy (#554 slice G1).
 const std::vector<Member>& endMembers() {
-    static const std::vector<Member> m{{"link_uid", K::LinkUid}, {"vault_uid", K::VaultUid}, {"remove_copy", K::Flag}};
+    // retain_days: the owner's ask as it stands when it ends the copy (#554 retention; 0: off), to a host whose hello
+    // names opaque_retention.
+    static const std::vector<Member> m{{"link_uid", K::LinkUid}, {"vault_uid", K::VaultUid}, {"remove_copy", K::Flag},
+                                       {"retain_days", K::Days, false}};
     return m;
 }
 const std::vector<Member>& endReply() {
-    static const std::vector<Member> m{{"state", K::Code}, {"copy", K::Code}};
+    // discard_at: a kept copy's end of retention, when the holder discards it (epoch seconds); absent with the report,
+    // it is held with no deadline.
+    static const std::vector<Member> m = [] {
+        std::vector<Member> v{{"state", K::Code}, {"copy", K::Code}};
+        withRetentionReport(v);
+        v.push_back({"discard_at", K::Count, false});
+        return v;
+    }();
     return m;
 }
 const std::vector<Member>& removedMembers() {
@@ -219,7 +252,8 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
                                 {{"copy", K::Count}, {"display_name", K::DisplayName}, {"size_bytes", K::Count},
                                  {"objects", K::Count}, {"generations", K::Count}, {"owner_node_id", K::NodeId},
                                  {"claimable", K::Flag}},
-                                {{"kit_claimable", K::Flag}, {"holder_key_fingerprint", K::Fingerprint}});
+                                {{"kit_claimable", K::Flag}, {"holder_key_fingerprint", K::Fingerprint},
+                                 {"discard_at", K::Count}});
         case K::TokenList:
             if (!v.is_array() || v.empty() || v.size() > kMaxClaimTokens)
                 return fmt::format("must be an array of 1 to {} tokens", kMaxClaimTokens);
@@ -249,6 +283,11 @@ std::optional<std::string> wrongKind(const Kind kind, const json& v) {
             if (n < 1 || n > kMaxRetention) return fmt::format("must be 1 to {}", kMaxRetention);
             return std::nullopt;
         }
+        case K::Days:
+            if (!v.is_number_unsigned() && !(v.is_number_integer() && v.get<int64_t>() >= 0))
+                return "must be a non-negative integer";
+            if (v.get<uint64_t>() > kMaxRetainDays) return fmt::format("must be 0 to {} days", kMaxRetainDays);
+            return std::nullopt;
         default: break;
     }
     if (!v.is_string()) return "must be a string";

@@ -9,6 +9,7 @@
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -159,6 +160,22 @@ bool isOrphan(const uint32_t copy) {
     return !claimedOverTheLink(copy);
 }
 
+bool discardIfOrphan(const uint32_t copy, const std::function<void()>& discard) {
+    std::optional<ood::store::Record> record;
+    try {
+        record = ood::store::record(copy);
+    } catch (const ops::NotFound&) {
+        return false;
+    }
+    if (!record->closed() || !ood::linkOver(copy) || ood::store::claimingInPlace(copy)) return false;
+    auto& s = ood::state();
+    std::scoped_lock lock(s.mutex);
+    ood::expireLocked(s, ood::nowLocked(s));
+    if (std::ranges::any_of(s.claims, [&](const auto& kv) { return kv.second.vault_id == copy; })) return false;
+    discard();
+    return true;
+}
+
 std::vector<Orphan> list() {
     std::vector<Orphan> out;
     for (const auto& r : ood::store::readouts()) {
@@ -172,6 +189,10 @@ std::vector<Orphan> list() {
                        .claimable = ood::store::claimVerifier(r.vault_id).has_value()});
         out.back().kit_claimable = out.back().claimable && ood::store::claimEnvelopeCount(r.vault_id) > 0;
         if (out.back().claimable) out.back().holder_key_fingerprint = ood::store::claimHolderFingerprint(r.vault_id);
+        try {
+            out.back().discard_at = retention::policyOf(r.vault_id).discard_at;
+        } catch (const ops::NotFound&) {
+        }
     }
     std::ranges::sort(out, {}, &Orphan::copy);
     return out;
@@ -185,7 +206,8 @@ json toJson(const Orphan& o) {
             {"generations", o.generations},
             {"owner_node_id", o.owner_node_id},
             {"claimable", o.claimable},
-            {"kit_claimable", o.kit_claimable}};
+            {"kit_claimable", o.kit_claimable},
+            {"discard_at", o.discard_at ? json(static_cast<int64_t>(*o.discard_at)) : json(nullptr)}};
 }
 
 json orphansReceived(const vh::peer::Record& from, const json& payload) {
@@ -197,12 +219,15 @@ json orphansReceived(const vh::peer::Record& from, const json& payload) {
     // refuse the whole answer for a member it does not know.
     const auto t = wire::transport();
     const bool kit = t.supports && t.supports(from.id, vh::peer::kFeatureOpaqueClaimKit);
+    // discard_at likewise only to a server whose hello names opaque_retention, and only when there is a date.
+    const bool dates = t.supports && t.supports(from.id, vh::peer::kFeatureOpaqueRetention);
     json orphans = json::array();
     for (const auto& o : all) {
         auto j = toJson(o);
         if (!kit) j.erase("kit_claimable");
         // What a claimant derives its token and opens an envelope with (only when it pinned that key for this server).
         if (o.holder_key_fingerprint) j["holder_key_fingerprint"] = *o.holder_key_fingerprint;
+        if (!dates || !o.discard_at) j.erase("discard_at");
         orphans.push_back(std::move(j));
     }
     return wire::reply(wire::kOrphans, {{"orphans", std::move(orphans)}});
@@ -453,6 +478,7 @@ std::vector<Orphan> listOn(const vh::peer::Record& holder) {
                        .kit_claimable = o.value("kit_claimable", false)});
         if (o.contains("holder_key_fingerprint"))
             out.back().holder_key_fingerprint = o.at("holder_key_fingerprint").get<std::string>();
+        if (o.contains("discard_at")) out.back().discard_at = static_cast<std::time_t>(o.at("discard_at").get<int64_t>());
     }
     return out;
 }

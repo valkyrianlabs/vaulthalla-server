@@ -23,6 +23,9 @@
 //                                                      keep: the opaque vault is closed (no instruction, no lane read
 //                                                      for anyone), row ended, kept for the operator.
 //   ending -> ended {copy: removed|kept|missing} ◀──── {state, copy}; no such copy here answers not_found: missing
+//                                                      (#554 retention, Retention.hpp: remove is kept instead when
+//                                                      this server keeps that server's removed copies; a kept copy's
+//                                                      answer reports its discard date or that it is held)
 //
 //                                                      remove <link> (the operator, whatever the state):
 //   linked|ending -> ended (host_removed)  ◀────────── peer.opaque.removed {link_uid, vault_uid}, only when the row
@@ -71,8 +74,10 @@ inline constexpr std::string_view kCopyMissing = "missing";
                                    const std::string& actorName, std::string_view reason = kEndedByOwner);
 // What the core sends for an `ending` row.
 [[nodiscard]] json endPayload(const OpaqueLink& link);
-// The host answered the end (`copy`: removed | kept | missing): ending -> ended. Audited opaque.mirror.ended.
-void endTold(const OpaqueLink& link, const std::string& copy);
+// The host answered the end (`copy`: removed | kept | missing): ending -> ended, with what it reported it does with a
+// copy it kept (Retention.hpp: its discard date, or held), when it reported anything. Audited opaque.mirror.ended.
+void endTold(const OpaqueLink& link, const std::string& copy,
+             const std::optional<db::query::mirror::HolderReport>& report = std::nullopt);
 
 // ---- the host ----------------------------------------------------------------------------------------------------
 

@@ -7,7 +7,8 @@
 #include <memory>
 
 // ws mirror.opaque.* and peer.opaque.* (#554 slice B+C; ops/OpaqueMirrors.hpp, mirror/opaque/Offer.hpp). Management
-// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove, .orphans) on a signed-in
+// (mirror.opaque.offer, .cancel, .get, .list, .pending, .accept, .decline, .sync, .end, .remove, .orphans, .retain,
+// .retain_default, .retain_default.set) on a signed-in
 // person's session or a full-access device's; the wire set (peer.opaque.offer, .answer, .cancel; .objects, .generations,
 // .delete, .retention; .end, .removed; .verifier, .orphans, .claim, .claim.end, .claim.envelopes, .rebind, .rebind.state) only on a linked server's Peer session
 // (Router::classifyCommand, isPeerWireCommand), every message checked against mirror/opaque/Wire.hpp's allowlist.
@@ -29,6 +30,10 @@ struct OpaqueMirrors {
     static json remove(const json& payload, const std::shared_ptr<Session>& session);
     // #554: the orphaned copies a linked server shows this one (peer: as ops::peers names one).
     static json orphans(const json& payload, const std::shared_ptr<Session>& session);
+    // #554 retention (mirror/opaque/Retention.hpp): one copy's (link), and a linked server's settings (peer).
+    static json retain(const json& payload, const std::shared_ptr<Session>& session);
+    static json retainDefault(const json& payload, const std::shared_ptr<Session>& session);
+    static json retainDefaultSet(const json& payload, const std::shared_ptr<Session>& session);
 
     // A linked server's session.
     static json offerWire(const json& payload, const std::shared_ptr<Session>& session);

@@ -127,7 +127,11 @@ Applied centrally, not per command:
   generation numbers only.
 
 `ops::opaque_vaults` (`core/include/ops/OpaqueVaults.hpp`): `list`, `get`, `dump(actor, vault, sink)` for super
-admins (an authorizing account); `dump` also refuses an agent (`auth::stepup::Scope` channel Agent); audited
+admins, or (#554, product owner 2026-12-09, migration 197) an admin whose role holds `admin.mirror.dump_opaque` (bit 3
+of `admin_role.mirror_permissions`, `MirrorPermissions::DumpOpaque`, seeded only on super_admin through
+`Mirror::Full()`; shown as "Dump opaque vaults" in the role editor's catalog), an authorizing account; on this node
+only (the dump has no ws command and no link reaches it; list/get also answer ws `vault.opaque.*` to the same people);
+`get`/`list` fill `Readout.discard_at` (retention, `opaque-mirror.md`); `dump` also refuses an agent (`auth::stepup::Scope` channel Agent); audited
 `opaque.vault.dump` with `completed` true or false (an abandoned stream is recorded too).
 
 ## Surfaces (slice 2)

@@ -134,6 +134,11 @@ std::vector<WsStepUp> stepUpTable() {
         {"mirror.opaque.remove", "data.destroy", kTarget,
          "bound to the link: the copy held here is deleted; never on a full-access paired device connected directly "
          "(its own session confirms it)"},
+        {"mirror.opaque.retain", "data.destroy", kTarget,
+         "when it turns a copy held here to discard at the end of its retention (bound to the link)"},
+        {"mirror.opaque.retain_default.set", "data.destroy", kTarget,
+         "when it turns a linked server's copies held here to discard at the end of their retention (bound to the "
+         "linked server)"},
         {"mirror.takeover", "data.destroy", kTarget,
          "bound to the vault: the old core's changes this server never received are left to the merge when it returns"},
         {"recovery.point.delete", "data.destroy", kTarget, ""},

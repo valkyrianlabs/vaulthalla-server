@@ -55,6 +55,7 @@ const link = (over: Partial<OpaqueLink> = {}): OpaqueLink => ({
   copy: null,
   purge_copy: null,
   boundary: { version: 'opaque.v1', holds: ['ciphertext'], never: ['keys', 'names', 'paths'] },
+  retain: null,
   publish: null,
   ...over,
 })

@@ -14,8 +14,10 @@ namespace vh::rbac::permission {
         // orphaned) into an ordinary local vault here. Takeover makes this server the core of a vault it mirrors whose
         // core is gone (mirror.takeover, migration 168). OfferOpaque lets an admin offer a vault this server owns the keys
         // of to a linked server as an opaque copy (ciphertext only there; mirror.opaque.offer, migration 186), together
-        // with the right to manage that vault and assign its vault roles (ops::opaque_mirrors). Super admins hold every
-        // bit; no other built-in role holds any.
+        // with the right to manage that vault and assign its vault roles (ops::opaque_mirrors). DumpOpaque lets an admin
+        // of the server that holds an opaque vault (a copy kept for a key owner elsewhere, an orphan included) list it
+        // and dump its ciphertext there, through the CLI on that server (ops::opaque_vaults; #554, migration 197): never
+        // over a link. Super admins hold every bit; no other built-in role holds any.
         // Never an agent, a scoped device or a relayed session, whatever its role (ops::peer_policy::requirePerson).
         // Bit positions are persisted in admin_role.mirror_permissions (migration 167): append new bits, never
         // renumber.
@@ -24,7 +26,8 @@ namespace vh::rbac::permission {
             Detach = 1 << 0,
             Takeover = 1 << 1,
             OfferOpaque = 1 << 2,
-            All = Detach | Takeover | OfferOpaque
+            DumpOpaque = 1 << 3,
+            All = Detach | Takeover | OfferOpaque | DumpOpaque
         };
     }
 
@@ -42,6 +45,9 @@ namespace vh::rbac::permission {
             Entry{admin::MirrorPermissions::OfferOpaque, "offer_opaque",
                   "Allows offering vaults this server owns the keys of to a linked server as opaque copies, held there "
                   "as ciphertext only, together with the right to manage the vault and assign its vault roles."},
+            Entry{admin::MirrorPermissions::DumpOpaque, "dump_opaque",
+                  "Allows listing the opaque vaults this server holds for key owners elsewhere and dumping their "
+                  "ciphertext to a file through the CLI on this server."},
         };
     };
 
@@ -72,6 +78,7 @@ namespace vh::rbac::permission {
             [[nodiscard]] bool canDetach() const noexcept { return has(MirrorPermissions::Detach); }
             [[nodiscard]] bool canTakeover() const noexcept { return has(MirrorPermissions::Takeover); }
             [[nodiscard]] bool canOfferOpaque() const noexcept { return has(MirrorPermissions::OfferOpaque); }
+            [[nodiscard]] bool canDumpOpaque() const noexcept { return has(MirrorPermissions::DumpOpaque); }
 
             static Mirror None() {
                 Mirror s;

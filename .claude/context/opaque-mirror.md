@@ -1,4 +1,4 @@
-# Opaque copies: the offer handshake, the object lane, the publisher, recovery, teardown, the claim and orphans (#554 slices B+C, D, E, E2, F and G1, epic #552)
+# Opaque copies: the offer handshake, the object lane, the publisher, recovery, teardown, the claim, orphans and retention (#554 slices B+C, D, E, E2, F and G1, epic #552)
 
 A server that owns a vault's keys (the **core**) offers the vault to a linked server (the **host**), which will hold it
 as ciphertext only, as an opaque vault (`.claude/context/opaque-vaults.md`). This slice is the permission and the
@@ -22,7 +22,10 @@ Plan of record: the first comment on #554 (slices A to H).
   `finished_at` is set exactly for the finished states (linked is open). One open row per (vault_uid, peer_id, side).
   Finished rows are swept after 30 days; linked rows stay.
 - `admin.mirror.offer_opaque`: bit 2 of `admin_role.mirror_permissions` (`rbac/permission/admin/Mirror.hpp`
-  `MirrorPermissions::OfferOpaque`), super_admin only among the built-in roles.
+  `MirrorPermissions::OfferOpaque`), super_admin only among the built-in roles. `admin.mirror.dump_opaque` (bit 3,
+  migration 197; product owner 2026-12-09: only a super admin or a privileged admin on the holding node dumps an
+  orphan's ciphertext): lists the opaque vaults held here and dumps them through the CLI here (`ops::opaque_vaults`),
+  super_admin only among the built-in roles; never over a link.
 - Retention: the owner's number (the offer's `--retention`, else `vaults.opaque.retained_generations`) is on both
   `opaque_link` rows and is passed to `vault::opaque::Store::create` as `Create::retention` on accept; the host's
   read-outs show it with the effective number, the smaller of it and `vaults.opaque.max_retained_generations` (slice A).
@@ -61,6 +64,10 @@ commands and members here, never a payload of their own.
   printable, no spaces), claimable, and optional kit_claimable}), `peer.opaque.claim` (copy Count, tokens TokenList: 1..`kMaxClaimTokens` = 16
   Hash-shaped; reply claim LinkUid, vault_uid, idle_seconds) and `peer.opaque.claim.end` (claim; reply state ended |
   unknown).
+- Retention (#554, "How long a copy is kept"): `retain_days` on `.offer`, `.retention` (whose `retention` became
+  optional) and `.end`; the holder's report (`keep_removed`, `retain_days`, `at_end`) on the `.generations`,
+  `.retention` and `.end` replies, `discard_at` on `.end`'s and on the OrphanList entries; feature `opaque_retention`.
+  No new command.
 - `Router::isPeerWireCommand` admits exactly these sixteen (fail closed; `OpaqueMirrorWire.EveryCommandIsAPeerWireCommand`).
 
 ## The protocol (`core/include/mirror/opaque/Offer.hpp`, `core/src/mirror/opaque/Offer.cpp`)
@@ -762,6 +769,62 @@ incomplete). Report `opaque.kept {state linked|pending|not_kept, link, link_uid,
   restore, remove; who may and the step-ups; CLI, ws and models), `SqlDeployerHistoryDb.OpaqueTeardownMigration190*`,
   `OpaqueMirrorWire.*`, `PeerRouting.*`, `UsageContract.*`, `ContractModels.*`.
 
+## How long a copy is kept (#554 retention, `mirror/opaque/Retention.hpp`, migration 196)
+
+Product owner's decisions, 2026-12-09 (#554 comment "orphaned copies, claiming and retention", and in the session:
+"specify at both device pair and per vault mirror level"). Built 2026-12-09 for opaque copies; keyed mirrors (part 2 of
+the brief) are not built here (see "Not built").
+- **Settings.** Per linked server: `opaque_peer_retention` (one row per peer, written only once a super admin sets
+  something; `db::query::mirror::OpaqueRetention`): `ask_days` (as key owner; NULL off), `keep_removed` (as holder;
+  false), `own_days` (as holder; NULL none, 0 a zero-length period), `at_end` (as holder; `hold`). Per copy: core
+  `opaque_link.retain_days` + `retain_days_override` (the copy's own ask; NULL with the override is off); host
+  `opaque_vault.keep_removed`, `own_days` + `own_days_override`, `at_end` (NULL / no override: the linked server's).
+  The owner's ask as received: `opaque_vault.owner_retain_days` (host row `opaque_link.retain_days` before acceptance).
+- **The policy** (`retention::resolve`, pure; `policyOf(copy)` reads the copy and the linked server of its newest host
+  row): each part copy > server > default, with its source; period = the longer of the owner's ask and the holder's own,
+  none if neither; `discard_at` = `closed_at` + days only when closed, a period applies and `at_end` is discard;
+  otherwise a closed copy is `held()`. Defaults give no date to any copy: nothing differs from before.
+- **The ask on the wire** (feature `opaque_retention` in the hello; neither member sent or reported without it):
+  `peer.opaque.offer` `retain_days` (Days, 0 off; computed at send time, `retain_days_told` recorded when the offer is
+  acknowledged), `peer.opaque.retention` `retain_days` (`retention` became optional; at least one of the two; the
+  offer service's `retention::tellAsks()` sends it alone when `retain_days_told` differs from `askOf(link)`, 30 s
+  between attempts, an hour after not_found; nothing extra with defaults) and `peer.opaque.end` `retain_days` (the ask as
+  it stands at the end). Kind `Days` = 0..`kMaxRetainDays` 36500.
+- **The holder's report** (`retention::reportOf`: `keep_removed`, `retain_days` (absent: none), `at_end`) in the replies
+  of `peer.opaque.generations` (never to a claimant), `.retention` and `.end` (+ `discard_at` for a kept copy), only to
+  a caller naming the feature. The core records it (`OpaqueLinks::recordReport`: `holder_*` columns,
+  `copy_discard_at` for an ending/ended row) from every delivery's `checkHost`, each ask's answer and the end's answer
+  (`endTold(link, copy, report)`). `retention::reportFrom` parses defensively (anything malformed is no report).
+- **keep_removed on the holder** (`Teardown.cpp endReceived`): a linked copy whose owner asks removal is closed instead
+  (row `ended`, `remove_copy` true recorded, `copy` kept, detail says why), the clock starting at the close; the owner's
+  row ends `kept` with the date or held, and its `vh mirror opaque info` says so. An unlink, `--keep-copy` and a
+  crossing cancel close copies as before.
+- **The sweeper** (`retention::sweep(now)`; `sweepIfDue()` from `Offers::tick` at most once a minute, the first tick
+  after start-up included): every closed copy (`OpaqueRetention::closedCopies`) whose date is at or before `now`, under
+  `stepMutex()`, through `orphans::discardIfOrphan` (closed, no host row linked or pending, no claim in place, then the
+  claims' lock held while it runs, so no claim over the link is granted meanwhile; a claim already granted keeps it):
+  `store::remove` (refused while a dump or claim in place holds it: `waiting`, retried next sweep), then each `ended` host
+  row of it `removed` with reason `retention_expired`, nobody told; audited `opaque.copy.discard` (copy, peer, reason,
+  days, closed_at, discard_at, counts). A re-bound copy (`--keep-copy`) is open again: no date.
+- **Surfaces.** `ops::opaque_mirrors::retain(actor, ref, Change)` (a core row only `ask`; a host row only its own
+  policy; Invalid otherwise; `opaque_copy_not_held` for a host row without a copy), `retainDefault`/`setRetainDefault`
+  (peer): super admins, a person. The data-destroy step-up in the console only when `at_end` turns to discard:
+  `mirror.opaque.retain:<link>`, `mirror.opaque.retain_default:<peer id>` (no device-session exception: a paired
+  Desktop is asked as for any other data.destroy action). Audited `opaque.retention.copy`, `opaque.retention.server`.
+  ws `mirror.opaque.retain {link, ask_days?, keep_removed?, days?, at_end?}`, `mirror.opaque.retain_default {peer}`,
+  `mirror.opaque.retain_default.set {peer, ...}` (`retention::changeFrom`: days or a word: off/none/default; models
+  `OpaqueCopyRetention`, `OpaqueCopyPolicy`, `OpaqueServerRetention`; `OpaqueMirrorLink.retain`); CLI `vh mirror opaque
+  retain <link> [--ask d|off|default] [--keep-removed on|off|default] [--days d|none|default] [--at-end
+  discard|hold|default]` (no option: show) and `vh mirror opaque retain-default <server> [...]`. Visibility: the row's
+  `retain` (`retention::linkJson`) in every `OpaqueMirrorLink` and the CLI text; `Orphan.discard_at` (holder's list, the
+  wire's OrphanList `discard_at` to a feature-naming caller, `vh mirror opaque orphans` "discards it at" / "held there");
+  `Readout.discard_at` (filled by `ops::opaque_vaults`; `vh vault opaque info` "closed: ...").
+- Tests: `OpaqueRetentionDbTest.*` (`test_opaque_retention_db.cpp`, the teardown suite's single database: defaults,
+  the ask with offer/change/default/end and the report, keep_removed with the date shown to the owner, the sweeper
+  (zero-length period, the clock moved, held, linked, a claim in place), the orphan listing and read-outs, who may and
+  the step-up, CLI and ws with the contract's models), `OpaqueRetentionPolicy.*` and
+  `OpaqueMirrorWire.RetentionCrossesOnlyAsDaysFlagsAndCodes` (DB-free), `SqlDeployerHistoryDb.OpaqueRetentionMigration196*`.
+
 ## Proven on real daemons (`vhh drill opaque`, 2026-12-09)
 
 Two private daemons linked by the real pairing, over the real device listener, TLS 1.3 pin, link service and process
@@ -804,7 +867,8 @@ fenced the uid (now `rebind::InFlight`).
 
 Adoption after a re-pair (decided 2026-12-09: not built). Keeping a copy after a salvage or of an older generation
 (refused: offer the vault afresh). Triggering a claim in place from a linked server (outcome 1 remotely; above). Retention of
-orphans (the owner's and the holder's N days, per linked server and per copy) is not built. Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
+keyed (standard) mirrors' orphaned copies (part 2 of the retention brief: the mirror node's own days and end choice, the
+core's ask travelling with `peer.mirror.offer`) is not built; opaque copies' retention is ("How long a copy is kept"). Claiming from the console. A console recovery flow (the server refuses `vault.recover` to the browser; recovery is
 `vh vault recover --from-copy|--from-dump|--from-held`). Slice H built the console's offer and end dialogs and the user
 guide.
 

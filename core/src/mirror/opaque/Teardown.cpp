@@ -4,6 +4,7 @@
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/PublishService.hpp"
 #include "mirror/opaque/Publisher.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
 
 #include "audit/Trail.hpp"
@@ -126,12 +127,16 @@ OpaqueLink endOnCore(const OpaqueLink& link, const bool removeCopy, const std::o
 }
 
 json endPayload(const OpaqueLink& l) {
-    return wire::build(wire::kEnd, {{"link_uid", l.link_uid},
-                                    {"vault_uid", vl::keykit::toBase32(l.vault_uid)},
-                                    {"remove_copy", l.remove_copy.value_or(false)}});
+    json members{{"link_uid", l.link_uid},
+                 {"vault_uid", vl::keykit::toBase32(l.vault_uid)},
+                 {"remove_copy", l.remove_copy.value_or(false)}};
+    // The owner's retention ask as it stands now (Retention.hpp), to a host that knows the member.
+    if (retention::supported(l.peer_id)) members["retain_days"] = retention::wireAsk(l);
+    return wire::build(wire::kEnd, members);
 }
 
-void endTold(const OpaqueLink& link, const std::string& copy) {
+void endTold(const OpaqueLink& link, const std::string& copy,
+             const std::optional<db::query::mirror::HolderReport>& report) {
     using namespace opaque_teardown_detail;
     const auto outcome = copy == kCopyRemoved || copy == kCopyKept ? copy : std::string(kCopyMissing);
     std::optional<OpaqueLink> moved;
@@ -140,11 +145,22 @@ void endTold(const OpaqueLink& link, const std::string& copy) {
         moved = L::transition(link.id, {"ending"}, {.to = "ended", .notify = false, .copy_outcome = outcome});
     }
     if (!moved) return;
+    if (report) L::recordReport(moved->id, *report);
+    // The owner asked for removal and the holder's policy kept the copy: said, with its date (or that it is held).
+    const bool keptAnyway = moved->remove_copy.value_or(false) && outcome == kCopyKept;
+    json details{{"peer", moved->peer_id}, {"side", "core"}, {"link_uid", moved->link_uid},
+                 {"remove_copy", moved->remove_copy.value_or(false)}, {"copy", outcome}};
+    if (report && outcome == kCopyKept)
+        details["discard_at"] = report->discard_at ? json(static_cast<int64_t>(*report->discard_at)) : json(nullptr);
     audit::record({.action = "opaque.mirror.ended", .outcome = audit::Outcome::Info, .vault_id = moved->vault_id,
-                   .details = {{"peer", moved->peer_id}, {"side", "core"}, {"link_uid", moved->link_uid},
-                               {"remove_copy", moved->remove_copy.value_or(false)}, {"copy", outcome}}},
-                  fmt::format("[opaque mirror] linked server {} was told opaque copy {} ended; its copy: {}",
-                              moved->peer_id, moved->id, outcome));
+                   .details = details},
+                  fmt::format("[opaque mirror] linked server {} was told opaque copy {} ended; its copy: {}{}",
+                              moved->peer_id, moved->id, outcome,
+                              !keptAnyway ? std::string()
+                              : report && report->discard_at
+                                  ? fmt::format(" (that server keeps copies it is asked to remove; it discards it at {})",
+                                                static_cast<int64_t>(*report->discard_at))
+                                  : std::string(" (that server keeps copies it is asked to remove)")));
 }
 
 json removedReceived(const vh::peer::Record& from, const json& payload) {
@@ -188,11 +204,17 @@ json endReceived(const vh::peer::Record& from, const json& payload) {
     const bool wantsRemoval = p.at("remove_copy").get<bool>();
     std::optional<OpaqueLink> moved;
     OpaqueLink row;
+    bool keptByPolicy = false;
     {
         std::scoped_lock lock(stepMutex());
         row = hostRowFor(from, p);
         if (row.state == "linked") {
-            if (wantsRemoval) {
+            // The owner's ask as it stands at the end (Retention.hpp), and whether this server keeps a copy that server
+            // asks to remove: then it is closed with its retention clock, not removed.
+            if (row.vault_id && p.contains("retain_days"))
+                retention::askReceived(*row.vault_id, p.at("retain_days").get<uint32_t>());
+            keptByPolicy = wantsRemoval && row.vault_id && retention::keepsRemoved(*row.vault_id);
+            if (wantsRemoval && !keptByPolicy) {
                 removeHeldCopy(row);
                 moved = L::transition(row.id, {"linked"},
                                       {.to = "removed", .notify = false, .reason = std::string(kEndedByOwner),
@@ -201,7 +223,11 @@ json endReceived(const vh::peer::Record& from, const json& payload) {
                 closeCopy(row);
                 moved = L::transition(row.id, {"linked"},
                                       {.to = "ended", .notify = false, .reason = std::string(kEndedByOwner),
-                                       .remove_copy = false, .copy_outcome = std::string(kCopyKept)});
+                                       .detail = keptByPolicy ? std::optional<std::string>(
+                                                                    "the key owner asked to remove it; this server "
+                                                                    "keeps the copies that server removes")
+                                                              : std::nullopt,
+                                       .remove_copy = wantsRemoval, .copy_outcome = std::string(kCopyKept)});
             }
         } else if (row.state == "pending") {   // never accepted: nothing is held
             moved = L::transition(row.id, {"pending"},
@@ -209,23 +235,36 @@ json endReceived(const vh::peer::Record& from, const json& payload) {
                                    .remove_copy = wantsRemoval, .copy_outcome = std::string(kCopyMissing)});
         }
     }
-    if (!moved) {
-        // Repeated, or about a row with no copy: the settled state.
-        const auto now = L::byId(row.id).value_or(row);
-        return wire::reply(wire::kEnd, {{"state", now.state}, {"copy", copyOf(now)}});
-    }
+    // What this server does with a copy it kept (Retention.hpp), to an owner that knows the members.
+    const auto answer = [&](const OpaqueLink& now) {
+        json out{{"state", now.state}, {"copy", copyOf(now)}};
+        if (copyOf(now) == kCopyKept && now.vault_id && retention::supported(from.id)) {
+            try {
+                const auto policy = retention::policyOf(*now.vault_id);
+                out.update(retention::reportOf(policy));
+                if (policy.discard_at) out["discard_at"] = static_cast<int64_t>(*policy.discard_at);
+            } catch (const ops::NotFound&) {
+            }
+        }
+        return wire::reply(wire::kEnd, out);
+    };
+    if (!moved) return answer(L::byId(row.id).value_or(row));   // repeated, or a row with no copy: the settled state
     audit::record({.action = "opaque.mirror.end", .outcome = audit::Outcome::Info, .vault_id = row.vault_id,
                    .details = {{"peer", from.id}, {"node_id", from.node_id}, {"side", "host"},
                                {"link_uid", moved->link_uid}, {"remove_copy", wantsRemoval}, {"copy", copyOf(*moved)},
-                               {"by", "peer"}}},
+                               {"kept_by_policy", keptByPolicy}, {"by", "peer"}}},
                   fmt::format("[opaque mirror] linked server {} ended its opaque copy {} here: the copy is {}",
                               from.id, moved->id,
-                              copyOf(*moved) == kCopyKept ? std::string("kept, closed, until an operator removes it "
-                                                                        "(vh mirror opaque remove " +
-                                                                        std::to_string(moved->id) + ")")
+                              copyOf(*moved) == kCopyKept ? std::string(keptByPolicy ? "kept though removal was asked "
+                                                                                       "(this server keeps that "
+                                                                                       "server's removed copies), "
+                                                                                     : "kept, ") +
+                                                                "closed, until its retention ends or an operator "
+                                                                "removes it (vh mirror opaque remove " +
+                                                                std::to_string(moved->id) + ")"
                                                           : copyOf(*moved)));
     wakeOffers();
-    return wire::reply(wire::kEnd, {{"state", moved->state}, {"copy", copyOf(*moved)}});
+    return answer(*moved);
 }
 
 OpaqueLink removeOnHost(const OpaqueLink& link, const std::optional<uint32_t> actorId, const std::string& actorName) {

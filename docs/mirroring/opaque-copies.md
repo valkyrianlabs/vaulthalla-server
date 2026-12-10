@@ -117,9 +117,11 @@ An offer nobody answers expires after 7 days. Until it is accepted, the server t
 | Action | Who |
 | --- | --- |
 | Offer a vault, cancel an offer, end a copy | The vault's owner, a super admin, or an admin role with **Offer vaults as opaque copies** (`admin.mirror.offer_opaque`) that may also edit the vault and assign its vault roles to that server. In the web console, the Mirrored vaults page is for super admins. Once the vault is deleted, super admins. |
-| Accept or decline an offer, remove a copy held here, dump it | Super admins of the server that holds the copy |
+| Accept or decline an offer, remove a copy held here | Super admins of the server that holds the copy |
+| List the copies held here and dump one (`vh vault opaque list`, `dump`), an orphan included | Super admins of the server that holds the copy, or an admin role there with **Dump opaque vaults** (`admin.mirror.dump_opaque`); from `vh` on that server only, never over a link |
 | Recover a vault from a copy over the link | Super admins of the server that owns the keys |
 | Claim a kept copy in place (`--from-held`) | Super admins of the server that holds the copy, with the vault's recovery kit |
+| Set how long copies are kept once their link ends (`vh mirror opaque retain`, `retain-default`) | Super admins, each server for its own part: the server that owns the keys sets what it asks, the server that holds a copy sets what it does |
 | See the orphaned copies a linked server holds, claim one over the link (`--from-orphan`) | Super admins of a linked server that the server holding the copies lets share vaults with it (`vh mirror accept-all <server> on`, set there), with the vault's recovery kit or a key export of the vault |
 | Recover a vault from a dump | Whoever may create a vault for its owner on the server doing the recovery, the same rule as [recovering a vault from its bucket](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) |
 | Any of the above from an AI agent, a scoped device, or a device connected through the relay | Nobody |
@@ -165,7 +167,8 @@ as a copy has failed, a warning when one has not been up to date for more than a
 `system.storage.opaque_copy_removed` (the server that held a copy removed it). `vh health list` shows them.
 
 On the server that holds the copy, `vh vault opaque list` and `vh vault opaque info <vault>` show its read-outs: display
-name, storage used, object count, the key owner and the last generation received.
+name, storage used, object count, the key owner and the last generation received, and for a closed copy its discard
+date or that it is held.
 
 ## Recover From A Copy
 
@@ -333,7 +336,9 @@ vh mirror opaque end <link> --keep-copy      # it keeps it, closed
 In the web console, **End copy** asks the same question, with no answer chosen for you. You must pick one:
 
 - **Remove it there:** the server that holds the copy deletes it once it is told. This can't be undone, and the vault can
-  no longer be recovered from that copy. The console asks you to confirm it's you.
+  no longer be recovered from that copy. The console asks you to confirm it's you. If that server keeps the copies your
+  server asks it to remove (its choice: see [How Long A Copy Is Kept](#how-long-a-copy-is-kept)), it keeps it, closed,
+  instead, and your server shows that it did and until when.
 - **Keep it there, closed:** that server keeps the ciphertext, closed, until its operator removes it. Nothing reads or
   writes a closed copy, not even the server that owns the keys; its operator can still dump it, and the vault can be
   recovered from that dump.
@@ -357,8 +362,9 @@ opaque copy and names this command.
 ### Unlinking
 
 [Unlinking](/mirroring/linking-servers) the two servers ends every copy between them: offers are cancelled, the server
-that owns the keys stops publishing, and the server that holds a copy keeps it, closed, until its operator removes it.
-Nothing is deleted on its own.
+that owns the keys stops publishing, and the server that holds a copy keeps it, closed, until its operator removes it
+or, if it set copies of that server to be discarded, until its retention ends (see
+[How Long A Copy Is Kept](#how-long-a-copy-is-kept)). Nothing is deleted otherwise.
 
 ### Deleting a vault that has copies
 
@@ -367,6 +373,65 @@ Deleting the vault asks what happens to its copies when it is purged: `vh vault 
 restoring the vault leaves them as they were. With `--keep-copies`, nothing is published to them any more, the vault can
 still be recovered from one with `vh vault recover --from-copy`, and a super admin can end one later. See
 [Deleting And Restoring Vaults](/vaults/deleting-vaults).
+
+## How Long A Copy Is Kept
+
+Once a copy's link has ended and the server that holds it kept it, the copy stays there until someone removes it. Each
+server can say more than that, for its own part, per linked server and per copy:
+
+::docs-table[Who sets what about a copy whose link has ended]{kind="generic"}
+| Setting | Set on | Default | What it does |
+| --- | --- | --- | --- |
+| Ask (`--ask <days>`) | The server that owns the keys | Off | Asks the server that holds the copy to keep it that many days after its link ends. It goes with the offer, and again whenever it changes or the copy is ended. |
+| Keep removed copies (`--keep-removed on`) | The server that holds the copy | Off | Keeps a copy its owner asks to remove (`--remove-copy`), closed, instead of deleting it. |
+| Own retention (`--days <days>`) | The server that holds the copy | None | Its own number of days. It can only lengthen what is asked: the longer of the two applies. |
+| At the end (`--at-end discard` or `hold`) | The server that holds the copy | Hold | When the days run out, discard the copy, or hold it with no deadline, an orphan waiting for a claim. |
+
+The days count from when the copy closes, when its link ended. A copy gets a discard date only when a number of days
+applies and the server that holds it says discard; otherwise it is held. With every setting at its default nothing
+changes from before: a removal removes, and a kept copy stays until its operator removes it or someone claims it.
+
+Per linked server, on either server (each sees only its own part):
+
+```bash
+vh mirror opaque retain-default <server>                          # show
+vh mirror opaque retain-default <server> --ask 30                 # on the server that owns the keys
+vh mirror opaque retain-default <server> --keep-removed on --days 60 --at-end discard   # on the server that holds them
+```
+
+Per copy, which overrides the linked server's setting (`default` goes back to it):
+
+```bash
+vh mirror opaque retain <link>                                    # show
+vh mirror opaque retain <link> --ask 90                           # on the server that owns the keys
+vh mirror opaque retain <link> --at-end hold                      # on the server that holds it
+```
+
+The server that owns the keys sets only its ask, and the server that holds the copy sets only what it does: each
+refuses the other's options. Turning a copy (or a linked server's copies) to discard is a decision to delete it later:
+in the web console it asks you to confirm it's you. Changes are recorded in the audit trail.
+
+### What each server sees
+
+- **The server that owns the keys** shows its ask for each copy, whether the other server has been told it yet, and
+  what that server reports it will do: whether it keeps copies it is asked to remove, how many days it will keep a
+  closed copy, and whether it then discards or holds it. The report comes with every publish and every change of the
+  ask. When a copy ends and is kept, it shows the date the other server will discard it, or that it holds it.
+- **The server that holds the copy** shows the owner's ask, its own policy for the copy and where each part comes from
+  (the copy's own setting, the linked server's, or the default), and for a closed copy its discard date or that it is
+  held: in `vh mirror opaque list` and `retain`, and in `vh vault opaque info`.
+- **A server allowed to see the orphans** (`vh mirror opaque orphans`) sees each orphan's discard date, or that it is held.
+
+Both servers must run a release that has this; with an older one on the other end, nothing is asked and nothing is
+reported.
+
+### Discarding
+
+The server that holds the copies checks every minute, and at start-up, for closed copies past their date. It discards
+one only while it is an orphan: never a linked copy, a copy being claimed over the link or in place, or one being dumped
+(it is tried again later). Each discard is recorded in the audit trail (`opaque.copy.discard`) with the copy's number,
+the days and the date, and the copy's row reads removed, `retention_expired`. A claim of a copy with a date works as
+any claim until then; a copy re-bound to the server that claimed it (`--keep-copy`) is linked again and has no date.
 
 ## If The Copy Is Replaced Or Rolled Back
 

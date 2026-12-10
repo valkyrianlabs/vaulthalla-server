@@ -32,6 +32,42 @@ WsField omLinkRef() {
         .desc("An opaque copy offer or link (vh mirror opaque list).");
 }
 
+// What the holder reports it will do with a copy once its link ends (#554 retention; mirror/opaque/Retention.hpp), in
+// answers to the key owner, only between servers whose hello names opaque_retention.
+std::vector<WsField> omReport(std::vector<WsField> fields) {
+    fields.push_back(boolean("keep_removed").opt().desc("The holder keeps the copy when its owner asks to remove it."));
+    fields.push_back(uinteger("retain_days").opt().max(36500).desc(
+        "The retention in days the holder applies once the link ends (the longer of the owner's ask and its own); "
+        "absent: none, the copy is kept until someone removes it."));
+    fields.push_back(str("at_end").opt().oneOf({"discard", "hold"}).desc(
+        "What happens when that retention ends: discard, or hold (kept with no deadline, waiting for a claim)."));
+    return fields;
+}
+
+// The members of mirror.opaque.retain and .retain_default.set: what a person changes (absent: left as it is).
+std::vector<WsField> omRetainFields() {
+    return {anyOf("ask_days", {"integer", "string"})
+                .opt()
+                .alternatives({alt({"integer"}).desc("Days, 1 to 36500 (0: off)."),
+                               alt({"string"}).desc("off, or default (a copy: its linked server's ask).")})
+                .gen(gen::oneOf({"30", "off", "default"}))
+                .desc("As key owner: the days the server holding the copy is asked to keep it once its link ends."),
+            anyOf("keep_removed", {"boolean", "string"})
+                .opt()
+                .alternatives({alt({"boolean"}).desc("Keep (true) or follow (false) the owner's removal."),
+                               alt({"string"}).desc("default (a copy: its linked server's setting; a server: off).")})
+                .gen(gen::boolean())
+                .desc("As holder: keep a copy its owner asks to remove, closed, with its retention clock."),
+            anyOf("days", {"integer", "string"})
+                .opt()
+                .alternatives({alt({"integer"}).desc("Days, 0 to 36500 (0: a zero-length period)."),
+                               alt({"string"}).desc("none (the owner's ask decides), or default.")})
+                .gen(gen::oneOf({"30", "none", "default"}))
+                .desc("As holder: this server's own retention in days; the longer of it and the owner's ask applies."),
+            str("at_end").opt().oneOf({"discard", "hold", "default"}).gen(gen::oneOf({"hold", "default"})).desc(
+                "As holder: when the retention ends, discard the copy or hold it with no deadline (the default).")};
+}
+
 std::vector<WsField> omGenerated(const std::string& scope, std::vector<WsField> fields) {
     for (auto& f : fields)
         if (!f.generator && f.enum_values.empty()) f = f.gen(gen::ref(scope, {f.name}));
@@ -203,9 +239,68 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
                                          uinteger("generations"), str("owner_node_id"), boolean("claimable"),
-                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt()})},
+                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt(),
+                                         integer("discard_at").nullable().desc(
+                                             "When that server discards it at the end of its retention (epoch "
+                                             "seconds); null: held with no deadline, or a server that does not "
+                                             "say.")})},
         .refusal_codes = omRefusals({"peer_not_linked", "peer_link_down", "opaque_not_supported", "host_unreachable",
                                      "opaque_orphans_not_shared"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // How long a copy whose link has ended is kept (#554; mirror/opaque/Retention.hpp).
+    out.push_back({
+        .command = "mirror.opaque.retain",
+        .description = "#554: how long one opaque copy is kept once its link ends. On the key owner's row only "
+                       "ask_days (the days the server holding it is asked to keep it; default: that server's ask from "
+                       "mirror.opaque.retain_default.set; told to it by the offer service). On the holding server's "
+                       "row only its own policy for the copy, each overriding the linked server's: keep_removed (keep it "
+                       "when its owner asks to remove it), days (its own retention; the longer of it and the owner's "
+                       "ask applies, counted from when the copy closes) and at_end (discard, or hold with no "
+                       "deadline). With nothing set nothing changes: removals are followed and a kept copy stays until "
+                       "someone removes it. Answers the row, whose retain shows the ask and what the holder reported "
+                       "(key owner) or the policy and discard date (holder). Super admins, a person; turning at_end to "
+                       "discard asks the data-destroy step-up in the console, bound to the link "
+                       "(mirror.opaque.retain:<link>).",
+        .payload = [] {
+            auto f = omRetainFields();
+            f.insert(f.begin(), omLinkRef());
+            return f;
+        }(),
+        .response = {object("link", "OpaqueMirrorLink")},
+        .refusal_codes = omRefusals({"opaque_copy_not_held"}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.opaque.retain_default",
+        .description = "#554: this server's opaque copy retention settings for one linked server: what it asks that "
+                       "server to keep its copies for (ask_days) and, for the copies it holds for that server, whether "
+                       "it keeps those that server asks to remove (keep_removed), its own retention (own_days) and what "
+                       "happens at its end (at_end). Defaults when nothing was set: no ask, removals followed, no own "
+                       "retention, hold. Super admins, a person.",
+        .payload = {str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server (id, node id, key or name).")},
+        .response = {object("settings", "OpaqueServerRetention")},
+        .refusal_codes = omRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "mirror.opaque.retain_default.set",
+        .description = "#554: change this server's opaque copy retention settings for one linked server (the default "
+                       "for each copy, which a copy's own setting overrides: mirror.opaque.retain); absent members are "
+                       "left as they are, default restores one. The ask reaches that server's copies at the offer "
+                       "service's next pass. Audited opaque.retention.server. Super admins, a person; turning at_end to "
+                       "discard asks the data-destroy step-up in the console, bound to the linked server "
+                       "(mirror.opaque.retain_default:<peer id>).",
+        .payload = [] {
+            auto f = omRetainFields();
+            f.insert(f.begin(), str("peer").gen(gen::ref("peer", {"id"})).desc("The linked server."));
+            return f;
+        }(),
+        .response = {object("settings", "OpaqueServerRetention")},
+        .refusal_codes = omRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -223,7 +318,10 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .auth = "peer",
         .payload = omGenerated("peer.opaque.offer",
                                {str("link_uid"), str("vault_uid"), str("display_name"), uinteger("size_bytes"),
-                                uinteger("retention").min(1).max(1000), str("key_fingerprint"), str("boundary")}),
+                                uinteger("retention").min(1).max(1000), str("key_fingerprint"), str("boundary"),
+                                uinteger("retain_days").opt().max(36500).desc(
+                                    "The days the owner asks the receiver to keep the copy once its link ends (0: "
+                                    "off); only to a server whose hello names opaque_retention.")}),
         .response = {str("link_uid"), str("state").oneOf({"pending", "linked", "declined", "cancelled", "expired",
                                                           "failed"})},
         .refusal_codes = omWireRefusals(),
@@ -278,12 +376,13 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
     out.push_back({
         .command = "peer.opaque.generations",
         .description = "The core lists the manifest generations its opaque copy retains, oldest first (the last is the "
-                       "head), with the retention the owner stated and the one in effect there.",
+                       "head), with the retention the owner stated and the one in effect there; to its key owner, when "
+                       "both hellos name opaque_retention, what the holder will do with the copy once its link ends.",
         .auth = "peer",
         .payload = omGenerated("peer.opaque.generations", {str("vault_uid")}),
-        .response = {objectArray("generations", "", {uinteger("generation"), str("hash"), uinteger("size"),
-                                                     str("parent_hash").opt()}),
-                     uinteger("retention"), uinteger("effective")},
+        .response = omReport({objectArray("generations", "", {uinteger("generation"), str("hash"), uinteger("size"),
+                                                              str("parent_hash").opt()}),
+                              uinteger("retention"), uinteger("effective")}),
         .refusal_codes = omWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -302,10 +401,13 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .command = "peer.opaque.retention",
         .description = "The core states how many manifest generations its opaque copy keeps (1 to 1000); the copy keeps "
                        "the smaller of that and its own ceiling, prunes at once, and answers both. opaque_vault_busy "
-                       "while it is being dumped.",
+                       "while it is being dumped. retain_days (#554, to a server whose hello names opaque_retention): "
+                       "the days the owner asks the holder to keep the copy once its link ends (0: off), recorded on "
+                       "the copy; the answer then reports what the holder will do. At least one of the two.",
         .auth = "peer",
-        .payload = omGenerated("peer.opaque.retention", {str("vault_uid"), uinteger("retention").min(1).max(1000)}),
-        .response = {uinteger("retention"), uinteger("effective")},
+        .payload = omGenerated("peer.opaque.retention", {str("vault_uid"), uinteger("retention").opt().min(1).max(1000),
+                                                         uinteger("retain_days").opt().max(36500)}),
+        .response = omReport({uinteger("retention"), uinteger("effective")}),
         .refusal_codes = [] {
             auto r = omWireRefusals();
             r.emplace_back("opaque_vault_busy");
@@ -322,10 +424,20 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
                        "for anyone). Either way the link is over here. Answers the row's state and what became of the "
                        "copy (removed, kept; missing for a row that holds none); repeated, the settled state. not_found "
                        "when no such copy is held here for the caller (the core takes that as missing). "
-                       "opaque_vault_busy while it is being dumped.",
+                       "opaque_vault_busy while it is being dumped. With opaque_retention in both hellos (#554): "
+                       "retain_days is the owner's ask as it stands; a removal is kept instead when this server keeps "
+                       "that server's removed copies; and the answer reports what this server does with a kept copy "
+                       "(its discard date, or held).",
         .auth = "peer",
-        .payload = omGenerated("peer.opaque.end", {str("link_uid"), str("vault_uid"), boolean("remove_copy")}),
-        .response = {str("state"), str("copy").oneOf({"removed", "kept", "missing"})},
+        .payload = omGenerated("peer.opaque.end", {str("link_uid"), str("vault_uid"), boolean("remove_copy"),
+                                                   uinteger("retain_days").opt().max(36500)}),
+        .response = [] {
+            auto f = omReport({str("state"), str("copy").oneOf({"removed", "kept", "missing"})});
+            f.push_back(uinteger("discard_at").opt().desc(
+                "A kept copy's end of retention, when the holder discards it (epoch seconds); absent with the report: "
+                "held with no deadline."));
+            return f;
+        }(),
         .refusal_codes = [] {
             auto r = omWireRefusals();
             r.emplace_back("opaque_vault_busy");
@@ -382,7 +494,8 @@ std::vector<WsCommandUsage> opaqueMirrorCommands() {
         .payload = {},
         .response = {objectArray("orphans", "", {uinteger("copy"), str("display_name"), uinteger("size_bytes"), uinteger("objects"),
                                          uinteger("generations"), str("owner_node_id"), boolean("claimable"),
-                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt()})},
+                                         boolean("kit_claimable").opt(), str("holder_key_fingerprint").opt(),
+                                         uinteger("discard_at").opt()})},
         .refusal_codes = [] {
             auto r = omWireRefusals();
             r.emplace_back("opaque_orphans_not_shared");

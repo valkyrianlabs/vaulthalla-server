@@ -5,6 +5,7 @@
 
 #include "crypto/id/ObjectUid.hpp"
 #include "mirror/opaque/Offer.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "mirror/opaque/Wire.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -176,6 +177,106 @@ TEST(OpaqueMirrorWire, TheKeyFingerprintIsSha256OfThePublicKey) {
     const std::array<uint8_t, 32> zeros{};
     EXPECT_EQ(vh::mirror::opaque::fingerprintOf(zeros),
               "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925");
+}
+
+// #554 retention (mirror/opaque/Retention.hpp): the owner's ask and the holder's report cross only as days, flags and
+// codes, bounded; the orphan listing's discard date is a number.
+TEST(OpaqueMirrorWire, RetentionCrossesOnlyAsDaysFlagsAndCodes) {
+    const auto uid = vl::keykit::toBase32(vh::crypto::id::newObjectUid());
+    auto offer = goodOffer();
+    offer["retain_days"] = 30;
+    EXPECT_NO_THROW((void)wire::parse(wire::kOffer, offer));
+    offer["retain_days"] = wire::kMaxRetainDays + 1;
+    EXPECT_THROW((void)wire::parse(wire::kOffer, offer), ops::Invalid);
+    offer["retain_days"] = "30 days";
+    EXPECT_THROW((void)wire::parse(wire::kOffer, offer), ops::Invalid);
+    EXPECT_NO_THROW((void)wire::build(wire::kRetention, {{"vault_uid", uid}, {"retain_days", 0}}))
+        << "the ask alone (0: off)";
+    EXPECT_NO_THROW((void)wire::build(wire::kRetention, {{"vault_uid", uid}, {"retention", 5}, {"retain_days", 9}}));
+    EXPECT_THROW((void)wire::build(wire::kRetention, {{"vault_uid", uid}, {"retain_days", -1}}), std::logic_error);
+    EXPECT_NO_THROW((void)wire::build(wire::kEnd, {{"link_uid", "0b6f5e1c-3d2a-4c8b-9e7f-1a2b3c4d5e6f"},
+                                                   {"vault_uid", uid}, {"remove_copy", true}, {"retain_days", 7}}));
+    const json report{{"retention", 5}, {"effective", 5}, {"keep_removed", true}, {"retain_days", 90},
+                      {"at_end", "discard"}};
+    EXPECT_NO_THROW((void)wire::reply(wire::kRetention, report));
+    EXPECT_NO_THROW((void)wire::reply(wire::kGenerations, [&] {
+        auto r = report;
+        r["generations"] = json::array();
+        return r;
+    }()));
+    EXPECT_NO_THROW((void)wire::reply(wire::kEnd, {{"state", "ended"}, {"copy", "kept"}, {"keep_removed", true},
+                                                   {"at_end", "discard"}, {"retain_days", 10},
+                                                   {"discard_at", 1'900'000'000}}));
+    EXPECT_THROW((void)wire::reply(wire::kEnd, {{"state", "ended"}, {"copy", "kept"}, {"at_end", "Delete Now"}}),
+                 std::logic_error);
+    EXPECT_THROW((void)wire::reply(wire::kEnd, {{"state", "ended"}, {"copy", "kept"}, {"path", "/x"}}),
+                 std::logic_error);
+    const json orphan{{"copy", 3},         {"display_name", "Photos"}, {"size_bytes", 1},        {"objects", 1},
+                      {"generations", 1},  {"owner_node_id", "node-a"}, {"claimable", true}, {"discard_at", 1'900'000'000}};
+    EXPECT_NO_THROW((void)wire::reply(wire::kOrphans, {{"orphans", {orphan}}}));
+    auto bad = orphan;
+    bad["discard_at"] = "tomorrow";
+    EXPECT_THROW((void)wire::reply(wire::kOrphans, {{"orphans", {bad}}}), std::logic_error);
+    EXPECT_TRUE(vh::mirror::opaque::retention::reportFrom(report));
+    EXPECT_FALSE(vh::mirror::opaque::retention::reportFrom(json{{"retention", 5}})) << "no report from an older server";
+    EXPECT_FALSE(vh::mirror::opaque::retention::reportFrom(json{{"at_end", "explode"}}));
+}
+
+// The policy (pure): the longer period applies, a date only for a closed copy with a period that ends in discard, the
+// copy's own setting before its linked server's before the default.
+TEST(OpaqueRetentionPolicy, TheLongerPeriodAppliesAndOnlyAClosedCopyThatEndsInDiscardHasADate) {
+    namespace rt = vh::mirror::opaque::retention;
+    using vh::db::query::mirror::OpaqueCopyRetention;
+    using vh::db::query::mirror::OpaquePeerRetention;
+    const std::time_t closed = 1'800'000'000;
+
+    // Nothing set: no period, held once closed, removals followed.
+    auto p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .closed_at = closed}, OpaquePeerRetention{});
+    EXPECT_FALSE(p.days);
+    EXPECT_FALSE(p.discard_at);
+    EXPECT_TRUE(p.held());
+    EXPECT_FALSE(p.keep_removed);
+    EXPECT_EQ(p.at_end, "hold");
+
+    // The owner asks 30, the holder's server says 10 and discard: 30 days from the close.
+    const OpaquePeerRetention server{.peer_id = 2, .own_days = 10, .at_end = "discard", .set = true};
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .owner_ask = 30, .closed_at = closed}, server);
+    EXPECT_EQ(p.days, std::optional<uint32_t>(30));
+    EXPECT_EQ(p.discard_at, std::optional<std::time_t>(closed + 30 * rt::kDay));
+    EXPECT_EQ(p.own_days_source, "server");
+    // The holder enforces more than asked.
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .owner_ask = 5, .closed_at = closed}, server);
+    EXPECT_EQ(p.days, std::optional<uint32_t>(10));
+    // Open (linked, or re-bound): no date whatever the period.
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .owner_ask = 30}, server);
+    EXPECT_FALSE(p.discard_at);
+    EXPECT_FALSE(p.held());
+    // The copy's own: none (the owner's ask decides), hold, keep.
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .owner_ask = 3, .keep_removed = true, .own_days_override = true,
+                                        .own_days = std::nullopt, .at_end = "hold", .closed_at = closed},
+                    server);
+    EXPECT_EQ(p.days, std::optional<uint32_t>(3));
+    EXPECT_FALSE(p.discard_at);
+    EXPECT_TRUE(p.keep_removed);
+    EXPECT_EQ(p.keep_removed_source, "copy");
+    EXPECT_EQ(p.own_days_source, "copy");
+    EXPECT_EQ(p.at_end_source, "copy");
+    // A zero-length period ends at the close.
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .own_days_override = true, .own_days = 0, .closed_at = closed},
+                    server);
+    EXPECT_EQ(p.discard_at, std::optional<std::time_t>(closed));
+    // Discard with no period: no date (kept until someone removes it).
+    p = rt::resolve(OpaqueCopyRetention{.vault_id = 1, .closed_at = closed},
+                    OpaquePeerRetention{.peer_id = 2, .at_end = "discard", .set = true});
+    EXPECT_FALSE(p.discard_at);
+    EXPECT_TRUE(p.held());
+    // The report the owner gets.
+    const auto r = rt::reportOf(rt::resolve(OpaqueCopyRetention{.vault_id = 1, .owner_ask = 30}, server));
+    EXPECT_EQ(r, (json{{"keep_removed", false}, {"at_end", "discard"}, {"retain_days", 30}}));
+    const auto parsed = rt::daysFrom("default", "--days", true);
+    EXPECT_TRUE(parsed.inherit);
+    EXPECT_FALSE(rt::daysFrom("none", "--days", true).days);
+    EXPECT_EQ(rt::daysFrom("0", "--days", true).days, std::optional<uint32_t>(0));
 }
 
 }

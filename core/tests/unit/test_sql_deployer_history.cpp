@@ -2959,8 +2959,9 @@ TEST_F(SqlDeployerHistoryDb, MirrorSwitchMigration168IsAdditiveAndIdempotent) {
             const auto r = txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = $1",
                                     pqxx::params{role.name});
             if (r.empty()) continue;   // a built-in role this database was never seeded with
-            auto upTo168 = role.mirror;   // 186 adds admin.mirror.offer_opaque (bit 2)
+            auto upTo168 = role.mirror;   // 186 adds admin.mirror.offer_opaque (bit 2), 197 dump_opaque (bit 3)
             upTo168.revoke(vh::rbac::permission::admin::MirrorPermissions::OfferOpaque);
+            upTo168.revoke(vh::rbac::permission::admin::MirrorPermissions::DumpOpaque);
             EXPECT_EQ(r[0][0].as<std::string>(), upTo168.toBitString()) << "migration and fresh seed disagree";
         }
 
@@ -3236,9 +3237,11 @@ TEST_F(SqlDeployerHistoryDb, MirrorLeaveMigration167MatchesFreshSeedAndIsAdditiv
             const auto r = txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = $1",
                                     pqxx::params{role.name});
             if (r.empty()) continue;   // a built-in role this database was never seeded with
-            auto detachOnly = role.mirror;   // 168 adds admin.mirror.takeover (bit 1), 186 offer_opaque (bit 2)
+            auto detachOnly = role.mirror;   // 168 adds admin.mirror.takeover (bit 1), 186 offer_opaque (bit 2), 197
+                                             // dump_opaque (bit 3)
             detachOnly.revoke(vh::rbac::permission::admin::MirrorPermissions::Takeover);
             detachOnly.revoke(vh::rbac::permission::admin::MirrorPermissions::OfferOpaque);
+            detachOnly.revoke(vh::rbac::permission::admin::MirrorPermissions::DumpOpaque);
             EXPECT_EQ(r[0][0].as<std::string>(), detachOnly.toBitString()) << "migration and fresh seed disagree";
         }
         EXPECT_EQ(txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = 'super_admin'")
@@ -3313,7 +3316,8 @@ TEST_F(SqlDeployerHistoryDb, OpaqueMirrorOfferMigration186MatchesFreshSeedAndIsA
         // ---- back to the schema before 186 (CASCADE: 187's tables refer to opaque_link; they keep their rows here)
         txn.exec("DROP TABLE IF EXISTS opaque_link CASCADE");
         txn.exec("DELETE FROM permission WHERE name = 'admin.mirror.offer_opaque' AND category = 'admin'");
-        txn.exec("UPDATE admin_role SET mirror_permissions = mirror_permissions & B'00000011'");
+        // Bit 2 only: 197's bit 3 (admin.mirror.dump_opaque) stays, as on an install that has both.
+        txn.exec("UPDATE admin_role SET mirror_permissions = mirror_permissions & B'11111011'");
         txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
         const auto before = txn.exec("SELECT name, mirror_permissions::text FROM admin_role WHERE name <> 'super_admin' "
                                      "ORDER BY name");
@@ -3565,6 +3569,102 @@ TEST_F(SqlDeployerHistoryDb, OpaqueClaimHolderBindingMigration195DropsUnboundVer
                           .as<int>(),
                       1)
                 << c;
+    });
+}
+
+// #554: who may dump an opaque vault. 197 adds admin.mirror.dump_opaque (bit 3), which super_admin holds as the fresh seed
+// gives it and no other built-in role; nothing else changes, and a second run changes nothing.
+TEST_F(SqlDeployerHistoryDb, DumpOpaquePermissionMigration197MatchesFreshSeedAndIsIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "197_admin_mirror_dump_opaque.sql";
+        txn.exec("DELETE FROM permission WHERE name = 'admin.mirror.dump_opaque' AND category = 'admin'");
+        txn.exec("UPDATE admin_role SET mirror_permissions = mirror_permissions & B'11110111'");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto before = txn.exec("SELECT name, mirror_permissions::text FROM admin_role WHERE name <> 'super_admin' "
+                                     "ORDER BY name");
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 197 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM permission WHERE name = 'admin.mirror.dump_opaque' AND bit_position = 3")
+                      .one_field_ref().as<int>(), 1);
+        for (const auto& role : builtInAdminRoles()) {
+            SCOPED_TRACE(role.name);
+            const auto r = txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = $1",
+                                    pqxx::params{role.name});
+            if (r.empty()) continue;   // a built-in role this database was never seeded with
+            EXPECT_EQ(r[0][0].as<std::string>(), role.mirror.toBitString()) << "migration and fresh seed disagree";
+            EXPECT_EQ(role.mirror.canDumpOpaque(), role.name == "super_admin") << "only super_admin holds it";
+        }
+        const auto after = txn.exec("SELECT name, mirror_permissions::text FROM admin_role WHERE name <> 'super_admin' "
+                                    "ORDER BY name");
+        ASSERT_EQ(after.size(), before.size());
+        for (pqxx::result::size_type i = 0; i < after.size(); ++i)
+            EXPECT_EQ(after[i][1].as<std::string>(), before[i][1].as<std::string>()) << after[i][0].as<std::string>();
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        if (const auto sa = txn.exec("SELECT mirror_permissions::text FROM admin_role WHERE name = 'super_admin'");
+            !sa.empty()) {
+            EXPECT_EQ(sa[0][0].as<std::string>(), vh::rbac::role::Admin::SuperAdmin().mirror.toBitString());
+        }
+    });
+}
+
+// #554 retention: how long a copy whose link has ended is kept. 196 adds opaque_peer_retention, nullable columns (and two
+// defaulted booleans) on opaque_link and opaque_vault and their named checks; nothing existing changes, and a second
+// run changes nothing.
+TEST_F(SqlDeployerHistoryDb, OpaqueRetentionMigration196IsAdditiveAndIdempotent) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "196_opaque_retention.sql";
+        txn.exec("DROP TABLE IF EXISTS opaque_peer_retention");
+        for (const auto* c : {"opaque_link_retain_days_range", "opaque_link_retain_days_told_range",
+                              "opaque_link_holder_days_range", "opaque_link_holder_at_end_values"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP CONSTRAINT IF EXISTS ") + c);
+        for (const auto* c : {"retain_days", "retain_days_override", "retain_days_told", "holder_keep_removed",
+                              "holder_days", "holder_at_end", "holder_reported_at", "copy_discard_at"})
+            txn.exec(std::string("ALTER TABLE opaque_link DROP COLUMN IF EXISTS ") + c);
+        txn.exec("ALTER TABLE opaque_vault DROP CONSTRAINT IF EXISTS opaque_vault_retention_values");
+        for (const auto* c : {"owner_retain_days", "keep_removed", "own_days", "own_days_override", "at_end"})
+            txn.exec(std::string("ALTER TABLE opaque_vault DROP COLUMN IF EXISTS ") + c);
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto links = txn.exec("SELECT count(*) FROM opaque_link").one_field_ref().as<int64_t>();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(applied(report, file));
+        EXPECT_EQ(report.applied.size(), 1u) << "only 196 was missing";
+        EXPECT_EQ(recordedHash(txn, file), currentHash(file));
+        for (const auto* c : {"peer_id", "ask_days", "keep_removed", "own_days", "at_end", "set_by", "set_at"})
+            EXPECT_TRUE(columnExists(txn, "opaque_peer_retention", c)) << c;
+        for (const auto* c : {"retain_days", "retain_days_override", "retain_days_told", "holder_keep_removed",
+                              "holder_days", "holder_at_end", "holder_reported_at", "copy_discard_at"})
+            EXPECT_TRUE(columnExists(txn, "opaque_link", c)) << c;
+        for (const auto* c : {"owner_retain_days", "keep_removed", "own_days", "own_days_override", "at_end"})
+            EXPECT_TRUE(columnExists(txn, "opaque_vault", c)) << c;
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_link").one_field_ref().as<int64_t>(), links);
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM opaque_link WHERE retain_days IS NOT NULL OR retain_days_override "
+                           "OR holder_reported_at IS NOT NULL")
+                      .one_field_ref()
+                      .as<int64_t>(),
+                  0)
+            << "existing rows ask nothing and were told nothing";
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+        ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM pg_constraint WHERE conname IN ('opaque_link_retain_days_range', "
+                           "'opaque_link_retain_days_told_range', 'opaque_link_holder_days_range', "
+                           "'opaque_link_holder_at_end_values', 'opaque_vault_retention_values')")
+                      .one_field_ref()
+                      .as<int>(),
+                  5)
+            << "each named check once, however many runs";
     });
 }
 

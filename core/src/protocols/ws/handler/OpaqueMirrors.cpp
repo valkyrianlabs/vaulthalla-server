@@ -8,6 +8,8 @@
 #include "mirror/opaque/Teardown.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueMirrors.hpp"
+#include "ops/Peers.hpp"
+#include "mirror/opaque/Retention.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/ws/Session.hpp"
 
@@ -134,6 +136,27 @@ json OpaqueMirrors::orphans(const json& payload, const std::shared_ptr<Session>&
     for (const auto& o : om::orphans(actorOf(session), requiredText(payload, "peer")))
         out.push_back(vh::mirror::opaque::orphans::toJson(o));
     return {{"orphans", std::move(out)}};
+}
+
+json OpaqueMirrors::retain(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    const auto change = vh::mirror::opaque::retention::changeFrom(payload);
+    return {{"link", om::toJson(om::retain(actorOf(session), linkRef(payload), change))}};
+}
+
+json OpaqueMirrors::retainDefault(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    const auto peerRef = requiredText(payload, "peer");
+    const auto settings = om::retainDefault(actorOf(session), peerRef);
+    return {{"settings", om::toJson(settings, ::vh::ops::peers::resolveRef(peerRef))}};
+}
+
+json OpaqueMirrors::retainDefaultSet(const json& payload, const std::shared_ptr<Session>& session) {
+    using namespace ws_opaque_mirrors_detail;
+    const auto peerRef = requiredText(payload, "peer");
+    const auto change = vh::mirror::opaque::retention::changeFrom(payload);
+    const auto settings = om::setRetainDefault(actorOf(session), peerRef, change);
+    return {{"settings", om::toJson(settings, ::vh::ops::peers::resolveRef(peerRef))}};
 }
 
 json OpaqueMirrors::offerWire(const json& payload, const std::shared_ptr<Session>& session) {

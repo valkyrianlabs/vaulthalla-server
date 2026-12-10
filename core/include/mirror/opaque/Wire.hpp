@@ -57,6 +57,8 @@ inline constexpr std::string_view kBoundary = "opaque.v1";
 
 inline constexpr std::size_t kMaxDisplayName = 100;   // vault::opaque::Store::create's bound
 inline constexpr uint32_t kMaxRetention = 1000;
+// The longest retention in days either side may state for a copy whose link has ended (#554, Retention.hpp): 100 years.
+inline constexpr uint32_t kMaxRetainDays = 36500;
 // The most entries one list member carries (an object page, the ids of one deletion, the retained generations).
 inline constexpr std::size_t kMaxListEntries = 1000;
 // The most claim tokens one presentation carries (one per key version the claimant holds; one attempt whatever the count).
@@ -84,14 +86,19 @@ enum class Kind {
     NodeId,        // a server's node id: 1..64 printable ASCII characters without spaces
     // 0..kMaxListEntries of {copy: Count, display_name: DisplayName, size_bytes: Count, objects: Count,
     // generations: Count, owner_node_id: NodeId, claimable: Flag, kit_claimable?: Flag,
-    // holder_key_fingerprint?: Fingerprint}: what a holder shows of its orphaned copies (kit_claimable: it holds claim
-    // envelopes too, so a recovery kit alone can claim it; sent only to a server whose hello names
-    // peer::kFeatureOpaqueClaimKit; holder_key_fingerprint: the attestation key fingerprint of the holder its verifier
-    // is bound to, present exactly when claimable)
+    // holder_key_fingerprint?: Fingerprint, discard_at?: Count}: what a holder shows of its orphaned copies
+    // (kit_claimable: it holds claim envelopes too, so a recovery kit alone can claim it; sent only to a server whose
+    // hello names peer::kFeatureOpaqueClaimKit; holder_key_fingerprint: the attestation key fingerprint of the holder
+    // its verifier is bound to, present exactly when claimable; discard_at: when its retention ends and the holder
+    // discards it, epoch seconds, absent while it is held with no deadline; sent only to a server whose hello names
+    // peer::kFeatureOpaqueRetention)
     OrphanList,
     TokenList,     // 1..kMaxClaimTokens of Hash-shaped claim tokens (64 lower-case hex digits)
     // 0..kMaxClaimEnvelopes claim envelopes, each kClaimEnvelopeHexSize lower-case hex digits (ClaimEnvelope.hpp)
     ClaimEnvelopeList,
+    // 0..kMaxRetainDays: a retention in days for a copy whose link has ended (Retention.hpp). In the owner's ask, 0 is
+    // off; in the holder's report, the period it will apply.
+    Days,
 };
 
 struct Member {

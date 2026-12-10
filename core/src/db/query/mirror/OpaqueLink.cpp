@@ -15,7 +15,9 @@ constexpr const char* kColumns = R"SQL(
     decided_by, attempts, last_error, remove_copy, copy_outcome, purge_copy,
     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at, EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at,
     EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at, EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at,
-    EXTRACT(EPOCH FROM finished_at)::BIGINT AS finished_at
+    EXTRACT(EPOCH FROM finished_at)::BIGINT AS finished_at, retain_days, retain_days_override, retain_days_told,
+    holder_keep_removed, holder_days, holder_at_end, EXTRACT(EPOCH FROM holder_reported_at)::BIGINT AS holder_reported_at,
+    EXTRACT(EPOCH FROM copy_discard_at)::BIGINT AS copy_discard_at
 )SQL";
 
 std::string select(const std::string& where) { return std::string("SELECT ") + kColumns + " FROM opaque_link " + where; }
@@ -65,6 +67,14 @@ OpaqueLink linkFrom(const pqxx::row_ref row) {
     l.expires_at = static_cast<std::time_t>(row["expires_at"].as<int64_t>());
     l.linked_at = optTime(row["linked_at"]);
     l.finished_at = optTime(row["finished_at"]);
+    l.retain_days = opt<uint32_t>(row["retain_days"]);
+    l.retain_days_override = row["retain_days_override"].as<bool>();
+    l.retain_days_told = opt<uint32_t>(row["retain_days_told"]);
+    l.holder_keep_removed = opt<bool>(row["holder_keep_removed"]);
+    l.holder_days = opt<uint32_t>(row["holder_days"]);
+    l.holder_at_end = opt<std::string>(row["holder_at_end"]);
+    l.holder_reported_at = optTime(row["holder_reported_at"]);
+    l.copy_discard_at = optTime(row["copy_discard_at"]);
     return l;
 }
 
@@ -97,16 +107,16 @@ OpaqueLink OpaqueLinks::insert(pqxx::transaction_base& txn, const OpaqueLink& in
     const auto res = txn.exec(
         "INSERT INTO opaque_link (link_uid, side, peer_id, vault_uid, vault_id, display_name, size_bytes, retention, "
         "  retention_override, owner_node_id, owner_key_fingerprint, state, notify, reason, detail, started_by, "
-        "  decided_by, expires_at, finished_at, linked_at) "
+        "  decided_by, expires_at, finished_at, linked_at, retain_days, retain_days_override) "
         "VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, "
         "  to_timestamp($18::bigint), CASE WHEN $19 THEN CURRENT_TIMESTAMP END, "
-        "  CASE WHEN $12 = 'linked' THEN CURRENT_TIMESTAMP END) "
+        "  CASE WHEN $12 = 'linked' THEN CURRENT_TIMESTAMP END, $20, $21) "
         "ON CONFLICT DO NOTHING RETURNING id",
         pqxx::params{in.link_uid, in.side, in.peer_id, vh::crypto::id::toUuid(in.vault_uid), in.vault_id,
                      in.display_name, static_cast<int64_t>(in.size_bytes), in.retention, in.retention_override,
                      in.owner_node_id, in.owner_key_fingerprint, in.state, in.notify, clipped(in.reason, 64),
                      clipped(in.detail, 2000), in.started_by, in.decided_by, static_cast<int64_t>(in.expires_at),
-                     finishedState(in.state)});
+                     finishedState(in.state), in.retain_days, in.retain_days_override});
     if (res.empty()) throw ops::Conflict("an offer or link of this vault with that server is open already");
     return *one(txn, "WHERE id = $1", pqxx::params{res.one_field_ref().as<uint32_t>()});
 }
@@ -462,6 +472,50 @@ std::vector<uint32_t> OpaqueLinks::settleClaimed(pqxx::transaction_base& txn, co
                   pqxx::params{vaultId, std::string(reason), decidedBy}))
         out.push_back(row[0].as<uint32_t>());
     return out;
+}
+
+// ---- retention (#554, migration 196) --------------------------------------------------------------------------------
+
+void OpaqueLinks::setRetainDays(const uint32_t id, const std::optional<uint32_t> days, const bool override) {
+    Transactions::exec("mirror::OpaqueLinks::setRetainDays", [&](pqxx::work& txn) {
+        if (txn.exec("UPDATE opaque_link SET retain_days = CASE WHEN side = 'host' OR $3::boolean THEN $2::integer END, "
+                     "  retain_days_override = (side = 'core' AND $3::boolean), updated_at = CURRENT_TIMESTAMP "
+                     "WHERE id = $1",
+                     pqxx::params{id, days, override})
+                .affected_rows() == 0)
+            throw ops::NotFound("no opaque copy " + std::to_string(id));
+    });
+}
+
+void OpaqueLinks::recordTold(const uint32_t id, const std::optional<uint32_t> told,
+                             const std::optional<HolderReport>& report) {
+    Transactions::exec("mirror::OpaqueLinks::recordTold", [&](pqxx::work& txn) {
+        txn.exec("UPDATE opaque_link SET retain_days_told = $2 WHERE id = $1 AND side = 'core'",
+                 pqxx::params{id, told});
+    });
+    if (report) recordReport(id, *report);
+}
+
+void OpaqueLinks::recordReport(const uint32_t id, const HolderReport& r) {
+    Transactions::exec("mirror::OpaqueLinks::recordReport", [&](pqxx::work& txn) {
+        std::optional<int64_t> discardAt;
+        if (r.discard_at) discardAt = static_cast<int64_t>(*r.discard_at);
+        txn.exec("UPDATE opaque_link SET holder_keep_removed = $2, holder_days = $3, holder_at_end = $4, "
+                 "  holder_reported_at = CURRENT_TIMESTAMP, "
+                 "  copy_discard_at = CASE WHEN state IN ('ending', 'ended') THEN to_timestamp($5::bigint) "
+                 "                    ELSE copy_discard_at END "
+                 "WHERE id = $1 AND side = 'core'",
+                 pqxx::params{id, r.keep_removed, r.days, r.at_end, discardAt});
+    });
+}
+
+std::vector<OpaqueLink> OpaqueLinks::linkedAsCore() {
+    return Transactions::exec("mirror::OpaqueLinks::linkedAsCore", [&](pqxx::work& txn) {
+        return opaque_link_query::many(txn,
+                                       "WHERE side = 'core' AND state = 'linked' AND peer_id IN "
+                                       "(SELECT id FROM peer WHERE revoked_at IS NULL) ORDER BY id",
+                                       pqxx::params{});
+    });
 }
 
 }

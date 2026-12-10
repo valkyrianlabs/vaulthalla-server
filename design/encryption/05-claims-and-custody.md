@@ -16,7 +16,7 @@ Customer-held recovery material (exports, recovery recipients, spec 03 §5) adds
 removes the operator's. Therefore:
 
 - **Every encryption claim names its deployment model, vault type and recovery tier (§3.1).**
-- Only sealed vaults (spec 04) can be operator-blind when Valkyrian Labs runs the service.
+- Only Desktop-held vaults (spec 04; planned) can be operator-blind when Valkyrian Labs runs the service.
 - No vault is called operator-blind (to Valkyrian Labs) while its recovery configuration gives Valkyrian Labs
   unilateral plaintext recovery.
 - The Recovery service restores into customer-operated instances.
@@ -38,7 +38,7 @@ approval. Self-hosted and BYOS deployments work fully, now and later, with no va
 no VL-held keys or plaintext, no contact with VL infrastructure for encryption, decryption, authentication or
 disaster recovery, and no telemetry, registration or central authorization. Restore works with the original server,
 database, TPM and every piece of VL infrastructure gone. None of this may be removed, weakened or commercially
-restricted. Noncustodial sealed vaults and fully self-managed deployments keep the stronger guarantee: no party but
+restricted. Noncustodial Desktop-held vaults and fully self-managed deployments keep the stronger guarantee: no party but
 the customer's devices and recovery key can ever decrypt.
 
 ## 2. Terms
@@ -64,7 +64,7 @@ the customer; **C′** recovery into an instance VL operates. Amended 2026-11-12
 | `encrypt_upstream=false` (`transparent`) | none: plaintext in the bucket | not offered (managed storage enforces encryption) | none upstream; VL can read everything | none | none |
 | `encrypt_upstream=true`, `path_v0` (today) | content encrypted; **names visible to the provider**: not provider-blind | content encrypted; names visible to VL as storage operator: **not operator-blind** | VL can read everything | as A | VL can read everything |
 | `encrypt_upstream=true`, `opaque_v1` | **provider-blind** | **provider-blind and operator-blind to VL**, if VL has no daemon, admin or key access and the customer controls updates (§4); **self-hosted E2EE** under the same conditions (§2; amended 2026-11-12) | provider-blind; **not operator-blind**: "managed, encrypted" | provider-blind; operator-blind to VL (keys unwrapped only in the customer's instance) | not operator-blind (VL unwraps keys) |
-| Sealed vault | provider-blind + device E2EE | provider-blind + device E2EE + operator-blind to VL | **device E2EE: operator-blind to VL** | device E2EE (the instance never holds keys) | device E2EE (the instance never holds keys) |
+| Desktop-held vault (planned) | provider-blind + device E2EE | provider-blind + device E2EE + operator-blind to VL | **device E2EE: operator-blind to VL** | device E2EE (the instance never holds keys) | device E2EE (the instance never holds keys) |
 
 Every cell assumes the conditions in §4 and inherits spec 01-04's "still leaks" lists. Every cell also assumes
 Recovery Tier A or B (§3.1). Tier C enrollment that lets Valkyrian Labs recover plaintext on its own removes
@@ -257,7 +257,7 @@ being reviewed again.
 | Rule | Mechanism |
 |---|---|
 | Customer-initiated | A customer administrator creates a support grant on their instance (`vh support grant create --scope … --expires …`, step-up per #325). VL can't create, extend or request one through the product. |
-| Scoped | Scopes: `diagnostics` (health, versions, config with secrets redacted, logs in `logging.file_paths: ids` mode), `metadata` (vault and file metadata of named vaults, still no content), `content` (read files of named vaults, explicitly listed). Never in any scope: key export or import, recovery recipients, secrets export, sealed vault content (impossible anyway). |
+| Scoped | Scopes: `diagnostics` (health, versions, config with secrets redacted, logs in `logging.file_paths: ids` mode), `metadata` (vault and file metadata of named vaults, still no content), `content` (read files of named vaults, explicitly listed). Never in any scope: key export or import, recovery recipients, secrets export, Desktop-held vault content (impossible anyway). |
 | Expiring | Default 24 h, maximum 72 h; revocable at once; expiry closes sessions. |
 | Audited | Every support action runs as a distinct support identity and is recorded in the tamper-evident audit trail (#323: hash chain with signed heads, `core/include/audit/Chain.hpp`) tagged with the grant id; the customer's admins are notified when the grant is used and when it ends, and can export the grant's slice of the trail with its signed head. |
 | Bound to people | The grant names the support engineer's account and requires their MFA (#325) and a paired device; shared credentials are not possible. |
@@ -277,8 +277,8 @@ Use these sentences (or tighter ones). Anything else that implies more needs a r
 | A′, end to end (amended 2026-11-12; product owner, plan revision 4 §1 and §3.1) | "End-to-end encrypted: your files are encrypted on your own server and devices, with keys that never leave hardware you control. Neither Backblaze nor Valkyrian Labs can read them." Only for a self-hosted server on VL-managed storage, `opaque_v1` (which managed storage enforces), Tier A or B, and §4's conditions. Required with it, in the same block: the vendor footnote "You control your server and its updates."; the portal caveat wherever portal access is offered, "If you open your files at app.vaulthalla.cloud, that page's code is served by Valkyrian Labs. Vaulthalla Desktop and your server's own web console don't depend on it."; and, wherever cloud key backup is described, that the keys are stored only wrapped to a recovery key that only your devices can unlock. Usable from the launch of managed storage; until then no product text describes managed storage | "zero-knowledge"; "nobody can read your data", "only you can read", or naming any party beyond Backblaze and Valkyrian Labs; "operator-blind" (the cloud repository's rule: the service is never called operator-blind); the sentence without its footnote or, where the portal is offered, its caveat; the claim for BYOS (model A, not decided), `path_v0`, a VL-hosted daemon, Tier C or Desktop-held vaults |
 | B (VL-hosted, server vaults) | "Managed, encrypted: files are encrypted on the server and in storage. Valkyrian Labs operates the server that holds the keys; support access requires your approval and is logged." No such offering is planned (amended 2026-11-12); the row stays as it is | "zero-knowledge", "we can't access your data", "end-to-end encrypted" |
 | Desktop-held vaults (D, a later wave; amended 2026-11-12) | nothing until its own design is approved and it ships | any claim, including the plan's proposal that the A′ sentence also holds for it |
-| Sealed vaults (any model) | "End-to-end encrypted: files and names are encrypted on your devices. The server and storage hold only ciphertext and wrapped keys, so neither we nor your provider can read them. Previews, search, the S3 gateway and share links aren't available in sealed vaults." | "anonymous", "metadata-free"; omitting the unavailable features |
-| "Zero-knowledge" | only for sealed vaults, and only with the metadata sentence: "The server still sees file sizes, counts and activity times." | anywhere else |
+| Desktop-held vaults (any model; planned) | "End-to-end encrypted: files and names are encrypted on your devices. The server and storage hold only ciphertext and wrapped keys, so neither we nor your provider can read them. Previews, search, the S3 gateway and share links aren't available in Desktop-held vaults." | "anonymous", "metadata-free"; omitting the unavailable features |
+| "Zero-knowledge" | only for Desktop-held vaults, and only with the metadata sentence: "The server still sees file sizes, counts and activity times." | anywhere else |
 | Opaque copy on a linked server (#554; any server vault it holds) | "The server that holds an opaque copy stores your vault's encrypted files, its encrypted manifest, its recovery envelopes, a claim verifier and claim envelopes, and no usable keys. It can't read your file names, folders or contents. It can see that the vault exists and its display name, its total size and object counts, each object's size, that a file changed, key version numbers and when changes happen." Recovery from it: "Restore from the copy and your recovery kit." | "zero-knowledge"; "can't learn anything", "knows nothing about your vault"; "holds nothing" or "holds no keys" without "usable" (it holds the recovery envelopes); "a backup" without saying that version history is not part of a copy; "rollbacks are always detected" (not from a dump after total loss); any recovery from the copy alone, without the kit or an export |
 | Recovery (Tier A) | "Restore from your bucket and your recovery kit into a server you run, even if ours is gone. No account or payment needed." | "Valkyrian Labs can recover your data"; "we can restore your keys"; any suggestion that recovery needs VL |
 | Cloud recovery (Tiers B, C) | nothing while they are planned; at most "planned" in roadmap material, with no availability, pricing or capability claims | "available", "included", or any description of Tier B or C as a current feature; any wording that ties managed storage, an account or a payment method to custody |

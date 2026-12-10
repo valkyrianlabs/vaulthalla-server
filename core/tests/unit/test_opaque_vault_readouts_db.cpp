@@ -13,6 +13,7 @@
 #include "../helpers/ustar.hpp"
 
 #include "auth/stepup/StepUp.hpp"
+#include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
 #include "Mcp.hpp"
@@ -24,6 +25,8 @@
 #include "protocols/shell/Transfer.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/ws/handler/vault/Opaque.hpp"
+#include "rbac/permission/admin/Mirror.hpp"
+#include "rbac/role/Admin.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "vault/opaque/Store.hpp"
 
@@ -384,6 +387,47 @@ TEST_F(OpaqueVaultReadoutsDbTest, TheDumpRefusesAnyoneButASuperAdminPersonAndOld
         return e.path == std::vector<std::string>{"vault", "opaque"} ||
                e.path == std::vector<std::string>{"vault", "opaque", "list"};
     }));
+}
+
+// #554: "Dump opaque vaults" (admin.mirror.dump_opaque, bit 3, migration 197) lets an admin who is not a super admin list
+// the opaque vaults this node holds and dump one here, through the CLI; an admin without it is refused as before, and
+// so is the bit holder's agent. No built-in role but super_admin holds it.
+TEST_F(OpaqueVaultReadoutsDbTest, AnAdminWithDumpOpaqueVaultsListsAndDumpsHereAndNoOneElseButASuperAdmin) {
+    using MirrorBits = rbac::permission::admin::MirrorPermissions;
+    const auto v = host("Orphaned", 2, 100);
+    const auto id = std::to_string(v.record.vault_id);
+    auto role = std::make_shared<rbac::role::Admin>(rbac::role::Admin::None());
+    role->name = "or_dumper_" + orTag();
+    role->description = "dump opaque vaults test role";
+    role->mirror.grant(MirrorBits::DumpOpaque);
+    (void)db::query::rbac::role::Admin::insert(role);
+    const auto created = ops::users::create(superUser, {.name = role->name, .role = role->name,
+                                                        .password = std::string("Opaque-Readout-Pass-123")});
+    const auto dumper = identities::manager().user(created.user->id);
+    ASSERT_TRUE(dumper->mirrorPerms().canDumpOpaque());
+    ASSERT_FALSE(dumper->isSuperAdmin());
+    EXPECT_FALSE(rbac::role::Admin::None().mirror.canDumpOpaque());
+    EXPECT_TRUE(rbac::role::Admin::SuperAdmin().mirror.canDumpOpaque());
+
+    auto [code, out] = cli("vault opaque list", dumper);
+    EXPECT_EQ(code, 0) << out;
+    EXPECT_NE(out.find(v.record.display_name), std::string::npos) << out;
+    std::tie(code, out) = cli("vault opaque info " + id, dumper);
+    EXPECT_EQ(code, 0) << out;
+    const auto line = "vault opaque dump " + id + " ./out.tar";
+    const auto r = transfer(line, dumper);
+    ASSERT_EQ(r.exit, 0) << r.err;
+    ASSERT_TRUE(r.announced);
+    EXPECT_EQ(*r.announced, r.bytes.size());
+    EXPECT_EQ(opq::readDump(extract(r, opq::dumpRootName(v.record.vault_uid))).objects.size(), v.objects.size());
+
+    const auto byAgent = transfer(line, dumper, true, true);
+    EXPECT_EQ(byAgent.exit, tx::exitcode::kNoPerm) << byAgent.err;
+    EXPECT_FALSE(byAgent.announced) << "the bit holder's agent gets nothing";
+    const auto plain = transfer(line, user("admin"));
+    EXPECT_EQ(plain.exit, tx::exitcode::kNoPerm) << plain.err;
+    EXPECT_NE(plain.err.find("admin.mirror.dump_opaque"), std::string::npos) << plain.err;
+    EXPECT_FALSE(plain.announced);
 }
 
 // ---- storage totals ------------------------------------------------------------------------------------------------------
