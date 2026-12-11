@@ -225,6 +225,10 @@ struct CreateLinkRequest {
 // put in `Referer`, so it stays out of access logs and other sites (#327).
 inline constexpr std::string_view kPublicSharePath = "/share#";
 
+// A public link's direct download: the file (or the folder as a ZIP) with no page in between. The recipient's browser
+// must send the token, so it travels in the query, which the packaged nginx site never logs (#327).
+inline constexpr std::string_view kDirectDownloadPath = "/download/link?t=";
+
 struct CreateLinkResult {
     std::shared_ptr<Link> link;
     std::string public_token;

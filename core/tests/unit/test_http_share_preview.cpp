@@ -841,6 +841,120 @@ TEST_F(HttpSharePreviewTest, MaxDownloadsCountsLogicalDownloadsNotRangeRequests)
     EXPECT_EQ(1u, store->links.at("share-1")->download_count);
 }
 
+// GET /download/link?t=<token>: no cookie, no session, no page.
+class HttpDirectLinkTest : public HttpSharePreviewTest {
+protected:
+    std::string makeLink(const uint32_t ops, const bool directory = false) {
+        const auto token = vh::share::Token::generate(vh::share::TokenKind::PublicShare);
+        auto link = std::make_shared<vh::share::Link>();
+        link->id = "direct-1";
+        link->vault_id = kVaultId;
+        link->root_entry_id = directory ? kRootEntryId : file->id;
+        link->root_path = directory ? "/shared" : "/shared/report.jpg";
+        link->target_type = directory ? vh::share::TargetType::Directory : vh::share::TargetType::File;
+        link->link_type = vh::share::LinkType::Download;
+        link->access_mode = vh::share::AccessMode::Public;
+        link->allowed_ops = ops;
+        link->token_lookup_id = token.lookup_id;
+        link->token_hash = token.hash;
+        store->createLink(link);
+        auto role = std::make_shared<vh::rbac::role::Vault>(vh::rbac::role::Vault::Reader());
+        role->id = 2;
+        role->assign(2, "public", link->vault_id);
+        store->upsertVaultRoleForShare(link->id, link->vault_id, role);
+        installSharePreviewDependencies();
+        return token.raw;
+    }
+
+    static constexpr uint32_t kFileOps = static_cast<uint32_t>(vh::share::Operation::Metadata) |
+                                         static_cast<uint32_t>(vh::share::Operation::Download);
+
+    static vh::protocols::http::model::preview::Response get(const std::string& token, const std::string& agent = "a",
+                                                             const std::string& range = {}) {
+        auto req = previewRequestFor(token);
+        req.set(field::user_agent, agent);
+        if (!range.empty()) req.set(field::range, range);
+        return Router::route(std::move(req));
+    }
+
+    static request previewRequestFor(const std::string& token) {
+        return request{verb::get, "/download/link?t=" + token, 11};
+    }
+};
+
+TEST_F(HttpDirectLinkTest, ServesTheFileAsAnAttachmentWithNoCookie) {
+    const auto token = makeLink(kFileOps);
+    const auto response = get(token);
+    EXPECT_EQ(status::ok, responseStatus(response));
+    EXPECT_EQ(tinyPng(), vectorBodyBytes(response));
+    EXPECT_EQ("attachment; filename=\"report.jpg\"; filename*=UTF-8''report.jpg",
+              responseHeader(response, field::content_disposition));
+    EXPECT_EQ("no-store", responseHeader(response, field::cache_control));
+    EXPECT_EQ("noindex, nofollow", responseHeader(response, std::string("X-Robots-Tag")));
+}
+
+TEST_F(HttpDirectLinkTest, ServesAFolderAsAZip) {
+    using enum vh::share::Operation;
+    const auto token = makeLink(vh::share::bit(Metadata) | vh::share::bit(List) | vh::share::bit(Download), true);
+    const auto response = get(token);
+    EXPECT_EQ(status::ok, responseStatus(response));
+    EXPECT_EQ("application/zip", responseHeader(response, field::content_type));
+    EXPECT_NE(std::string::npos, responseHeader(response, field::content_disposition).find("shared.zip"));
+}
+
+TEST_F(HttpDirectLinkTest, ResumingIsOneDownloadAndEveryClientCounts) {
+    const auto token = makeLink(kFileOps);
+    store->links.at("direct-1")->max_downloads = 2;
+    EXPECT_EQ(status::ok, responseStatus(get(token)));
+    EXPECT_EQ(status::partial_content, responseStatus(get(token, "a", "bytes=4-")));
+    EXPECT_EQ(1u, store->links.at("direct-1")->download_count);
+    EXPECT_EQ(status::ok, responseStatus(get(token, "b")));
+    EXPECT_EQ(2u, store->links.at("direct-1")->download_count);
+    EXPECT_EQ(status::forbidden, responseStatus(get(token, "c")));
+}
+
+TEST_F(HttpDirectLinkTest, RevokedExpiredAndUnknownLinksAnswerAlikeAndAWrongTokenWritesNothing) {
+    const auto token = makeLink(kFileOps);
+    ASSERT_EQ(status::ok, responseStatus(get(token)));
+
+    // Revoking stops the very next request, the cached session included.
+    store->links.at("direct-1")->revoked_at = kNow;
+    const auto revoked = get(token);
+    EXPECT_EQ(status::not_found, responseStatus(revoked));
+    store->links.at("direct-1")->revoked_at.reset();
+    store->links.at("direct-1")->expires_at = kNow - 1;
+    EXPECT_EQ(stringBody(revoked), stringBody(get(token)));
+
+    const auto sessions = store->sessions.size();
+    const auto audits = store->audits.size();
+    const auto other = vh::share::Token::generate(vh::share::TokenKind::PublicShare).raw;
+    for (const auto& bad : {other, std::string("nonsense"), std::string{}}) {
+        const auto response = get(bad);
+        EXPECT_EQ(status::not_found, responseStatus(response));
+        EXPECT_EQ(stringBody(revoked), stringBody(response));
+    }
+    EXPECT_EQ(sessions, store->sessions.size());
+    EXPECT_EQ(audits, store->audits.size());
+}
+
+TEST_F(HttpDirectLinkTest, RefusesLinksThatAreNotDirectDownloads) {
+    const auto token = makeLink(kFileOps);
+    auto& link = *store->links.at("direct-1");
+    link.access_mode = vh::share::AccessMode::EmailValidated;
+    EXPECT_EQ(status::not_found, responseStatus(get(token)));
+    link.access_mode = vh::share::AccessMode::Public;
+    link.allowed_ops = vh::share::bit(vh::share::Operation::Preview);
+    EXPECT_EQ(status::not_found, responseStatus(get(token)));
+    EXPECT_TRUE(store->sessions.empty());
+}
+
+TEST_F(HttpDirectLinkTest, LimitsNewSessionsPerLink) {
+    const auto token = makeLink(kFileOps);
+    for (int i = 0; i < 120; ++i) ASSERT_EQ(status::ok, responseStatus(get(token, "agent-" + std::to_string(i))));
+    EXPECT_EQ(status::too_many_requests, responseStatus(get(token, "one-more")));
+    EXPECT_EQ(status::ok, responseStatus(get(token, "agent-0")));  // a client already downloading isn't cut off
+}
+
 TEST_F(HttpSharePreviewTest, ShareFileDownloadDeniesMissingGrant) {
     file->size_bytes = 0;
     auto session = readySession(vh::share::bit(vh::share::Operation::Metadata));

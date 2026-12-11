@@ -8,6 +8,10 @@ namespace vh::protocols::http::handler {
 // GET|HEAD /download/content    files only; disposition=inline|attachment (default inline)
 [[nodiscard]] model::preview::Response content(request&& req);
 
+// GET|HEAD /download/link       ?t=<public share token>: the shared file, or the shared folder as a ZIP, as an
+//                               attachment. No cookie and no page; a refusal is one line of text.
+[[nodiscard]] model::preview::Response directLink(request&& req);
+
 // GET|HEAD /preview             lossy JPEG render of RenderedImage files (image, PDF page); never original bytes
 [[nodiscard]] model::preview::Response preview(request&& req);
 

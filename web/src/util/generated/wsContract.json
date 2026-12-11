@@ -84780,6 +84780,14 @@
           ]
         },
         {
+          "description": "/download/link?t=<token>: append to the origin for a link that downloads the file (a folder: its ZIP) with no page. Returned once, like the token.",
+          "name": "direct_url_path",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
           "description": "A vault that needs an identity check and allows share links (design/core/identity-gates.md): \"Share links bypass the identity check and are not recommended for protected vaults.\"",
           "items": "string",
           "name": "warnings",
@@ -85078,6 +85086,14 @@
         {
           "name": "public_url_path",
           "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "/download/link?t=<token>: append to the origin for a link that downloads the file (a folder: its ZIP) with no page. Returned once, like the token.",
+          "name": "direct_url_path",
+          "required": false,
           "types": [
             "string"
           ]
@@ -95217,5 +95233,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "43966f73a48922dc3299c0c059312fd127cac4dd50786474eab886c04454d81f"
+  "ws_hash": "c049558fd813f7d0eec4bfaceefbd2e325cae2ec0bf2741b64a9ced89b4f10a5"
 }

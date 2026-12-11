@@ -121,6 +121,11 @@ bool Link::isDisabled() const { return disabled_at.has_value(); }
 bool Link::isActive(const std::time_t now) const { return !isExpired(now) && !isRevoked() && !isDisabled(); }
 bool Link::requiresEmail() const { return access_mode == AccessMode::EmailValidated; }
 
+bool Link::allowsDirectDownload() const {
+    if (requiresEmail() || (allowed_ops & bit(Operation::Download)) == 0) return false;
+    return target_type == TargetType::File || (allowed_ops & bit(Operation::List)) != 0;
+}
+
 nlohmann::json Link::toManagementJson() const {
     return {
         {"id", id},
