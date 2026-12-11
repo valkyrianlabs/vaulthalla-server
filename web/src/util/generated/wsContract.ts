@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '43966f73a48922dc3299c0c059312fd127cac4dd50786474eab886c04454d81f'
+export const WS_CONTRACT_HASH = 'c049558fd813f7d0eec4bfaceefbd2e325cae2ec0bf2741b64a9ced89b4f10a5'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'e1099f9ca43cd5e72717c0921bc3db1726a135fd1e5a359956a251dfdf851a75'
@@ -10974,7 +10974,13 @@ export interface WsContract {
         }
       }[] | null
     }
-    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string; warnings?: string[] }
+    response: {
+      share: WsModels['ShareLink']
+      public_token: string
+      public_url_path: string
+      direct_url_path?: string
+      warnings?: string[]
+    }
   }
   /**
    * One share link the caller may manage (no token material).
@@ -11011,7 +11017,7 @@ export interface WsContract {
    */
   'share.link.rotate_token': {
     payload: { id: string }
-    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string }
+    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string; direct_url_path?: string }
   }
   /**
    * Patch a share link: absent members are left alone, null clears an optional one.
