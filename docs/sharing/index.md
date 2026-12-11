@@ -113,6 +113,22 @@ After creation, copy the generated URL immediately.
 Vaulthalla intentionally displays public share URLs only immediately after creation or rotation. If the URL is lost, rotate the share to generate a new one.
 :::
 
+## Direct Download Links
+
+A direct download link downloads the file as soon as it's opened: no Vaulthalla page, no sign-in. In **Files**, right-click a file or folder, choose **Download link…**, pick how long it should work, and copy it. A folder downloads as a ZIP.
+
+```text
+https://vault.example.com/download/link?t=vhs_…
+```
+
+It's an ordinary public share link in another form: it appears under **Shares** with its download count, can be revoked or rotated there, and stops working when it expires. Creating a **Download only** or **Browse & download** public link in the share dialog shows its direct link too.
+
+- Anyone who has the link can download until it expires or is revoked. The token in it is a 256-bit random secret, so it can't be guessed.
+- A link that's expired, revoked or wrong gives the same answer, so it says nothing about what exists.
+- Chat apps that preview links may fetch the file themselves. Where that matters, limit a link by time rather than by `max_downloads`.
+- The token is in the query string, which the packaged nginx site never writes to its access log. If you run your own reverse proxy, make sure it doesn't log query strings for `/download/link`.
+- Email-validated links have no direct link: the recipient has to confirm their address first.
+
 ## Manage Shares
 
 Use the **Shares** page to review active shares, rotate URLs, disable access, or inspect share metadata. Each link shows its opens, downloads and uploads. Public links should be rotated if they were sent to the wrong recipient or exposed in an untrusted place.

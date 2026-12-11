@@ -59,3 +59,14 @@ export const describeOps = (ops: ShareLink['allowed_ops']) => {
 }
 
 export const publicUrl = (path: string) => (typeof window === 'undefined' ? path : new URL(path, window.location.origin).toString())
+
+// How long a direct download link works ('' = until revoked).
+export const DOWNLOAD_LINK_LIFETIMES = [
+  { value: '1h', label: '1 hour' },
+  { value: '24h', label: '1 day' },
+  { value: '168h', label: '7 days' },
+  { value: '720h', label: '30 days' },
+  { value: '', label: 'Until I revoke it' },
+]
+
+export const linkExpiry = (lifetime: string, now: number) => (lifetime ? new Date(now + Number.parseInt(lifetime, 10) * 3_600_000).toISOString() : null)

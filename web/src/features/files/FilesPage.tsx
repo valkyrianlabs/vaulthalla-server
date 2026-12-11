@@ -16,6 +16,7 @@ import type { VaultIdentityCheck } from '@/features/vaults/model'
 import dynamic from 'next/dynamic'
 
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
+const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })
 import { useCan } from '@/lib/permissions'
 import { useSharingPolicy } from '@/features/shares/policy'
@@ -44,9 +45,11 @@ export function FilesPage() {
   const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
   const canCreateVault = useCan({ anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] })
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
+  const [linkTarget, setLinkTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
   // No "Share link…" while the operator allows no kind of link (sharing.*); the daemon would refuse it.
-  const canShare = useSharingPolicy().modes.length > 0
+  const modes = useSharingPolicy().modes
+  const canShare = modes.length > 0
 
   const list = useMemo(() => vaults.data?.vaults ?? [], [vaults.data])
   const vault = list.find(v => v.id === vaultParam) ?? null
@@ -128,9 +131,11 @@ export function FilesPage() {
         leading={list.length > 1 ? switcher : null}
         status={lockState}
         onShare={canShare ? setShareTarget : undefined}
+        onDownloadLink={modes.includes('public') ? setLinkTarget : undefined}
         onRecoveryHistory={setHistoryTarget}
       />
       {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onClose={() => setShareTarget(null)} /> : null}
+      {linkTarget ? <DownloadLinkDialog vaultId={vault.id} target={linkTarget} onClose={() => setLinkTarget(null)} /> : null}
       {historyTarget ? (
         <RecoveryHistorySheet
           vaultId={vault.id}

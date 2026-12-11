@@ -339,6 +339,8 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
         {"public_token", result.public_token},
         {"public_url_path", result.public_url_path}
     };
+    if (result.link->allowsDirectDownload())
+        out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;
     // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
     auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
     return out;
@@ -416,6 +418,8 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
         {"public_token", result.public_token},
         {"public_url_path", result.public_url_path}
     };
+    if (result.link->allowsDirectDownload())
+        out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;
     // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
     auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
     return out;

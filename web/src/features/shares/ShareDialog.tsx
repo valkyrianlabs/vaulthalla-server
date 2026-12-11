@@ -34,6 +34,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
   const [recipients, setRecipients] = useState<{ email: string; roleId: number }[]>([])
   const [recipientEmail, setRecipientEmail] = useState('')
   const [url, setUrl] = useState<string | null>(null)
+  const [directUrl, setDirectUrl] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [tab, setTab] = useState('new')
@@ -94,6 +95,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
           access === 'email_validated' ? recipients.map(r => ({ email: r.email, role_assignment: { vault_role_id: r.roleId } })) : [],
       })
       setUrl(publicUrl(res.public_url_path))
+      setDirectUrl(res.direct_url_path ? publicUrl(res.direct_url_path) : null)
       setWarnings(res.warnings ?? [])
       await invalidate('share.link.list')
     } catch (err) {
@@ -133,6 +135,12 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
                 <div className="space-y-4">
                   <IdentityWarnings warnings={warnings} />
                   <OneTimeUrl url={url} />
+                  {directUrl ? (
+                    <div className="space-y-2">
+                      <p className="text-[13px] text-fg-muted">Or send a link that downloads {isDir ? 'it as a zip' : 'it'} straight away, with no page:</p>
+                      <OneTimeUrl url={directUrl} />
+                    </div>
+                  ) : null}
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" onClick={() => setUrl(null)}>
                       Create another

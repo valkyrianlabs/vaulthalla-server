@@ -2,11 +2,16 @@
 
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
+#include "log/Registry.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
+
+#include <string>
+#include <string_view>
+#include <variant>
 
 namespace vh::protocols::http::handler {
 
@@ -54,6 +59,53 @@ namespace {
     return res;
 }
 
+[[nodiscard]] model::preview::Response serveFile(const request& req, const access::Caller& caller,
+                                                 const access::Target& resolved, const bool inlineDisposition) {
+    // One snapshot for the validators and the bytes: the reader authenticates exactly this generation, so an
+    // overwrite landing mid-request fails the read instead of mislabelling new bytes with an old ETag.
+    const auto file = std::make_shared<fs::model::File>(*resolved.file);
+    const auto generation = storage::generationOf(*file);
+    const auto mime = file->mime_type.value_or("application/octet-stream");
+
+    ServeSpec spec;
+    spec.size = file->size_bytes;
+    spec.etag = generation.etag();
+    spec.lastModified = file->updated_at;
+    spec.contentType = safeContentType(mime, inlineDisposition);
+    spec.contentDisposition = contentDisposition(inlineDisposition, file->name.empty() ? "download" : file->name);
+    spec.cacheControl = inlineDisposition ? "private, max-age=0, must-revalidate, no-transform" : "no-store";
+    spec.capOpenEndedRanges = inlineDisposition;
+    addOriginalBytesHardening(spec);
+
+    const auto engine = resolved.engine;
+    spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
+        return engine->openPlaintextReader(file);
+    };
+    spec.admit = [resolved, caller, inlineDisposition](bool) {
+        if (resolved.share)
+            return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : "share.download.http",
+                                             true, resolved.file->size_bytes);
+        access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
+        return true;
+    };
+    return serve(req, std::move(spec));
+}
+
+// What someone who was sent a link sees in their browser when there is nothing to download.
+[[nodiscard]] model::preview::Response plainText(const request& req, const status code, const std::string_view message) {
+    string_response res{code, req.version()};
+    res.set(field::content_type, "text/plain; charset=utf-8");
+    res.set(field::cache_control, "no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.body() = message;
+    res.prepare_payload();
+    res.keep_alive(req.keep_alive());
+    return res;
+}
+
+constexpr std::string_view kLinkUnavailable =
+    "This download link isn't available. It may have expired or been revoked; ask the person who sent it for a new one.\n";
+
 }
 
 model::preview::Response content(request&& req) {
@@ -70,35 +122,35 @@ model::preview::Response content(request&& req) {
             return directory(req, caller, resolved);
         }
 
-        // One snapshot for the validators and the bytes: the reader authenticates exactly this generation, so an
-        // overwrite landing mid-request fails the read instead of mislabelling new bytes with an old ETag.
-        const auto file = std::make_shared<fs::model::File>(*resolved.file);
-        const bool inlineDisposition = wantsInline(params, contentLane);
-        const auto generation = storage::generationOf(*file);
-        const auto mime = file->mime_type.value_or("application/octet-stream");
+        return serveFile(req, caller, resolved, wantsInline(params, contentLane));
+    } catch (const std::exception& e) {
+        return errorFor(req, e);
+    }
+}
 
-        ServeSpec spec;
-        spec.size = file->size_bytes;
-        spec.etag = generation.etag();
-        spec.lastModified = file->updated_at;
-        spec.contentType = safeContentType(mime, inlineDisposition);
-        spec.contentDisposition = contentDisposition(inlineDisposition, file->name.empty() ? "download" : file->name);
-        spec.cacheControl = inlineDisposition ? "private, max-age=0, must-revalidate, no-transform" : "no-store";
-        spec.capOpenEndedRanges = inlineDisposition;
-        addOriginalBytesHardening(spec);
-
-        const auto engine = resolved.engine;
-        spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
-            return engine->openPlaintextReader(file);
-        };
-        spec.admit = [resolved, caller, inlineDisposition](bool) {
-            if (resolved.share)
-                return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : "share.download.http",
-                                                 true, resolved.file->size_bytes);
-            access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
-            return true;
-        };
-        return serve(req, std::move(spec));
+model::preview::Response directLink(request&& req) {
+    const auto params = access::parseQuery(std::string(req.target()));
+    // The token is the whole credential: nothing past here (error logs included) sees it in the request target.
+    req.target("/download/link");
+    try {
+        const auto token = params.find("t");
+        if (token == params.end() || token->second.empty()) throw access::LinkUnavailable("no token");
+        const auto caller = access::authenticateDirectLink(req, token->second);
+        const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
+                                              access::Expect::Any);
+        auto response = resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved);
+        std::visit([](auto& res) { res.set("X-Robots-Tag", "noindex, nofollow"); }, response);
+        return response;
+    } catch (const access::TooManyRequests& e) {
+        return plainText(req, status::too_many_requests, std::string(e.what()) + "\n");
+    } catch (const access::LinkUnavailable& e) {
+        log::Registry::http()->debug("[DirectLink] refused: {}", e.what());
+        return plainText(req, status::not_found, kLinkUnavailable);
+    } catch (const access::Forbidden& e) {
+        log::Registry::http()->debug("[DirectLink] refused: {}", e.what());
+        return plainText(req, status::not_found, kLinkUnavailable);
+    } catch (const access::NotFound&) {
+        return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const std::exception& e) {
         return errorFor(req, e);
     }

@@ -33,6 +33,8 @@ using Request = boost::beast::http::request<boost::beast::http::string_body>;
 struct Unauthorized final : std::runtime_error { using std::runtime_error::runtime_error; };  // 401
 struct Forbidden final : std::runtime_error { using std::runtime_error::runtime_error; };     // 403
 struct NotFound final : std::runtime_error { using std::runtime_error::runtime_error; };      // 404
+struct LinkUnavailable final : std::runtime_error { using std::runtime_error::runtime_error; };  // 404, direct links
+struct TooManyRequests final : std::runtime_error { using std::runtime_error::runtime_error; };  // 429
 struct BadRequest final : std::runtime_error { using std::runtime_error::runtime_error; };    // 400
 
 enum class Need {
@@ -89,6 +91,11 @@ private:
 // Resolves the session behind the request's cookie (`refresh`, or `share_refresh` on the ?share=1 lane), or the
 // device principal in scope.
 [[nodiscard]] Caller authenticate(const Request& req, const Params& params);
+
+// The caller behind a direct download link (GET /download/link?t=<public share token>): no cookie, a share session
+// opened for the link and reused for the same client, so resumed and parallel requests stay one logical download.
+// Every refusal is LinkUnavailable (unknown, expired, revoked, email-verified, sharing off): one answer, no oracle.
+[[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& publicToken);
 
 // Resolves the addressed entry and enforces `need`. Throws Unauthorized/Forbidden/NotFound/BadRequest.
 [[nodiscard]] Target resolve(const Caller& caller, const Params& params, Need need, Expect expect = Expect::File);

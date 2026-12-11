@@ -125,6 +125,8 @@ export interface ShareLinkTokenResponse {
   share: ShareLink
   public_token: string
   public_url_path: string
+  // /download/link?t=…: downloads with no page. Absent when the link can't (email-validated, no download).
+  direct_url_path?: string
 }
 
 // share.link.create: warnings when the vault needs an identity check, which share links bypass

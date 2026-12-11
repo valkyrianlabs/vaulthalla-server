@@ -58,6 +58,9 @@ struct Link {
     [[nodiscard]] bool isDisabled() const;
     [[nodiscard]] bool isActive(std::time_t now) const;
     [[nodiscard]] bool requiresEmail() const;
+    // The link can be handed out as a direct download (GET /download/link): anyone may open it, and it grants what a
+    // file (or a folder's ZIP, which also lists) needs.
+    [[nodiscard]] bool allowsDirectDownload() const;
     [[nodiscard]] nlohmann::json toManagementJson() const;
     [[nodiscard]] nlohmann::json toPublicJson() const;
 };

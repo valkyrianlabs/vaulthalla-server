@@ -10,8 +10,11 @@
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "mirror/access/Access.hpp"
+#include "ops/Error.hpp"
 #include "protocols/cookie.hpp"
 #include "protocols/http/AccessHooks.hpp"
+#include "protocols/ws/CookiePolicy.hpp"
+#include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
@@ -19,6 +22,8 @@
 #include "runtime/Deps.hpp"
 #include "share/Manager.hpp"
 #include "share/Principal.hpp"
+#include "share/RateLimiter.hpp"
+#include "share/Session.hpp"
 #include "share/Scope.hpp"
 #include "share/TargetResolver.hpp"
 #include "storage/Engine.hpp"
@@ -213,6 +218,60 @@ void pruneLocked(const Clock::time_point now) {
     return principal;
 }
 
+// A direct link's share session for one client (link token + address + user agent).
+struct DirectSession {
+    std::string id;
+    std::string token;
+    Clock::time_point at;
+};
+
+constexpr std::size_t kMaxDirectSessions = 4096;
+// New share sessions per link: each is a database row, and a client picks its own user agent.
+constexpr share::RateLimitPolicy kDirectOpens{.max_attempts = 120, .window = std::chrono::seconds(60)};
+
+std::mutex& directMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::unordered_map<std::string, DirectSession>& directSessions() {
+    static std::unordered_map<std::string, DirectSession> map;
+    return map;
+}
+
+share::RateLimiter& directOpens() {
+    static share::RateLimiter limiter;
+    return limiter;
+}
+
+[[nodiscard]] std::string headerText(const Request& req, const std::string_view name) {
+    const auto it = req.find(name);
+    return it == req.end() ? std::string{} : std::string(it->value());
+}
+
+// Held across the open, so a download manager's parallel first requests share one session (and one download count).
+[[nodiscard]] DirectSession directSession(share::Manager& manager, const std::string& publicToken,
+                                          const std::string& address, const std::string& userAgent) {
+    const auto key = digest(publicToken + '\n' + address + '\n' + userAgent);
+    const auto now = Clock::now();
+    std::scoped_lock lock(directMutex());
+    auto& sessions = directSessions();
+    if (const auto it = sessions.find(key); it != sessions.end() && now - it->second.at < kAuditWindow)
+        return it->second;
+    if (!directOpens().check(digest(publicToken), kDirectOpens, now).allowed)
+        throw TooManyRequests("This link is being opened too often; try again in a minute");
+
+    if (sessions.size() >= kMaxDirectSessions)
+        std::erase_if(sessions, [now](const auto& item) { return now - item.second.at >= kAuditWindow; });
+    if (sessions.size() >= kMaxDirectSessions) sessions.clear();
+
+    const auto opened = manager.openPublicSession(
+        publicToken, address.empty() ? std::nullopt : std::make_optional(address),
+        userAgent.empty() ? std::nullopt : std::make_optional(userAgent));
+    if (!opened.ready() || !opened.session) throw LinkUnavailable("link needs a verified email");
+    return sessions[key] = DirectSession{opened.session->id, opened.session_token, now};
+}
+
 [[nodiscard]] share::Operation shareOperationFor(const Need need) {
     switch (need) {
         case Need::Preview: return share::Operation::Preview;
@@ -343,6 +402,38 @@ Caller authenticate(const Request& req, const Params& params) {
     } else if (!caller.session->user) {
         throw Unauthorized("Unauthorized: requires a user session");
     }
+    auth::identity::HttpLane::attach(caller.session);
+    return caller;
+}
+
+Caller authenticateDirectLink(const Request& req, const std::string& publicToken) {
+    if (DevicePrincipalScope::current()) throw LinkUnavailable("share links are not served on the device listener");
+    const auto manager = hooks::shareManager()();
+    if (!manager) throw std::runtime_error("Share services are unavailable");
+
+    // This listener sits behind the node's own proxy on loopback, which names the client.
+    const auto address = ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"),
+                                                          headerText(req, "X-Forwarded-For"));
+    const auto userAgent = headerText(req, "User-Agent").substr(0, 512);
+    DirectSession direct;
+    try {
+        // Checked on every request, before anything is written: a revoked, expired or rotated link stops at once, and a
+        // wrong token costs no session row and no audit row.
+        const auto link = manager->resolvePublicLink(publicToken);
+        if (!link || !link->allowsDirectDownload()) throw LinkUnavailable("not a direct download link");
+        direct = directSession(*manager, publicToken, address, userAgent);
+    } catch (const ops::Denied& e) {
+        throw LinkUnavailable(e.what());
+    } catch (const std::invalid_argument& e) {
+        throw LinkUnavailable(e.what());
+    }
+
+    Caller caller;
+    caller.share = true;
+    caller.session = std::make_shared<ws::Session>(std::make_shared<ws::Router>());
+    caller.session->ipAddress = address;
+    caller.session->userAgent = userAgent;
+    caller.session->setPendingShareSession(direct.id, direct.token);
     auth::identity::HttpLane::attach(caller.session);
     return caller;
 }
@@ -553,6 +644,11 @@ void clearCachesForTesting() {
     principals().clear();
     recentAccess().clear();
     shareAccess().clear();
+    {
+        std::scoped_lock direct(directMutex());
+        directSessions().clear();
+        directOpens().reset();
+    }
 }
 
 namespace hooks {

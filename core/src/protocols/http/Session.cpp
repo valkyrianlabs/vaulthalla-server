@@ -51,6 +51,12 @@
 
 namespace vh::protocols::http {
 namespace {
+// A target for the log: a direct download link's query is its bearer token.
+[[nodiscard]] std::string_view redactedTarget(const std::string_view target) {
+    constexpr std::string_view kLink = "/download/link";
+    return target.starts_with(kLink) ? kLink : target;
+}
+
 constexpr std::size_t kReadBufferBytes = 64u * 1024u;
 // Buffered (non-upload-stream) bodies: batch JSON, upload-session JSON, text saves. Never more than these need.
 [[nodiscard]] std::size_t maxBufferedBodyBytes() {
@@ -434,7 +440,7 @@ model::preview::Response Session::route(request&& req) {
 }
 
 bool Session::serve(HeaderParser& parser) {
-    log::Registry::http()->debug("[Session] Request headers: {}", parser.get().target());
+    log::Registry::http()->debug("[Session] Request headers: {}", redactedTarget(parser.get().target()));
 
     // design/core/identity-gates.md: whose request this is, for the vault identity check (access::authenticate attaches
     // the session it resolves).
