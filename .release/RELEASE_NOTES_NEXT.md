@@ -11,3 +11,5 @@ Parallel changes: add a file per change to .release/notes.d/ (and .release/chang
 instead of editing this file; `vlr prepare` appends them below this body. The title here
 is still required; the body may then be empty.
 -->
+
+# Direct download links: share a file or folder with a link that just downloads it
