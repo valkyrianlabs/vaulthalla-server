@@ -1,3 +1,12 @@
+vaulthalla (1.39.0-1) unstable; urgency=high
+
+  * Direct download links: GET /download/link sends a public share's file, or
+    its folder as a ZIP, with no page or sign-in; share.link.create and
+    share.link.rotate_token return direct_url_path; Files gains Download
+    link...
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Fri, 11 Dec 2026 16:57:01 +0000
+
 vaulthalla (1.38.0-1) unstable; urgency=high
 
   * Add opaque vaults and opaque copies (#553, #554, #555;
