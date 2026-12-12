@@ -92,7 +92,12 @@ void writePriceCatalogCache(const std::filesystem::path& cacheRoot,
     const auto dir = cacheRoot / publisherId;
     const auto genDir = dir / generation;
     const auto current = pcsReadFile(dir / kPcsCurrentFile);
-    if (current && pcsTrimmed(*current) == generation && std::filesystem::exists(genDir / "manifest.json")) return;
+    if (current && pcsTrimmed(*current) == generation && std::filesystem::exists(genDir / "manifest.json")) {
+        // A generation first learned over a link can become a local source after an independent acquisition.
+        if (bundleBytes && !std::filesystem::exists(genDir / kPcsBundleFile))
+            vh::fs::ops::writeFileAtomic(genDir / kPcsBundleFile, pcsBytes(*bundleBytes));
+        return;
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(genDir, ec);  // a half-written attempt at this generation, never the current one
@@ -240,8 +245,19 @@ void PriceCatalogStore::hydrateLocked() {
 const PriceCatalog* PriceCatalogStore::activeLocked() const {
     std::vector<const PriceCatalog*> authorized;
     std::vector<CatalogFreshness> candidates;
+    const auto currentTime = clock_();
+    bool haveCurrent = false;
     for (const auto& [publisher, catalog] : catalogs_) {
         if (!catalogOriginAuthorized(config_, catalog.origin)) continue;
+        // Publication order cannot make expired prices preferable to a still-current catalog.
+        const auto expiry = catalog.expiresAt();
+        const bool current = expiry && *expiry > currentTime;
+        if (!current && haveCurrent) continue;
+        if (current && !haveCurrent) {
+            authorized.clear();
+            candidates.clear();
+            haveCurrent = true;
+        }
         authorized.push_back(&catalog);
         candidates.push_back({.publisher_id = publisher,
                               .prices_retrieved_at = catalog.pricesRetrievedAt(),
@@ -396,6 +412,8 @@ PriceCatalogRefreshResult PriceCatalogStore::refresh(const bool needed) {
 
 std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const PriceCatalogFiles& files,
                                              const std::string& bundleBytes, std::string& error) {
+    // Check, replace on disk and publish in the same order even when the managed bot also publishes.
+    std::scoped_lock adopting(adoptionMutex_);
     bool same = false;
     {
         std::scoped_lock lock(mutex_);
@@ -409,9 +427,11 @@ std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const 
             same = !catalogOlderThan(cached->second, catalog);
         }
     }
-    if (!same) {
+    const bool peer = catalog.source == kCatalogSourcePeer;
+    if (!same || (!peer && !cachedBundlePath(catalog.publisher_id))) {
         try {
-            writePriceCatalogCache(cacheRoot_, catalog.publisher_id, files, bundleBytes);
+            // Retain the signed files but never reset discovery distance by exporting a consumed peer bundle.
+            writePriceCatalogCache(cacheRoot_, catalog.publisher_id, files, peer ? std::nullopt : std::optional{bundleBytes});
         } catch (const std::exception& e) {
             log::Registry::storage()->warn("[PriceCatalog] Could not cache the price catalog under {}: {}",
                                            cacheRoot_.string(), e.what());
@@ -420,6 +440,22 @@ std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const 
         catalogs_[catalog.publisher_id] = catalog;
     }
     return !same;
+}
+
+bool PriceCatalogStore::acceptPeerCatalog(const std::string& publisher, const std::string& bytes,
+                                          const std::span<const PriceProfileTarget> targets) {
+    if (targets.empty() || publisher == ownKeyId()) return false;
+    auto verified = verifyArtifact(publisher, bytes);
+    if (!verified || !std::ranges::all_of(targets, [&](const auto& target) { return verified->catalog.has(target); }))
+        return false;
+    auto catalog = verified->catalog;
+    catalog.source = kCatalogSourcePeer;
+    std::string error;
+    if (!adopt(catalog, unpackPriceCatalogBundle(bytes), bytes, error)) return false;
+    std::scoped_lock lock(mutex_);
+    lastAttemptAt_ = clock_();
+    lastError_.clear();
+    return true;
 }
 
 PriceCatalogRefreshResult PriceCatalogStore::acceptOwnCatalog(const std::string& bundleBytes) {

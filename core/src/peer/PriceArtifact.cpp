@@ -3,6 +3,8 @@
 #include "device/Crypto.hpp"
 
 #include <algorithm>
+#include <set>
+#include <tuple>
 
 namespace vh::peer::prices {
 namespace {
@@ -21,6 +23,25 @@ bool hexId(const json& value) {
 }
 
 } // namespace
+
+std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
+                       const config::DiscoveryConfig& limits, const discovery::Clock::time_point now) {
+    std::erase_if(paths, [&](const Path& path) {
+        const auto& route = path.route;
+        return !route.hops || route.hops > std::min(limits.accept_max_hops, route.max_hops) || route.until <= now ||
+               route.publisher == selection.store.ownKeyId() || !selection.store.permitsArtifact(route.publisher);
+    });
+    std::ranges::sort(paths, [](const Path& a, const Path& b) {
+        if (a.route.hops != b.route.hops) return a.route.hops < b.route.hops;
+        if (a.route.until != b.route.until) return a.route.until > b.route.until;
+        if (a.connected != b.connected) return a.connected > b.connected;
+        if (a.rtt_ms != b.rtt_ms) return a.rtt_ms < b.rtt_ms;
+        return std::tie(a.peer, a.route.publisher) < std::tie(b.peer, b.route.publisher);
+    });
+    std::set<std::pair<uint32_t, std::string>> seen;
+    std::erase_if(paths, [&](const Path& path) { return !seen.emplace(path.peer, path.route.publisher).second; });
+    return paths;
+}
 
 std::optional<Request> parse(const json& payload) {
     if (!payload.is_object() || payload.size() != 4 || !payload.contains("publisher_id") ||

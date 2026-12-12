@@ -171,7 +171,7 @@ namespace {
 // Waits for one answer (threads that may block: a pairing attempt, a rotation's announcement).
 std::optional<json> callAndWait(LinkService::Rpc& rpc, protocols::ws::Session& session, const std::string& command,
                                 json payload, const std::chrono::milliseconds timeout,
-                                const Transfers* transfers = nullptr) {
+                                const Transfers* transfers = nullptr, const std::function<bool()>& cancelled = {}) {
     auto promise = std::make_shared<std::promise<std::optional<json>>>();
     auto future = promise->get_future();
     const auto id = rpc.call(session, command, std::move(payload), timeout,
@@ -179,7 +179,8 @@ std::optional<json> callAndWait(LinkService::Rpc& rpc, protocols::ws::Session& s
     const auto deadline = SteadyClock::now() + timeout + std::chrono::seconds(1);
     while (future.wait_until(transfers ? std::min(deadline, SteadyClock::now() + std::chrono::milliseconds(100))
                                        : deadline) != std::future_status::ready) {
-        if (SteadyClock::now() < deadline && (!transfers || !transfers->stopping())) continue;
+        if (SteadyClock::now() < deadline && (!transfers || !transfers->stopping()) &&
+            (!cancelled || !cancelled())) continue;
         rpc.forget(id);
         return std::nullopt;
     }
@@ -197,6 +198,7 @@ struct LinkService::Connection {
     std::string dialed_by;  // the node id that dialled it
     std::optional<std::string> tls_group;  // the key exchange its TLS handshake negotiated
     std::time_t opened_wall{wallNow()};
+    SteadyClock::time_point opened{SteadyClock::now()};
     bool hello{false};
     bool closed{false};
     uint32_t peer_protocol{0};
@@ -819,16 +821,18 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
     conn->rpc->call(*conn->session, "peer.ping", json::object(), kPingTimeout, [this, weakConn, sent](std::optional<json> a) {
         const auto c = weakConn.lock();
         if (!c) return;
-        bool dead = false, touch = false;
+        bool dead = false, touch = false, discovered = false;
         {
             std::scoped_lock lock(mutex_);
             c->ping_in_flight = false;
             if (answeredOk(a)) {
                 c->missed = 0;
                 const auto data = a->find("data");
+                const bool empty = c->services.empty();
                 c->services = c->discovers() && data != a->end()
                                   ? discovery::received(*data, config::Registry::servicePolicy(), sent)
                                   : discovery::Routes{};
+                discovered = empty && !c->services.empty() && c->carriesPrices();
                 c->rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - sent).count();
                 touch = SteadyClock::now() - c->last_touch >= kTouchEvery;
                 if (touch) c->last_touch = SteadyClock::now();
@@ -836,6 +840,7 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
                 dead = ++c->missed >= kMaxMissedPings;
             }
         }
+        if (discovered) storage::s3::pricing::wakePriceCatalogService();
         if (touch) {
             try {
                 db::query::peer::Peers::touch(c->principal->peer_id);
@@ -948,6 +953,66 @@ json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& ses
     for (const auto& [id, st] : peers_)
         if (id != recipient && st.active && st.active->discovers()) ad.relay(st.active->services);
     return ad.services();
+}
+
+std::optional<bool> LinkService::acquirePrices(const prices::Selection& selection) {
+    using namespace std::chrono_literals;
+    const auto policy = config::Registry::servicePolicy();
+    if (!policy.discovery.accept_max_hops || selection.targets.empty() || policy.pricing != selection.store.config())
+        return std::nullopt;
+    const auto now = SteadyClock::now();
+    const auto deadline = now + 30s;
+    std::vector<prices::Path> paths;
+    std::map<uint32_t, std::shared_ptr<Connection>> connections;
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& [id, state] : peers_) {
+            const auto& c = state.active;
+            if (!c || !c->carriesPrices() || c->missed || c->services.empty()) continue;
+            connections.emplace(id, c);
+            for (const auto& route : c->services)
+                paths.push_back({id, route, std::chrono::duration_cast<std::chrono::seconds>(now - c->opened),
+                                 c->rtt_ms.value_or(INT64_MAX)});
+        }
+    }
+    bool attempted = false;
+    for (const auto& path : prices::rank(std::move(paths), selection, policy.discovery, now)) {
+        if (SteadyClock::now() >= deadline || transfers_.stopping() || selection.cancelled()) break;
+        const auto& conn = connections.at(path.peer);
+        const auto& route = path.route;
+        const auto live = [&] {
+            const auto current = config::Registry::servicePolicy();
+            if (current.pricing != policy.pricing || route.hops > current.discovery.accept_max_hops ||
+                transfers_.stopping() || selection.cancelled()) return false;
+            std::scoped_lock lock(mutex_);
+            const auto it = peers_.find(path.peer);
+            if (it == peers_.end() || it->second.active != conn || !conn->carriesPrices() || conn->missed) return false;
+            return std::ranges::any_of(conn->services, [&](const auto& offer) {
+                return offer.publisher == route.publisher && offer.hops == route.hops && offer.until > SteadyClock::now();
+            });
+        };
+        if (!live()) continue;
+        auto slot = transfers_.acquire(path.peer, TransferPriority::Background, SteadyClock::now());
+        if (!slot) continue;
+        attempted = true;
+        const auto until = std::min(deadline, SteadyClock::now() + 10s);
+        try {
+            const prices::Request request{route.publisher, 1, route.hops, 0};
+            const auto artifact = prices::fetch(selection.store, request, [&](json payload) -> json {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - SteadyClock::now());
+                if (left.count() <= 0 || !live()) return nullptr;
+                const auto answer = callAndWait(*conn->rpc, *conn->session, prices::kCommand, std::move(payload),
+                                                left, &transfers_, selection.cancelled);
+                return answeredOk(answer) ? dataOf(*answer) : json(nullptr);
+            });
+            if (artifact && live() && selection.store.acceptPeerCatalog(route.publisher, artifact->bytes, selection.targets))
+                return true;
+        } catch (const std::exception&) {
+            // A malformed answer disables this path for the rest of this pass, never the next candidate.
+        }
+    }
+    if (!attempted) return std::nullopt;
+    return false;
 }
 
 // One entry per independently trusted publisher. A cache hit still needs the same live route and budget.

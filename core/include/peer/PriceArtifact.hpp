@@ -15,6 +15,23 @@ inline constexpr std::size_t kChunk = 256 * 1024;
 using Artifact = storage::s3::pricing::PriceArtifact;
 using Store = storage::s3::pricing::PriceCatalogStore;
 
+struct Selection {
+    Store& store;
+    std::span<const storage::s3::pricing::PriceProfileTarget> targets;
+    std::function<bool()> cancelled;
+};
+
+// Only locally observed costs break distance ties. A peer cannot assert a healthy link or disclose a route.
+struct Path {
+    uint32_t peer;
+    discovery::Route route;
+    std::chrono::seconds connected;
+    int64_t rtt_ms;
+};
+
+[[nodiscard]] std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
+                                     const config::DiscoveryConfig& limits, discovery::Clock::time_point now);
+
 // Both include the incoming link. The budget can only shrink as a request travels toward the source.
 struct Request {
     std::string publisher;

@@ -413,6 +413,27 @@ TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
     ASSERT_TRUE(isOk(reply));
     EXPECT_EQ(reply->at("data"), part);
     EXPECT_FALSE(store->cachedBundlePath(publisher));
+
+    // A local consumer tries a direct offer first. The corrupt answer must not prevent a second path.
+    links->wake();
+    links->tickForTesting();
+    auto distant = offer;
+    distant["hops"] = 2;
+    ASSERT_TRUE(recipient.answerNext("peer.ping", {{"time", 1}, {"services", json::array({distant})}}));
+    ASSERT_TRUE(isOk(recipient.call("peer.ping")));
+    const std::vector<pricing::PriceProfileTarget> targets{
+        {.provider = "backblaze-b2", .region = "global", .storage_class = "standard"}};
+    auto consumer = std::async(std::launch::async, [&] {
+        return links->acquirePrices({*store, targets, [] { return false; }});
+    });
+    ASSERT_TRUE(source.answerNext(prices::kCommand, json::object(), &forwarded));
+    EXPECT_EQ(forwarded.at("max_hops"), 1);
+    ASSERT_TRUE(recipient.answerNext(prices::kCommand, part, &forwarded));
+    EXPECT_EQ(forwarded.at("max_hops"), 2);
+    EXPECT_EQ(consumer.get(), true);
+    EXPECT_EQ(store->getProfile(targets.front()).source, "peer");
+    EXPECT_FALSE(store->cachedBundlePath(publisher));
+    EXPECT_TRUE(store->availableBundles().empty());
     EXPECT_EQ(replyCode(recipient.call(prices::kCommand, shortRequest)), "not_found");
     cfg.discovery.accept_max_hops = 0;
     config::Registry::set(cfg);

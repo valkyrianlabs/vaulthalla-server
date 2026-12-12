@@ -1,6 +1,10 @@
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 
+#include "config/Registry.hpp"
+#include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
+#include "peer/Links.hpp"
+#include "peer/PriceArtifact.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
@@ -103,6 +107,8 @@ void PriceCatalogService::runLoop() {
         std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
         gRunningPriceCatalogService = this;
     }
+    // Give a previously linked server one brief chance to restore its sessions before an HTTP fallback.
+    const auto startup = std::chrono::steady_clock::now();
     PriceCatalogRefresher refresher;
     std::shared_ptr<PriceCatalogStore> store;
     while (!shouldStop()) {
@@ -122,7 +128,20 @@ void PriceCatalogService::runLoop() {
         std::map<std::string, PriceTime> offers;
         PriceCatalogRefresher::Tick tick;
         try {
-            tick = refresher.tick(*store, nodeHasPricedUpstream(), std::chrono::system_clock::now());
+            const auto subjects = nodePriceSubjects();
+            const auto targets = upstreamPriceTargets(subjects);
+            const auto cancelled = [&] { return shouldStop() || store != sharedPriceCatalog(); };
+            const auto remaining = startup + peer::kPingTimeout - std::chrono::steady_clock::now();
+            const auto now = std::chrono::system_clock::now();
+            const bool discovering = remaining > std::chrono::steady_clock::duration::zero() && !targets.empty() &&
+                                     config::Registry::servicePolicy().discovery.accept_max_hops &&
+                                     db::query::peer::Peers::anyRecorded();
+            tick = refresher.tick(*store, !targets.empty(), now, [&]() -> std::optional<bool> {
+                const auto links = peer::linkService();
+                if (!links) return std::nullopt;
+                return links->acquirePrices({*store, targets, cancelled});
+            }, [&] { return !discovering && !cancelled(); });
+            if (discovering) tick.next = std::min(tick.next, now + std::chrono::ceil<std::chrono::seconds>(remaining));
             offers = store->availableBundles();
         } catch (const std::exception& e) {
             log::Registry::storage()->warn("[PriceCatalogService] Refresh pass failed: {}", e.what());

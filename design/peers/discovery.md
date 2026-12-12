@@ -1,7 +1,6 @@
 # Discovering signed price catalogs
 
-Server #556, first two changes. A server can discover and request a signed price catalog over **existing links**.
-Automated source selection, introductions and new link roles are separate changes.
+Server #556. A server can discover, relay and use a signed price catalog over **existing links**.
 
 ## What travels
 
@@ -99,3 +98,25 @@ A hit still requires the same live next connection at the same distance, an unex
 and the current limits and trust policy. A relay copy never becomes a new one-hop offer or an estimate
 source. A peer can observe which publishers are requested, when, and the size of each response.
 The request names no storage provider, vault, account or route.
+
+## Choosing a source for estimates
+
+The catalog worker tries a direct offer before a longer route. Each peer advertises its best distance to
+each publisher. The worker orders these distances without collecting a topology. For equal distances it
+prefers more remaining offer lifetime, longer uninterrupted local connection time, lower measured round
+trip time and finally stable peer and publisher ids. Offer lifetime is a route hint. The signed publication
+and retrieval times decide catalog freshness.
+
+On startup a linked server allows ten seconds for discovery before HTTP fallback. The first offer wakes
+the worker. A missed heartbeat, withdrawal, changed policy or replaced connection invalidates the path.
+The worker tries candidates serially with a ten-second budget per candidate and thirty seconds in total.
+An incomplete catalog, corrupt reply or rejected signature moves the search to the next path. Provider
+coverage is checked locally against all priced upstreams. No provider list travels in the request.
+
+A successful read stores the verified files for estimates and rollback checks, without storing a new
+servable bundle. After restart these files are checked again and still cannot generate a direct offer.
+A later independent acquisition of the same release can supply its bundle. Selection uses the same
+freshness rules as other catalogs. While the peer result is current the worker waits for its next refresh.
+Otherwise the configured HTTP source and mirrors remain subject to the existing authorization and backoff.
+Full Sovereignty never accepts a hosted signer, including over a peer. Nodes with no priced upstream,
+disabled pricing or an undecided policy do not start an acquisition.

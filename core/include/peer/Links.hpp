@@ -45,8 +45,6 @@ namespace boost::asio::ssl { class context; }
 // in runtime::Manager, started after the device listener.
 namespace vh::peer {
 
-namespace prices { struct Request; }
-
 using RequestType = boost::beast::http::request<boost::beast::http::string_body>;
 
 inline constexpr std::chrono::seconds kPingInterval{30};
@@ -160,6 +158,9 @@ public:
     // and answers with this server's hello.
     [[nodiscard]] nlohmann::json helloReceived(const std::shared_ptr<protocols::ws::Session>& session,
                                                const nlohmann::json& payload);
+    // Called by the catalog worker. Try live advertised routes serially, with no link lock held during I/O.
+    [[nodiscard]] std::optional<bool> acquirePrices(const prices::Selection& selection);
+
     // Blocking work on a transfer worker only. Null when no authorized, reachable artifact is available.
     [[nodiscard]] nlohmann::json priceChunk(const std::shared_ptr<protocols::ws::Session>& session,
                                             const prices::Request& request);

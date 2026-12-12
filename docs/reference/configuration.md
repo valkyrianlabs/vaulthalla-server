@@ -335,7 +335,9 @@ For example, if A offers a catalog to B and B tells C, C sees two hops. With an 
 
 Each announcement carries the publisher key ID, reported distance, hop limit and remaining lifetime. It expires within two minutes. A peer can misreport distance. An announcement grants no access and cannot make a publisher trusted. Linked servers can request signed catalogs over these routes. Each server along the way must already trust the publisher. A relay verifies the signatures and keeps a copy in memory until the first price expires. It checks the route and limits again before sharing that copy.
 
-Receiving a request does not change which prices the server uses for estimates. Disabling pricing or leaving the pricing source undecided stops both announcements and catalog transfers.
+A server that needs prices tries a direct neighbor first, then longer routes within its limit. If a peer sends an invalid catalog or lacks prices for a needed provider, the server tries another route. It contacts the configured HTTP source only when its pricing policy allows that fallback. Full Sovereignty excludes the hosted price publisher’s catalogs even when a neighbor offers them.
+
+Receiving a relay request does not change which prices the server uses for estimates. Disabling pricing or leaving the pricing source undecided stops both announcements and catalog transfers.
 
 ## Pricing And Storage Rates
 

@@ -36,12 +36,18 @@ public:
     // fetch when due (or asked for), never while backing off after a failure. A failed fetch keeps the cached catalog
     // and retries after a capped, doubling backoff; so does a fetch that brought nothing newer (the source has not
     // republished yet).
-    [[nodiscard]] Tick tick(PriceCatalogStore& store, bool needed, PriceTime now);
+    // The linked-server path has its own authorization (including independent keys under Full Sovereignty).
+    // nullopt means no eligible route, false means all attempted routes failed.
+    using PeerFetch = std::function<std::optional<bool>()>;
+    [[nodiscard]] Tick tick(PriceCatalogStore& store, bool needed, PriceTime now, const PeerFetch& peers = {},
+                            const std::function<bool()>& mayFallback = {});
 
     [[nodiscard]] const PriceRefreshPolicy& policy() const noexcept { return policy_; }
 
 private:
     PriceRefreshPolicy policy_;
+    bool peerCurrent_{false};
+    std::optional<PriceTime> peerRetryAt_;
     std::optional<PriceTime> retryAt_;
     std::chrono::seconds backoff_;
 };

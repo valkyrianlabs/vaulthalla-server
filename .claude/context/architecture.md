@@ -567,6 +567,9 @@ the starter, background contents and detach copies, so a server that links nothi
   bundles off the link threads. With `price_artifact` negotiated, `peer.prices.artifact` serves 256 KiB chunks
   on transfer workers. `LinkService::priceChunk` follows one live route, verifies through `PriceCatalogStore`
   and keeps relay copies separate from estimates. Every hop requires independent publisher trust.
+  `PriceCatalogService` calls `LinkService::acquirePrices` for local consumption before HTTP fallback.
+  `prices::rank` orders live routes by distance, lifetime, uptime and latency. Only complete verified
+  catalogs enter the estimate cache. Peer acquisition stores signed files without a one-hop bundle.
 - **Rotation:** `rotateServerIdentity({announce})`: after the new key is sealed, `LinkService::announceRotation`
   sends peer.identity.rotate (signed by the old key, counter = the new identity version) on every live link; the
   switch transaction revokes every live row that did not store it; the links then reconnect under the new key (the
