@@ -511,26 +511,49 @@ std::map<std::string, PriceTime> PriceCatalogStore::availableBundles() {
         for (const auto& [id, catalog] : catalogs_)
             if (catalogOriginAuthorized(config_, catalog.origin)) ids.push_back(id);
     }
-    // A cache may have verified individual files but no intact bundle, or an older bundle after a failed write.
-    for (const auto& id : ids) {
-        const auto path = cachedBundlePath(id);
-        std::error_code ec;
-        if (!path || std::filesystem::file_size(*path, ec) > kPriceCatalogBundleMaxBytes || ec) continue;
-        try {
-            const auto bytes = pcsReadFile(*path);
-            if (!bytes || bytes->size() > kPriceCatalogBundleMaxBytes) continue;
-            std::string error;
-            const auto bundle = verifyFiles(unpackPriceCatalogBundle(*bytes), error);
-            if (!bundle || bundle->publisher_id != id || !catalogOriginAuthorized(config_, bundle->origin)) continue;
-            const auto expires = bundle->expiresAt();
-            if (!expires || *expires <= now()) continue;
-            std::scoped_lock lock(mutex_);
-            if (!catalogOlderThan(*bundle, catalogs_.at(id))) out.emplace(id, *expires);
-        } catch (const std::exception&) {
-            // A missing or damaged bundle withdraws this offer only. It does not invalidate local estimates.
-        }
-    }
+    for (const auto& id : ids)
+        if (const auto artifact = localArtifact(id)) out.emplace(id, artifact->expires);
     return out;
+}
+
+bool PriceCatalogStore::permitsArtifact(const std::string& publisher) const {
+    if (hosted_.hasKey(publisher)) return catalogOriginAuthorized(config_, CatalogOrigin::Hosted);
+    return (independent_.hasKey(publisher) || own_.hasKey(publisher)) &&
+           catalogOriginAuthorized(config_, CatalogOrigin::Independent);
+}
+
+bool PriceCatalogStore::currentArtifact(const PriceArtifact& artifact) {
+    if (artifact.expires <= now() || !catalogOriginAuthorized(config_, artifact.catalog.origin)) return false;
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    const auto it = catalogs_.find(artifact.catalog.publisher_id);
+    return it == catalogs_.end() || !catalogOlderThan(artifact.catalog, it->second);
+}
+
+std::shared_ptr<const PriceArtifact> PriceCatalogStore::verifyArtifact(const std::string& publisher, std::string bytes) {
+    if (!permitsArtifact(publisher) || bytes.empty() || bytes.size() > kPriceCatalogBundleMaxBytes) return {};
+    try {
+        std::string error;
+        auto catalog = verifyFiles(unpackPriceCatalogBundle(bytes), error);
+        if (!catalog || catalog->publisher_id != publisher) return {};
+        const auto expires = catalog->expiresAt();
+        if (!expires) return {};
+        auto digest = curl::sha256Hex(bytes);
+        auto artifact = std::make_shared<PriceArtifact>(std::move(bytes), std::move(digest), *expires, std::move(*catalog));
+        if (currentArtifact(*artifact)) return artifact;
+    } catch (const std::exception&) {
+        // A malformed bundle does not invalidate local estimates.
+    }
+    return {};
+}
+
+std::shared_ptr<const PriceArtifact> PriceCatalogStore::localArtifact(const std::string& publisher) {
+    if (!permitsArtifact(publisher)) return {};
+    const auto path = cachedBundlePath(publisher);
+    std::error_code ec;
+    if (!path || std::filesystem::file_size(*path, ec) > kPriceCatalogBundleMaxBytes || ec) return {};
+    auto bytes = pcsReadFile(*path);
+    return bytes ? verifyArtifact(publisher, std::move(*bytes)) : nullptr;
 }
 
 PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
@@ -600,7 +623,7 @@ PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
 std::shared_ptr<PriceCatalogStore> sharedPriceCatalog() {
     static std::mutex mutex;
     static std::shared_ptr<PriceCatalogStore> store;
-    const auto config = config::Registry::get().pricing;
+    const auto config = config::Registry::servicePolicy().pricing;
     std::scoped_lock lock(mutex);
     const auto own = nodePublisherTrust();
     const auto ownKey = own.key_ids.empty() ? std::string{} : own.key_ids.front();

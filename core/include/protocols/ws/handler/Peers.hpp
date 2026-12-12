@@ -6,8 +6,8 @@
 
 // ws peer.* (design/peers/link.md; ops/Peers.hpp). Management (peer.pairing.*, peer.link.*, peer.list,
 // peer.get, peer.rename, peer.unlink) on a signed-in super admin's session or a full-access device's; peer.pair.* on the device
-// listener's pairing-only connections (the dialling server); the wire set (peer.hello, peer.ping, peer.endpoints,
-// peer.identity.rotate, peer.unlinked) only on a linked server's Peer session (Router::classifyCommand).
+// listener's pairing-only connections (the dialling server); the wire set (peer.hello, peer.ping,
+// peer.prices.artifact, peer.endpoints, peer.identity.rotate, peer.unlinked) only on a linked server's Peer session (Router::classifyCommand).
 namespace vh::protocols::ws::handler {
 
 using json = nlohmann::json;
@@ -33,6 +33,7 @@ struct Peers {
     // A linked server's session.
     static json hello(const json& payload, const std::shared_ptr<Session>& session);
     static json ping(const std::shared_ptr<Session>& session);
+    static void priceArtifact(json&& msg, const std::shared_ptr<Session>& session);
     static json endpoints(const json& payload, const std::shared_ptr<Session>& session);
     static json identityRotate(const json& payload, const std::shared_ptr<Session>& session);
     static json unlinked(const std::shared_ptr<Session>& session);

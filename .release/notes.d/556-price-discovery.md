@@ -5,4 +5,4 @@ limit how far announcements travel and how far away a source may be. Both limits
 Set the accepted distance to one for direct neighbors only. Set both limits to zero to turn discovery off.
 
 An announcement shares the publisher key ID, distance, hop limit and remaining lifetime. It grants no access.
-This change does not fetch catalogs over links or change the prices used for estimates.
+An announcement alone never changes the prices used for estimates.

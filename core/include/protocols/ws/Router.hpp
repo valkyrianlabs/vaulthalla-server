@@ -72,7 +72,7 @@ class Router {
     // design/peers/link.md: a link's pairing, sent by the dialling server on a pairing-only connection.
     [[nodiscard]] static bool isPeerPairCommand(std::string_view command);
     // design/peers/link.md: all a linked server's session may run (with meta.hello and meta.contract.get): peer.hello,
-    // peer.ping, peer.endpoints, peer.identity.rotate, peer.unlinked. Never runs anywhere else.
+    // peer.ping, peer.prices.artifact, peer.endpoints, peer.identity.rotate, peer.unlinked and the mirror commands.
     [[nodiscard]] static bool isPeerWireCommand(std::string_view command);
     // design/cloud/relay.md, wave 2: everything a device session that came through the relay, or a device paired
     // through it, may run: browsing, metadata, downloads and the change feed. An allowlist: a command added later is

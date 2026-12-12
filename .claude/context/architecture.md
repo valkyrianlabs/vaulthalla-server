@@ -524,7 +524,7 @@ the starter, background contents and detach copies, so a server that links nothi
   pairing refuses a key in `peer`, `peer.pair.request` a key in `devices`. HTTP lanes answer 403 to a peer key; the
   sealed lane (`/peer/object/…`, below) and the opaque vault object lane (`/peer/opaque/…`,
   `.claude/context/opaque-mirror.md`) are the only HTTP routes it gets, and nobody else does (404).
-- **What a peer session runs:** `Router::isPeerWireCommand` (peer.hello, peer.ping, peer.endpoints,
+- **What a peer session runs:** `Router::isPeerWireCommand` (peer.hello, peer.ping, peer.prices.artifact, peer.endpoints,
   peer.identity.rotate, peer.unlinked, peer.mirror.offer|answer|keys|begin|grant|cancel|tree|log|ack|notify|submit,
   peer.opaque.offer|answer|cancel|objects|generations|delete|retention: `opaque-mirror.md`, every message through `mirror/opaque/Wire.hpp`'s allowlist) plus
   meta.hello / meta.contract.get; anything else `Deny` (fail closed). peer.hello also carries `features` (what the
@@ -564,7 +564,9 @@ the starter, background contents and detach copies, so a server that links nothi
 - **Service discovery** (#556, `design/peers/discovery.md`): compatible links with `service_discovery` in hello
   exchange volatile `prices` hints in ping replies. `peer::discovery` limits reach and acceptance independently
   (`discovery.max_hops`, `discovery.accept_max_hops`, both 3). `PriceCatalogService` checks available signed
-  bundles off the link threads. No artifact fetch, new publisher trust or permission.
+  bundles off the link threads. With `price_artifact` negotiated, `peer.prices.artifact` serves 256 KiB chunks
+  on transfer workers. `LinkService::priceChunk` follows one live route, verifies through `PriceCatalogStore`
+  and keeps relay copies separate from estimates. Every hop requires independent publisher trust.
 - **Rotation:** `rotateServerIdentity({announce})`: after the new key is sealed, `LinkService::announceRotation`
   sends peer.identity.rotate (signed by the old key, counter = the new identity version) on every live link; the
   switch transaction revokes every live row that did not store it; the links then reconnect under the new key (the

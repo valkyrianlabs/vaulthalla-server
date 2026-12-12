@@ -280,6 +280,7 @@ bool Router::isPeerWireCommand(const std::string_view command) {
     constexpr std::array commands{
         std::string_view{"peer.hello"},
         std::string_view{"peer.ping"},
+        std::string_view{"peer.prices.artifact"},
         std::string_view{"peer.endpoints"},
         std::string_view{"peer.identity.rotate"},
         std::string_view{"peer.unlinked"},

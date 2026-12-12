@@ -13,6 +13,7 @@
 #include "config/config_yaml.hpp"
 #include "ops/Pricing.hpp"
 #include "peer/Discovery.hpp"
+#include "peer/PriceArtifact.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceCatalogBundle.hpp"
@@ -327,6 +328,103 @@ TEST(PeerDiscovery, OnlyCurrentAuthorizedIntactSignedBundlesAreOffered) {
     EXPECT_EQ(h.transport->urls.size(), 1u);
 }
 
+namespace relay = peer::prices;
+
+TEST(PeerPrices, HopBudgetIncludesTraversedLinksAndTheRemainingAdvertisedDistance) {
+    using nlohmann::json;
+    const auto id = fixture::fixturePublisherId();
+    const json payload{{"publisher_id", id}, {"hops", 1}, {"max_hops", 3}, {"offset", 0}};
+    const auto req = relay::parse(payload);
+    ASSERT_TRUE(req);
+    const auto now = discovery::Clock::now();
+    discovery::Route route{id, 2, 3, now + 1s};
+    config::DiscoveryConfig limits;
+    EXPECT_TRUE(req->permits(route, limits, now));
+    EXPECT_FALSE(req->permits(route, limits, now + 1s));
+    limits.accept_max_hops = 1;
+    EXPECT_FALSE(req->permits(route, limits, now));
+    limits.accept_max_hops = 3;
+    limits.max_hops = 2;
+    EXPECT_FALSE(req->permits(route, limits, now));
+    limits.max_hops = 3;
+    route.max_hops = 2;
+    EXPECT_FALSE(req->permits(route, limits, now));
+    for (const json& bad : std::vector<json>{{{"hops", 0}}, {{"hops", 4}}, {{"hops", 1.0}},
+             {{"max_hops", 17}}, {{"offset", 2}}, {{"offset", -1}}, {{"offset", pricing::kPriceCatalogBundleMaxBytes}},
+             {{"publisher_id", std::string(64, 'A')}}, {{"publisher_id", "../"}}, {{"address", "x"}}}) {
+        auto changed = payload;
+        changed.update(bad);
+        EXPECT_FALSE(relay::parse(changed)) << changed;
+    }
+}
+
+TEST(PeerPrices, ReadsExactSignedBytesAcrossFramesWithoutChangingEstimates) {
+    using nlohmann::json;
+    Harness h;
+    const auto store = h.store();
+    const auto id = fixture::fixturePublisherId();
+    const auto bytes = fixtureBundle() + std::string(4 * relay::kChunk, ' ');
+    const auto source = store->verifyArtifact(id, bytes);
+    ASSERT_TRUE(source);
+    const relay::Request request{id, 1, 3, 0};
+    std::size_t calls = 0;
+    const auto result = relay::fetch(*store, request, [&](const json& payload) {
+        const auto part = relay::parse(payload);
+        EXPECT_TRUE(part);
+        EXPECT_EQ(part.value().offset, calls++ * relay::kChunk);
+        auto answer = relay::chunk(*source, part->offset);
+        EXPECT_LT(answer.dump().size(), 1024u * 1024u);
+        return answer;
+    });
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->bytes, bytes);
+    EXPECT_EQ(result->expires, fixture::expiresAt());
+    EXPECT_EQ(calls, 5u);
+    EXPECT_TRUE(store->availableBundles().empty());
+    EXPECT_FALSE(store->getProfile(kB2).ok);
+    EXPECT_TRUE(h.transport->urls.empty());
+    for (const json& bad : std::vector<json>{{{"offset", 0}}, {{"total", pricing::kPriceCatalogBundleMaxBytes + 1}},
+             {{"sha256", std::string(64, '1')}}, {{"bytes_base64", "AA=="}}}) {
+        EXPECT_FALSE(relay::fetch(*store, request, [&](const json& payload) {
+            const auto offset = payload.at("offset").get<std::size_t>();
+            auto answer = relay::chunk(*source, offset);
+            if (offset) answer.update(bad);
+            return answer;
+        }));
+    }
+    *h.now = fixture::expiresAt();
+    EXPECT_FALSE(store->currentArtifact(*source));
+    EXPECT_FALSE(store->verifyArtifact(id, bytes));
+}
+
+TEST(PeerPrices, TrustOriginAndRollbackAreCheckedWithoutAdoptingTheResponse) {
+    Harness h;
+    const auto id = fixture::fixturePublisherId();
+    auto files = fixture::fixtureFiles();
+    files.at("manifest.json") += " ";
+    EXPECT_FALSE(h.store()->verifyArtifact(id, pricing::packPriceCatalogBundle(files)));
+    h.independent = h.hosted;
+    h.cfg.source_policy = Policy::Sovereign;
+    EXPECT_FALSE(h.store()->permitsArtifact(id)) << "configured copies of hosted keys remain hosted";
+    h.hosted = {};
+    const test_support::price_signing::TestSigner signer;
+    const auto other = pricing::priceKeyId(signer.publicPem());
+    h.own = pricing::priceCatalogTrustFromPem({signer.publicPem()}, "own");
+    auto store = h.store();
+    EXPECT_FALSE(store->verifyArtifact(other, fixtureBundle()));
+    EXPECT_FALSE(store->permitsArtifact(std::string(64, 'f')));
+    const auto older = pricing::packPriceCatalogBundle(resigned(signer));
+    auto copy = store->verifyArtifact(other, older);
+    ASSERT_TRUE(copy);
+    ASSERT_TRUE(store->acceptOwnCatalog(pricing::packPriceCatalogBundle(resigned(signer, "2026-12-09T13:30:00Z"))).ok);
+    EXPECT_FALSE(store->currentArtifact(*copy));
+    EXPECT_FALSE(store->verifyArtifact(other, older));
+    ASSERT_TRUE(store->localArtifact(other));
+    EXPECT_NE(store->localArtifact(other)->bytes, older);
+    h.cfg.enabled = false;
+    EXPECT_FALSE(h.store()->localArtifact(other));
+}
+
 TEST(PriceCatalog, TheFixtureBundleIsExactlyTheFixtureFiles) {
     EXPECT_EQ(pricing::unpackPriceCatalogBundle(fixtureBundle()), fixture::fixtureFiles())
         << "core/test-assets/pricing/make_bundle.py rebuilds it";
@@ -356,7 +454,7 @@ TEST(PriceCatalog, OneBundleRequestVerifiesEveryProfileUnderTheKey) {
     EXPECT_EQ(b2.age_seconds, 12 * 3600);
     EXPECT_TRUE(store->getProfile(kR2).ok);
 
-    // The bundle's exact bytes are cached (a later change relays them unchanged), and a restarted node loads the
+    // The bundle's exact bytes are cached for relay, and a restarted node loads the
     // verified catalog without a request.
     const auto bundlePath = store->cachedBundlePath(result.catalog.publisher_id);
     ASSERT_TRUE(bundlePath);

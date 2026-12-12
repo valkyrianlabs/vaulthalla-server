@@ -101,7 +101,8 @@ std::vector<WsField> pcHelloFields() {
     return {str("node_id"), str("name"), uinteger("peer_protocol").min(1).max(65535), str("product_version"),
             strArray("features").opt().desc("What the sender can do beyond peer protocol 1 (at most 32 names of "
                                             "[a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an "
-                                            "opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.")};
+                                            "opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. "
+                                            "price_artifact enables signed price bundle reads over those links.")};
 }
 
 }
@@ -391,6 +392,24 @@ std::vector<WsCommandUsage> peerCommands() {
                                      "Hops include the receiving link. No publisher trust or access is granted.")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.prices.artifact",
+        .description = "Read one chunk of a signed price bundle over a negotiated price_artifact link. Verify "
+                       "the complete bundle against independently trusted keys before use.",
+        .auth = "peer",
+        .payload = {pcHex64("publisher_id").gen(gen::constant(std::string(64, '0'))),
+                    uinteger("hops").min(1).max(16).gen(gen::constant("1"))
+                        .desc("Links already crossed including this one."),
+                    uinteger("max_hops").min(1).max(16).gen(gen::constant("3"))
+                        .desc("Total link budget including those already crossed."),
+                    uinteger("offset").min(0).max(16777215).gen(gen::constant("0"))
+                        .desc("Byte offset in multiples of 262144, starting at zero.")},
+        .response = {uinteger("offset"), uinteger("total").min(1).max(16777216), pcHex64("sha256").desc("Whole bundle digest."),
+                     str("bytes_base64").desc("Standard padded base64 of the next 262144 bytes or final remainder.")},
+        .refusal_codes = pcWireRefusals(),
+        .client_timeout = std::chrono::seconds(35),
     });
 
     out.push_back({

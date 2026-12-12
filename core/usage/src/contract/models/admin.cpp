@@ -300,8 +300,8 @@ std::vector<WsModel> adminSettingsModels() {
                                       "default.")}));
 
     out.push_back(model("DiscoveryConfig", "Read-only service discovery on existing server links. One link is one hop.",
-        {uinteger("max_hops").max(16).desc("Maximum distance from the source when advertising. Zero stops sending."),
-         uinteger("accept_max_hops").max(16).desc("Maximum distance accepted here. Zero ignores all announcements.")}));
+        {uinteger("max_hops").max(16).desc("Maximum distance from the source for announcements and catalog replies. Zero stops both."),
+         uinteger("accept_max_hops").max(16).desc("Maximum distance accepted here. Zero ignores announcements and disables forwarding.")}));
 
     out.push_back(model("PricingConfig", "pricing.* (Config.cpp to_json(PricingConfig)).",
         {boolean("enabled").desc("false: the advanced administrative switch (no acquisition, no requests, cached "

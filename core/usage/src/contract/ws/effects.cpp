@@ -279,6 +279,7 @@ std::vector<WsEffect> effectTable() {
         {"peer.policy.set", "write"},
         {"peer.policy.account.set", "write"},
         {"peer.ping", "read"},
+        {"peer.prices.artifact", "read"},
         {"peer.rename", "write"},
         {"peer.unlink", "destructive"},
         {"peer.unlinked", "destructive"},

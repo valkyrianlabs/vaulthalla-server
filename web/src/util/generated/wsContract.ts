@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '480e056ae9dad91242b51ac8e31d8af2fad75db3203465e1d751cce7cde81a48'
+export const WS_CONTRACT_HASH = '466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '784fcf0b21d36188590baee65ca032751af259cc4d47df1bbd349e61698f2c1f'
+export const WS_MODELS_HASH = 'd304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -9644,6 +9644,14 @@ export interface WsContract {
     }
   }
   /**
+   * Read one chunk of a signed price bundle over a negotiated price_artifact link. Verify the complete bundle
+   * against independently trusted keys before use.
+   */
+  'peer.prices.artifact': {
+    payload: { publisher_id: string; hops: number; max_hops: number; offset: number }
+    response: { offset: number; total: number; sha256: string; bytes_base64: string }
+  }
+  /**
    * Rename a linked server here (1-64 characters).
    */
   'peer.rename': {
@@ -12657,6 +12665,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.policy.account.set',
   'peer.policy.get',
   'peer.policy.set',
+  'peer.prices.artifact',
   'peer.rename',
   'peer.unlink',
   'peer.unlinked',
@@ -13029,6 +13038,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.key': 30000,
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,
+  'peer.prices.artifact': 35000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,
   'recovery.inspect': 30000,

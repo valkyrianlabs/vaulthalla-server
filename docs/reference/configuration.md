@@ -328,12 +328,14 @@ Linked servers can tell each other where a signed price catalog is available. In
 ::docs-table[Service discovery]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `discovery.max_hops` | `3` | How far announcements may travel. A relay can shorten the original limit. Set to `0` to stop sending announcements. |
+| `discovery.max_hops` | `3` | How far announcements and catalog replies may travel. A relay can shorten the original limit. Set to `0` to stop sending both. |
 | `discovery.accept_max_hops` | `3` | The longest route this server accepts. Set to `1` for direct neighbors only or `0` to ignore incoming announcements. |
 
 For example, if A offers a catalog to B and B tells C, C sees two hops. With an acceptance limit of one, C ignores that offer. C can still announce its own catalogs. Set both limits to zero to turn discovery off.
 
-Each announcement carries the publisher key ID, reported distance, hop limit and remaining lifetime. It expires within two minutes. A peer can misreport distance. An announcement grants no access and cannot make a publisher trusted. The server does not fetch catalogs over these links. Disabling pricing or leaving the pricing source undecided also stops price announcements.
+Each announcement carries the publisher key ID, reported distance, hop limit and remaining lifetime. It expires within two minutes. A peer can misreport distance. An announcement grants no access and cannot make a publisher trusted. Linked servers can request signed catalogs over these routes. Each server along the way must already trust the publisher. A relay verifies the signatures and keeps a copy in memory until the first price expires. It checks the route and limits again before sharing that copy.
+
+Receiving a request does not change which prices the server uses for estimates. Disabling pricing or leaving the pricing source undecided stops both announcements and catalog transfers.
 
 ## Pricing And Storage Rates
 

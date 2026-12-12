@@ -4932,7 +4932,7 @@
       "description": "Read-only service discovery on existing server links. One link is one hop.",
       "fields": [
         {
-          "description": "Maximum distance from the source when advertising. Zero stops sending.",
+          "description": "Maximum distance from the source for announcements and catalog replies. Zero stops both.",
           "maximum": 16,
           "minimum": 0,
           "name": "max_hops",
@@ -4942,7 +4942,7 @@
           ]
         },
         {
-          "description": "Maximum distance accepted here. Zero ignores all announcements.",
+          "description": "Maximum distance accepted here. Zero ignores announcements and disables forwarding.",
           "maximum": 16,
           "minimum": 0,
           "name": "accept_max_hops",
@@ -28515,7 +28515,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "784fcf0b21d36188590baee65ca032751af259cc4d47df1bbd349e61698f2c1f",
+  "models_hash": "d304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35",
   "protocol": {
     "min": 1,
     "version": 1
@@ -63205,7 +63205,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables signed price bundle reads over those links.",
           "generator": {
             "attrs": [
               "features"
@@ -63268,7 +63268,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables signed price bundle reads over those links.",
           "items": "string",
           "name": "features",
           "required": false,
@@ -73903,6 +73903,132 @@
       ],
       "response_model": null,
       "step_up": "identity.admin",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 35000,
+      "command": "peer.prices.artifact",
+      "confirmations": [],
+      "description": "Read one chunk of a signed price bundle over a negotiated price_artifact link. Verify the complete bundle against independently trusted keys before use.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "64 lowercase hex digits (a SHA-256 value).",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+          },
+          "name": "publisher_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Links already crossed including this one.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "1"
+            ]
+          },
+          "maximum": 16,
+          "minimum": 1,
+          "name": "hops",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Total link budget including those already crossed.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "3"
+            ]
+          },
+          "maximum": 16,
+          "minimum": 1,
+          "name": "max_hops",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Byte offset in multiples of 262144, starting at zero.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0"
+            ]
+          },
+          "maximum": 16777215,
+          "minimum": 0,
+          "name": "offset",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "offset",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "maximum": 16777216,
+          "minimum": 1,
+          "name": "total",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Whole bundle digest.",
+          "name": "sha256",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Standard padded base64 of the next 262144 bytes or final remainder.",
+          "name": "bytes_base64",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
       "untyped_refusals": [],
       "variants": []
     },
@@ -95333,5 +95459,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "480e056ae9dad91242b51ac8e31d8af2fad75db3203465e1d751cce7cde81a48"
+  "ws_hash": "466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861"
 }

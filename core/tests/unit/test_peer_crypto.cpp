@@ -407,6 +407,7 @@ std::shared_ptr<protocols::ws::Session> peerSession(const bool pairing) {
 
 std::vector<std::string> peerWireSet() {
     return {"peer.hello",        "peer.ping",          "peer.endpoints",   "peer.identity.rotate", "peer.unlinked",
+            "peer.prices.artifact",
             // starting a mirror (mirror phase 2 wave 3, piece A)
             "peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",    "peer.mirror.grant",
             "peer.mirror.cancel",

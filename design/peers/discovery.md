@@ -1,7 +1,7 @@
 # Discovering signed price catalogs
 
-Server #556, first change. A server can learn which of its **existing links** lead to a signed price catalog.
-There is no catalog transfer, automatic source selection, introduction or new link role in this change.
+Server #556, first two changes. A server can discover and request a signed price catalog over **existing links**.
+Automated source selection, introductions and new link roles are separate changes.
 
 ## What travels
 
@@ -58,5 +58,44 @@ false claims. Hop limits constrain reported routes and cooperative relays. They 
 
 The existing pairing and access rules are unchanged. A route never authorizes a publisher, changes an estimate
 or grants access. Disabled and undecided pricing suppress both acceptance and announcements. Full Sovereignty
-also excludes the pinned hosted publishers. A future transfer must verify the original signed bytes and decide
-authorization from independently trusted keys at the point of use, regardless of what a relay claimed.
+also excludes the pinned hosted publishers.
+
+## Reading a bundle
+
+Both ends must also advertise `price_artifact` in hello. A discovery-only link can carry hints but cannot
+serve bytes. The following request asks for the first chunk over a route of at most three links.
+
+```json
+{
+  "command": "peer.prices.artifact",
+  "requestId": "p4",
+  "payload": {
+    "publisher_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "hops": 1,
+    "max_hops": 3,
+    "offset": 0
+  }
+}
+```
+
+`hops` counts links from the requester through the current recipient. A server checks its outgoing
+limit even for a local bundle. If no local bundle is available, it can ask one other live link advertising
+that publisher. The advertised distance must fit the server's acceptance limit and the total distance
+must fit all three ceilings (request, outgoing setting and received offer). The server increments
+`hops` and narrows `max_hops` to the total distance of that route. A relay never contacts a provider,
+broadcasts the request, or discloses the next link or upstream error. Each transfer runs outside the
+socket threads, using background transfer slots and a 30 second deadline for upstream reads.
+
+The response data contains `offset`, `total` (1 to 16777216 bytes), the whole bundle's lowercase hex
+`sha256`, and `bytes_base64` (standard padded base64). Request successive 262144 byte chunks starting
+at zero. Only the last chunk can be shorter. Discard a partial transfer on any gap, changed size or
+digest, invalid encoding or failed check. The digest detects mixed generations. It cannot authenticate a
+publisher. Each relay and consumer needs independent trust in the requested publisher. Each verifies the
+signed manifest, every listed profile and hash, publisher identity, origin policy, rollback and earliest
+signed expiry. Relays preserve the original bytes.
+
+The relay keeps one verified bundle per trusted publisher in memory until its earliest profile expires.
+A hit still requires the same live next connection at the same distance, an unexpired advertisement,
+and the current limits and trust policy. A relay copy never becomes a new one-hop offer or an estimate
+source. A peer can observe which publishers are requested, when, and the size of each response.
+The request names no storage provider, vault, account or route.

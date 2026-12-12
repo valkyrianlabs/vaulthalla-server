@@ -45,6 +45,8 @@ namespace boost::asio::ssl { class context; }
 // in runtime::Manager, started after the device listener.
 namespace vh::peer {
 
+namespace prices { struct Request; }
+
 using RequestType = boost::beast::http::request<boost::beast::http::string_body>;
 
 inline constexpr std::chrono::seconds kPingInterval{30};
@@ -89,8 +91,10 @@ inline constexpr std::string_view kFeatureOpaqueRetention = "opaque_retention";
 // It takes the core's retention ask for a keyed mirror and reports how long it keeps the copy once orphaned (#554,
 // mirror/retention/Retention.hpp).
 inline constexpr std::string_view kFeatureMirrorRetention = "mirror_retention";
-// Lists reachable signed catalogs in peer.ping replies. No artifact transfer or new permission.
+// Lists reachable signed catalogs in peer.ping replies. Discovery alone grants no access to the bytes.
 inline constexpr std::string_view kFeatureDiscovery = "service_discovery";
+// With discovery, serves independently verified bundles over peer.prices.artifact (#556).
+inline constexpr std::string_view kFeaturePriceArtifact = "price_artifact";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
@@ -156,6 +160,10 @@ public:
     // and answers with this server's hello.
     [[nodiscard]] nlohmann::json helloReceived(const std::shared_ptr<protocols::ws::Session>& session,
                                                const nlohmann::json& payload);
+    // Blocking work on a transfer worker only. Null when no authorized, reachable artifact is available.
+    [[nodiscard]] nlohmann::json priceChunk(const std::shared_ptr<protocols::ws::Session>& session,
+                                            const prices::Request& request);
+
     // Only an active peer that negotiated discovery gets services in its ping replies.
     [[nodiscard]] nlohmann::json servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const;
     // peer.endpoints: stores what the other server advertised and answers this server's advertisement.
@@ -299,6 +307,8 @@ private:
 
     std::atomic<std::size_t> dials_{0};
 
+    struct PriceCache;
+    std::map<std::string, std::shared_ptr<PriceCache>> priceCache_;
     Transfers transfers_;
 };
 

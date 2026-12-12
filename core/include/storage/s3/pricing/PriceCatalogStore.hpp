@@ -96,6 +96,14 @@ struct PriceSourceStatus {
     ManagedPriceBotStatus managed_bot;  // this node's own price source
 };
 
+// Original wire bytes and their verified identity. Never install a relay copy in the estimate cache.
+struct PriceArtifact {
+    std::string bytes;
+    std::string sha256;
+    PriceTime expires;
+    PriceCatalog catalog;
+};
+
 // The node's price catalogs (#547): verified catalogs in memory, one per publisher, mirrored on disk under the cache
 // root and loaded from there once (verified again). Authorization is applied where a catalog is used: a lookup answers
 // only from the freshest catalog the source policy permits (selectFreshestCatalog), so a hosted catalog cached before
@@ -149,7 +157,13 @@ public:
     // Discovery metadata only. The catalog worker checks the on-disk bundle, never the peer I/O threads.
     [[nodiscard]] std::map<std::string, PriceTime> availableBundles();
 
-    // The cached bundle of a publisher, byte for byte as fetched (a later change relays it to peers unchanged).
+    // Peer reads use exactly the store's existing trust and origin policy. No network access or adoption.
+    [[nodiscard]] bool permitsArtifact(const std::string& publisher) const;
+    [[nodiscard]] std::shared_ptr<const PriceArtifact> localArtifact(const std::string& publisher);
+    [[nodiscard]] std::shared_ptr<const PriceArtifact> verifyArtifact(const std::string& publisher, std::string bytes);
+    [[nodiscard]] bool currentArtifact(const PriceArtifact& artifact);
+
+    // The cached bundle of a publisher, byte for byte as fetched.
     [[nodiscard]] std::optional<std::filesystem::path> cachedBundlePath(const std::string& publisherId);
 
     [[nodiscard]] const config::PricingConfig& config() const noexcept { return config_; }

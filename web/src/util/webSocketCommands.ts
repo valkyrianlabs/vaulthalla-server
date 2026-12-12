@@ -1086,6 +1086,7 @@ export interface WebSocketCommandMap {
   'peer.pair.status': WsContract['peer.pair.status']
   'peer.hello': WsContract['peer.hello']
   'peer.ping': WsContract['peer.ping']
+  'peer.prices.artifact': WsContract['peer.prices.artifact']
   'peer.endpoints': WsContract['peer.endpoints']
   'peer.identity.rotate': WsContract['peer.identity.rotate']
   'peer.unlinked': WsContract['peer.unlinked']

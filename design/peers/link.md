@@ -226,7 +226,7 @@ Management, for a person (super admin; console, `vh`, or a full-access Desktop):
 
 Wire, on a pairing connection (a key not yet known): `peer.pair.request` · `peer.pair.confirm` · `peer.pair.status`
 
-Wire, on a peer session: `peer.hello` · `peer.ping` · `peer.endpoints` · `peer.identity.rotate` · `peer.unlinked`,
+Wire, on a peer session: `peer.hello` · `peer.ping` · `peer.prices.artifact` · `peer.endpoints` · `peer.identity.rotate` · `peer.unlinked`,
 and the `peer.mirror.*` and `peer.identity.*` families defined in the other two documents.
 
 CLI: `vh peer pair`, `vh peer link <address> [--fingerprint <hex>]`, `vh peer list`, `vh peer info <peer>`,
