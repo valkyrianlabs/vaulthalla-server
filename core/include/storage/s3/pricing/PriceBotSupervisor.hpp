@@ -134,13 +134,14 @@ struct PriceBotNeed {
     bool upstream{false};
     std::vector<std::string> providers;
 
-    [[nodiscard]] bool wanted() const noexcept { return enabled && decided && upstream; }
+    bool standby{false};
+    [[nodiscard]] bool wanted() const noexcept { return enabled && decided && upstream && !standby; }
 };
 
 // The managed price bot's state, for `vh pricing status`, ws pricing.status, health findings and the catalog store.
 // Unknown values are nullopt / "" (null in JSON), never zero.
 struct ManagedPriceBotStatus {
-    // not_installed | not_needed | starting | running | backing_off | refused
+    // not_installed | not_needed | standby | starting | running | backing_off | refused
     std::string state{"not_needed"};
     std::string reason;             // not_installed, backing_off, refused: why ("" otherwise)
     std::string refusal;            // refused: untrusted | contract | usage | configuration | key | sandbox ("" otherwise)

@@ -124,6 +124,7 @@ std::string describePriceBotExit(const PriceBotExit& exit) {
 }
 
 bool managedPriceBotFailing(const ManagedPriceBotStatus& status) {
+    if (status.state == "standby") return false;
     if (status.state != "running" && status.state != "starting") return true;
     return status.health_status == "failing";
 }
@@ -137,6 +138,7 @@ std::string managedPriceBotUnavailableReason(const ManagedPriceBotStatus& status
     if (status.state == "backing_off")
         return own + " stopped (" + status.reason + ") and restarts" +
                (status.next_start_at ? " at " + formatPriceCatalogTime(*status.next_start_at) : std::string(" soon"));
+    if (status.state == "standby") return own + " is on standby for a linked publisher";
     if (status.state == "not_needed") return own + " is not running";
     if (!status.publish_error.empty()) return own + " published a catalog that was refused: " + status.publish_error;
     if (status.health_status == "failing") return own + " could not publish a price catalog in its latest cycle";
@@ -481,7 +483,10 @@ void PriceBotSupervisor::report(const PriceBotNeed& need, const PriceBotProbe& p
         s.reason = std::move(reason);
     };
     if (shutdown_ || !need.wanted()) {
-        if (!shutdown_ && probe.kind == PriceBotProbe::Kind::Missing) {
+        if (!shutdown_ && need.standby && need.enabled && need.decided && need.upstream) {
+            s.state = "standby";
+            s.reason = "a longer-running linked server provides current prices for these upstreams";
+        } else if (!shutdown_ && probe.kind == PriceBotProbe::Kind::Missing) {
             s.state = "not_installed";
             s.reason = probe.detail;
         } else {

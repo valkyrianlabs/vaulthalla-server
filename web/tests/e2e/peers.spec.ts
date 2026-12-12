@@ -206,7 +206,7 @@ test.describe.serial('linked servers', () => {
     await page.goto('/linked-servers')
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Linked servers')
     await expect(page.locator('main')).not.toContainText(/experimental/i)
-    await expect(page.getByTestId('peers-purpose')).toHaveText(/mirrored vaults travel over; it carries nothing else/)
+    await expect(page.getByTestId('peers-purpose')).toHaveText(/API-only links carry read-only prices/)
     await expect(page.getByRole('link', { name: 'Linked servers' }).first()).toBeVisible()
     expect(sent.find(f => f.command === 'peer.list')?.payload).toEqual({ all: true })
 
@@ -309,9 +309,9 @@ test.describe.serial('linked servers', () => {
     await confirmStepUp(page)
     await expect(dialog.getByTestId('peer-accept-linked')).toContainText('mac-mini is now linked with this server')
     expect(sent.filter(f => f.command === 'peer.pairing.approve').map(f => f.payload)).toEqual([
-      { request_id: 'r-wrong', code: '760001' },
-      { request_id: 'r-7f3a9c1d', code: '227515' },
-      { request_id: 'r-7f3a9c1d', code: '227515' }, // refused once for the step-up, then resent
+      { trust: 'full', request_id: 'r-wrong', code: '760001' },
+      { trust: 'full', request_id: 'r-7f3a9c1d', code: '227515' },
+      { trust: 'full', request_id: 'r-7f3a9c1d', code: '227515' }, // refused once for the step-up, then resent
     ])
     expect(sent.find(f => f.command === 'auth.stepup.begin')?.payload).toMatchObject({ family: 'device.trust' })
     await dialog.getByRole('button', { name: 'Done' }).click()
@@ -392,8 +392,8 @@ test.describe.serial('linked servers', () => {
     await expect(dialog.getByTestId('peer-link-state')).toHaveText('Linked', { timeout: 10_000 })
     await expect(dialog.getByTestId('peer-link-outcome')).toHaveText('Linked with vps. The two connect on their own.')
     expect(sent.filter(f => f.command === 'peer.link.start').map(f => f.payload)).toEqual([
-      { endpoints: [{ host: '10.0.0.5', port: 40123 }], expect_spki: hex('9c1d') },
-      { endpoints: [{ host: '10.0.0.5', port: 40123 }], expect_spki: hex('9c1d') },
+      { trust: 'full', endpoints: [{ host: '10.0.0.5', port: 40123 }], expect_spki: hex('9c1d') },
+      { trust: 'full', endpoints: [{ host: '10.0.0.5', port: 40123 }], expect_spki: hex('9c1d') },
     ])
     expect(sent.find(f => f.command === 'peer.link.status')?.payload).toEqual({ link_id: 'l-1' })
     await dialog.getByRole('button', { name: 'Done' }).click()
@@ -419,7 +419,7 @@ test.describe.serial('linked servers', () => {
     await dialog.getByTestId('peer-link-address').fill('[fd00::5]:9')
     await dialog.getByTestId('peer-link-start').click()
     await expect(dialog.getByTestId('peer-link-outcome')).toHaveText('Couldn’t link: no window for linking a server is open on this server')
-    expect(sent.find(f => f.command === 'peer.link.start')?.payload).toEqual({ endpoints: [{ host: 'fd00::5', port: 9 }] })
+    expect(sent.find(f => f.command === 'peer.link.start')?.payload).toEqual({ trust: 'full', endpoints: [{ host: 'fd00::5', port: 9 }] })
 
     failing = false
     await dialog.getByTestId('peer-link-again').click()
@@ -431,4 +431,67 @@ test.describe.serial('linked servers', () => {
     await expect.poll(() => count(sent, 'peer.link.cancel')).toBe(1)
     expect(sent.find(f => f.command === 'peer.link.cancel')?.payload).toEqual({ link_id: 'l-1' })
   })
+})
+
+test('reviewing an introduction never dials or accepts a pin from the relay', async ({ page }) => {
+  const via = peer({ health: health({ connected: true, introductions: ['prices.example.org:36972'] }) })
+  const sent = await scriptPeers(page, frame => {
+    if (frame.command === 'peer.list') return { data: { peers: [via] } }
+    if (frame.command === 'peer.link.start') return { data: { link: attempt({ trust: 'api', state: 'failed' }) } }
+    return undefined
+  })
+  await page.goto('/linked-servers')
+  await page.getByRole('button', { name: 'Review low-trust link' }).click()
+  await expect(page.getByRole('radio', { name: /API only/ })).toBeChecked()
+  await expect(page.getByTestId('peer-link-address')).toHaveValue('prices.example.org:36972')
+  await expect(page.getByTestId('peer-link-key')).toHaveValue('')
+  expect(count(sent, 'peer.link.start')).toBe(0)
+  await page.getByTestId('peer-link-start').click()
+  await expect.poll(() => count(sent, 'peer.link.start')).toBe(1)
+  expect(sent.find(f => f.command === 'peer.link.start')?.payload).toEqual({
+    trust: 'api', endpoints: [{ host: 'prices.example.org', port: 36972 }],
+  })
+})
+
+test('upgrading uses the existing pin and another pairing request', async ({ page }) => {
+  const existing = peer({ api_only: true })
+  const sent = await scriptPeers(page, frame => {
+    if (frame.command === 'peer.list') return { data: { peers: [existing] } }
+    if (frame.command === 'peer.link.start') return { data: { link: attempt({ trust: 'upgrade', state: 'failed' }) } }
+    return undefined
+  })
+  await page.goto('/linked-servers')
+  await page.getByRole('button', { name: 'Upgrade', exact: true }).click()
+  await expect(page.getByTestId('peer-link-key')).toHaveValue(existing.spki_sha256)
+  await page.getByTestId('peer-link-start').click()
+  await expect.poll(() => count(sent, 'peer.link.start')).toBe(1)
+  expect(sent.find(f => f.command === 'peer.link.start')?.payload).toEqual({
+    trust: 'upgrade', expect_spki: existing.spki_sha256, endpoints: existing.endpoints,
+  })
+})
+
+test('introduction consent is per peer and can be withdrawn on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let address = ''
+  const sent = await scriptPeers(page, frame => {
+    if (frame.command === 'peer.list') return { data: { peers: [peer({ introduction_address: address, api_only: true })] } }
+    if (frame.command === 'peer.introduction.set') {
+      address = String(frame.payload?.address)
+      return { data: { peer: peer({ introduction_address: address }) } }
+    }
+    return undefined
+  })
+  await page.goto('/linked-servers')
+  await page.getByRole('button', { name: 'Introductions', exact: true }).click()
+  await page.getByLabel('This server’s address and port').fill('local.example.org:36972')
+  await page.getByRole('button', { name: 'Allow introductions' }).click()
+  await expect(page.getByRole('button', { name: 'Introductions on' })).toBeVisible()
+  await expect(page.getByTestId('peer-unlink-3')).toBeInViewport()
+  await page.getByRole('button', { name: 'Introductions on' }).click()
+  await page.getByRole('button', { name: 'Turn off' }).click()
+  await expect(page.getByRole('button', { name: 'Introductions', exact: true })).toBeVisible()
+  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toEqual([
+    { peer: '3', address: 'local.example.org:36972' }, { peer: '3', address: '' },
+  ])
+  expect(count(sent, 'peer.link.start')).toBe(0)
 })

@@ -25,6 +25,7 @@ struct NewPeer {
     std::string compared_by{"person"};
     uint32_t peer_protocol{vh::peer::kPeerProtocol};
     std::string product_version{};
+    bool api_only{false};
 };
 
 class Peers {
@@ -48,6 +49,8 @@ public:
     static void forgetRecordedForTesting();
 
     // ops::Conflict when a live row has this node id or key.
+    [[nodiscard]] static Record upgrade(uint32_t id, const NewPeer& p);
+    static void setIntroduction(uint32_t id, const std::optional<std::string>& address);
     [[nodiscard]] static Record insert(const NewPeer& p);
     [[nodiscard]] static std::optional<Record> rename(uint32_t id, const std::string& name);
     // Sets revoked_at once (a revoked row keeps its first time). The row, or nullopt when there is none.

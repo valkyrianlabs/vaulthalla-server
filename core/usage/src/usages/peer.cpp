@@ -20,6 +20,10 @@ const auto peerPos = Positional::WithAliases(
 const auto requestPos = Positional::WithAliases("request", "The link request id (from `vh peer pending`)",
                                                 {"request", "request_id"}, contract::gen::pattern("{a}{a}{a}{a}{9}{9}"));
 
+const auto trustOpt = Optional::ManyToOne(
+    "trust", "api for read-only prices, full for normal pairing (default), upgrade for an existing API peer by id",
+    {"trust"}, "trust");
+
 const auto fingerprintOpt = Optional::ManyToOne(
     "fingerprint", "The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other", {"fingerprint"},
     "hex");
@@ -61,7 +65,7 @@ std::shared_ptr<CommandUsage> approve(const std::weak_ptr<CommandUsage>& parent)
                        "requires the requesting server's key to be that one.";
     cmd->positionals = {requestPos};
     cmd->optional = {Optional::ManyToOne("code", "The six-digit code the other server shows", {"code"}, "code"),
-                     fingerprintOpt};
+                     fingerprintOpt, trustOpt};
     cmd->examples = {{"vh peer approve 7f3a9c1d2e4b6a80 --code 482913", "Approve non-interactively."}};
     return cmd;
 }
@@ -86,7 +90,7 @@ std::shared_ptr<CommandUsage> link(const std::weak_ptr<CommandUsage>& parent) {
                        "waits (`vh peer list` shows it once approved). --fingerprint refuses any key but that one.";
     cmd->positionals = {Positional::Alias("address", "Where the other server's device listener is", "address",
                                           contract::gen::constant("127.0.0.1:36972"))};
-    cmd->optional = {fingerprintOpt};
+    cmd->optional = {fingerprintOpt, trustOpt};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {
         {"vh peer link vps.example.net", "Link with the server at vps.example.net (port 36972)."},
@@ -114,6 +118,27 @@ std::shared_ptr<CommandUsage> info(const std::weak_ptr<CommandUsage>& parent) {
     cmd->positionals = {peerPos};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh peer info 1", "Show linked server 1."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> publisherKey(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Read;
+    cmd->aliases = {"publisher-key"};
+    cmd->description = "Print this server's loaded public price verification key in PEM format (super admins).";
+    cmd->examples = {{"vh peer publisher-key", "Read the local price bot's public verification key."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> introduce(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = build(parent);
+    cmd->effect = CommandEffect::Write;
+    cmd->aliases = {"introduce"};
+    cmd->description = "Allow this peer to introduce this server's device address to other price scrapers, or stop.";
+    cmd->positionals = {peerPos, Positional::Alias("address", "This server's host:port, or off", "address",
+                                                   contract::gen::constant("off"))};
+    cmd->examples = {{"vh peer introduce 1 prices.example.org:36972", "Allow introductions through peer 1."},
+                     {"vh peer introduce 1 off", "Withdraw permission."}};
     return cmd;
 }
 
@@ -200,7 +225,8 @@ std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
     root->description = "Link this server with other Vaulthalla servers. A linked server is its own kind of principal: it never acts as a user.";
     root->subcommands = {pair(root->weak_from_this()),   pending(root->weak_from_this()), approve(root->weak_from_this()),
                          deny(root->weak_from_this()),   link(root->weak_from_this()),    list(root->weak_from_this()),
-                         info(root->weak_from_this()),   rename(root->weak_from_this()),  unlink(root->weak_from_this()),
+                         info(root->weak_from_this()),   rename(root->weak_from_this()), introduce(root->weak_from_this()),
+                         publisherKey(root->weak_from_this()), unlink(root->weak_from_this()),
                          policy(root->weak_from_this())};
     root->examples = {
         {"vh peer pair", "On one server: open a window for the other."},

@@ -96,7 +96,12 @@ export const identityPausedText = (seconds: number): string => {
 export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, command?: string): string => {
   const target = request.target ?? ''
   if (request.family === 'identity' && !identityOpensVault(command)) return 'Change a protected vault’s identity check'
-  if (request.family === 'device.trust' && target.startsWith('peer.')) return 'Link this server with another server'
+  if (request.family === 'device.trust' && target.startsWith('peer.')) {
+    if (target.startsWith('peer.introduction.set:')) return 'Allow this server’s address to be shared for price introductions'
+    if (target.endsWith(':upgrade')) return 'Upgrade this API-only link to full trust'
+    if (target.endsWith(':api')) return 'Link this server for read-only prices'
+    return 'Link this server with another server'
+  }
   if (request.family === 'keys' && target.startsWith('mirror.add:')) return 'Give a linked server this vault’s keys'
   if (request.family === 'keys' && target.startsWith('mirror.opaque.offer:')) return 'Offer this vault to a linked server as an opaque copy'
   if (request.family === 'keys' && target.startsWith('mirror.relink:')) return 'Relink a vault with a linked server'

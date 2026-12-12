@@ -29,7 +29,7 @@ export const usePeers = () => {
   const maps = useMemo(() => {
     const byId = new Map<number, LinkedPeer>()
     for (const p of list.data?.peers ?? []) byId.set(p.id, p)
-    const linked = (list.data?.peers ?? []).filter(p => !p.revoked)
+    const linked = (list.data?.peers ?? []).filter(p => !p.revoked && !p.api_only)
     return { byId, linked }
   }, [list.data])
   return { ...maps, query: list }

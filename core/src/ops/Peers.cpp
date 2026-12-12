@@ -13,6 +13,8 @@
 #include "ops/PeerPolicy.hpp"
 #include "peer/Crypto.hpp"
 #include "peer/Keys.hpp"
+#include "peer/PriceArtifact.hpp"
+#include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "protocols/ws/Session.hpp"
 
 #include <fmt/format.h>
@@ -132,6 +134,13 @@ Record resolve(const std::string& ref) {
     return matches.front();
 }
 
+std::string addressTarget(const std::string& address) {
+    // Keep the entire endpoint bound even when a long hostname would exceed the step-up target length.
+    if (address.size() <= 150) return address;
+    return "sha256-" + dc::toHex(dc::sha256(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(address.data()), address.size())));
+}
+
 std::string codeDigest(const std::string& code) {
     const auto chosen = dc::normalizeCode(code).value_or("");
     const auto d = dc::sha256(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(chosen.data()), chosen.size()));
@@ -182,24 +191,26 @@ PendingLinks pending(const Actor& actor) {
 }
 
 Record approve(const Actor& actor, const std::string& requestId, const std::string& code,
-               const std::optional<std::string>& expectSpki) {
+               const std::optional<std::string>& expectSpki, const std::string& trust) {
     requireLinker(actor, "link servers");
     const auto expect = normalizedSpki(expectSpki);
     auto& pairing = vh::peer::Pairing::instance();
     // A wrong code (or key) denies the request before anything is asked of the person.
     const auto checked = pairing.check(actor->id, requestId, code, expect, vh::device::PairingClock::now());
+    if (checked.trust != trust) throw Invalid("select the same trust level as the requesting server");
     auth::stepup::requireForServerLink("peer.pairing.approve:" + requestId + ":" + checked.spki_sha256 + ":" +
-                                       codeDigest(code));
+                                       codeDigest(code) + ":" + trust);
     const auto claim = pairing.begin(actor->id, requestId, code, expect, vh::device::PairingClock::now());
     Record row;
     try {
         if (db::query::device::Devices::spkiKnown(claim.spki_sha256))
             throw Conflict("this server's key is a device's on this server: it can't be linked");
-        row = Peers::insert({.node_id = claim.card.node_id, .name = claim.card.name, .spki_sha256 = claim.spki_sha256,
+        const db::query::peer::NewPeer peer{.node_id = claim.card.node_id, .name = claim.card.name, .spki_sha256 = claim.spki_sha256,
                              .attest_public_keys = claim.card.attest_public_keys,
                              .wrap_public_key = claim.card.wrap_public_key, .endpoints = {}, .approved_by = actor->id,
                              .compared_by = comparedByCaller(), .peer_protocol = claim.card.peer_protocol,
-                             .product_version = claim.card.product_version});
+                             .product_version = claim.card.product_version, .api_only = trust == "api"};
+        row = claim.upgrade_id ? Peers::upgrade(claim.upgrade_id, peer) : Peers::insert(peer);
     } catch (...) {
         pairing.abort(requestId, vh::device::PairingClock::now());
         throw;
@@ -209,7 +220,7 @@ Record approve(const Actor& actor, const std::string& requestId, const std::stri
                                                 vh::device::WindowKind::Peer);
     audit::record({.action = "peer.link", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", row.id}, {"node_id", row.node_id}, {"key", row.shortId()},
-                               {"compared_by", row.compared_by}, {"pinned", expect.has_value()},
+                               {"trust", trust}, {"compared_by", row.compared_by}, {"pinned", expect.has_value()},
                                {"source_ip", claim.source_ip}, {"side", "accepting"}}},
                   fmt::format("[peer] {} linked server {} ('{}', key {}) from {}; the code was compared by {}",
                               actor->name(), row.node_id, row.name, row.shortId(), claim.source_ip,
@@ -229,16 +240,24 @@ void deny(const Actor& actor, const std::string& requestId) {
 // ---- pairing, the dialling side
 
 vh::peer::LinkAttempt linkStart(const Actor& actor, const std::vector<vh::peer::Endpoint>& endpoints,
-                                const std::optional<std::string>& expectSpki) {
+                                const std::optional<std::string>& expectSpki, const std::string& trust) {
     requireLinker(actor, "link servers");
     if (endpoints.empty()) throw Invalid("name where the other server is: at least one endpoint {host, port}");
     if (endpoints.size() > vh::peer::kMaxEndpoints) throw Invalid("at most 32 endpoints");
     const auto expect = normalizedSpki(expectSpki);
     if (expect && *expect == serverSpkiOrThrow()) throw Invalid("that key is this server's own");
+    uint32_t upgradeId = 0;
+    if (trust == "upgrade") {
+        if (!expect) throw Invalid("upgrading requires the existing pin");
+        const auto existing = Peers::liveBySpki(*expect);
+        if (!existing || !existing->api_only || existing->spki_sha256 != *expect)
+            throw Conflict("select a live API-only link to upgrade");
+        upgradeId = existing->id;
+    } else if (trust != "api" && trust != "full") throw Invalid("trust must be api, full or upgrade");
     auth::stepup::requireForServerLink("peer.link.start:" + expect.value_or("tofu") + ":" +
-                                       vh::peer::toString(endpoints.front()));
+                                       addressTarget(vh::peer::toString(endpoints.front())) + ":" + trust);
     const auto service = links();
-    const auto id = service->startLink(actor->id, endpoints, expect, comparedByCaller());
+    const auto id = service->startLink(actor->id, endpoints, expect, comparedByCaller(), trust, upgradeId);
     return service->attempt(id).value_or(vh::peer::LinkAttempt{.id = id, .owner_id = actor->id});
 }
 
@@ -275,7 +294,39 @@ Linked get(const Actor& actor, const std::string& ref) {
     return withHealth(resolve(ref));
 }
 
-Record resolveRef(const std::string& ref) { return resolve(ref); }
+Record resolveRef(const std::string& ref) {
+    auto row = resolve(ref);
+    if (row.api_only) throw Denied("upgrade the API-only link before sharing vaults or identities");
+    return row;
+}
+
+std::string pricePublisherKey(const Actor& actor) {
+    requireLinker(actor, "read this node's price verification key");
+    const auto trust = storage::s3::pricing::nodePublisherTrust();
+    if (!trust.usable() || trust.key_ids.empty() || !trust.keys_pem.front().starts_with("-----BEGIN PUBLIC KEY-----") ||
+        storage::s3::pricing::priceKeyId(trust.keys_pem.front()) != trust.key_ids.front())
+        throw NotFound("no local price publisher public key is loaded");
+    return trust.keys_pem.front();
+}
+
+Record introduce(const Actor& actor, const std::string& ref, const std::string& address) {
+    requireLinker(actor, "manage introductions");
+    auto row = resolve(ref);
+    row.introduction_address.reset();
+    if (!address.empty()) {
+        if (!vh::peer::prices::validIntroduction(address))
+            throw Invalid("enter this server's device address including the port");
+        row.introduction_address = address;
+        auth::stepup::requireForServerLink("peer.introduction.set:" + std::to_string(row.id) + ":" + addressTarget(address));
+    }
+    Peers::setIntroduction(row.id, row.introduction_address);
+    if (const auto service = vh::peer::linkService()) service->wake();
+    audit::record({.action = "peer.introduction.set", .actor_id = actor->id, .actor = actor->name(),
+                   .details = {{"peer", row.id}, {"enabled", row.introduction_address.has_value()}}},
+                  fmt::format("[peer] {} {} price introductions via peer {}", actor->name(),
+                              row.introduction_address ? "allowed" : "disabled", row.id));
+    return row;
+}
 
 Record rename(const Actor& actor, const std::string& ref, const std::string& name) {
     requireLinker(actor, "rename linked servers");
@@ -318,12 +369,23 @@ vh::peer::LinkRequestReceipt pairRequest(const vh::device::Peer& connection, con
     // A key is a device's or a server's, never both (invariant 2), and a linked server links once.
     if (db::query::device::Devices::spkiKnown(connection.spkiHex))
         throw Conflict("this key is known here as a device's: a server links with its own identity key");
-    if (Peers::liveBySpki(connection.spkiHex)) throw Conflict("this server is already linked here");
+    if (payload.contains("trust") && !payload.at("trust").is_string()) throw Invalid("invalid trust level");
+    const auto trust = payload.value("trust", "full");
+    const auto existing = Peers::liveBySpki(connection.spkiHex);
+    if (connection.upgradePeerId || trust == "upgrade") {
+        if (trust != "upgrade" || !existing || existing->id != connection.upgradePeerId || !existing->api_only ||
+            existing->node_id != card.node_id || existing->spki_sha256 != connection.spkiHex)
+            throw Conflict("upgrade requires the same pinned API link");
+    } else {
+        if (trust != "full" && trust != "api") throw Invalid("unknown trust level");
+        if (existing) throw Conflict("this server is already linked here");
+    }
     if (card.node_id == db::query::device::Devices::nodeId()) throw Invalid("that card is this server's own");
-    if (Peers::liveByNodeId(card.node_id))
+    if (!existing && Peers::liveByNodeId(card.node_id))
         throw Conflict("a server with this node id is already linked here (unlink it first to link it again)");
     const auto own = vh::peer::keys::localCard();
-    auto receipt = vh::peer::Pairing::instance().request(connection, {.card = std::move(card), .commitment = *commitment},
+    auto receipt = vh::peer::Pairing::instance().request(connection, {.card = std::move(card), .commitment = *commitment,
+                                                         .trust = trust, .upgrade_id = connection.upgradePeerId},
                                                          own, vh::device::PairingClock::now());
     audit::record({.action = "peer.link.request", .outcome = audit::Outcome::Info,
                    .details = {{"node_id", payload.at("card").value("node_id", "")}, {"key", connection.shortId()},

@@ -53,7 +53,8 @@ struct PendingLinks {
 // `peer` row (sharing identities). compared_by follows the caller's channel: desktop over a (full-access) device
 // session, person in the console or on the host socket. Audited peer.link with compared_by and pinned (expectSpki).
 [[nodiscard]] vh::peer::Record approve(const Actor& actor, const std::string& requestId, const std::string& code,
-                                       const std::optional<std::string>& expectSpki);
+                                       const std::optional<std::string>& expectSpki,
+                                       const std::string& trust = "full");
 void deny(const Actor& actor, const std::string& requestId);
 
 // ---- pairing, the dialling side (A)
@@ -63,7 +64,8 @@ void deny(const Actor& actor, const std::string& requestId);
 // channel decides the row's compared_by, as for approve(). Returns the attempt (connecting); peer.link.status shows
 // its code once it has one.
 [[nodiscard]] vh::peer::LinkAttempt linkStart(const Actor& actor, const std::vector<vh::peer::Endpoint>& endpoints,
-                                              const std::optional<std::string>& expectSpki);
+                                              const std::optional<std::string>& expectSpki,
+                                              const std::string& trust = "full");
 [[nodiscard]] vh::peer::LinkAttempt linkStatus(const Actor& actor, const std::string& linkId);
 [[nodiscard]] vh::peer::LinkAttempt linkCancel(const Actor& actor, const std::string& linkId);
 
@@ -78,8 +80,11 @@ struct Linked {
 // A peer by its row id, node id, key (64 hex) or an unambiguous prefix of 8+ hex digits of its key, or its name.
 [[nodiscard]] Linked get(const Actor& actor, const std::string& ref);
 // The same lookup with no caller and no switch (trusted: ops::peer_policy and `vh vault role --peer` authorize).
-// ops::NotFound, or ops::Invalid when the reference is ambiguous.
+// ops::NotFound, ops::Invalid when ambiguous or ops::Denied for a low-trust link.
 [[nodiscard]] vh::peer::Record resolveRef(const std::string& ref);
+// Only the local price bot's already-loaded public verification key. Never a peer identity or private key.
+[[nodiscard]] std::string pricePublisherKey(const Actor& actor);
+[[nodiscard]] vh::peer::Record introduce(const Actor& actor, const std::string& ref, const std::string& address);
 [[nodiscard]] vh::peer::Record rename(const Actor& actor, const std::string& ref, const std::string& name);
 // Revokes the row, closes its connections at once, and tells the peer (peer.unlinked) when it is connected.
 // Audited peer.unlink.

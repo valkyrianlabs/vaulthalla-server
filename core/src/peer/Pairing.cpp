@@ -74,7 +74,7 @@ std::vector<PendingLink> Pairing::pending(const uint32_t ownerId, const time_poi
         out.push_back(PendingLink{.request_id = id, .node_id = r.card.node_id, .name = r.card.name,
                                   .product_version = r.card.product_version, .peer_protocol = r.card.peer_protocol,
                                   .spki_sha256 = dc::toHex(r.spki), .source_ip = r.source_ip, .code_choices = r.choices,
-                                  .created_at = asTime(r.created_at), .expires_at = asTime(r.expires_at)});
+                                  .created_at = asTime(r.created_at), .expires_at = asTime(r.expires_at), .trust = r.trust});
     }
     std::ranges::sort(out, {}, &PendingLink::created_at);
     return out;
@@ -98,7 +98,7 @@ LinkClaim Pairing::checkLocked(const uint32_t ownerId, const std::string& reques
                            "compare the codes)");
     }
     return LinkClaim{.request_id = requestId, .owner_id = r.owner_id, .spki_sha256 = dc::toHex(r.spki),
-                     .card = r.card, .source_ip = r.source_ip};
+                     .card = r.card, .source_ip = r.source_ip, .trust = r.trust, .upgrade_id = r.upgrade_id};
 }
 
 LinkClaim Pairing::check(const uint32_t ownerId, const std::string& requestId, const std::string& code,
@@ -172,13 +172,15 @@ LinkRequestReceipt Pairing::request(const vh::device::Peer& connection, const Li
     r.owner_id = window->owner_id;
     r.spki = connection.spki;
     r.card = input.card;
+    r.trust = input.trust;
+    r.upgrade_id = input.upgrade_id;
     r.own = own;
     r.commitment = input.commitment;
     r.nonce_b = dc::randomNonce();
     r.source_ip = connection.address;
     r.created_at = now;
     r.expires_at = std::min(now + vh::device::kPairingRequestLifetime, PairingClock::from_time_t(window->expires_at));
-    LinkRequestReceipt receipt{.request_id = r.id, .nonce_b = r.nonce_b, .card = own, .expires_at = asTime(r.expires_at)};
+    LinkRequestReceipt receipt{.request_id = r.id, .nonce_b = r.nonce_b, .card = own, .expires_at = asTime(r.expires_at), .trust = r.trust};
     requests_.emplace(r.id, std::move(r));
     return receipt;
 }

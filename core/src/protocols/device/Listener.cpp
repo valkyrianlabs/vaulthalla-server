@@ -232,12 +232,16 @@ private:
     void dispatch() {
         const auto& header = parser_->get();
         const std::string target{header.target()};
-        if (isPath(target, "/ws")) {
+        const bool upgrade = target == "/ws/peer-upgrade";
+        if (upgrade && (!authorization_.linked || !authorization_.linked->api_only))
+            return respond(bhttp::status::forbidden, "an API link is required");
+        if (isPath(target, "/ws") || upgrade) {
             request_ = std::make_shared<RequestType>(header.method(), header.target(), header.version());
             for (const auto& f : header) request_->insert(f.name_string(), f.value());
             if (!beast::websocket::is_upgrade(*request_)) return respond(bhttp::status::upgrade_required, "websocket only");
             // design/peers/link.md: a linked server's key is a Peer session, run by the link service.
-            if (authorization_.linked) {
+            if (upgrade) authorization_.peer->upgradePeerId = authorization_.linked->peer_id;
+            if (authorization_.linked && !upgrade) {
                 const auto links = peer::linkService();
                 if (!links) return respond(bhttp::status::service_unavailable, "not available");
                 links->acceptInbound(transport_, *request_, authorization_.linked, std::move(slot_));
@@ -252,7 +256,7 @@ private:
         // is a linked server's alone; to any other key it does not exist. Its connection is an HTTP session as no
         // user, which serves those lanes and nothing else.
         const bool sealedLane = peer_object::isTarget(target) || peer_opaque::isTarget(target);
-        if (sealedLane && !authorization_.linked) return respond(bhttp::status::not_found, "not found");
+        if (sealedLane && (!authorization_.linked || authorization_.linked->api_only)) return respond(bhttp::status::not_found, "not found");
         if (sealedLane || isHttpLane(target)) {
             if (!sealedLane && !authorization_.user) return respond(bhttp::status::forbidden, "device_unknown");
             auto session = protocols::http::Session::openDevice(

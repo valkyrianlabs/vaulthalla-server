@@ -8,6 +8,12 @@ servers pair, how they authenticate each other afterwards, what a linked server 
 unlinked and rotated. It does not cover what travels over the link for a mirrored vault ([`mirror.md`](mirror.md)) or
 how accounts are shared ([`identity.md`](identity.md)). No part of it needs vaulthalla.cloud.
 
+## API-only links and upgrades (#556)
+
+The vault operations below apply to full links. API-only links use the same direct device-listener
+handshake and a smaller command set. See [discovery and its threat model](discovery.md) for introductions,
+the pinned upgrade socket and the restrictions on both ends.
+
 ## Decided and given
 
 - **Servers pair with each other directly, or through a Desktop that is paired with both** (Cooper, 2026-11-25). The

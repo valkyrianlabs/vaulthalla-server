@@ -133,7 +133,7 @@ Resolved resolve(const http::request& req, const vh::peer::Principal& caller) {
     Resolved out;
     // The link as it is now, not as it was at the handshake: unlinked since, or its key replaced.
     const auto row = db::query::peer::Peers::byId(caller.peer_id);
-    if (!row || row->revoked() || row->spki_sha256 != caller.spki_hex) {
+    if (!row || row->api_only || row->revoked() || row->spki_sha256 != caller.spki_hex) {
         out.refusal = refusal(req, lane::kPeerRevoked);
         return out;
     }

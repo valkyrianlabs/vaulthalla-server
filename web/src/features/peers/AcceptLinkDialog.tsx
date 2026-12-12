@@ -11,6 +11,7 @@ import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Spinner } from '@/components/ui/Spinner'
 import { CircleCheckIcon, CircleInfoIcon, ClockIcon, TriangleExclamationIcon, XmarkIcon } from '@/components/ui/icons'
 import { cn } from '@/util/cn'
+import { trustLabel } from '@/features/peers/model'
 import { PEERS_COPY } from '@/features/peers/copy'
 import {
   PEER_READS,
@@ -142,7 +143,7 @@ export default function AcceptLinkDialog({ open, onOpenChange }: { open: boolean
     setNotice(null)
     setError(null)
     try {
-      const { peer } = await api.send('peer.pairing.approve', { request_id: request.request_id, code })
+      const { peer } = await api.send('peer.pairing.approve', { request_id: request.request_id, code, trust: request.trust ?? 'full' })
       hide(request)
       // The server closed the window when it approved.
       owns.current = false
@@ -394,6 +395,9 @@ const RequestCard = ({
       </Button>
     </div>
     <p className="mt-4 mb-2 text-sm text-fg-muted">{PEERS_COPY.whichCode}</p>
+    <p className="mb-3 text-sm font-medium text-fg">
+      {trustLabel(request.trust)} · {request.trust === 'api' ? 'Read-only prices. No vault or identity access.' : 'Allows vault sharing with separate grants.'}
+    </p>
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label={PEERS_COPY.codesFor(request.name)}>
       {codeChoices(request).map(choice => (
         <Button

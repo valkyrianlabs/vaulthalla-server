@@ -9,6 +9,7 @@ import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
 import { Spinner } from '@/components/ui/Spinner'
 import { CircleCheckIcon, TriangleExclamationIcon } from '@/components/ui/icons'
+import { trustLabel, type LinkTarget } from '@/features/peers/model'
 import { PEERS_COPY } from '@/features/peers/copy'
 import {
   ATTEMPT_TEXT,
@@ -33,7 +34,7 @@ import { PeerError } from '@/features/peers/parts'
 
 const POLL_MS = 1_500
 
-export default function LinkServerDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export default function LinkServerDialog({ open, onOpenChange, initial }: { open: boolean; initial?: LinkTarget; onOpenChange: (open: boolean) => void }) {
   const [attempt, setAttempt] = useState<LinkAttempt | null>(null)
   const status = useWs('peer.link.status', { link_id: attempt?.link_id ?? '' }, {
     enabled: !!attempt && !linkFinished(attempt.state),
@@ -91,21 +92,22 @@ export default function LinkServerDialog({ open, onOpenChange }: { open: boolean
         {current ? (
           <Attempt attempt={current} pollError={status.error} onCancelled={setAttempt} onAgain={() => setAttempt(null)} />
         ) : (
-          <StartForm onStarted={setAttempt} />
+          <StartForm onStarted={setAttempt} initial={initial} />
         )}
       </DialogContent>
     </Dialog>
   )
 }
 
-const StartForm = ({ onStarted }: { onStarted: (attempt: LinkAttempt) => void }) => {
+const StartForm = ({ onStarted, initial }: { initial?: LinkTarget; onStarted: (attempt: LinkAttempt) => void }) => {
   // The default port is this server's own device listener port (what `vh peer link <host>` assumes).
   const listener = useWs('device.remote.status', null)
   const ownPort = listener.data?.status.port
-  const [address, setAddress] = useState('')
+  const [address, setAddress] = useState(initial?.address ?? '')
+  const [trust, setTrust] = useState<'api' | 'full' | 'upgrade'>(initial?.upgrade ? 'upgrade' : initial ? 'api' : 'full')
   const [port, setPort] = useState('')
   const [portTouched, setPortTouched] = useState(false)
-  const [fingerprint, setFingerprint] = useState('')
+  const [fingerprint, setFingerprint] = useState(initial?.upgrade?.spki_sha256 ?? '')
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -121,7 +123,8 @@ const StartForm = ({ onStarted }: { onStarted: (attempt: LinkAttempt) => void })
     setError(null)
     try {
       const { link } = await api.send('peer.link.start', {
-        endpoints: [{ host: target.value.host, port: target.value.port }],
+        trust,
+        endpoints: initial?.upgrade?.endpoints.length ? initial.upgrade.endpoints : [{ host: target.value.host, port: target.value.port }],
         ...(key.value ? { expect_spki: key.value } : {}),
       })
       onStarted(link)
@@ -141,11 +144,28 @@ const StartForm = ({ onStarted }: { onStarted: (attempt: LinkAttempt) => void })
         event.preventDefault()
         void submit()
       }}>
+      {initial?.upgrade ? (
+        <p className="text-sm font-medium">Upgrade {initial.upgrade.name} to full trust using its pinned key. Compare the new code with its operator.</p>
+      ) : (
+        <fieldset className="space-y-2">
+          <legend className="mb-1 text-sm font-medium">Link permissions</legend>
+          {(['api', 'full'] as const).map(mode => (
+            <label key={mode} className="flex items-start gap-2 rounded-control border border-line p-3 text-sm">
+              <input type="radio" name="trust" checked={trust === mode} disabled={busy} onChange={() => setTrust(mode)} className="mt-1" />
+              <span>
+                <strong>{trustLabel(mode)}</strong>
+                <span className="block text-fg-muted">{mode === 'api' ? 'Read signed prices only. No vault or identity access.' : 'Allow vault sharing with separate grants.'}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
         <Field label={PEERS_COPY.addressLabel} htmlFor="peer-link-address" hint={PEERS_COPY.addressHint} error={submitted && !target.ok ? target.error : undefined}>
           <Input
             id="peer-link-address"
             value={address}
+            readOnly={!!initial?.upgrade?.endpoints.length}
             autoFocus
             autoComplete="off"
             spellCheck={false}
@@ -172,6 +192,7 @@ const StartForm = ({ onStarted }: { onStarted: (attempt: LinkAttempt) => void })
         <Input
           id="peer-link-key"
           value={fingerprint}
+          readOnly={!!initial?.upgrade}
           autoComplete="off"
           spellCheck={false}
           className="font-mono text-xs"
@@ -228,6 +249,7 @@ const Attempt = ({
         {attempt.address ? <code className="font-mono text-xs text-fg-muted">{attempt.address}</code> : null}
       </div>
 
+      <p className="text-sm font-medium">{trustLabel(attempt.trust)}</p>
       {attempt.peer ? (
         <div className="space-y-1 rounded-card border border-line bg-surface-1 px-4 py-3 text-sm" data-testid="peer-link-peer">
           <p className="text-fg">

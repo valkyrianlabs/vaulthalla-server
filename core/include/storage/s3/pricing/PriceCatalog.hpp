@@ -13,6 +13,7 @@
 
 namespace vh::storage::s3::pricing {
 
+inline constexpr const char* kCatalogSourcePeer = "peer";
 inline constexpr const char* kCatalogSourceApi = "api";
 inline constexpr const char* kCatalogSourceFallback = "fallback";
 inline constexpr const char* kCatalogSourceDiskCache = "disk-cache";

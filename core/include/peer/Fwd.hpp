@@ -10,4 +10,8 @@ namespace vh::peer {
     struct Principal;
     class Pairing;
     class LinkService;
+    namespace prices {
+        struct Request;
+        struct Selection;
+    }
 }

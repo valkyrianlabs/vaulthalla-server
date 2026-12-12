@@ -27,7 +27,7 @@ std::atomic<std::chrono::steady_clock::rep> lastRecordedProbe{0};
 
 constexpr const char* kPeerColumns = R"SQL(
     id, node_id, name, spki_sha256, next_spki_sha256, rotate_counter, attest_public_keys::text AS attest_public_keys,
-    wrap_public_key, endpoints::text AS endpoints, sharing, approved_by, compared_by, peer_protocol, product_version,
+    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, approved_by, compared_by, peer_protocol, product_version,
     EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at, EXTRACT(EPOCH FROM last_seen_at)::BIGINT AS last_seen_at,
     EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at
 )SQL";
@@ -59,6 +59,8 @@ Record peerFromRow(const pqxx::row_ref row) {
     } catch (const ops::Error&) {
         r.endpoints.clear();
     }
+    r.api_only = row["api_only"].as<bool>();
+    if (!row["introduction_address"].is_null()) r.introduction_address = row["introduction_address"].as<std::string>();
     r.sharing = row["sharing"].as<std::string>();
     if (!row["approved_by"].is_null()) r.approved_by = row["approved_by"].as<uint32_t>();
     r.compared_by = row["compared_by"].as<std::string>();
@@ -152,6 +154,27 @@ std::size_t Peers::countLive() {
     });
 }
 
+Record Peers::upgrade(uint32_t id, const NewPeer& p) {
+    return Transactions::exec("Peers::upgrade", [&](pqxx::work& txn) {
+        // Keep the original row, local name and permissions. Only accept the card just compared for this live pin.
+        const auto changed = txn.exec(
+            "UPDATE peer SET api_only = false, approved_by = $4, compared_by = $5, attest_public_keys = $6::jsonb, "
+            "wrap_public_key = $7 WHERE id = $1 AND node_id = $2 AND spki_sha256 = $3 AND revoked_at IS NULL AND api_only",
+            pqxx::params{id, p.node_id, p.spki_sha256, p.approved_by, p.compared_by, keysJson(p.attest_public_keys),
+                         encoding::to_hex_bytea(std::vector<uint8_t>(p.wrap_public_key.begin(), p.wrap_public_key.end()))});
+        if (!changed.affected_rows()) throw ops::Conflict("the API link changed during pairing");
+        return peerFromRow(txn.exec(selectPeers("WHERE id = $1"), pqxx::params{id}).one_row_ref());
+    });
+}
+
+void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& address) {
+    Transactions::exec("Peers::setIntroduction", [&](pqxx::work& txn) {
+        if (!txn.exec("UPDATE peer SET introduction_address = $2 WHERE id = $1 AND revoked_at IS NULL",
+                      pqxx::params{id, address}).affected_rows())
+            throw ops::Conflict("this server is no longer linked");
+    });
+}
+
 Record Peers::insert(const NewPeer& p) {
     try {
         return Transactions::exec("Peers::insert", [&](pqxx::work& txn) {
@@ -162,13 +185,13 @@ Record Peers::insert(const NewPeer& p) {
                 throw ops::Conflict("this server key is already linked here");
             const auto res = txn.exec(
                 "INSERT INTO peer (node_id, name, spki_sha256, attest_public_keys, wrap_public_key, endpoints, "
-                "approved_by, compared_by, peer_protocol, product_version, last_seen_at) "
-                "VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, CURRENT_TIMESTAMP) RETURNING id",
+                "approved_by, compared_by, peer_protocol, product_version, api_only, last_seen_at) "
+                "VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP) RETURNING id",
                 pqxx::params{p.node_id, p.name, p.spki_sha256, keysJson(p.attest_public_keys),
                              encoding::to_hex_bytea(std::vector<uint8_t>(p.wrap_public_key.begin(),
                                                                          p.wrap_public_key.end())),
                              vh::peer::toJson(p.endpoints).dump(), p.approved_by, p.compared_by, p.peer_protocol,
-                             p.product_version});
+                             p.product_version, p.api_only});
             const auto id = res.one_field_ref().as<uint32_t>();
             recorded.store(true, std::memory_order_release);
             return peerFromRow(txn.exec(selectPeers("WHERE id = $1"), pqxx::params{id}).one_row_ref());

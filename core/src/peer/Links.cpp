@@ -28,6 +28,7 @@
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/TlsTransport.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 
@@ -171,7 +172,7 @@ namespace {
 // Waits for one answer (threads that may block: a pairing attempt, a rotation's announcement).
 std::optional<json> callAndWait(LinkService::Rpc& rpc, protocols::ws::Session& session, const std::string& command,
                                 json payload, const std::chrono::milliseconds timeout,
-                                const Transfers* transfers = nullptr) {
+                                const Transfers* transfers = nullptr, const std::function<bool()>& cancelled = {}) {
     auto promise = std::make_shared<std::promise<std::optional<json>>>();
     auto future = promise->get_future();
     const auto id = rpc.call(session, command, std::move(payload), timeout,
@@ -179,7 +180,8 @@ std::optional<json> callAndWait(LinkService::Rpc& rpc, protocols::ws::Session& s
     const auto deadline = SteadyClock::now() + timeout + std::chrono::seconds(1);
     while (future.wait_until(transfers ? std::min(deadline, SteadyClock::now() + std::chrono::milliseconds(100))
                                        : deadline) != std::future_status::ready) {
-        if (SteadyClock::now() < deadline && (!transfers || !transfers->stopping())) continue;
+        if (SteadyClock::now() < deadline && (!transfers || !transfers->stopping()) &&
+            (!cancelled || !cancelled())) continue;
         rpc.forget(id);
         return std::nullopt;
     }
@@ -197,6 +199,7 @@ struct LinkService::Connection {
     std::string dialed_by;  // the node id that dialled it
     std::optional<std::string> tls_group;  // the key exchange its TLS handshake negotiated
     std::time_t opened_wall{wallNow()};
+    SteadyClock::time_point opened{SteadyClock::now()};
     bool hello{false};
     bool closed{false};
     uint32_t peer_protocol{0};
@@ -209,6 +212,16 @@ struct LinkService::Connection {
     }
     [[nodiscard]] bool carriesPrices() const {
         return discovers() && std::ranges::find(peer_features, kFeaturePriceArtifact) != peer_features.end();
+    }
+    std::string introductionAddress;
+    std::vector<prices::Introduction> suggestions;
+    [[nodiscard]] bool introduces() const {
+        return coordinatesPrices() && std::ranges::find(peer_features, kFeatureIntroductions) != peer_features.end();
+    }
+    std::optional<prices::Scraper> scraper;
+    std::string verifiedDirectPublisher;  // successful consumer read on this very connection
+    [[nodiscard]] bool coordinatesPrices() const {
+        return carriesPrices() && std::ranges::find(peer_features, kFeaturePriceStandby) != peer_features.end();
     }
     std::optional<int64_t> rtt_ms{};
     int missed{0};
@@ -227,6 +240,7 @@ json toJson(const Health& h) {
             {"peer_protocol", opt(h.peer_protocol)},
             {"peer_version", opt(h.peer_version)},
             {"protocol_compatible", opt(h.protocol_compatible)},
+            {"introductions", h.introductions},
             {"features", h.connected ? json(h.features) : json(nullptr)},
             {"tls_group", opt(h.tls_group)},
             {"last_error", opt(h.last_error)},
@@ -243,7 +257,7 @@ json toJson(const LinkAttempt& a) {
             {"state", a.state},
             {"code", a.code ? json(*a.code) : json(nullptr)},
             {"peer", std::move(peer)},
-            {"peer_id", a.peer_id ? json(*a.peer_id) : json(nullptr)},
+            {"trust", a.trust}, {"peer_id", a.peer_id ? json(*a.peer_id) : json(nullptr)},
             {"expect_spki", a.expect_spki ? json(*a.expect_spki) : json(nullptr)},
             {"address", a.address.empty() ? json(nullptr) : json(a.address)},
             {"error", a.error.empty() ? json(nullptr) : json(a.error)},
@@ -389,8 +403,9 @@ void LinkService::tick() {
     std::vector<std::shared_ptr<Rpc>> rpcs;
     {
         std::scoped_lock lock(mutex_);
-        std::set<uint32_t> live;
+        std::set<uint32_t> live, lowTrust;
         for (const auto& row : rows_) {
+            if (row.api_only) lowTrust.insert(row.id);
             live.insert(row.id);
             auto& st = peers_[row.id];
             const bool connecting = std::ranges::any_of(connections_, [&](const auto& c) {
@@ -403,7 +418,8 @@ void LinkService::tick() {
         }
         for (const auto& c : connections_) {
             if (c->closed || !c->principal) continue;
-            if (!c->principal->pairing && !live.contains(c->principal->peer_id)) stale.push_back(c);
+            if (!c->principal->pairing && (!live.contains(c->principal->peer_id) ||
+                lowTrust.contains(c->principal->peer_id) != c->principal->api_only)) stale.push_back(c);
             else if (c->hello && !c->ping_in_flight && now - c->last_ping >= kPingInterval) toPing.push_back(c);
             rpcs.push_back(c->rpc);
         }
@@ -444,7 +460,7 @@ void LinkService::pollTestFetch() {
         std::vector<uint8_t> body;
         try {
             const auto row = db::query::peer::Peers::liveByNodeId(ask.at("peer_node").get<std::string>());
-            if (!row) throw std::runtime_error("no live link to that node");
+            if (!row || row->api_only) throw std::runtime_error("no full link to that node");
             const auto vault = vl::keykit::fromBase32(ask.at("vault_uid").get<std::string>());
             const auto object = vl::keykit::fromBase32(ask.at("object_uid").get<std::string>());
             if (!vault || !object) throw std::runtime_error("malformed uid");
@@ -549,6 +565,7 @@ void LinkService::dialPeer(const Record& row) {
             }
             auto principal = std::make_shared<Principal>();
             principal->peer_id = row.id;
+            principal->api_only = row.api_only;
             principal->node_id = row.node_id;
             principal->name = row.name;
             principal->spki = seen->spkiSha256;
@@ -636,6 +653,9 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
                 conn->peer_version = hello.value("product_version", "");
                 conn->peer_features = featuresFrom(hello);
                 conn->services.clear();
+                conn->scraper.reset();
+                conn->suggestions.clear();
+                conn->introductionAddress.clear();
             }
             try {
                 db::query::peer::Peers::recordHello(conn->principal->peer_id, conn->peer_protocol, conn->peer_version);
@@ -758,9 +778,9 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
     }
     if (loser) loser->session->closeAfterReply();
     // The write gate of the vaults this server holds as that server's copies (mirror::access): the link is up.
-    if (kept) vh::mirror::access::linkChanged(conn->principal->peer_id, true);
+    if (kept && !conn->principal->api_only) vh::mirror::access::linkChanged(conn->principal->peer_id, true);
     if (up) auditConnection(conn->principal->peer_id, conn->principal->node_id, true, conn->principal->address);
-    if (kept) {
+    if (kept && !conn->principal->api_only) {
         std::shared_ptr<const LinkUpObserver> observer;
         {
             std::scoped_lock lock(link_up_observer::mutex());
@@ -789,7 +809,7 @@ void LinkService::connectionClosed(const std::shared_ptr<Connection>& conn) {
             }
     }
     conn->rpc->failAll();
-    if (down) vh::mirror::access::linkChanged(conn->principal->peer_id, false);
+    if (down && !conn->principal->api_only) vh::mirror::access::linkChanged(conn->principal->peer_id, false);
     if (down) auditConnection(conn->principal->peer_id, conn->principal->node_id, false, conn->principal->address);
 }
 
@@ -819,16 +839,32 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
     conn->rpc->call(*conn->session, "peer.ping", json::object(), kPingTimeout, [this, weakConn, sent](std::optional<json> a) {
         const auto c = weakConn.lock();
         if (!c) return;
-        bool dead = false, touch = false;
+        bool dead = false, touch = false, discovered = false;
         {
             std::scoped_lock lock(mutex_);
             c->ping_in_flight = false;
             if (answeredOk(a)) {
                 c->missed = 0;
                 const auto data = a->find("data");
+                const bool empty = c->services.empty();
+                const auto previous = c->scraper;
                 c->services = c->discovers() && data != a->end()
                                   ? discovery::received(*data, config::Registry::servicePolicy(), sent)
                                   : discovery::Routes{};
+                c->scraper = c->coordinatesPrices() && data != a->end()
+                                 ? prices::scraper(*data, c->services, sent) : std::nullopt;
+                c->introductionAddress.clear();
+                c->suggestions.clear();
+                if (c->introduces() && data != a->end()) {
+                    if (c->scraper && data->contains("introduction_address") && data->at("introduction_address").is_string()) {
+                        const auto& address = data->at("introduction_address").get_ref<const std::string&>();
+                        if (prices::validIntroduction(address)) c->introductionAddress = address;
+                    }
+                    c->suggestions = prices::introductions(*data, c->services, sent);
+                }
+                discovered = (empty && !c->services.empty() && c->carriesPrices()) ||
+                             (c->scraper && (!previous || previous->publisher != c->scraper->publisher ||
+                                             previous->until <= sent));
                 c->rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - sent).count();
                 touch = SteadyClock::now() - c->last_touch >= kTouchEvery;
                 if (touch) c->last_touch = SteadyClock::now();
@@ -836,6 +872,7 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
                 dead = ++c->missed >= kMaxMissedPings;
             }
         }
+        if (discovered) storage::s3::pricing::notifyPriceRoutesChanged();
         if (touch) {
             try {
                 db::query::peer::Peers::touch(c->principal->peer_id);
@@ -863,7 +900,8 @@ json LinkService::ownHello() {
 std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
-            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact)};
+            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact),
+            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -920,6 +958,9 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
             conn->peer_version = version;
             conn->peer_features = featuresFrom(payload);
             conn->services.clear();
+            conn->scraper.reset();
+            conn->suggestions.clear();
+            conn->introductionAddress.clear();
         }
     }
     if (!conn) throw ops::Conflict("this connection is closing");
@@ -930,7 +971,24 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
     return ownHello();
 }
 
-json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const {
+std::vector<std::string> LinkService::preferredScrapers(const std::string& localPublisher) const {
+    std::vector<std::string> publishers;
+    const auto policy = config::Registry::servicePolicy();
+    if (!policy.discovery.accept_max_hops || !policy.pricing.enabled ||
+        policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return publishers;
+    const auto now = SteadyClock::now();
+    std::scoped_lock lock(mutex_);
+    for (const auto& [_, state] : peers_) {
+        const auto& conn = state.active;
+        if (conn && conn->coordinatesPrices() && conn->scraper &&
+            conn->verifiedDirectPublisher == conn->scraper->publisher &&
+            prices::outranks(*conn->scraper, localPublisher, startedAt_, now))
+            publishers.push_back(conn->scraper->publisher);
+    }
+    return publishers;
+}
+
+json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session, json& ping) const {
     if (!session || !session->peerPrincipal()) return nullptr;
     const auto recipient = session->peerPrincipal()->peer_id;
     const auto policy = config::Registry::servicePolicy();
@@ -942,12 +1000,116 @@ json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& ses
         !it->second.active->discovers()) return nullptr;
     if (!policy.discovery.max_hops || !policy.pricing.enabled ||
         policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return json::array();
-    for (const auto& [publisher, expires] : storage::s3::pricing::priceBundleOffers())
+    const auto offers = storage::s3::pricing::priceBundleOffers();
+    for (const auto& [publisher, expires] : offers)
         ad.local(publisher, std::chrono::duration_cast<std::chrono::seconds>(expires - now));
+    if (it->second.active->coordinatesPrices()) {
+        const auto bot = storage::s3::pricing::managedPriceBotStatus();
+        const auto own = storage::s3::pricing::nodePublisherTrust();
+        if (bot.state == "running" && bot.health_status == "ok" && bot.publish_error.empty() && own.usable() &&
+            !own.key_ids.empty() && offers.contains(own.key_ids.front()) && offers.at(own.key_ids.front()) > now)
+            ping["price_scraper"] = {{"publisher_id", own.key_ids.front()}, {"started_at", startedAt_}};
+    }
     // Split horizon: never announce a route back to the neighbor from which we learned it.
     for (const auto& [id, st] : peers_)
         if (id != recipient && st.active && st.active->discovers()) ad.relay(st.active->services);
-    return ad.services();
+    auto services = ad.services();
+    const auto& receiver = *it->second.active;
+    if (!receiver.introduces() || policy.discovery.max_hops < 2) return services;
+    if (ping.contains("price_scraper")) {
+        const auto row = std::ranges::find(rows_, recipient, &Record::id);
+        if (row != rows_.end() && row->introduction_address)
+            ping["introduction_address"] = *row->introduction_address;
+    }
+
+    // Only introduce two live scrapers. Match the exact two-hop service being announced here.
+    const auto at = SteadyClock::now();
+    if (receiver.missed || !receiver.scraper || receiver.scraper->until <= at) return services;
+    for (const auto& offer : services) {
+        if (offer.at("hops") != 2 || offer.at("publisher_id") == receiver.scraper->publisher) continue;
+        for (const auto& [id, st] : peers_) {
+            const auto& c = st.active;
+            if (id == recipient || !c || c->missed || !c->introduces() || !c->scraper || c->introductionAddress.empty() ||
+                offer.at("publisher_id") != c->scraper->publisher) continue;
+            const auto ttl = std::chrono::duration_cast<std::chrono::seconds>(c->scraper->until - at).count();
+            if (ttl < 1 || !std::ranges::any_of(c->services, [&](const auto& route) {
+                    return route.hops == 1 && route.max_hops >= 2 && route.publisher == c->scraper->publisher;
+                })) continue;
+            ping["price_introductions"].push_back({{"publisher_id", c->scraper->publisher},
+                                                   {"address", c->introductionAddress}, {"valid_for_seconds", ttl}});
+            break;
+        }
+    }
+    return services;
+}
+
+std::optional<bool> LinkService::acquirePrices(const prices::Selection& selection) {
+    using namespace std::chrono_literals;
+    const auto policy = config::Registry::servicePolicy();
+    if (!policy.discovery.accept_max_hops || selection.targets.empty() || policy.pricing != selection.store.config())
+        return std::nullopt;
+    const auto now = SteadyClock::now();
+    const auto deadline = now + 30s;
+    std::vector<prices::Path> paths;
+    std::map<uint32_t, std::shared_ptr<Connection>> connections;
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& [id, state] : peers_) {
+            const auto& c = state.active;
+            if (!c || !c->carriesPrices() || c->missed || c->services.empty()) continue;
+            connections.emplace(id, c);
+            for (const auto& route : c->services)
+                paths.push_back({id, route, std::chrono::duration_cast<std::chrono::seconds>(now - c->opened),
+                                 c->rtt_ms.value_or(INT64_MAX)});
+        }
+    }
+    bool attempted = false;
+    for (const auto& path : prices::rank(std::move(paths), selection, policy.discovery, now)) {
+        if (SteadyClock::now() >= deadline || transfers_.stopping() || selection.cancelled()) break;
+        const auto& conn = connections.at(path.peer);
+        const auto& route = path.route;
+        const auto live = [&] {
+            const auto current = config::Registry::servicePolicy();
+            if (current.pricing != policy.pricing || route.hops > current.discovery.accept_max_hops ||
+                transfers_.stopping() || selection.cancelled()) return false;
+            std::scoped_lock lock(mutex_);
+            const auto it = peers_.find(path.peer);
+            if (it == peers_.end() || it->second.active != conn || !conn->carriesPrices() || conn->missed) return false;
+            return std::ranges::any_of(conn->services, [&](const auto& offer) {
+                return offer.publisher == route.publisher && offer.hops == route.hops && offer.until > SteadyClock::now();
+            });
+        };
+        if (!live()) continue;
+        auto slot = transfers_.acquire(path.peer, TransferPriority::Background, SteadyClock::now());
+        if (!slot) continue;
+        attempted = true;
+        const auto until = std::min(deadline, SteadyClock::now() + 10s);
+        try {
+            const prices::Request request{route.publisher, 1, route.hops, 0};
+            const auto artifact = prices::fetch(selection.store, request, [&](json payload) -> json {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - SteadyClock::now());
+                if (left.count() <= 0 || !live()) return nullptr;
+                const auto answer = callAndWait(*conn->rpc, *conn->session, prices::kCommand, std::move(payload),
+                                                left, &transfers_, selection.cancelled);
+                return answeredOk(answer) ? dataOf(*answer) : json(nullptr);
+            });
+            if (artifact && live() && selection.store.acceptPeerCatalog(route.publisher, artifact->bytes, selection.targets)) {
+                if (route.hops == 1) {
+                    std::scoped_lock lock(mutex_);
+                    conn->verifiedDirectPublisher = route.publisher;
+                }
+                return true;
+            }
+        } catch (const std::exception&) {
+            // A malformed answer disables this path for the rest of this pass, never the next candidate.
+        }
+        if (route.hops == 1) {
+            std::scoped_lock lock(mutex_);
+            if (conn->verifiedDirectPublisher == route.publisher) conn->verifiedDirectPublisher.clear();
+        }
+    }
+    if (!attempted) return std::nullopt;
+    return false;
 }
 
 // One entry per independently trusted publisher. A cache hit still needs the same live route and budget.
@@ -1084,6 +1246,25 @@ Health LinkService::health(const uint32_t peerId) const {
         h.protocol_compatible = c.peer_protocol == kPeerProtocol;
         h.features = c.peer_features;
         h.tls_group = c.tls_group;
+        if (!c.missed && c.introduces() && !c.suggestions.empty()) {
+            const auto policy = config::Registry::servicePolicy();
+            const auto bot = storage::s3::pricing::managedPriceBotStatus();
+            const auto own = storage::s3::pricing::nodePublisherTrust();
+            const auto at = SteadyClock::now();
+            if (policy.discovery.accept_max_hops >= 2 && policy.pricing.enabled &&
+                policy.pricing.source_policy != config::PricingSourcePolicy::Undecided &&
+                bot.state == "running" && bot.health_status == "ok" && bot.publish_error.empty() &&
+                own.usable() && !own.key_ids.empty()) {
+                for (const auto& item : c.suggestions) {
+                    if (item.until <= at || item.publisher == own.key_ids.front()) continue;
+                    const bool direct = std::ranges::any_of(peers_, [&](const auto& entry) {
+                        const auto& link = entry.second.active;
+                        return link && link->scraper && link->scraper->publisher == item.publisher && link->scraper->until > at;
+                    });
+                    if (!direct) h.introductions.push_back(item.address);
+                }
+            }
+        }
     } else {
         h.next_attempt_at = st.next_attempt_wall;
     }
@@ -1108,6 +1289,7 @@ std::optional<LinkService::Answer> LinkService::request(const uint32_t peerId, c
             return std::nullopt;
         conn = it->second.active;
     }
+    if (conn->principal->api_only && !apiCommand(command)) return std::nullopt;
     const auto answer = callAndWait(*conn->rpc, *conn->session, command, std::move(payload), timeout);
     if (!answer) return std::nullopt;
     Answer out;
@@ -1129,6 +1311,7 @@ bool LinkService::notify(const uint32_t peerId, const std::string& command, json
             return false;
         conn = it->second.active;
     }
+    if (conn->principal->api_only && !apiCommand(command)) return false;
     (void)conn->rpc->call(*conn->session, command, std::move(payload), kRequestTimeout, [](std::optional<json>) {});
     return true;
 }
@@ -1171,7 +1354,7 @@ std::optional<json> LinkService::requestFrame(const uint32_t peerId, const std::
                                                  it->second.active->hello)
             conn = it->second.active;
     }
-    if (!conn) return std::nullopt;
+    if (!conn || (conn->principal->api_only && !apiCommand(command))) return std::nullopt;
     return callAndWait(*conn->rpc, *conn->session, command, std::move(payload), timeout);
 }
 
@@ -1218,12 +1401,15 @@ std::vector<uint32_t> LinkService::announceRotation(const vh::device::ServerIden
 // ---- pairing, the dialling side -------------------------------------------------------------------------------------
 
 std::string LinkService::startLink(const uint32_t ownerId, std::vector<Endpoint> endpoints,
-                                   std::optional<std::string> expectSpki, std::string comparedBy) {
+                                   std::optional<std::string> expectSpki, std::string comparedBy,
+                                   std::string trust, uint32_t upgradeId) {
     ensureIo();
     LinkAttempt a;
     a.id = dc::randomHex(8);
     a.owner_id = ownerId;
     a.expect_spki = std::move(expectSpki);
+    a.trust = std::move(trust);
+    a.upgrade_id = upgradeId;
     a.compared_by = comparedBy == "desktop" ? "desktop" : "person";
     a.created_at = a.updated_at = wallNow();
     {
@@ -1311,7 +1497,8 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
         dials_.fetch_add(1, std::memory_order_relaxed);
         protocols::ws::client::dial(
             *ioc_,
-            {.host = endpoint.host, .port = endpoint.port, .target = "/ws", .tls = tls,
+            {.host = endpoint.host, .port = endpoint.port,
+             .target = snapshot->upgrade_id ? "/ws/peer-upgrade" : "/ws", .tls = tls,
              .acceptCertificate = [seen, refusal, expect, own = identity->spkiHex()](X509* leaf) {
                  const auto key = dc::p256KeyOf(leaf);
                  if (!key) {
@@ -1378,13 +1565,15 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
     // 3. The request (card + commitment), B's card and nonce, then the reveal.
     const auto own = keys::localCard();
     const auto nonceA = dc::randomNonce();
-    const auto request = callAndWait(*rpc, *session, "peer.pair.request",
-                                     {{"card", toJson(own)},
-                                      {"commitment", dc::toHex(crypto::commitment(identity->spkiSha256(), nonceA))}},
-                                     kRequestTimeout);
+    json proposal{{"card", toJson(own)}, {"commitment", dc::toHex(crypto::commitment(identity->spkiSha256(), nonceA))}};
+    if (snapshot->trust != "full") proposal["trust"] = snapshot->trust;
+    const auto request = callAndWait(*rpc, *session, "peer.pair.request", std::move(proposal), kRequestTimeout);
     if (!answeredOk(request))
         return fail("failed", request ? errorText(*request) : "the other server did not answer peer.pair.request");
     const auto receipt = dataOf(*request);
+    // No nonce reveal to an older server that ignored an API-only request.
+    if (receipt.contains("trust") ? receipt.at("trust") != snapshot->trust : snapshot->trust != "full")
+        return fail("failed", "the other server did not confirm the selected trust level");
     Card theirs;
     try {
         theirs = cardFromJson(receipt.value("card", json::object()));
@@ -1395,7 +1584,12 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
     const auto requestId = receipt.value("request_id", "");
     if (!nonceB || requestId.empty()) return fail("failed", "the other server's answer is malformed");
     if (theirs.node_id == own.node_id) return fail("failed", "that server is this one (the same node id)");
-    if (db::query::peer::Peers::liveByNodeId(theirs.node_id))
+    const auto existing = db::query::peer::Peers::liveByNodeId(theirs.node_id);
+    if (snapshot->upgrade_id) {
+        if (!existing || !existing->api_only || existing->id != snapshot->upgrade_id ||
+            existing->spki_sha256 != principal->spki_hex)
+            return fail("failed", "the API link changed during pairing");
+    } else if (existing)
         return fail("failed", "that server is already linked here (unlink it first)");
     updateAttempt(id, [&](LinkAttempt& x) { x.peer_card = theirs; });
 
@@ -1436,7 +1630,7 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
         if (state == "denied") {
             audit::record({.action = "peer.link.denied", .outcome = audit::Outcome::Denied, .actor_id = ownerId,
                            .details = {{"node_id", theirs.node_id}, {"key", principal->spki_hex.substr(0, 16)},
-                                       {"side", "dialling"}}},
+                                       {"trust", snapshot->trust}, {"side", "dialling"}}},
                           fmt::format("[peer] server {} declined the link", theirs.node_id));
             return fail("denied", "the other server declined the link (or its owner picked another code)");
         }
@@ -1447,12 +1641,15 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
 
     // 6. Approved over there: this side's row, pinning the key the handshake saw.
     try {
-        const auto row = db::query::peer::Peers::insert({
+        const db::query::peer::NewPeer peer{
             .node_id = theirs.node_id, .name = theirs.name, .spki_sha256 = principal->spki_hex,
             .attest_public_keys = theirs.attest_public_keys, .wrap_public_key = theirs.wrap_public_key,
             .endpoints = endpoints, .approved_by = ownerId == 0 ? std::nullopt : std::optional<uint32_t>(ownerId),
             .compared_by = comparedBy, .peer_protocol = theirs.peer_protocol,
-            .product_version = theirs.product_version});
+            .product_version = theirs.product_version, .api_only = snapshot->trust == "api"};
+        const auto row = snapshot->upgrade_id ? db::query::peer::Peers::upgrade(snapshot->upgrade_id, peer)
+                                              : db::query::peer::Peers::insert(peer);
+        if (snapshot->upgrade_id) (void)disconnect(row.id, false);
         updateAttempt(id, [&](LinkAttempt& x) {
             x.state = "linked";
             x.peer_id = row.id;
@@ -1460,7 +1657,7 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
         audit::record({.action = "peer.link", .actor_id = ownerId,
                        .details = {{"peer", row.id}, {"node_id", row.node_id}, {"key", row.shortId()},
                                    {"compared_by", row.compared_by}, {"pinned", expect.has_value()},
-                                   {"side", "dialling"}}},
+                                   {"trust", snapshot->trust}, {"side", "dialling"}}},
                       fmt::format("[peer] linked server {} ('{}', key {}); the code was compared by {}", row.node_id,
                                   row.name, row.shortId(), row.compared_by == "desktop" ? "Desktop" : "a person"));
     } catch (const std::exception& e) {
