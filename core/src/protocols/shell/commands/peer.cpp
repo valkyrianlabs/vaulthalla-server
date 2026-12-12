@@ -57,10 +57,15 @@ std::string codes(const std::array<std::string, 3>& choices) {
                        vh::device::crypto::displayCode(choices[1]), vh::device::crypto::displayCode(choices[2]));
 }
 
+std::string trustLabel(const std::string& trust) {
+    if (trust == "api") return "API only - low trust (read-only prices)";
+    return trust == "upgrade" ? "Upgrade to full trust" : "Full trust";
+}
+
 std::string describeRequest(const vh::peer::PendingLink& r) {
     return fmt::format("Link request {} from server \"{}\" (node {}, Vaulthalla {}) at {}\n  key {}\n", r.request_id,
                        r.name, r.node_id, r.product_version.empty() ? "?" : r.product_version, r.source_ip,
-                       r.spki_sha256);
+                       r.spki_sha256) + "  " + trustLabel(r.trust) + "\n";
 }
 
 std::string healthText(const vh::peer::Health& h) {
@@ -86,7 +91,7 @@ nlohmann::json pendingJson(const peers::PendingLinks& list) {
     for (const auto& r : list.requests)
         requests.push_back({{"request_id", r.request_id}, {"node_id", r.node_id}, {"name", r.name},
                             {"product_version", r.product_version}, {"spki_sha256", r.spki_sha256},
-                            {"source_ip", r.source_ip}, {"code_choices", r.code_choices},
+                            {"trust", r.trust}, {"source_ip", r.source_ip}, {"code_choices", r.code_choices},
                             {"created_at", static_cast<int64_t>(r.created_at)},
                             {"expires_at", static_cast<int64_t>(r.expires_at)}});
     return {{"window", list.window ? nlohmann::json{{"expires_at", static_cast<int64_t>(list.window->expires_at)}}
@@ -167,7 +172,7 @@ CommandResult waitAndApprove(const CommandCall& call) {
                     peers::deny(call.user, r.request_id);
                     io.print("Denied.\n");
                 } else if (choice.kind == Choice::Kind::Approve) {
-                    const auto row = peers::approve(call.user, r.request_id, choice.code, std::nullopt);
+                    const auto row = peers::approve(call.user, r.request_id, choice.code, std::nullopt, r.trust);
                     return ok(fmt::format("Linked: \"{}\" (node {}, peer {}).\n", row.name, row.node_id, row.id));
                 } else {
                     io.print("Skipped; approve it later with `vh peer approve " + r.request_id + "`.\n");
@@ -217,6 +222,7 @@ CommandResult handleApprove(const CommandCall& call) {
     validatePositionals(call, resolveUsage({"peer", "approve"}));
     const auto& requestId = call.positionals.at(0);
     const auto fingerprint = optVal(call, "fingerprint");
+    auto trust = optVal(call, "trust");
     auto code = optVal(call, "code");
     if (!code) {
         if (!call.io) return invalid("peer approve: --code is required when not interactive");
@@ -234,9 +240,10 @@ CommandResult handleApprove(const CommandCall& call) {
         if (choice.kind == Choice::Kind::Skip) return invalid("peer approve: nothing approved");
         if (choice.kind == Choice::Kind::Deny)
             return runOp("peer approve", [&] { peers::deny(call.user, requestId); }, [] { return std::string("Denied.\n"); });
+        if (!trust) trust = it->trust;
         code = choice.code;
     }
-    return runOp("peer approve", [&] { return peers::approve(call.user, requestId, *code, fingerprint); },
+    return runOp("peer approve", [&] { return peers::approve(call.user, requestId, *code, fingerprint, trust.value_or("full")); },
                  [](const Record& r) { return fmt::format("Linked: \"{}\" (node {}, peer {}).\n", r.name, r.node_id, r.id); });
 }
 
@@ -251,6 +258,7 @@ std::string attemptText(const vh::peer::LinkAttempt& a) {
     if (a.peer_card)
         out += fmt::format("Server \"{}\" (node {}, Vaulthalla {}) at {}\n  key {}\n", a.peer_card->name,
                            a.peer_card->node_id, a.peer_card->product_version, a.address, a.peer_spki_sha256);
+    out += trustLabel(a.trust) + "\n";
     if (a.code) out += fmt::format("Code: {}  (pick it on the other server)\n", vh::device::crypto::displayCode(*a.code));
     return out;
 }
@@ -260,11 +268,18 @@ CommandResult handleLink(const CommandCall& call) {
     const bool json = hasFlag(call, "json");
     const auto port = config::Registry::get().device_server.port;
     const auto endpoint = vh::peer::parseAddress(call.positionals.at(0), port == 0 ? 36972 : port);
-    if (!endpoint) return invalid("peer link: '" + call.positionals.at(0) + "' is not host, host:port or [v6]:port");
+    const auto trust = optVal(call, "trust").value_or("full");
+    if (trust != "upgrade" && !endpoint) return invalid("peer link: '" + call.positionals.at(0) + "' is not host, host:port or [v6]:port");
     const auto fingerprint = optVal(call, "fingerprint");
     vh::peer::LinkAttempt a;
     try {
-        a = peers::linkStart(call.user, {*endpoint}, fingerprint);
+        if (trust == "upgrade") {
+            const auto row = peers::get(call.user, call.positionals.at(0)).record;
+            if (fingerprint && *fingerprint != row.spki_sha256) return invalid("peer link: pin mismatch");
+            a = peers::linkStart(call.user, row.endpoints, row.spki_sha256, trust);
+        } else {
+            a = peers::linkStart(call.user, {*endpoint}, fingerprint, trust);
+        }
         // Until there is a code to show (or it failed): a few seconds at most.
         for (int i = 0; i < 300 && !a.code && !a.finished(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -311,12 +326,18 @@ CommandResult handleList(const CommandCall& call) {
         }
         if (list.empty()) return std::string("No linked servers.\n");
         Table table({{.header = "#", .align = Align::Right}, {.header = "Name"}, {.header = "Node"}, {.header = "Key"},
-                     {.header = "Version"}, {.header = "Link"}});
+                     {.header = "Version"}, {.header = "Trust"}, {.header = "Link"}});
         for (const auto& l : list)
             table.add_row({std::to_string(l.record.id), l.record.name, l.record.node_id, l.record.shortId(),
-                           l.record.product_version,
+                           l.record.product_version, l.record.api_only ? "API only - low trust" : "Full trust",
                            l.record.revoked() ? "unlinked " + clock(*l.record.revoked_at) : healthText(l.health)});
-        return table.render();
+        auto out = table.render();
+        for (const auto& l : list)
+            for (const auto& address : l.health.introductions)
+                out += fmt::format("\nThis server trusts {}, which links to {}. Join the two circles to reduce scraping? "
+                                   "Verify the address and compare codes with the operator. Run vh peer link {} --trust api\n",
+                                   l.record.name, address, address);
+        return out;
     });
 }
 
@@ -332,11 +353,20 @@ CommandResult handleInfo(const CommandCall& call) {
         out += fmt::format("  version     {} (peer protocol {})\n  linked      {} (code compared by {})\n",
                            r.product_version.empty() ? "?" : r.product_version, r.peer_protocol, clock(r.linked_at),
                            r.compared_by);
-        out += fmt::format("  sharing     {}\n  link        {}\n", r.sharing,
+        out += fmt::format("  sharing     {}\n  link        {}\n", r.api_only ? "API only - low trust" : "Full trust / " + r.sharing,
                            r.revoked() ? "unlinked " + clock(*r.revoked_at) : healthText(l.health));
+        if (r.introduction_address) out += "  introduces  " + *r.introduction_address + "\n";
         for (const auto& e : r.endpoints) out += fmt::format("  endpoint    {} ({})\n", vh::peer::toString(e), e.kind);
         return out;
     });
+}
+
+CommandResult handleIntroduce(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"peer", "introduce"}));
+    const auto& address = call.positionals.at(1);
+    return runOp("peer introduce", [&] { return peers::introduce(call.user, call.positionals.at(0),
+                                                                 address == "off" ? "" : address); },
+                 [](const Record& r) { return "Introduction address: " + r.introduction_address.value_or("off") + "\n"; });
 }
 
 CommandResult handleRename(const CommandCall& call) {
@@ -426,6 +456,12 @@ CommandResult handlePeer(const CommandCall& call) {
     if (is("link")) return handleLink(subcall);
     if (is("list")) return handleList(subcall);
     if (is("info")) return handleInfo(subcall);
+    if (is("publisher-key")) {
+        validatePositionals(subcall, resolveUsage({"peer", "publisher-key"}));
+        return runOp("peer publisher-key", [&] { return peers::pricePublisherKey(subcall.user); },
+                     [](const std::string& pem) { return pem; });
+    }
+    if (is("introduce")) return handleIntroduce(subcall);
     if (is("rename")) return handleRename(subcall);
     if (is("unlink")) return handleUnlink(subcall);
     if (is("policy")) return handlePolicy(subcall);

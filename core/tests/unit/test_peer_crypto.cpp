@@ -393,7 +393,7 @@ std::shared_ptr<protocols::ws::Session> deviceSession(const std::string& scope, 
     return protocols::ws::Session::devicePrincipal(std::move(peer), detachedSuperAdmin(5301), [] {});
 }
 
-std::shared_ptr<protocols::ws::Session> peerSession(const bool pairing) {
+std::shared_ptr<protocols::ws::Session> peerSession(const bool pairing, const bool apiOnly = false) {
     auto p = std::make_shared<vh::peer::Principal>();
     p->peer_id = pairing ? 0 : 4;
     p->node_id = "00000000-0000-4000-8000-0000000000bb";
@@ -402,6 +402,7 @@ std::shared_ptr<protocols::ws::Session> peerSession(const bool pairing) {
     p->address = "10.0.0.3";
     p->inbound = true;
     p->pairing = pairing;
+    p->api_only = apiOnly;
     return protocols::ws::Session::peerForTesting(std::move(p));
 }
 
@@ -467,6 +468,15 @@ TEST(PeerRouting, ALinkedServerRunsThePeerWireSetAndNothingElse) {
     EXPECT_EQ(scope.channel(), auth::stepup::Channel::Agent);
 }
 
+TEST(PeerRouting, LowTrustIsClosedToEveryOtherCommand) {
+    const auto session = peerSession(false, true);
+    const std::set<std::string> allowed{"peer.hello", "peer.ping", "peer.endpoints", "peer.identity.rotate",
+                                        "peer.unlinked", "peer.prices.artifact", "meta.hello", "meta.contract.get"};
+    for (const auto& c : contract::ws::commands())
+        EXPECT_EQ(protocols::ws::Router::classifyCommand(c.command, *session),
+                  allowed.contains(c.command) ? Decision::Allow : Decision::Deny) << c.command;
+}
+
 TEST(PeerRouting, TheWireSetRunsOnALinkedServersSessionOnly) {
     const auto device = deviceSession("destructive", false);
     const auto web = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
@@ -488,7 +498,8 @@ TEST(PeerRouting, ScopedRelayedShareAndAgentCallersNeverManageLinks) {
     std::vector<std::string> management;
     for (const auto& c : contract::ws::commands())
         if (c.command.starts_with("peer.") && c.auth == "human") management.push_back(c.command);
-    ASSERT_EQ(management.size(), 15u) << "the twelve of the design and the three peer policy commands";
+    ASSERT_EQ(management.size(), 16u);
+    EXPECT_NE(std::ranges::find(management, std::string("peer.introduction.set")), management.end());
     EXPECT_EQ(std::ranges::find(management, std::string("peer.status")), management.end()) << "the switch is gone";
     // Device principals are registered with the session manager: each is closed at the end.
     const auto full = deviceSession("destructive", false);

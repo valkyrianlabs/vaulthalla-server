@@ -140,6 +140,7 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.link.cancel", &handler::Peers::linkCancel);
     r->registerPayload("peer.list", &handler::Peers::list);
     r->registerPayload("peer.get", &handler::Peers::get);
+    r->registerPayload("peer.introduction.set", &handler::Peers::introduce);
     r->registerPayload("peer.rename", &handler::Peers::rename);
     r->registerPayload("peer.unlink", &handler::Peers::unlink);
     r->registerPayload("peer.policy.get", &handler::PeerPolicy::get);

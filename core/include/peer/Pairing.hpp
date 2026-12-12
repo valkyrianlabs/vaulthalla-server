@@ -30,6 +30,8 @@ using PairingClock = vh::device::PairingClock;
 struct LinkRequestInput {
     Card card{};               // the dialling server's card (validated)
     crypto::Hash commitment{};
+    std::string trust{"full"};
+    uint32_t upgrade_id{};
 };
 
 struct LinkRequestReceipt {
@@ -37,6 +39,7 @@ struct LinkRequestReceipt {
     crypto::Hash nonce_b{};
     Card card{};               // this server's card, as bound into the code
     std::time_t expires_at{};
+    std::string trust{"full"};
 };
 
 // A confirmed request as the window's owner sees it: the real code only ever as one of three code_choices.
@@ -51,6 +54,7 @@ struct PendingLink {
     std::array<std::string, 3> code_choices{};
     std::time_t created_at{};
     std::time_t expires_at{};
+    std::string trust{"full"};
 };
 
 // An approval in progress (Approving until finish/abort).
@@ -60,6 +64,8 @@ struct LinkClaim {
     std::string spki_sha256{};
     Card card{};
     std::string source_ip{};
+    std::string trust{"full"};
+    uint32_t upgrade_id{};
 };
 
 struct LinkRequestStatus {
@@ -117,6 +123,8 @@ private:
         std::array<std::string, 3> choices{};
         vh::device::RequestState state{vh::device::RequestState::AwaitingConfirm};
         time_point created_at{}, expires_at{};
+        std::string trust{"full"};
+        uint32_t upgrade_id{};
     };
     struct Outcome {
         crypto::Hash spki{};

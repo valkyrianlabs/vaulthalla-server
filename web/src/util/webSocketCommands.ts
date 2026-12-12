@@ -1075,6 +1075,7 @@ export interface WebSocketCommandMap {
   'peer.link.cancel': WsContract['peer.link.cancel']
   'peer.list': WsContract['peer.list']
   'peer.get': WsContract['peer.get']
+  'peer.introduction.set': WsContract['peer.introduction.set']
   'peer.rename': WsContract['peer.rename']
   'peer.unlink': WsContract['peer.unlink']
   // A linked server's default vault role here (migration 162; no console page yet).

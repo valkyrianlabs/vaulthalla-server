@@ -62924,6 +62924,21 @@
               ]
             },
             {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -63001,6 +63016,15 @@
             },
             {
               "fields": [
+                {
+                  "description": "Short-lived device addresses suggested via this peer.",
+                  "items": "string",
+                  "name": "introductions",
+                  "required": false,
+                  "types": [
+                    "array"
+                  ]
+                },
                 {
                   "description": "Only after peer.hello answered, and only until the socket ends.",
                   "name": "connected",
@@ -63370,6 +63394,265 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "peer.introduction.set",
+      "confirmations": [],
+      "description": "Let this peer introduce this server's device address to its directly linked price scrapers. Send an empty address to withdraw permission. No server keys or names are forwarded.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Its row id, node id, name, key (64 hex) or 8+ hex digits of its key.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "prices.example.org:36972"
+            ]
+          },
+          "name": "address",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The pin.",
+              "name": "spki_sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "A key it announced and isn't using yet.",
+              "name": "next_spki_sha256",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "items": "string",
+              "name": "attest_public_keys",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "name": "wrap_public_key",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Last good first.",
+              "fields": [
+                {
+                  "description": "Host name or IP literal (IPv6 unbracketed).",
+                  "name": "host",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "name": "port",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "enum": [
+                    "loopback",
+                    "lan",
+                    "vpn",
+                    "wan",
+                    "passthrough",
+                    "manual"
+                  ],
+                  "name": "kind",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "endpoints",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "enum": [
+                "identities",
+                "full"
+              ],
+              "name": "sharing",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "approved_by",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "enum": [
+                "person",
+                "desktop"
+              ],
+              "name": "compared_by",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "peer_protocol",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "product_version",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "linked_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "last_seen_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "revoked_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "revoked",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "peer",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "peer.link.cancel",
       "confirmations": [],
       "description": "Stop a peer.link.start attempt that has not finished.",
@@ -63416,6 +63699,19 @@
             {
               "name": "link_id",
               "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+              "enum": [
+                "api",
+                "full",
+                "upgrade"
+              ],
+              "name": "trust",
+              "required": false,
               "types": [
                 "string"
               ]
@@ -63606,6 +63902,19 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+          "enum": [
+            "api",
+            "full",
+            "upgrade"
+          ],
+          "name": "trust",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
@@ -63635,6 +63944,19 @@
             {
               "name": "link_id",
               "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+              "enum": [
+                "api",
+                "full",
+                "upgrade"
+              ],
+              "name": "trust",
+              "required": false,
               "types": [
                 "string"
               ]
@@ -63814,6 +64136,19 @@
             {
               "name": "link_id",
               "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+              "enum": [
+                "api",
+                "full",
+                "upgrade"
+              ],
+              "name": "trust",
+              "required": false,
               "types": [
                 "string"
               ]
@@ -64081,6 +64416,21 @@
               ]
             },
             {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -64158,6 +64508,15 @@
             },
             {
               "fields": [
+                {
+                  "description": "Short-lived device addresses suggested via this peer.",
+                  "items": "string",
+                  "name": "introductions",
+                  "required": false,
+                  "types": [
+                    "array"
+                  ]
+                },
                 {
                   "description": "Only after peer.hello answered, and only until the socket ends.",
                   "name": "connected",
@@ -72494,6 +72853,19 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+          "enum": [
+            "api",
+            "full",
+            "upgrade"
+          ],
+          "name": "trust",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
@@ -72592,6 +72964,19 @@
           "required": true,
           "types": [
             "object"
+          ]
+        },
+        {
+          "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+          "enum": [
+            "api",
+            "full",
+            "upgrade"
+          ],
+          "name": "trust",
+          "required": false,
+          "types": [
+            "string"
           ]
         },
         {
@@ -72719,6 +73104,19 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+          "enum": [
+            "api",
+            "full",
+            "upgrade"
+          ],
+          "name": "trust",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
@@ -72839,6 +73237,21 @@
               "required": true,
               "types": [
                 "array"
+              ]
+            },
+            {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
               ]
             },
             {
@@ -73319,6 +73732,19 @@
               ]
             },
             {
+              "description": "api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.",
+              "enum": [
+                "api",
+                "full",
+                "upgrade"
+              ],
+              "name": "trust",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
               "items": "string",
               "name": "code_choices",
               "required": true,
@@ -73447,6 +73873,49 @@
           ],
           "items": "object",
           "name": "services",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Consent to introduce this address one hop farther.",
+          "name": "introduction_address",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "For two-hop offers only, never forwarded.",
+          "fields": [
+            {
+              "description": "64 lowercase hex digits (a SHA-256 value).",
+              "name": "publisher_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "maximum": 90,
+              "minimum": 1,
+              "name": "valid_for_seconds",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "price_introductions",
           "required": false,
           "types": [
             "array"
@@ -74213,6 +74682,21 @@
               ]
             },
             {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -74441,6 +74925,21 @@
               "required": true,
               "types": [
                 "array"
+              ]
+            },
+            {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
               ]
             },
             {
@@ -95485,5 +95984,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "b436ef5854aab71b6d38e5056344a3b6b23d0e659fff3df31db9f32a683efc21"
+  "ws_hash": "20185ca46b9d1c1523bc43f9356039ecbbe985b1602f2bc285192e6c9b1deeb0"
 }

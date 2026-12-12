@@ -12,6 +12,11 @@ namespace vh::contract::ws::detail {
 
 namespace {
 
+WsField pcTrust() {
+    return str("trust").oneOf({"api", "full", "upgrade"}).opt()
+        .desc("api for read-only prices, full for normal pairing (legacy default), upgrade for a pinned API link.");
+}
+
 WsField pcHex64(std::string name) { return str(std::move(name)).desc("64 lowercase hex digits (a SHA-256 value)."); }
 
 std::vector<std::string> pcPeerRefusals() {
@@ -47,7 +52,8 @@ WsField pcCardObject(std::string name) {
 }
 
 std::vector<WsField> pcHealthFields() {
-    return {boolean("connected").desc("Only after peer.hello answered, and only until the socket ends."),
+    return {strArray("introductions").opt().desc("Short-lived device addresses suggested via this peer."),
+            boolean("connected").desc("Only after peer.hello answered, and only until the socket ends."),
             integer("since").nullable(), str("dialed_by").oneOf({"this_server", "peer"}).nullable(),
             str("address").nullable(), integer("rtt_ms").nullable().desc("The last peer.ping's round trip."),
             integer("peer_protocol").nullable(), str("peer_version").nullable(),
@@ -65,6 +71,7 @@ std::vector<WsField> pcPeerFields(const bool withHealth) {
                            pcHex64("next_spki_sha256").nullable().desc("A key it announced and isn't using yet."),
                            strArray("attest_public_keys"), str("wrap_public_key"),
                            objectArray("endpoints", "", pcEndpointFields()).desc("Last good first."),
+                           boolean("api_only").opt(), str("introduction_address").opt().nullable(),
                            str("sharing").oneOf({"identities", "full"}), integer("approved_by").nullable(),
                            str("compared_by").oneOf({"person", "desktop"}), uinteger("peer_protocol"),
                            str("product_version"), uinteger("linked_at"), integer("last_seen_at").nullable(),
@@ -77,7 +84,7 @@ WsField pcPeerObject(const bool withHealth) { return object("peer", "", pcPeerFi
 
 WsField pcLinkObject() {
     return object("link", "",
-                  {str("link_id"),
+                  {str("link_id"), pcTrust(),
                    str("state").oneOf({"connecting", "awaiting_approval", "linked", "denied", "expired", "failed",
                                        "cancelled"}),
                    str("code").nullable().desc("Six digits, once both nonces are known: what this side shows."),
@@ -145,7 +152,7 @@ std::vector<WsCommandUsage> peerCommands() {
                      objectArray("requests", "",
                                  {str("request_id"), str("node_id"), str("name"), str("product_version"),
                                   uinteger("peer_protocol"), pcHex64("spki_sha256"), str("source_ip"),
-                                  strArray("code_choices"), uinteger("created_at"), uinteger("expires_at")}),
+                                  pcTrust(), strArray("code_choices"), uinteger("created_at"), uinteger("expires_at")}),
                      uinteger("server_time")},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -159,7 +166,7 @@ std::vector<WsCommandUsage> peerCommands() {
                        "closes the window. A device.trust step-up in the console; none on a full-access device's "
                        "session or `vh`.",
         .payload = {pcRequestIdField(), str("code").gen(gen::ref("peer.pairing_request", {"code"})).desc("Six digits."),
-                    pcHex64("expect_spki").opt().nullable()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
         .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -187,7 +194,7 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   str("kind").opt().nullable()})
                         .gen(gen::ref("peer.endpoint", {"endpoints"}))
                         .desc("1-32 of {host, port}, tried in order."),
-                    pcHex64("expect_spki").opt().nullable()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
         .response = {pcLinkObject()},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -229,6 +236,16 @@ std::vector<WsCommandUsage> peerCommands() {
         .description = "One linked server with its link's health.",
         .payload = {pcPeerRef()},
         .response = {pcPeerObject(true)},
+        .refusal_codes = pcPeerRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.introduction.set",
+        .description = "Let this peer introduce this server's device address to its directly linked price scrapers. "
+                       "Send an empty address to withdraw permission. No server keys or names are forwarded.",
+        .payload = {pcPeerRef(), str("address").gen(gen::constant("prices.example.org:36972"))},
+        .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -319,8 +336,8 @@ std::vector<WsCommandUsage> peerCommands() {
                        "window, conflict for a key or node already linked or a device's key.",
         .auth = "peer_pairing",
         .payload = {pcCardObject("card").gen(gen::ref("peer.card", {"card"})),
-                    pcHex64("commitment").gen(gen::ref("peer.pairing_request", {"commitment"}))},
-        .response = {str("request_id"), pcHex64("nonce_b"), pcCardObject("card"), uinteger("expires_at")},
+                    pcHex64("commitment").gen(gen::ref("peer.pairing_request", {"commitment"})), pcTrust()},
+        .response = {str("request_id"), pcHex64("nonce_b"), pcCardObject("card"), pcTrust(), uinteger("expires_at")},
         .refusal_codes = [] {
             auto r = pcWireRefusals();
             for (const auto* c : {"no_pairing_window", "rate_limited", "device_unknown", "peer_forbidden"}) r.emplace_back(c);
@@ -390,6 +407,10 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   uinteger("valid_for_seconds").min(1).max(120)})
                          .opt().desc("With service_discovery, up to 32 reachability hints replacing the previous list. "
                                      "Hops include the receiving link. No publisher trust or access is granted."),
+                     str("introduction_address").opt().desc("Consent to introduce this address one hop farther."),
+                     objectArray("price_introductions", "", {pcHex64("publisher_id"), str("address"),
+                                                              uinteger("valid_for_seconds").min(1).max(90)})
+                         .opt().desc("For two-hop offers only, never forwarded."),
                      object("price_scraper", "", {pcHex64("publisher_id"), integer("started_at")})
                          .opt().desc("Direct healthy scraper and server start time in Unix seconds, with price_standby.")},
         .refusal_codes = pcWireRefusals(),

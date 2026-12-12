@@ -90,7 +90,7 @@ json Peers::pairingPending(const std::shared_ptr<Session>& session) {
         requests.push_back({{"request_id", r.request_id}, {"node_id", r.node_id}, {"name", r.name},
                             {"product_version", r.product_version}, {"peer_protocol", r.peer_protocol},
                             {"spki_sha256", r.spki_sha256}, {"source_ip", r.source_ip},
-                            {"code_choices", r.code_choices}, {"created_at", static_cast<int64_t>(r.created_at)},
+                            {"trust", r.trust}, {"code_choices", r.code_choices}, {"created_at", static_cast<int64_t>(r.created_at)},
                             {"expires_at", static_cast<int64_t>(r.expires_at)}});
     return {{"window", list.window ? peerWindowJson(*list.window) : json(nullptr)}, {"requests", std::move(requests)},
             {"server_time", peerServerTime()}};
@@ -98,7 +98,7 @@ json Peers::pairingPending(const std::shared_ptr<Session>& session) {
 
 json Peers::pairingApprove(const json& payload, const std::shared_ptr<Session>& session) {
     const auto row = peers::approve(peerActorOf(session), peerRequiredText(payload, "request_id"), peerRequiredText(payload, "code"),
-                                    peerOptionalText(payload, "expect_spki"));
+                                    peerOptionalText(payload, "expect_spki"), payload.value("trust", "full"));
     return {{"peer", row}};
 }
 
@@ -110,7 +110,8 @@ json Peers::pairingDeny(const json& payload, const std::shared_ptr<Session>& ses
 json Peers::linkStart(const json& payload, const std::shared_ptr<Session>& session) {
     if (!payload.is_object() || !payload.contains("endpoints")) throw ops::Invalid("endpoints is required");
     const auto endpoints = vh::peer::endpointsFromJson(payload.at("endpoints"));
-    return {{"link", vh::peer::toJson(peers::linkStart(peerActorOf(session), endpoints, peerOptionalText(payload, "expect_spki")))}};
+    return {{"link", vh::peer::toJson(peers::linkStart(peerActorOf(session), endpoints, peerOptionalText(payload, "expect_spki"),
+                                                       payload.value("trust", "full")))}};
 }
 
 json Peers::linkStatus(const json& payload, const std::shared_ptr<Session>& session) {
@@ -132,6 +133,11 @@ json Peers::get(const json& payload, const std::shared_ptr<Session>& session) {
     return {{"peer", peerLinkedJson(peers::get(peerActorOf(session), peerRequiredText(payload, "peer")))}};
 }
 
+json Peers::introduce(const json& payload, const std::shared_ptr<Session>& session) {
+    return {{"peer", peers::introduce(peerActorOf(session), peerRequiredText(payload, "peer"),
+                                      peerRequiredText(payload, "address"))}};
+}
+
 json Peers::rename(const json& payload, const std::shared_ptr<Session>& session) {
     return {{"peer", peers::rename(peerActorOf(session), peerRequiredText(payload, "peer"), peerRequiredText(payload, "name"))}};
 }
@@ -142,7 +148,7 @@ json Peers::unlink(const json& payload, const std::shared_ptr<Session>& session)
 
 json Peers::pairRequest(const json& payload, const std::shared_ptr<Session>& session) {
     const auto receipt = peers::pairRequest(peerConnectionOf(session), payload);
-    return {{"request_id", receipt.request_id}, {"nonce_b", dc::toHex(receipt.nonce_b)},
+    return {{"request_id", receipt.request_id}, {"nonce_b", dc::toHex(receipt.nonce_b)}, {"trust", receipt.trust},
             {"card", vh::peer::toJson(receipt.card)}, {"expires_at", static_cast<int64_t>(receipt.expires_at)}};
 }
 

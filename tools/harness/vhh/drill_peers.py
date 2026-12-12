@@ -8,7 +8,8 @@ or a mirror, and a config.yaml that still carries the removed `peers: {experimen
 Then:
 
   1. trust on first use: B opens a window (`vh peer pair`), A dials it (`vh peer link`) and shows a code; B is offered
-     three codes, a wrong pick denies the request; then the right one links both sides, and the link comes up;
+     three codes, a wrong pick denies the request. An API-only pairing denies vault grants, then a fresh pinned
+     handshake upgrades the same two rows before the vault tests;
   2. the link survives B restarting (killed), then A restarting: it is dialled again and comes back by itself;
   3. A unlinks: B is told and revokes its side too; neither dials or accepts the other again;
   4. the brokered path (expect_spki): A refuses a listener whose key is not the expected one, B refuses a request whose
@@ -1533,17 +1534,37 @@ def run(build: Path, *, keep: bool = False, out: Path | None = None) -> tuple[bo
         report.check("1: a wrong pick denies the request", cp.returncode != 0, (cp.stdout + cp.stderr)[-300:])
         time.sleep(4)  # A's attempt polls peer.pair.status every 2 s and ends on the denial
         report.check("1: neither side is linked after the wrong code", not _live(a, node_b) and not _peers(b))
-        # Again, with the right code.
+        # Exercise the restricted link before the rest of the drill depends on full trust.
         _window(b)
-        code, att, text = _link(a, addr_b)
-        if not report.check("1: A asks again", code == 0 and att.get("code"), text[-300:]):
-            raise DrillError("the second link attempt failed to start")
-        req = _wait("B's pending request", lambda: _pending(b))[0]
-        cp = b.vh("peer", "approve", req["request_id"], "--code", att["code"], check=False)
-        report.check("1: B approves with the code A shows", cp.returncode == 0, (cp.stdout + cp.stderr)[-300:])
+        code, att, _ = _json(a, "peer", "link", addr_b, "--trust", "api")
+        if code or not att.get("code") or att.get("trust") != "api":
+            raise DrillError("the API-only link attempt failed to start")
+        req = _wait("B's API-only request", lambda: _pending(b))[0]
         node_a = req["node_id"]
-        pa = _wait("the link up on A", lambda: _connected(a, node_b))
-        pb = _wait("the link up on B", lambda: _connected(b, node_a))
+        mismatch = b.vh("peer", "approve", req["request_id"], "--code", att["code"], check=False)
+        report.check("1: neither side can silently select full trust", req.get("trust") == "api" and mismatch.returncode != 0)
+        b.vh("peer", "approve", req["request_id"], "--code", att["code"], "--trust", "api")
+        low_a = _wait("API link up on A", lambda: _connected(a, node_b))
+        low_b = _wait("API link up on B", lambda: _connected(b, node_a))
+        denied = a.vh("peer", "policy", "set", node_b, "reader", check=False)
+        report.check("1: both API links up, vault role refused",
+                     low_a["api_only"] and low_b["api_only"] and denied.returncode != 0
+                     and "API-only" in (denied.stdout + denied.stderr))
+        _window(b)
+        code, att, _ = _json(a, "peer", "link", str(low_a["id"]), "--trust", "upgrade")
+        if code or not att.get("code") or att.get("expect_spki") != spki_b:
+            raise DrillError("the pinned upgrade failed to start")
+        req = _wait("B's upgrade request", lambda: _pending(b))[0]
+        report.check("1: B sees a fresh upgrade request", req.get("trust") == "upgrade" and att["code"] in req["code_choices"])
+        b.vh("peer", "approve", req["request_id"], "--code", att["code"], "--trust", "upgrade")
+
+        def upgraded(node, other):
+            row = _connected(node, other)
+            return row if row and not row["api_only"] else None
+
+        pa = _wait("full link up on A", lambda: upgraded(a, node_b))
+        pb = _wait("full link up on B", lambda: upgraded(b, node_a))
+        report.check("1: upgrade preserves both peer rows", pa["id"] == low_a["id"] and pb["id"] == low_b["id"])
         report.check("1: A pins B's key, B pins A's; compared by a person on both",
                      pa["spki_sha256"] == spki_b and pb["spki_sha256"] == spki_a and pa["compared_by"] == "person"
                      and pb["compared_by"] == "person", json.dumps({"a": pa, "b": pb})[:600])

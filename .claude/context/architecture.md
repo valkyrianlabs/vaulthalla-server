@@ -544,13 +544,13 @@ the starter, background contents and detach copies, so a server that links nothi
   vector is `core/test-assets/peer/pairing-vectors.json` (`tools/dev/peer_pairing_vectors.py --check`). The window's
   side: `peer.pairing.open|close|pending|approve {expect_spki?}|deny`; the dialling side: `peer.link.start {endpoints,
   expect_spki?}` (a thread per attempt in `LinkService::runAttempt`: dial, request, confirm, code, poll status, write
-  its row on approval), `peer.link.status|cancel`. `vh peer pair|pending|approve|deny|link|list|info|rename|unlink`;
+  its row on approval), `peer.link.status|cancel`. `vh peer pair|pending|approve|deny|link|list|info|rename|introduce|publisher-key|unlink`;
   the console's Linked servers page drives the same commands. `compared_by` records who compared the code, from the
   channel of the call that made the link on that side (`peer.pairing.approve` accepting, `peer.link.start` dialling,
   carried on the `LinkAttempt`): `desktop` over a full-access device session, `person` from the console or the host
   socket; whether a key was pinned (`expect_spki`) is only in the `peer.link` audit details as `pinned`.
-- **Who may** (`ops::peers`): super admins only; Host free; Web with device.trust on peer.pairing.approve and
-  peer.link.start (`stepup::requireForServerLink`); a full-access direct device on RBAC alone (audited
+- **Who may** (`ops::peers`): super admins only; Host free; Web with device.trust on peer.pairing.approve,
+  peer.link.start and enabling peer.introduction.set (`stepup::requireForServerLink`); a full-access direct device on RBAC alone (audited
   auth.stepup.grant method device_session, recovery cooldown still applies); Agent (MCP, `vh mcp`, scoped devices,
   peer sessions) and relayed devices `peer_forbidden`; the router's scoped-device forbidden list has `peer.`; the MCP
   catalog excludes `{"peer"}`.
@@ -561,6 +561,11 @@ the starter, background contents and detach copies, so a server that links nothi
   one from the same dialler replaces the older); peer.ping every 30 s from both ends, three misses close it; health
   (`peer.list` `health`: connected, since, dialed_by, address, rtt_ms, peer_version, protocol_compatible, last_error,
   next_attempt_at). Unlink revokes the row, sends peer.unlinked and closes; the receiver revokes its row too.
+- **Link permissions** (#556, migration 199): `trust` on the pairing exchange, approval and attempt is
+  `full` (default), `api` or `upgrade`. API-only peers get link housekeeping and public prices only.
+  `/ws/peer-upgrade` repeats pairing against the live pin with a fresh code. `peer.introduction.set` opts
+  a device address into one intermediary's `price_introductions` ping hints for active direct scrapers.
+  No automatic dial, trust or server identity travels with a suggestion. See `design/peers/discovery.md`.
 - **Service discovery** (#556, `design/peers/discovery.md`): compatible links with `service_discovery` in hello
   exchange volatile `prices` hints in ping replies. `peer::discovery` limits reach and acceptance independently
   (`discovery.max_hops`, `discovery.accept_max_hops`, both 3). `PriceCatalogService` checks available signed
@@ -2547,7 +2552,7 @@ stage "Copy And Delete")
   `price_catalog_publisher` (`test_` in test mode), loaded (never created) at service start; an existing unreadable
   one is reported (`refused: key`), never replaced; PKCS#8 PEM written whole into a pipe closed before fork. Trust:
   `setNodePublisherTrust` → `PriceCatalogStoreDeps::own` (origin `independent`; `sharedPriceCatalog()` rebuilds when the
-  key id changes). Each new `current` release is read (`readPublishedBundle`, 16 MiB) and handed to
+  key id changes). A super admin can read the loaded public PEM with `vh peer publisher-key`. Each new `current` release is read (`readPublishedBundle`, 16 MiB) and handed to
   `PriceCatalogStore::acceptOwnCatalog` (verified under `own` only, rollback refused, `writePriceCatalogCache`, source
   `price-bot`), once per release. Cloud fallback: `acquisitionBlockedLocked` blocks the hosted fetch while an authorized
   independent catalog is unexpired and `!managedPriceBotFailing` (standby counts as healthy, otherwise failing = not running/starting, or health

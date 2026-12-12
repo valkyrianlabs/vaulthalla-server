@@ -28,6 +28,16 @@ struct Scraper {
 [[nodiscard]] bool outranks(const Scraper& candidate, const std::string& localPublisher, int64_t localStarted,
                              discovery::Clock::time_point now);
 
+struct Introduction {
+    std::string publisher;
+    std::string address;
+    discovery::Clock::time_point until;
+};
+
+[[nodiscard]] bool validIntroduction(const std::string& address);
+[[nodiscard]] std::vector<Introduction> introductions(const nlohmann::json& ping, const discovery::Routes& offers,
+                                                       discovery::Clock::time_point sent);
+
 struct Selection {
     Store& store;
     std::span<const storage::s3::pricing::PriceProfileTarget> targets;

@@ -39,6 +39,7 @@ Authorization authorize(const crypto::PublicKey& key, const std::string& address
             return out;
         auto principal = std::make_shared<vh::peer::Principal>();
         principal->peer_id = linked->id;
+        principal->api_only = linked->api_only;
         principal->node_id = linked->node_id;
         principal->name = linked->name;
         principal->spki = peer->spki;

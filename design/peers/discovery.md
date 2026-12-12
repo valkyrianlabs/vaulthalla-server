@@ -139,3 +139,48 @@ The supervisor checks every two seconds. The hint expires at the earlier of the 
 normal supervisor starts the local bot if still needed. The existing process lock and child reaping prevent
 overlap on one node. During startup, partitions or asymmetric trust, independent groups can scrape in parallel.
 This scheduling preference provides no distributed lock and grants no publisher or server permissions.
+
+## Introductions and their threat model
+
+Discovery alone never publishes a device address. A super admin can opt in per direct link with
+`peer.introduction.set {peer, address}`. A nonempty host and port require device.trust in the console.
+An empty string withdraws the opt-in. Migration 199 stores it on that link. A fresh link starts with
+no permission. The link service reloads rows on change and at least every ten seconds.
+
+With `price_introductions` negotiated, K may include `introduction_address` alongside its own direct
+scraper hint to Z. Z may introduce K to a second direct scraper X by including `price_introductions`
+in X's ping response. Each entry carries the address, the existing price offer's publisher id and
+a remaining duration of at most 90 seconds. Z needs a matching two-hop advertisement and a live
+scraper at each end. A received introduction cannot itself be relayed. The ordinary discovery
+limits, split horizon and offer cap apply. The recipient discards extra fields, malformed addresses
+and unmatched hints. A successful ping replaces the list and disconnect drops it. A link to a
+direct scraper with that publisher suppresses the suggestion. The console also coalesces addresses.
+
+X learns that Z reports a direct link to a scraper reachable at this address. Z can lie about the
+relationship, keep or redistribute the address, omit a suggestion or suggest an unrelated host.
+The price offer already identifies the signer. The introduction contains no server key, node id,
+server name, pairing credential, provider list or route. Reviewing a suggestion does no DNS lookup,
+opens no listener and makes no connection. X must verify the address before dialing and compare the
+code and requested trust with K over a channel independent of Z. Only K can open K's pairing window.
+Two active scrapers are an opportunity. A suggestion makes no claim that their coverage or trust agrees.
+
+## Pairing and upgrade
+
+The normal pairing request and receipt carry `trust`. Omitting it means the existing full pairing.
+The dialler requires an exact echo for `api` and `upgrade` before revealing its nonce. The accepting
+operator must approve the pending request with the same mode. Console step-up targets include that
+choice. TLS protects these messages. The existing number comparison covers both keys, cards and
+nonces as before. No intermediary participates in this handshake.
+
+The durable `peer.api_only` flag defaults to false for existing rows. A low-trust session allows
+protocol discovery, hello, heartbeat, endpoint updates, signed pin rotation, unlink and price reads.
+The endpoints exchanged after pairing are visible to the new direct peer. The router, outbound RPC
+calls, sealed and opaque HTTP lanes, local role grants and mirror operations enforce the restriction.
+No identity sharing, vault key delivery or object access follows from the card exchange.
+
+To upgrade, the dialler pins the live API row's existing key. The listener accepts `/ws/peer-upgrade`
+only for a live API pin and permits only the pairing exchange and protocol handshake. A fresh window,
+card, code and approval are required. Each update checks the same live row, node id, key and API flag.
+Old sessions keep their original capabilities until closed. Reconnection reloads the row. The two
+databases commit separately, as with first pairing. If the final answer is lost, one side may still
+show API only. That side continues to deny sharing. Unlink and pair again before granting access.

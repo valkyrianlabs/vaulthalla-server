@@ -24,6 +24,7 @@ struct Peers {
     static json linkCancel(const json& payload, const std::shared_ptr<Session>& session);
     static json list(const json& payload, const std::shared_ptr<Session>& session);
     static json get(const json& payload, const std::shared_ptr<Session>& session);
+    static json introduce(const json& payload, const std::shared_ptr<Session>& session);
     static json rename(const json& payload, const std::shared_ptr<Session>& session);
     static json unlink(const json& payload, const std::shared_ptr<Session>& session);
     // The dialling server's side of pairing (pairing-only connections).

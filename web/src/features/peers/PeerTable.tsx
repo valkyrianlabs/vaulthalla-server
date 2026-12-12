@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import { useWsMutation } from '@/lib/query'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { DataTable, type Column } from '@/components/ui/DataTable'
+import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Checkbox } from '@/components/ui/Choice'
 import { IconButton } from '@/components/ui/IconButton'
@@ -14,6 +15,9 @@ import { notify } from '@/components/ui/Toast'
 import { BanIcon, PenIcon } from '@/components/ui/icons'
 import { COMPARED_BY, PEERS_COPY } from '@/features/peers/copy'
 import {
+  hostPort,
+  scraperSuggestions,
+  type LinkTarget,
   PEER_READS,
   byStatus,
   groupHex,
@@ -27,6 +31,8 @@ import {
 import { CopyButton, PeerError } from '@/features/peers/parts'
 
 // Mounted only while renaming (Radix Dialog stays out of the route's first load).
+const LinkDialog = dynamic(() => import('@/features/peers/LinkServerDialog'), { ssr: false })
+const IntroductionDialog = dynamic(() => import('@/features/peers/IntroductionDialog'), { ssr: false })
 const RenamePeerDialog = dynamic(() => import('@/features/peers/RenamePeerDialog'), { ssr: false })
 
 const when = (unix: number) => formatRelative(unix)
@@ -52,6 +58,10 @@ const Health = ({ peer }: { peer: LinkedPeer }) => {
 // The linked servers (peer.list {all: true}): name, node id, key, how the code was compared, when it was linked and the
 // link's live health; rename and unlink. Unlinked rows stay listed behind a switch, as `vh peer list --all` shows them.
 export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.ReactNode }) => {
+  const [initial, setInitial] = useState<LinkTarget | null>(null)
+  const [introducing, setIntroducing] = useState<LinkedPeer | null>(null)
+  const [dismissed, setDismissed] = useState<string[]>([])
+  const suggestions = scraperSuggestions(peers).filter(item => !dismissed.includes(item.address))
   const [showUnlinked, setShowUnlinked] = useState(false)
   const [renaming, setRenaming] = useState<LinkedPeer | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -83,10 +93,27 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
       header: 'Name',
       sortValue: p => p.name.toLowerCase(),
       cell: p => (
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-fg" data-testid="peer-name">
+        <span className="flex max-w-24 min-w-0 flex-col items-start gap-1 py-2 sm:max-w-52">
+          <span className="max-w-full truncate font-medium text-fg" data-testid="peer-name">
             {peerLabel(p)}
           </span>
+          {!p.revoked && (
+            <>
+              <Badge tone={p.api_only ? 'info' : 'neutral'} className="h-5 px-2 text-[11px]">
+                {p.api_only ? <>API only<span className="hidden sm:inline"> – low trust</span></> : 'Full trust'}
+              </Badge>
+              <span className="flex flex-col items-start gap-0.5 sm:flex-row sm:gap-2">
+                {p.api_only && (
+                  <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setInitial({ upgrade: p, address: p.endpoints[0] ? hostPort(p.endpoints[0]) : '' })}>
+                    Upgrade
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setIntroducing(p)}>
+                  {p.introduction_address ? 'Introductions on' : 'Introductions'}
+                </Button>
+              </span>
+            </>
+          )}
           {p.revoked ? (
             <Badge tone="neutral" className="h-5 px-2 text-[11px]" title={p.revoked_at ? `Unlinked ${formatDateTime(p.revoked_at)}` : undefined}>
               Unlinked
@@ -97,6 +124,8 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
     },
     {
       key: 'health',
+      className: 'px-1 py-2 sm:px-4',
+      headerClassName: 'px-1 sm:px-4',
       header: 'Link',
       sortValue: p => (p.revoked ? 2 : p.health.connected ? 0 : 1),
       cell: p => <Health peer={p} />,
@@ -155,6 +184,20 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
   return (
     <>
       <PeerError error={error} fallback={PEERS_COPY.unlinkFailed} className="mb-3" />
+      {suggestions.slice(0, 3).map(({ via, address }) => (
+        <section key={address} className="mb-4 space-y-2 rounded-card border border-line bg-surface-1 p-4 text-sm">
+          <h3 className="font-semibold">Reduce duplicate price scraping?</h3>
+          <p className="break-words">
+            This server trusts <strong>{peerLabel(via)}</strong>, which reports a link to <code>{address}</code>.
+            Both ends run price scrapers. An API-only link could let one pause if the other supplies trusted prices for all its providers.
+          </p>
+          <p className="text-fg-muted">Verify the address with the other operator and compare pairing codes. Verify the publisher separately using <code>vh peer publisher-key</code> on the supplying server.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" onClick={() => setInitial({ address })}>Review low-trust link</Button>
+            <Button size="sm" variant="ghost" onClick={() => setDismissed(prev => [...prev, address])}>Dismiss</Button>
+          </div>
+        </section>
+      ))}
       <DataTable
         rows={rows}
         columns={columns}
@@ -189,6 +232,8 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
           )
         }
       />
+      {initial && <LinkDialog open initial={initial} onOpenChange={open => !open && setInitial(null)} />}
+      {introducing && <IntroductionDialog peer={introducing} close={() => setIntroducing(null)} />}
       {renaming ? <RenamePeerDialog peer={renaming} open onOpenChange={open => !open && setRenaming(null)} /> : null}
     </>
   )

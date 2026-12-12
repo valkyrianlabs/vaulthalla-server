@@ -175,3 +175,24 @@ export const refusalText = (error: { message?: string; code?: string } | null | 
   const message = error?.message?.trim() || fallback
   return error?.code ? { message, code: error.code } : { message, code: null }
 }
+
+export const trustLabel = (trust?: string) =>
+  trust === 'api' ? 'API only – low trust' : trust === 'upgrade' ? 'Upgrade to full trust' : 'Full trust'
+
+export type LinkTarget = { address: string; upgrade?: LinkedPeer }
+
+// The relay can suggest an address, never a pin. Avoid duplicates across mutual neighbors and live links.
+export const scraperSuggestions = (peers: LinkedPeer[]) => {
+  const live = peers.filter(peer => !peer.revoked)
+  const seen = new Set(live.flatMap(peer => peer.endpoints.map(e => hostPort(e).toLowerCase())))
+  const result: { via: LinkedPeer; address: string }[] = []
+  for (const via of live) {
+    if (!via.health.connected) continue
+    for (const address of via.health.introductions ?? []) {
+      if (seen.has(address.toLowerCase())) continue
+      seen.add(address.toLowerCase())
+      result.push({ via, address })
+    }
+  }
+  return result
+}
