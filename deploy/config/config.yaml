@@ -165,6 +165,13 @@ sync:
     experimental: false                   # Replicated vaults (vh vault join/leave/replica remove): experimental
 
 
+# Read-only service discovery on existing server links. Each limit is inclusive, 0..16.
+# A direct neighbor is one hop. Zero stops sending or accepting respectively.
+# A route never authorizes a publisher or grants access to another server.
+discovery:
+  max_hops: 3          # Furthest recipient of a local or relayed announcement, counted from its source
+  accept_max_hops: 3   # Longest route this node accepts. Use 1 for direct neighbors only.
+
 # === 💸 PRICING ESTIMATES ===
 # S3/R2/B2 cost estimates are computed locally from a signed price catalog. They are public list prices, not your
 # invoice. Price budgets are opt-in (vh pricing budget ...); choosing a pricing source enables none of them.

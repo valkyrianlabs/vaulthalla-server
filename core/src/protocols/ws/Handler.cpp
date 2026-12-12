@@ -150,6 +150,7 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.pair.status", &handler::Peers::pairStatus);
     r->registerPayload("peer.hello", &handler::Peers::hello);
     r->registerSessionOnlyHandler("peer.ping", &handler::Peers::ping);
+    r->registerHandler("peer.prices.artifact", &handler::Peers::priceArtifact);
     r->registerPayload("peer.endpoints", &handler::Peers::endpoints);
     r->registerPayload("peer.identity.rotate", &handler::Peers::identityRotate);
     r->registerSessionOnlyHandler("peer.unlinked", &handler::Peers::unlinked);

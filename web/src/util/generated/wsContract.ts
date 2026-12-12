@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c049558fd813f7d0eec4bfaceefbd2e325cae2ec0bf2741b64a9ced89b4f10a5'
+export const WS_CONTRACT_HASH = '466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'e1099f9ca43cd5e72717c0921bc3db1726a135fd1e5a359956a251dfdf851a75'
+export const WS_MODELS_HASH = 'd304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -718,6 +718,10 @@ export interface WsModels {
     max_connections: number
     advertise?: WsModels['DeviceAdvertiseConfig']
   }
+  /**
+   * Read-only service discovery on existing server links. One link is one hop.
+   */
+  'DiscoveryConfig': { max_hops: number; accept_max_hops: number }
   /**
    * email.*: the outbound email provider (Config.cpp to_json(EmailConfig)).
    */
@@ -2457,6 +2461,7 @@ export interface WsModels {
     database: WsModels['DatabaseConfig']
     auth: WsModels['AuthConfig']
     sync: WsModels['SyncConfig']
+    discovery: WsModels['DiscoveryConfig']
     pricing: WsModels['PricingConfig']
     services: WsModels['ServicesConfig']
     stats_snapshots: WsModels['StatsSnapshotsConfig']
@@ -9585,7 +9590,10 @@ export interface WsContract {
    */
   'peer.ping': {
     payload: null
-    response: { time: number }
+    response: {
+      time: number
+      services?: { service: 'prices'; publisher_id: string; hops: number; max_hops: number; valid_for_seconds: number }[]
+    }
   }
   /**
    * Approve or revoke a mirror account's vault role on the core. The role applies within this link and vault,
@@ -9634,6 +9642,14 @@ export interface WsContract {
         set_at: number | null
       }
     }
+  }
+  /**
+   * Read one chunk of a signed price bundle over a negotiated price_artifact link. Verify the complete bundle
+   * against independently trusted keys before use.
+   */
+  'peer.prices.artifact': {
+    payload: { publisher_id: string; hops: number; max_hops: number; offset: number }
+    response: { offset: number; total: number; sha256: string; bytes_base64: string }
   }
   /**
    * Rename a linked server here (1-64 characters).
@@ -10817,6 +10833,7 @@ export interface WsContract {
       database?: WsPartial<WsModels['DatabaseConfig']>
       auth?: WsPartial<WsModels['AuthConfig']>
       sync?: WsPartial<WsModels['SyncConfig']>
+      discovery?: WsPartial<WsModels['DiscoveryConfig']>
       pricing?: WsPartial<WsModels['PricingConfig']>
       services?: WsPartial<WsModels['ServicesConfig']>
       stats_snapshots?: WsPartial<WsModels['StatsSnapshotsConfig']>
@@ -12648,6 +12665,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.policy.account.set',
   'peer.policy.get',
   'peer.policy.set',
+  'peer.prices.artifact',
   'peer.rename',
   'peer.unlink',
   'peer.unlinked',
@@ -13020,6 +13038,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.key': 30000,
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,
+  'peer.prices.artifact': 35000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,
   'recovery.inspect': 30000,

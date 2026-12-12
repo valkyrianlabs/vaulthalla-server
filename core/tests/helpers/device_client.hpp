@@ -115,6 +115,15 @@ public:
         return std::nullopt;
     }
 
+    // A linked test server can answer a request on this same websocket.
+    bool answerNext(const std::string& command, const json& data, json* received = nullptr) {
+        const auto frame = read();
+        if (!frame || frame->value("command", "") != command || !frame->contains("requestId")) return false;
+        if (received) *received = frame->at("payload");
+        return send(json{{"command", command + ".response"}, {"requestId", frame->at("requestId")},
+                         {"status", "OK"}, {"data", data}}.dump());
+    }
+
     // True when the server closes the connection within `within` (frames before the close are skipped).
     bool closedByServer(const std::chrono::milliseconds within = std::chrono::seconds(5)) {
         const auto deadline = std::chrono::steady_clock::now() + within;

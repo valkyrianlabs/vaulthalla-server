@@ -12,11 +12,14 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/device_client.hpp"
 #include "../helpers/identities.hpp"
+#include "../helpers/price_signing.hpp"
+#include "../helpers/recovery_pricing.hpp"
 #include "audit/Trail.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Manager.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "config/Registry.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/peer/Peer.hpp"
@@ -33,6 +36,7 @@
 #include "peer/Keys.hpp"
 #include "peer/Links.hpp"
 #include "peer/Pairing.hpp"
+#include "peer/PriceArtifact.hpp"
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/Service.hpp"
 #include "protocols/device/Tls.hpp"
@@ -46,6 +50,9 @@
 #include "protocols/ws/handler/Peers.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/curl/helpers.hpp"
+
+#include <paths.h>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ssl/context.hpp>
@@ -273,6 +280,167 @@ TEST_F(PeerLinkDbTest, WithoutLinkedServersNothingDialsAndNoKeyIsAPeer) {
     EXPECT_TRUE(db::query::peer::Peers::anyRecorded()) << "an unlinked server stays recorded";
 }
 
+TEST_F(PeerLinkDbTest, DiscoveryRelaysOnlyAcrossDifferentLiveNegotiatedLinks) {
+    struct Restore {
+        config::Config saved = config::Registry::get();
+        ~Restore() { config::Registry::set(saved); }
+    } restore;
+    auto cfg = restore.saved;
+    cfg.pricing.enabled = true;
+    cfg.pricing.source_policy = config::PricingSourcePolicy::Sovereign;
+    cfg.discovery = {};
+    config::Registry::set(cfg);
+    const ClientIdentity a, b;
+    const auto first = link(a);
+    const auto second = link(b);
+    Client source(port, a), recipient(port, b);
+    ASSERT_TRUE(source.connect());
+    ASSERT_TRUE(recipient.connect());
+    const auto hello = [](const Linked& peer) {
+        auto data = helloFrom(peer.nodeA);
+        data["features"] = json::array({"service_discovery"});
+        return data;
+    };
+    ASSERT_TRUE(isOk(source.call("peer.hello", hello(first))));
+    const auto links = vh::peer::linkService();
+    links->wake();
+    links->tickForTesting();
+    const std::string publisher(64, 'b');
+    const json offer{{"service", "prices"}, {"publisher_id", publisher}, {"hops", 1}, {"max_hops", 3},
+                     {"valid_for_seconds", 100}};
+    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 1}, {"services", json::array({offer})}}));
+    const auto back = source.call("peer.ping");
+    ASSERT_TRUE(isOk(back));
+    EXPECT_TRUE(back->at("data").at("services").empty()) << "never echo back to the source";
+    ASSERT_TRUE(isOk(recipient.call("peer.hello", hello(second))));
+    const auto reply = recipient.call("peer.ping");
+    ASSERT_TRUE(isOk(reply));
+    const auto& items = reply->at("data").at("services");
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items.front().at("publisher_id"), publisher);
+    EXPECT_EQ(items.front().at("hops"), 2);
+    EXPECT_EQ(items.front().size(), 5u);
+    cfg.discovery.accept_max_hops = 0;
+    config::Registry::set(cfg);
+    EXPECT_TRUE(recipient.call("peer.ping").value().at("data").at("services").empty());
+    cfg.discovery.accept_max_hops = 3;
+    config::Registry::set(cfg);
+    (void)ops::peers::unlink(super, std::to_string(first.row.id));
+    ASSERT_TRUE(source.closedByServer());
+    EXPECT_TRUE(recipient.call("peer.ping").value().at("data").at("services").empty());
+    (void)ops::peers::unlink(super, std::to_string(second.row.id));
+}
+
+TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
+    namespace pricing = storage::s3::pricing;
+    namespace prices = vh::peer::prices;
+    const test_support::price_signing::TestSigner signer;
+    const auto publisher = pricing::priceKeyId(signer.publicPem());
+    struct Restore {
+        config::Config saved = config::Registry::get();
+        std::filesystem::path key = std::filesystem::temp_directory_path() / ("vh-prices-" + tag() + ".pem");
+        ~Restore() {
+            config::Registry::set(saved);
+            std::filesystem::remove(key);
+        }
+    } restore;
+    std::ofstream(restore.key) << signer.publicPem();
+    auto cfg = restore.saved;
+    cfg.pricing.enabled = true;
+    cfg.pricing.source_policy = config::PricingSourcePolicy::Sovereign;
+    cfg.pricing.storage_rates_api.signature_public_key_path = restore.key;
+    cfg.discovery = {};
+    config::Registry::set(cfg);
+
+    // A current catalog independent of wall-clock time and of any production publisher.
+    auto files = test_support::recovery_pricing::fixtureFiles();
+    auto manifest = json::parse(files.at("manifest.json"));
+    const auto expiry = pricing::formatPriceCatalogTime(std::chrono::system_clock::now() + 24h);
+    for (auto& ref : manifest.at("profiles")) {
+        auto& bytes = files.at(ref.at("href").get<std::string>());
+        auto profile = json::parse(bytes);
+        profile["expires_at"] = expiry;
+        bytes = profile.dump();
+        ref["expires_at"] = expiry;
+        ref["sha256"] = storage::s3::curl::sha256Hex(bytes);
+    }
+    files.at("manifest.json") = manifest.dump();
+    for (auto& [name, bytes] : files)
+        if (!name.ends_with(".sig")) files.at(name + ".sig") = signer.sign(bytes);
+    const auto store = pricing::sharedPriceCatalog();
+    const auto bundle = store->verifyArtifact(publisher, pricing::packPriceCatalogBundle(files));
+    ASSERT_TRUE(bundle);
+    ASSERT_LT(bundle->bytes.size(), prices::kChunk);
+    const auto part = prices::chunk(*bundle, 0);
+
+    const ClientIdentity a, b;
+    const auto first = link(a);
+    const auto second = link(b);
+    Client source(port, a), recipient(port, b);
+    ASSERT_TRUE(source.connect());
+    ASSERT_TRUE(recipient.connect());
+    const auto hello = [](const Linked& peer) {
+        auto data = helloFrom(peer.nodeA);
+        data["features"] = json::array({"service_discovery", "price_artifact"});
+        return data;
+    };
+    ASSERT_TRUE(isOk(source.call("peer.hello", hello(first))));
+    const auto links = vh::peer::linkService();
+    links->wake();
+    links->tickForTesting();
+    const json offer{{"service", "prices"}, {"publisher_id", publisher}, {"hops", 1}, {"max_hops", 3},
+                     {"valid_for_seconds", 100}};
+    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 1}, {"services", json::array({offer})}}));
+    const json request{{"hops", 1}, {"max_hops", 3}, {"publisher_id", publisher}, {"offset", 0}};
+    EXPECT_EQ(replyCode(source.call(prices::kCommand, request)), "not_found") << "never bounce to the sender";
+    ASSERT_TRUE(isOk(recipient.call("peer.hello", hello(second))));
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, json::object())), "invalid");
+    auto shortRequest = request;
+    shortRequest["max_hops"] = 1;
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, shortRequest)), "not_found");
+
+    auto result = std::async(std::launch::async, [&] { return recipient.call(prices::kCommand, request); });
+    json forwarded;
+    ASSERT_TRUE(source.answerNext(prices::kCommand, part, &forwarded));
+    EXPECT_EQ(forwarded.at("hops"), 2);
+    EXPECT_EQ(forwarded.at("max_hops"), 2);
+    EXPECT_EQ(forwarded.at("publisher_id"), publisher);
+    auto reply = result.get();
+    ASSERT_TRUE(isOk(reply));
+    EXPECT_EQ(reply->at("data"), part);
+    // No second answer from source, and no adoption as a local catalog.
+    reply = recipient.call(prices::kCommand, request);
+    ASSERT_TRUE(isOk(reply));
+    EXPECT_EQ(reply->at("data"), part);
+    EXPECT_FALSE(store->cachedBundlePath(publisher));
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, shortRequest)), "not_found");
+    cfg.discovery.accept_max_hops = 0;
+    config::Registry::set(cfg);
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, request)), "not_found");
+    cfg.discovery.accept_max_hops = 3;
+    config::Registry::set(cfg);
+    (void)ops::peers::unlink(super, std::to_string(first.row.id));
+    ASSERT_TRUE(source.closedByServer());
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, request)), "not_found");
+
+    // A locally held generation is still available to a direct neighbor with incoming offers disabled.
+    pricing::writePriceCatalogCache(paths::getBackingPath() / "price-cache" / "catalogs", publisher, files, bundle->bytes);
+    cfg.discovery.accept_max_hops = 0;
+    cfg.discovery.max_hops = 1;
+    config::Registry::set(cfg);
+    reply = recipient.call(prices::kCommand, shortRequest);
+    ASSERT_TRUE(isOk(reply));
+    EXPECT_EQ(reply->at("data"), part);
+    cfg.discovery.max_hops = 0;
+    config::Registry::set(cfg);
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, request)), "not_found");
+    cfg.discovery.max_hops = 3;
+    cfg.pricing.enabled = false;
+    config::Registry::set(cfg);
+    EXPECT_EQ(replyCode(recipient.call(prices::kCommand, request)), "not_found");
+    (void)ops::peers::unlink(super, std::to_string(second.row.id));
+}
+
 TEST_F(PeerLinkDbTest, TwoServersPairByNumberMatchingAndTheLinkedKeyGetsAPeerSession) {
     const ClientIdentity a;
     const auto linked = link(a);
@@ -296,7 +464,9 @@ TEST_F(PeerLinkDbTest, TwoServersPairByNumberMatchingAndTheLinkedKeyGetsAPeerSes
     EXPECT_EQ(session->user, nullptr);
     EXPECT_TRUE(session->peerPrincipal()->inbound);
     // Invariant 1, end to end: the wire set answers, anything else is refused whatever it is.
-    EXPECT_TRUE(isOk(client.call("peer.ping")));
+    const auto pong = client.call("peer.ping");
+    ASSERT_TRUE(isOk(pong));
+    EXPECT_FALSE(pong->at("data").contains("services")) << "no feature negotiated";
     EXPECT_TRUE(isOk(client.call("meta.contract.get")));
     for (const auto* refused : {"device.list", "storage.vault.list", "fs.dir.list", "peer.list", "auth.users.list",
                                 "vault.keys.export", "peer.pairing.open", "settings.get"}) {

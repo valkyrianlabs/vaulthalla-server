@@ -5,6 +5,10 @@
 
 namespace vh::config {
 
+namespace {
+std::mutex servicePolicyMutex;
+}
+
 void Registry::init() {
     std::call_once(init_flag_, [&]() {
         const auto path = paths::getConfigPath();
@@ -24,7 +28,14 @@ const Config& Registry::get() {
 
 const std::vector<std::string>& Registry::deprecations() { return deprecations_; }
 
+ServicePolicy Registry::servicePolicy() {
+    std::scoped_lock lock(servicePolicyMutex);
+    ensureInitialized();
+    return {config_.discovery, config_.pricing};
+}
+
 void Registry::set(const Config& config) {
+    std::scoped_lock lock(servicePolicyMutex);
     config_ = config;
     initialized_ = true;
 }

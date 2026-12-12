@@ -226,7 +226,7 @@ Management, for a person (super admin; console, `vh`, or a full-access Desktop):
 
 Wire, on a pairing connection (a key not yet known): `peer.pair.request` · `peer.pair.confirm` · `peer.pair.status`
 
-Wire, on a peer session: `peer.hello` · `peer.ping` · `peer.endpoints` · `peer.identity.rotate` · `peer.unlinked`,
+Wire, on a peer session: `peer.hello` · `peer.ping` · `peer.prices.artifact` · `peer.endpoints` · `peer.identity.rotate` · `peer.unlinked`,
 and the `peer.mirror.*` and `peer.identity.*` families defined in the other two documents.
 
 CLI: `vh peer pair`, `vh peer link <address> [--fingerprint <hex>]`, `vh peer list`, `vh peer info <peer>`,
@@ -303,7 +303,7 @@ the owner's instruction to build without waiting for review; compatibility polic
   lower-node-id rule decides between the two dialling directions. Both ends ping.
 - **Wire shapes.** `peer.hello {node_id, name, peer_protocol, product_version}` both ways (the node id must be the
   row's; the side that loses the tie-break answers `conflict` and closes); `peer.endpoints {endpoints}` answers the
-  receiver's own; `peer.ping` answers `{time}`; `peer.unlinked` makes the receiver revoke its row too (a notice that
+  receiver's own; `peer.ping` answers `{time, services?}` (see [discovery](discovery.md)); `peer.unlinked` makes the receiver revoke its row too (a notice that
   is a courtesy for the key, and saves the other side from dialling a server that refuses it).
 - **Rotation.** The identity key's announced rotation is built. The attestation and wrap keys have no rotation path
   today (the wrap key never rotates; the attestation key is replaced only when it no longer unseals), so nothing

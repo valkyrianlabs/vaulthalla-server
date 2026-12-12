@@ -321,6 +321,22 @@ New vaults start from these settings when the request doesn't name its own:
 
 Existing vaults keep their own settings; change them with `vh vault sync set` or the vault's **Sync** tab. An unknown value is a configuration error and the daemon refuses to start until it is fixed. Before these keys moved here they were `s3_gateway.default_remote_sync_strategy` and `s3_gateway.default_remote_conflict_policy`; the old keys are still read (with a deprecation warning) when the new ones are absent, and an invalid old value is ignored. See [Sync Policies](/vaults/sync).
 
+## Service Discovery
+
+Linked servers can tell each other where a signed price catalog is available. In **Settings > Service discovery**, a super admin can set two limits for the whole server. Both count links from the server offering the catalog. Each accepts an integer from 0 to 16.
+
+::docs-table[Service discovery]{kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `discovery.max_hops` | `3` | How far announcements and catalog replies may travel. A relay can shorten the original limit. Set to `0` to stop sending both. |
+| `discovery.accept_max_hops` | `3` | The longest route this server accepts. Set to `1` for direct neighbors only or `0` to ignore incoming announcements. |
+
+For example, if A offers a catalog to B and B tells C, C sees two hops. With an acceptance limit of one, C ignores that offer. C can still announce its own catalogs. Set both limits to zero to turn discovery off.
+
+Each announcement carries the publisher key ID, reported distance, hop limit and remaining lifetime. It expires within two minutes. A peer can misreport distance. An announcement grants no access and cannot make a publisher trusted. Linked servers can request signed catalogs over these routes. Each server along the way must already trust the publisher. A relay verifies the signatures and keeps a copy in memory until the first price expires. It checks the route and limits again before sharing that copy.
+
+Receiving a request does not change which prices the server uses for estimates. Disabling pricing or leaving the pricing source undecided stops both announcements and catalog transfers.
+
 ## Pricing And Storage Rates
 
 Cost estimates for S3, R2 and Backblaze B2 vaults (price budgets, recovery cost reports, sync dry runs) are computed on the server from a signed price catalog. Estimates are public list prices, not your invoice: they leave out negotiated discounts, account-wide free tiers and taxes.

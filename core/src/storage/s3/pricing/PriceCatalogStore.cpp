@@ -493,10 +493,67 @@ std::optional<std::filesystem::path> PriceCatalogStore::cachedBundlePath(const s
     if (!priceArtifactPathAllowed(publisherId) || publisherId.find('/') != std::string::npos) return std::nullopt;
     const auto current = pcsReadFile(cacheRoot_ / publisherId / kPcsCurrentFile);
     if (!current) return std::nullopt;
-    const auto path = cacheRoot_ / publisherId / pcsTrimmed(*current) / kPcsBundleFile;
+    const auto generation = pcsTrimmed(*current);
+    if (!priceArtifactPathAllowed(generation) || generation.find('/') != std::string::npos) return std::nullopt;
+    const auto path = cacheRoot_ / publisherId / generation / kPcsBundleFile;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) return std::nullopt;
     return path;
+}
+
+std::map<std::string, PriceTime> PriceCatalogStore::availableBundles() {
+    std::map<std::string, PriceTime> out;
+    if (pricingPolicyBlocker(config_)) return out;
+    std::vector<std::string> ids;
+    {
+        std::scoped_lock lock(mutex_);
+        hydrateLocked();
+        for (const auto& [id, catalog] : catalogs_)
+            if (catalogOriginAuthorized(config_, catalog.origin)) ids.push_back(id);
+    }
+    for (const auto& id : ids)
+        if (const auto artifact = localArtifact(id)) out.emplace(id, artifact->expires);
+    return out;
+}
+
+bool PriceCatalogStore::permitsArtifact(const std::string& publisher) const {
+    if (hosted_.hasKey(publisher)) return catalogOriginAuthorized(config_, CatalogOrigin::Hosted);
+    return (independent_.hasKey(publisher) || own_.hasKey(publisher)) &&
+           catalogOriginAuthorized(config_, CatalogOrigin::Independent);
+}
+
+bool PriceCatalogStore::currentArtifact(const PriceArtifact& artifact) {
+    if (artifact.expires <= now() || !catalogOriginAuthorized(config_, artifact.catalog.origin)) return false;
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    const auto it = catalogs_.find(artifact.catalog.publisher_id);
+    return it == catalogs_.end() || !catalogOlderThan(artifact.catalog, it->second);
+}
+
+std::shared_ptr<const PriceArtifact> PriceCatalogStore::verifyArtifact(const std::string& publisher, std::string bytes) {
+    if (!permitsArtifact(publisher) || bytes.empty() || bytes.size() > kPriceCatalogBundleMaxBytes) return {};
+    try {
+        std::string error;
+        auto catalog = verifyFiles(unpackPriceCatalogBundle(bytes), error);
+        if (!catalog || catalog->publisher_id != publisher) return {};
+        const auto expires = catalog->expiresAt();
+        if (!expires) return {};
+        auto digest = curl::sha256Hex(bytes);
+        auto artifact = std::make_shared<PriceArtifact>(std::move(bytes), std::move(digest), *expires, std::move(*catalog));
+        if (currentArtifact(*artifact)) return artifact;
+    } catch (const std::exception&) {
+        // A malformed bundle does not invalidate local estimates.
+    }
+    return {};
+}
+
+std::shared_ptr<const PriceArtifact> PriceCatalogStore::localArtifact(const std::string& publisher) {
+    if (!permitsArtifact(publisher)) return {};
+    const auto path = cachedBundlePath(publisher);
+    std::error_code ec;
+    if (!path || std::filesystem::file_size(*path, ec) > kPriceCatalogBundleMaxBytes || ec) return {};
+    auto bytes = pcsReadFile(*path);
+    return bytes ? verifyArtifact(publisher, std::move(*bytes)) : nullptr;
 }
 
 PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
@@ -566,7 +623,7 @@ PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
 std::shared_ptr<PriceCatalogStore> sharedPriceCatalog() {
     static std::mutex mutex;
     static std::shared_ptr<PriceCatalogStore> store;
-    const auto config = config::Registry::get().pricing;
+    const auto config = config::Registry::servicePolicy().pricing;
     std::scoped_lock lock(mutex);
     const auto own = nodePublisherTrust();
     const auto ownKey = own.key_ids.empty() ? std::string{} : own.key_ids.front();

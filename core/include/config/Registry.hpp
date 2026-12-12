@@ -8,10 +8,17 @@
 
 namespace vh::config {
 
+// A single read of the discovery limits and pricing policy for peer I/O threads.
+struct ServicePolicy {
+    DiscoveryConfig discovery;
+    PricingConfig pricing;
+};
+
 class Registry {
 public:
     static void init();
     static const Config& get();
+    static ServicePolicy servicePolicy();
     static void set(const Config& config);
     // Deprecated config.yaml keys seen by init() (see loadConfig); the daemon logs them once logging is up.
     static const std::vector<std::string>& deprecations();

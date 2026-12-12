@@ -159,7 +159,8 @@ std::vector<WsModel> adminSettingsModels() {
          object("s3_gateway", "S3GatewayConfig"), object("device_server", "DeviceServerConfig"),
          object("caching", "CachingConfig"),
          object("preview", "PreviewConfig"), object("database", "DatabaseConfig"), object("auth", "AuthConfig"),
-         object("sync", "SyncConfig"), object("pricing", "PricingConfig"), object("services", "ServicesConfig"),
+         object("sync", "SyncConfig"), object("discovery", "DiscoveryConfig"),
+         object("pricing", "PricingConfig"), object("services", "ServicesConfig"),
          object("stats_snapshots", "StatsSnapshotsConfig"), object("sharing", "SharingConfig"),
          object("vaults", "VaultsConfig"), object("email", "EmailConfig"),
          object("operator_emails", "OperatorEmailsConfig"), object("auditing", "AuditConfig"),
@@ -297,6 +298,10 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("ReplicasConfig", "sync.replicas.* (design/cloud/mirrors.md).",
         {boolean("experimental").desc("Replicated vaults (vh vault join, leave, replica remove): experimental, off by "
                                       "default.")}));
+
+    out.push_back(model("DiscoveryConfig", "Read-only service discovery on existing server links. One link is one hop.",
+        {uinteger("max_hops").max(16).desc("Maximum distance from the source for announcements and catalog replies. Zero stops both."),
+         uinteger("accept_max_hops").max(16).desc("Maximum distance accepted here. Zero ignores announcements and disables forwarding.")}));
 
     out.push_back(model("PricingConfig", "pricing.* (Config.cpp to_json(PricingConfig)).",
         {boolean("enabled").desc("false: the advanced administrative switch (no acquisition, no requests, cached "

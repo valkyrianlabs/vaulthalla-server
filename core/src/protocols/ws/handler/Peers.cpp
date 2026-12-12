@@ -5,6 +5,9 @@
 #include "ops/Error.hpp"
 #include "ops/Peers.hpp"
 #include "peer/Links.hpp"
+#include "peer/PriceArtifact.hpp"
+#include "protocols/ws/Envelope.hpp"
+#include "protocols/ws/model/Response.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/ws/Session.hpp"
 
@@ -161,8 +164,39 @@ json Peers::hello(const json& payload, const std::shared_ptr<Session>& session) 
 }
 
 json Peers::ping(const std::shared_ptr<Session>& session) {
-    (void)session;
-    return {{"time", peerServerTime()}};
+    json answer{{"time", peerServerTime()}};
+    if (const auto links = vh::peer::linkService())
+        if (auto services = links->servicesFor(session); !services.is_null()) answer["services"] = std::move(services);
+    return answer;
+}
+
+void Peers::priceArtifact(json&& msg, const std::shared_ptr<Session>& session) {
+    using namespace vh::peer::prices;
+    const auto request = vh::peer::prices::parse(envelope::payloadOf(msg));
+    const json req{{"requestId", envelope::requestId(msg)}};
+    const auto refuse = [session, req](const char* code) {
+        model::Response{kCommand, json(req), model::Status::ERROR, {{"code", code}},
+                        "Price artifact unavailable"}(session);
+    };
+    if (!request) return refuse("invalid");
+    const auto links = vh::peer::linkService();
+    if (!links || !session->peerPrincipal()) return refuse("denied");
+    // Never wait on another session from the websocket strand. Bound both workers and pending large replies.
+    if (session->queuedFrames() >= 4) return refuse("conflict");
+    auto slot = std::make_shared<vh::peer::Transfers::Slot>(links->transfers().acquire(
+        session->peerPrincipal()->peer_id, vh::peer::TransferPriority::Background, std::chrono::steady_clock::now()));
+    if (!*slot || !links->transfers().spawn([service = links.get(), request, session, slot, req, refuse] {
+            try {
+                auto data = service->priceChunk(session, *request);
+                if (!data.is_null()) {
+                    model::Response::SUCCESS(kCommand, json(req), std::move(data))(session);
+                    return;
+                }
+            } catch (const std::exception&) {
+                // The downstream link learns nothing about the next peer or the reason it could not answer.
+            }
+            refuse("not_found");
+        })) refuse("conflict");
 }
 
 json Peers::endpoints(const json& payload, const std::shared_ptr<Session>& session) {

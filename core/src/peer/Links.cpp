@@ -2,6 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "concurrency/Backoff.hpp"
+#include "config/Registry.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "device/Crypto.hpp"
@@ -11,8 +12,10 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "peer/Crypto.hpp"
+#include "peer/Discovery.hpp"
 #include "peer/Keys.hpp"
 #include "peer/ObjectClient.hpp"
+#include "peer/PriceArtifact.hpp"
 #include "protocols/SessionLifetimes.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Listener.hpp"
@@ -25,6 +28,8 @@
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/TlsTransport.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/pricing/PriceCatalogService.hpp"
+#include "storage/s3/pricing/PriceSourcePolicy.hpp"
 
 #include <paths.h>
 
@@ -165,12 +170,16 @@ namespace {
 
 // Waits for one answer (threads that may block: a pairing attempt, a rotation's announcement).
 std::optional<json> callAndWait(LinkService::Rpc& rpc, protocols::ws::Session& session, const std::string& command,
-                                json payload, const std::chrono::milliseconds timeout) {
+                                json payload, const std::chrono::milliseconds timeout,
+                                const Transfers* transfers = nullptr) {
     auto promise = std::make_shared<std::promise<std::optional<json>>>();
     auto future = promise->get_future();
     const auto id = rpc.call(session, command, std::move(payload), timeout,
                              [promise](std::optional<json> answer) { promise->set_value(std::move(answer)); });
-    if (future.wait_for(timeout + std::chrono::seconds(1)) != std::future_status::ready) {
+    const auto deadline = SteadyClock::now() + timeout + std::chrono::seconds(1);
+    while (future.wait_until(transfers ? std::min(deadline, SteadyClock::now() + std::chrono::milliseconds(100))
+                                       : deadline) != std::future_status::ready) {
+        if (SteadyClock::now() < deadline && (!transfers || !transfers->stopping())) continue;
         rpc.forget(id);
         return std::nullopt;
     }
@@ -193,6 +202,14 @@ struct LinkService::Connection {
     uint32_t peer_protocol{0};
     std::string peer_version{};
     std::vector<std::string> peer_features{};
+    discovery::Routes services{};
+    [[nodiscard]] bool discovers() const {
+        return hello && !closed && peer_protocol == kPeerProtocol &&
+               std::ranges::find(peer_features, kFeatureDiscovery) != peer_features.end();
+    }
+    [[nodiscard]] bool carriesPrices() const {
+        return discovers() && std::ranges::find(peer_features, kFeaturePriceArtifact) != peer_features.end();
+    }
     std::optional<int64_t> rtt_ms{};
     int missed{0};
     bool ping_in_flight{false};
@@ -618,6 +635,7 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
                 conn->peer_protocol = hello.value("peer_protocol", 0u);
                 conn->peer_version = hello.value("product_version", "");
                 conn->peer_features = featuresFrom(hello);
+                conn->services.clear();
             }
             try {
                 db::query::peer::Peers::recordHello(conn->principal->peer_id, conn->peer_protocol, conn->peer_version);
@@ -731,6 +749,8 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
             up = true;
         }
         if (kept) {
+            // Discover on the first tick without waiting a full heartbeat interval.
+            if (up && conn->discovers()) conn->last_ping = SteadyClock::now() - kPingInterval;
             st.attempt = 0;
             st.last_error.reset();
             st.next_attempt_wall.reset();
@@ -805,6 +825,10 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
             c->ping_in_flight = false;
             if (answeredOk(a)) {
                 c->missed = 0;
+                const auto data = a->find("data");
+                c->services = c->discovers() && data != a->end()
+                                  ? discovery::received(*data, config::Registry::servicePolicy(), sent)
+                                  : discovery::Routes{};
                 c->rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - sent).count();
                 touch = SteadyClock::now() - c->last_touch >= kTouchEvery;
                 if (touch) c->last_touch = SteadyClock::now();
@@ -839,7 +863,7 @@ json LinkService::ownHello() {
 std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
-            std::string(kFeatureMirrorRetention)};
+            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -895,6 +919,7 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
             conn->peer_protocol = protocol;
             conn->peer_version = version;
             conn->peer_features = featuresFrom(payload);
+            conn->services.clear();
         }
     }
     if (!conn) throw ops::Conflict("this connection is closing");
@@ -903,6 +928,131 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
         throw ops::Conflict("this link already has a connection: the one the lower node id dialled is kept");
     }
     return ownHello();
+}
+
+json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const {
+    if (!session || !session->peerPrincipal()) return nullptr;
+    const auto recipient = session->peerPrincipal()->peer_id;
+    const auto policy = config::Registry::servicePolicy();
+    const auto now = std::chrono::system_clock::now();
+    discovery::Advertisement ad(policy, SteadyClock::now());
+    std::scoped_lock lock(mutex_);
+    const auto it = peers_.find(recipient);
+    if (it == peers_.end() || !it->second.active || it->second.active->session != session ||
+        !it->second.active->discovers()) return nullptr;
+    if (!policy.discovery.max_hops || !policy.pricing.enabled ||
+        policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return json::array();
+    for (const auto& [publisher, expires] : storage::s3::pricing::priceBundleOffers())
+        ad.local(publisher, std::chrono::duration_cast<std::chrono::seconds>(expires - now));
+    // Split horizon: never announce a route back to the neighbor from which we learned it.
+    for (const auto& [id, st] : peers_)
+        if (id != recipient && st.active && st.active->discovers()) ad.relay(st.active->services);
+    return ad.services();
+}
+
+// One entry per independently trusted publisher. A cache hit still needs the same live route and budget.
+// A concurrent fill, including a cycle back to this node, fails immediately instead of waiting on itself.
+struct LinkService::PriceCache {
+    std::mutex mutex;
+    explicit PriceCache(const std::shared_ptr<prices::Store>& owner) : store(owner) {}
+    const std::weak_ptr<prices::Store> store;
+    std::shared_ptr<const prices::Artifact> artifact;
+    std::optional<std::filesystem::path> local;
+    std::weak_ptr<Connection> upstream;
+    uint32_t distance{};
+    uint32_t ceiling{};
+};
+
+json LinkService::priceChunk(const std::shared_ptr<protocols::ws::Session>& session, const prices::Request& request) {
+    if (!session || !session->peerPrincipal()) return nullptr;
+    const auto recipient = session->peerPrincipal()->peer_id;
+    const auto policy = config::Registry::servicePolicy();
+    if (request.hops > policy.discovery.max_hops) return nullptr;
+    const auto authorized = [&] {  // under mutex_
+        const auto it = peers_.find(recipient);
+        return it != peers_.end() && it->second.active && it->second.active->session == session &&
+               it->second.active->carriesPrices() && !transfers_.stopping();
+    };
+    {
+        std::scoped_lock lock(mutex_);
+        if (!authorized()) return nullptr;
+    }
+    const auto store = storage::s3::pricing::sharedPriceCatalog();
+    if (store->config() != policy.pricing || !store->permitsArtifact(request.publisher)) return nullptr;
+    std::shared_ptr<PriceCache> cache;
+    {
+        std::scoped_lock lock(mutex_);
+        std::erase_if(priceCache_, [&](const auto& entry) {
+            return entry.second->store.lock() != store;
+        });
+        auto& entry = priceCache_[request.publisher];
+        if (!entry) entry = std::make_shared<PriceCache>(store);
+        cache = entry;
+    }
+    std::unique_lock filling(cache->mutex, std::try_to_lock);
+    if (!filling) return nullptr;
+    const auto path = store->cachedBundlePath(request.publisher);
+    const bool current = cache->artifact && store->currentArtifact(*cache->artifact);
+    std::shared_ptr<const prices::Artifact> artifact;
+    if (path) artifact = current && cache->local == path ? cache->artifact : store->localArtifact(request.publisher);
+    std::shared_ptr<Connection> upstream;
+    discovery::Route route{};
+    const auto live = [&] {
+        const auto latest = config::Registry::servicePolicy();
+        if (latest.discovery != policy.discovery || latest.pricing != policy.pricing) return false;
+        std::scoped_lock lock(mutex_);
+        if (!authorized()) return false;
+        if (!upstream) return true;
+        const auto it = peers_.find(upstream->principal->peer_id);
+        if (it == peers_.end() || it->second.active != upstream || !upstream->carriesPrices()) return false;
+        return std::ranges::any_of(upstream->services, [&](const auto& offer) {
+            return offer.hops == route.hops && request.permits(offer, latest.discovery, SteadyClock::now());
+        });
+    };
+    if (!artifact) {
+        // Follow one advertised link. No fan-out, retries, cloud fetch or echo to the asking link.
+        {
+            std::scoped_lock lock(mutex_);
+            for (const auto& [id, state] : peers_) {
+                if (id == recipient || !state.active || !state.active->carriesPrices()) continue;
+                for (const auto& offer : state.active->services) {
+                    if (!request.permits(offer, policy.discovery, SteadyClock::now())) continue;
+                    if (upstream && route.hops <= offer.hops) continue;
+                    upstream = state.active;
+                    route = offer;
+                }
+            }
+        }
+        if (!upstream) return nullptr;
+        if (current && !cache->local && cache->upstream.lock() == upstream && cache->distance == route.hops &&
+            request.hops + route.hops <= cache->ceiling) {
+            artifact = cache->artifact;
+        } else {
+            auto slot = transfers_.acquire(upstream->principal->peer_id, TransferPriority::Background, SteadyClock::now());
+            if (!slot) return nullptr;
+            const auto deadline = SteadyClock::now() + std::chrono::seconds(30);
+            const prices::Request next{request.publisher, request.hops + 1, request.hops + route.hops, 0};
+            artifact = prices::fetch(*store, next, [&](json payload) -> json {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - SteadyClock::now());
+                if (left.count() <= 0 || !live()) return nullptr;
+                const auto answer = callAndWait(*upstream->rpc, *upstream->session, prices::kCommand,
+                                                std::move(payload), left, &transfers_);
+                return answeredOk(answer) ? dataOf(*answer) : json(nullptr);
+            });
+        }
+    }
+    if (!artifact || !live() || storage::s3::pricing::sharedPriceCatalog() != store ||
+        !store->currentArtifact(*artifact)) return nullptr;
+    if (cache->artifact != artifact) {
+        if (cache->artifact && storage::s3::pricing::catalogOlderThan(artifact->catalog, cache->artifact->catalog))
+            return nullptr;
+        cache->artifact = artifact;
+        cache->local = upstream ? std::nullopt : path;
+        cache->upstream = upstream;
+        cache->distance = route.hops;
+        cache->ceiling = route.max_hops;
+    }
+    return prices::chunk(*artifact, request.offset);
 }
 
 json LinkService::endpointsReceived(const std::shared_ptr<protocols::ws::Session>& session, const json& payload) {

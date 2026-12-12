@@ -5,6 +5,7 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -26,6 +27,9 @@ namespace vh::storage::s3::pricing {
 void notifyPricingConfigChanged();
 // Wakes only the running catalog service (the price bot supervisor, when its state as a price source changed).
 void wakePriceCatalogService();
+
+// Publisher ids and earliest signed expirations from the worker's last check. Never performs I/O.
+[[nodiscard]] std::map<std::string, std::chrono::system_clock::time_point> priceBundleOffers();
 
 // Keeps the shared price catalog current on a thread of its own (PriceCatalogRefresher decides when), so no FUSE
 // request, database connection or request thread ever waits on the network for prices. Idle (no request, no
