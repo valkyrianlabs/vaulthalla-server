@@ -1,0 +1,1 @@
+- Advertise signed price catalog availability over negotiated peer ping replies with bounded lifetimes and independent node-wide send and receive limits (#556).

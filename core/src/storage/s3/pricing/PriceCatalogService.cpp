@@ -19,10 +19,15 @@ namespace {
 // destroyed between the lookup and the call.
 std::mutex gRunningPriceCatalogServiceMutex;
 PriceCatalogService* gRunningPriceCatalogService{nullptr};
+std::map<std::string, PriceTime> gPriceBundleOffers;
+uint64_t gPriceSettingsEpoch{0};
 
 void pcsvClearRunning(const PriceCatalogService* service) {
     std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
-    if (gRunningPriceCatalogService == service) gRunningPriceCatalogService = nullptr;
+    if (gRunningPriceCatalogService == service) {
+        gRunningPriceCatalogService = nullptr;
+        gPriceBundleOffers.clear();
+    }
 }
 
 } // namespace
@@ -49,8 +54,18 @@ void wakePriceCatalogService() {
     if (gRunningPriceCatalogService) gRunningPriceCatalogService->wakeNow();
 }
 
+std::map<std::string, PriceTime> priceBundleOffers() {
+    std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+    return gPriceBundleOffers;
+}
+
 void notifyPricingConfigChanged() {
-    wakePriceCatalogService();
+    {
+        std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+        ++gPriceSettingsEpoch;
+        gPriceBundleOffers.clear();
+        if (gRunningPriceCatalogService) gRunningPriceCatalogService->wakeNow();
+    }
     wakePriceBotService();
 }
 
@@ -91,6 +106,11 @@ void PriceCatalogService::runLoop() {
     PriceCatalogRefresher refresher;
     std::shared_ptr<PriceCatalogStore> store;
     while (!shouldStop()) {
+        uint64_t epoch;
+        {
+            std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+            epoch = gPriceSettingsEpoch;
+        }
         // Rebuilt when config.pricing changes (policy, switch, source): the change applies at the next pass.
         if (const auto current = sharedPriceCatalog(); current != store) {
             if (store) store->setWakeHook({});
@@ -99,12 +119,19 @@ void PriceCatalogService::runLoop() {
             refresher = PriceCatalogRefresher{};  // a new policy or source starts without the old one's backoff
         }
 
+        std::map<std::string, PriceTime> offers;
         PriceCatalogRefresher::Tick tick;
         try {
             tick = refresher.tick(*store, nodeHasPricedUpstream(), std::chrono::system_clock::now());
+            offers = store->availableBundles();
         } catch (const std::exception& e) {
             log::Registry::storage()->warn("[PriceCatalogService] Refresh pass failed: {}", e.what());
             tick.next = std::chrono::system_clock::now() + refresher.policy().first_backoff;
+        }
+        {
+            std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+            if (epoch == gPriceSettingsEpoch && gRunningPriceCatalogService == this)
+                gPriceBundleOffers = std::move(offers);
         }
         if (tick.fetched) {
             if (tick.ok) log::Registry::storage()->info("[PriceCatalogService] Price catalog fetched ({} requests); "

@@ -493,10 +493,44 @@ std::optional<std::filesystem::path> PriceCatalogStore::cachedBundlePath(const s
     if (!priceArtifactPathAllowed(publisherId) || publisherId.find('/') != std::string::npos) return std::nullopt;
     const auto current = pcsReadFile(cacheRoot_ / publisherId / kPcsCurrentFile);
     if (!current) return std::nullopt;
-    const auto path = cacheRoot_ / publisherId / pcsTrimmed(*current) / kPcsBundleFile;
+    const auto generation = pcsTrimmed(*current);
+    if (!priceArtifactPathAllowed(generation) || generation.find('/') != std::string::npos) return std::nullopt;
+    const auto path = cacheRoot_ / publisherId / generation / kPcsBundleFile;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) return std::nullopt;
     return path;
+}
+
+std::map<std::string, PriceTime> PriceCatalogStore::availableBundles() {
+    std::map<std::string, PriceTime> out;
+    if (pricingPolicyBlocker(config_)) return out;
+    std::vector<std::string> ids;
+    {
+        std::scoped_lock lock(mutex_);
+        hydrateLocked();
+        for (const auto& [id, catalog] : catalogs_)
+            if (catalogOriginAuthorized(config_, catalog.origin)) ids.push_back(id);
+    }
+    // A cache may have verified individual files but no intact bundle, or an older bundle after a failed write.
+    for (const auto& id : ids) {
+        const auto path = cachedBundlePath(id);
+        std::error_code ec;
+        if (!path || std::filesystem::file_size(*path, ec) > kPriceCatalogBundleMaxBytes || ec) continue;
+        try {
+            const auto bytes = pcsReadFile(*path);
+            if (!bytes || bytes->size() > kPriceCatalogBundleMaxBytes) continue;
+            std::string error;
+            const auto bundle = verifyFiles(unpackPriceCatalogBundle(*bytes), error);
+            if (!bundle || bundle->publisher_id != id || !catalogOriginAuthorized(config_, bundle->origin)) continue;
+            const auto expires = bundle->expiresAt();
+            if (!expires || *expires <= now()) continue;
+            std::scoped_lock lock(mutex_);
+            if (!catalogOlderThan(*bundle, catalogs_.at(id))) out.emplace(id, *expires);
+        } catch (const std::exception&) {
+            // A missing or damaged bundle withdraws this offer only. It does not invalidate local estimates.
+        }
+    }
+    return out;
 }
 
 PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {

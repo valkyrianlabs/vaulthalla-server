@@ -89,6 +89,8 @@ inline constexpr std::string_view kFeatureOpaqueRetention = "opaque_retention";
 // It takes the core's retention ask for a keyed mirror and reports how long it keeps the copy once orphaned (#554,
 // mirror/retention/Retention.hpp).
 inline constexpr std::string_view kFeatureMirrorRetention = "mirror_retention";
+// Lists reachable signed catalogs in peer.ping replies. No artifact transfer or new permission.
+inline constexpr std::string_view kFeatureDiscovery = "service_discovery";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
@@ -154,6 +156,8 @@ public:
     // and answers with this server's hello.
     [[nodiscard]] nlohmann::json helloReceived(const std::shared_ptr<protocols::ws::Session>& session,
                                                const nlohmann::json& payload);
+    // Only an active peer that negotiated discovery gets services in its ping replies.
+    [[nodiscard]] nlohmann::json servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const;
     // peer.endpoints: stores what the other server advertised and answers this server's advertisement.
     [[nodiscard]] nlohmann::json endpointsReceived(const std::shared_ptr<protocols::ws::Session>& session,
                                                    const nlohmann::json& payload);

@@ -12,6 +12,7 @@
 #include "config/Registry.hpp"
 #include "config/config_yaml.hpp"
 #include "ops/Pricing.hpp"
+#include "peer/Discovery.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceCatalogBundle.hpp"
@@ -155,6 +156,176 @@ pricing::PriceCatalogFiles resigned(const test_support::price_signing::TestSigne
 }
 
 // ---- format and verification ---------------------------------------------------------------------------------------
+
+namespace discovery = vh::peer::discovery;
+
+TEST(PeerDiscovery, LimitsDefaultToThreeAndRoundTripIndependently) {
+    config::DiscoveryConfig limits;
+    EXPECT_EQ(limits.max_hops, 3u);
+    EXPECT_EQ(limits.accept_max_hops, 3u);
+    limits = YAML::Load("max_hops: 6\naccept_max_hops: 1").as<config::DiscoveryConfig>();
+    EXPECT_EQ(limits.max_hops, 6u);
+    EXPECT_EQ(limits.accept_max_hops, 1u);
+    EXPECT_EQ(YAML::convert<config::DiscoveryConfig>::encode(limits).as<config::DiscoveryConfig>(), limits);
+    EXPECT_EQ(nlohmann::json(limits).get<config::DiscoveryConfig>(), limits);
+    nlohmann::json{{"max_hops", 0}}.get_to(limits);
+    EXPECT_EQ(limits.max_hops, 0u);
+    EXPECT_EQ(limits.accept_max_hops, 1u);
+    for (const auto* invalid : {"-1", "17", "1.5", "true", "null", "4294967297"}) {
+        EXPECT_THROW((void)YAML::Load(std::string("max_hops: ") + invalid).as<config::DiscoveryConfig>(), std::exception);
+        const nlohmann::json bad{{"accept_max_hops", nlohmann::json::parse(invalid)}};
+        EXPECT_THROW((void)bad.get<config::DiscoveryConfig>(), std::invalid_argument);
+    }
+}
+
+TEST(PeerDiscovery, ForwardingConsumesHopsAndTimeAndNeverExtendsAnEarlierLimit) {
+    config::ServicePolicy cfg;
+    cfg.pricing.source_policy = Policy::Sovereign;
+    const auto start = discovery::Clock::now();
+    discovery::Advertisement first(cfg, start);
+    const std::string id(64, 'a');
+    first.local(id, 1h);
+    const auto item = first.services().at(0);
+    EXPECT_EQ(item.size(), 5u);
+    EXPECT_EQ(item.at("service"), "prices");
+    EXPECT_EQ(item.at("hops"), 1);
+    EXPECT_EQ(item.at("valid_for_seconds"), 120);
+    const auto routes = discovery::received({{"services", first.services()}}, cfg, start);
+    ASSERT_EQ(routes.size(), 1u);
+    cfg.discovery.max_hops = 7;
+    discovery::Advertisement second(cfg, start + 31s);
+    second.relay(routes);
+    const auto forwarded = second.services();
+    ASSERT_EQ(forwarded.size(), 1u);
+    EXPECT_EQ(forwarded.at(0).at("hops"), 2);
+    EXPECT_EQ(forwarded.at(0).at("max_hops"), 3);
+    EXPECT_EQ(forwarded.at(0).at("valid_for_seconds"), 89);
+    cfg.discovery.accept_max_hops = 1;
+    EXPECT_TRUE(discovery::received({{"services", forwarded}}, cfg, start + 31s).empty());
+    cfg.discovery.accept_max_hops = 3;
+    const auto two = discovery::received({{"services", forwarded}}, cfg, start + 31s);
+    discovery::Advertisement third(cfg, start + 62s);
+    third.relay(two);
+    ASSERT_EQ(third.services().at(0).value("hops", 0), 3);
+    const auto three = discovery::received({{"services", third.services()}}, cfg, start + 62s);
+    ASSERT_EQ(three.size(), 1u);
+    discovery::Advertisement fourth(cfg, start + 93s);
+    fourth.relay(three);
+    EXPECT_TRUE(fourth.services().empty());
+    discovery::Advertisement expired(cfg, start + 120s);
+    expired.relay(routes);
+    EXPECT_TRUE(expired.services().empty());
+    cfg.discovery.max_hops = 1;
+    discovery::Advertisement direct(cfg, start);
+    direct.relay(routes);
+    EXPECT_TRUE(direct.services().empty());
+    direct.local(id, 8s);
+    EXPECT_EQ(direct.services().at(0).value("valid_for_seconds", 0), 8);
+}
+
+TEST(PeerDiscovery, ARouteIsNeverPublisherTrustAndCannotBypassSourcePolicy) {
+    config::ServicePolicy cfg;
+    const auto now = discovery::Clock::now();
+    const auto trust = pricing::pinnedPriceCatalogTrust();
+    ASSERT_FALSE(trust.key_ids.empty());
+    const auto& hosted = trust.key_ids.front();
+    const std::string independent(64, 'e');
+    cfg.pricing.source_policy = Policy::SovereignWithCloudFallback;
+    discovery::Advertisement source(cfg, now);
+    source.local(hosted, 1h);
+    source.local(independent, 1h);
+    const nlohmann::json data{{"services", source.services()}};
+    const auto routes = discovery::received(data, cfg, now);
+    ASSERT_EQ(routes.size(), 2u);
+    cfg.pricing.source_policy = Policy::Sovereign;
+    const auto allowed = discovery::received(data, cfg, now);
+    ASSERT_EQ(allowed.size(), 1u);
+    EXPECT_EQ(allowed.front().publisher, independent);
+    discovery::Advertisement relay(cfg, now);
+    relay.relay(routes);
+    relay.local(independent, 30s);
+    ASSERT_EQ(relay.services().size(), 1u);
+    EXPECT_EQ(relay.services().front().value("hops", 0), 1);
+    EXPECT_FALSE(trust.hasKey(independent));
+    for (bool enabled : {false, true}) {
+        cfg.pricing.enabled = enabled;
+        cfg.pricing.source_policy = enabled ? Policy::Undecided : Policy::SovereignWithCloudFallback;
+        EXPECT_TRUE(discovery::received(data, cfg, now).empty());
+        discovery::Advertisement silent(cfg, now);
+        silent.local(independent, 30s);
+        silent.relay(routes);
+        EXPECT_TRUE(silent.services().empty());
+    }
+}
+
+TEST(PeerDiscovery, InvalidOrOversizedSnapshotsCannotSmuggleFieldsOrWrapLimits) {
+    config::ServicePolicy cfg;
+    cfg.pricing.source_policy = Policy::Sovereign;
+    const auto now = discovery::Clock::now();
+    discovery::Advertisement source(cfg, now);
+    const std::string id(64, 'd');
+    source.local(id, 1h);
+    const auto good = source.services().at(0);
+    using Json = nlohmann::json;
+    const Json bad = {{"address", "example.invalid"}, {"service", "other"}, {"publisher_id", std::string(64, 'G')},
+                      {"hops", 0}, {"max_hops", 17}, {"valid_for_seconds", 121}};
+    for (const auto& [key, value] : bad.items()) {
+        auto item = good;
+        item[key] = value;
+        EXPECT_TRUE(discovery::received({{"services", Json::array({item})}}, cfg, now).empty()) << key;
+    }
+    for (const auto& n : Json::array({-1, 0, 1.5, 4294967297ULL, true, "1", nullptr})) {
+        auto item = good;
+        item["valid_for_seconds"] = n;
+        EXPECT_TRUE(discovery::received({{"services", Json::array({item})}}, cfg, now).empty());
+    }
+    EXPECT_TRUE(discovery::received(Json::object(), cfg, now).empty());
+    EXPECT_TRUE(discovery::received({{"services", Json::object()}}, cfg, now).empty());
+    const Json oversized = Json::array_t(discovery::kMaxOffers + 1, good);
+    EXPECT_TRUE(discovery::received({{"services", oversized}}, cfg, now).empty());
+}
+
+TEST(PeerDiscovery, TooManyRelaysCannotCrowdOutALocalOffer) {
+    config::ServicePolicy cfg;
+    cfg.pricing.source_policy = Policy::Sovereign;
+    const auto now = discovery::Clock::now();
+    discovery::Advertisement ad(cfg, now);
+    discovery::Routes routes;
+    for (std::size_t i = 0; i < discovery::kMaxOffers + 3; ++i) {
+        const auto text = std::to_string(i);
+        routes.push_back({std::string(64 - text.size(), '0') + text, 1, 3, now + 90s});
+    }
+    ad.relay(routes);
+    const std::string local(64, 'f');
+    ad.local(local, 2s);
+    const auto offers = ad.services();
+    ASSERT_EQ(offers.size(), discovery::kMaxOffers);
+    EXPECT_EQ(offers.back().at("publisher_id"), local);
+    EXPECT_EQ(offers.back().at("hops"), 1);
+}
+
+TEST(PeerDiscovery, OnlyCurrentAuthorizedIntactSignedBundlesAreOffered) {
+    Harness h;
+    auto store = h.store();
+    EXPECT_TRUE(store->availableBundles().empty());
+    const auto fetched = store->refresh(true);
+    ASSERT_TRUE(fetched.ok) << fetched.error;
+    const auto& id = fetched.catalog.publisher_id;
+    const auto bundles = store->availableBundles();
+    ASSERT_EQ(bundles.size(), 1u);
+    EXPECT_EQ(bundles.at(id), fixture::expiresAt());
+    h.cfg.source_policy = Policy::Sovereign;
+    EXPECT_TRUE(h.store()->availableBundles().empty());
+    *h.now = fixture::expiresAt();
+    EXPECT_TRUE(store->availableBundles().empty());
+    *h.now = fixture::validNow();
+    const auto path = store->cachedBundlePath(id);
+    ASSERT_TRUE(path);
+    std::ofstream(*path) << "{}";
+    EXPECT_TRUE(store->availableBundles().empty());
+    EXPECT_TRUE(store->getProfile(kB2).ok);
+    EXPECT_EQ(h.transport->urls.size(), 1u);
+}
 
 TEST(PriceCatalog, TheFixtureBundleIsExactlyTheFixtureFiles) {
     EXPECT_EQ(pricing::unpackPriceCatalogBundle(fixtureBundle()), fixture::fixtureFiles())

@@ -161,8 +161,10 @@ json Peers::hello(const json& payload, const std::shared_ptr<Session>& session) 
 }
 
 json Peers::ping(const std::shared_ptr<Session>& session) {
-    (void)session;
-    return {{"time", peerServerTime()}};
+    json answer{{"time", peerServerTime()}};
+    if (const auto links = vh::peer::linkService())
+        if (auto services = links->servicesFor(session); !services.is_null()) answer["services"] = std::move(services);
+    return answer;
 }
 
 json Peers::endpoints(const json& payload, const std::shared_ptr<Session>& session) {

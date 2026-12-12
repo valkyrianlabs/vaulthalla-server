@@ -144,6 +144,7 @@ Config& Config::operator=(Config&&) noexcept = default;
             }
         }
         if (auto node = root["sync"]) YAML::convert<SyncConfig>::decode(node, cfg.sync);
+        if (auto node = root["discovery"]) cfg.discovery = node.as<DiscoveryConfig>();
         if (auto node = root["pricing"]) YAML::convert<PricingConfig>::decode(node, cfg.pricing);
         if (auto node = root["services"]) YAML::convert<ServicesConfig>::decode(node, cfg.services);
         if (auto node = root["stats_snapshots"]) YAML::convert<StatsSnapshotsConfig>::decode(node, cfg.stats_snapshots);
@@ -256,6 +257,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("database", database);
         put("auth", auth);
         put("sync", sync);
+        put("discovery", discovery);
         put("pricing", pricing);
         put("services", services);
         put("stats_snapshots", stats_snapshots);
@@ -294,6 +296,7 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"database", c.database},
             {"auth", c.auth},
             {"sync", c.sync},
+            {"discovery", c.discovery},
             {"pricing", c.pricing},
             {"services", c.services},
             {"stats_snapshots", c.stats_snapshots},
@@ -318,6 +321,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         j.at("database").get_to(c.database);
         j.at("auth").get_to(c.auth);
         j.at("sync").get_to(c.sync);
+        if (j.contains("discovery")) j.at("discovery").get_to(c.discovery);
         if (j.contains("pricing")) j.at("pricing").get_to(c.pricing);
         j.at("services").get_to(c.services);
         if (j.contains("stats_snapshots")) j.at("stats_snapshots").get_to(c.stats_snapshots);
@@ -981,6 +985,22 @@ Config& Config::operator=(Config&&) noexcept = default;
         else
             c.signature_public_key_path.reset();
         c.fallback_artifact_base_urls = j.value("fallback_artifact_base_urls", std::vector<std::string>{});
+    }
+
+    void to_json(nlohmann::json& j, const DiscoveryConfig& c) {
+        j = {{"max_hops", c.max_hops}, {"accept_max_hops", c.accept_max_hops}};
+    }
+
+    void from_json(const nlohmann::json& j, DiscoveryConfig& c) {
+        if (!j.is_object()) throw std::invalid_argument("discovery must be an object");
+        const auto limit = [&](const char* key, uint32_t fallback) {
+            if (!j.contains(key)) return fallback;
+            const auto& n = j.at(key);
+            if (!n.is_number_integer() || n < 0 || n > DiscoveryConfig::kMaxHops)
+                throw std::invalid_argument(std::string("discovery.") + key + " must be 0..16");
+            return n.get<uint32_t>();
+        };
+        c = {limit("max_hops", c.max_hops), limit("accept_max_hops", c.accept_max_hops)};
     }
 
     void to_json(nlohmann::json &j, const PricingConfig &c) {

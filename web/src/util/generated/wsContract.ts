@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c049558fd813f7d0eec4bfaceefbd2e325cae2ec0bf2741b64a9ced89b4f10a5'
+export const WS_CONTRACT_HASH = '480e056ae9dad91242b51ac8e31d8af2fad75db3203465e1d751cce7cde81a48'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'e1099f9ca43cd5e72717c0921bc3db1726a135fd1e5a359956a251dfdf851a75'
+export const WS_MODELS_HASH = '784fcf0b21d36188590baee65ca032751af259cc4d47df1bbd349e61698f2c1f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -718,6 +718,10 @@ export interface WsModels {
     max_connections: number
     advertise?: WsModels['DeviceAdvertiseConfig']
   }
+  /**
+   * Read-only service discovery on existing server links. One link is one hop.
+   */
+  'DiscoveryConfig': { max_hops: number; accept_max_hops: number }
   /**
    * email.*: the outbound email provider (Config.cpp to_json(EmailConfig)).
    */
@@ -2457,6 +2461,7 @@ export interface WsModels {
     database: WsModels['DatabaseConfig']
     auth: WsModels['AuthConfig']
     sync: WsModels['SyncConfig']
+    discovery: WsModels['DiscoveryConfig']
     pricing: WsModels['PricingConfig']
     services: WsModels['ServicesConfig']
     stats_snapshots: WsModels['StatsSnapshotsConfig']
@@ -9585,7 +9590,10 @@ export interface WsContract {
    */
   'peer.ping': {
     payload: null
-    response: { time: number }
+    response: {
+      time: number
+      services?: { service: 'prices'; publisher_id: string; hops: number; max_hops: number; valid_for_seconds: number }[]
+    }
   }
   /**
    * Approve or revoke a mirror account's vault role on the core. The role applies within this link and vault,
@@ -10817,6 +10825,7 @@ export interface WsContract {
       database?: WsPartial<WsModels['DatabaseConfig']>
       auth?: WsPartial<WsModels['AuthConfig']>
       sync?: WsPartial<WsModels['SyncConfig']>
+      discovery?: WsPartial<WsModels['DiscoveryConfig']>
       pricing?: WsPartial<WsModels['PricingConfig']>
       services?: WsPartial<WsModels['ServicesConfig']>
       stats_snapshots?: WsPartial<WsModels['StatsSnapshotsConfig']>

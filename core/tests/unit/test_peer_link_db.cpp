@@ -17,6 +17,7 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Manager.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "config/Registry.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/peer/Peer.hpp"
@@ -273,6 +274,57 @@ TEST_F(PeerLinkDbTest, WithoutLinkedServersNothingDialsAndNoKeyIsAPeer) {
     EXPECT_TRUE(db::query::peer::Peers::anyRecorded()) << "an unlinked server stays recorded";
 }
 
+TEST_F(PeerLinkDbTest, DiscoveryRelaysOnlyAcrossDifferentLiveNegotiatedLinks) {
+    struct Restore {
+        config::Config saved = config::Registry::get();
+        ~Restore() { config::Registry::set(saved); }
+    } restore;
+    auto cfg = restore.saved;
+    cfg.pricing.enabled = true;
+    cfg.pricing.source_policy = config::PricingSourcePolicy::Sovereign;
+    cfg.discovery = {};
+    config::Registry::set(cfg);
+    const ClientIdentity a, b;
+    const auto first = link(a);
+    const auto second = link(b);
+    Client source(port, a), recipient(port, b);
+    ASSERT_TRUE(source.connect());
+    ASSERT_TRUE(recipient.connect());
+    const auto hello = [](const Linked& peer) {
+        auto data = helloFrom(peer.nodeA);
+        data["features"] = json::array({"service_discovery"});
+        return data;
+    };
+    ASSERT_TRUE(isOk(source.call("peer.hello", hello(first))));
+    const auto links = vh::peer::linkService();
+    links->wake();
+    links->tickForTesting();
+    const std::string publisher(64, 'b');
+    const json offer{{"service", "prices"}, {"publisher_id", publisher}, {"hops", 1}, {"max_hops", 3},
+                     {"valid_for_seconds", 100}};
+    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 1}, {"services", json::array({offer})}}));
+    const auto back = source.call("peer.ping");
+    ASSERT_TRUE(isOk(back));
+    EXPECT_TRUE(back->at("data").at("services").empty()) << "never echo back to the source";
+    ASSERT_TRUE(isOk(recipient.call("peer.hello", hello(second))));
+    const auto reply = recipient.call("peer.ping");
+    ASSERT_TRUE(isOk(reply));
+    const auto& items = reply->at("data").at("services");
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items.front().at("publisher_id"), publisher);
+    EXPECT_EQ(items.front().at("hops"), 2);
+    EXPECT_EQ(items.front().size(), 5u);
+    cfg.discovery.accept_max_hops = 0;
+    config::Registry::set(cfg);
+    EXPECT_TRUE(recipient.call("peer.ping").value().at("data").at("services").empty());
+    cfg.discovery.accept_max_hops = 3;
+    config::Registry::set(cfg);
+    (void)ops::peers::unlink(super, std::to_string(first.row.id));
+    ASSERT_TRUE(source.closedByServer());
+    EXPECT_TRUE(recipient.call("peer.ping").value().at("data").at("services").empty());
+    (void)ops::peers::unlink(super, std::to_string(second.row.id));
+}
+
 TEST_F(PeerLinkDbTest, TwoServersPairByNumberMatchingAndTheLinkedKeyGetsAPeerSession) {
     const ClientIdentity a;
     const auto linked = link(a);
@@ -296,7 +348,9 @@ TEST_F(PeerLinkDbTest, TwoServersPairByNumberMatchingAndTheLinkedKeyGetsAPeerSes
     EXPECT_EQ(session->user, nullptr);
     EXPECT_TRUE(session->peerPrincipal()->inbound);
     // Invariant 1, end to end: the wire set answers, anything else is refused whatever it is.
-    EXPECT_TRUE(isOk(client.call("peer.ping")));
+    const auto pong = client.call("peer.ping");
+    ASSERT_TRUE(isOk(pong));
+    EXPECT_FALSE(pong->at("data").contains("services")) << "no feature negotiated";
     EXPECT_TRUE(isOk(client.call("meta.contract.get")));
     for (const auto* refused : {"device.list", "storage.vault.list", "fs.dir.list", "peer.list", "auth.users.list",
                                 "vault.keys.export", "peer.pairing.open", "settings.get"}) {

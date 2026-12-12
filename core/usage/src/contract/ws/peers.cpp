@@ -101,7 +101,7 @@ std::vector<WsField> pcHelloFields() {
     return {str("node_id"), str("name"), uinteger("peer_protocol").min(1).max(65535), str("product_version"),
             strArray("features").opt().desc("What the sender can do beyond peer protocol 1 (at most 32 names of "
                                             "[a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an "
-                                            "opaque copy (peer.opaque.*). Missing: none.")};
+                                            "opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.")};
 }
 
 }
@@ -383,7 +383,12 @@ std::vector<WsCommandUsage> peerCommands() {
         .description = "Liveness, every 30 s from each end; three missed answers end the connection.",
         .auth = "peer",
         .input = "none",
-        .response = {integer("time").desc("The answering server's clock (Unix seconds).")},
+        .response = {integer("time").desc("The answering server's clock (Unix seconds)."),
+                     objectArray("services", "", {str("service").oneOf({"prices"}), pcHex64("publisher_id"),
+                                                  uinteger("hops").min(1).max(16), uinteger("max_hops").min(1).max(16),
+                                                  uinteger("valid_for_seconds").min(1).max(120)})
+                         .opt().desc("With service_discovery, up to 32 reachability hints replacing the previous list. "
+                                     "Hops include the receiving link. No publisher trust or access is granted.")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });

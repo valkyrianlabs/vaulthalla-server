@@ -597,6 +597,29 @@ struct convert<StorageRatesApiConfig> {
 };
 
 template<>
+struct convert<DiscoveryConfig> {
+    static Node encode(const DiscoveryConfig& rhs) {
+        Node node;
+        node["max_hops"] = rhs.max_hops;
+        node["accept_max_hops"] = rhs.accept_max_hops;
+        return node;
+    }
+
+    static bool decode(const Node& node, DiscoveryConfig& rhs) {
+        if (!node.IsMap()) return false;
+        const auto limit = [&](const char* key, uint32_t fallback) {
+            if (!node[key]) return fallback;
+            const auto n = node[key].as<int64_t>();
+            if (n < 0 || n > DiscoveryConfig::kMaxHops)
+                throw std::invalid_argument(std::string("discovery.") + key + " must be 0..16");
+            return static_cast<uint32_t>(n);
+        };
+        rhs = {limit("max_hops", rhs.max_hops), limit("accept_max_hops", rhs.accept_max_hops)};
+        return true;
+    }
+};
+
+template<>
 struct convert<PricingConfig> {
     static Node encode(const PricingConfig& rhs) {
         Node node;

@@ -561,6 +561,10 @@ the starter, background contents and detach copies, so a server that links nothi
   one from the same dialler replaces the older); peer.ping every 30 s from both ends, three misses close it; health
   (`peer.list` `health`: connected, since, dialed_by, address, rtt_ms, peer_version, protocol_compatible, last_error,
   next_attempt_at). Unlink revokes the row, sends peer.unlinked and closes; the receiver revokes its row too.
+- **Service discovery** (#556, `design/peers/discovery.md`): compatible links with `service_discovery` in hello
+  exchange volatile `prices` hints in ping replies. `peer::discovery` limits reach and acceptance independently
+  (`discovery.max_hops`, `discovery.accept_max_hops`, both 3). `PriceCatalogService` checks available signed
+  bundles off the link threads. No artifact fetch, new publisher trust or permission.
 - **Rotation:** `rotateServerIdentity({announce})`: after the new key is sealed, `LinkService::announceRotation`
   sends peer.identity.rotate (signed by the old key, counter = the new identity version) on every live link; the
   switch transaction revokes every live row that did not store it; the links then reconnect under the new key (the

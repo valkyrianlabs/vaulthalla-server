@@ -81,6 +81,7 @@ export interface Settings {
   database: DatabaseSettings
   auth: AuthSettings
   sync: SettingsSection
+  discovery: SettingsSection & { max_hops: number; accept_max_hops: number }
   pricing: SettingsSection
   services: SettingsSection
   stats_snapshots: SettingsSection

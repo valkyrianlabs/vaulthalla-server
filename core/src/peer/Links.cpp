@@ -2,6 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "concurrency/Backoff.hpp"
+#include "config/Registry.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "device/Crypto.hpp"
@@ -11,6 +12,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "peer/Crypto.hpp"
+#include "peer/Discovery.hpp"
 #include "peer/Keys.hpp"
 #include "peer/ObjectClient.hpp"
 #include "protocols/SessionLifetimes.hpp"
@@ -25,6 +27,7 @@
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/TlsTransport.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/pricing/PriceCatalogService.hpp"
 
 #include <paths.h>
 
@@ -193,6 +196,11 @@ struct LinkService::Connection {
     uint32_t peer_protocol{0};
     std::string peer_version{};
     std::vector<std::string> peer_features{};
+    discovery::Routes services{};
+    [[nodiscard]] bool discovers() const {
+        return hello && !closed && peer_protocol == kPeerProtocol &&
+               std::ranges::find(peer_features, kFeatureDiscovery) != peer_features.end();
+    }
     std::optional<int64_t> rtt_ms{};
     int missed{0};
     bool ping_in_flight{false};
@@ -618,6 +626,7 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
                 conn->peer_protocol = hello.value("peer_protocol", 0u);
                 conn->peer_version = hello.value("product_version", "");
                 conn->peer_features = featuresFrom(hello);
+                conn->services.clear();
             }
             try {
                 db::query::peer::Peers::recordHello(conn->principal->peer_id, conn->peer_protocol, conn->peer_version);
@@ -731,6 +740,8 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
             up = true;
         }
         if (kept) {
+            // Discover on the first tick without waiting a full heartbeat interval.
+            if (up && conn->discovers()) conn->last_ping = SteadyClock::now() - kPingInterval;
             st.attempt = 0;
             st.last_error.reset();
             st.next_attempt_wall.reset();
@@ -805,6 +816,10 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
             c->ping_in_flight = false;
             if (answeredOk(a)) {
                 c->missed = 0;
+                const auto data = a->find("data");
+                c->services = c->discovers() && data != a->end()
+                                  ? discovery::received(*data, config::Registry::servicePolicy(), sent)
+                                  : discovery::Routes{};
                 c->rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - sent).count();
                 touch = SteadyClock::now() - c->last_touch >= kTouchEvery;
                 if (touch) c->last_touch = SteadyClock::now();
@@ -839,7 +854,7 @@ json LinkService::ownHello() {
 std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
-            std::string(kFeatureMirrorRetention)};
+            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -895,6 +910,7 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
             conn->peer_protocol = protocol;
             conn->peer_version = version;
             conn->peer_features = featuresFrom(payload);
+            conn->services.clear();
         }
     }
     if (!conn) throw ops::Conflict("this connection is closing");
@@ -903,6 +919,26 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
         throw ops::Conflict("this link already has a connection: the one the lower node id dialled is kept");
     }
     return ownHello();
+}
+
+json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const {
+    if (!session || !session->peerPrincipal()) return nullptr;
+    const auto recipient = session->peerPrincipal()->peer_id;
+    const auto policy = config::Registry::servicePolicy();
+    const auto now = std::chrono::system_clock::now();
+    discovery::Advertisement ad(policy, SteadyClock::now());
+    std::scoped_lock lock(mutex_);
+    const auto it = peers_.find(recipient);
+    if (it == peers_.end() || !it->second.active || it->second.active->session != session ||
+        !it->second.active->discovers()) return nullptr;
+    if (!policy.discovery.max_hops || !policy.pricing.enabled ||
+        policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return json::array();
+    for (const auto& [publisher, expires] : storage::s3::pricing::priceBundleOffers())
+        ad.local(publisher, std::chrono::duration_cast<std::chrono::seconds>(expires - now));
+    // Split horizon: never announce a route back to the neighbor from which we learned it.
+    for (const auto& [id, st] : peers_)
+        if (id != recipient && st.active && st.active->discovers()) ad.relay(st.active->services);
+    return ad.services();
 }
 
 json LinkService::endpointsReceived(const std::shared_ptr<protocols::ws::Session>& session, const json& payload) {

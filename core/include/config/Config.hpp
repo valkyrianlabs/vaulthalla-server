@@ -270,6 +270,15 @@ struct StorageRatesApiConfig {
     bool operator==(const StorageRatesApiConfig&) const = default;
 };
 
+// Peer service discovery. Distances include the link to the receiving node. Zero disables that direction.
+struct DiscoveryConfig {
+    static constexpr uint32_t kMaxHops = 16;
+    uint32_t max_hops = 3;  // @fact config:discovery.max_hops
+    uint32_t accept_max_hops = 3;  // @fact config:discovery.accept_max_hops
+
+    bool operator==(const DiscoveryConfig&) const = default;
+};
+
 struct PricingConfig {
     // false: the advanced administrative switch. No acquisition, no requests, cached catalogs kept but not used.
     bool enabled = true;  // @fact config:pricing.enabled
@@ -614,6 +623,7 @@ struct Config {
     DatabaseConfig database;
     AuthConfig auth;
     SyncConfig sync;
+    DiscoveryConfig discovery;
     PricingConfig pricing;
     ServicesConfig services;
     StatsSnapshotsConfig stats_snapshots;
@@ -718,6 +728,8 @@ void to_json(nlohmann::json& j, const SyncConfig& c);
 void from_json(const nlohmann::json& j, SyncConfig& c);
 void to_json(nlohmann::json& j, const StorageRatesApiConfig& c);
 void from_json(const nlohmann::json& j, StorageRatesApiConfig& c);
+void to_json(nlohmann::json& j, const DiscoveryConfig& c);
+void from_json(const nlohmann::json& j, DiscoveryConfig& c);
 void to_json(nlohmann::json& j, const PricingConfig& c);
 void from_json(const nlohmann::json& j, PricingConfig& c);
 void to_json(nlohmann::json& j, const DBSweeperConfig& c);

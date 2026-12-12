@@ -395,6 +395,26 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    key: 'discovery',
+    label: 'Service discovery',
+    description: 'Linked servers can announce signed price catalogs. A direct neighbor is one hop. Discovery grants no access.',
+    applies: 'Changes apply to the next exchange. Other servers may keep earlier announcements for up to two minutes.',
+    fields: [
+      {
+        key: 'max_hops',
+        label: 'Announcement reach',
+        hint: 'Count from the server offering the catalog, including each relay. Set to 0 to stop sending announcements.',
+        type: int('hops', 0, 16),
+      },
+      {
+        key: 'accept_max_hops',
+        label: 'Longest accepted route',
+        hint: 'Set to 1 for direct neighbors only or 0 to ignore announcements. Peers report the distance.',
+        type: int('hops', 0, 16),
+      },
+    ],
+  },
+  {
     key: 'pricing',
     label: 'Price catalog',
     description: 'Where this server may get storage prices from, for cost estimates and budgets.',

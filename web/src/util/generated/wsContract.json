@@ -4929,6 +4929,32 @@
       "name": "DeviceServerConfig"
     },
     {
+      "description": "Read-only service discovery on existing server links. One link is one hop.",
+      "fields": [
+        {
+          "description": "Maximum distance from the source when advertising. Zero stops sending.",
+          "maximum": 16,
+          "minimum": 0,
+          "name": "max_hops",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Maximum distance accepted here. Zero ignores all announcements.",
+          "maximum": 16,
+          "minimum": 0,
+          "name": "accept_max_hops",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "DiscoveryConfig"
+    },
+    {
       "description": "email.*: the outbound email provider (Config.cpp to_json(EmailConfig)).",
       "fields": [
         {
@@ -15922,6 +15948,14 @@
         {
           "model": "SyncConfig",
           "name": "sync",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "DiscoveryConfig",
+          "name": "discovery",
           "required": true,
           "types": [
             "object"
@@ -28481,7 +28515,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "e1099f9ca43cd5e72717c0921bc3db1726a135fd1e5a359956a251dfdf851a75",
+  "models_hash": "784fcf0b21d36188590baee65ca032751af259cc4d47df1bbd349e61698f2c1f",
   "protocol": {
     "min": 1,
     "version": 1
@@ -63171,7 +63205,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). Missing: none.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.",
           "generator": {
             "attrs": [
               "features"
@@ -63234,7 +63268,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). Missing: none.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping.",
           "items": "string",
           "name": "features",
           "required": false,
@@ -73360,6 +73394,62 @@
           "types": [
             "integer"
           ]
+        },
+        {
+          "description": "With service_discovery, up to 32 reachability hints replacing the previous list. Hops include the receiving link. No publisher trust or access is granted.",
+          "fields": [
+            {
+              "enum": [
+                "prices"
+              ],
+              "name": "service",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "64 lowercase hex digits (a SHA-256 value).",
+              "name": "publisher_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 1,
+              "name": "hops",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 1,
+              "name": "max_hops",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 120,
+              "minimum": 1,
+              "name": "valid_for_seconds",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "services",
+          "required": false,
+          "types": [
+            "array"
+          ]
         }
       ],
       "response_model": null,
@@ -83313,6 +83403,16 @@
           "description": "Partial section: only the members to change.",
           "model": "SyncConfig",
           "name": "sync",
+          "partial": true,
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Partial section: only the members to change.",
+          "model": "DiscoveryConfig",
+          "name": "discovery",
           "partial": true,
           "required": false,
           "types": [
@@ -95233,5 +95333,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "c049558fd813f7d0eec4bfaceefbd2e325cae2ec0bf2741b64a9ced89b4f10a5"
+  "ws_hash": "480e056ae9dad91242b51ac8e31d8af2fad75db3203465e1d751cce7cde81a48"
 }

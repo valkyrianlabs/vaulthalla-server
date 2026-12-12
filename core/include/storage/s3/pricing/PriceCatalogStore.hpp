@@ -146,6 +146,9 @@ public:
 
     [[nodiscard]] PriceSourceStatus status(bool hasS3Upstream);
 
+    // Discovery metadata only. The catalog worker checks the on-disk bundle, never the peer I/O threads.
+    [[nodiscard]] std::map<std::string, PriceTime> availableBundles();
+
     // The cached bundle of a publisher, byte for byte as fetched (a later change relays it to peers unchanged).
     [[nodiscard]] std::optional<std::filesystem::path> cachedBundlePath(const std::string& publisherId);
 

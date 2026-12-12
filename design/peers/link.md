@@ -303,7 +303,7 @@ the owner's instruction to build without waiting for review; compatibility polic
   lower-node-id rule decides between the two dialling directions. Both ends ping.
 - **Wire shapes.** `peer.hello {node_id, name, peer_protocol, product_version}` both ways (the node id must be the
   row's; the side that loses the tie-break answers `conflict` and closes); `peer.endpoints {endpoints}` answers the
-  receiver's own; `peer.ping` answers `{time}`; `peer.unlinked` makes the receiver revoke its row too (a notice that
+  receiver's own; `peer.ping` answers `{time, services?}` (see [discovery](discovery.md)); `peer.unlinked` makes the receiver revoke its row too (a notice that
   is a courtesy for the key, and saves the other side from dialling a server that refuses it).
 - **Rotation.** The identity key's announced rotation is built. The attestation and wrap keys have no rotation path
   today (the wrap key never rotates; the attestation key is replaced only when it no longer unseals), so nothing
