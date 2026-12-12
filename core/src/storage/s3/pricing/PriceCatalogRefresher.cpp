@@ -26,6 +26,7 @@ PriceCatalogRefresher::Tick PriceCatalogRefresher::tick(PriceCatalogStore& store
                 peerRetryAt_ = std::max(*peerRetryAt_, due);
                 retryAt_.reset();
                 backoff_ = policy_.first_backoff;
+                lastPeerRead_ = now;
                 peerCurrent_ = out.fetched = out.ok = true;
                 out.next = std::min(out.next, *peerRetryAt_);
                 return out;

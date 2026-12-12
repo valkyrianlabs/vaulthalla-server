@@ -25,6 +25,7 @@ std::mutex gRunningPriceCatalogServiceMutex;
 PriceCatalogService* gRunningPriceCatalogService{nullptr};
 std::map<std::string, PriceTime> gPriceBundleOffers;
 uint64_t gPriceSettingsEpoch{0};
+uint64_t gPriceRouteEpoch{0};
 
 void pcsvClearRunning(const PriceCatalogService* service) {
     std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
@@ -51,6 +52,12 @@ std::vector<PriceSubject> nodePriceSubjects() {
 bool nodeHasPricedUpstream() {
     const auto subjects = nodePriceSubjects();
     return !upstreamPriceTargets(subjects).empty();
+}
+
+void notifyPriceRoutesChanged() {
+    std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
+    ++gPriceRouteEpoch;
+    if (gRunningPriceCatalogService) gRunningPriceCatalogService->wakeNow();
 }
 
 void wakePriceCatalogService() {
@@ -109,6 +116,7 @@ void PriceCatalogService::runLoop() {
     }
     // Give a previously linked server one brief chance to restore its sessions before an HTTP fallback.
     const auto startup = std::chrono::steady_clock::now();
+    uint64_t routes = 0;
     PriceCatalogRefresher refresher;
     std::shared_ptr<PriceCatalogStore> store;
     while (!shouldStop()) {
@@ -116,6 +124,10 @@ void PriceCatalogService::runLoop() {
         {
             std::scoped_lock lock(gRunningPriceCatalogServiceMutex);
             epoch = gPriceSettingsEpoch;
+            if (routes != gPriceRouteEpoch) {
+                routes = gPriceRouteEpoch;
+                refresher.routesChanged();
+            }
         }
         // Rebuilt when config.pricing changes (policy, switch, source): the change applies at the next pass.
         if (const auto current = sharedPriceCatalog(); current != store) {

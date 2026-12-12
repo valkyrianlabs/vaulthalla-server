@@ -2,6 +2,7 @@
 
 #include "config/Registry.hpp"
 #include "log/Registry.hpp"
+#include "peer/Links.hpp"
 #include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
@@ -55,15 +56,27 @@ void logTransition(const ManagedPriceBotStatus& before, const ManagedPriceBotSta
 } // namespace price_bot_service_detail
 
 PriceBotNeed nodePriceBotNeed() {
-    const auto pricing = config::Registry::get().pricing;
+    const auto pricing = config::Registry::servicePolicy().pricing;
     PriceBotNeed need;
     need.enabled = pricing.enabled;
     need.decided = pricing.source_policy != config::PricingSourcePolicy::Undecided;
     const auto subjects = nodePriceSubjects();
     std::set<std::string> providers;
-    for (const auto& target : upstreamPriceTargets(subjects)) providers.insert(target.provider);
+    const auto targets = upstreamPriceTargets(subjects);
+    for (const auto& target : targets) providers.insert(target.provider);
     need.upstream = !providers.empty();
     need.providers.assign(providers.begin(), providers.end());
+    if (need.wanted() && price_bot_service_detail::kSupported && !paths::testMode) {
+        const auto links = peer::linkService();
+        const auto store = sharedPriceCatalog();
+        if (links) {
+            for (const auto& publisher : links->preferredScrapers(store->ownKeyId())) {
+                if (!store->coversStandby(publisher, targets)) continue;
+                need.standby = true;
+                break;
+            }
+        }
+    }
     return need;
 }
 

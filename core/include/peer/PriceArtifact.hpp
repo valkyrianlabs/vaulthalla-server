@@ -15,6 +15,19 @@ inline constexpr std::size_t kChunk = 256 * 1024;
 using Artifact = storage::s3::pricing::PriceArtifact;
 using Store = storage::s3::pricing::PriceCatalogStore;
 
+// A direct neighbor can volunteer only its own scraper. Older server start wins, then smaller signing id.
+// No origin or authority is derived from this scheduling hint.
+struct Scraper {
+    std::string publisher;
+    int64_t started;
+    discovery::Clock::time_point until;
+};
+
+[[nodiscard]] std::optional<Scraper> scraper(const nlohmann::json& ping, const discovery::Routes& offers,
+                                              discovery::Clock::time_point sent);
+[[nodiscard]] bool outranks(const Scraper& candidate, const std::string& localPublisher, int64_t localStarted,
+                             discovery::Clock::time_point now);
+
 struct Selection {
     Store& store;
     std::span<const storage::s3::pricing::PriceProfileTarget> targets;

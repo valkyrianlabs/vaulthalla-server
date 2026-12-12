@@ -570,6 +570,9 @@ the starter, background contents and detach copies, so a server that links nothi
   `PriceCatalogService` calls `LinkService::acquirePrices` for local consumption before HTTP fallback.
   `prices::rank` orders live routes by distance, lifetime, uptime and latency. Only complete verified
   catalogs enter the estimate cache. Peer acquisition stores signed files without a one-hop bundle.
+  With `price_standby` negotiated, `preferredScrapers` checks the direct offer against the last successful
+  read on that connection. `coversStandby` requires configured independent trust and usable coverage before
+  `PriceBotSupervisor` yields. A withdrawal, disconnected link or 90 seconds without renewal ends standby.
 - **Rotation:** `rotateServerIdentity({announce})`: after the new key is sealed, `LinkService::announceRotation`
   sends peer.identity.rotate (signed by the old key, counter = the new identity version) on every live link; the
   switch transaction revokes every live row that did not store it; the links then reconnect under the new key (the
@@ -2547,7 +2550,7 @@ stage "Copy And Delete")
   key id changes). Each new `current` release is read (`readPublishedBundle`, 16 MiB) and handed to
   `PriceCatalogStore::acceptOwnCatalog` (verified under `own` only, rollback refused, `writePriceCatalogCache`, source
   `price-bot`), once per release. Cloud fallback: `acquisitionBlockedLocked` blocks the hosted fetch while an authorized
-  independent catalog is unexpired and `!managedPriceBotFailing` (failing = not running/starting, or health
+  independent catalog is unexpired and `!managedPriceBotFailing` (standby counts as healthy, otherwise failing = not running/starting, or health
   `failing`); the service wakes `PriceCatalogService` (`wakePriceCatalogService`) when that flips.
   `notifyPricingConfigChanged` wakes both services. Status: `managedPriceBotStatus()` (process-wide, published each
   tick) → `PriceSourceStatus::managed_bot` → ws `pricing.status.managed_bot` (`PricingManagedBot`), `vh pricing

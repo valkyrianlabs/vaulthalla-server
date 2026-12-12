@@ -24,12 +24,32 @@ bool hexId(const json& value) {
 
 } // namespace
 
+std::optional<Scraper> scraper(const json& ping, const discovery::Routes& offers,
+                                const discovery::Clock::time_point sent) {
+    const auto hint = ping.find("price_scraper");
+    if (hint == ping.end() || !hint->is_object() || hint->size() != 2 || !hint->contains("publisher_id") ||
+        !hexId(hint->at("publisher_id")) || !hint->contains("started_at") ||
+        !bounded(hint->at("started_at"), 1, INT64_MAX) || !ping.contains("time") ||
+        !bounded(ping.at("time"), hint->at("started_at").get<int64_t>(), INT64_MAX)) return std::nullopt;
+    for (const auto& route : offers)
+        if (route.hops == 1 && route.publisher == hint->at("publisher_id").get_ref<const std::string&>())
+            return Scraper{route.publisher, hint->at("started_at").get<int64_t>(),
+                           std::min(route.until, sent + std::chrono::seconds(90))};
+    return std::nullopt;
+}
+
+bool outranks(const Scraper& candidate, const std::string& localPublisher, const int64_t localStarted,
+              const discovery::Clock::time_point now) {
+    return now < candidate.until && !localPublisher.empty() && candidate.publisher != localPublisher &&
+           std::tie(candidate.started, candidate.publisher) < std::tie(localStarted, localPublisher);
+}
+
 std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
                        const config::DiscoveryConfig& limits, const discovery::Clock::time_point now) {
     std::erase_if(paths, [&](const Path& path) {
         const auto& route = path.route;
         return !route.hops || route.hops > std::min(limits.accept_max_hops, route.max_hops) || route.until <= now ||
-               route.publisher == selection.store.ownKeyId() || !selection.store.permitsArtifact(route.publisher);
+               !selection.store.permitsPeerAcquisition(route.publisher);
     });
     std::ranges::sort(paths, [](const Path& a, const Path& b) {
         if (a.route.hops != b.route.hops) return a.route.hops < b.route.hops;

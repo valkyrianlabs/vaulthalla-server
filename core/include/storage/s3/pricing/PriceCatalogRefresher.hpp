@@ -42,10 +42,16 @@ public:
     [[nodiscard]] Tick tick(PriceCatalogStore& store, bool needed, PriceTime now, const PeerFetch& peers = {},
                             const std::function<bool()>& mayFallback = {});
 
+    // A replacement link needs its own verified read for standby. Keep the retry floor during churn.
+    void routesChanged() {
+        if (peerCurrent_) peerRetryAt_ = lastPeerRead_ + policy_.first_backoff;
+    }
+
     [[nodiscard]] const PriceRefreshPolicy& policy() const noexcept { return policy_; }
 
 private:
     PriceRefreshPolicy policy_;
+    PriceTime lastPeerRead_{};
     bool peerCurrent_{false};
     std::optional<PriceTime> peerRetryAt_;
     std::optional<PriceTime> retryAt_;

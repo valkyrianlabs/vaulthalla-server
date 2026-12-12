@@ -442,9 +442,33 @@ std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const 
     return !same;
 }
 
+bool PriceCatalogStore::permitsPeerAcquisition(const std::string& publisher) {
+    if (publisher == ownKeyId() || !permitsArtifact(publisher)) return false;
+    if (!hosted_.hasKey(publisher)) return true;
+    // The transport cannot turn a fallback publisher into a primary.
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    return !hasCurrentIndependentLocked() || managedPriceBotFailing(managedBot());
+}
+
+bool PriceCatalogStore::coversStandby(const std::string& publisher, std::span<const PriceProfileTarget> targets) {
+    if (targets.empty() || !independent_.hasKey(publisher) || hosted_.hasKey(publisher) || own_.hasKey(publisher) ||
+        !catalogOriginAuthorized(config_, CatalogOrigin::Independent)) return false;
+    std::scoped_lock lock(mutex_);
+    hydrateLocked();
+    const auto it = catalogs_.find(publisher);
+    if (it == catalogs_.end() || it->second.origin != CatalogOrigin::Independent) return false;
+    const auto expiry = it->second.expiresAt();
+    if (!expiry || *expiry <= now() + std::chrono::hours(12)) return false;
+    return std::ranges::all_of(targets, [&](const auto& target) {
+        const auto profile = it->second.lookup(target);
+        return profile && !profile->latest_attempt_failed;
+    });
+}
+
 bool PriceCatalogStore::acceptPeerCatalog(const std::string& publisher, const std::string& bytes,
                                           const std::span<const PriceProfileTarget> targets) {
-    if (targets.empty() || publisher == ownKeyId()) return false;
+    if (targets.empty() || !permitsPeerAcquisition(publisher)) return false;
     auto verified = verifyArtifact(publisher, bytes);
     if (!verified || !std::ranges::all_of(targets, [&](const auto& target) { return verified->catalog.has(target); }))
         return false;

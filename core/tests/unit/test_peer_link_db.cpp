@@ -381,7 +381,7 @@ TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
     ASSERT_TRUE(recipient.connect());
     const auto hello = [](const Linked& peer) {
         auto data = helloFrom(peer.nodeA);
-        data["features"] = json::array({"service_discovery", "price_artifact"});
+        data["features"] = json::array({"service_discovery", "price_artifact", "price_standby"});
         return data;
     };
     ASSERT_TRUE(isOk(source.call("peer.hello", hello(first))));
@@ -390,7 +390,9 @@ TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
     links->tickForTesting();
     const json offer{{"service", "prices"}, {"publisher_id", publisher}, {"hops", 1}, {"max_hops", 3},
                      {"valid_for_seconds", 100}};
-    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 1}, {"services", json::array({offer})}}));
+    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 10}, {"services", json::array({offer})},
+                                              {"price_scraper", {{"publisher_id", publisher}, {"started_at", 1}}}}));
+    const std::string local(64, 'e');
     const json request{{"hops", 1}, {"max_hops", 3}, {"publisher_id", publisher}, {"offset", 0}};
     EXPECT_EQ(replyCode(source.call(prices::kCommand, request)), "not_found") << "never bounce to the sender";
     ASSERT_TRUE(isOk(recipient.call("peer.hello", hello(second))));
@@ -431,6 +433,13 @@ TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
     ASSERT_TRUE(recipient.answerNext(prices::kCommand, part, &forwarded));
     EXPECT_EQ(forwarded.at("max_hops"), 2);
     EXPECT_EQ(consumer.get(), true);
+    EXPECT_TRUE(links->preferredScrapers(local).empty()) << "relay success cannot establish a direct scraper";
+    auto direct = std::async(std::launch::async, [&] {
+        return links->acquirePrices({*store, targets, [] { return false; }});
+    });
+    ASSERT_TRUE(source.answerNext(prices::kCommand, part));
+    EXPECT_EQ(direct.get(), true);
+    EXPECT_EQ(links->preferredScrapers(local), std::vector<std::string>{publisher});
     EXPECT_EQ(store->getProfile(targets.front()).source, "peer");
     EXPECT_FALSE(store->cachedBundlePath(publisher));
     EXPECT_TRUE(store->availableBundles().empty());
@@ -442,6 +451,7 @@ TEST_F(PeerLinkDbTest, PriceRelayChecksLiveRouteAndLimitsEvenForACacheHit) {
     config::Registry::set(cfg);
     (void)ops::peers::unlink(super, std::to_string(first.row.id));
     ASSERT_TRUE(source.closedByServer());
+    EXPECT_TRUE(links->preferredScrapers(local).empty());
     EXPECT_EQ(replyCode(recipient.call(prices::kCommand, request)), "not_found");
 
     // A locally held generation is still available to a direct neighbor with incoming offers disabled.

@@ -485,6 +485,10 @@ TEST(PeerPrices, PeerBeforeHttpAndNoDistanceResetEvenAfterRestart) {
     EXPECT_FALSE(store->cachedBundlePath(id));
     EXPECT_FALSE(refresher.tick(*store, true, *h.now + 5min, peer).fetched);
     EXPECT_EQ(calls, 1u);
+    refresher.routesChanged();
+    EXPECT_FALSE(refresher.tick(*store, true, *h.now + 4min, peer).fetched);
+    EXPECT_TRUE(refresher.tick(*store, true, *h.now + 5min, peer).ok);
+    EXPECT_EQ(calls, 2u);
     const auto restarted = h.store();
     EXPECT_TRUE(restarted->getProfile(kB2).ok);
     EXPECT_TRUE(restarted->availableBundles().empty());
@@ -534,6 +538,50 @@ TEST(PeerPrices, IncompleteOrUntrustedPeerFallsThroughOnlyToAnAuthorizedSource) 
             return true;
         }).fetched);
     }
+}
+
+TEST(PeerPrices, OnlyDirectLiveScrapersCanWinAndTiesCannotMakeBothDefer) {
+    const auto now = discovery::Clock::now();
+    const std::string a(64, 'a'), b(64, 'b');
+    discovery::Routes offers{{a, 1, 3, now + 120s}};
+    nlohmann::json ping{{"time", 200}, {"price_scraper", {{"publisher_id", a}, {"started_at", 100}}}};
+    auto leader = relay::scraper(ping, offers, now);
+    ASSERT_TRUE(leader);
+    EXPECT_TRUE(relay::outranks(*leader, b, 101, now));
+    EXPECT_FALSE(relay::outranks(*leader, b, 99, now));
+    EXPECT_TRUE(relay::outranks(*leader, b, 100, now));
+    EXPECT_FALSE(relay::outranks({b, 100, now + 90s}, a, 100, now));
+    EXPECT_FALSE(relay::outranks(*leader, b, 101, now + 90s));
+    EXPECT_FALSE(relay::outranks(*leader, a, 101, now));
+    offers.front().hops = 2;
+    EXPECT_FALSE(relay::scraper(ping, offers, now));
+    offers.front().hops = 1;
+    ping["price_scraper"]["started_at"] = 201;
+    EXPECT_FALSE(relay::scraper(ping, offers, now));
+    ping["price_scraper"]["started_at"] = -1;
+    EXPECT_FALSE(relay::scraper(ping, offers, now));
+}
+
+TEST(PeerPrices, StandbyRequiresIndependentVerifiedCoverageAndTimeForTakeover) {
+    Harness h;
+    const auto id = fixture::fixturePublisherId();
+    const std::vector<pricing::PriceProfileTarget> targets{kB2};
+    auto hosted = h.store();
+    EXPECT_TRUE(hosted->refresh(true).ok);
+    EXPECT_FALSE(hosted->coversStandby(id, targets));
+    h.cache = freshDir("standby");
+    h.independent = h.hosted;
+    h.hosted = {};
+    auto store = h.store();
+    EXPECT_FALSE(store->coversStandby(id, targets));
+    ASSERT_TRUE(store->acceptPeerCatalog(id, fixtureBundle(), targets));
+    EXPECT_TRUE(store->coversStandby(id, targets));
+    h.hosted = pricing::priceCatalogTrustFromPem({otherKeyPem()}, "different hosted publisher");
+    h.bot->state = "standby";
+    EXPECT_FALSE(h.store()->permitsPeerAcquisition(h.hosted.key_ids.front()));
+    EXPECT_FALSE(store->coversStandby(id, std::vector<pricing::PriceProfileTarget>{kB2, kR2}));
+    *h.now = fixture::expiresAt() - 12h;
+    EXPECT_FALSE(store->coversStandby(id, targets));
 }
 
 TEST(PriceCatalog, TheFixtureBundleIsExactlyTheFixtureFiles) {

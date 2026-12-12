@@ -28,6 +28,7 @@
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/TlsTransport.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 
@@ -211,6 +212,11 @@ struct LinkService::Connection {
     }
     [[nodiscard]] bool carriesPrices() const {
         return discovers() && std::ranges::find(peer_features, kFeaturePriceArtifact) != peer_features.end();
+    }
+    std::optional<prices::Scraper> scraper;
+    std::string verifiedDirectPublisher;  // successful consumer read on this very connection
+    [[nodiscard]] bool coordinatesPrices() const {
+        return carriesPrices() && std::ranges::find(peer_features, kFeaturePriceStandby) != peer_features.end();
     }
     std::optional<int64_t> rtt_ms{};
     int missed{0};
@@ -638,6 +644,7 @@ void LinkService::onDialed(const uint32_t peerId, std::shared_ptr<protocols::ws:
                 conn->peer_version = hello.value("product_version", "");
                 conn->peer_features = featuresFrom(hello);
                 conn->services.clear();
+                conn->scraper.reset();
             }
             try {
                 db::query::peer::Peers::recordHello(conn->principal->peer_id, conn->peer_protocol, conn->peer_version);
@@ -832,6 +839,8 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
                 c->services = c->discovers() && data != a->end()
                                   ? discovery::received(*data, config::Registry::servicePolicy(), sent)
                                   : discovery::Routes{};
+                c->scraper = c->coordinatesPrices() && data != a->end()
+                                 ? prices::scraper(*data, c->services, sent) : std::nullopt;
                 discovered = empty && !c->services.empty() && c->carriesPrices();
                 c->rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - sent).count();
                 touch = SteadyClock::now() - c->last_touch >= kTouchEvery;
@@ -840,7 +849,7 @@ void LinkService::ping(const std::shared_ptr<Connection>& conn) {
                 dead = ++c->missed >= kMaxMissedPings;
             }
         }
-        if (discovered) storage::s3::pricing::wakePriceCatalogService();
+        if (discovered) storage::s3::pricing::notifyPriceRoutesChanged();
         if (touch) {
             try {
                 db::query::peer::Peers::touch(c->principal->peer_id);
@@ -868,7 +877,8 @@ json LinkService::ownHello() {
 std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
-            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact)};
+            std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact),
+            std::string(kFeaturePriceStandby)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -925,6 +935,7 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
             conn->peer_version = version;
             conn->peer_features = featuresFrom(payload);
             conn->services.clear();
+            conn->scraper.reset();
         }
     }
     if (!conn) throw ops::Conflict("this connection is closing");
@@ -935,7 +946,24 @@ json LinkService::helloReceived(const std::shared_ptr<protocols::ws::Session>& s
     return ownHello();
 }
 
-json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const {
+std::vector<std::string> LinkService::preferredScrapers(const std::string& localPublisher) const {
+    std::vector<std::string> publishers;
+    const auto policy = config::Registry::servicePolicy();
+    if (!policy.discovery.accept_max_hops || !policy.pricing.enabled ||
+        policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return publishers;
+    const auto now = SteadyClock::now();
+    std::scoped_lock lock(mutex_);
+    for (const auto& [_, state] : peers_) {
+        const auto& conn = state.active;
+        if (conn && conn->coordinatesPrices() && conn->scraper &&
+            conn->verifiedDirectPublisher == conn->scraper->publisher &&
+            prices::outranks(*conn->scraper, localPublisher, startedAt_, now))
+            publishers.push_back(conn->scraper->publisher);
+    }
+    return publishers;
+}
+
+json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& session, json& ping) const {
     if (!session || !session->peerPrincipal()) return nullptr;
     const auto recipient = session->peerPrincipal()->peer_id;
     const auto policy = config::Registry::servicePolicy();
@@ -947,8 +975,16 @@ json LinkService::servicesFor(const std::shared_ptr<protocols::ws::Session>& ses
         !it->second.active->discovers()) return nullptr;
     if (!policy.discovery.max_hops || !policy.pricing.enabled ||
         policy.pricing.source_policy == config::PricingSourcePolicy::Undecided) return json::array();
-    for (const auto& [publisher, expires] : storage::s3::pricing::priceBundleOffers())
+    const auto offers = storage::s3::pricing::priceBundleOffers();
+    for (const auto& [publisher, expires] : offers)
         ad.local(publisher, std::chrono::duration_cast<std::chrono::seconds>(expires - now));
+    if (it->second.active->coordinatesPrices()) {
+        const auto bot = storage::s3::pricing::managedPriceBotStatus();
+        const auto own = storage::s3::pricing::nodePublisherTrust();
+        if (bot.state == "running" && bot.health_status == "ok" && bot.publish_error.empty() && own.usable() &&
+            !own.key_ids.empty() && offers.contains(own.key_ids.front()) && offers.at(own.key_ids.front()) > now)
+            ping["price_scraper"] = {{"publisher_id", own.key_ids.front()}, {"started_at", startedAt_}};
+    }
     // Split horizon: never announce a route back to the neighbor from which we learned it.
     for (const auto& [id, st] : peers_)
         if (id != recipient && st.active && st.active->discovers()) ad.relay(st.active->services);
@@ -1005,10 +1041,19 @@ std::optional<bool> LinkService::acquirePrices(const prices::Selection& selectio
                                                 left, &transfers_, selection.cancelled);
                 return answeredOk(answer) ? dataOf(*answer) : json(nullptr);
             });
-            if (artifact && live() && selection.store.acceptPeerCatalog(route.publisher, artifact->bytes, selection.targets))
+            if (artifact && live() && selection.store.acceptPeerCatalog(route.publisher, artifact->bytes, selection.targets)) {
+                if (route.hops == 1) {
+                    std::scoped_lock lock(mutex_);
+                    conn->verifiedDirectPublisher = route.publisher;
+                }
                 return true;
+            }
         } catch (const std::exception&) {
             // A malformed answer disables this path for the rest of this pass, never the next candidate.
+        }
+        if (route.hops == 1) {
+            std::scoped_lock lock(mutex_);
+            if (conn->verifiedDirectPublisher == route.publisher) conn->verifiedDirectPublisher.clear();
         }
     }
     if (!attempted) return std::nullopt;

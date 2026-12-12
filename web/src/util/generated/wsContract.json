@@ -11155,6 +11155,7 @@
           "enum": [
             "not_installed",
             "not_needed",
+            "standby",
             "starting",
             "running",
             "backing_off",
@@ -11167,7 +11168,7 @@
           ]
         },
         {
-          "description": "not_installed, backing_off, refused: why.",
+          "description": "Reason for standby, not_installed, backing_off or refused.",
           "name": "reason",
           "required": true,
           "types": [
@@ -28515,7 +28516,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "d304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35",
+  "models_hash": "db670f6f6e2433d2828d99bb5ce2021687f10e5ff0a43c54917796403dc40f6f",
   "protocol": {
     "min": 1,
     "version": 1
@@ -63205,7 +63206,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables signed price bundle reads over those links.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables catalog reads. price_standby coordinates direct scrapers.",
           "generator": {
             "attrs": [
               "features"
@@ -63268,7 +63269,7 @@
           ]
         },
         {
-          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables signed price bundle reads over those links.",
+          "description": "What the sender can do beyond peer protocol 1 (at most 32 names of [a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. price_artifact enables catalog reads. price_standby coordinates direct scrapers.",
           "items": "string",
           "name": "features",
           "required": false,
@@ -73449,6 +73450,31 @@
           "required": false,
           "types": [
             "array"
+          ]
+        },
+        {
+          "description": "Direct healthy scraper and server start time in Unix seconds, with price_standby.",
+          "fields": [
+            {
+              "description": "64 lowercase hex digits (a SHA-256 value).",
+              "name": "publisher_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "started_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "price_scraper",
+          "required": false,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -95459,5 +95485,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861"
+  "ws_hash": "b436ef5854aab71b6d38e5056344a3b6b23d0e659fff3df31db9f32a683efc21"
 }

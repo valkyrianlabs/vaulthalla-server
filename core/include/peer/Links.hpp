@@ -93,6 +93,7 @@ inline constexpr std::string_view kFeatureMirrorRetention = "mirror_retention";
 inline constexpr std::string_view kFeatureDiscovery = "service_discovery";
 // With discovery, serves independently verified bundles over peer.prices.artifact (#556).
 inline constexpr std::string_view kFeaturePriceArtifact = "price_artifact";
+inline constexpr std::string_view kFeaturePriceStandby = "price_standby";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
@@ -166,7 +167,9 @@ public:
                                             const prices::Request& request);
 
     // Only an active peer that negotiated discovery gets services in its ping replies.
-    [[nodiscard]] nlohmann::json servicesFor(const std::shared_ptr<protocols::ws::Session>& session) const;
+    [[nodiscard]] nlohmann::json servicesFor(const std::shared_ptr<protocols::ws::Session>& session,
+                                              nlohmann::json& ping) const;
+    [[nodiscard]] std::vector<std::string> preferredScrapers(const std::string& localPublisher) const;
     // peer.endpoints: stores what the other server advertised and answers this server's advertisement.
     [[nodiscard]] nlohmann::json endpointsReceived(const std::shared_ptr<protocols::ws::Session>& session,
                                                    const nlohmann::json& payload);
@@ -308,6 +311,7 @@ private:
 
     std::atomic<std::size_t> dials_{0};
 
+    const int64_t startedAt_{static_cast<int64_t>(std::time(nullptr))};
     struct PriceCache;
     std::map<std::string, std::shared_ptr<PriceCache>> priceCache_;
     Transfers transfers_;

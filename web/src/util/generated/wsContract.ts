@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861'
+export const WS_CONTRACT_HASH = 'b436ef5854aab71b6d38e5056344a3b6b23d0e659fff3df31db9f32a683efc21'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'd304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35'
+export const WS_MODELS_HASH = 'db670f6f6e2433d2828d99bb5ce2021687f10e5ff0a43c54917796403dc40f6f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1703,7 +1703,7 @@ export interface WsModels {
    * values are null.
    */
   'PricingManagedBot': {
-    state: 'not_installed' | 'not_needed' | 'starting' | 'running' | 'backing_off' | 'refused'
+    state: 'not_installed' | 'not_needed' | 'standby' | 'starting' | 'running' | 'backing_off' | 'refused'
     reason: string | null
     refusal: 'untrusted' | 'contract' | 'usage' | 'configuration' | 'key' | 'sandbox' | null
     supported: boolean
@@ -9593,6 +9593,7 @@ export interface WsContract {
     response: {
       time: number
       services?: { service: 'prices'; publisher_id: string; hops: number; max_hops: number; valid_for_seconds: number }[]
+      price_scraper?: { publisher_id: string; started_at: number }
     }
   }
   /**

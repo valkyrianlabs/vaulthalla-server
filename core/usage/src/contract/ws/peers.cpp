@@ -102,7 +102,7 @@ std::vector<WsField> pcHelloFields() {
             strArray("features").opt().desc("What the sender can do beyond peer protocol 1 (at most 32 names of "
                                             "[a-z0-9_.]; unknown ones are ignored): opaque_copy, it holds a vault as an "
                                             "opaque copy (peer.opaque.*). service_discovery adds offers to peer.ping. "
-                                            "price_artifact enables signed price bundle reads over those links.")};
+                                            "price_artifact enables catalog reads. price_standby coordinates direct scrapers.")};
 }
 
 }
@@ -389,7 +389,9 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   uinteger("hops").min(1).max(16), uinteger("max_hops").min(1).max(16),
                                                   uinteger("valid_for_seconds").min(1).max(120)})
                          .opt().desc("With service_discovery, up to 32 reachability hints replacing the previous list. "
-                                     "Hops include the receiving link. No publisher trust or access is granted.")},
+                                     "Hops include the receiving link. No publisher trust or access is granted."),
+                     object("price_scraper", "", {pcHex64("publisher_id"), integer("started_at")})
+                         .opt().desc("Direct healthy scraper and server start time in Unix seconds, with price_standby.")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });

@@ -120,3 +120,22 @@ freshness rules as other catalogs. While the peer result is current the worker w
 Otherwise the configured HTTP source and mirrors remain subject to the existing authorization and backoff.
 Full Sovereignty never accepts a hosted signer, including over a peer. Nodes with no priced upstream,
 disabled pricing or an undecided policy do not start an acquisition.
+
+## Scraper standby
+
+A circle here consists of directly linked servers able to verify each other's relevant independent
+catalogs. A healthy running bot with a current local offer may send `price_scraper` on a ping reply
+only to a neighbor with `price_standby`, discovery and artifact support. It carries the local signing
+key id and the server's start time in Unix seconds. This discloses approximate uptime to that neighbor.
+A relay never repeats the field. The earliest server start wins, then the lexicographically smaller
+signing id. A stable total order keeps two honest neighbors from both yielding to each other. Clock
+skew can change the winner. A dishonest neighbor can lie about its uptime.
+
+A hint must match a direct offer and a successful consumer fetch on the same connection. The independent
+key must be configured locally. Every required profile must have a successful latest check, with more than
+12 hours until first expiry. Hosted keys can never suppress scraping. A failed read cancels eligibility.
+The supervisor checks every two seconds. The hint expires at the earlier of the advertisement deadline or
+90 seconds from the ping, and is lost on withdrawal, unlink or connection replacement. After that the
+normal supervisor starts the local bot if still needed. The existing process lock and child reaping prevent
+overlap on one node. During startup, partitions or asymmetric trust, independent groups can scrape in parallel.
+This scheduling preference provides no distributed lock and grants no publisher or server permissions.
