@@ -27,6 +27,7 @@ namespace vh::storage::s3::pricing {
 void notifyPricingConfigChanged();
 // Wakes only the running catalog service (the price bot supervisor, when its state as a price source changed).
 void wakePriceCatalogService();
+void notifyPriceRoutesChanged();
 
 // Publisher ids and earliest signed expirations from the worker's last check. Never performs I/O.
 [[nodiscard]] std::map<std::string, std::chrono::system_clock::time_point> priceBundleOffers();

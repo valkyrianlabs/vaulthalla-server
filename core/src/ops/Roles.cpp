@@ -187,6 +187,7 @@ void requireSubjectExists(const Subject& subject) {
     } else if (subject.type == "peer") {
         const auto row = db::query::peer::Peers::byId(subject.id);
         if (!row) throw NotFound("linked server not found: " + std::to_string(subject.id));
+        if (row->api_only) throw Denied("API-only links cannot hold vault roles");
         if (row->revoked()) throw Conflict("that server is unlinked: link it again first");
     } else {
         throw Invalid("subject type must be 'user', 'group' or 'peer', got '" + subject.type + "'");

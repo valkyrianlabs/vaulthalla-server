@@ -409,12 +409,16 @@ Router::CommandAuthDecision Router::classifyCommand(const std::string_view comma
         const auto& principal = session.peerPrincipal();
         if (session.closing() || !principal || principal->pairing || principal->peer_id == 0)
             return CommandAuthDecision::Deny;
+        if (principal->api_only && isPeerWireCommand(command) && !vh::peer::apiCommand(command))
+            return CommandAuthDecision::Deny;
         if (isPeerWireCommand(command) || command == "meta.contract.get" || command == kHelloCommand)
             return CommandAuthDecision::Allow;
         return CommandAuthDecision::Deny;
     }
     // The device listener: who this is was decided at the TLS handshake, never by a token.
     if (session.isDevicePairing()) {
+        if (session.devicePeer() && session.devicePeer()->upgradePeerId && isDevicePairCommand(command))
+            return CommandAuthDecision::Deny;
         if (isDevicePairCommand(command) || isPeerPairCommand(command) || command == "meta.contract.get" ||
             command == kHelloCommand)
             return CommandAuthDecision::Allow;

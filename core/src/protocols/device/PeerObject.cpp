@@ -139,7 +139,7 @@ http::model::preview::Response serve(const http::request& req, const vh::peer::P
     }
     // The link as it is now, not as it was at the handshake: unlinked since, or its key replaced.
     const auto row = db::query::peer::Peers::byId(caller.peer_id);
-    if (!row || row->revoked() || row->spki_sha256 != caller.spki_hex)
+    if (!row || row->api_only || row->revoked() || row->spki_sha256 != caller.spki_hex)
         return jsonError(req, status::forbidden, "peer_revoked", "This server is no longer linked");
 
     const std::string_view target(req.target().data(), req.target().size());
@@ -213,7 +213,7 @@ http::model::preview::Response serve(const http::request& req, const vh::peer::P
 PutStart beginPut(const http::request& req, const vh::peer::Principal& caller, const std::optional<uint64_t> contentLength) {
     PutStart out;
     const auto row = db::query::peer::Peers::byId(caller.peer_id);
-    if (!row || row->revoked() || row->spki_sha256 != caller.spki_hex) {
+    if (!row || row->api_only || row->revoked() || row->spki_sha256 != caller.spki_hex) {
         out.refusal = jsonError(req, status::forbidden, "peer_revoked", "This server is no longer linked");
         return out;
     }

@@ -511,8 +511,8 @@ std::vector<WsModel> adminPricingSourceModels() {
         "This node's own price source (ops/Pricing.cpp): the vaulthalla-price-bot executable, run by the server as a "
         "supervised child while pricing is enabled, a source is chosen and an S3 upstream needs prices. Unknown values "
         "are null.",
-        {str("state").oneOf({"not_installed", "not_needed", "starting", "running", "backing_off", "refused"}),
-         str("reason").nullable().desc("not_installed, backing_off, refused: why."),
+        {str("state").oneOf({"not_installed", "not_needed", "standby", "starting", "running", "backing_off", "refused"}),
+         str("reason").nullable().desc("Reason for standby, not_installed, backing_off or refused."),
          str("refusal").nullable().oneOf({"untrusted", "contract", "usage", "configuration", "key", "sandbox"}),
          boolean("supported").desc("false where the price bot does not run (macOS)."), boolean("needed"),
          str("executable"), str("version").nullable(), integer("contract").nullable().desc("Its runtime contract."),

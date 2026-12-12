@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -157,7 +158,15 @@ public:
     // Discovery metadata only. The catalog worker checks the on-disk bundle, never the peer I/O threads.
     [[nodiscard]] std::map<std::string, PriceTime> availableBundles();
 
+    // A scheduling hint alone can never turn off the local scraper.
+    [[nodiscard]] bool coversStandby(const std::string& publisher, std::span<const PriceProfileTarget> targets);
+
+    // Consumer path only. Persist verified files for estimates and rollback checks, never a new one-hop offer.
+    [[nodiscard]] bool acceptPeerCatalog(const std::string& publisher, const std::string& bytes,
+                                         std::span<const PriceProfileTarget> targets);
+
     // Peer reads use exactly the store's existing trust and origin policy. No network access or adoption.
+    [[nodiscard]] bool permitsPeerAcquisition(const std::string& publisher);
     [[nodiscard]] bool permitsArtifact(const std::string& publisher) const;
     [[nodiscard]] std::shared_ptr<const PriceArtifact> localArtifact(const std::string& publisher);
     [[nodiscard]] std::shared_ptr<const PriceArtifact> verifyArtifact(const std::string& publisher, std::string bytes);
@@ -185,6 +194,7 @@ private:
     PriceCatalogTrust own_;
     std::function<ManagedPriceBotStatus()> managedBot_;
 
+    std::mutex adoptionMutex_;
     mutable std::mutex mutex_;
     std::map<std::string, PriceCatalog> catalogs_;  // by publisher id
     bool hydrated_{false};

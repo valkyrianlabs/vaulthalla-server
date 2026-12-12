@@ -24,6 +24,7 @@ struct Peer {
     // Authenticated by the row's previous key (the grace between a rotation and the first handshake with the new
     // key).
     bool viaPreviousKey = false;
+    uint32_t upgradePeerId{};  // pinned API link on a pairing-only socket
     // design/cloud/relay.md: the connection came through the Vaulthalla Cloud relay (the key was proven inside the
     // relayed TLS stream, never by a client certificate), or the device was paired that way. Either one holds the
     // session to the read-only capability set (Router::isRelayedReadCommand) on every connection. `address` is then

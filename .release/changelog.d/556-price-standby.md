@@ -1,0 +1,1 @@
+- Coordinate scraper standby over direct links with deterministic priority, verified provider coverage and bounded takeover time (#556).

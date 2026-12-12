@@ -11,15 +11,63 @@ tags:
 
 # Linking Servers
 
-A link is a pinned, mutually authenticated connection between two Vaulthalla servers. It is the trusted connection
-[mirrored vaults](/mirroring) travel over, and it carries nothing else. Each server pins the other's key: there is no
-certificate authority and no trust store. Once linked, either side dials, and the link comes back by itself after a
-restart or a network loss.
+Each linked server pins the other server's key during pairing. Either server can reconnect after a restart
+or network loss. **API only – low trust** lets the servers exchange signed price catalogs. **Full trust**
+also lets you set up [mirrored vaults](/mirroring). Each vault still needs a separate grant.
 
 Linking takes a super admin on each server. Run `vh` as your own account, not with `sudo`.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::
+
+## Reduce Duplicate Price Scraping
+
+Suppose your server and a second price scraper both link to the same server. The second operator can
+let that mutual server introduce their scraper by choosing **Introductions** on its row in **Linked servers**.
+The operator enters the device address and port they want other operators to see. Introductions are off
+by default. To enable them through peer 3 from the command line, run the following on the second scraper.
+
+```bash
+vh peer introduce 3 prices.example.org:36972
+```
+
+This permission stays on until the operator unlinks or turns it off with `vh peer introduce 3 off`.
+Existing suggestions expire within 90 seconds after the last announcement. Anyone who saw an address
+can remember it. Only share an address you are comfortable disclosing to those operators.
+
+When both scrapers are active and discovery allows two hops, **Linked servers** and `vh peer list`
+can suggest a direct link. The suggestion shows the mutual server and the proposed address. A relay can
+give a false address. Confirm it with the other operator before connecting.
+
+1. Ask the other operator to choose **Accept a link** or run `vh peer pair`.
+2. Choose **Review low-trust link**. Check the address and leave **API only – low trust** selected.
+   The equivalent command is `vh peer link prices.example.org:36972 --trust api`.
+3. Compare the trust level and code directly with the other operator. They approve by picking the matching code.
+
+The introduction supplies no identity key. Pairing establishes the pins. A server must independently trust
+the price publisher and verify current coverage for all its providers before its local bot can stand down.
+If the supplying link fails, the local bot can resume. An API-only link cannot grant access to identities,
+vaults or opaque copies.
+
+### Verify the Price Publisher Separately
+
+On the server that will keep scraping, a super admin can run `vh peer publisher-key` to print its
+public verification key. Compare the complete PEM directly with that operator. To trust that publisher,
+save the verified PEM on the consuming server and set `pricing.storage_rates_api.signature_public_key_path`
+to the file's path. Restart that server to load the key. Check `vh pricing status`.
+
+This setting also selects the verification key for your configured HTTP price source and its mirrors.
+Review [Pricing Source](/reference/configuration#pricing-source) before changing it. Use only source URLs
+that serve catalogs signed by the chosen publisher. If you need a different verification key for your
+current HTTP source, keep your current configuration and leave both scrapers running.
+
+## Upgrade an API-only Link
+
+Ask the other operator to open a new pairing window. Choose **Upgrade** on the existing link or run
+`vh peer link 3 --trust upgrade` for peer 3. The server uses the saved endpoints and pinned key.
+Confirm **Upgrade to full trust** and compare the fresh code. The original link keeps its name and number.
+If the connection fails after one side records approval, check both servers with `vh peer list`.
+If their trust levels differ, unlink on both sides and pair again. Either side can unlink at any time.
 
 ## Link Two Servers
 

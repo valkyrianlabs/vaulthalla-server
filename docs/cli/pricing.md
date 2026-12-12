@@ -67,7 +67,7 @@ Prints the source policy, whether pricing is administratively disabled, whether 
 was published and when it expires), each provider's last confirmed prices and whether its last check failed, every
 cached catalog and whether the policy permits it, and the plain state: `current`, `stale` or `unavailable`, with the
 reason. Its last section is this server's own price bot ([Managed Price Bot](/reference/configuration#managed-price-bot)):
-its state (`not_installed`, `not_needed`, `starting`, `running`, `backing_off` or `refused`, with the reason), version
+its state (`not_installed`, `not_needed`, `starting`, `running`, `standby`, `backing_off` or `refused`, with the reason), version
 and runtime contract, process id, the providers it covers, its last publish, how it last exited and when it is started
 again.
 

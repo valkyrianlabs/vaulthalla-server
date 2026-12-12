@@ -277,8 +277,8 @@ state went on 2026-11-27):
   and no `peer.*` is sent.
 - **Gate and tabs** (`Gate.tsx`): `PeersGate` (the denial for anyone but a super admin) wraps every page under
   `/linked-servers`; `PeersTabs` links Servers (`/linked-servers`) and Mirrored vaults (`/linked-servers/mirrors`).
-- **Page** (`LinkedServersPage.tsx`): heading, one sentence on what a link is for (the
-  trusted connection mirrored vaults travel over; it carries nothing else), Accept a link and Link a server. `peer.list {all: true}` every 15 s in `PeerTable` (unlinked rows behind "Show unlinked"): name, health
+- **Page** (`LinkedServersPage.tsx`): heading, price-only and full trust, Accept a link and Link a server.
+  PeerTable offers address-only introductions, low-trust pairing suggestions and pinned upgrades. `peer.list {all: true}` every 15 s in `PeerTable` (unlinked rows behind "Show unlinked"): name, health
   (`model.ts` `healthText`: Connected with since / who dialled / round trip / version, "other protocol" as a warning,
   Not connected with the last error and next try, unknown while nothing is known, never healthy by guess), node id
   (12 characters), key (16 hex, copy the full one), "Code compared by" (`compared_by`: "A person" or "Desktop", from the
@@ -288,9 +288,8 @@ state went on 2026-11-27):
 - **Accept a link** (`AcceptLinkDialog`, `next/dynamic`, mounted while open): `peer.pairing.open` on mount (this server's
   name, key grouped and copyable, advertised addresses, countdown by `server_time` like device pairing; remote
   connections off → a warning with a link to `/devices/all#remote-connections`), `peer.pairing.pending` every 2 s,
-  each request with name, version, source IP, node id, full key and its three codes; a click sends
-  `peer.pairing.approve {request_id, code}` (the device.trust step-up through the shell's dialog, which names it "Link
-  this server with another server": `models/stepUp.ts` `stepUpAction`); `invalid` = wrong code, declined; `not_found` =
+  each request with name, version, source IP, node id, full key, trust level and its three codes. A click sends
+  `peer.pairing.approve {request_id, code, trust}` (device.trust step-up through `models/stepUp.ts` `stepUpAction`); `invalid` = wrong code, declined; `not_found` =
   expired; Deny = `peer.pairing.deny`. `conflict` on open (another pairing window, device or server) is explained and
   never closed. `peer.pairing.close` on unmount only if this dialog opened the window and it is still open (the server
   closes it on approval).
@@ -302,11 +301,11 @@ state went on 2026-11-27):
   linked / denied / expired / failed (the attempt's own error) / cancelled. Cancel = `peer.link.cancel`; closing the
   dialog while it runs cancels it too.
 - **Refusals** are shown with the server's words and their `data.code` (`parts.tsx` `PeerError`), never swallowed.
-- Every sentence is in `copy.ts`; `copy.test.ts` keeps any mention of mirroring, syncing or backups out of it except
+- Common labels are in `copy.ts`; `copy.test.ts` keeps any mention of mirroring, syncing or backups out of it except
   the one purpose sentence (the mirror pages' words live in `features/mirrors/copy.ts`). Pure helpers in `model.ts` (`model.test.ts`). `tests/e2e/peers.spec.ts` scripts `peer.*`,
   `device.remote.status` and `auth.stepup.*` (offline or against a daemon): switched off, not a super admin, list
   health / rename / unlink, a refusal's code, accept (wrong code, step-up, link), conflict, link (validation, payload,
-  step-up, code, outcome), failure and cancel on close; screenshots at 1280 and 390 px.
+  step-up, code, outcome), failure, cancel on close, API suggestions without auto-dial, per-link consent on a narrow screen and pinned upgrades; screenshots at 1280 and 390 px.
 
 ## Mirrored vaults (`features/mirrors`, `/linked-servers/mirrors`)
 

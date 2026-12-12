@@ -16,6 +16,8 @@ import {
   secondsLeft,
   shortKey,
   shortNodeId,
+  scraperSuggestions,
+  type LinkedPeer,
   type PeerHealth,
 } from './model.ts'
 
@@ -142,4 +144,11 @@ test('a refusal keeps the server’s words and its code', () => {
   })
   assert.deepEqual(refusalText({ message: '' }, 'The link was not started'), { message: 'The link was not started', code: null })
   assert.deepEqual(refusalText(null, 'fallback'), { message: 'fallback', code: null })
+})
+
+test('only suggest unknown addresses once across live neighbors', () => {
+  const via = { ...live({ connected: true, introductions: ['other:123', 'Known:123'] }), endpoints: [] } as unknown as LinkedPeer
+  const known = { ...live({}), endpoints: [{ host: 'known', port: 123 }] } as LinkedPeer
+  assert.deepEqual(scraperSuggestions([via, via, known]), [{ via, address: 'other:123' }])
+  assert.deepEqual(scraperSuggestions([{ ...via, revoked: true }]), [])
 })

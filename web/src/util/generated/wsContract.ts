@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '466dfc1ea32d03bc8063ae1a71bd3f7e98bcd8a31d187401bb2f17f14f626861'
+export const WS_CONTRACT_HASH = '20185ca46b9d1c1523bc43f9356039ecbbe985b1602f2bc285192e6c9b1deeb0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'd304e19dd180203122a0abbf76ffe6fcc876bd772b0342cb8a23c3542ef89c35'
+export const WS_MODELS_HASH = 'db670f6f6e2433d2828d99bb5ce2021687f10e5ff0a43c54917796403dc40f6f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1703,7 +1703,7 @@ export interface WsModels {
    * values are null.
    */
   'PricingManagedBot': {
-    state: 'not_installed' | 'not_needed' | 'starting' | 'running' | 'backing_off' | 'refused'
+    state: 'not_installed' | 'not_needed' | 'standby' | 'starting' | 'running' | 'backing_off' | 'refused'
     reason: string | null
     refusal: 'untrusted' | 'contract' | 'usage' | 'configuration' | 'key' | 'sandbox' | null
     supported: boolean
@@ -8431,6 +8431,8 @@ export interface WsContract {
         attest_public_keys: string[]
         wrap_public_key: string
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop'
@@ -8441,6 +8443,7 @@ export interface WsContract {
         revoked_at: number | null
         revoked: boolean
         health: {
+          introductions?: string[]
           connected: boolean
           since: number | null
           dialed_by: 'this_server' | 'peer' | null
@@ -8478,6 +8481,36 @@ export interface WsContract {
     response: { stored: boolean }
   }
   /**
+   * Let this peer introduce this server's device address to its directly linked price scrapers. Send an empty
+   * address to withdraw permission. No server keys or names are forwarded.
+   */
+  'peer.introduction.set': {
+    payload: { peer: string; address: string }
+    response: {
+      peer: {
+        id: number
+        node_id: string
+        name: string
+        spki_sha256: string
+        next_spki_sha256: string | null
+        attest_public_keys: string[]
+        wrap_public_key: string
+        endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
+        sharing: 'identities' | 'full'
+        approved_by: number | null
+        compared_by: 'person' | 'desktop'
+        peer_protocol: number
+        product_version: string
+        linked_at: number
+        last_seen_at: number | null
+        revoked_at: number | null
+        revoked: boolean
+      }
+    }
+  }
+  /**
    * Stop a peer.link.start attempt that has not finished.
    */
   'peer.link.cancel': {
@@ -8485,6 +8518,7 @@ export interface WsContract {
     response: {
       link: {
         link_id: string
+        trust?: 'api' | 'full' | 'upgrade'
         state: 'connecting' | 'awaiting_approval' | 'linked' | 'denied' | 'expired' | 'failed' | 'cancelled'
         code: string | null
         peer: { node_id: string; name: string; product_version: string; spki_sha256: string } | null
@@ -8505,10 +8539,15 @@ export interface WsContract {
    * session or `vh`.
    */
   'peer.link.start': {
-    payload: { endpoints: { host: string; port: number; kind?: string | null }[]; expect_spki?: string | null }
+    payload: {
+      endpoints: { host: string; port: number; kind?: string | null }[]
+      expect_spki?: string | null
+      trust?: 'api' | 'full' | 'upgrade'
+    }
     response: {
       link: {
         link_id: string
+        trust?: 'api' | 'full' | 'upgrade'
         state: 'connecting' | 'awaiting_approval' | 'linked' | 'denied' | 'expired' | 'failed' | 'cancelled'
         code: string | null
         peer: { node_id: string; name: string; product_version: string; spki_sha256: string } | null
@@ -8530,6 +8569,7 @@ export interface WsContract {
     response: {
       link: {
         link_id: string
+        trust?: 'api' | 'full' | 'upgrade'
         state: 'connecting' | 'awaiting_approval' | 'linked' | 'denied' | 'expired' | 'failed' | 'cancelled'
         code: string | null
         peer: { node_id: string; name: string; product_version: string; spki_sha256: string } | null
@@ -8558,6 +8598,8 @@ export interface WsContract {
         attest_public_keys: string[]
         wrap_public_key: string
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop'
@@ -8568,6 +8610,7 @@ export interface WsContract {
         revoked_at: number | null
         revoked: boolean
         health: {
+          introductions?: string[]
           connected: boolean
           since: number | null
           dialed_by: 'this_server' | 'peer' | null
@@ -9473,6 +9516,7 @@ export interface WsContract {
         product_version: string
       }
       commitment: string
+      trust?: 'api' | 'full' | 'upgrade'
     }
     response: {
       request_id: string
@@ -9485,6 +9529,7 @@ export interface WsContract {
         peer_protocol: number
         product_version: string
       }
+      trust?: 'api' | 'full' | 'upgrade'
       expires_at: number
     }
   }
@@ -9503,7 +9548,7 @@ export interface WsContract {
    * step-up in the console; none on a full-access device's session or `vh`.
    */
   'peer.pairing.approve': {
-    payload: { request_id: string; code: string; expect_spki?: string | null }
+    payload: { request_id: string; code: string; expect_spki?: string | null; trust?: 'api' | 'full' | 'upgrade' }
     response: {
       peer: {
         id: number
@@ -9514,6 +9559,8 @@ export interface WsContract {
         attest_public_keys: string[]
         wrap_public_key: string
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop'
@@ -9578,6 +9625,7 @@ export interface WsContract {
         peer_protocol: number
         spki_sha256: string
         source_ip: string
+        trust?: 'api' | 'full' | 'upgrade'
         code_choices: string[]
         created_at: number
         expires_at: number
@@ -9593,6 +9641,9 @@ export interface WsContract {
     response: {
       time: number
       services?: { service: 'prices'; publisher_id: string; hops: number; max_hops: number; valid_for_seconds: number }[]
+      introduction_address?: string
+      price_introductions?: { publisher_id: string; address: string; valid_for_seconds: number }[]
+      price_scraper?: { publisher_id: string; started_at: number }
     }
   }
   /**
@@ -9666,6 +9717,8 @@ export interface WsContract {
         attest_public_keys: string[]
         wrap_public_key: string
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop'
@@ -9694,6 +9747,8 @@ export interface WsContract {
         attest_public_keys: string[]
         wrap_public_key: string
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop'
@@ -12603,6 +12658,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.get',
   'peer.hello',
   'peer.identity.rotate',
+  'peer.introduction.set',
   'peer.link.cancel',
   'peer.link.start',
   'peer.link.status',

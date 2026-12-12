@@ -1,7 +1,6 @@
 # Discovering signed price catalogs
 
-Server #556, first two changes. A server can discover and request a signed price catalog over **existing links**.
-Automated source selection, introductions and new link roles are separate changes.
+Server #556. A server can discover, relay and use a signed price catalog over **existing links**.
 
 ## What travels
 
@@ -99,3 +98,89 @@ A hit still requires the same live next connection at the same distance, an unex
 and the current limits and trust policy. A relay copy never becomes a new one-hop offer or an estimate
 source. A peer can observe which publishers are requested, when, and the size of each response.
 The request names no storage provider, vault, account or route.
+
+## Choosing a source for estimates
+
+The catalog worker tries a direct offer before a longer route. Each peer advertises its best distance to
+each publisher. The worker orders these distances without collecting a topology. For equal distances it
+prefers more remaining offer lifetime, longer uninterrupted local connection time, lower measured round
+trip time and finally stable peer and publisher ids. Offer lifetime is a route hint. The signed publication
+and retrieval times decide catalog freshness.
+
+On startup a linked server allows ten seconds for discovery before HTTP fallback. The first offer wakes
+the worker. A missed heartbeat, withdrawal, changed policy or replaced connection invalidates the path.
+The worker tries candidates serially with a ten-second budget per candidate and thirty seconds in total.
+An incomplete catalog, corrupt reply or rejected signature moves the search to the next path. Provider
+coverage is checked locally against all priced upstreams. No provider list travels in the request.
+
+A successful read stores the verified files for estimates and rollback checks, without storing a new
+servable bundle. After restart these files are checked again and still cannot generate a direct offer.
+A later independent acquisition of the same release can supply its bundle. Selection uses the same
+freshness rules as other catalogs. While the peer result is current the worker waits for its next refresh.
+Otherwise the configured HTTP source and mirrors remain subject to the existing authorization and backoff.
+Full Sovereignty never accepts a hosted signer, including over a peer. Nodes with no priced upstream,
+disabled pricing or an undecided policy do not start an acquisition.
+
+## Scraper standby
+
+A circle here consists of directly linked servers able to verify each other's relevant independent
+catalogs. A healthy running bot with a current local offer may send `price_scraper` on a ping reply
+only to a neighbor with `price_standby`, discovery and artifact support. It carries the local signing
+key id and the server's start time in Unix seconds. This discloses approximate uptime to that neighbor.
+A relay never repeats the field. The earliest server start wins, then the lexicographically smaller
+signing id. A stable total order keeps two honest neighbors from both yielding to each other. Clock
+skew can change the winner. A dishonest neighbor can lie about its uptime.
+
+A hint must match a direct offer and a successful consumer fetch on the same connection. The independent
+key must be configured locally. Every required profile must have a successful latest check, with more than
+12 hours until first expiry. Hosted keys can never suppress scraping. A failed read cancels eligibility.
+The supervisor checks every two seconds. The hint expires at the earlier of the advertisement deadline or
+90 seconds from the ping, and is lost on withdrawal, unlink or connection replacement. After that the
+normal supervisor starts the local bot if still needed. The existing process lock and child reaping prevent
+overlap on one node. During startup, partitions or asymmetric trust, independent groups can scrape in parallel.
+This scheduling preference provides no distributed lock and grants no publisher or server permissions.
+
+## Introductions and their threat model
+
+Discovery alone never publishes a device address. A super admin can opt in per direct link with
+`peer.introduction.set {peer, address}`. A nonempty host and port require device.trust in the console.
+An empty string withdraws the opt-in. Migration 199 stores it on that link. A fresh link starts with
+no permission. The link service reloads rows on change and at least every ten seconds.
+
+With `price_introductions` negotiated, K may include `introduction_address` alongside its own direct
+scraper hint to Z. Z may introduce K to a second direct scraper X by including `price_introductions`
+in X's ping response. Each entry carries the address, the existing price offer's publisher id and
+a remaining duration of at most 90 seconds. Z needs a matching two-hop advertisement and a live
+scraper at each end. A received introduction cannot itself be relayed. The ordinary discovery
+limits, split horizon and offer cap apply. The recipient discards extra fields, malformed addresses
+and unmatched hints. A successful ping replaces the list and disconnect drops it. A link to a
+direct scraper with that publisher suppresses the suggestion. The console also coalesces addresses.
+
+X learns that Z reports a direct link to a scraper reachable at this address. Z can lie about the
+relationship, keep or redistribute the address, omit a suggestion or suggest an unrelated host.
+The price offer already identifies the signer. The introduction contains no server key, node id,
+server name, pairing credential, provider list or route. Reviewing a suggestion does no DNS lookup,
+opens no listener and makes no connection. X must verify the address before dialing and compare the
+code and requested trust with K over a channel independent of Z. Only K can open K's pairing window.
+Two active scrapers are an opportunity. A suggestion makes no claim that their coverage or trust agrees.
+
+## Pairing and upgrade
+
+The normal pairing request and receipt carry `trust`. Omitting it means the existing full pairing.
+The dialler requires an exact echo for `api` and `upgrade` before revealing its nonce. The accepting
+operator must approve the pending request with the same mode. Console step-up targets include that
+choice. TLS protects these messages. The existing number comparison covers both keys, cards and
+nonces as before. No intermediary participates in this handshake.
+
+The durable `peer.api_only` flag defaults to false for existing rows. A low-trust session allows
+protocol discovery, hello, heartbeat, endpoint updates, signed pin rotation, unlink and price reads.
+The endpoints exchanged after pairing are visible to the new direct peer. The router, outbound RPC
+calls, sealed and opaque HTTP lanes, local role grants and mirror operations enforce the restriction.
+No identity sharing, vault key delivery or object access follows from the card exchange.
+
+To upgrade, the dialler pins the live API row's existing key. The listener accepts `/ws/peer-upgrade`
+only for a live API pin and permits only the pairing exchange and protocol handshake. A fresh window,
+card, code and approval are required. Each update checks the same live row, node id, key and API flag.
+Old sessions keep their original capabilities until closed. Reconnection reloads the row. The two
+databases commit separately, as with first pairing. If the final answer is lost, one side may still
+show API only. That side continues to deny sharing. Unlink and pair again before granting access.

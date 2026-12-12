@@ -260,6 +260,26 @@ TEST(PriceBotSupervisor, RunsOnlyWhileEnabledDecidedAndNeededAndNeverTwice) {
     EXPECT_EQ(r.sup.status().last_publish_at, kT0 + 10s);
 }
 
+TEST(PriceBotSupervisor, StandbyStopsOneChildAndTakesOverWithoutCrashBackoff) {
+    Rig r;
+    r.host.exitOnTerm = true;
+    (void)r.tick();
+    r.host.healthy(r.now);
+    (void)r.at(2s);
+    auto standby = wanted();
+    standby.standby = true;
+    (void)r.at(4s, standby);
+    (void)r.at(6s, standby);
+    EXPECT_EQ(r.state(), "standby");
+    EXPECT_FALSE(pricing::managedPriceBotFailing(r.sup.status()));
+    EXPECT_FALSE(r.sup.status().pid);
+    EXPECT_EQ(r.host.spawns.size(), 1u);
+    (void)r.at(96s);
+    EXPECT_EQ(r.host.spawns.size(), 2u);
+    EXPECT_EQ(r.state(), "starting");
+    EXPECT_EQ(r.sup.status().consecutive_crashes, 0u);
+}
+
 TEST(PriceBotSupervisor, ReportsNotInstalledAndUntrustedWithoutRunningAnything) {
     Rig r;
     r.host.probeResult = {.kind = Kind::Missing, .detail = "vaulthalla-price-bot is not installed", .path = {}, .identity = {}};

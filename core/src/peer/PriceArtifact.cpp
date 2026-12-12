@@ -1,8 +1,11 @@
 #include "peer/PriceArtifact.hpp"
 
 #include "device/Crypto.hpp"
+#include "peer/Peer.hpp"
 
 #include <algorithm>
+#include <set>
+#include <tuple>
 
 namespace vh::peer::prices {
 namespace {
@@ -21,6 +24,76 @@ bool hexId(const json& value) {
 }
 
 } // namespace
+
+std::optional<Scraper> scraper(const json& ping, const discovery::Routes& offers,
+                                const discovery::Clock::time_point sent) {
+    const auto hint = ping.find("price_scraper");
+    if (hint == ping.end() || !hint->is_object() || hint->size() != 2 || !hint->contains("publisher_id") ||
+        !hexId(hint->at("publisher_id")) || !hint->contains("started_at") ||
+        !bounded(hint->at("started_at"), 1, INT64_MAX) || !ping.contains("time") ||
+        !bounded(ping.at("time"), hint->at("started_at").get<int64_t>(), INT64_MAX)) return std::nullopt;
+    for (const auto& route : offers)
+        if (route.hops == 1 && route.publisher == hint->at("publisher_id").get_ref<const std::string&>())
+            return Scraper{route.publisher, hint->at("started_at").get<int64_t>(),
+                           std::min(route.until, sent + std::chrono::seconds(90))};
+    return std::nullopt;
+}
+
+bool validIntroduction(const std::string& address) {
+    if (address.empty() || address.size() > 261 || address.front() == '-' ||
+        address.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-._:[]") != std::string::npos)
+        return false;
+    const auto endpoint = parseAddress(address, 0);
+    return endpoint && toString(*endpoint) == address;
+}
+
+// An introduction terminates after exactly one intermediary. It never becomes a forwarding permission.
+std::vector<Introduction> introductions(const json& ping, const discovery::Routes& offers,
+                                         const discovery::Clock::time_point sent) {
+    std::vector<Introduction> result;
+    const auto items = ping.find("price_introductions");
+    if (items == ping.end() || !items->is_array() || items->size() > discovery::kMaxOffers) return result;
+    std::set<std::string> seen;
+    for (const auto& item : *items) {
+        if (!item.is_object() || item.size() != 3 || !item.contains("address") || !item.at("address").is_string() ||
+            !item.contains("publisher_id") || !hexId(item.at("publisher_id")) || !item.contains("valid_for_seconds") ||
+            !bounded(item.at("valid_for_seconds"), 1, 90)) continue;
+        const auto& address = item.at("address").get_ref<const std::string&>();
+        if (!validIntroduction(address)) continue;
+        for (const auto& route : offers) {
+            if (route.hops != 2 || item.at("publisher_id") != route.publisher || !seen.insert(route.publisher).second)
+                continue;
+            result.push_back({route.publisher, address,
+                              std::min(route.until, sent + std::chrono::seconds(item.at("valid_for_seconds").get<int>()))});
+        }
+    }
+    return result;
+}
+
+bool outranks(const Scraper& candidate, const std::string& localPublisher, const int64_t localStarted,
+              const discovery::Clock::time_point now) {
+    return now < candidate.until && !localPublisher.empty() && candidate.publisher != localPublisher &&
+           std::tie(candidate.started, candidate.publisher) < std::tie(localStarted, localPublisher);
+}
+
+std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
+                       const config::DiscoveryConfig& limits, const discovery::Clock::time_point now) {
+    std::erase_if(paths, [&](const Path& path) {
+        const auto& route = path.route;
+        return !route.hops || route.hops > std::min(limits.accept_max_hops, route.max_hops) || route.until <= now ||
+               !selection.store.permitsPeerAcquisition(route.publisher);
+    });
+    std::ranges::sort(paths, [](const Path& a, const Path& b) {
+        if (a.route.hops != b.route.hops) return a.route.hops < b.route.hops;
+        if (a.route.until != b.route.until) return a.route.until > b.route.until;
+        if (a.connected != b.connected) return a.connected > b.connected;
+        if (a.rtt_ms != b.rtt_ms) return a.rtt_ms < b.rtt_ms;
+        return std::tie(a.peer, a.route.publisher) < std::tie(b.peer, b.route.publisher);
+    });
+    std::set<std::pair<uint32_t, std::string>> seen;
+    std::erase_if(paths, [&](const Path& path) { return !seen.emplace(path.peer, path.route.publisher).second; });
+    return paths;
+}
 
 std::optional<Request> parse(const json& payload) {
     if (!payload.is_object() || payload.size() != 4 || !payload.contains("publisher_id") ||

@@ -374,6 +374,9 @@ bash tools/dev/verify.sh harness                                   # unit + self
   then (cleanup_after moved in the instance's database) complete with no path-named key left. DB-backed unit suite
   `LayoutMigration*` (`test_layout_migration.cpp`: the VersionedBucket fake with `md5Etags`, `lockVersion`,
   `setLegalHold`, `refuseDeletes`, `tamper`, injected faults; crash resume via `RunDeps::afterStep`).
+- API-only links (#556): `PeerRouting.*` checks the command list. `PeerLinkDbTest.*` covers TLS pairing, matching trust,
+  introductions, hop limits and upgrades. Step 1 of `vhh drill peers` now pairs at low trust, refuses a role and
+  upgrades in place before the real vault transfer and mirror checks.
 - Keyed mirror retention (#554, `architecture.md` "Keyed mirror retention"): `MirrorRetentionDbTest.*`
   (`test_mirror_retention_db.cpp`; one database, a scripted other server through `mirror::start::setTransportForTesting`,
   the hello feature through `mirror::retention::setSupportedForTesting`, the sweeper given its clock): defaults change

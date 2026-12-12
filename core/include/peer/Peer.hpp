@@ -11,6 +11,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Linked servers (design/peers/link.md): another Vaulthalla server this one is paired with. A peer is its own kind of
@@ -61,6 +62,12 @@ struct Endpoint {
 [[nodiscard]] std::optional<Endpoint> parseAddress(const std::string& text, uint16_t defaultPort);
 [[nodiscard]] std::string toString(const Endpoint& e);
 
+// Keep this list closed to new peer commands. Housekeeping and public prices only.
+inline bool apiCommand(std::string_view command) {
+    return command == "peer.hello" || command == "peer.ping" || command == "peer.endpoints" ||
+           command == "peer.identity.rotate" || command == "peer.unlinked" || command == "peer.prices.artifact";
+}
+
 // One `peer` row.
 struct Record {
     uint32_t id{};
@@ -80,6 +87,8 @@ struct Record {
     std::time_t linked_at{};
     std::optional<std::time_t> last_seen_at{};
     std::optional<std::time_t> revoked_at{};
+    bool api_only{false};
+    std::optional<std::string> introduction_address{};
 
     [[nodiscard]] bool revoked() const noexcept { return revoked_at.has_value(); }
     [[nodiscard]] std::string shortId() const { return spki_sha256.substr(0, 16); }
@@ -110,6 +119,7 @@ struct Principal {
     // A pairing connection this server dialled (peer.link.start): it only reads answers to its own requests, and the
     // router runs nothing it is sent.
     bool pairing{false};
+    bool api_only{false};
 
     // The first 16 hex digits of the key: how log lines name a peer.
     [[nodiscard]] std::string shortId() const { return spki_hex.substr(0, 16); }

@@ -1,0 +1,1 @@
+- Add opt-in price scraper introductions, API-only peer pairing and pinned upgrades with matching approvals in the CLI and console. Migration 199 preserves existing links (#556).

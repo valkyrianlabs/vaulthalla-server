@@ -15,6 +15,46 @@ inline constexpr std::size_t kChunk = 256 * 1024;
 using Artifact = storage::s3::pricing::PriceArtifact;
 using Store = storage::s3::pricing::PriceCatalogStore;
 
+// A direct neighbor can volunteer only its own scraper. Older server start wins, then smaller signing id.
+// No origin or authority is derived from this scheduling hint.
+struct Scraper {
+    std::string publisher;
+    int64_t started;
+    discovery::Clock::time_point until;
+};
+
+[[nodiscard]] std::optional<Scraper> scraper(const nlohmann::json& ping, const discovery::Routes& offers,
+                                              discovery::Clock::time_point sent);
+[[nodiscard]] bool outranks(const Scraper& candidate, const std::string& localPublisher, int64_t localStarted,
+                             discovery::Clock::time_point now);
+
+struct Introduction {
+    std::string publisher;
+    std::string address;
+    discovery::Clock::time_point until;
+};
+
+[[nodiscard]] bool validIntroduction(const std::string& address);
+[[nodiscard]] std::vector<Introduction> introductions(const nlohmann::json& ping, const discovery::Routes& offers,
+                                                       discovery::Clock::time_point sent);
+
+struct Selection {
+    Store& store;
+    std::span<const storage::s3::pricing::PriceProfileTarget> targets;
+    std::function<bool()> cancelled;
+};
+
+// Only locally observed costs break distance ties. A peer cannot assert a healthy link or disclose a route.
+struct Path {
+    uint32_t peer;
+    discovery::Route route;
+    std::chrono::seconds connected;
+    int64_t rtt_ms;
+};
+
+[[nodiscard]] std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
+                                     const config::DiscoveryConfig& limits, discovery::Clock::time_point now);
+
 // Both include the incoming link. The budget can only shrink as a request travels toward the source.
 struct Request {
     std::string publisher;

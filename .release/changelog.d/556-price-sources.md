@@ -1,0 +1,1 @@
+- Prefer direct and relayed signed price catalogs before authorized HTTP fallback and preserve discovery distance across cache reloads (#556).

@@ -44,6 +44,8 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | `list` |  | `ls` | read | List the linked servers and each link's health; --all includes unlinked ones. |
 | `info` | `<peer>` | `show` | read | Show one linked server: its key, keys, endpoints and the link's health. |
 | `rename` | `<peer> <name>` |  | write | Rename a linked server here (the other server keeps its own name for this one). |
+| `introduce` | `<peer> <address>` |  | write | Allow this peer to introduce this server's device address to other price scrapers, or stop. |
+| `publisher-key` |  |  | read | Print this server's loaded public price verification key in PEM format (super admins). |
 | `unlink` | `<peer>` |  | destructive | Unlink a server: its key is refused from now on, its connections close, and it is told if it is connected. |
 | `policy` |  |  |  | A linked server's default vault role on this server: the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
 
@@ -68,13 +70,14 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 
 ## `vh peer approve`
 
-::usage[vh peer approve <request> [--code <code>] [--fingerprint <hex>]]
+::usage[vh peer approve <request> [--code <code>] [--fingerprint <hex>] [--trust <trust>]]
 
 ::docs-table[vh peer approve]{kind="options" from="cli:peer approve" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--code` |  | `code` |  | The six-digit code the other server shows. |
 | `--fingerprint` |  | `hex` |  | The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other. |
+| `--trust` |  | `trust` |  | api for read-only prices, full for normal pairing (default), upgrade for an existing API peer by id. |
 
 ## `vh peer deny`
 
@@ -82,13 +85,33 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 
 ## `vh peer link`
 
-::usage[vh peer link <address> [--fingerprint <hex>] [--json]]
+::usage[vh peer link <address> [--fingerprint <hex>] [--trust <trust>] [--json]]
 
 ::docs-table[vh peer link]{kind="options" from="cli:peer link" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--fingerprint` |  | `hex` |  | The other server's key (its SPKI SHA-256, 64 hex digits): refuse any other. |
+| `--trust` |  | `trust` |  | api for read-only prices, full for normal pairing (default), upgrade for an existing API peer by id. |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+For read-only prices, use `vh peer link a.example.com --trust api`. To upgrade peer 3, have the other
+operator open a fresh window and run `vh peer link 3 --trust upgrade`. Compare the new code and trust
+level on both servers. When approving with `--code`, specify the same `--trust` on the accepting server.
+
+## `vh peer introduce`
+
+::usage[vh peer introduce <peer> <address>]
+
+Run `vh peer introduce 3 a.example.com:36972` to let peer 3 pass this server's address to its other
+price scrapers. Stop future announcements with `vh peer introduce 3 off`. See
+[Linking Servers](/mirroring/linking-servers) for the consent and verification steps.
+
+## `vh peer publisher-key`
+
+::usage[vh peer publisher-key]
+
+A super admin can print the local price bot's public verification key for another operator to verify
+independently. If the bot has never loaded a key the command fails without creating one.
 
 ## `vh peer list`
 
