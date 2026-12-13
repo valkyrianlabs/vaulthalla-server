@@ -3,6 +3,7 @@
 #include "config/Registry.hpp"
 #include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
+#include "peer/Links.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/pricing/NodePublisherKey.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
@@ -128,7 +129,11 @@ PriceCatalogStore::PriceCatalogStore(config::PricingConfig config)
         .hosted = pinnedPriceCatalogTrust(),
         .independent = configuredPriceCatalogTrust(config.storage_rates_api),
         .own = nodePublisherTrust(),
-        .managed_bot = [] { return managedPriceBotStatus(); }}) {}
+        .managed_bot = [] { return managedPriceBotStatus(); },
+        .peer_key = [](const std::string& id) {
+            const auto links = peer::linkService();
+            return links ? links->pricePublisher(id) : std::string{};
+        }}) {}
 
 PriceCatalogStore::PriceCatalogStore(config::PricingConfig config, PriceCatalogStoreDeps deps)
     : config_(std::move(config)),
@@ -138,7 +143,8 @@ PriceCatalogStore::PriceCatalogStore(config::PricingConfig config, PriceCatalogS
       hosted_(std::move(deps.hosted)),
       independent_(std::move(deps.independent)),
       own_(std::move(deps.own)),
-      managedBot_(std::move(deps.managed_bot)) {}
+      managedBot_(std::move(deps.managed_bot)),
+      peerKey_(std::move(deps.peer_key)) {}
 
 std::string PriceCatalogStore::ownKeyId() const { return own_.key_ids.empty() ? std::string{} : own_.key_ids.front(); }
 
@@ -147,7 +153,7 @@ ManagedPriceBotStatus PriceCatalogStore::managedBot() const { return managedBot_
 bool PriceCatalogStore::hasCurrentIndependentLocked() const {
     const auto now = clock_();
     for (const auto& [_, catalog] : catalogs_) {
-        if (catalog.origin != CatalogOrigin::Independent || !catalogOriginAuthorized(config_, catalog.origin)) continue;
+        if (catalog.origin != CatalogOrigin::Independent || !authorizedNow(catalog)) continue;
         if (const auto expires = catalog.expiresAt(); expires && now < *expires) return true;
     }
     return false;
@@ -200,9 +206,16 @@ std::optional<std::string> PriceCatalogStore::acquisitionBlockedLocked(const boo
     return std::nullopt;
 }
 
-std::optional<PriceCatalog> PriceCatalogStore::verifyFiles(const PriceCatalogFiles& files, std::string& error) const {
-    // The pinned set first: a hosted catalog stays hosted even under a configured copy of its key.
-    for (const auto* trust : {&hosted_, &independent_, &own_}) {
+std::optional<PriceCatalog> PriceCatalogStore::verifyFiles(const PriceCatalogFiles& files, std::string& error,
+                                                            const std::string& publisher) const {
+    // A route cannot reclassify Cloud, authorize an HTTP source or nominate a different key for this id.
+    const PriceCatalogTrust paired = [&]() -> PriceCatalogTrust {
+        if (!peerKey_ || !hosted_.error.empty() || hosted_.hasKey(publisher) || independent_.hasKey(publisher) || own_.hasKey(publisher)) return {};
+        const auto pem = peerKey_(publisher);
+        if (pem.empty() || priceKeyId(pem) != publisher) return {};
+        return priceCatalogTrustFromPem({pem}, "paired price publisher");
+    }();
+    for (const auto* trust : {&hosted_, &independent_, &own_, &paired}) {
         if (!trust->usable()) continue;
         try {
             auto catalog = verifyPriceCatalogFiles(files, *trust);
@@ -224,22 +237,32 @@ void PriceCatalogStore::hydrateLocked() {
     for (auto it = std::filesystem::directory_iterator(cacheRoot_, ec);
          !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         if (!it->is_directory(ec)) continue;
-        const auto publisher = it->path().filename().string();
-        const auto current = pcsReadFile(it->path() / kPcsCurrentFile);
-        if (!current) continue;
-        const auto generation = pcsTrimmed(*current);
-        if (!priceArtifactPathAllowed(generation) || generation.find('/') != std::string::npos) continue;
-        try {
-            std::string error;
-            auto catalog = verifyFiles(pcsReadGeneration(it->path() / generation), error);
-            if (!catalog) throw std::runtime_error(error);
-            if (catalog->publisher_id != publisher) throw std::runtime_error("published by another key");
-            catalog->source = kCatalogSourceDiskCache;
-            catalogs_[publisher] = std::move(*catalog);
-        } catch (const std::exception& e) {
-            log::Registry::storage()->warn("[PriceCatalog] Ignoring the cached price catalog of {}: {}", publisher, e.what());
-        }
+        loadPublisherLocked(it->path().filename().string());
     }
+}
+
+void PriceCatalogStore::loadPublisherLocked(const std::string& publisher) {
+    if (publisher.size() != 64 || publisher.find_first_not_of("0123456789abcdef") != std::string::npos ||
+        catalogs_.contains(publisher)) return;
+    const auto dir = cacheRoot_ / publisher;
+    const auto current = pcsReadFile(dir / kPcsCurrentFile);
+    if (!current) return;
+    const auto generation = pcsTrimmed(*current);
+    if (!priceArtifactPathAllowed(generation) || generation.find('/') != std::string::npos) return;
+    try {
+        std::string error;
+        auto catalog = verifyFiles(pcsReadGeneration(dir / generation), error, publisher);
+        if (!catalog) throw std::runtime_error(error);
+        if (catalog->publisher_id != publisher) throw std::runtime_error("published by another key");
+        catalog->source = kCatalogSourceDiskCache;
+        catalogs_[publisher] = std::move(*catalog);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[PriceCatalog] Ignoring the cached price catalog of {}: {}", publisher, e.what());
+    }
+}
+
+bool PriceCatalogStore::authorizedNow(const PriceCatalog& catalog) const {
+    return catalogOriginAuthorized(config_, catalog.origin) && permitsArtifact(catalog.publisher_id);
 }
 
 const PriceCatalog* PriceCatalogStore::activeLocked() const {
@@ -248,7 +271,7 @@ const PriceCatalog* PriceCatalogStore::activeLocked() const {
     const auto currentTime = clock_();
     bool haveCurrent = false;
     for (const auto& [publisher, catalog] : catalogs_) {
-        if (!catalogOriginAuthorized(config_, catalog.origin)) continue;
+        if (!authorizedNow(catalog)) continue;
         // Publication order cannot make expired prices preferable to a still-current catalog.
         const auto expiry = catalog.expiresAt();
         const bool current = expiry && *expiry > currentTime;
@@ -414,6 +437,10 @@ std::optional<bool> PriceCatalogStore::adopt(const PriceCatalog& catalog, const 
                                              const std::string& bundleBytes, std::string& error) {
     // Check, replace on disk and publish in the same order even when the managed bot also publishes.
     std::scoped_lock adopting(adoptionMutex_);
+    if (!authorizedNow(catalog)) {
+        error = "the price publisher is no longer authorized";
+        return std::nullopt;
+    }
     bool same = false;
     {
         std::scoped_lock lock(mutex_);
@@ -452,7 +479,7 @@ bool PriceCatalogStore::permitsPeerAcquisition(const std::string& publisher) {
 }
 
 bool PriceCatalogStore::coversStandby(const std::string& publisher, std::span<const PriceProfileTarget> targets) {
-    if (targets.empty() || !independent_.hasKey(publisher) || hosted_.hasKey(publisher) || own_.hasKey(publisher) ||
+    if (targets.empty() || !permitsArtifact(publisher) || hosted_.hasKey(publisher) || own_.hasKey(publisher) ||
         !catalogOriginAuthorized(config_, CatalogOrigin::Independent)) return false;
     std::scoped_lock lock(mutex_);
     hydrateLocked();
@@ -569,7 +596,7 @@ std::map<std::string, PriceTime> PriceCatalogStore::availableBundles() {
         std::scoped_lock lock(mutex_);
         hydrateLocked();
         for (const auto& [id, catalog] : catalogs_)
-            if (catalogOriginAuthorized(config_, catalog.origin)) ids.push_back(id);
+            if (authorizedNow(catalog)) ids.push_back(id);
     }
     for (const auto& id : ids)
         if (const auto artifact = localArtifact(id)) out.emplace(id, artifact->expires);
@@ -578,14 +605,19 @@ std::map<std::string, PriceTime> PriceCatalogStore::availableBundles() {
 
 bool PriceCatalogStore::permitsArtifact(const std::string& publisher) const {
     if (hosted_.hasKey(publisher)) return catalogOriginAuthorized(config_, CatalogOrigin::Hosted);
-    return (independent_.hasKey(publisher) || own_.hasKey(publisher)) &&
-           catalogOriginAuthorized(config_, CatalogOrigin::Independent);
+    if (!catalogOriginAuthorized(config_, CatalogOrigin::Independent)) return false;
+    if (independent_.hasKey(publisher) || own_.hasKey(publisher)) return true;
+    if (!peerKey_ || !hosted_.error.empty() || publisher.size() != 64) return false;
+    const auto pem = peerKey_(publisher);
+    return !pem.empty() && priceKeyId(pem) == publisher;
 }
 
 bool PriceCatalogStore::currentArtifact(const PriceArtifact& artifact) {
-    if (artifact.expires <= now() || !catalogOriginAuthorized(config_, artifact.catalog.origin)) return false;
+    if (artifact.expires <= now() || !authorizedNow(artifact.catalog)) return false;
     std::scoped_lock lock(mutex_);
     hydrateLocked();
+    // A paired key can arrive after initial disk hydration. Re-check that publisher's rollback floor.
+    loadPublisherLocked(artifact.catalog.publisher_id);
     const auto it = catalogs_.find(artifact.catalog.publisher_id);
     return it == catalogs_.end() || !catalogOlderThan(artifact.catalog, it->second);
 }
@@ -594,7 +626,7 @@ std::shared_ptr<const PriceArtifact> PriceCatalogStore::verifyArtifact(const std
     if (!permitsArtifact(publisher) || bytes.empty() || bytes.size() > kPriceCatalogBundleMaxBytes) return {};
     try {
         std::string error;
-        auto catalog = verifyFiles(unpackPriceCatalogBundle(bytes), error);
+        auto catalog = verifyFiles(unpackPriceCatalogBundle(bytes), error, publisher);
         if (!catalog || catalog->publisher_id != publisher) return {};
         const auto expires = catalog->expiresAt();
         if (!expires) return {};
@@ -639,7 +671,7 @@ PriceSourceStatus PriceCatalogStore::status(const bool hasS3Upstream) {
                               .origin = catalog.origin,
                               .catalog_version = catalog.catalog_version,
                               .generated_at = catalog.generated_at,
-                              .authorized = catalogOriginAuthorized(config_, catalog.origin),
+                              .authorized = authorizedNow(catalog),
                               .active = &catalog == active});
         if (&catalog == active) out.active = out.cached.back();
     }

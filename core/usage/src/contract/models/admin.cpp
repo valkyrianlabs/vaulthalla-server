@@ -301,7 +301,10 @@ std::vector<WsModel> adminSettingsModels() {
 
     out.push_back(model("DiscoveryConfig", "Read-only service discovery on existing server links. One link is one hop.",
         {uinteger("max_hops").max(16).desc("Maximum distance from the source for announcements and catalog replies. Zero stops both."),
-         uinteger("accept_max_hops").max(16).desc("Maximum distance accepted here. Zero ignores announcements and disables forwarding.")}));
+         uinteger("accept_max_hops").max(16).desc("Maximum distance accepted here. Zero ignores announcements and disables forwarding."),
+         boolean("price_autodiscovery").opt().desc("Automatically accept price publishers over participating linked servers. Off by default."),
+         uinteger("price_pair_max_hops").max(16).opt().desc("Automatic API pairing radius on this node. Zero disables automatic pairing."),
+         uinteger("price_max_hops").max(16).opt().desc("Maximum route for price reads, also bounded by accept_max_hops. Zero disables peer reads.")}));
 
     out.push_back(model("PricingConfig", "pricing.* (Config.cpp to_json(PricingConfig)).",
         {boolean("enabled").desc("false: the advanced administrative switch (no acquisition, no requests, cached "

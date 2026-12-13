@@ -309,7 +309,7 @@ std::string pricePublisherKey(const Actor& actor) {
     return trust.keys_pem.front();
 }
 
-Record introduce(const Actor& actor, const std::string& ref, const std::string& address) {
+Record introduce(const Actor& actor, const std::string& ref, const std::string& address, uint32_t permissions, uint32_t radius) {
     requireLinker(actor, "manage introductions");
     auto row = resolve(ref);
     row.introduction_address.reset();
@@ -317,14 +317,22 @@ Record introduce(const Actor& actor, const std::string& ref, const std::string& 
         if (!vh::peer::prices::validIntroduction(address))
             throw Invalid("enter this server's device address including the port");
         row.introduction_address = address;
-        auth::stepup::requireForServerLink("peer.introduction.set:" + std::to_string(row.id) + ":" + addressTarget(address));
     }
-    Peers::setIntroduction(row.id, row.introduction_address);
+    if (permissions > 7 || radius > 16) throw Invalid("invalid device price policy");
+    if (permissions && row.compared_by == "price_policy")
+        throw Invalid("automatically paired devices cannot introduce more peers");
+    if ((permissions & 2u) && address.empty()) throw Invalid("accepting price links requires a device address");
+    if (permissions || !address.empty())
+        auth::stepup::requireForServerLink("peer.introduction.set:" + std::to_string(row.id) + ":" +
+            addressTarget(address) + ":" + std::to_string(permissions) + ":" + std::to_string(radius));
+    row.price_pair_permissions = permissions;
+    row.price_pair_radius = radius;
+    Peers::setIntroduction(row.id, row.introduction_address, permissions, radius);
     if (const auto service = vh::peer::linkService()) service->wake();
     audit::record({.action = "peer.introduction.set", .actor_id = actor->id, .actor = actor->name(),
-                   .details = {{"peer", row.id}, {"enabled", row.introduction_address.has_value()}}},
+                   .details = {{"peer", row.id}, {"enabled", row.introduction_address.has_value()}, {"permissions", permissions}, {"radius", radius}}},
                   fmt::format("[peer] {} {} price introductions via peer {}", actor->name(),
-                              row.introduction_address ? "allowed" : "disabled", row.id));
+                              (row.introduction_address || permissions) ? "allowed" : "disabled", row.id));
     return row;
 }
 
@@ -371,6 +379,14 @@ vh::peer::LinkRequestReceipt pairRequest(const vh::device::Peer& connection, con
         throw Conflict("this key is known here as a device's: a server links with its own identity key");
     if (payload.contains("trust") && !payload.at("trust").is_string()) throw Invalid("invalid trust level");
     const auto trust = payload.value("trust", "full");
+    if (payload.contains("automatic") && !payload.at("automatic").is_boolean()) throw Invalid("invalid pairing policy");
+    const auto automatic = payload.value("automatic", false);
+    if (automatic) {
+        const auto links = vh::peer::linkService();
+        if (trust != "api" || connection.upgradePeerId || !links || !links->allowsPricePair(connection.spkiHex) ||
+            Peers::spkiKnown(connection.spkiHex))
+            throw Refused("peer_forbidden", "no live automatic price introduction for this key");
+    }
     const auto existing = Peers::liveBySpki(connection.spkiHex);
     if (connection.upgradePeerId || trust == "upgrade") {
         if (trust != "upgrade" || !existing || existing->id != connection.upgradePeerId || !existing->api_only ||
@@ -385,7 +401,7 @@ vh::peer::LinkRequestReceipt pairRequest(const vh::device::Peer& connection, con
         throw Conflict("a server with this node id is already linked here (unlink it first to link it again)");
     const auto own = vh::peer::keys::localCard();
     auto receipt = vh::peer::Pairing::instance().request(connection, {.card = std::move(card), .commitment = *commitment,
-                                                         .trust = trust, .upgrade_id = connection.upgradePeerId},
+                                                         .trust = trust, .upgrade_id = connection.upgradePeerId, .automatic = automatic},
                                                          own, vh::device::PairingClock::now());
     audit::record({.action = "peer.link.request", .outcome = audit::Outcome::Info,
                    .details = {{"node_id", payload.at("card").value("node_id", "")}, {"key", connection.shortId()},
@@ -400,8 +416,33 @@ std::time_t pairConfirm(const vh::device::Peer& connection, const std::string& r
     if (!nonce) throw Invalid("nonce_a must be 64 hex digits");
     const auto identity = vh::device::currentServerIdentity();
     if (!identity) throw std::runtime_error("the device listener has no server identity yet");
-    return vh::peer::Pairing::instance().confirm(connection, requestId, *nonce, identity->spkiSha256(),
-                                                 vh::device::PairingClock::now());
+    auto& pairing = vh::peer::Pairing::instance();
+    const auto now = vh::device::PairingClock::now();
+    const auto expires = pairing.confirm(connection, requestId, *nonce, identity->spkiSha256(), now);
+    const auto claim = pairing.beginAutomatic(connection, requestId, now);
+    if (!claim) return expires;
+    const auto links = vh::peer::linkService();
+    Record row;
+    try {
+        if (connection.relayed || !links || !links->allowsPricePair(claim->spki_sha256) ||
+            db::query::device::Devices::spkiKnown(claim->spki_sha256))
+            throw Refused("peer_forbidden", "the automatic price introduction is no longer authorized");
+        row = Peers::insert({.node_id = claim->card.node_id, .name = claim->card.name,
+                             .spki_sha256 = claim->spki_sha256, .attest_public_keys = claim->card.attest_public_keys,
+                             .wrap_public_key = claim->card.wrap_public_key, .endpoints = {}, .approved_by = std::nullopt,
+                             .compared_by = "price_policy", .peer_protocol = claim->card.peer_protocol,
+                             .product_version = claim->card.product_version, .api_only = true});
+    } catch (...) {
+        pairing.abort(requestId, vh::device::PairingClock::now());
+        throw;
+    }
+    pairing.finish(requestId, row.id, vh::device::PairingClock::now());
+    links->wake();
+    audit::record({.action = "peer.link",
+                   .details = {{"peer", row.id}, {"node_id", row.node_id}, {"key", row.shortId()},
+                               {"trust", "api"}, {"compared_by", "price_policy"}, {"side", "accepting"}}},
+                  fmt::format("[peer] accepted automatic API-only price link to {}", row.shortId()));
+    return expires;
 }
 
 vh::peer::LinkRequestStatus pairStatus(const vh::device::Peer& connection, const std::string& requestId) {

@@ -397,7 +397,7 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'discovery',
     label: 'Service discovery',
-    description: 'Linked servers can announce and relay signed price catalogs. Every server on the route must already trust the publisher.',
+    description: 'Linked servers can recommend publishers and relay signed catalogs. Each hop must authorize the publisher.',
     applies: 'Changes apply to the next exchange. Other servers may keep earlier announcements for up to two minutes.',
     fields: [
       {
@@ -410,6 +410,24 @@ export const SECTIONS: SectionDef[] = [
         key: 'accept_max_hops',
         label: 'Longest accepted route',
         hint: 'Set to 1 for direct neighbors only or 0 to ignore offers and stop relaying. Peers report the distance.',
+        type: int('hops', 0, 16),
+      },
+      {
+        key: 'price_max_hops',
+        label: 'Price catalog fetch distance',
+        hint: 'Limited by the longest accepted route. Set to 0 to see recommendations without fetching from peers.',
+        type: int('hops', 0, 16),
+      },
+      {
+        key: 'price_autodiscovery',
+        label: 'Automatically pair with price publishers',
+        hint: 'Exchange device fingerprints through participating links and create API-only pairs. Share a listening address under Linked servers to accept requests. Trusted prices affect estimates and budgets. Existing pairs remain until unlinked.',
+        type: bool,
+      },
+      {
+        key: 'price_pair_max_hops',
+        label: 'Automatic price pairing radius',
+        hint: 'Each end checks its own distance. Set to 0 to stop automatic pairing. Full trust always requires approval.',
         type: int('hops', 0, 16),
       },
     ],

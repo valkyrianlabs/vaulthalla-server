@@ -134,8 +134,15 @@ json Peers::get(const json& payload, const std::shared_ptr<Session>& session) {
 }
 
 json Peers::introduce(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto number = [&](const char* field, uint32_t fallback, uint32_t maximum) {
+        if (!payload.contains(field)) return fallback;
+        const auto& n = payload.at(field);
+        if (!n.is_number_integer() || n < 0 || n > maximum) throw ops::Invalid("invalid device price policy");
+        return n.get<uint32_t>();
+    };
     return {{"peer", peers::introduce(peerActorOf(session), peerRequiredText(payload, "peer"),
-                                      peerRequiredText(payload, "address"))}};
+                                      peerRequiredText(payload, "address"), number("price_pair_permissions", 0, 7),
+                                      number("price_pair_radius", 3, 16))}};
 }
 
 json Peers::rename(const json& payload, const std::shared_ptr<Session>& session) {
@@ -149,6 +156,7 @@ json Peers::unlink(const json& payload, const std::shared_ptr<Session>& session)
 json Peers::pairRequest(const json& payload, const std::shared_ptr<Session>& session) {
     const auto receipt = peers::pairRequest(peerConnectionOf(session), payload);
     return {{"request_id", receipt.request_id}, {"nonce_b", dc::toHex(receipt.nonce_b)}, {"trust", receipt.trust},
+            {"automatic", payload.value("automatic", false)},
             {"card", vh::peer::toJson(receipt.card)}, {"expires_at", static_cast<int64_t>(receipt.expires_at)}};
 }
 

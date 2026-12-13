@@ -53,6 +53,8 @@ WsField pcCardObject(std::string name) {
 
 std::vector<WsField> pcHealthFields() {
     return {strArray("introductions").opt().desc("Short-lived device addresses suggested via this peer."),
+            objectArray("price_offers", "", {pcHex64("publisher_id"), uinteger("hops").min(1).max(16),
+                                               boolean("paired")}).opt().desc("Current price routes and active price-key bindings."),
             boolean("connected").desc("Only after peer.hello answered, and only until the socket ends."),
             integer("since").nullable(), str("dialed_by").oneOf({"this_server", "peer"}).nullable(),
             str("address").nullable(), integer("rtt_ms").nullable().desc("The last peer.ping's round trip."),
@@ -72,8 +74,9 @@ std::vector<WsField> pcPeerFields(const bool withHealth) {
                            strArray("attest_public_keys"), str("wrap_public_key"),
                            objectArray("endpoints", "", pcEndpointFields()).desc("Last good first."),
                            boolean("api_only").opt(), str("introduction_address").opt().nullable(),
+                           uinteger("price_pair_permissions").max(7).opt(), uinteger("price_pair_radius").max(16).opt(),
                            str("sharing").oneOf({"identities", "full"}), integer("approved_by").nullable(),
-                           str("compared_by").oneOf({"person", "desktop"}), uinteger("peer_protocol"),
+                           str("compared_by").oneOf({"person", "desktop", "price_policy"}), uinteger("peer_protocol"),
                            str("product_version"), uinteger("linked_at"), integer("last_seen_at").nullable(),
                            integer("revoked_at").nullable(), boolean("revoked")};
     if (withHealth) f.push_back(object("health", "", pcHealthFields()));
@@ -242,9 +245,11 @@ std::vector<WsCommandUsage> peerCommands() {
 
     out.push_back({
         .command = "peer.introduction.set",
-        .description = "Let this peer introduce this server's device address to its directly linked price scrapers. "
-                       "Send an empty address to withdraw permission. No server keys or names are forwarded.",
-        .payload = {pcPeerRef(), str("address").gen(gen::constant("prices.example.org:36972"))},
+        .description = "Set this peer's price introductions and device permissions. Empty address withdraws address sharing. "
+                       "Automatic permissions are opt-in and subject to the node's price pairing limit.",
+        .payload = {pcPeerRef(), str("address").gen(gen::constant("prices.example.org:36972")),
+                    uinteger("price_pair_permissions").max(7).opt().desc("Request 1, accept 2, relay 4. Omitted clears all."),
+                    uinteger("price_pair_radius").max(16).opt().desc("Maximum automatic introduction distance via this peer. Defaults to 3.")},
         .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -336,8 +341,9 @@ std::vector<WsCommandUsage> peerCommands() {
                        "window, conflict for a key or node already linked or a device's key.",
         .auth = "peer_pairing",
         .payload = {pcCardObject("card").gen(gen::ref("peer.card", {"card"})),
-                    pcHex64("commitment").gen(gen::ref("peer.pairing_request", {"commitment"})), pcTrust()},
-        .response = {str("request_id"), pcHex64("nonce_b"), pcCardObject("card"), pcTrust(), uinteger("expires_at")},
+                    pcHex64("commitment").gen(gen::ref("peer.pairing_request", {"commitment"})), pcTrust(),
+                    boolean("automatic").opt().desc("API-only request backed by an active local device policy and introduction.")},
+        .response = {str("request_id"), pcHex64("nonce_b"), pcCardObject("card"), pcTrust(), boolean("automatic").opt(), uinteger("expires_at")},
         .refusal_codes = [] {
             auto r = pcWireRefusals();
             for (const auto* c : {"no_pairing_window", "rate_limited", "device_unknown", "peer_forbidden"}) r.emplace_back(c);
@@ -407,6 +413,10 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   uinteger("valid_for_seconds").min(1).max(120)})
                          .opt().desc("With service_discovery, up to 32 reachability hints replacing the previous list. "
                                      "Hops include the receiving link. No publisher trust or access is granted."),
+                     str("price_publisher").opt().desc("Direct price publisher's Ed25519 public SPKI."),
+                     objectArray("price_pairs", "", {pcHex64("spki"), str("address"), str("publisher_id"),
+                         uinteger("hops").min(1).max(16), uinteger("max_hops").min(1).max(16),
+                         uinteger("valid_for_seconds").min(1).max(90)}).opt().desc("Scoped automatic pairing referrals."),
                      str("introduction_address").opt().desc("Consent to introduce this address one hop farther."),
                      objectArray("price_introductions", "", {pcHex64("publisher_id"), str("address"),
                                                               uinteger("valid_for_seconds").min(1).max(90)})

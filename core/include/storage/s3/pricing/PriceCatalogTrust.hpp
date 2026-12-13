@@ -10,11 +10,6 @@
 
 namespace vh::storage::s3::pricing {
 
-// The Ed25519 public keys the hosted price catalog is trusted through, compiled into the server (PinnedKeys.cpp): each
-// the base64 SubjectPublicKeyInfo line of the key's PEM. More than one may be pinned, so the next key ships before a
-// rotation. Nothing fetched (GET /v1/public-key included) ever adds to this set: there is no trust on first use.
-[[nodiscard]] std::span<const std::string_view> pinnedPriceCatalogKeys();
-
 // Who a catalog source is trusted through. No key means nothing from the source is accepted (fails closed).
 struct PriceCatalogTrust {
     std::vector<std::string> keys_pem;  // Ed25519 public keys, PEM (SubjectPublicKeyInfo)
@@ -30,8 +25,9 @@ struct PriceCatalogTrust {
 // is not a public key.
 [[nodiscard]] std::string priceKeyId(const std::string& keyPem);
 
-// The pinned set (the hosted catalog's keys). Empty with a reason when this build pins none.
-[[nodiscard]] PriceCatalogTrust pinnedPriceCatalogTrust(std::span<const std::string_view> pinned = pinnedPriceCatalogKeys());
+// Only the packaged public identity authorizes the optional Cloud publisher. Never import it from a URL.
+[[nodiscard]] PriceCatalogTrust pinnedPriceCatalogTrust();
+[[nodiscard]] PriceCatalogTrust pinnedPriceCatalogTrust(std::span<const std::string_view> pinned);
 
 // The key at pricing.storage_rates_api.signature_public_key_path (an independent publisher of the operator's own).
 // Empty when none is configured; empty with a reason when it cannot be read.
@@ -39,9 +35,10 @@ struct PriceCatalogTrust {
 
 // The trust of the configured remote source: the configured key when one is set (it is then the only key that source
 // is trusted through), otherwise the pinned set.
+[[nodiscard]] PriceCatalogTrust priceCatalogTrustFor(const config::StorageRatesApiConfig& config);
 [[nodiscard]] PriceCatalogTrust priceCatalogTrustFor(
     const config::StorageRatesApiConfig& config,
-    std::span<const std::string_view> pinned = pinnedPriceCatalogKeys());
+    std::span<const std::string_view> pinned);
 
 // Trust in exactly these PEM keys (tests: the price bot's TEST-ONLY public key).
 [[nodiscard]] PriceCatalogTrust priceCatalogTrustFromPem(std::vector<std::string> keysPem, std::string origin);

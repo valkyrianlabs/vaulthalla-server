@@ -4950,6 +4950,34 @@
           "types": [
             "integer"
           ]
+        },
+        {
+          "description": "Automatically accept price publishers over participating linked servers. Off by default.",
+          "name": "price_autodiscovery",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Automatic API pairing radius on this node. Zero disables automatic pairing.",
+          "maximum": 16,
+          "minimum": 0,
+          "name": "price_pair_max_hops",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Maximum route for price reads, also bounded by accept_max_hops. Zero disables peer reads.",
+          "maximum": 16,
+          "minimum": 0,
+          "name": "price_max_hops",
+          "required": false,
+          "types": [
+            "integer"
+          ]
         }
       ],
       "name": "DiscoveryConfig"
@@ -28516,7 +28544,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "db670f6f6e2433d2828d99bb5ce2021687f10e5ff0a43c54917796403dc40f6f",
+  "models_hash": "7343c442becdfa106cba233d61ca8da0c2b61a01174512f3a4df0f1f388bd98d",
   "protocol": {
     "min": 1,
     "version": 1
@@ -62939,6 +62967,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -62960,7 +63006,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -63020,6 +63067,41 @@
                   "description": "Short-lived device addresses suggested via this peer.",
                   "items": "string",
                   "name": "introductions",
+                  "required": false,
+                  "types": [
+                    "array"
+                  ]
+                },
+                {
+                  "description": "Current price routes and active price-key bindings.",
+                  "fields": [
+                    {
+                      "description": "64 lowercase hex digits (a SHA-256 value).",
+                      "name": "publisher_id",
+                      "required": true,
+                      "types": [
+                        "string"
+                      ]
+                    },
+                    {
+                      "maximum": 16,
+                      "minimum": 1,
+                      "name": "hops",
+                      "required": true,
+                      "types": [
+                        "integer"
+                      ]
+                    },
+                    {
+                      "name": "paired",
+                      "required": true,
+                      "types": [
+                        "boolean"
+                      ]
+                    }
+                  ],
+                  "items": "object",
+                  "name": "price_offers",
                   "required": false,
                   "types": [
                     "array"
@@ -63396,7 +63478,7 @@
       "client_timeout_ms": 15000,
       "command": "peer.introduction.set",
       "confirmations": [],
-      "description": "Let this peer introduce this server's device address to its directly linked price scrapers. Send an empty address to withdraw permission. No server keys or names are forwarded.",
+      "description": "Set this peer's price introductions and device permissions. Empty address withdraws address sharing. Automatic permissions are opt-in and subject to the node's price pairing limit.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -63428,6 +63510,26 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "Request 1, accept 2, relay 4. Omitted clears all.",
+          "maximum": 7,
+          "minimum": 0,
+          "name": "price_pair_permissions",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Maximum automatic introduction distance via this peer. Defaults to 3.",
+          "maximum": 16,
+          "minimum": 0,
+          "name": "price_pair_radius",
+          "required": false,
+          "types": [
+            "integer"
           ]
         }
       ],
@@ -63563,6 +63665,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -63584,7 +63704,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -64431,6 +64552,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -64452,7 +64591,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -64512,6 +64652,41 @@
                   "description": "Short-lived device addresses suggested via this peer.",
                   "items": "string",
                   "name": "introductions",
+                  "required": false,
+                  "types": [
+                    "array"
+                  ]
+                },
+                {
+                  "description": "Current price routes and active price-key bindings.",
+                  "fields": [
+                    {
+                      "description": "64 lowercase hex digits (a SHA-256 value).",
+                      "name": "publisher_id",
+                      "required": true,
+                      "types": [
+                        "string"
+                      ]
+                    },
+                    {
+                      "maximum": 16,
+                      "minimum": 1,
+                      "name": "hops",
+                      "required": true,
+                      "types": [
+                        "integer"
+                      ]
+                    },
+                    {
+                      "name": "paired",
+                      "required": true,
+                      "types": [
+                        "boolean"
+                      ]
+                    }
+                  ],
+                  "items": "object",
+                  "name": "price_offers",
                   "required": false,
                   "types": [
                     "array"
@@ -72866,6 +73041,14 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "API-only request backed by an active local device policy and introduction.",
+          "name": "automatic",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
         }
       ],
       "refusal_codes": [
@@ -72977,6 +73160,13 @@
           "required": false,
           "types": [
             "string"
+          ]
+        },
+        {
+          "name": "automatic",
+          "required": false,
+          "types": [
+            "boolean"
           ]
         },
         {
@@ -73255,6 +73445,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -73276,7 +73484,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -73873,6 +74082,74 @@
           ],
           "items": "object",
           "name": "services",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Direct price publisher's Ed25519 public SPKI.",
+          "name": "price_publisher",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Scoped automatic pairing referrals.",
+          "fields": [
+            {
+              "description": "64 lowercase hex digits (a SHA-256 value).",
+              "name": "spki",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "publisher_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 1,
+              "name": "hops",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 1,
+              "name": "max_hops",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 90,
+              "minimum": 1,
+              "name": "valid_for_seconds",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "price_pairs",
           "required": false,
           "types": [
             "array"
@@ -74697,6 +74974,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -74718,7 +75013,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -74943,6 +75239,24 @@
               ]
             },
             {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -74964,7 +75278,8 @@
             {
               "enum": [
                 "person",
-                "desktop"
+                "desktop",
+                "price_policy"
               ],
               "name": "compared_by",
               "required": true,
@@ -95984,5 +96299,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "20185ca46b9d1c1523bc43f9356039ecbbe985b1602f2bc285192e6c9b1deeb0"
+  "ws_hash": "60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0"
 }

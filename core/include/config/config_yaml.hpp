@@ -602,6 +602,9 @@ struct convert<DiscoveryConfig> {
         Node node;
         node["max_hops"] = rhs.max_hops;
         node["accept_max_hops"] = rhs.accept_max_hops;
+        node["price_autodiscovery"] = rhs.price_autodiscovery;
+        node["price_max_hops"] = rhs.price_max_hops;
+        node["price_pair_max_hops"] = rhs.price_pair_max_hops;
         return node;
     }
 
@@ -614,7 +617,9 @@ struct convert<DiscoveryConfig> {
                 throw std::invalid_argument(std::string("discovery.") + key + " must be 0..16");
             return static_cast<uint32_t>(n);
         };
-        rhs = {limit("max_hops", rhs.max_hops), limit("accept_max_hops", rhs.accept_max_hops)};
+        rhs = {limit("max_hops", rhs.max_hops), limit("accept_max_hops", rhs.accept_max_hops),
+               node["price_autodiscovery"] ? node["price_autodiscovery"].as<bool>() : rhs.price_autodiscovery,
+               limit("price_max_hops", rhs.price_max_hops), limit("price_pair_max_hops", rhs.price_pair_max_hops)};
         return true;
     }
 };

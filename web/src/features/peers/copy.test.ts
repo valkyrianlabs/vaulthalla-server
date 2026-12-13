@@ -27,6 +27,6 @@ test('the code is compared, never typed, and a wrong one declines', () => {
   assert.match(PEERS_COPY.codeStep('vps'), /click this code/)
 })
 
-test('who compared the code reads as a person or Desktop, nothing in between', () => {
-  assert.deepEqual(COMPARED_BY, { person: 'A person', desktop: 'Desktop' })
+test('policy-approved links are distinguished from code comparisons', () => {
+  assert.deepEqual(COMPARED_BY, { person: 'A person', desktop: 'Desktop', price_policy: 'Automatic price pairing' })
 })

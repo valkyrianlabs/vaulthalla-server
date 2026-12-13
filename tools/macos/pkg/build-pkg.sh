@@ -32,6 +32,8 @@ die() { printf 'build-pkg: error: %s\n' "$*" >&2; exit 1; }
 [ -f "$STAGE/usr/local/share/vaulthalla/magic.mgc" ] || die "$STAGE has no libmagic database"
 [ -f "$STAGE/usr/local/share/vaulthalla/password-lists/dictionary.txt" ] || die "$STAGE has no password lists (#316)"
 
+[ -f "$STAGE/usr/local/share/vaulthalla/cloud-publisher.pem" ] || die "$STAGE has no Cloud public key"
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/vh-pkg.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$WORK/root"

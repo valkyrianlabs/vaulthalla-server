@@ -27,7 +27,7 @@ std::atomic<std::chrono::steady_clock::rep> lastRecordedProbe{0};
 
 constexpr const char* kPeerColumns = R"SQL(
     id, node_id, name, spki_sha256, next_spki_sha256, rotate_counter, attest_public_keys::text AS attest_public_keys,
-    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, approved_by, compared_by, peer_protocol, product_version,
+    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, approved_by, compared_by, peer_protocol, product_version,
     EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at, EXTRACT(EPOCH FROM last_seen_at)::BIGINT AS last_seen_at,
     EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at
 )SQL";
@@ -60,6 +60,8 @@ Record peerFromRow(const pqxx::row_ref row) {
         r.endpoints.clear();
     }
     r.api_only = row["api_only"].as<bool>();
+    r.price_pair_permissions = row["price_pair_permissions"].as<uint32_t>();
+    r.price_pair_radius = row["price_pair_radius"].as<uint32_t>();
     if (!row["introduction_address"].is_null()) r.introduction_address = row["introduction_address"].as<std::string>();
     r.sharing = row["sharing"].as<std::string>();
     if (!row["approved_by"].is_null()) r.approved_by = row["approved_by"].as<uint32_t>();
@@ -167,10 +169,10 @@ Record Peers::upgrade(uint32_t id, const NewPeer& p) {
     });
 }
 
-void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& address) {
+void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& address, uint32_t permissions, uint32_t radius) {
     Transactions::exec("Peers::setIntroduction", [&](pqxx::work& txn) {
-        if (!txn.exec("UPDATE peer SET introduction_address = $2 WHERE id = $1 AND revoked_at IS NULL",
-                      pqxx::params{id, address}).affected_rows())
+        if (!txn.exec("UPDATE peer SET introduction_address = $2, price_pair_permissions = $3, price_pair_radius = $4 WHERE id = $1 AND revoked_at IS NULL",
+                      pqxx::params{id, address, permissions, radius}).affected_rows())
             throw ops::Conflict("this server is no longer linked");
     });
 }
@@ -178,6 +180,11 @@ void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& addre
 Record Peers::insert(const NewPeer& p) {
     try {
         return Transactions::exec("Peers::insert", [&](pqxx::work& txn) {
+            // Automatic discovery must never undo unlink, including a new key for a revoked node.
+            if (p.compared_by == "price_policy" && (!p.api_only || p.approved_by ||
+                !txn.exec("SELECT 1 FROM peer WHERE node_id = $1 OR spki_sha256 = $2 OR next_spki_sha256 = $2",
+                          pqxx::params{p.node_id, p.spki_sha256}).empty()))
+                throw ops::Conflict("automatic pairing requires a new API-only peer");
             // A key a live row announced as its next one is that peer's too.
             if (!txn.exec("SELECT 1 FROM peer WHERE revoked_at IS NULL AND next_spki_sha256 = $1",
                           pqxx::params{p.spki_sha256})

@@ -106,13 +106,14 @@ struct Harness {
     }();
     pricing::PriceCatalogTrust hosted = testKeyTrust();
     pricing::PriceCatalogTrust independent;
+    std::function<std::string(const std::string&)> peerKey;
     pricing::PriceCatalogTrust own;  // the node publisher key
     std::shared_ptr<pricing::ManagedPriceBotStatus> bot = std::make_shared<pricing::ManagedPriceBotStatus>();
 
     std::shared_ptr<pricing::PriceCatalogStore> store() {
         return std::make_shared<pricing::PriceCatalogStore>(cfg, pricing::PriceCatalogStoreDeps{
             .transport = transport, .cache_root = cache, .clock = [n = now] { return *n; }, .hosted = hosted,
-            .independent = independent, .own = own, .managed_bot = [b = bot] { return *b; }});
+            .independent = independent, .own = own, .managed_bot = [b = bot] { return *b; }, .peer_key = peerKey});
     }
 };
 
@@ -163,9 +164,13 @@ namespace discovery = vh::peer::discovery;
 TEST(PeerDiscovery, LimitsDefaultToThreeAndRoundTripIndependently) {
     config::DiscoveryConfig limits;
     EXPECT_EQ(limits.max_hops, 3u);
+    EXPECT_EQ(limits.price_max_hops, 3u);
+    EXPECT_FALSE(limits.price_autodiscovery);
     EXPECT_EQ(limits.accept_max_hops, 3u);
-    limits = YAML::Load("max_hops: 6\naccept_max_hops: 1").as<config::DiscoveryConfig>();
+    limits = YAML::Load("max_hops: 6\naccept_max_hops: 1\nprice_autodiscovery: true\nprice_max_hops: 2").as<config::DiscoveryConfig>();
     EXPECT_EQ(limits.max_hops, 6u);
+    EXPECT_TRUE(limits.price_autodiscovery);
+    EXPECT_EQ(limits.price_max_hops, 2u);
     EXPECT_EQ(limits.accept_max_hops, 1u);
     EXPECT_EQ(YAML::convert<config::DiscoveryConfig>::encode(limits).as<config::DiscoveryConfig>(), limits);
     EXPECT_EQ(nlohmann::json(limits).get<config::DiscoveryConfig>(), limits);
@@ -330,6 +335,71 @@ TEST(PeerDiscovery, OnlyCurrentAuthorizedIntactSignedBundlesAreOffered) {
 
 namespace relay = peer::prices;
 
+TEST(PeerPrices, OnlyDirectPublishersAndBoundedReferrals) {
+    using nlohmann::json;
+    const auto now = discovery::Clock::now();
+    const auto id = fixture::fixturePublisherId();
+    const auto pem = fixture::fixturePublicKeyPem();
+    discovery::Route route{id, 1, 4, now + 90s};
+    json ping{{"price_publisher", pem.substr(pem.find('\n') + 1, 60)}};
+    const auto direct = relay::publisher(ping, {route});
+    ASSERT_TRUE(direct);
+    EXPECT_EQ(direct->pem, pem);
+    route.hops = 2;
+    EXPECT_FALSE(relay::publisher(ping, {route}));
+    route.hops = 1;
+    ping["price_publisher"] = pem;
+    EXPECT_FALSE(relay::publisher(ping, {route}));
+    const std::string source(64, 'a'), own(64, 'b'), via(64, 'c');
+    relay::Referral intro{source, "publisher.example:36972", id, 0, 4, now + 90s};
+    ping["price_pairs"] = json::array({relay::forward(intro, 3, now)});
+    EXPECT_TRUE(relay::referrals(ping, {route}, via, own, now).empty());
+    const auto first = relay::referrals(ping, {route}, source, own, now);
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_TRUE(relay::forward(first.front(), 1, now).is_null());
+    EXPECT_TRUE(relay::forward(first.front(), 3, now + 90s).is_null());
+    ping["price_pairs"] = json::array({relay::forward(first.front(), 2, now + 5s)});
+    EXPECT_TRUE(relay::referrals(ping, {route}, via, own, now).empty());
+    route.hops = 2;
+    const auto second = relay::referrals(ping, {route}, via, own, now + 5s);
+    ASSERT_EQ(second.size(), 1u);
+    EXPECT_EQ(second.front().until, now + 90s);
+    EXPECT_TRUE(relay::forward(second.front(), 3, now + 5s).is_null());
+    ping["price_pairs"][0]["hops"] = -1;
+    EXPECT_TRUE(relay::referrals(ping, {route}, via, own, now).empty());
+}
+
+TEST(PeerPrices, WithdrawnPairStopsCachedPricesStandbyAndRelayAndNeverGrantsHttpTrust) {
+    Harness h;
+    h.cfg.source_policy = Policy::Sovereign;
+    h.hosted = {};
+    const auto id = fixture::fixturePublisherId();
+    auto pem = fixture::fixturePublicKeyPem();
+    h.peerKey = [&](const std::string&) { return pem; };
+    auto store = h.store();
+    const std::array targets{kB2};
+    ASSERT_TRUE(store->acceptPeerCatalog(id, fixtureBundle(), targets));
+    ASSERT_TRUE(store->getProfile(kB2).ok);
+    const auto artifact = store->verifyArtifact(id, fixtureBundle());
+    ASSERT_TRUE(artifact);
+    EXPECT_FALSE(store->permitsArtifact(std::string(64, 'a')));
+    EXPECT_FALSE(store->refresh(true).ok);
+    EXPECT_TRUE(h.transport->urls.empty());
+    pem.clear();
+    EXPECT_FALSE(store->getProfile(kB2).ok);
+    EXPECT_FALSE(store->status(true).active);
+    EXPECT_FALSE(store->currentArtifact(*artifact));
+    EXPECT_FALSE(store->coversStandby(id, targets));
+    EXPECT_FALSE(store->permitsPeerAcquisition(id));
+    pem = fixture::fixturePublicKeyPem();
+    h.hosted = testKeyTrust();
+    EXPECT_FALSE(h.store()->permitsArtifact(id)) << "a Cloud publisher cannot be relabeled independent";
+    h.hosted = {};
+    h.cfg.source_policy = Policy::SovereignWithCloudFallback;
+    EXPECT_FALSE(h.store()->refresh(true).ok);
+    EXPECT_TRUE(h.transport->urls.empty());
+}
+
 TEST(PeerPrices, HopBudgetIncludesTraversedLinksAndTheRemainingAdvertisedDistance) {
     using nlohmann::json;
     const auto id = fixture::fixturePublisherId();
@@ -344,6 +414,9 @@ TEST(PeerPrices, HopBudgetIncludesTraversedLinksAndTheRemainingAdvertisedDistanc
     limits.accept_max_hops = 1;
     EXPECT_FALSE(req->permits(route, limits, now));
     limits.accept_max_hops = 3;
+    limits.price_max_hops = 1;
+    EXPECT_FALSE(req->permits(route, limits, now));
+    limits.price_max_hops = 3;
     limits.max_hops = 2;
     EXPECT_FALSE(req->permits(route, limits, now));
     limits.max_hops = 3;
@@ -1119,9 +1192,35 @@ TEST(PriceCatalog, AConfiguredKeyReplacesThePinnedSet) {
     EXPECT_EQ(pricing::priceKeyId("not a key"), "");
 }
 
-// Fails until the hosted catalog's production key is added to core/src/storage/s3/pricing/PinnedKeys.cpp.
+TEST(PriceCatalog, ProfileKeysAreValidOnlyForTheirSignedGeneration) {
+    const test_support::price_signing::TestSigner issuer, first, second;
+    const auto trust = pricing::priceCatalogTrustFromPem({issuer.publicPem()}, "publisher");
+    auto files = resigned(first);
+    auto& bytes = files.at("manifest.json");
+    auto manifest = nlohmann::json::parse(bytes);
+    const auto authorize = [&](const std::string& pem) {
+        manifest["profile_signing_key"] = pem;
+        bytes = manifest.dump();
+        files["manifest.json.sig"] = issuer.sign(bytes);
+    };
+    authorize(first.publicPem());
+    EXPECT_EQ(pricing::verifyPriceCatalogFiles(files, trust).publisher_id, pricing::priceKeyId(issuer.publicPem()));
+    authorize(second.publicPem());
+    EXPECT_THROW((void)pricing::verifyPriceCatalogFiles(files, trust), std::runtime_error);
+    authorize("invalid");
+    EXPECT_THROW((void)pricing::verifyPriceCatalogFiles(files, trust), std::runtime_error);
+    files = resigned(second);
+    manifest = nlohmann::json::parse(files.at("manifest.json"));
+    manifest["profile_signing_key"] = second.publicPem();
+    files["manifest.json"] = manifest.dump();
+    files["manifest.json.sig"] = issuer.sign(files.at("manifest.json"));
+    EXPECT_EQ(pricing::verifyPriceCatalogFiles(files, trust).publisher_id, pricing::priceKeyId(issuer.publicPem()));
+    files["manifest.json.sig"] = second.sign(files.at("manifest.json"));
+    EXPECT_THROW((void)pricing::verifyPriceCatalogFiles(files, trust), std::runtime_error);
+}
+
 TEST(PriceCatalogPinnedKeys, TheShippedSetIsNotEmpty) {
-    EXPECT_FALSE(pricing::pinnedPriceCatalogKeys().empty())
+    EXPECT_TRUE(pricing::pinnedPriceCatalogTrust().usable())
         << "no hosted price catalog key is pinned: every node would refuse the hosted catalog";
 }
 
@@ -1134,7 +1233,7 @@ TEST(PriceCatalogPinnedKeys, TheShippedSetVerifiesWhatTheHostedBotPublished) {
     ASSERT_FALSE(manifest.empty());
     ASSERT_FALSE(signature.empty());
 
-    const auto trust = pricing::priceCatalogTrustFor(config::StorageRatesApiConfig{}, pricing::pinnedPriceCatalogKeys());
+    const auto trust = pricing::priceCatalogTrustFor(config::StorageRatesApiConfig{});
     std::string error;
     EXPECT_TRUE(pricing::verifyPriceArtifact(trust, manifest, signature, error)) << error;
     const auto keyId = pricing::verifyPriceArtifactKey(trust, manifest, signature, error);

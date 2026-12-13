@@ -84,7 +84,8 @@ struct Linked {
 [[nodiscard]] vh::peer::Record resolveRef(const std::string& ref);
 // Only the local price bot's already-loaded public verification key. Never a peer identity or private key.
 [[nodiscard]] std::string pricePublisherKey(const Actor& actor);
-[[nodiscard]] vh::peer::Record introduce(const Actor& actor, const std::string& ref, const std::string& address);
+[[nodiscard]] vh::peer::Record introduce(const Actor& actor, const std::string& ref, const std::string& address,
+                                         uint32_t permissions = 0, uint32_t radius = 3);
 [[nodiscard]] vh::peer::Record rename(const Actor& actor, const std::string& ref, const std::string& name);
 // Revokes the row, closes its connections at once, and tells the peer (peer.unlinked) when it is connected.
 // Audited peer.unlink.

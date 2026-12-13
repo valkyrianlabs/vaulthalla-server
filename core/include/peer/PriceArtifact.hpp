@@ -15,6 +15,28 @@ inline constexpr std::size_t kChunk = 256 * 1024;
 using Artifact = storage::s3::pricing::PriceArtifact;
 using Store = storage::s3::pricing::PriceCatalogStore;
 
+// A directly paired publisher. Recommendations carry no signing authority.
+struct Publisher {
+    std::string id;
+    std::string pem;
+    bool operator==(const Publisher&) const = default;
+};
+[[nodiscard]] std::optional<Publisher> publisher(const nlohmann::json& ping, const discovery::Routes& routes);
+
+struct Referral {
+    std::string spki;
+    std::string address;    // empty for a consumer
+    std::string publisher;  // likewise
+    uint32_t hops;
+    uint32_t limit;
+    discovery::Clock::time_point until;
+};
+using Referrals = std::vector<Referral>;
+[[nodiscard]] Referrals referrals(const nlohmann::json& ping, const discovery::Routes& routes,
+                                   const std::string& peerSpki, const std::string& ownSpki,
+                                   discovery::Clock::time_point sent);
+[[nodiscard]] nlohmann::json forward(const Referral& referral, uint32_t limit, discovery::Clock::time_point now);
+
 // A direct neighbor can volunteer only its own scraper. Older server start wins, then smaller signing id.
 // No origin or authority is derived from this scheduling hint.
 struct Scraper {

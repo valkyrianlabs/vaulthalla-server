@@ -132,7 +132,7 @@ signing id. A stable total order keeps two honest neighbors from both yielding t
 skew can change the winner. A dishonest neighbor can lie about its uptime.
 
 A hint must match a direct offer and a successful consumer fetch on the same connection. The independent
-key must be configured locally. Every required profile must have a successful latest check, with more than
+key must be configured locally or authorized through the direct pair. Every required profile must have a successful latest check, with more than
 12 hours until first expiry. Hosted keys can never suppress scraping. A failed read cancels eligibility.
 The supervisor checks every two seconds. The hint expires at the earlier of the advertisement deadline or
 90 seconds from the ping, and is lost on withdrawal, unlink or connection replacement. After that the
@@ -184,3 +184,33 @@ card, code and approval are required. Each update checks the same live row, node
 Old sessions keep their original capabilities until closed. Reconnection reloads the row. The two
 databases commit separately, as with first pairing. If the final answer is lost, one side may still
 show API only. That side continues to deny sharing. Unlink and pair again before granting access.
+
+## Device price policy and publisher identity (#566)
+
+The device module uses the same ModuleSet and PermissionTraits templates as other permission modules.
+Migration 200 adds a bitset on each existing link. Request (1), accept (2) and relay (4) start clear.
+The per-link radius starts at three. Global discovery, acceptance and price pairing limits cap it.
+Price acquisition has its own limit. Zero keeps recommendations visible when only acquisition is disabled.
+
+The negotiated `price_publishers` feature allows a one-hop offer to carry its own public Ed25519 SPKI
+in `price_publisher`. The public key must hash to that offer's id. A direct API pair or a full link with
+a local request grant and automatic discovery can authorize that publisher. Trust ends when the live binding
+does. Never use it for HTTP, an unknown upstream signer, or to override the local Cloud policy.
+
+The separate `price_pairs` field is opt-in. Consumers advertise the TLS fingerprint needed to check
+the reverse route. Publishers also offer a device address and a matching catalog id. A relay needs grants
+on both edges. It forwards the original limit or a lower one, increments distance and shortens the
+remaining lifetime (at most 90 seconds). It never forwards a TLS certificate, publisher key or vault grant.
+The shortest eligible introduction wins. Retry at most once a minute and wait ten minutes per target.
+
+These distances are local policy applied to reports from permitted neighbors. They are not cryptographic
+proofs of a route. An authorized introducer can misreport a distance or direct a connection to an address.
+The dialler pins the referred fingerprint. The listener checks its own live route to the actual client TLS
+fingerprint and rechecks after the normal nonce exchange. Both must allow this direct pair. Neither
+accepts a hop count from the pairing request. Automatic approvals skip human code comparison only for
+API-only rows, record `compared_by=price_policy`, and cannot broker more automatic links. A revoked key
+or node id cannot be recreated by policy. Upgrades use the existing manual process on both ends.
+
+A publisher signs a manifest containing the hashes and optional Ed25519 profile key for that generation.
+The public publisher identity remains stable across profile-key rotation. The original manifest is verified
+before using that key, which can authenticate only the listed profiles. Relays preserve the whole bundle.

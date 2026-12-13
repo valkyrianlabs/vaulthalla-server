@@ -134,10 +134,15 @@ std::shared_ptr<CommandUsage> introduce(const std::weak_ptr<CommandUsage>& paren
     auto cmd = build(parent);
     cmd->effect = CommandEffect::Write;
     cmd->aliases = {"introduce"};
-    cmd->description = "Allow this peer to introduce this server's device address to other price scrapers, or stop.";
-    cmd->positionals = {peerPos, Positional::Alias("address", "This server's host:port, or off", "address",
+    cmd->description = "Replace this peer's price introduction grants. Omitted grants are cleared. Automatic pairing also requires discovery.price_autodiscovery.";
+    cmd->positionals = {peerPos, Positional::Alias("address", "This server's host:port, private to withhold it, or off to clear all grants", "address",
                                                    contract::gen::constant("off"))};
-    cmd->examples = {{"vh peer introduce 1 prices.example.org:36972", "Allow introductions through peer 1."},
+    cmd->optional_flags = {Flag::WithAliases("request", "Request API-only price links", {"request"}),
+                           Flag::WithAliases("accept", "Accept automatic API-only links", {"accept"}),
+                           Flag::WithAliases("relay", "Forward price introductions", {"relay"})};
+    cmd->optional = {Optional::ManyToOne("radius", "Maximum pairing distance in hops (0-16, default 3)", {"radius"}, "hops")};
+    cmd->examples = {{"vh peer introduce 1 private --request --radius 2", "Request price links up to two hops away."},
+                     {"vh peer introduce 1 prices.example.org:36972", "Allow introductions through peer 1."},
                      {"vh peer introduce 1 off", "Withdraw permission."}};
     return cmd;
 }

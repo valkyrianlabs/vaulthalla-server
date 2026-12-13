@@ -75,6 +75,7 @@ required_paths = [
   "usr/share/doc/vaulthalla/copyright",
   "usr/share/vaulthalla/nginx/vaulthalla",
   "usr/share/vaulthalla/psql/000_schema.sql",
+  "usr/share/vaulthalla/cloud-publisher.pem",
   # Password-strength lists read at startup instead of downloaded (#316).
   "usr/share/vaulthalla/password-lists/dictionary.txt",
   "usr/share/vaulthalla/password-lists/common-passwords.txt",

@@ -50,7 +50,7 @@ public:
 
     // ops::Conflict when a live row has this node id or key.
     [[nodiscard]] static Record upgrade(uint32_t id, const NewPeer& p);
-    static void setIntroduction(uint32_t id, const std::optional<std::string>& address);
+    static void setIntroduction(uint32_t id, const std::optional<std::string>& address, uint32_t permissions, uint32_t radius);
     [[nodiscard]] static Record insert(const NewPeer& p);
     [[nodiscard]] static std::optional<Record> rename(uint32_t id, const std::string& name);
     // Sets revoked_at once (a revoked row keeps its first time). The row, or nullopt when there is none.

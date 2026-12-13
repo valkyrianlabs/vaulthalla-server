@@ -186,6 +186,7 @@ void to_json(json& j, const Record& r) {
          {"wrap_public_key", key64(r.wrap_public_key)},
          {"endpoints", toJson(r.endpoints)},
          {"sharing", r.sharing}, {"api_only", r.api_only},
+         {"price_pair_permissions", r.price_pair_permissions}, {"price_pair_radius", r.price_pair_radius},
          {"introduction_address", r.introduction_address ? json(*r.introduction_address) : json(nullptr)},
          {"approved_by", r.approved_by ? json(*r.approved_by) : json(nullptr)},
          {"compared_by", r.compared_by},

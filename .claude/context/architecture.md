@@ -2581,8 +2581,12 @@ stage "Copy And Delete")
   new-vault form) is recorded only while undecided, by super admins; absent never blocks. Health finding
   `system.pricing.source_undecided` (card `system.pricing_catalog`, `stats::model::addPricingSourceFinding`,
   `pricingSourceDecisionNeeded`).
-- Trust (`PriceCatalogTrust`): keys pinned in `core/src/storage/s3/pricing/PinnedKeys.cpp` (base64 SPKI lines) or the
-  configured key. Empty set → fail closed (no request, lookups say why). Every file verified (`verifyPriceArtifactKey`,
+- Trust (`PriceCatalogTrust`, #566): the optional Cloud identity ships in `deploy/cloud-publisher.pem` on Linux and
+  macOS. Each node keeps its own publisher identity. The manifest authenticates the optional per-publication
+  Ed25519 profile key and exact hashes. An independent HTTP source uses the configured key. A paired publisher's
+  own public key is scoped to its live direct offer. Relays never pass on key authority. Device price permissions
+  use `rbac::permission::device::Prices` and live on peer rows, separately from users and groups.
+  See `design/peers/discovery.md` for policy-approved API-only handshakes and migration 200. Empty set → fail closed (no request, lookups say why). Every file verified (`verifyPriceArtifactKey`,
   OpenSSL EVP Ed25519) and profiles hash-checked against the manifest. No warning-only mode, no TOFU (`/v1/public-key`
   is never read). `PriceCatalogPinnedKeys.TheShippedSetIsNotEmpty` guards the list.
 - Expiry: past `expires_at` (or none stated) → `stale` with `stale_reason` "the price catalog expired at …"; figures are
