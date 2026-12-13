@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -94,6 +95,7 @@ inline constexpr std::string_view kFeatureDiscovery = "service_discovery";
 // With discovery, serves independently verified bundles over peer.prices.artifact (#556).
 inline constexpr std::string_view kFeaturePriceArtifact = "price_artifact";
 inline constexpr std::string_view kFeatureIntroductions = "price_introductions";
+inline constexpr std::string_view kFeaturePublishers = "price_publishers";
 inline constexpr std::string_view kFeaturePriceStandby = "price_standby";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
@@ -105,6 +107,7 @@ inline constexpr std::size_t kMaxPeerFeatures = 32;
 // answered, and only until the socket ends.
 struct Health {
     std::vector<std::string> introductions{};
+    nlohmann::json price_offers = nlohmann::json::array();
     bool connected{false};
     std::optional<std::time_t> since{};
     std::optional<std::string> dialed_by{};  // "this_server" | "peer"
@@ -173,6 +176,10 @@ public:
     // Only an active peer that negotiated discovery gets services in its ping replies.
     [[nodiscard]] nlohmann::json servicesFor(const std::shared_ptr<protocols::ws::Session>& session,
                                               nlohmann::json& ping) const;
+    // Only locally observed, unexpired introductions count. The request supplies no distance.
+    [[nodiscard]] bool allowsPricePair(const std::string& spki, const std::string& address = {}) const;
+    // Public key only, valid while its authenticated link and bounded offer are live.
+    [[nodiscard]] std::string pricePublisher(const std::string& publisher) const;
     [[nodiscard]] std::vector<std::string> preferredScrapers(const std::string& localPublisher) const;
     // peer.endpoints: stores what the other server advertised and answers this server's advertisement.
     [[nodiscard]] nlohmann::json endpointsReceived(const std::shared_ptr<protocols::ws::Session>& session,
@@ -276,6 +283,9 @@ private:
     void ensureIo();
     void shutdown() noexcept;
     void tick();
+    void pairPricePublisher();
+    std::chrono::steady_clock::time_point nextPricePair_{};
+    std::map<std::string, std::chrono::steady_clock::time_point> priceRetry_;
     // Test instances only (paths::testMode): a sealed-lane fetch the Tier B drill asks for through a file
     // (VH_TEST_FAULT_DIR/peer-object-fetch.json), run with the real client; never in a packaged daemon.
     void pollTestFetch();
@@ -311,7 +321,7 @@ private:
     std::condition_variable attemptsCv_;
     std::map<std::string, LinkAttempt> attempts_;
     std::map<std::string, bool> cancelled_;
-    std::vector<std::thread> attemptThreads_;
+    std::vector<std::future<void>> attemptThreads_;
     bool stopping_{false};
 
     std::atomic<std::size_t> dials_{0};

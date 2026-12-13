@@ -51,7 +51,7 @@ void Pairing::finishLocked(const std::map<std::string, Request>::iterator it, co
 void Pairing::expireLocked(const std::optional<vh::device::PairingWindow>& window, const time_point now) {
     for (auto it = requests_.begin(); it != requests_.end();) {
         const auto next = std::next(it);
-        const bool windowGone = !window || window->owner_id != it->second.owner_id;
+        const bool windowGone = !it->second.automatic && (!window || window->owner_id != it->second.owner_id);
         if (it->second.state != RequestState::Approving && (windowGone || it->second.expires_at <= now))
             finishLocked(it, RequestState::Expired, std::nullopt, now);
         it = next;
@@ -70,7 +70,7 @@ std::vector<PendingLink> Pairing::pending(const uint32_t ownerId, const time_poi
     expireLocked(window, now);
     std::vector<PendingLink> out;
     for (const auto& [id, r] : requests_) {
-        if (r.owner_id != ownerId || r.state != RequestState::Pending) continue;
+        if (r.automatic || r.owner_id != ownerId || r.state != RequestState::Pending) continue;
         out.push_back(PendingLink{.request_id = id, .node_id = r.card.node_id, .name = r.card.name,
                                   .product_version = r.card.product_version, .peer_protocol = r.card.peer_protocol,
                                   .spki_sha256 = dc::toHex(r.spki), .source_ip = r.source_ip, .code_choices = r.choices,
@@ -83,7 +83,7 @@ std::vector<PendingLink> Pairing::pending(const uint32_t ownerId, const time_poi
 LinkClaim Pairing::checkLocked(const uint32_t ownerId, const std::string& requestId, const std::string& code,
                                const std::optional<std::string>& expectSpki, const time_point now) {
     const auto it = requests_.find(requestId);
-    if (it == requests_.end() || it->second.owner_id != ownerId || it->second.state != RequestState::Pending)
+    if (it == requests_.end() || it->second.automatic || it->second.owner_id != ownerId || it->second.state != RequestState::Pending)
         throw ops::NotFound("no pending link request '" + requestId + "' (it may have expired)");
     auto& r = it->second;
     // The brokered path: the key the broker pinned for the dialling server, or nothing (and the code is not looked at).
@@ -119,6 +119,21 @@ LinkClaim Pairing::begin(const uint32_t ownerId, const std::string& requestId, c
     return claim;
 }
 
+std::optional<LinkClaim> Pairing::beginAutomatic(const vh::device::Peer& connection, const std::string& requestId,
+                                                  const time_point now) {
+    const auto window = peerWindow(now);
+    std::scoped_lock lock(mutex_);
+    expireLocked(window, now);
+    const auto it = requests_.find(requestId);
+    if (it == requests_.end() || !it->second.automatic) return std::nullopt;
+    auto& r = it->second;
+    if (r.spki != connection.spki || r.trust != "api" || r.upgrade_id || r.state != RequestState::Pending)
+        throw ops::Invalid("invalid automatic price pairing");
+    r.state = RequestState::Approving;
+    return LinkClaim{.request_id = r.id, .spki_sha256 = dc::toHex(r.spki), .card = r.card,
+                     .source_ip = r.source_ip, .trust = "api"};
+}
+
 void Pairing::finish(const std::string& requestId, const uint32_t peerRowId, const time_point now) {
     std::scoped_lock lock(mutex_);
     if (const auto it = requests_.find(requestId); it != requests_.end())
@@ -136,7 +151,7 @@ void Pairing::deny(const uint32_t ownerId, const std::string& requestId, const t
     std::scoped_lock lock(mutex_);
     expireLocked(window, now);
     const auto it = requests_.find(requestId);
-    if (it == requests_.end() || it->second.owner_id != ownerId || it->second.state != RequestState::Pending)
+    if (it == requests_.end() || it->second.automatic || it->second.owner_id != ownerId || it->second.state != RequestState::Pending)
         throw ops::NotFound("no pending link request '" + requestId + "' (it may have expired)");
     finishLocked(it, RequestState::Denied, std::nullopt, now);
 }
@@ -146,7 +161,9 @@ LinkRequestReceipt Pairing::request(const vh::device::Peer& connection, const Li
     const auto window = peerWindow(now);
     std::scoped_lock lock(mutex_);
     expireLocked(window, now);
-    if (!window)
+    if (input.automatic && (input.trust != "api" || input.upgrade_id || connection.relayed))
+        throw ops::Invalid("automatic pairing is restricted to direct API-only links");
+    if (!input.automatic && !window)
         throw ops::Refused("no_pairing_window", "no window for linking a server is open on this server: open one "
                                                 "(`vh peer pair` there), then try again");
 
@@ -169,7 +186,8 @@ LinkRequestReceipt Pairing::request(const vh::device::Peer& connection, const Li
     Request r;
     do r.id = dc::randomHex(8);
     while (requests_.contains(r.id) || outcomes_.contains(r.id));
-    r.owner_id = window->owner_id;
+    r.automatic = input.automatic;
+    r.owner_id = input.automatic ? 0 : window->owner_id;
     r.spki = connection.spki;
     r.card = input.card;
     r.trust = input.trust;
@@ -179,7 +197,8 @@ LinkRequestReceipt Pairing::request(const vh::device::Peer& connection, const Li
     r.nonce_b = dc::randomNonce();
     r.source_ip = connection.address;
     r.created_at = now;
-    r.expires_at = std::min(now + vh::device::kPairingRequestLifetime, PairingClock::from_time_t(window->expires_at));
+    r.expires_at = r.automatic ? now + std::chrono::seconds(30) :
+        std::min(now + vh::device::kPairingRequestLifetime, PairingClock::from_time_t(window->expires_at));
     LinkRequestReceipt receipt{.request_id = r.id, .nonce_b = r.nonce_b, .card = own, .expires_at = asTime(r.expires_at), .trust = r.trust};
     requests_.emplace(r.id, std::move(r));
     return receipt;
@@ -214,7 +233,8 @@ std::time_t Pairing::confirm(const vh::device::Peer& connection, const std::stri
     }
     r.choices = choices;
     r.state = RequestState::Pending;
-    r.expires_at = std::min(now + vh::device::kPairingRequestLifetime, PairingClock::from_time_t(window->expires_at));
+    r.expires_at = r.automatic ? now + std::chrono::seconds(30) :
+        std::min(now + vh::device::kPairingRequestLifetime, PairingClock::from_time_t(window->expires_at));
     return asTime(r.expires_at);
 }
 

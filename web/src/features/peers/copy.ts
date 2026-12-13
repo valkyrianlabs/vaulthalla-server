@@ -100,9 +100,9 @@ export const PEERS_COPY = {
   notStarted: 'The link was not started',
 } as const
 
-// Who compared the code (the row's compared_by, from the channel of the call that made the link here): a person in the
-// console or at the terminal, or Vaulthalla Desktop brokering the link over its device sessions.
-export const COMPARED_BY: Readonly<Record<'person' | 'desktop', string>> = {
+// Pairing method recorded on the local peer row.
+export const COMPARED_BY: Readonly<Record<'person' | 'desktop' | 'price_policy', string>> = {
+  price_policy: 'Automatic price pairing',
   person: 'A person',
   desktop: 'Desktop',
 }

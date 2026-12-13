@@ -91,6 +91,8 @@ if get_option('install_data')
         install_dir: data_dir,
     )
 
+    install_data('deploy/cloud-publisher.pem', install_dir: data_dir)
+
     # Password-strength lists read at startup from local files (#316); provenance in deploy/password-lists/README.md.
     install_data(
         'deploy/password-lists/dictionary.txt',

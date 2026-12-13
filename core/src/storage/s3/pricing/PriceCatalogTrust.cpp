@@ -2,6 +2,7 @@
 
 #include "storage/s3/curl/helpers.hpp"
 
+#include <paths.h>
 #include <algorithm>
 #include <fstream>
 #include <openssl/evp.h>
@@ -92,6 +93,27 @@ PriceCatalogTrust priceCatalogTrustFromPem(std::vector<std::string> keysPem, std
     trust.origin = std::move(origin);
     if (trust.keys_pem.empty()) trust.error = "no price catalog signing key";
     return trust;
+}
+
+PriceCatalogTrust pinnedPriceCatalogTrust() {
+    const auto path = paths::testMode ? paths::psqlTestSchemaPath.parent_path() / "cloud-publisher.pem"
+                                      : std::filesystem::path(VH_CLOUD_PUBLISHER_PATH);
+    std::ifstream in(path, std::ios::binary);
+    std::string header, key, footer;
+    if (!std::getline(in, header) || !std::getline(in, key) || !std::getline(in, footer) ||
+        header != "-----BEGIN PUBLIC KEY-----" || footer != "-----END PUBLIC KEY-----" ||
+        key.size() != 60 || !key.starts_with("MCowBQYDK2VwAyEA") || in.peek() != EOF ||
+        priceKeyId(header + "\n" + key + "\n" + footer + "\n").empty()) {
+        PriceCatalogTrust refused;
+        refused.error = "missing or invalid packaged Cloud publisher key at " + path.string();
+        return refused;
+    }
+    const std::string_view line = key;
+    return pinnedPriceCatalogTrust({&line, 1});
+}
+
+PriceCatalogTrust priceCatalogTrustFor(const config::StorageRatesApiConfig& config) {
+    return config.signature_public_key_path ? configuredPriceCatalogTrust(config) : pinnedPriceCatalogTrust();
 }
 
 PriceCatalogTrust pinnedPriceCatalogTrust(const std::span<const std::string_view> pinned) {

@@ -988,7 +988,9 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void to_json(nlohmann::json& j, const DiscoveryConfig& c) {
-        j = {{"max_hops", c.max_hops}, {"accept_max_hops", c.accept_max_hops}};
+        j = {{"max_hops", c.max_hops}, {"accept_max_hops", c.accept_max_hops},
+             {"price_autodiscovery", c.price_autodiscovery}, {"price_max_hops", c.price_max_hops},
+             {"price_pair_max_hops", c.price_pair_max_hops}};
     }
 
     void from_json(const nlohmann::json& j, DiscoveryConfig& c) {
@@ -1000,7 +1002,9 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("discovery.") + key + " must be 0..16");
             return n.get<uint32_t>();
         };
-        c = {limit("max_hops", c.max_hops), limit("accept_max_hops", c.accept_max_hops)};
+        c = {limit("max_hops", c.max_hops), limit("accept_max_hops", c.accept_max_hops),
+             j.value("price_autodiscovery", c.price_autodiscovery), limit("price_max_hops", c.price_max_hops),
+             limit("price_pair_max_hops", c.price_pair_max_hops)};
     }
 
     void to_json(nlohmann::json &j, const PricingConfig &c) {

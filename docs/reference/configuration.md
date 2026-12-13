@@ -329,6 +329,9 @@ Linked servers can tell each other where a signed price catalog is available. In
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `discovery.max_hops` | `3` | How far announcements and catalog replies may travel. A relay can shorten the original limit. Set to `0` to stop sending both. |
+| `discovery.price_autodiscovery` | `false` | Allow automatic API-only pairing through individually authorized neighbors. The default requires manual pairing. |
+| `discovery.price_pair_max_hops` | `3` | This server’s automatic API pairing radius. Both ends enforce their own limit. Zero disables automatic pairing. |
+| `discovery.price_max_hops` | `3` | Maximum route length for peer price reads. Set to zero to keep recommendations without fetching. |
 | `discovery.accept_max_hops` | `3` | The longest route this server accepts. Set to `1` for direct neighbors only or `0` to ignore incoming announcements. |
 
 For example, if A offers a catalog to B and B tells C, C sees two hops. With an acceptance limit of one, C ignores that offer. C can still announce its own catalogs. Set both limits to zero to turn discovery off.
@@ -338,6 +341,26 @@ Each announcement carries the publisher key ID, reported distance, hop limit and
 A server that needs prices tries a direct neighbor first, then longer routes within its limit. If a peer sends an invalid catalog or lacks prices for a needed provider, the server tries another route. It contacts the configured HTTP source only when its pricing policy allows that fallback. Full Sovereignty excludes the hosted price publisher’s catalogs even when a neighbor offers them.
 
 Receiving a relay request does not change which prices the server uses for estimates. Disabling pricing or leaving the pricing source undecided stops both announcements and catalog transfers.
+
+### Choosing price links
+
+In **Linked servers**, check the publisher fingerprint and hop count. With automatic pairing off, select **Review low-trust link** on a recommendation or link the publisher manually. Compare the code on both servers. An API-only pair can exchange signed prices. Vault and identity access still require a separate full-trust handshake.
+
+For automatic links, enable **Automatically pair with price publishers** under **Service discovery** on each participating server. Choose **Introductions** for each neighbor that may help establish links. A newly paired device has no introduction permissions. The equivalent terminal commands below show a consumer, intermediary and publisher.
+
+```sh
+# Consumer X requests introductions from Z (peer 1).
+vh peer introduce 1 private --request --radius 2
+# Intermediary Z authorizes forwarding on both existing links.
+vh peer introduce 1 private --relay
+vh peer introduce 2 private --relay
+# Publisher K accepts introductions from Z (peer 1 on K).
+vh peer introduce 1 prices.example.org:36972 --accept --radius 2
+```
+
+Each command replaces that peer's grants. Participating neighbors can see device fingerprints, the publisher ID and any address offered for pairing. Only give these permissions to neighbors you trust to report addresses and distance honestly. Both endpoints check their own routes and limits before accepting a direct handshake. A radius of one prevents friend-of-a-friend pairing. Automatic approval is restricted to prices, which can affect estimates and budgets. A full-trust neighbor's own price key also requires the request grant when using this policy.
+
+Use `vh peer info 1` to inspect the grants and `vh peer introduce 1 off` to withdraw them. Existing pairs remain until unlinked. A policy-approved pair cannot introduce further automatic links. Losing the direct publisher connection or its live offer stops use of a key learned only through that pair.
 
 ## Pricing And Storage Rates
 
@@ -379,13 +402,13 @@ A catalog cached while Cloud Fallback was chosen stays on disk under Full Sovere
 Under either choice the server can run its own price source, `vaulthalla-price-bot` (`/usr/bin/vaulthalla-price-bot`, from the `vaulthalla-price-bot` package, which `vaulthalla` depends on). It runs as a child of `vaulthalla.service` only while pricing is enabled, a source is chosen and the server has an S3 vault the catalog prices; otherwise it is stopped and not started. Installing or upgrading either package starts, enables and restarts nothing.
 
 - **What it fetches.** Only the official pricing of the providers your S3 vaults use (`PRICE_BOT_PROVIDERS`), once a day. When that set changes, the price bot is restarted with the new one.
-- **Its key.** It signs what it publishes with an Ed25519 key the server generates on first need and seals like its other secrets (TPM2 or the managed swtpm; slot `price_catalog_publisher`). The key reaches the price bot only through an inherited pipe, never a file, and no command exports it. This server trusts it as an `independent` publisher. A super admin can print the public verification key with `vh peer publisher-key`. Other operators must verify and configure it separately. If the sealed key exists but cannot be read, the server says so and never replaces it.
+- **Its key.** It signs what it publishes with an Ed25519 key the server generates on first need and seals like its other secrets (TPM2 or the managed swtpm; slot `price_catalog_publisher`). The key reaches the price bot only through an inherited pipe, never a file, and no command exports it. This server trusts it as an `independent` publisher. A super admin can print the public verification key with `vh peer publisher-key`. A direct price pair can obtain the public key over its authenticated session. Independent HTTP sources still need their own configured key. If the sealed key exists but cannot be read, the server says so and never replaces it.
 - **What the server uses.** Each release the price bot publishes is verified under that key exactly like a fetched catalog (every signature and hash, the 16 MiB limit, an older catalog refused) and cached beside the others. It then competes like any catalog: the freshest prices the policy permits win.
 - **Where it lives.** `<data directory>/price-bot/state` and `…/public` (`/var/lib/vaulthalla/price-bot` on Linux), mode 0700, owned by the `vaulthalla` account.
-- **Standby.** A direct neighbor can offer to scrape prices for the group. Both servers must support standby. The server with the earlier start time takes priority, with the publisher key ID breaking ties. This server only pauses its bot after it has verified a catalog from that neighbor under an independent key you configured. The catalog must cover every needed profile, have no failed checks for those profiles and have more than 12 hours left before expiry. The local bot resumes if the link closes, the offer is withdrawn, the catalog no longer qualifies or 90 seconds pass without renewal. Separate groups can run their own bots during a network split.
+- **Standby.** A direct neighbor can offer to scrape prices for the group. Both servers must support standby. The server with the earlier start time takes priority, with the publisher key ID breaking ties. This server only pauses its bot after it has verified a catalog from that neighbor under an independent key you configured or accepted on a direct price link. The catalog must cover every needed profile, have no failed checks for those profiles and have more than 12 hours left before expiry. The local bot resumes if the link closes, the offer is withdrawn, the catalog no longer qualifies or 90 seconds pass without renewal. Separate groups can run their own bots during a network split.
 - **Supervision.** The executable must be a root-owned regular file that neither group nor others can write, in directories only root can write; its `contract` must be runtime contract 1 with a catalog bundle of schema 1.x and must say that it confines itself (Landlock and seccomp), or it is not started. A price bot that cannot confine itself on this host (exit 77: the kernel lacks Landlock or seccomp) fetches nothing and is not restarted until the executable changes or the server restarts. A crash restarts it after 5 seconds, doubling to 10 minutes (reset after 10 minutes of healthy running). A configuration or usage refusal (exit 78 or 64) is not retried until the executable or its configuration changes. Another process holding its lock (exit 75) is retried after 5 minutes. A price bot whose `health.json` has not been updated for a day and 3 hours is stopped and restarted. A package upgrade while it runs is picked up without restarting the server: when the new executable is compatible the price bot is restarted on it, otherwise the running one is kept and the problem reported. On server shutdown it gets SIGTERM and, after 10 seconds, SIGKILL; it never outlives the server.
 - **Fallback.** Under Sovereignty with Cloud Fallback, the hosted catalog is fetched only while the server has no current catalog of its own, or its price bot is not installed, cannot run, is restarting after a stop or failed its latest cycle.
-- **macOS.** The price bot is not packaged for macOS: a macOS server reports it as not installed, and under Full Sovereignty has prices only from an independent publisher you configure.
+- **macOS.** The price bot is not packaged for macOS: a macOS server reports it as not installed, and under Full Sovereignty can use independent publishers through configured keys or direct price links. The server package includes the optional Cloud public key.
 
 `vh pricing status` shows its state (not installed, not needed, standby, starting, running, backing off or refused, with the reason), its version and runtime contract, its process id, when it last published and how it last exited. The health findings **This server's own price bot cannot run**, **…keeps crashing** and **…refused its configuration** are raised while it is needed.
 
@@ -397,7 +420,7 @@ The server fetches only when its policy allows the configured source and it has 
 
 ### Verification And Expiry
 
-The bundle holds the catalog's exact signed files: a manifest, every profile and their detached Ed25519 signatures. The manifest must verify under a key built into the server (the hosted catalog) or, when set, `signature_public_key_path`, and every profile must verify under the same key and match the manifest's hash. The bundle must hold every profile the manifest lists and nothing else, and may not exceed 16 MiB. Nothing fetched (the source's own `/v1/public-key` included) can add a key. A catalog older than the one cached from the same publisher is refused. A bundle that fails any check never replaces or removes the cached catalog. The verified files and the bundle's exact bytes are cached under the server's data directory, one directory per publisher.
+The bundle holds the catalog's exact signed files: a manifest, every profile and their detached Ed25519 signatures. The manifest must verify under the packaged Cloud public identity, an explicitly configured key or an authorized independent publisher's key. The daemon can rotate its profile signing key on every publication. Each profile must match its signed hash and verify under the key in that authenticated manifest. A manifest without a profile key requires the publisher's signature on each profile. The bundle must hold every profile the manifest lists and nothing else, and may not exceed 16 MiB. An HTTP response, including `/v1/public-key`, cannot grant publisher trust. A catalog older than the one cached from the same publisher is refused. A bundle that fails any check never replaces or removes the cached catalog. The verified files and the bundle's exact bytes are cached under the server's data directory, one directory per publisher.
 
 A catalog is valid for 72 hours from publication; fetching it again does not extend that. Past its expiry, estimates still give figures, marked **STALE** with the reason (`the price catalog expired at …`). When a provider's latest price check failed at the source, its last confirmed prices are used and the estimate says since when (`… prices last confirmed …`). A cost that cannot be estimated is shown as unknown, never as zero.
 

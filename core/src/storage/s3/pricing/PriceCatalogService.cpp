@@ -147,6 +147,7 @@ void PriceCatalogService::runLoop() {
             const auto now = std::chrono::system_clock::now();
             const bool discovering = remaining > std::chrono::steady_clock::duration::zero() && !targets.empty() &&
                                      config::Registry::servicePolicy().discovery.accept_max_hops &&
+                                     config::Registry::servicePolicy().discovery.price_max_hops &&
                                      db::query::peer::Peers::anyRecorded();
             tick = refresher.tick(*store, !targets.empty(), now, [&]() -> std::optional<bool> {
                 const auto links = peer::linkService();

@@ -89,6 +89,8 @@ struct Record {
     std::optional<std::time_t> revoked_at{};
     bool api_only{false};
     std::optional<std::string> introduction_address{};
+    uint32_t price_pair_permissions{};
+    uint32_t price_pair_radius{3};
 
     [[nodiscard]] bool revoked() const noexcept { return revoked_at.has_value(); }
     [[nodiscard]] std::string shortId() const { return spki_sha256.substr(0, 16); }

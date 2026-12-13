@@ -92,6 +92,20 @@ PriceCatalog verifyPriceCatalogFiles(const PriceCatalogFiles& files, const Price
     if (!manifest.is_object() || manifest.value("kind", "") != "vaulthalla.price_manifest")
         throw std::runtime_error("invalid price manifest kind");
 
+    // The issuer authenticates this generation's profile key and exact payload hashes together.
+    // Never add a release key to publisher trust or try other keys when it is present.
+    PriceCatalogTrust profileTrust;
+    if (manifest.contains("profile_signing_key")) {
+        const auto pem = manifest.at("profile_signing_key").get<std::string>();
+        if (pem.size() != 113 || !pem.starts_with("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA") ||
+            !pem.ends_with("=\n-----END PUBLIC KEY-----\n") || priceKeyId(pem).empty())
+            throw std::runtime_error("invalid profile signing key");
+        profileTrust = priceCatalogTrustFromPem({pem}, "signed manifest");
+    } else {
+        for (const auto& pem : trust.keys_pem)
+            if (priceKeyId(pem) == *publisher) profileTrust = priceCatalogTrustFromPem({pem}, trust.origin);
+    }
+
     PriceCatalog catalog;
     catalog.publisher_id = *publisher;
     catalog.catalog_version = manifest.value("catalog_version", "");
@@ -123,7 +137,7 @@ PriceCatalog verifyPriceCatalogFiles(const PriceCatalogFiles& files, const Price
     for (const auto& [id, entry] : entries) {
         const auto& payload = file(entry.href);
         const auto& signature = file(entry.href + ".sig");
-        if (!verifyPriceArtifactKey(trust, payload, signature, error))
+        if (!verifyPriceArtifactKey(profileTrust, payload, signature, error))
             throw std::runtime_error(entry.href + " signature verification failed: " + error);
         if (vh::storage::s3::curl::sha256Hex(payload) != entry.sha256)
             throw std::runtime_error("profile hash mismatch: " + entry.href);

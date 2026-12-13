@@ -56,6 +56,8 @@ struct PriceCatalogStoreDeps {
     // The managed price bot's state (null: as before it has run). Decides whether Sovereignty with Cloud Fallback may
     // fetch the hosted catalog, and words the reasons prices are unavailable.
     std::function<ManagedPriceBotStatus()> managed_bot;
+    // A public key bound to an active API link or opt-in route. Never used for an HTTP fetch.
+    std::function<std::string(const std::string&)> peer_key{};
 };
 
 // One provider in a status report.
@@ -193,6 +195,7 @@ private:
     PriceCatalogTrust independent_;
     PriceCatalogTrust own_;
     std::function<ManagedPriceBotStatus()> managedBot_;
+    std::function<std::string(const std::string&)> peerKey_;
 
     std::mutex adoptionMutex_;
     mutable std::mutex mutex_;
@@ -206,7 +209,10 @@ private:
     [[nodiscard]] const PriceCatalogTrust& sourceTrust() const;
     [[nodiscard]] std::vector<ArtifactSource> artifactSources() const;
     // The verified catalog in `files`, its origin decided by which trust verified it (the pinned set first).
-    [[nodiscard]] std::optional<PriceCatalog> verifyFiles(const PriceCatalogFiles& files, std::string& error) const;
+    [[nodiscard]] std::optional<PriceCatalog> verifyFiles(const PriceCatalogFiles& files, std::string& error,
+                                                            const std::string& publisher) const;
+    [[nodiscard]] bool authorizedNow(const PriceCatalog& catalog) const;
+    void loadPublisherLocked(const std::string& publisher);
     void hydrateLocked();
     [[nodiscard]] const PriceCatalog* activeLocked() const;
     [[nodiscard]] const PriceCatalog* sourceCatalogLocked() const;

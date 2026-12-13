@@ -32,6 +32,7 @@ struct LinkRequestInput {
     crypto::Hash commitment{};
     std::string trust{"full"};
     uint32_t upgrade_id{};
+    bool automatic{};
 };
 
 struct LinkRequestReceipt {
@@ -89,6 +90,9 @@ public:
     // check(), then holds the request (Approving) while ops::peers writes the row.
     [[nodiscard]] LinkClaim begin(uint32_t ownerId, const std::string& requestId, const std::string& code,
                                   const std::optional<std::string>& expectSpki, time_point now);
+    // After the ordinary TLS-bound nonce reveal. Never claims a human request.
+    [[nodiscard]] std::optional<LinkClaim> beginAutomatic(const vh::device::Peer& connection,
+                                                         const std::string& requestId, time_point now);
     void finish(const std::string& requestId, uint32_t peerRowId, time_point now);
     void abort(const std::string& requestId, time_point now);
     void deny(uint32_t ownerId, const std::string& requestId, time_point now);
@@ -125,6 +129,7 @@ private:
         time_point created_at{}, expires_at{};
         std::string trust{"full"};
         uint32_t upgrade_id{};
+        bool automatic{};
     };
     struct Outcome {
         crypto::Hash spki{};

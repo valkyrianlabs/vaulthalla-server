@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '20185ca46b9d1c1523bc43f9356039ecbbe985b1602f2bc285192e6c9b1deeb0'
+export const WS_CONTRACT_HASH = '60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'db670f6f6e2433d2828d99bb5ce2021687f10e5ff0a43c54917796403dc40f6f'
+export const WS_MODELS_HASH = '7343c442becdfa106cba233d61ca8da0c2b61a01174512f3a4df0f1f388bd98d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -721,7 +721,13 @@ export interface WsModels {
   /**
    * Read-only service discovery on existing server links. One link is one hop.
    */
-  'DiscoveryConfig': { max_hops: number; accept_max_hops: number }
+  'DiscoveryConfig': {
+    max_hops: number
+    accept_max_hops: number
+    price_autodiscovery?: boolean
+    price_pair_max_hops?: number
+    price_max_hops?: number
+  }
   /**
    * email.*: the outbound email provider (Config.cpp to_json(EmailConfig)).
    */
@@ -8433,9 +8439,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number
@@ -8444,6 +8452,7 @@ export interface WsContract {
         revoked: boolean
         health: {
           introductions?: string[]
+          price_offers?: { publisher_id: string; hops: number; paired: boolean }[]
           connected: boolean
           since: number | null
           dialed_by: 'this_server' | 'peer' | null
@@ -8481,11 +8490,11 @@ export interface WsContract {
     response: { stored: boolean }
   }
   /**
-   * Let this peer introduce this server's device address to its directly linked price scrapers. Send an empty
-   * address to withdraw permission. No server keys or names are forwarded.
+   * Set this peer's price introductions and device permissions. Empty address withdraws address sharing.
+   * Automatic permissions are opt-in and subject to the node's price pairing limit.
    */
   'peer.introduction.set': {
-    payload: { peer: string; address: string }
+    payload: { peer: string; address: string; price_pair_permissions?: number; price_pair_radius?: number }
     response: {
       peer: {
         id: number
@@ -8498,9 +8507,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number
@@ -8600,9 +8611,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number
@@ -8611,6 +8624,7 @@ export interface WsContract {
         revoked: boolean
         health: {
           introductions?: string[]
+          price_offers?: { publisher_id: string; hops: number; paired: boolean }[]
           connected: boolean
           since: number | null
           dialed_by: 'this_server' | 'peer' | null
@@ -9517,6 +9531,7 @@ export interface WsContract {
       }
       commitment: string
       trust?: 'api' | 'full' | 'upgrade'
+      automatic?: boolean
     }
     response: {
       request_id: string
@@ -9530,6 +9545,7 @@ export interface WsContract {
         product_version: string
       }
       trust?: 'api' | 'full' | 'upgrade'
+      automatic?: boolean
       expires_at: number
     }
   }
@@ -9561,9 +9577,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number
@@ -9641,6 +9659,15 @@ export interface WsContract {
     response: {
       time: number
       services?: { service: 'prices'; publisher_id: string; hops: number; max_hops: number; valid_for_seconds: number }[]
+      price_publisher?: string
+      price_pairs?: {
+        spki: string
+        address: string
+        publisher_id: string
+        hops: number
+        max_hops: number
+        valid_for_seconds: number
+      }[]
       introduction_address?: string
       price_introductions?: { publisher_id: string; address: string; valid_for_seconds: number }[]
       price_scraper?: { publisher_id: string; started_at: number }
@@ -9719,9 +9746,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number
@@ -9749,9 +9778,11 @@ export interface WsContract {
         endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
         api_only?: boolean
         introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
         sharing: 'identities' | 'full'
         approved_by: number | null
-        compared_by: 'person' | 'desktop'
+        compared_by: 'person' | 'desktop' | 'price_policy'
         peer_protocol: number
         product_version: string
         linked_at: number

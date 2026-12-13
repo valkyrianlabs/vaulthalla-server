@@ -259,7 +259,7 @@ enum class PricingSourcePolicy { Undecided, Sovereign, SovereignWithCloudFallbac
 
 // The remote price catalog source (#547): one signed bundle, GET {base_url}/v1/catalog.bundle.json (mirrors: the same
 // path under each fallback base URL). Trusted only through keys compiled into the server (storage/s3/pricing/
-// PinnedKeys.cpp: the hosted catalog) or, for an independent publisher of the operator's own, the key at
+// cloud-publisher.pem for the hosted catalog) or, for an independent publisher of the operator's own, the key at
 // signature_public_key_path. Nothing unverified is ever used. Whether it is contacted at all is pricing.source_policy's.
 struct StorageRatesApiConfig {
     std::string base_url = "https://storage-rates-api.vaulthalla.cloud";
@@ -275,6 +275,11 @@ struct DiscoveryConfig {
     static constexpr uint32_t kMaxHops = 16;
     uint32_t max_hops = 3;  // @fact config:discovery.max_hops
     uint32_t accept_max_hops = 3;  // @fact config:discovery.accept_max_hops
+
+    bool price_autodiscovery = false;  // @fact config:discovery.price_autodiscovery
+    uint32_t price_max_hops = 3;  // @fact config:discovery.price_max_hops
+
+    uint32_t price_pair_max_hops = 3;  // @fact config:discovery.price_pair_max_hops
 
     bool operator==(const DiscoveryConfig&) const = default;
 };

@@ -46,6 +46,11 @@ const Health = ({ peer }: { peer: LinkedPeer }) => {
           <span data-testid="peer-health-label">{h.label}</span>
         </Badge>
       </span>
+      {peer.health.price_offers?.slice(0, 3).map(offer => (
+        <span key={offer.publisher_id} className="text-xs text-fg-subtle" title={offer.publisher_id}>
+          Prices · {offer.publisher_id.slice(0, 12)} · {offer.hops} {offer.hops === 1 ? 'hop' : 'hops'} · {offer.paired ? 'Price key paired' : 'Discovered'}
+        </span>
+      ))}
       {h.facts.length ? (
         <span className="text-xs break-words text-fg-subtle" data-testid="peer-health-facts">
           {h.facts.join(' · ')}
@@ -109,7 +114,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
                   </Button>
                 )}
                 <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setIntroducing(p)}>
-                  {p.introduction_address ? 'Introductions on' : 'Introductions'}
+                  {p.introduction_address || p.price_pair_permissions ? 'Introductions on' : 'Introductions'}
                 </Button>
               </span>
             </>
@@ -156,7 +161,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
     },
     {
       key: 'compared',
-      header: 'Code compared by',
+      header: 'Pairing method',
       sortValue: p => p.compared_by,
       cell: p => <span data-testid="peer-compared-by">{COMPARED_BY[p.compared_by] ?? p.compared_by}</span>,
       hideBelow: 'xl',
@@ -191,7 +196,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
             This server trusts <strong>{peerLabel(via)}</strong>, which reports a link to <code>{address}</code>.
             Both ends run price scrapers. An API-only link could let one pause if the other supplies trusted prices for all its providers.
           </p>
-          <p className="text-fg-muted">Verify the address with the other operator and compare pairing codes. Verify the publisher separately using <code>vh peer publisher-key</code> on the supplying server.</p>
+          <p className="text-fg-muted">Verify the address with the other operator and compare pairing codes. An API-only pair can use the other server’s own signed prices. A recommendation alone grants no trust.</p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="primary" onClick={() => setInitial({ address })}>Review low-trust link</Button>
             <Button size="sm" variant="ghost" onClick={() => setDismissed(prev => [...prev, address])}>Dismiss</Button>

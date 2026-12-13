@@ -332,6 +332,122 @@ TEST_F(PeerLinkDbTest, ApiPairingAndPinnedUpgradeRequireMatchingTrust) {
     (void)ops::peers::unlink(super, ref);
 }
 
+TEST_F(PeerLinkDbTest, PriceKeyFollowsItsApiSessionAndDoesNotAuthorizeOtherPeersByDefault) {
+    struct Restore {
+        config::Config saved = config::Registry::get();
+        ~Restore() { config::Registry::set(saved); }
+    } restore;
+    auto cfg = restore.saved;
+    cfg.discovery = {};
+    cfg.pricing.enabled = true;
+    cfg.pricing.source_policy = config::PricingSourcePolicy::Sovereign;
+    config::Registry::set(cfg);
+    const ClientIdentity a, b;
+    const auto first = link(a, std::nullopt, nullptr, "api");
+    const auto second = link(b);
+    Client source(port, a), recipient(port, b);
+    ASSERT_TRUE(source.connect());
+    ASSERT_TRUE(recipient.connect());
+    const auto hello = [](const Linked& peer) {
+        auto data = helloFrom(peer.nodeA);
+        data["features"] = json::array({"service_discovery", "price_artifact", "price_publishers"});
+        return data;
+    };
+    ASSERT_TRUE(isOk(source.call("peer.hello", hello(first))));
+    const auto links = vh::peer::linkService();
+    links->wake();
+    links->tickForTesting();
+    const auto pem = test_support::recovery_pricing::fixturePublicKeyPem();
+    const auto id = test_support::recovery_pricing::fixturePublisherId();
+    const json offer{{"service", "prices"}, {"publisher_id", id}, {"hops", 1}, {"max_hops", 3},
+                     {"valid_for_seconds", 100}};
+    ASSERT_TRUE(source.answerNext("peer.ping", {{"time", 1}, {"services", json::array({offer})},
+                                               {"price_publisher", pem.substr(pem.find('\n') + 1, 60)}}));
+    ASSERT_TRUE(isOk(source.call("peer.ping")));
+    ASSERT_EQ(links->pricePublisher(id), pem);
+    ASSERT_TRUE(isOk(recipient.call("peer.hello", hello(second))));
+    const auto hints = recipient.call("peer.ping").value().at("data");
+    EXPECT_FALSE(hints.contains("price_publisher"));
+    ASSERT_EQ(hints.at("services").size(), 1u);
+    cfg.discovery.price_autodiscovery = true;
+    config::Registry::set(cfg);
+    const auto forwarded = recipient.call("peer.ping").value().at("data");
+    EXPECT_FALSE(forwarded.contains("price_publisher"));
+    EXPECT_FALSE(forwarded.contains("price_pairs"));
+    cfg.discovery.price_max_hops = 0;
+    config::Registry::set(cfg);
+    EXPECT_TRUE(links->pricePublisher(id).empty());
+    EXPECT_FALSE(recipient.call("peer.ping").value().at("data").contains("price_publisher"));
+    cfg.discovery.price_max_hops = 3;
+    config::Registry::set(cfg);
+    (void)ops::peers::unlink(super, std::to_string(first.row.id));
+    ASSERT_TRUE(source.closedByServer());
+    EXPECT_TRUE(links->pricePublisher(id).empty());
+    (void)ops::peers::unlink(super, std::to_string(second.row.id));
+}
+
+TEST_F(PeerLinkDbTest, AutomaticPricePairRequiresReceiverGrantLiveRadiusAndTheActualTlsKey) {
+    struct Restore {
+        config::Config saved = config::Registry::get();
+        ~Restore() { config::Registry::set(saved); }
+    } restore;
+    auto cfg = restore.saved;
+    cfg.discovery = {};
+    cfg.discovery.price_autodiscovery = true;
+    cfg.pricing.enabled = true;
+    cfg.pricing.source_policy = config::PricingSourcePolicy::Sovereign;
+    config::Registry::set(cfg);
+    const ClientIdentity a, b, stranger;
+    const auto via = link(a);
+    const auto ref = std::to_string(via.row.id);
+    const auto links = vh::peer::linkService();
+    Client intermediary(port, a), candidate(port, b);
+    ASSERT_TRUE(intermediary.connect());
+    ASSERT_TRUE(candidate.connect());
+    auto hello = helloFrom(via.nodeA);
+    hello["features"] = json::array({"service_discovery", "price_artifact", "price_publishers"});
+    ASSERT_TRUE(isOk(intermediary.call("peer.hello", hello)));
+    links->wake();
+    links->tickForTesting();
+    const json intro{{"spki", b.deviceId()}, {"address", ""}, {"publisher_id", ""},
+                     {"hops", 3}, {"max_hops", 3}, {"valid_for_seconds", 90}};
+    ASSERT_TRUE(intermediary.answerNext("peer.ping", {{"time", 1}, {"price_pairs", json::array({intro})}}));
+    ASSERT_TRUE(isOk(intermediary.call("peer.ping")));
+    const auto nonce = dc::randomNonce();
+    const json proposal{{"card", vh::peer::toJson(cardOf("price-" + tag()))}, {"trust", "api"}, {"automatic", true},
+                        {"commitment", dc::toHex(pc::commitment(b.publicKey().spkiSha256, nonce))}};
+    EXPECT_FALSE(isOk(candidate.call("peer.pair.request", proposal)));
+    (void)ops::peers::introduce(super, ref, "self.example:36972", 2, 2);
+    EXPECT_FALSE(links->allowsPricePair(b.deviceId()));
+    (void)ops::peers::introduce(super, ref, "self.example:36972", 2, 3);
+    ASSERT_TRUE(links->allowsPricePair(b.deviceId()));
+    EXPECT_FALSE(links->allowsPricePair(stranger.deviceId()));
+    cfg.discovery.price_pair_max_hops = 2;
+    config::Registry::set(cfg);
+    EXPECT_FALSE(links->allowsPricePair(b.deviceId()));
+    cfg.discovery.price_pair_max_hops = 3;
+    config::Registry::set(cfg);
+    auto full = proposal;
+    full["trust"] = "full";
+    EXPECT_FALSE(isOk(candidate.call("peer.pair.request", full)));
+    const auto request = candidate.call("peer.pair.request", proposal);
+    ASSERT_TRUE(isOk(request));
+    const auto id = request->at("data").at("request_id").get<std::string>();
+    EXPECT_TRUE(request->at("data").at("automatic").get<bool>());
+    EXPECT_FALSE(db::query::peer::Peers::liveBySpki(b.deviceId()));
+    ASSERT_TRUE(isOk(candidate.call("peer.pair.confirm", {{"request_id", id}, {"nonce_a", dc::toHex(nonce)}})));
+    EXPECT_EQ(candidate.call("peer.pair.status", {{"request_id", id}})->at("data").value("state", ""), "approved");
+    const auto row = db::query::peer::Peers::liveBySpki(b.deviceId());
+    ASSERT_TRUE(row);
+    EXPECT_TRUE(row->api_only);
+    EXPECT_EQ(row->compared_by, "price_policy");
+    EXPECT_FALSE(row->approved_by);
+    EXPECT_THROW((void)ops::peers::introduce(super, std::to_string(row->id), "x:1234", 7, 3), ops::Invalid);
+    (void)ops::peers::unlink(super, std::to_string(row->id));
+    EXPECT_FALSE(isOk(candidate.call("peer.pair.request", proposal))) << "unlink cannot automatically reverse itself";
+    (void)ops::peers::unlink(super, ref);
+}
+
 TEST_F(PeerLinkDbTest, DiscoveryRelaysOnlyAcrossDifferentLiveNegotiatedLinks) {
     struct Restore {
         config::Config saved = config::Registry::get();

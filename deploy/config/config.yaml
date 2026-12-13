@@ -171,6 +171,9 @@ sync:
 discovery:
   max_hops: 3          # Furthest recipient of a local or relayed announcement, counted from its source
   accept_max_hops: 3   # Longest route this node accepts. Use 1 for direct neighbors only.
+  price_max_hops: 3    # Maximum distance for price reads. Zero keeps offers visible without reading them.
+  price_autodiscovery: false  # Automatically pair with introduced publishers for prices only.
+  price_pair_max_hops: 3  # This node’s limit for automatic API pairing, checked on both ends. Zero disables it.
 
 # === 💸 PRICING ESTIMATES ===
 # S3/R2/B2 cost estimates are computed locally from a signed price catalog. They are public list prices, not your

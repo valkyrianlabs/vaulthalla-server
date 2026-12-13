@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <ctime>
 #include <set>
@@ -350,11 +351,17 @@ CommandResult handleInfo(const CommandCall& call) {
         std::string out = fmt::format("Linked server {}: \"{}\"\n  node        {}\n  key         {}\n", r.id, r.name, r.node_id,
                                       r.spki_sha256);
         if (r.next_spki_sha256) out += fmt::format("  next key    {} (announced)\n", *r.next_spki_sha256);
-        out += fmt::format("  version     {} (peer protocol {})\n  linked      {} (code compared by {})\n",
+        out += fmt::format("  version     {} (peer protocol {})\n  linked      {} (pairing method {})\n",
                            r.product_version.empty() ? "?" : r.product_version, r.peer_protocol, clock(r.linked_at),
                            r.compared_by);
         out += fmt::format("  sharing     {}\n  link        {}\n", r.api_only ? "API only - low trust" : "Full trust / " + r.sharing,
                            r.revoked() ? "unlinked " + clock(*r.revoked_at) : healthText(l.health));
+        out += fmt::format("  price links request={}, accept={}, relay={}, radius={}\n",
+                           bool(r.price_pair_permissions & 1), bool(r.price_pair_permissions & 2),
+                           bool(r.price_pair_permissions & 4), r.price_pair_radius);
+        for (const auto& offer : l.health.price_offers)
+            out += fmt::format("  prices      {} ({} hops, {})\n", offer.at("publisher_id").get<std::string>(),
+                               offer.at("hops").get<uint32_t>(), offer.at("paired").get<bool>() ? "paired" : "discovered");
         if (r.introduction_address) out += "  introduces  " + *r.introduction_address + "\n";
         for (const auto& e : r.endpoints) out += fmt::format("  endpoint    {} ({})\n", vh::peer::toString(e), e.kind);
         return out;
@@ -364,9 +371,23 @@ CommandResult handleInfo(const CommandCall& call) {
 CommandResult handleIntroduce(const CommandCall& call) {
     validatePositionals(call, resolveUsage({"peer", "introduce"}));
     const auto& address = call.positionals.at(1);
-    return runOp("peer introduce", [&] { return peers::introduce(call.user, call.positionals.at(0),
-                                                                 address == "off" ? "" : address); },
-                 [](const Record& r) { return "Introduction address: " + r.introduction_address.value_or("off") + "\n"; });
+    const uint32_t permissions = (hasFlag(call, "request") ? 1u : 0u) | (hasFlag(call, "accept") ? 2u : 0u) |
+                                 (hasFlag(call, "relay") ? 4u : 0u);
+    if (address == "off" && permissions) return invalid("peer introduce: use private or a device address with grants");
+    uint32_t radius = 3;
+    if (const auto n = optVal(call, "radius")) {
+        const auto end = n->data() + n->size();
+        const auto result = std::from_chars(n->data(), end, radius);
+        if (result.ec != std::errc{} || result.ptr != end || radius > config::DiscoveryConfig::kMaxHops)
+            return invalid("peer introduce: --radius must be 0 to 16");
+    }
+    return runOp("peer introduce", [&] {
+        return peers::introduce(call.user, call.positionals.at(0),
+                                address == "off" || address == "private" ? "" : address, permissions, radius);
+    }, [](const Record& r) {
+        return fmt::format("Introduction address: {}\nPrice permissions: {}, radius: {}\n",
+                           r.introduction_address.value_or("off"), r.price_pair_permissions, r.price_pair_radius);
+    });
 }
 
 CommandResult handleRename(const CommandCall& call) {

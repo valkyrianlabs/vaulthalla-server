@@ -1,0 +1,2 @@
+- Authorize per-node catalog publishers over direct price links, verify rotating profile keys and package the Cloud public identity on Linux and macOS (#566).
+- Add opt-in API-only price pairing with device grants, independent hop limits, CLI and console controls, and migration 200 (#566).

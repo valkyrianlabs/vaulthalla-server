@@ -86,6 +86,7 @@ Config commit(const Config& next, const bool restartGateway = false) {
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
+    const auto discoveryWas = vh::config::Registry::get().discovery;
     const auto pricingWas = vh::config::Registry::get().pricing;
     next.save();
     vh::config::Registry::set(next);
@@ -101,7 +102,9 @@ Config commit(const Config& next, const bool restartGateway = false) {
         log::Registry::audit()->info("[ops::config] s3_gateway.enabled -> {}", next.s3_gateway.enabled);
     }
     // The price catalog service picks up a new source policy, switch or source at once (#547).
-    if (next.pricing != pricingWas) {
+    if (next.discovery != discoveryWas)
+        log::Registry::audit()->info("[ops::config] service discovery -> {}", nlohmann::json(next.discovery).dump());
+    if (next.pricing != pricingWas || next.discovery != discoveryWas) {
         log::Registry::audit()->info("[ops::config] pricing: enabled {} -> {}, source_policy '{}' -> '{}'", pricingWas.enabled,
                                      next.pricing.enabled, vh::config::pricingSourcePolicyToString(pricingWas.source_policy),
                                      vh::config::pricingSourcePolicyToString(next.pricing.source_policy));

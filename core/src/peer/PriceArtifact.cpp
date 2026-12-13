@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace vh::peer::prices {
 namespace {
@@ -24,6 +25,62 @@ bool hexId(const json& value) {
 }
 
 } // namespace
+
+std::optional<Publisher> publisher(const json& ping, const discovery::Routes& routes) {
+    const auto item = ping.find("price_publisher");
+    if (item == ping.end() || !item->is_string()) return {};
+    const auto& key = item->get_ref<const std::string&>();
+    if (key.size() != 60 || !key.starts_with("MCowBQYDK2VwAyEA") || !key.ends_with('=')) return {};
+    const auto der = device::crypto::fromBase64(key);
+    if (!der || der->size() != 44 || device::crypto::toBase64(*der) != key) return {};
+    auto pem = "-----BEGIN PUBLIC KEY-----\n" + key + "\n-----END PUBLIC KEY-----\n";
+    const auto id = storage::s3::pricing::priceKeyId(pem);
+    for (const auto& route : routes)
+        if (route.hops == 1 && route.publisher == id) return Publisher{id, std::move(pem)};
+    return {};
+}
+
+Referrals referrals(const json& ping, const discovery::Routes& routes, const std::string& peerSpki,
+                    const std::string& ownSpki, discovery::Clock::time_point sent) {
+    Referrals result;
+    const auto list = ping.find("price_pairs");
+    if (list == ping.end() || !list->is_array() || list->size() > discovery::kMaxOffers) return {};
+    std::set<std::string> seen;
+    for (const auto& item : *list) {
+        if (!item.is_object() || item.size() != 6 || !item.contains("spki") || !hexId(item.at("spki")) ||
+            !item.contains("hops") || !bounded(item.at("hops"), 1, config::DiscoveryConfig::kMaxHops) ||
+            !item.contains("max_hops") || !bounded(item.at("max_hops"), item.at("hops").get<uint32_t>(), 16) ||
+            !item.contains("valid_for_seconds") || !bounded(item.at("valid_for_seconds"), 1, 90) ||
+            !item.contains("publisher_id") || !item.at("publisher_id").is_string() ||
+            !item.contains("address") || !item.at("address").is_string()) continue;
+        const auto& spki = item.at("spki").get_ref<const std::string&>();
+        const auto hops = item.at("hops").get<uint32_t>();
+        if (spki == ownSpki || (hops == 1) != (spki == peerSpki) || !seen.insert(spki).second) continue;
+        const auto& addr = item.at("address").get_ref<const std::string&>();
+        const auto& id = item.at("publisher_id").get_ref<const std::string&>();
+        auto until = sent + std::chrono::seconds(item.at("valid_for_seconds").get<int64_t>());
+        auto limit = item.at("max_hops").get<uint32_t>();
+        if (!addr.empty() || !id.empty()) {
+            if (!validIntroduction(addr) || !hexId(item.at("publisher_id"))) continue;
+            const auto route = std::ranges::find_if(routes, [&](const auto& r) {
+                return r.publisher == id && r.hops == hops;
+            });
+            if (route == routes.end()) continue;
+            until = std::min(until, route->until);
+            limit = std::min(limit, route->max_hops);
+        }
+        result.push_back({spki, addr, id, hops, limit, until});
+    }
+    return result;
+}
+
+json forward(const Referral& r, uint32_t limit, discovery::Clock::time_point now) {
+    limit = std::min(limit, r.limit);
+    const auto ttl = std::chrono::duration_cast<std::chrono::seconds>(r.until - now).count();
+    if (r.hops >= limit || ttl <= 0) return nullptr;
+    return {{"spki", r.spki}, {"address", r.address}, {"publisher_id", r.publisher},
+            {"hops", r.hops + 1}, {"max_hops", limit}, {"valid_for_seconds", std::min<int64_t>(90, ttl)}};
+}
 
 std::optional<Scraper> scraper(const json& ping, const discovery::Routes& offers,
                                 const discovery::Clock::time_point sent) {
@@ -80,7 +137,7 @@ std::vector<Path> rank(std::vector<Path> paths, const Selection& selection,
                        const config::DiscoveryConfig& limits, const discovery::Clock::time_point now) {
     std::erase_if(paths, [&](const Path& path) {
         const auto& route = path.route;
-        return !route.hops || route.hops > std::min(limits.accept_max_hops, route.max_hops) || route.until <= now ||
+        return !route.hops || route.hops > std::min({limits.accept_max_hops, limits.price_max_hops, route.max_hops}) || route.until <= now ||
                !selection.store.permitsPeerAcquisition(route.publisher);
     });
     std::ranges::sort(paths, [](const Path& a, const Path& b) {
@@ -110,7 +167,7 @@ std::optional<Request> parse(const json& payload) {
 
 bool Request::permits(const discovery::Route& route, const config::DiscoveryConfig& limits,
                       const discovery::Clock::time_point now) const {
-    return publisher == route.publisher && now < route.until && route.hops <= limits.accept_max_hops &&
+    return publisher == route.publisher && now < route.until && route.hops <= std::min(limits.accept_max_hops, limits.price_max_hops) &&
            hops + route.hops <= std::min({max_hops, limits.max_hops, route.max_hops});
 }
 
