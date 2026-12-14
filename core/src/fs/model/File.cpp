@@ -1,5 +1,5 @@
 #include "fs/model/File.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "db/query/fs/Entry.hpp"
@@ -64,7 +64,7 @@ void vh::fs::model::to_json(nlohmann::json& j, const File& f) {
     else j["mime_type"] = nullptr;
 
     // Server-authoritative consumption plan: the console renders this instead of re-deriving it from MIME.
-    j["preview"] = preview::classify(f);
+    j["preview"] = preview::planFor(f);
 }
 
 void vh::fs::model::from_json(const nlohmann::json& j, File& f) {

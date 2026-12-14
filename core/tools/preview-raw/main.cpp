@@ -15,7 +15,7 @@
 //                    camera orientation) and, when known, "make", "model", "lens", "taken_at" (the original date-time
 //                    as the camera wrote it, "YYYY:MM:DD HH:MM:SS"), "iso", "exposure_time" (seconds), "f_number" and
 //                    "focal_length_mm". Nothing else: no GPS, serial numbers or names. The daemon re-checks the report
-//                    (preview/render/PhotoMeta.hpp) before storing it.
+//                    (preview/contract/PhotoMeta.hpp) before storing it.
 //
 // Exit codes per common/protocol.hpp: unsupported (LibRaw does not know the format), invalid_input (corrupt or no
 // image at all), limit_exceeded (LibRaw's memory or size caps, or the input above the cap).

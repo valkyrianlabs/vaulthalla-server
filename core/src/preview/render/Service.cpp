@@ -6,7 +6,8 @@
 #include "config/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
+#include "preview/contract/Thumbnails.hpp"
 #include "preview/cache/Store.hpp"
 #include "preview/render/Raster.hpp"
 #include "preview/render/Still.hpp"
@@ -67,7 +68,7 @@ struct GateSlot {
 };
 
 [[nodiscard]] bool isPdf(const fs::model::File& file) {
-    return classify(file).renderer == "pdf";
+    return planFor(file).renderer == "pdf";
 }
 
 // A helper still that failed for a transient reason (cancelled, protocol or internal trouble) is not tried again for
@@ -109,9 +110,9 @@ void rememberTransientStillFailure(const fs::model::File& file) {
 
 // A video poster never hydrates the whole video (a 9 GB file for one frame): with preview.media.remote = hydrate a
 // remote-only video gets no poster (ContentUnavailable); with `ranged` the helper's range pulls are fetched as ranges.
-[[nodiscard]] storage::RemoteFetchPolicy stillRemotePolicy(const StillSource source,
+[[nodiscard]] storage::RemoteFetchPolicy stillRemotePolicy(const contract::StillSource source,
                                                            const storage::RemoteFetchPolicy remote) {
-    if (source != StillSource::VideoPoster) return remote;
+    if (source != contract::StillSource::VideoPoster) return remote;
     return storage::resolveRemotePolicy(remote) == storage::RemoteFetchPolicy::Ranged ? storage::RemoteFetchPolicy::Ranged
                                                                                       : storage::RemoteFetchPolicy::Off;
 }
@@ -139,11 +140,7 @@ private:
 };
 
 [[nodiscard]] std::vector<uint32_t> thumbnailSizes() {
-    auto sizes = config::Registry::get().caching.thumbnails.sizes;
-    std::erase_if(sizes, [](const unsigned int s) { return s < 16 || s > 2048; });
-    std::ranges::sort(sizes);
-    sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
-    return {sizes.begin(), sizes.end()};
+    return contract::usableThumbnailSizes(config::Registry::get().caching.thumbnails.sizes);
 }
 
 [[nodiscard]] bool isThumbnailSize(const uint32_t size) {
@@ -357,12 +354,12 @@ struct OutputTail final : concurrency::Task {
 // output of that file is scaled from. The helper pulls only the ranges it needs from the reader (a poster reads the
 // container index and one GOP, not the whole video).
 [[nodiscard]] Raster helperRaster(const std::shared_ptr<storage::Engine>& engine,
-                                  const std::shared_ptr<fs::model::File>& file, const StillSource source,
+                                  const std::shared_ptr<fs::model::File>& file, const contract::StillSource source,
                                   const uint32_t size, const uint32_t page, const storage::RemoteFetchPolicy remote,
                                   const std::span<const uint8_t> plaintext, const Limits& limits) {
     if (page != 0) throw InvalidInput("Images have a single page");
     // The helper holds a RAW in memory, so RAWs keep the photo size limit; a video poster streams any size.
-    if (source == StillSource::CameraRaw && file->size_bytes > limits.maxSourceBytes)
+    if (source == contract::StillSource::CameraRaw && file->size_bytes > limits.maxSourceBytes)
         throw LimitExceeded("File exceeds the preview size limit");
     if (!stillAvailable(source)) throw ConverterUnavailable(std::string(stillHelper(source)) + " is not available");
 
@@ -394,14 +391,14 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
     outputs.erase(std::unique(outputs.begin(), outputs.end()), outputs.end());
     const auto limits = limitsFromConfig();
     throwIfKnownBad(engine, *file);
-    const auto source = classify(*file).still;
-    if (source != StillSource::Decoded && transientStillFailure(*file))
+    const auto source = planFor(*file).still;
+    if (source != contract::StillSource::Decoded && transientStillFailure(*file))
         throw std::runtime_error("The preview helper failed for this file moments ago; try again shortly");
 
     GateSlot slot(lane);
     std::vector<uint8_t> owned;
     std::span<const uint8_t> bytes = plaintext;
-    if (source == StillSource::Decoded && (bytes.empty() || bytes.size() != file->size_bytes)) {
+    if (source == contract::StillSource::Decoded && (bytes.empty() || bytes.size() != file->size_bytes)) {
         owned = sourceBytes(engine, file, remote, limits);
         bytes = owned;
     }
@@ -409,7 +406,7 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
     Raster current;
     try {
         decodeCount.fetch_add(1, std::memory_order_relaxed);
-        current = source == StillSource::Decoded
+        current = source == contract::StillSource::Decoded
                       ? rasterize(*file, bytes, outputs.front(), page, limits, pageCount)
                       : helperRaster(engine, file, source, outputs.front(), page, remote, plaintext, limits);
         current = fit(std::move(current), outputs.front());
@@ -429,7 +426,7 @@ std::optional<std::vector<uint8_t>> produce(const std::shared_ptr<storage::Engin
     } catch (const storage::ContentUnavailable&) {
         throw;   // policy refused the bytes before any helper ran
     } catch (const std::exception&) {
-        if (source != StillSource::Decoded) rememberTransientStillFailure(*file);
+        if (source != contract::StillSource::Decoded) rememberTransientStillFailure(*file);
         std::fill(owned.begin(), owned.end(), uint8_t{0});
         throw;
     }
@@ -499,11 +496,6 @@ struct ThumbnailTask final : concurrency::Task {
 
 }
 
-uint32_t normalizeSize(const uint32_t requested) {
-    if (requested == 0) return 1024;
-    return std::clamp<uint32_t>(requested, 16, 2048);
-}
-
 uint64_t decodesForTesting() { return decodeCount.load(); }
 
 bool waitForFlightsForTesting(const std::chrono::milliseconds timeout) {
@@ -521,7 +513,7 @@ bool waitForFlightsForTesting(const std::chrono::milliseconds timeout) {
 std::optional<Result> cached(const std::shared_ptr<storage::Engine>& engine,
                              const std::shared_ptr<fs::model::File>& file, Request request) {
     if (!engine || !file) return std::nullopt;
-    request.size = normalizeSize(request.size);
+    request.size = contract::normalizeRenderSize(request.size);
     auto read = safeRead(engine, keyFor(engine, *file, request));
     if (read.status != cache::LookupStatus::Ready) {
         if (const auto& stats = runtime::Deps::get().httpCacheStats) stats->record_miss();
@@ -559,8 +551,8 @@ Result render(const std::shared_ptr<storage::Engine>& engine, const std::shared_
     // (Overwrites mutate the cached File in place; a key taken from it after reading could label old pixels as new.)
     const auto file = std::make_shared<fs::model::File>(*liveFile);
     // Photos and PDFs, and the helper stills of camera RAWs and videos (their poster frame).
-    if (!classify(*file).thumbnail) throw InvalidInput("This file type has no server render");
-    request.size = normalizeSize(request.size);
+    if (!planFor(*file).thumbnail) throw InvalidInput("This file type has no server render");
+    request.size = contract::normalizeRenderSize(request.size);
 
     const auto started = std::chrono::steady_clock::now();
     for (int attempt = 0;; ++attempt) {
@@ -594,7 +586,7 @@ void generateThumbnails(const std::shared_ptr<storage::Engine>& engine, const st
                         const std::span<const uint8_t> plaintext) {
     if (!engine || !liveFile || liveFile->size_bytes == 0) return;
     const auto file = std::make_shared<fs::model::File>(*liveFile);  // see render(): key and bytes from one generation
-    if (const auto plan = classify(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
+    if (const auto plan = planFor(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto missing = missingThumbnails(engine, *file);
@@ -616,7 +608,7 @@ void enqueueThumbnails(const std::shared_ptr<storage::Engine>& engine, const std
     try {
         if (!engine || !file || file->size_bytes == 0) return;
         // Without the helper a RAW or video still needs, there is nothing to queue (the batch reports `unsupported`).
-        if (const auto plan = classify(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
+        if (const auto plan = planFor(*file); !plan.thumbnail || !stillAvailable(plan.still)) return;
         const auto key = flightKey(*file, 0);
         {
             std::scoped_lock lock(queuedThumbnails().mutex);

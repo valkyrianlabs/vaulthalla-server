@@ -8,12 +8,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 
-// Photo details (derived kind `image-meta-json`): dimensions as displayed plus a short whitelist of camera facts. The
-// daemon parses JPEG Exif and still-image headers itself; camera RAWs are read by the sandboxed RAW helper (`meta`),
-// whose report is checked again here. Never a location, a serial number or a person's name: only the fields below
-// are ever read or kept.
-namespace vh::preview::render {
+// Photo details (derived kind `image-meta-json`): dimensions as displayed plus a short whitelist of camera facts. JPEG
+// Exif is parsed here, bounded against hostile input; other stills' sizes come from the caller's header reader; camera
+// RAWs are read by a RAW reader (on the server: the sandboxed RAW helper's `meta`), whose report is checked again here.
+// Never a location, a serial number or a person's name: only the fields below are ever read or kept.
+namespace vh::preview::contract {
 
 struct PhotoMeta {
     uint32_t width{};    // as displayed: after the EXIF orientation
@@ -51,14 +53,26 @@ struct JpegScan {
 [[nodiscard]] JpegScan scanJpeg(const ByteReader& read, uint64_t size);
 [[nodiscard]] JpegScan scanJpeg(std::span<const uint8_t> bytes);
 
-// Photo details of a still the daemon decodes itself: JPEG (frame header + Exif, width and height swapped for
-// orientations 5-8) or PNG, GIF, BMP and PNM (width and height only). Throws InvalidInput when the dimensions
-// cannot be read.
-[[nodiscard]] PhotoMeta readPhotoMeta(const ByteReader& read, uint64_t size);
-[[nodiscard]] PhotoMeta readPhotoMeta(std::span<const uint8_t> bytes);
+// Width and height from the first bytes of a still that is not a JPEG (PNG, GIF, BMP, PNM...); nullopt when they
+// don't parse. Supplied by the renderer: which formats it sizes is its business.
+using StillDimensions = std::function<std::optional<std::pair<uint32_t, uint32_t>>(std::span<const uint8_t> header)>;
 
-// The RAW helper's report (vaulthalla-preview-raw meta), re-checked as untrusted: only the whitelisted keys, with
-// their types, ranges and string rules. nullopt without a valid width and height.
+// Why a still has no photo details.
+enum class PhotoMetaFailure { None, JpegWithoutFrameHeader, UnsupportedImage };
+[[nodiscard]] std::string_view describe(PhotoMetaFailure failure);
+
+struct PhotoMetaRead {
+    PhotoMeta meta;
+    PhotoMetaFailure failure{PhotoMetaFailure::None};   // None: `meta` holds the details
+};
+
+// Photo details of a still: a JPEG by its frame header and Exif (width and height swapped for orientations 5-8),
+// anything else by `dimensions` over its first bytes (up to 64 KiB; width and height only).
+[[nodiscard]] PhotoMetaRead readStillPhotoMeta(const ByteReader& read, uint64_t size, const StillDimensions& dimensions);
+[[nodiscard]] PhotoMetaRead readStillPhotoMeta(std::span<const uint8_t> bytes, const StillDimensions& dimensions);
+
+// A RAW reader's report (on the server: vaulthalla-preview-raw meta), re-checked as untrusted: only the whitelisted
+// keys, with their types, ranges and string rules. nullopt without a valid width and height.
 [[nodiscard]] std::optional<PhotoMeta> photoMetaFromReport(const nlohmann::json& report);
 
 // The `image-meta-json` document: width and height always, every other field only when known.

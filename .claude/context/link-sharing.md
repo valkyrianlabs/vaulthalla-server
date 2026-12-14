@@ -65,7 +65,7 @@ for archaeology, because parts of it are stale (for example, it says uploads sta
   `poster-jpg`) and photo details (`/preview/derived` `image-meta-json`: size, camera, exposure; never location,
   serials or names); `download` gets original bytes and full-fidelity derivatives (`/download`, `/download/content`
   inline media/models/text, SVG/WebP originals, `/preview/derived` `model-glb`/`transcode-*`/`probe-json`). The
-  capability per file comes from the server's preview plan (`preview::classify`, `"requires"`); the web shows
+  capability per file comes from the server's preview plan (`preview::contract::classify`, `"requires"`); the web shows
   "Preview not available with this link's permissions" instead of fetching. Share editing (`PUT /upload/text`) is
   refused (403) for every share session.
 - **Accounting and `max_downloads`.** `http::access::recordShareAccess` coalesces per share session × entry × source id

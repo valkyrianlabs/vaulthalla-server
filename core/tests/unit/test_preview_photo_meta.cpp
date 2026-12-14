@@ -1,11 +1,11 @@
 // Photo details (derived kind image-meta-json): the daemon's own bounded Exif and image-header reader
-// (preview/render/PhotoMeta.hpp), the re-check of the RAW helper's report, the document's shape and the plan entries
+// (preview/contract/PhotoMeta.hpp, render::readPhotoMeta), the re-check of the RAW helper's report, the document's shape and the plan entries
 // that announce it. DB-free; the queue and HTTP paths are covered in test_derive_queue.cpp and test_http_access.cpp,
 // the RAW helper's own `meta` command in test_preview_media_helper.cpp. Every fixture is generated here.
-#include "preview/Plan.hpp"
+#include "preview/contract/PhotoMeta.hpp"
+#include "preview/contract/Plan.hpp"
 #include "preview/derive/Queue.hpp"
 #include "preview/derive/Runner.hpp"
-#include "preview/render/PhotoMeta.hpp"
 #include "preview/render/Raster.hpp"
 
 #include <gtest/gtest.h>
@@ -24,6 +24,16 @@
 namespace vh::preview::render::test_photo_meta {
 
 namespace {
+
+using contract::ByteReader;
+using contract::Capability;
+using contract::classify;
+using contract::derivedKindCapability;
+using contract::kPhotoMetaMaxString;
+using contract::parseExifTiff;
+using contract::PhotoMeta;
+using contract::photoMetaFromReport;
+using contract::scanJpeg;
 
 using Bytes = std::vector<uint8_t>;
 

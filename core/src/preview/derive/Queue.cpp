@@ -4,9 +4,9 @@
 #include "db/query/fs/File.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
+#include "preview/contract/PhotoMeta.hpp"
 #include "preview/derive/Runner.hpp"
-#include "preview/render/PhotoMeta.hpp"
 #include "preview/render/Raster.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -60,7 +60,7 @@ struct KindSpec {
 };
 
 // The one table of derived kinds: helper, command and generator version per kind. Which files a kind applies to is
-// the preview plan's business (PreviewPlan::derived).
+// the preview plan's business (contract::PreviewPlan::derived).
 constexpr std::array<KindSpec, 7> kKinds{{
     {"image-meta-json", kRawHelper, "meta", 1, false, Producer::PhotoMeta},
     {"model-glb", kCadHelper, "convert-step", 1, false, Producer::Helper},
@@ -83,14 +83,14 @@ struct DeriveFailure : std::runtime_error {
 }
 
 [[nodiscard]] bool applicable(const KindSpec& spec, const fs::model::File& file) {
-    const auto plan = classify(file);
+    const auto plan = planFor(file);
     return std::ranges::find(plan.derived, spec.kind) != plan.derived.end();
 }
 
 // The helper a job for this file runs; empty when the daemon derives the kind itself (the details of a photo whose
 // still it decodes in process).
 [[nodiscard]] std::string_view jobHelper(const KindSpec& spec, const fs::model::File& file) {
-    if (spec.producer == Producer::PhotoMeta && classify(file).still != StillSource::CameraRaw) return {};
+    if (spec.producer == Producer::PhotoMeta && planFor(file).still != contract::StillSource::CameraRaw) return {};
     return spec.helper;
 }
 
@@ -157,7 +157,7 @@ struct Job {
     const auto result = Runner::run(request);
     if (!result.ok()) throw DeriveFailure(result.failureReason(), result.failureMessage());
     const auto parsed = nlohmann::json::parse(report, nullptr, false);
-    const auto meta = parsed.is_discarded() ? std::nullopt : render::photoMetaFromReport(parsed);
+    const auto meta = parsed.is_discarded() ? std::nullopt : contract::photoMetaFromReport(parsed);
     if (!meta) throw DeriveFailure("protocol", "the RAW helper's report has no valid width and height");
     return nlohmann::json(*meta).dump();
 }

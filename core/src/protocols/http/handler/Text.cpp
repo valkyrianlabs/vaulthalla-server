@@ -4,7 +4,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "protocols/ws/Session.hpp"
@@ -65,7 +65,7 @@ model::preview::Response saveText(request&& req) {
         if (caller.share) return jsonError(req, status::forbidden, "denied", "Editing through share links is not supported");
 
         const auto target = access::resolve(caller, params, access::Need::Overwrite, access::Expect::File);
-        if (preview::classify(*target.file).kind != preview::PreviewKind::TextDocument)
+        if (preview::planFor(*target.file).kind != preview::contract::PreviewKind::TextDocument)
             return jsonError(req, status::unsupported_media_type, "unsupported", "Only text documents can be edited here");
 
         const auto limit = config::Registry::get().preview.text.max_edit_bytes;

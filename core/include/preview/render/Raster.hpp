@@ -1,5 +1,8 @@
 #pragma once
 
+#include "preview/contract/PhotoMeta.hpp"
+#include "preview/contract/Thumbnails.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -16,7 +19,7 @@ namespace vh::preview::render {
 struct Limits {
     uint64_t maxSourceBytes{512ull * 1024 * 1024};
     uint64_t maxPixels{100'000'000};   // decoded RGB pixels
-    uint32_t maxDimension{2048};       // output edge cap
+    uint32_t maxDimension{contract::kMaxRenderSize};   // output edge cap
 };
 
 [[nodiscard]] Limits limitsFromConfig();
@@ -53,13 +56,18 @@ public:
                                    const Limits& limits, uint32_t& pageCount);
 
 // The EXIF orientation of a JPEG (tag 0x0112 in IFD0 of its first APP1 Exif segment), 1-8; 1 for anything else: not a
-// JPEG, no Exif, or a malformed segment. Reads untrusted bytes with the photo-details parser (PhotoMeta.hpp): every
+// JPEG, no Exif, or a malformed segment. Reads untrusted bytes with the photo-details parser (contract/PhotoMeta.hpp): every
 // offset and length is checked against the segment, and nothing is allocated.
 [[nodiscard]] int jpegExifOrientation(std::span<const uint8_t> bytes);
 
 // Width and height from the header of a PNG (its IHDR chunk) or an image stb_image sizes (GIF, BMP, PNM), read from
 // its first bytes; nullopt when they don't parse.
 [[nodiscard]] std::optional<std::pair<uint32_t, uint32_t>> imageDimensions(std::span<const uint8_t> header);
+
+// Photo details of a still the daemon decodes itself (contract::readStillPhotoMeta): JPEG (frame header + Exif) or
+// PNG, GIF, BMP and PNM sized by imageDimensions. Throws InvalidInput when the dimensions cannot be read.
+[[nodiscard]] contract::PhotoMeta readPhotoMeta(const contract::ByteReader& read, uint64_t size);
+[[nodiscard]] contract::PhotoMeta readPhotoMeta(std::span<const uint8_t> bytes);
 
 // A photo original decoded in process (decodeImage), then turned upright by its EXIF orientation. Not for helper
 // stills: their helper reports the orientation still to apply.

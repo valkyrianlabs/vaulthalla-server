@@ -10,7 +10,8 @@
 #include "preview/render/Raster.hpp"
 
 #include "config/Registry.hpp"
-#include "preview/render/PhotoMeta.hpp"
+#include "preview/contract/PhotoMeta.hpp"
+#include "preview/contract/Thumbnails.hpp"
 
 #include <stb/stb_image.h>
 #include <stb/stb_image_resize.h>
@@ -24,6 +25,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
 
 namespace vh::preview::render {
 
@@ -175,7 +178,7 @@ Raster decodeImage(const std::span<const uint8_t> bytes, const uint32_t targetMa
     return looksLikeJpeg(bytes) ? decodeJpeg(bytes, std::max<uint32_t>(1, targetMaxDim), limits) : decodeStb(bytes, limits);
 }
 
-int jpegExifOrientation(const std::span<const uint8_t> b) { return scanJpeg(b).exif.orientation; }
+int jpegExifOrientation(const std::span<const uint8_t> b) { return contract::scanJpeg(b).exif.orientation; }
 
 std::optional<std::pair<uint32_t, uint32_t>> imageDimensions(const std::span<const uint8_t> header) {
     // PNG: the IHDR chunk always comes first. Read here rather than by stb, whose header scan walks on to the first
@@ -202,6 +205,18 @@ std::optional<std::pair<uint32_t, uint32_t>> imageDimensions(const std::span<con
     return std::make_pair(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 }
 
+contract::PhotoMeta readPhotoMeta(const contract::ByteReader& read, const uint64_t size) {
+    auto out = contract::readStillPhotoMeta(read, size, imageDimensions);
+    if (out.failure != contract::PhotoMetaFailure::None) throw InvalidInput(std::string(contract::describe(out.failure)));
+    return std::move(out.meta);
+}
+
+contract::PhotoMeta readPhotoMeta(const std::span<const uint8_t> bytes) {
+    auto out = contract::readStillPhotoMeta(bytes, imageDimensions);
+    if (out.failure != contract::PhotoMetaFailure::None) throw InvalidInput(std::string(contract::describe(out.failure)));
+    return std::move(out.meta);
+}
+
 Raster decodePhoto(const std::span<const uint8_t> bytes, const uint32_t targetMaxDim, const Limits& limits) {
     return orient(decodeImage(bytes, targetMaxDim, limits), jpegExifOrientation(bytes));
 }
@@ -209,7 +224,7 @@ Raster decodePhoto(const std::span<const uint8_t> bytes, const uint32_t targetMa
 Raster renderPdfPage(const std::span<const uint8_t> bytes, const uint32_t page, const uint32_t targetMaxDim,
                      const Limits& limits, uint32_t& pageCount) {
     checkSource(bytes, limits);
-    const auto target = std::clamp<uint32_t>(targetMaxDim, 16, limits.maxDimension);
+    const auto target = std::clamp<uint32_t>(targetMaxDim, contract::kMinRenderSize, limits.maxDimension);
 
     std::scoped_lock lock(pdfiumMutex());
     const ScopedFPDFDocument doc(FPDF_LoadMemDocument64(bytes.data(), bytes.size(), nullptr));

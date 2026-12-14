@@ -24,7 +24,7 @@ ops::conflicts::ConflictView syncConflictView() {
                 .etag = "\"etag\"", .encrypted = true, .encryption_iv = {}, .key_version = {}};
     v.vault_name = "cad";
     v.can_overwrite = true;
-    v.preview = preview::classify("part.step", std::string("model/step"));
+    v.preview = preview::contract::classify("part.step", std::string("model/step"));
     return v;
 }
 

@@ -1,15 +1,16 @@
 #pragma once
 
-#include "fs/Fwd.hpp"
-
-#include <cstdint>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace vh::preview {
+// The preview contract (core/include/preview/contract): what kind of preview a file gets, the thumbnail sizes and the
+// photo-details document, whoever renders it. It includes only other contract headers, the standard library,
+// nlohmann/json and fmt: no daemon state, no I/O, no globals. How this daemon renders (preview/render, derive, cache)
+// lives outside it.
+namespace vh::preview::contract {
 
 // How a file can be consumed in the console. Server-authoritative: the web renders whatever plan the server
 // attaches to the file JSON instead of re-deriving it from MIME types.
@@ -26,13 +27,13 @@ enum class PreviewKind {
 // full-fidelity derivative of them.
 enum class Capability { Preview, Download };
 
-// Where the still image behind a plan's thumbnail and large render comes from. Server-internal: clients only see
+// Where the still image behind a plan's thumbnail and large render comes from. Not serialized: clients only see
 // `thumbnail` and use the same routes whatever the source.
 enum class StillSource {
     None,
-    Decoded,      // the original bytes, decoded in process (stb_image / TurboJPEG / PDFium)
-    VideoPoster,  // a frame picked by the vaulthalla-preview-media helper (`poster`)
-    CameraRaw     // the embedded preview, or a half-size decode, from the vaulthalla-preview-raw helper (`still`)
+    Decoded,      // the original bytes, decoded directly (on the server: in process, stb_image / TurboJPEG / PDFium)
+    VideoPoster,  // a frame of the video (on the server: the vaulthalla-preview-media helper's `poster`)
+    CameraRaw     // the RAW's embedded preview or a half-size decode (on the server: vaulthalla-preview-raw `still`)
 };
 
 struct PreviewPlan {
@@ -44,7 +45,7 @@ struct PreviewPlan {
     StillSource still{StillSource::None};   // not serialized
 };
 
-[[nodiscard]] PreviewPlan classify(const fs::model::File& file);
+// The plan of a file by its name (only its extension is read) and its MIME type (parameters after ';' ignored).
 [[nodiscard]] PreviewPlan classify(std::string_view name, const std::optional<std::string>& mimeType);
 
 // Camera RAW formats the RAW helper is asked about, by file extension (".rw2", lowercase, with the dot).

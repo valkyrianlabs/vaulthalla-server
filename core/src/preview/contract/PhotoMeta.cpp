@@ -1,6 +1,4 @@
-#include "preview/render/PhotoMeta.hpp"
-
-#include "preview/render/Raster.hpp"
+#include "preview/contract/PhotoMeta.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -10,9 +8,9 @@
 #include <string_view>
 #include <vector>
 
-namespace vh::preview::render {
+namespace vh::preview::contract {
 
-// Named (not anonymous): PhotoMeta.cpp shares unity chunks with the rest of preview::render.
+// Named (not anonymous): PhotoMeta.cpp shares unity chunks with the rest of preview.
 namespace photo_meta_impl {
 
 constexpr uint32_t kTagMake = 0x010F, kTagModel = 0x0110, kTagOrientation = 0x0112, kTagExifIfd = 0x8769;
@@ -230,25 +228,31 @@ JpegScan scan(Source& src) {
 }
 
 template<class Source>
-PhotoMeta read(Source& src) {
+PhotoMetaRead read(Source& src, const StillDimensions& dimensions) {
+    PhotoMetaRead out;
     const auto head = src.view(0, 3);
     if (head.size() == 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) {
         const auto s = scan(src);
-        if (!s.width || !s.height) throw InvalidInput("JPEG without a frame header");
-        auto meta = s.exif;
-        const bool turned = meta.orientation >= 5;   // 5-8 turn the image a quarter
-        meta.width = turned ? *s.height : *s.width;
-        meta.height = turned ? *s.width : *s.height;
-        return meta;
+        if (!s.width || !s.height) {
+            out.failure = PhotoMetaFailure::JpegWithoutFrameHeader;
+            return out;
+        }
+        out.meta = s.exif;
+        const bool turned = out.meta.orientation >= 5;   // 5-8 turn the image a quarter
+        out.meta.width = turned ? *s.height : *s.width;
+        out.meta.height = turned ? *s.width : *s.height;
+        return out;
     }
-    // PNG, GIF, BMP, PNM: their sizes sit in the first bytes; stb reads just the header.
+    // PNG, GIF, BMP, PNM...: their sizes sit in the first bytes.
     const auto prefix = src.view(0, kStillHeaderBytes);
-    const auto dims = imageDimensions(prefix);
-    if (!dims) throw InvalidInput("Unsupported or invalid image");
-    PhotoMeta meta;
-    meta.width = dims->first;
-    meta.height = dims->second;
-    return meta;
+    const auto dims = dimensions ? dimensions(prefix) : std::nullopt;
+    if (!dims) {
+        out.failure = PhotoMetaFailure::UnsupportedImage;
+        return out;
+    }
+    out.meta.width = dims->first;
+    out.meta.height = dims->second;
+    return out;
 }
 
 }
@@ -325,14 +329,23 @@ JpegScan scanJpeg(const std::span<const uint8_t> bytes) {
     return photo_meta_impl::scan(src);
 }
 
-PhotoMeta readPhotoMeta(const ByteReader& read, const uint64_t size) {
-    photo_meta_impl::ReaderSource src{read, size, {}};
-    return photo_meta_impl::read(src);
+std::string_view describe(const PhotoMetaFailure failure) {
+    switch (failure) {
+        case PhotoMetaFailure::None: return "";
+        case PhotoMetaFailure::JpegWithoutFrameHeader: return "JPEG without a frame header";
+        case PhotoMetaFailure::UnsupportedImage: return "Unsupported or invalid image";
+    }
+    return "Unsupported or invalid image";
 }
 
-PhotoMeta readPhotoMeta(const std::span<const uint8_t> bytes) {
+PhotoMetaRead readStillPhotoMeta(const ByteReader& read, const uint64_t size, const StillDimensions& dimensions) {
+    photo_meta_impl::ReaderSource src{read, size, {}};
+    return photo_meta_impl::read(src, dimensions);
+}
+
+PhotoMetaRead readStillPhotoMeta(const std::span<const uint8_t> bytes, const StillDimensions& dimensions) {
     photo_meta_impl::SpanSource src{bytes};
-    return photo_meta_impl::read(src);
+    return photo_meta_impl::read(src, dimensions);
 }
 
 std::optional<PhotoMeta> photoMetaFromReport(const nlohmann::json& report) {
