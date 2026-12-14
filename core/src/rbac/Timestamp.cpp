@@ -50,8 +50,12 @@ std::time_t parseTimestamp(const std::string& text) {
 }
 
 std::string formatTimestamp(const std::time_t ts) {
+    // gmtime_r: std::gmtime returns the process's one shared buffer, which another thread's call may overwrite
+    // before put_time reads it.
+    std::tm tm{};
+    if (!gmtime_r(&ts, &tm)) throw std::runtime_error("Failed to format timestamp: " + std::to_string(ts));
     std::ostringstream oss;
-    oss << std::put_time(std::gmtime(&ts), "%Y-%m-%dT%H:%M:%SZ"); // ISO 8601 UTC
+    oss << std::put_time(&tm, "%Y-%m-%dT%H:%M:%SZ"); // ISO 8601 UTC
     return oss.str();
 }
 

@@ -4,16 +4,19 @@
 
 #include "db/encoding/timestamp.hpp"
 #include "rbac/Timestamp.hpp"
+#include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/resolver/permission/EnumPack.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/vault/Global.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <set>
 #include <string>
@@ -50,6 +53,70 @@ TEST(RolePermissions, EveryVaultPermissionGrantsAndRevokes) {
 
 TEST(RolePermissions, EveryVaultGlobalPermissionGrantsAndRevokes) {
     expectEveryPermissionRoundTrips(std::make_shared<rbac::role::vault::Global>(), "vault-global");
+}
+
+// The JSON constructor applies a {qualified, value} snapshot through the resolver. It used shared_from_this(), which
+// throws bad_weak_ptr inside a constructor (no owner exists yet), so no global vault policy could be read.
+TEST(RolePermissions, GlobalVaultPolicyReadsAPermissionSnapshot) {
+    using Global = rbac::role::vault::Global;
+    const auto editor = Global::Editor(5, Global::Scope::Admin);
+    nlohmann::json perms = nlohmann::json::array();
+    for (const auto& p : editor.toPermissions())
+        perms.push_back({{"qualified", p.qualified_name}, {"value", *p.value}});
+
+    const nlohmann::json j = {{"user_id", 5}, {"scope", "admin"}, {"enforce_template", false}, {"permissions", perms}};
+
+    std::optional<Global> read;
+    ASSERT_NO_THROW(read.emplace(j));
+    EXPECT_EQ(read->toFlagsString(), editor.toFlagsString());
+    EXPECT_EQ(read->user_id, 5u);
+    EXPECT_EQ(read->scope, Global::Scope::Admin);
+}
+
+// A role read from JSON is the role that wrote it (ids and timestamps aside: Meta takes those from the database, never
+// from JSON, and they are zero here). The readers took the permission bits from a {roles, sync, filesystem} object no
+// writer produces ("key 'roles' not found"); the global policy writer wrote its scope as a number and its flags as
+// strings; and the assignment ids, written as strings, were read as numbers.
+TEST(RolePermissions, VaultRoleJsonRoundTrips) {
+    auto role = rbac::role::Vault::Editor();
+    role.description = "edits, and nothing else";
+    role.files().revoke(rbac::permission::vault::fs::FilePermissions::Delete);
+    role.assign(7, "peer", 3);
+    role.assignment->subject_name = "north";
+    role.assignment->subject_node_id = "node-n";
+    role.assignment->subject_revoked = false;
+    role.assignment->in_effect = true;
+    role.assignment->editable = false;
+    role.assignment->owned_by =
+        rbac::role::Vault::AssignmentInfo::Owner{.peer_id = 2, .node_id = "node-c", .name = "core"};
+
+    const nlohmann::json written = role;
+    const rbac::role::Vault read(written);
+    EXPECT_EQ(nlohmann::json(read), written);
+    EXPECT_EQ(read.toFlagsString(), role.toFlagsString());
+    EXPECT_EQ(nlohmann::json(written.get<rbac::role::Vault>()), written);
+
+    const auto many = rbac::role::vault_roles_from_json(nlohmann::json::array({written, written}));
+    ASSERT_EQ(many.size(), 2u);
+    EXPECT_EQ(nlohmann::json(many[1]), written);
+}
+
+TEST(RolePermissions, VaultGlobalsJsonRoundTrips) {
+    using rbac::permission::admin::VaultGlobals;
+    auto globals = VaultGlobals::Operator(5);
+    globals.admin.template_role_id = 11;
+    globals.admin.enforce_template = true;
+
+    const nlohmann::json written = globals;
+    const auto read = written.get<VaultGlobals>();
+    EXPECT_EQ(nlohmann::json(read), written);
+    EXPECT_EQ(read.self.toFlagsString(), globals.self.toFlagsString());
+    EXPECT_EQ(read.admin.toFlagsString(), globals.admin.toFlagsString());
+    EXPECT_EQ(read.user.toFlagsString(), globals.user.toFlagsString());
+    EXPECT_EQ(read.admin.scope, rbac::role::vault::Global::Scope::Admin);
+    EXPECT_EQ(read.admin.template_role_id, std::optional<uint32_t>{11});
+    EXPECT_TRUE(read.admin.enforce_template);
+    EXPECT_EQ(read.user.template_role_id, std::nullopt);
 }
 
 // The CLI accepts exactly the flags `vh permission` documents (getFlags()); each must map to one permission, and the
@@ -128,6 +195,21 @@ TEST(RolePermissions, TimestampCodecMatchesTheDatabaseEncoding) {
         EXPECT_ANY_THROW((void)db::encoding::parsePostgresTimestamp(bad)) << bad;
     }
     EXPECT_EQ(rbac::formatTimestamp(std::time_t{0}), "1970-01-01T00:00:00Z");
+}
+
+// formatTimestamp must not use std::gmtime: its result is one buffer shared by every caller, so a concurrent call (any
+// thread's gmtime or localtime) can change the time being printed. Holding that buffer across a call shows it.
+TEST(RolePermissions, TimestampFormattingLeavesTheSharedGmtimeBufferAlone) {
+    const std::time_t held = 86400;  // 1970-01-02
+    const std::tm* shared = std::gmtime(&held);
+    ASSERT_NE(shared, nullptr);
+    const std::tm before = *shared;
+
+    EXPECT_EQ(rbac::formatTimestamp(std::time_t{1767323045}), "2026-01-02T03:04:05Z");
+
+    EXPECT_EQ(shared->tm_year, before.tm_year);
+    EXPECT_EQ(shared->tm_yday, before.tm_yday);
+    EXPECT_EQ(shared->tm_hour, before.tm_hour);
 }
 
 }

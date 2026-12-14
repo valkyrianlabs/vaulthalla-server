@@ -1,6 +1,7 @@
 #include "protocols/ws/handler/Groups.hpp"
 #include "protocols/ws/Session.hpp"
 #include "identities/Group.hpp"
+#include "identities/Manager.hpp"
 #include "ops/Groups.hpp"
 
 #include <nlohmann/json.hpp>
@@ -10,6 +11,20 @@ using namespace vh::protocols::ws::handler;
 namespace {
 
 namespace group_ops = vh::ops::groups;
+
+// A group as the console reads it: with its current members.
+json groupJson(const std::shared_ptr<vh::identities::Group>& g) {
+    if (!g) return nullptr;
+    const auto members = vh::identities::manager().members(g->id);
+    return vh::identities::to_json(*g, &members);
+}
+
+json groupsJson(const std::vector<std::shared_ptr<vh::identities::Group>>& groups) {
+    auto j = json::array();
+    for (const auto& group : groups)
+        if (group) j.push_back(groupJson(group));
+    return j;
+}
 
 std::optional<std::string> groupPayloadString(const json& payload, const char* key) {
     if (!payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
@@ -35,7 +50,7 @@ group_ops::UserRef memberUserRef(const json& payload) {
 }
 
 json membershipResponse(const group_ops::GroupPtr& group, const json& payload) {
-    json out{{"group", vh::identities::to_json(group)}, {"group_id", group->id}};
+    json out{{"group", groupJson(group)}, {"group_id", group->id}};
     // Echo whichever member keys the caller used, so legacy {groupId, memberName|userId} clients keep their shape.
     for (const auto* key : {"user_id", "groupId", "userId", "memberName"})
         if (payload.contains(key)) out[key] = payload.at(key);
@@ -50,7 +65,7 @@ json Groups::add(const json& payload, const std::shared_ptr<Session>& session) {
         .description = payload.value("description", ""),
         .linux_gid = groupPayloadUInt(payload, "linux_gid")
     });
-    return {{"name", group->name()}, {"group", vh::identities::to_json(group)}};
+    return {{"name", group->name()}, {"group", groupJson(group)}};
 }
 
 json Groups::remove(const json& payload, const std::shared_ptr<Session>& session) {
@@ -69,15 +84,15 @@ json Groups::removeMember(const json& payload, const std::shared_ptr<Session>& s
 }
 
 json Groups::list(const std::shared_ptr<Session>& session) {
-    return {{"groups", vh::identities::to_json(group_ops::list(session->user))}};
+    return {{"groups", groupsJson(group_ops::list(session->user))}};
 }
 
 json Groups::get(const json& payload, const std::shared_ptr<Session>& session) {
-    return {{"group", vh::identities::to_json(group_ops::get(session->user, payload.at("id").get<unsigned int>()))}};
+    return {{"group", groupJson(group_ops::get(session->user, payload.at("id").get<unsigned int>()))}};
 }
 
 json Groups::getByName(const json& payload, const std::shared_ptr<Session>& session) {
-    return {{"group", vh::identities::to_json(group_ops::get(session->user, payload.at("name").get<std::string>()))}};
+    return {{"group", groupJson(group_ops::get(session->user, payload.at("name").get<std::string>()))}};
 }
 
 json Groups::update(const json& payload, const std::shared_ptr<Session>& session) {
@@ -87,9 +102,9 @@ json Groups::update(const json& payload, const std::shared_ptr<Session>& session
         .description = groupPayloadString(payload, "description"),
         .linux_gid = groupPayloadUInt(payload, "linux_gid")
     });
-    return {{"id", group->id}, {"name", group->name()}, {"group", vh::identities::to_json(group)}};
+    return {{"id", group->id}, {"name", group->name()}, {"group", groupJson(group)}};
 }
 
 json Groups::listByUser(const json& payload, const std::shared_ptr<Session>& session) {
-    return {{"groups", vh::identities::to_json(group_ops::listForUser(session->user, payload.at("user_id").get<unsigned int>()))}};
+    return {{"groups", groupsJson(group_ops::listForUser(session->user, payload.at("user_id").get<unsigned int>()))}};
 }

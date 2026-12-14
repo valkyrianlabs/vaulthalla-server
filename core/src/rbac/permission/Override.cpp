@@ -1,4 +1,5 @@
 #include "rbac/permission/Override.hpp"
+#include "rbac/fs/glob/Tokenizer.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -18,14 +19,7 @@ namespace {
     }
 }
 
-Override::Override(const nlohmann::json &j)
-    : id(j.value("id", 0u)),
-      assignment_id(j.value("assignment_id", 0u)),
-      permission(j.at("permission").get<Permission>()),
-      effect(overrideOptFromString(j.value("effect", std::string("allow")))),
-      enabled(j.value("enabled", true)),
-      pattern(j.value("glob_path", std::string())) {
-}
+Override::Override(const nlohmann::json &j) { from_json(j, *this); }
 
 std::string vh::rbac::permission::to_string(const OverrideOpt &opt) {
     switch (opt) {
@@ -65,7 +59,9 @@ void vh::rbac::permission::from_json(const nlohmann::json &j, Override &po) {
     po.effect = overrideOptFromString(j.value("effect", std::string("allow")));
     po.assignment_id = j.value("assignment_id", 0u);
     po.enabled = j.value("enabled", true);
-    po.pattern = fs::glob::model::Pattern(j.value("glob_path", std::string()));
+    // Tokenized like every other override (db::query::rbac::overrideFromRow): a pattern kept as text alone matches
+    // nothing yet reads as a traversal corridor through "/". An invalid or missing glob is an error.
+    po.pattern = fs::glob::Tokenizer::parse(j.at("glob_path").get<std::string>());
 }
 
 std::vector<Override> vh::rbac::permission::permissionOverridesFromJson(const nlohmann::json &j) {

@@ -2,6 +2,7 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/identityTables.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "identities/User.hpp"
 #include "ops/Mfa.hpp"
@@ -120,7 +121,7 @@ CommandResult userInfo(const CommandCall& call) {
 
 CommandResult listUsers(const CommandCall& call) {
     return runOp("user list", [&] { return ops::users::list(call.user, parseListQuery(call)); },
-                 [](const std::vector<ops::users::UserPtr>& users) { return identities::to_string(users); });
+                 [](const std::vector<ops::users::UserPtr>& users) { return userTable(users); });
 }
 
 // ---- vh user mfa (#360; ops/Mfa.hpp) -------------------------------------------------------------------------------

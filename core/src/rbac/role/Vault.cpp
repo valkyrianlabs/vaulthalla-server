@@ -3,24 +3,22 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <iterator>
+#include <limits>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 
 namespace vh::rbac::role {
+    // The permission bits come from the {qualified, value} snapshot in "permissions" (what to_json writes), never from
+    // a {roles, sync, filesystem} object: reading one made every role written by to_json unreadable.
     Vault::Vault(const nlohmann::json &j)
         : Meta(j),
-          Base(j),
+          Base(),
           assignment(std::nullopt) {
-        if (j.contains("assignment") && !j["assignment"].is_null()) {
-            assignment = AssignmentInfo();
-            if (j["assignment"].contains("subject_id") && !j["assignment"]["subject_id"].is_null())
-                assignment->subject_id = j["assignment"]["subject_id"].get<uint32_t>();
-            if (j["assignment"].contains("vault_id") && !j["assignment"]["vault_id"].is_null())
-                assignment->vault_id = j["assignment"]["vault_id"].get<uint32_t>();
-            if (j["assignment"].contains("subject_type") && !j["assignment"]["subject_type"].is_null())
-                assignment->subject_type = j["assignment"]["subject_type"].get<std::string>();
-        }
+        if (j.contains("assignment") && !j["assignment"].is_null()) assignment = j["assignment"].get<AssignmentInfo>();
 
         if (!j.contains("permissions") || !j["permissions"].is_array()) return;
 
@@ -38,15 +36,7 @@ namespace vh::rbac::role {
     void Vault::updateFromJson(const nlohmann::json &j) {
         Meta::updateFromJson(j);
 
-        if (j.contains("assignment") && !j["assignment"].is_null()) {
-            assignment = AssignmentInfo();
-            if (j["assignment"].contains("subject_id") && !j["assignment"]["subject_id"].is_null())
-                assignment->subject_id = j["assignment"]["subject_id"].get<uint32_t>();
-            if (j["assignment"].contains("vault_id") && !j["assignment"]["vault_id"].is_null())
-                assignment->vault_id = j["assignment"]["vault_id"].get<uint32_t>();
-            if (j["assignment"].contains("subject_type") && !j["assignment"]["subject_type"].is_null())
-                assignment->subject_type = j["assignment"]["subject_type"].get<std::string>();
-        }
+        if (j.contains("assignment") && !j["assignment"].is_null()) assignment = j["assignment"].get<AssignmentInfo>();
 
         if (!j.contains("permissions") || !j["permissions"].is_array()) return;
 
@@ -147,11 +137,41 @@ namespace vh::rbac::role {
                              {"name", r.owned_by->name}};
     }
 
+    namespace {
+        // to_json writes the ids as decimal strings; numbers are read as well.
+        uint32_t assignmentIdFromJson(const nlohmann::json &v) {
+            if (!v.is_string()) return v.get<uint32_t>();
+            const auto text = v.get<std::string>();
+            if (text.empty() || !std::ranges::all_of(text, [](const unsigned char c) { return std::isdigit(c) != 0; }))
+                throw std::invalid_argument("invalid assignment id: " + text);
+            const auto n = std::stoull(text);
+            if (n > std::numeric_limits<uint32_t>::max()) throw std::invalid_argument("invalid assignment id: " + text);
+            return static_cast<uint32_t>(n);
+        }
+
+        template<typename T>
+        void readOptionalField(const nlohmann::json &j, const char *key, std::optional<T> &out) {
+            if (j.contains(key) && !j[key].is_null()) out = j[key].get<T>();
+        }
+    }
+
     void from_json(const nlohmann::json &j, Vault::AssignmentInfo &r) {
-        if (j.contains("subject_id") && !j["subject_id"].is_null()) r.subject_id = j["subject_id"].get<uint32_t>();
-        if (j.contains("vault_id") && !j["vault_id"].is_null()) r.vault_id = j["vault_id"].get<uint32_t>();
+        if (j.contains("subject_id") && !j["subject_id"].is_null())
+            r.subject_id = assignmentIdFromJson(j["subject_id"]);
+        if (j.contains("vault_id") && !j["vault_id"].is_null()) r.vault_id = assignmentIdFromJson(j["vault_id"]);
         if (j.contains("subject_type") && !j["subject_type"].is_null())
             r.subject_type = j["subject_type"].get<std::string>();
+        readOptionalField(j, "subject_name", r.subject_name);
+        readOptionalField(j, "subject_node_id", r.subject_node_id);
+        readOptionalField(j, "subject_revoked", r.subject_revoked);
+        readOptionalField(j, "in_effect", r.in_effect);
+        readOptionalField(j, "editable", r.editable);
+        if (j.contains("owned_by") && !j["owned_by"].is_null()) {
+            const auto &o = j["owned_by"];
+            r.owned_by = Vault::AssignmentInfo::Owner{.peer_id = o.at("peer_id").get<uint32_t>(),
+                                                      .node_id = o.at("node_id").get<std::string>(),
+                                                      .name = o.at("name").get<std::string>()};
+        }
     }
 
     void to_json(nlohmann::json &j, const std::vector<Vault> &roles) {

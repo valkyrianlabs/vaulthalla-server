@@ -12,7 +12,9 @@
 #include "rbac/role/Vault.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -296,6 +298,53 @@ TEST(FsPolicyDecision, TheVaultScopeRule) {
     EXPECT_EQ(&rbac::resolver::inScope(VaultScope::Self, globals), &globals.self);
     EXPECT_EQ(&rbac::resolver::inScope(VaultScope::Admin, globals), &globals.admin);
     EXPECT_EQ(&rbac::resolver::inScope(VaultScope::User, globals), &globals.user);
+}
+
+// An override read from JSON is the override the database decoder builds: its glob is tokenized (kept as text alone, it
+// matched nothing yet opened Lookup traversal through "/"), and an invalid or missing glob is refused.
+TEST(FsPolicyDecision, AnOverrideReadFromJsonIsTheOverrideBuiltFromItsGlob) {
+    const nlohmann::json j = {
+        {"id", 9}, {"assignment_id", 4}, {"effect", "allow"}, {"enabled", true}, {"glob_path", "/docs/secret/*.txt"},
+        {"permission", {{"id", 12}, {"bit_position", 1}, {"name", "vault.fs.files.download"},
+                        {"description", "download"}, {"created_at", "2026-01-02 03:04:05+00"},
+                        {"updated_at", "2026-01-02 03:04:05+00"}}},
+    };
+    const rbac::permission::Override read(j);
+    const auto built = allow("vault.fs.files.download", "/docs/secret/*.txt");
+
+    EXPECT_EQ(read.glob_path(), built.glob_path());
+    ASSERT_EQ(read.pattern.tokens.size(), built.pattern.tokens.size());
+    for (std::size_t i = 0; i < built.pattern.tokens.size(); ++i) {
+        EXPECT_EQ(read.pattern.tokens[i].type, built.pattern.tokens[i].type) << i;
+        EXPECT_EQ(read.pattern.tokens[i].value, built.pattern.tokens[i].value) << i;
+    }
+    rbac::permission::Override assigned;
+    rbac::permission::from_json(j, assigned);
+    EXPECT_EQ(assigned.pattern.tokens.size(), built.pattern.tokens.size());
+
+    auto fromJson = denyAll();
+    fromJson.overrides.push_back(read);
+    auto fromGlob = denyAll();
+    fromGlob.overrides.push_back(built);
+    for (const auto& request : {folder(Action::Lookup, "/"), folder(Action::Lookup, "/docs"),
+                                folder(Action::Lookup, "/other"), file(Action::Read, "/docs/secret/a.txt"),
+                                file(Action::Read, "/docs/a.txt")}) {
+        const auto a = Evaluator::evaluate(fromJson, request);
+        const auto b = Evaluator::evaluate(fromGlob, request);
+        EXPECT_EQ(a.allowed, b.allowed) << request.vaultPath;
+        EXPECT_EQ(a.reason, b.reason) << request.vaultPath;
+    }
+    EXPECT_TRUE(Evaluator::evaluate(fromJson, file(Action::Read, "/docs/secret/a.txt")).allowed);
+    EXPECT_FALSE(Evaluator::evaluate(fromJson, folder(Action::Lookup, "/other")).allowed);
+
+    for (const auto& bad : {nlohmann::json("docs/*.txt"), nlohmann::json("/a/***"), nlohmann::json("")}) {
+        auto invalid = j;
+        invalid["glob_path"] = bad;
+        EXPECT_ANY_THROW((void)rbac::permission::Override(invalid)) << bad.dump();
+    }
+    auto missing = j;
+    missing.erase("glob_path");
+    EXPECT_ANY_THROW((void)rbac::permission::Override(missing));
 }
 
 // Reasons are logged, put in share and S3 refusals and compared by operators: their spelling is part of the surface.

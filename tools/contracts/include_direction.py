@@ -55,6 +55,18 @@ class Contract:
     deny: tuple[str, ...] = ()
 
 
+# The rbac-rules tree. The identity models may include its headers.
+RBAC_RULES: tuple[str, ...] = (
+    "include/rbac/permission/", "src/rbac/permission/",
+    "include/rbac/role/", "src/rbac/role/",
+    "include/rbac/fs/glob/", "src/rbac/fs/glob/",
+    "include/rbac/fs/policy/", "src/rbac/fs/policy/",
+    "include/rbac/resolver/permission/", "include/rbac/resolver/Permission.hpp",
+    "include/rbac/resolver/VaultScope.hpp",
+    "include/rbac/Fwd.hpp",
+    "include/rbac/Timestamp.hpp", "src/rbac/Timestamp.cpp",
+)
+
 CONTRACTS: tuple[Contract, ...] = (
     Contract(
         name="rbac-rules",
@@ -62,18 +74,26 @@ CONTRACTS: tuple[Contract, ...] = (
             "and the filesystem path decision), to be lifted into a library that hosts other than the daemon load "
             "their roles into: no database, protocol, filesystem, vault, identity, runtime or logging code, no file, "
             "process or thread access",
-        tree=(
-            "include/rbac/permission/", "src/rbac/permission/",
-            "include/rbac/role/", "src/rbac/role/",
-            "include/rbac/fs/glob/", "src/rbac/fs/glob/",
-            "include/rbac/fs/policy/", "src/rbac/fs/policy/",
-            "include/rbac/resolver/permission/", "include/rbac/resolver/Permission.hpp",
-            "include/rbac/resolver/VaultScope.hpp",
-            "include/rbac/Fwd.hpp",
-            "include/rbac/Timestamp.hpp", "src/rbac/Timestamp.cpp",
-        ),
+        tree=RBAC_RULES,
         system=(STD, "nlohmann/", "fmt/"),
         deny=("fstream", "cstdio", "cstdlib", "csignal", "thread", "future", "stop_token", "iostream"),
+    ),
+    Contract(
+        name="identity-models",
+        why="the user and group models (one canonical object per account or group publishing immutable states, the "
+            "authorization view, their JSON and text forms), to be lifted with the RBAC rules into the library its "
+            "hosts link: no database, protocol, runtime, logging or identity-manager code. Rows are decoded by "
+            "db/query/identities/Rows.hpp, the CLI tables are protocols/shell/util/identityTables.hpp, and the "
+            "member lookups of a group's views are their callers'. The one header outside the rules set is "
+            "concurrency/AtomicSharedPtr.hpp (standard library only: std::atomic<std::shared_ptr> where the library "
+            "has it, a spinlock stand-in on libc++), which holds each model's current state",
+        tree=(
+            "include/identities/Fwd.hpp",
+            "include/identities/User.hpp", "src/identities/User.cpp",
+            "include/identities/Group.hpp", "src/identities/Group.cpp",
+        ),
+        also=tuple(p for p in RBAC_RULES if p.startswith("include/")) + ("include/concurrency/AtomicSharedPtr.hpp",),
+        system=(STD, "nlohmann/", "fmt/"),
     ),
     Contract(
         name="preview-contract",
