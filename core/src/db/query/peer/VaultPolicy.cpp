@@ -1,4 +1,5 @@
 #include "db/query/peer/VaultPolicy.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
 #include "rbac/role/Vault.hpp"
@@ -19,7 +20,7 @@ std::shared_ptr<vh::rbac::role::Vault> peerVaultRoleById(pqxx::work& txn, const 
     if (!id) return nullptr;
     const auto res = txn.exec(pqxx::prepped{"vault_role_get_by_id"}, pqxx::params{*id});
     if (res.empty()) return nullptr;
-    return std::make_shared<vh::rbac::role::Vault>(res.one_row_ref());
+    return std::make_shared<vh::rbac::role::Vault>(vh::db::query::rbac::vaultRoleFromRow(res.one_row_ref()));
 }
 
 }
@@ -79,7 +80,9 @@ PeerStanding VaultPolicy::standing(const uint32_t peerId, const uint32_t vaultId
         if (!row["assignment_id"].is_null()) {
             const auto a = txn.exec(pqxx::prepped{"vault_role_assignment_get_by_id"},
                                     pqxx::params{row["assignment_id"].as<uint32_t>()});
-            if (!a.empty()) out.vault_role = std::make_shared<vh::rbac::role::Vault>(a.one_row_ref());
+            if (!a.empty())
+                out.vault_role =
+                    std::make_shared<vh::rbac::role::Vault>(vh::db::query::rbac::vaultRoleFromRow(a.one_row_ref()));
         }
         out.link_default = peerVaultRoleById(txn, peerOptionalId(row, "default_role_id"));
         return out;
@@ -249,7 +252,8 @@ std::vector<BorrowedAssignment> VaultPolicy::borrowedAssignments() {
             BorrowedAssignment grant{.vault_id = row["vault_id"].as<uint32_t>(), .peer_id = row["peer_id"].as<uint32_t>(),
                                      .account_id = row["account_id"].as<uint32_t>(),
                                      .account_created = row["account_created"].as<int64_t>()};
-            if (!row["id"].is_null()) grant.role = std::make_shared<vh::rbac::role::Vault>(row);
+            if (!row["id"].is_null())
+                grant.role = std::make_shared<vh::rbac::role::Vault>(vh::db::query::rbac::vaultRoleFromRow(row));
             out.push_back(std::move(grant));
         }
         return out;

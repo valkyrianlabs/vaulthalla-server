@@ -1,4 +1,5 @@
 #include "db/query/rbac/role/Admin.hpp"
+#include "db/query/rbac/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "db/template/Paginate.hpp"
 #include "rbac/role/Admin.hpp"
@@ -108,7 +109,7 @@ AdminRolePtr Admin::get(unsigned int id) {
     return Transactions::exec("role::Admin::get(id)", [&](pqxx::work& txn) -> AdminRolePtr {
         const auto res = txn.exec(pqxx::prepped{"admin_role_get_by_id"}, pqxx::params{id});
         if (res.empty()) return nullptr;
-        return std::make_shared<AdminRole>(res.one_row_ref());
+        return std::make_shared<AdminRole>(vh::db::query::rbac::adminRoleFromRow(res.one_row_ref()));
     });
 }
 
@@ -116,7 +117,7 @@ AdminRolePtr Admin::get(const std::string& name) {
     return Transactions::exec("role::Admin::get(name)", [&](pqxx::work& txn) -> AdminRolePtr {
         const auto res = txn.exec(pqxx::prepped{"admin_role_get_by_name"}, pqxx::params{name});
         if (res.empty()) return nullptr;
-        return std::make_shared<AdminRole>(res.one_row_ref());
+        return std::make_shared<AdminRole>(vh::db::query::rbac::adminRoleFromRow(res.one_row_ref()));
     });
 }
 
@@ -143,7 +144,8 @@ std::vector<AdminRolePtr> Admin::list(model::ListQueryParams&& params) {
         const auto res = txn.exec(pqxx::prepped{"admin_role_list_all"});
 
         roles.reserve(res.size());
-        for (const auto& row : res) roles.emplace_back(std::make_shared<AdminRole>(row));
+        for (const auto& row : res)
+            roles.emplace_back(std::make_shared<AdminRole>(vh::db::query::rbac::adminRoleFromRow(row)));
 
         return template_::paginate(std::move(roles), params);
     });

@@ -3,7 +3,6 @@
 #include <string_view>
 
 #include "rbac/role/Meta.hpp"
-#include "db/Fwd.hpp"
 #include "rbac/permission/admin/all.hpp"
 #include "rbac/permission/Permission.hpp"
 
@@ -33,10 +32,6 @@ namespace vh::rbac::role {
         permission::admin::VaultGlobals vGlobals{};
 
         Admin() = default;
-
-        Admin(pqxx::row_ref row, const pqxx::result &globalVaultRoles);
-
-        explicit Admin(pqxx::row_ref row);
 
         explicit Admin(const nlohmann::json &j);
 

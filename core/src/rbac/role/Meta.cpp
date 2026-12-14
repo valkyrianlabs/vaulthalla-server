@@ -1,40 +1,14 @@
 #include "rbac/role/Meta.hpp"
-#include "db/encoding/timestamp.hpp"
-#include "db/encoding/has.hpp"
+#include "rbac/Timestamp.hpp"
 
-#include <pqxx/row>
 #include <nlohmann/json.hpp>
-#include <ostream>
 
-using namespace vh::db::encoding;
+#include <algorithm>
+#include <iomanip>
+#include <ostream>
+#include <sstream>
 
 namespace vh::rbac::role {
-    BasicMeta::BasicMeta(pqxx::row_ref row) {
-        if (const auto v = try_get<std::string>(row, std::vector<std::string_view>{"role_created_at", "created_at"}))
-            created_at = parsePostgresTimestamp(*v);
-
-        if (const auto v = try_get<std::string>(row, std::vector<std::string_view>{"role_updated_at", "updated_at"}))
-            updated_at = parsePostgresTimestamp(*v);
-
-        if (const auto v = try_get<std::string>(row, std::vector<std::string_view>{"role_assigned_at", "assigned_at"}))
-            assigned_at = parsePostgresTimestamp(*v);
-    }
-
-    Meta::Meta(pqxx::row_ref row)
-        : BasicMeta(row) {
-        if (const auto v = try_get<uint32_t>(row, std::vector<std::string_view>{"vault_role_id", "role_id", "id"}))
-            id = *v;
-
-        if (const auto v = try_get<uint32_t>(row, std::vector<std::string_view>{"role_assignment_id", "assignment_id"}))
-            assignment_id = *v;
-
-        if (const auto v = try_get<std::string>(row, std::vector<std::string_view>{"role_name", "name"}))
-            name = *v;
-
-        if (const auto v = try_get<std::string>(row, std::vector<std::string_view>{"role_description", "description"}))
-            description = *v;
-    }
-
     Meta::Meta(const nlohmann::json &json) { from_json(json, *this); }
 
     void Meta::updateFromJson(const nlohmann::json &j) {
@@ -45,9 +19,9 @@ namespace vh::rbac::role {
     std::string BasicMeta::toString(const uint8_t indent) const {
         const std::string in(indent + 2, ' ');
         std::ostringstream oss;
-        oss << in << "- Created At: " << timestampToString(created_at) << std::endl;
-        oss << in << "- Updated At: " << timestampToString(updated_at) << std::endl;
-        if (assigned_at) oss << in << "- Assigned At: " << timestampToString(*assigned_at) << std::endl;
+        oss << in << "- Created At: " << formatTimestamp(created_at) << std::endl;
+        oss << in << "- Updated At: " << formatTimestamp(updated_at) << std::endl;
+        if (assigned_at) oss << in << "- Assigned At: " << formatTimestamp(*assigned_at) << std::endl;
         return oss.str();
     }
 

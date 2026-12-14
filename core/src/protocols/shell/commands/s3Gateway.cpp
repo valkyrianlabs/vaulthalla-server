@@ -18,6 +18,7 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/overrideTable.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "protocols/ws/handler/S3GatewayJson.hpp"
 #include "rbac/permission/admin/S3Gateway.hpp"
@@ -785,7 +786,7 @@ CommandResult handleCredsRoleOverrideList(const CommandCall& call) {
         nlohmann::json rows = overrides;
         return ok(nlohmann::json{{"credential_id", credential.id}, {"vault_id", vaultId}, {"overrides", rows}}.dump(4) + "\n");
     }
-    return ok(::vh::rbac::permission::to_string(overrides) + "\n");
+    return ok(overrideTable(overrides) + "\n");
 }
 
 CommandResult handleCredsRoleOverrideAdd(const CommandCall& call) {

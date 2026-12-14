@@ -1,8 +1,7 @@
 #pragma once
 
 #include "rbac/role/Meta.hpp"
-#include "db/Fwd.hpp"
-#include "vault/Base.hpp"
+#include "rbac/role/vault/Base.hpp"
 #include "rbac/permission/Permission.hpp"
 
 #include <string>
@@ -41,10 +40,6 @@ namespace vh::rbac::role {
         std::optional<AssignmentInfo> assignment{std::nullopt};
 
         Vault() : Meta(), Base() {}
-
-        explicit Vault(pqxx::row_ref row);
-
-        Vault(pqxx::row_ref row, const pqxx::result &overrides);
 
         explicit Vault(const nlohmann::json &j);
 
@@ -142,9 +137,6 @@ namespace vh::rbac::role {
     void to_json(nlohmann::json &j, const std::vector<std::shared_ptr<Vault> > &roles);
 
     std::vector<Vault> vault_roles_from_json(const nlohmann::json &j);
-
-    std::unordered_map<uint32_t, std::shared_ptr<Vault> > vault_roles_from_pq_result(
-        const pqxx::result &res, const pqxx::result &overrides);
 
     std::string to_string(const Vault &role);
 

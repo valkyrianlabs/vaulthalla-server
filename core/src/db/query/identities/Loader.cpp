@@ -1,4 +1,5 @@
 #include "db/query/identities/Loader.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
 #include "db/encoding/timestamp.hpp"
@@ -245,16 +246,16 @@ IdentitySnapshot Loader::load(const IdentitySelection& sel) {
 
         // Admin role assignments + global vault policies.
         if (!loadedUsers.empty()) {
-            std::unordered_map<uint32_t, std::shared_ptr<rbac::role::Admin>> admins;
+            std::unordered_map<uint32_t, std::shared_ptr<vh::rbac::role::Admin>> admins;
             for (const auto& row : txn.exec(kAdminRoles, pqxx::params{userArray})) {
-                auto role = std::make_shared<rbac::role::Admin>(row);
+                auto role = std::make_shared<vh::rbac::role::Admin>(vh::db::query::rbac::adminRoleFromRow(row));
                 role->user_id = row["user_id"].as<uint32_t>();
                 admins[*role->user_id] = std::move(role);
             }
             for (const auto& row : txn.exec(kGlobalPolicies, pqxx::params{userArray})) {
                 const auto it = admins.find(row["user_id"].as<uint32_t>());
                 if (it == admins.end()) continue;
-                it->second->vGlobals.assign(row);
+                vh::db::query::rbac::assignVaultGlobal(it->second->vGlobals, row);
             }
             for (auto& [uid, role] : admins)
                 if (const auto at = userAt.find(uid); at != userAt.end())
@@ -263,10 +264,10 @@ IdentitySnapshot Loader::load(const IdentitySelection& sel) {
 
         // Vault role assignments (users and groups) and their overrides.
         if (!loadedUsers.empty() || !loadedGroups.empty()) {
-            std::unordered_map<uint32_t, std::shared_ptr<rbac::role::Vault>> byAssignment;
-            std::vector<std::tuple<std::string, uint32_t, uint32_t, std::shared_ptr<rbac::role::Vault>>> assigned;
+            std::unordered_map<uint32_t, std::shared_ptr<vh::rbac::role::Vault>> byAssignment;
+            std::vector<std::tuple<std::string, uint32_t, uint32_t, std::shared_ptr<vh::rbac::role::Vault>>> assigned;
             for (const auto& row : txn.exec(kVaultRoles, pqxx::params{userArray, groupArray})) {
-                auto role = std::make_shared<rbac::role::Vault>(row);
+                auto role = std::make_shared<vh::rbac::role::Vault>(vh::db::query::rbac::vaultRoleFromRow(row));
                 role->assignment_id = row["assignment_id"].as<uint32_t>();
                 byAssignment[role->assignment_id] = role;
                 assigned.emplace_back(row["subject_type"].as<std::string>(), row["subject_id"].as<uint32_t>(),
@@ -278,7 +279,7 @@ IdentitySnapshot Loader::load(const IdentitySelection& sel) {
                 for (const auto& [id, _] : byAssignment) assignmentIds.push_back(id);
                 for (const auto& row : txn.exec(kOverrides, pqxx::params{intArray(false, assignmentIds)}))
                     if (const auto it = byAssignment.find(row["assignment_id"].as<uint32_t>()); it != byAssignment.end())
-                        it->second->fs.overrides.emplace_back(row);
+                        it->second->fs.overrides.push_back(vh::db::query::rbac::overrideFromRow(row));
             }
             for (auto& [type, subject, vaultId, role] : assigned) {
                 if (type == "user") {

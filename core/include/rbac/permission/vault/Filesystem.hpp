@@ -1,14 +1,14 @@
 #pragma once
 
-#include "fs/Directories.hpp"
-#include "fs/Files.hpp"
+#include "rbac/permission/vault/fs/Directories.hpp"
+#include "rbac/permission/vault/fs/Files.hpp"
 #include "rbac/permission/Override.hpp"
 #include "rbac/permission/template/Traits.hpp"
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
+#include <string>
 #include <vector>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::permission {
     namespace vault {
@@ -116,10 +116,6 @@ namespace vh::rbac::permission {
             std::vector<Override> overrides{};
 
             Filesystem() = default;
-
-            explicit Filesystem(pqxx::row_ref row);
-
-            Filesystem(pqxx::row_ref row, const pqxx::result &overrideRes);
 
             [[nodiscard]] std::string toString(uint8_t indent) const;
 

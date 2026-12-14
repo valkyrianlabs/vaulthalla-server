@@ -1,4 +1,5 @@
 #include "db/query/rbac/permission/Override.hpp"
+#include "db/query/rbac/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "db/template/Paginate.hpp"
 #include "rbac/permission/Override.hpp"
@@ -82,7 +83,7 @@ OverridePtr Override::get(unsigned int permOverrideId) {
         );
 
         if (res.empty()) return nullptr;
-        return std::make_shared<OverrideT>(res.one_row_ref());
+        return std::make_shared<OverrideT>(vh::db::query::rbac::overrideFromRow(res.one_row_ref()));
     });
 }
 
@@ -100,7 +101,7 @@ OverridePtr Override::get(const Query &query) {
         );
 
         if (res.empty()) return nullptr;
-        return std::make_shared<OverrideT>(res.one_row_ref());
+        return std::make_shared<OverrideT>(vh::db::query::rbac::overrideFromRow(res.one_row_ref()));
     });
 }
 
@@ -126,7 +127,7 @@ std::vector<OverridePtr> Override::list(unsigned int vaultId, model::ListQueryPa
         overrides.reserve(res.size());
 
         for (const auto &row: res)
-            overrides.emplace_back(std::make_shared<OverrideT>(row));
+            overrides.emplace_back(std::make_shared<OverrideT>(vh::db::query::rbac::overrideFromRow(row)));
 
         return template_::paginate(std::move(overrides), params);
     });
@@ -143,7 +144,7 @@ std::vector<OverridePtr> Override::listAssigned(unsigned int assignmentId, model
         overrides.reserve(res.size());
 
         for (const auto &row: res)
-            overrides.emplace_back(std::make_shared<OverrideT>(row));
+            overrides.emplace_back(std::make_shared<OverrideT>(vh::db::query::rbac::overrideFromRow(row)));
 
         return template_::paginate(std::move(overrides), params);
     });
@@ -161,7 +162,7 @@ std::vector<OverridePtr> Override::listForSubject(const std::string &subjectType
         overrides.reserve(res.size());
 
         for (const auto &row: res)
-            overrides.emplace_back(std::make_shared<OverrideT>(row));
+            overrides.emplace_back(std::make_shared<OverrideT>(vh::db::query::rbac::overrideFromRow(row)));
 
         return template_::paginate(std::move(overrides), params);
     });

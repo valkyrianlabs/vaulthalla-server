@@ -1,4 +1,5 @@
 #include "db/query/rbac/role/Vault.hpp"
+#include "db/query/rbac/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "db/template/Paginate.hpp"
 #include "rbac/role/Vault.hpp"
@@ -94,7 +95,7 @@ namespace vh::db::query::rbac::role {
 
             if (roleRes.empty()) return nullptr;
 
-            return std::make_shared<VaultRole>(roleRes.one_row_ref());
+            return std::make_shared<VaultRole>(vh::db::query::rbac::vaultRoleFromRow(roleRes.one_row_ref()));
         });
     }
 
@@ -107,7 +108,7 @@ namespace vh::db::query::rbac::role {
 
             if (roleRes.empty()) return nullptr;
 
-            return std::make_shared<VaultRole>(roleRes.one_row_ref());
+            return std::make_shared<VaultRole>(vh::db::query::rbac::vaultRoleFromRow(roleRes.one_row_ref()));
         });
     }
 
@@ -143,7 +144,8 @@ namespace vh::db::query::rbac::role {
 
             roles.reserve(roleRes.size());
 
-            for (const auto& row : roleRes) roles.emplace_back(std::make_shared<VaultRole>(row));
+            for (const auto& row : roleRes)
+                roles.emplace_back(std::make_shared<VaultRole>(vh::db::query::rbac::vaultRoleFromRow(row)));
 
             return template_::paginate(std::move(roles), params);
         });

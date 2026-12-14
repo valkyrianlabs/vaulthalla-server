@@ -9,7 +9,6 @@
 #include <cstdint>
 
 #include <nlohmann/json_fwd.hpp>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::permission {
     enum class OverrideOpt {
@@ -30,8 +29,6 @@ namespace vh::rbac::permission {
 
         Override() = default;
 
-        explicit Override(pqxx::row_ref row);
-
         explicit Override(const nlohmann::json &j);
 
         [[nodiscard]] std::string glob_path() const { return pattern.source; }
@@ -41,13 +38,9 @@ namespace vh::rbac::permission {
 
     void from_json(const nlohmann::json &j, Override &po);
 
-    std::vector<Override> permissionOverridesFromPqRes(const pqxx::result &res);
-
     std::vector<Override> permissionOverridesFromJson(const nlohmann::json &j);
 
     void to_json(nlohmann::json &j, const std::vector<Override> &overrides);
 
     std::string to_string(const Override &override);
-
-    std::string to_string(const std::vector<Override> &overrides);
 }

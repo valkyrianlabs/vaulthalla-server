@@ -1,5 +1,6 @@
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/overrideTable.hpp"
 #include "protocols/shell/util/permissionFlags.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/Roles.hpp"
@@ -56,7 +57,7 @@ namespace vh::protocols::shell::commands::vault {
             });
         }, [&](const auto& created) {
             return "Successfully added " + std::to_string(created.size()) + " permission override(s) on vault '" +
-                   vaultName + "'\n" + to_string(created);
+                   vaultName + "'\n" + overrideTable(created);
         });
     }
 
@@ -110,7 +111,7 @@ namespace vh::protocols::shell::commands::vault {
         if (auto err = overrideCliTarget(call, usage, "vault role override list", target, vaultName)) return *err;
 
         return runOp("vault role override list", [&] { return ops::roles::listVaultRoleOverrides(call.user, target); },
-            [](const auto& overrides) { return to_string(overrides); });
+            [](const auto& overrides) { return overrideTable(overrides); });
     }
 
     static bool isVaultRoleOverrideMatch(const std::string& cmd, const std::string_view input) {

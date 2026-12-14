@@ -1,4 +1,5 @@
 #include "db/query/rbac/role/vault/Global.hpp"
+#include "db/query/rbac/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "db/template/Paginate.hpp"
 #include "rbac/role/vault/Global.hpp"
@@ -97,7 +98,7 @@ GlobalVaultRolePtr Global::get(const unsigned int userId, const std::string& sco
         );
 
         if (res.empty()) return nullptr;
-        return std::make_shared<GlobalVaultRole>(res.one_row_ref());
+        return std::make_shared<GlobalVaultRole>(vh::db::query::rbac::globalVaultRoleFromRow(res.one_row_ref()));
     });
 }
 
@@ -124,7 +125,7 @@ std::vector<GlobalVaultRolePtr> Global::listByUser(const unsigned int userId, mo
         roles.reserve(res.size());
 
         for (const auto& row : res)
-            roles.emplace_back(std::make_shared<GlobalVaultRole>(row));
+            roles.emplace_back(std::make_shared<GlobalVaultRole>(vh::db::query::rbac::globalVaultRoleFromRow(row)));
 
         return template_::paginate(std::move(roles), params);
     });
@@ -138,7 +139,7 @@ std::vector<GlobalVaultRolePtr> Global::list(model::ListQueryParams&& params) {
         roles.reserve(res.size());
 
         for (const auto& row : res)
-            roles.emplace_back(std::make_shared<GlobalVaultRole>(row));
+            roles.emplace_back(std::make_shared<GlobalVaultRole>(vh::db::query::rbac::globalVaultRoleFromRow(row)));
 
         return template_::paginate(std::move(roles), params);
     });
