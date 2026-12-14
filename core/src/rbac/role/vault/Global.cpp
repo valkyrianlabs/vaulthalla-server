@@ -10,13 +10,16 @@
 #include <stdexcept>
 
 namespace vh::rbac::role::vault {
+    // Reads what to_json writes: the permission bits from the {qualified, value} snapshot in "permissions" (as
+    // role::Vault and role::Admin do), the scope by name, template_id a number or null.
     Global::Global(const nlohmann::json &j)
         : BasicMeta(), // nothing to instantiate from client
-          Base(j),
+          Base(),
           user_id(j.at("user_id").get<uint32_t>()),
           scope(global_vault_role_scope_from_string(j.at("scope").get<std::string>())),
           enforce_template(j.at("enforce_template").get<bool>()) {
-        if (j.contains("template_id")) template_role_id = j.at("template_id").get<uint32_t>();
+        if (j.contains("template_id") && !j["template_id"].is_null())
+            template_role_id = j.at("template_id").get<uint32_t>();
 
         if (!j.contains("permissions") || !j["permissions"].is_array()) return;
 
@@ -127,10 +130,10 @@ namespace vh::rbac::role::vault {
     void to_json(nlohmann::json &j, const Global &r) {
         j = static_cast<const BasicMeta &>(r);
         j["user_id"] = r.user_id;
-        j["scope"] = r.scope;
-        j["template_id"] = r.template_role_id ? std::to_string(*r.template_role_id) : "None";
-        j["enforce_template"] = r.enforce_template ? "true" : "false";
-        j["permissions"] = static_cast<const Base &>(r);
+        j["scope"] = to_string(r.scope);
+        j["template_id"] = r.template_role_id ? nlohmann::json(*r.template_role_id) : nlohmann::json(nullptr);
+        j["enforce_template"] = r.enforce_template;
+        j["permissions"] = r.toPermissions();
     }
 
     void from_json(const nlohmann::json &j, Global &r) { r = Global(j); }
