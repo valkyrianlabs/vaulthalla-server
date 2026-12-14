@@ -13,6 +13,7 @@
 #include "vault/model/Vault.hpp"
 
 #include <vl/keykit/uid.hpp>
+#include <vl/vaultfmt/opaque/Persistence.hpp>
 #include <vl/vaultfmt/manifest/Objects.hpp>
 #include <vl/vaultfmt/manifest/Publisher.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
@@ -58,10 +59,7 @@ std::optional<ObjectId> uidOf(const std::string& text) { return vl::keykit::from
 }
 
 ObjectId contentId(const std::string_view saltHex) {
-    if (saltHex.size() < 32) throw std::invalid_argument("a VHF1 salt is 32 bytes");
-    ObjectId id{};
-    for (std::size_t i = 0; i < id.size(); ++i) id[i] = static_cast<uint8_t>(std::stoul(std::string(saltHex.substr(i * 2, 2)), nullptr, 16));
-    return id;
+    return vl::vaultfmt::opaque::contentId(saltHex);
 }
 
 // ---- the store
