@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 #include <paths.h>
 #include <vl/keykit/uid.hpp>
+#include <vl/vaultfmt/opaque/Persistence.hpp>
 
 #include <algorithm>
 #include <array>
@@ -453,16 +454,21 @@ void requireFollows(const Record& record, const CommitGeneration& request) {
         throw GenerationRefused(vaultId, request.generation, why, record.head,
                                 headGeneration ? std::optional<std::string>(headGeneration->hash) : std::nullopt);
     };
-    if (!record.head) {
-        // The first generation this node holds: whatever number the owner is at.
-    } else if (request.generation <= *record.head) {
-        const auto stored = Query::generation(vaultId, request.generation);
-        if (!stored) refuse(Reason::Stale);
-        else refuse(stored->hash == request.hash ? Reason::Replay : Reason::Conflict);
-    } else if (request.generation == *record.head + 1) {
-        if (!headGeneration || request.parent_hash != headGeneration->hash) refuse(Reason::Conflict);
-    } else {
-        refuse(Reason::OutOfOrder);
+    const auto held = record.head && request.generation <= *record.head
+                          ? Query::generation(vaultId, request.generation)
+                          : std::nullopt;
+    const auto hashOf = [](const auto& generation) -> std::optional<std::string_view> {
+        if (!generation) return std::nullopt;
+        return generation->hash;
+    };
+    using Decision = vl::vaultfmt::opaque::Decision;
+    switch (vl::vaultfmt::opaque::checkGeneration(record.head, hashOf(headGeneration), request.generation,
+                                                  request.parent_hash, request.hash, hashOf(held))) {
+        case Decision::Accept: break;
+        case Decision::Replay: refuse(Reason::Replay); break;
+        case Decision::Conflict: refuse(Reason::Conflict); break;
+        case Decision::OutOfOrder: refuse(Reason::OutOfOrder); break;
+        case Decision::Stale: refuse(Reason::Stale); break;
     }
 
     for (const auto& id : request.introduces) {
