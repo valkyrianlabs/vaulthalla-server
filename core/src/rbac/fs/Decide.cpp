@@ -155,9 +155,13 @@ Decision decide(const Request &req) {
         if (it != group->roles.vaults.end() && it->second) roles.groups.push_back(&it->second->fs);
     }
 
-    if (const auto *globals = view.vaultGlobals(); globals && target.engine->vault)
-        if (const auto scope = resolver::vaultScope(*user, target.engine->vault->owner_id))
-            roles.global = &resolver::inScope(*scope, *globals).fs;
+    // The first role present decides (VaultRoles), so the global policy is resolved only when no own or group role
+    // is there. Its scope looks the vault's owner up, and on a cold identity index that takes the load mutex and can
+    // read the database (and throw): a decision an own or group role settles stays in memory.
+    if (!roles.own && roles.groups.empty())
+        if (const auto *globals = view.vaultGlobals(); globals && target.engine->vault)
+            if (const auto scope = resolver::vaultScope(*user, target.engine->vault->owner_id))
+                roles.global = &resolver::inScope(*scope, *globals).fs;
 
     return Evaluator::evaluate(roles, request);
 }

@@ -19,8 +19,11 @@
 #include "ops/Groups.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
+#include "ops/Vaults.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
+#include "rbac/fs/Decide.hpp"
+#include "rbac/fs/policy/Decision.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -335,6 +338,56 @@ TEST_F(IdentitiesManagerDbTest, WarmLookupsAndChecksCostNoDatabaseRoundTrip) {
     const auto afterMiss = m.stats().loads;
     for (int i = 0; i < 100; ++i) EXPECT_EQ(m.userByLinuxUid(719999), nullptr);
     EXPECT_EQ(m.stats().loads, afterMiss);
+}
+
+// The vault's owner is looked up only when the global vault policy has to decide (rbac::fs::decide): a decision the
+// account's own vault role or a group's settles never asks for it, so a FUSE or ws check stays in memory even when the
+// owner is not in the index yet (that lookup takes the load mutex, reads the database and can throw).
+TEST_F(IdentitiesManagerDbTest, AnOwnOrGroupRoleDecidesWithoutLookingUpTheVaultOwner) {
+    auto& m = identities::manager();
+    const auto own = makeUser("idm_lazy_own");
+    const auto member = makeUser("idm_lazy_member");
+    const auto bystander = makeUser("idm_lazy_global");
+    const auto group = test::identities::createGroup("idm_lazy_" + tag());
+    test::identities::addMember(group->id, member->id);
+    const auto v = ops::vaults::create(superAdmin, {.name = "idm_lazy_" + tag()})->id;
+    (void)ops::roles::assignVaultRole(superAdmin, {.target = {.vault_id = v, .subject = {.type = "user", .id = own->id}},
+                                                   .role = std::string("reader")});
+    (void)ops::roles::assignVaultRole(superAdmin, {.target = {.vault_id = v, .subject = {.type = "group", .id = group->id}},
+                                                   .role = std::string("reader")});
+
+    // The vault passes to an owner created behind the daemon's back a moment ago: not in the index, so looking it up
+    // is a load.
+    const auto ownerName = "idm_lazy_owner_" + tag();
+    const auto ownerId = db::Transactions::exec("test_identities_manager::owner", [&](pqxx::work& txn) {
+        return txn.exec("INSERT INTO users (name, password_hash) VALUES ($1, 'x') RETURNING id", pqxx::params{ownerName})
+            .one_field().as<uint32_t>();
+    });
+    sql("INSERT INTO admin_role_assignments (user_id, role_id) VALUES ($1, $2)",
+        pqxx::params{ownerId, db::query::rbac::role::Admin::get("unprivileged")->id});
+    sql("UPDATE vault SET owner_id = $1 WHERE id = $2", pqxx::params{ownerId, v});
+    const auto engine = runtime::Deps::get().storageManager->getEngine(v);
+    ASSERT_TRUE(engine && engine->vault);
+    engine->vault->owner_id = ownerId;
+
+    const auto read = [&](const std::shared_ptr<User>& user) {
+        const auto entry = std::make_shared<fs::model::File>();
+        entry->path = "/doc.txt";
+        entry->vault_id = static_cast<int32_t>(v);
+        return rbac::fs::decide({.user = user, .action = FsAction::Read, .vaultId = v, .entry = entry});
+    };
+
+    const auto loads = m.stats().loads;
+    const auto byOwn = read(own);
+    EXPECT_TRUE(byOwn.allowed);
+    EXPECT_EQ(byOwn.reason, rbac::fs::policy::Decision::Reason::AllowedByBasePermissions);
+    const auto byGroup = read(member);
+    EXPECT_TRUE(byGroup.allowed);
+    EXPECT_EQ(m.stats().loads, loads) << "an own or group role decided, yet the vault's owner was loaded";
+
+    // Only the global policy places the vault in a scope, and that looks the owner up (the instrument works).
+    EXPECT_FALSE(read(bystander).allowed);
+    EXPECT_GT(m.stats().loads, loads);
 }
 
 // Readers never see a mix of two publications: one transaction changes a user and its group together, each refresh

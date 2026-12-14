@@ -2161,7 +2161,8 @@ isDirectory})` (the first role present decides; the global one opens no Lookup t
 (`test_fs_policy_decision.cpp`, no database). The daemon side is `rbac::fs::decide(const rbac::fs::Request&)`
 (`rbac/fs/Decide.hpp`): it resolves the storage engine, paths and entry, applies a mirrored vault's grant, and picks
 the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope) before
-calling the evaluator. `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
+calling the evaluator. The global policy is resolved only when no own or group role is present, because placing the
+vault in a scope looks its owner up, which on a cold identity index is a database load (test_identities_manager). `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
 `rbac-rules` and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
 fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner) is
 server-side and may include both. The non-filesystem vault permissions (`resolver::Vault`: sync and role bits, the

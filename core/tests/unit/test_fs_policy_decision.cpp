@@ -33,6 +33,12 @@ rbac::permission::Override allow(const std::string& permission, const std::strin
     return out;
 }
 
+rbac::permission::Override deny(const std::string& permission, const std::string& glob) {
+    auto out = allow(permission, glob);
+    out.effect = rbac::permission::OverrideOpt::DENY;
+    return out;
+}
+
 Evaluator::ResolvedRequest file(const Action action, const std::string& path, const bool exists = true) {
     return {.action = action, .vaultPath = path, .exists = exists, .isDirectory = false};
 }
@@ -93,6 +99,110 @@ TEST(FsPolicyDecision, AnOverrideNamesItselfInTheDecision) {
     EXPECT_EQ(d.reason, Reason::AllowedByOverride);
     EXPECT_EQ(d.matched_override, std::optional<std::string>{"/docs/*.txt"});
     EXPECT_EQ(d.override_effect, std::optional{rbac::permission::OverrideOpt::ALLOW});
+}
+
+TEST(FsPolicyDecision, ADenyOverrideBeatsTheBaseAllow) {
+    auto perms = reader();
+    perms.overrides.push_back(deny("vault.fs.files.download", "/docs/secret.txt"));
+
+    const auto denied = Evaluator::evaluate(perms, file(Action::Read, "/docs/secret.txt"));
+    EXPECT_FALSE(denied.allowed);
+    EXPECT_EQ(denied.reason, Reason::DeniedByOverride);
+    EXPECT_EQ(denied.matched_override, std::optional<std::string>{"/docs/secret.txt"});
+    EXPECT_EQ(denied.override_effect, std::optional{rbac::permission::OverrideOpt::DENY});
+
+    // Elsewhere, and for another permission on the same path, the base still decides.
+    const auto elsewhere = Evaluator::evaluate(perms, file(Action::Read, "/docs/a.txt"));
+    EXPECT_TRUE(elsewhere.allowed);
+    EXPECT_EQ(elsewhere.reason, Reason::AllowedByBasePermissions);
+    EXPECT_FALSE(elsewhere.matched_override.has_value());
+    EXPECT_EQ(Evaluator::evaluate(perms, file(Action::Preview, "/docs/secret.txt")).reason,
+              Reason::AllowedByBasePermissions);
+}
+
+TEST(FsPolicyDecision, TheMoreSpecificOverrideWins) {
+    // Listed both ways round: the pattern's specificity decides, not its position.
+    for (const bool specificFirst : {false, true}) {
+        auto perms = reader();
+        const auto general = deny("vault.fs.files.download", "/docs/**");
+        const auto specific = allow("vault.fs.files.download", "/docs/public/*.txt");
+        perms.overrides = specificFirst ? std::vector{specific, general} : std::vector{general, specific};
+
+        const auto open = Evaluator::evaluate(perms, file(Action::Read, "/docs/public/a.txt"));
+        EXPECT_TRUE(open.allowed) << specificFirst;
+        EXPECT_EQ(open.reason, Reason::AllowedByOverride);
+        EXPECT_EQ(open.matched_override, std::optional<std::string>{"/docs/public/*.txt"});
+
+        const auto closed = Evaluator::evaluate(perms, file(Action::Read, "/docs/b.txt"));
+        EXPECT_FALSE(closed.allowed) << specificFirst;
+        EXPECT_EQ(closed.reason, Reason::DeniedByOverride);
+        EXPECT_EQ(closed.matched_override, std::optional<std::string>{"/docs/**"});
+    }
+}
+
+TEST(FsPolicyDecision, ADisabledOverrideIsIgnored) {
+    auto perms = reader();
+    auto off = deny("vault.fs.files.download", "/docs/a.txt");
+    off.enabled = false;
+    perms.overrides.push_back(off);
+    const auto d = Evaluator::evaluate(perms, file(Action::Read, "/docs/a.txt"));
+    EXPECT_TRUE(d.allowed);
+    EXPECT_EQ(d.reason, Reason::AllowedByBasePermissions);
+    EXPECT_FALSE(d.matched_override.has_value());
+
+    auto closed = denyAll();
+    auto offAllow = allow("vault.fs.files.download", "/docs/a.txt");
+    offAllow.enabled = false;
+    closed.overrides.push_back(offAllow);
+    closed.overrides.push_back([] {
+        auto o = allow("vault.fs.directories.list", "/docs/inner");
+        o.enabled = false;
+        return o;
+    }());
+    EXPECT_EQ(Evaluator::evaluate(closed, file(Action::Read, "/docs/a.txt")).reason, Reason::DeniedByBasePermissions);
+    // Nor does a disabled allow open a traversal.
+    EXPECT_FALSE(Evaluator::evaluate(closed, folder(Action::Lookup, "/docs")).allowed);
+    EXPECT_FALSE(Evaluator::evaluate(closed, folder(Action::List, "/docs")).allowed);
+}
+
+TEST(FsPolicyDecision, AnOwnRoleDenyOverrideBlocksAGroupThatWouldAllow) {
+    auto own = reader();
+    own.overrides.push_back(deny("vault.fs.files.download", "/docs/a.txt"));
+    const auto group = reader();
+    const Evaluator::VaultRoles roles{.own = &own, .groups = {&group}, .global = &group};
+
+    const auto d = Evaluator::evaluate(roles, file(Action::Read, "/docs/a.txt"));
+    EXPECT_FALSE(d.allowed);
+    EXPECT_EQ(d.reason, Reason::DeniedByOverride);
+    EXPECT_EQ(d.matched_override, std::optional<std::string>{"/docs/a.txt"});
+    EXPECT_TRUE(Evaluator::evaluate(roles, file(Action::Read, "/docs/b.txt")).allowed);
+}
+
+TEST(FsPolicyDecision, AFileLookupFallsBackToRead) {
+    // Download without preview: the file is still seen (#183), through the role's own answer for Read.
+    auto perms = denyAll();
+    perms.overrides.push_back(allow("vault.fs.files.download", "/docs/a.txt"));
+    for (const auto& roles : {Evaluator::VaultRoles{.own = &perms}, Evaluator::VaultRoles{.groups = {&perms}},
+                              Evaluator::VaultRoles{.global = &perms}}) {
+        const auto seen = Evaluator::evaluate(roles, file(Action::Lookup, "/docs/a.txt"));
+        EXPECT_TRUE(seen.allowed);
+        EXPECT_EQ(seen.reason, Reason::AllowedByOverride);
+        EXPECT_EQ(seen.matched_override, std::optional<std::string>{"/docs/a.txt"});
+    }
+
+    // The base download permission falls back the same way.
+    auto downloadOnly = denyAll();
+    downloadOnly.files.grant(rbac::permission::vault::fs::FilePermissions::Download);
+    const auto base = Evaluator::evaluate(Evaluator::VaultRoles{.own = &downloadOnly}, file(Action::Lookup, "/b.txt"));
+    EXPECT_TRUE(base.allowed);
+    EXPECT_EQ(base.reason, Reason::AllowedByBasePermissions);
+
+    // Neither preview nor download: unseen.
+    const auto unseen = Evaluator::evaluate(perms, file(Action::Lookup, "/docs/b.txt"));
+    EXPECT_FALSE(unseen.allowed);
+    EXPECT_EQ(unseen.reason, Reason::DeniedByBasePermissions);
+    // A file that isn't there is refused before any role (no fallback reveals it).
+    EXPECT_EQ(Evaluator::evaluate(perms, file(Action::Lookup, "/docs/a.txt", false)).reason, Reason::MissingEntry);
 }
 
 TEST(FsPolicyDecision, LookupTraversalOpensThroughVaultRolesButNotTheGlobalPolicy) {
