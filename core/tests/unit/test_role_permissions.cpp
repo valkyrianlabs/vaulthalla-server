@@ -10,10 +10,12 @@
 #include "rbac/role/vault/Global.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <set>
 #include <string>
@@ -50,6 +52,28 @@ TEST(RolePermissions, EveryVaultPermissionGrantsAndRevokes) {
 
 TEST(RolePermissions, EveryVaultGlobalPermissionGrantsAndRevokes) {
     expectEveryPermissionRoundTrips(std::make_shared<rbac::role::vault::Global>(), "vault-global");
+}
+
+// The JSON constructor applies a {qualified, value} snapshot through the resolver. It used shared_from_this(), which
+// throws bad_weak_ptr inside a constructor (no owner exists yet), so no global vault policy could be read.
+TEST(RolePermissions, GlobalVaultPolicyReadsAPermissionSnapshot) {
+    using Global = rbac::role::vault::Global;
+    const auto editor = Global::Editor(5, Global::Scope::Admin);
+    nlohmann::json perms = nlohmann::json::array();
+    for (const auto& p : editor.toPermissions()) perms.push_back({{"qualified", p.qualified_name}, {"value", *p.value}});
+
+    // The reader also wants the {roles, sync, filesystem} masks at the top level.
+    nlohmann::json j = static_cast<const rbac::role::vault::Base&>(Global::None(5, Global::Scope::Admin));
+    j["user_id"] = 5;
+    j["scope"] = "admin";
+    j["enforce_template"] = false;
+    j["permissions"] = perms;
+
+    std::optional<Global> read;
+    ASSERT_NO_THROW(read.emplace(j));
+    EXPECT_EQ(read->toFlagsString(), editor.toFlagsString());
+    EXPECT_EQ(read->user_id, 5u);
+    EXPECT_EQ(read->scope, Global::Scope::Admin);
 }
 
 // The CLI accepts exactly the flags `vh permission` documents (getFlags()); each must map to one permission, and the
