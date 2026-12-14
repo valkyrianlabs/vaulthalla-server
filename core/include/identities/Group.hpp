@@ -13,7 +13,6 @@
 #include <nlohmann/json_fwd.hpp>
 #include "identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
-#include "db/Fwd.hpp"
 
 namespace vh::identities {
 
@@ -81,18 +80,13 @@ private:
     const bool detached_;
 };
 
-[[nodiscard]] GroupState groupStateFromRow(pqxx::row_ref row);
-
-// `members` (from identities::Manager::members) is optional: the list views omit it.
+// `members` (from identities::Manager::members) is optional: without it the list is empty.
 nlohmann::json to_json(const Group& g, const std::vector<GroupMember>* members = nullptr);
-nlohmann::json to_json(const std::shared_ptr<Group>& g);
-nlohmann::json to_json(const std::vector<std::shared_ptr<Group>>& groups);
 
 void to_json(nlohmann::json& j, const GroupMember& gm);
 nlohmann::json to_json(const std::vector<GroupMember>& members);
 
-std::string to_string(const std::shared_ptr<Group>& g, const std::vector<GroupMember>* members = nullptr);
-std::string to_string(const std::vector<std::shared_ptr<Group>>& groups);
+std::string to_string(const std::shared_ptr<Group>& g, const std::vector<GroupMember>& members);
 std::string to_string(const GroupMember& gm);
 std::string to_string(const std::vector<GroupMember>& members);
 

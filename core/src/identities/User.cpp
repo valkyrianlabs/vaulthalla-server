@@ -1,83 +1,19 @@
 #include "identities/User.hpp"
 
 #include "identities/Group.hpp"
-#include "identities/Manager.hpp"
+#include "rbac/Timestamp.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/vault/Global.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
 
-#include "db/encoding/has.hpp"
-#include "db/encoding/timestamp.hpp"
-#include "protocols/shell/util/lineHelpers.hpp"
-#include "protocols/shell/Table.hpp"
-
 #include <nlohmann/json.hpp>
-#include <pqxx/row>
-#include <pqxx/result>
 
 #include <stdexcept>
 #include <thread>
 #include <utility>
 
-using namespace vh::protocols::shell;
-using namespace vh::db::encoding;
-using namespace vh::rbac::role;
-
 namespace {
-    template<typename T>
-    std::optional<T> try_as_optional(pqxx::row_ref row, const char *column) {
-        // Check first, never catch: libpqxx marks row[name] [[gnu::pure]], which clang treats as non-throwing,
-        // so a missing column would bypass this catch and terminate.
-        if (!vh::db::encoding::hasColumn(row, column)) return std::nullopt;
-        try {
-            const auto field = row[column];
-            if (field.is_null()) return std::nullopt;
-            return field.as<T>();
-        } catch (...) {
-            return std::nullopt;
-        }
-    }
-
-    std::optional<std::string> try_as_optional_string(pqxx::row_ref row, const char *column) {
-        // Check first, never catch: libpqxx marks row[name] [[gnu::pure]], which clang treats as non-throwing,
-        // so a missing column would bypass this catch and terminate.
-        if (!vh::db::encoding::hasColumn(row, column)) return std::nullopt;
-        try {
-            const auto field = row[column];
-            if (field.is_null()) return std::nullopt;
-            return field.as<std::string>();
-        } catch (...) {
-            return std::nullopt;
-        }
-    }
-
-    std::optional<std::time_t> try_as_optional_timestamp(pqxx::row_ref row, const char *column) {
-        // Check first, never catch: libpqxx marks row[name] [[gnu::pure]], which clang treats as non-throwing,
-        // so a missing column would bypass this catch and terminate.
-        if (!vh::db::encoding::hasColumn(row, column)) return std::nullopt;
-        try {
-            const auto field = row[column];
-            if (field.is_null()) return std::nullopt;
-            return parsePostgresTimestamp(field.as<std::string>());
-        } catch (...) {
-            return std::nullopt;
-        }
-    }
-
-    std::time_t try_as_timestamp_or_now(pqxx::row_ref row, const char *column) {
-        // Check first, never catch: libpqxx marks row[name] [[gnu::pure]], which clang treats as non-throwing,
-        // so a missing column would bypass this catch and terminate.
-        if (!vh::db::encoding::hasColumn(row, column)) return std::time(nullptr);
-        try {
-            const auto field = row[column];
-            if (field.is_null()) return std::time(nullptr);
-            return parsePostgresTimestamp(field.as<std::string>());
-        } catch (...) {
-            return std::time(nullptr);
-        }
-    }
-
     bool superAdminShape(const vh::rbac::role::Admin &role) {
         return role.identities.admins.canDelete()
                && role.vaults.admin.canRemove()
@@ -212,36 +148,6 @@ namespace vh::identities {
 
 #undef VH_ADMIN_PERMS
 
-    UserState stateFromRow(pqxx::row_ref row) {
-        UserState s;
-        s.name = try_as_optional_string(row, "name").value_or("");
-        s.email = try_as_optional_string(row, "email");
-        s.isProtected = try_as_optional<bool>(row, "protected").value_or(false);
-        s.systemOnly = try_as_optional<bool>(row, "system_only").value_or(false);
-
-        s.meta.linux_uid = try_as_optional<uint32_t>(row, "linux_uid");
-        s.meta.created_by = try_as_optional<uint32_t>(row, "created_by");
-
-        // Support either new updated_by or legacy last_modified_by while you transition.
-        s.meta.updated_by = try_as_optional<uint32_t>(row, "updated_by");
-        if (!s.meta.updated_by) s.meta.updated_by = try_as_optional<uint32_t>(row, "last_modified_by");
-
-        s.meta.created_at = try_as_timestamp_or_now(row, "created_at");
-        s.meta.updated_at = try_as_timestamp_or_now(row, "updated_at");
-
-        s.meta.last_login = try_as_optional_timestamp(row, "last_login");
-        s.meta.password_changed_at = try_as_optional_timestamp(row, "password_changed_at");
-        s.meta.deactivated_at = try_as_optional_timestamp(row, "deactivated_at");
-
-        s.meta.is_active = try_as_optional<bool>(row, "is_active").value_or(true);
-
-        s.homeNode = try_as_optional_string(row, "home_node");
-        s.homeId = try_as_optional<uint32_t>(row, "home_id");
-        s.remote = try_as_optional<bool>(row, "remote").value_or(false);
-        if (s.remote) s.homeNodeName = try_as_optional_string(row, "home_node_name");
-        return s;
-    }
-
     namespace {
         void baseJson(nlohmann::json &j, const uint32_t id, const UserState &s) {
             j = {
@@ -250,8 +156,8 @@ namespace vh::identities {
                 {"email", s.email},
                 {"is_protected", s.isProtected},
                 {"system_only", s.systemOnly},
-                {"created_at", timestampToString(s.meta.created_at)},
-                {"updated_at", timestampToString(s.meta.updated_at)},
+                {"created_at", rbac::formatTimestamp(s.meta.created_at)},
+                {"updated_at", rbac::formatTimestamp(s.meta.updated_at)},
                 {"is_active", s.meta.is_active},
                 // Another server's person (a remote account: attribution only, never signs in here) and which server.
                 {"remote", s.remote},
@@ -261,15 +167,15 @@ namespace vh::identities {
             };
 
             j["last_login"] = s.meta.last_login
-                                  ? nlohmann::json(timestampToString(*s.meta.last_login))
+                                  ? nlohmann::json(rbac::formatTimestamp(*s.meta.last_login))
                                   : nlohmann::json(nullptr);
 
             j["password_changed_at"] = s.meta.password_changed_at
-                                           ? nlohmann::json(timestampToString(*s.meta.password_changed_at))
+                                           ? nlohmann::json(rbac::formatTimestamp(*s.meta.password_changed_at))
                                            : nlohmann::json(nullptr);
 
             j["deactivated_at"] = s.meta.deactivated_at
-                                      ? nlohmann::json(timestampToString(*s.meta.deactivated_at))
+                                      ? nlohmann::json(rbac::formatTimestamp(*s.meta.deactivated_at))
                                       : nlohmann::json(nullptr);
 
             if (s.meta.linux_uid) j["linux_uid"] = *s.meta.linux_uid;
@@ -379,13 +285,13 @@ namespace vh::identities {
         if (s->meta.updated_by) out += "Updated By: " + std::to_string(*s->meta.updated_by) + "\n";
         else out += "Updated By: N/A\n";
 
-        out += "Created At: " + timestampToString(s->meta.created_at) + "\n";
-        out += "Updated At: " + timestampToString(s->meta.updated_at) + "\n";
-        out += "Last Login: " + (s->meta.last_login ? timestampToString(*s->meta.last_login) : "Never") + "\n";
+        out += "Created At: " + rbac::formatTimestamp(s->meta.created_at) + "\n";
+        out += "Updated At: " + rbac::formatTimestamp(s->meta.updated_at) + "\n";
+        out += "Last Login: " + (s->meta.last_login ? rbac::formatTimestamp(*s->meta.last_login) : "Never") + "\n";
         out += "Password Changed At: " + (s->meta.password_changed_at
-                                              ? timestampToString(*s->meta.password_changed_at)
+                                              ? rbac::formatTimestamp(*s->meta.password_changed_at)
                                               : "Unknown") + "\n";
-        out += "Deactivated At: " + (s->meta.deactivated_at ? timestampToString(*s->meta.deactivated_at) : "N/A")
+        out += "Deactivated At: " + (s->meta.deactivated_at ? rbac::formatTimestamp(*s->meta.deactivated_at) : "N/A")
                 + "\n";
         out += "Active: " + std::string(s->meta.is_active ? "Yes" : "No") + "\n";
 
@@ -398,36 +304,5 @@ namespace vh::identities {
         out += "Groups: " + std::to_string(s->groups.size()) + "\n";
 
         return out;
-    }
-
-    std::string to_string(const std::vector<std::shared_ptr<User> > &users) {
-        if (users.empty()) return "No users found\n";
-
-        Table tbl({
-                      {"ID", Align::Right, 4, 6, false, false},
-                      {"Name", Align::Left, 4, 32, false, false},
-                      {"Email", Align::Left, 4, 32, false, false},
-                      {"Admin Role", Align::Left, 4, 20, false, false},
-                      {"Created At", Align::Left, 4, 20, false, false},
-                      {"Last Login", Align::Left, 4, 20, false, false},
-                      {"Active", Align::Left, 4, 8, false, false}
-                  }, term_width());
-
-        for (const auto &user: users) {
-            if (!user) continue;
-            const auto s = user->state();
-
-            tbl.add_row({
-                std::to_string(user->id),
-                s->name,
-                s->email.value_or("N/A"),
-                s->roles.admin ? snake_case_to_title(s->roles.admin->name) : "No Role",
-                timestampToString(s->meta.created_at),
-                s->meta.last_login ? timestampToString(*s->meta.last_login) : "Never",
-                s->meta.is_active ? "Yes" : "No"
-            });
-        }
-
-        return "Vaulthalla users:\n" + tbl.render();
     }
 }

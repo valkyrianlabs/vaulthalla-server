@@ -1369,6 +1369,13 @@ SQL). Lookups: `preload()` at startup loads everything; misses go to the databas
 remembered negatively until the next publication. The test schema reset calls `Manager::reset()`. Guard:
 `tools/contracts/test_identity_writes_contract.py` (identity row writers only in Manager.cpp, RBAC writers only
 inside `mutate`), `IdentitiesManagerDbTest`.
+The models themselves (`identities/{Fwd,User,Group}.hpp`, `User.cpp`, `Group.cpp`: states, `authz()`, the
+publication seqlock `detail::publicationSeq` in User.hpp, their JSON and text forms) include only the RBAC rules set's
+headers, `concurrency/AtomicSharedPtr.hpp`, the standard library, nlohmann/json and fmt (contract row `identity-models`,
+below). Their rows are decoded by `db/query/identities/Rows.hpp` (`userStateFromRow`, `groupStateFromRow`), the CLI's
+user and group tables are `protocols/shell/util/identityTables.hpp`, and a group's views with members take them from
+the caller (`to_json(group, &members)`, `to_string(group, members)`; the ws handler and the shell look them up in the
+Manager).
 
 **Remote accounts (server mirror phase 1b, migrations 158/159; `design/peers/identity.md`).** `users` and `groups` have
 `home_node`, `home_id` and `remote`: a remote row names a person or group of a linked server, for attribution only,
@@ -2163,7 +2170,8 @@ isDirectory})` (the first role present decides; the global one opens no Lookup t
 the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope) before
 calling the evaluator. The global policy is resolved only when no own or group role is present, because placing the
 vault in a scope looks its owner up, which on a cold identity index is a database load (test_identities_manager). `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
-`rbac-rules` and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
+`rbac-rules`, `identity-models` (the user and group models: the rules set's headers and `concurrency/AtomicSharedPtr.hpp`
+besides) and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
 fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner) is
 server-side and may include both. The non-filesystem vault permissions (`resolver::Vault`: sync and role bits, the
 globals in scope OR any own/group vault role) are still chosen there, through `VaultResolverTraits`, which names

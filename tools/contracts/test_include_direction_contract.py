@@ -3,7 +3,9 @@
 tools/contracts/include_direction.py holds the table (tree -> what it may include). The rules half of RBAC
 (rbac-rules: permission sets, roles, globs, the permission resolver, the vault scope rule and the filesystem path
 decision) includes only itself, the standard library, nlohmann/json and fmt, so it can be lifted out for hosts that
-load roles from their own store. Rows are decoded on the server side (core/src/db/query/rbac/Rows.cpp), the override
+load roles from their own store. The user and group models (identity-models) include only themselves, those rules
+headers, concurrency/AtomicSharedPtr.hpp, the standard library, nlohmann/json and fmt; their rows are decoded in
+core/src/db/query/identities/Rows.cpp and their CLI tables drawn in core/src/protocols/shell/util/identityTables.cpp. Rows are decoded on the server side (core/src/db/query/rbac/Rows.cpp), the override
 table is drawn by the shell (core/src/protocols/shell/util/overrideTable.cpp), and resolving an account, an entry and
 a vault into a path decision is the daemon's (core/src/rbac/fs/Decide.cpp). The preview contract (preview-contract)
 keeps to itself, the standard library, nlohmann/json and fmt the same way.
@@ -49,6 +51,22 @@ class IncludeDirectionContract(unittest.TestCase):
         # The server side of RBAC is outside it: resolving a request against identities, storage and shares.
         self.assertFalse(any(f.startswith(("include/rbac/resolver/vault/", "src/rbac/fs/Decide", "src/rbac/fs/Share",
                                            "include/rbac/resolver/VaultOwner", "src/rbac/s3/")) for f in files))
+
+    def test_the_identity_models_tree_covers_the_models(self) -> None:
+        models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
+        files = set(inc.check(models).files)
+        self.assertEqual(files, {"include/identities/Fwd.hpp", "include/identities/User.hpp",
+                                 "src/identities/User.cpp", "include/identities/Group.hpp",
+                                 "src/identities/Group.cpp"})
+        # They reach the rules set's headers and the one atomic holder of their state, nothing else of core/.
+        rules = next(c for c in inc.CONTRACTS if c.name == "rbac-rules")
+        for prefix in models.also:
+            self.assertTrue(prefix == "include/concurrency/AtomicSharedPtr.hpp"
+                            or (prefix.startswith("include/") and prefix in rules.tree), prefix)
+        # The host's side stays out: the cache and loader, row decoding, the CLI tables.
+        for host in ("include/identities/Manager.hpp", "src/identities/Manager.cpp",
+                     "include/db/query/identities/Rows.hpp", "include/protocols/shell/util/identityTables.hpp"):
+            self.assertFalse(inc.under(host, models.tree + models.also), host)
 
     def test_the_preview_contract_tree_covers_the_contract(self) -> None:
         preview = next(c for c in inc.CONTRACTS if c.name == "preview-contract")

@@ -20,13 +20,6 @@
 
 namespace vh::identities {
 
-namespace detail {
-// Seqlock over publications. A publication (one Manager refresh, possibly touching several users and groups) makes it
-// odd while it stores new states and even again when done; User::authz() retries while it is odd or moved, so an
-// authorization view never mixes states from two publications.
-inline std::atomic<uint64_t> publicationSeq{0};
-}
-
 // Which identities a change touched. `everyone`: reload all (role template edits, reconciliation gaps).
 struct Touched {
     std::vector<uint32_t> users{};

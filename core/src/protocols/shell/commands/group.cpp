@@ -3,9 +3,11 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/types.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/identityTables.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/Groups.hpp"
 #include "include/identities/Group.hpp"
+#include "identities/Manager.hpp"
 #include "identities/User.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
@@ -15,6 +17,11 @@ using namespace vh;
 using namespace vh::protocols::shell;
 using vh::identities::User;
 using vh::identities::Group;
+
+// A group with its current members, as `group info|create|update` print it.
+static std::string groupInfo(const std::shared_ptr<Group>& group) {
+    return to_string(group, identities::manager().members(group->id));
+}
 
 // CLI syntax only: a numeric positional names a group or user by id, anything else by name.
 static ops::groups::Ref groupCliRef(const std::string& nameOrId) {
@@ -40,7 +47,7 @@ static CommandResult handle_group_create(const CommandCall& call) {
             .description = optVal(call, usage->resolveOptional("description")->option_tokens).value_or(""),
             .linux_gid = groupLinuxGidOption(call, usage)
         });
-    }, [](const auto& group) { return "Successfully created new group:\n" + to_string(group); });
+    }, [](const auto& group) { return "Successfully created new group:\n" + groupInfo(group); });
 }
 
 static CommandResult handle_group_update(const CommandCall& call) {
@@ -54,7 +61,7 @@ static CommandResult handle_group_update(const CommandCall& call) {
             .description = optVal(call, usage->resolveOptional("description")->option_tokens),
             .linux_gid = groupLinuxGidOption(call, usage)
         });
-    }, [](const auto& group) { return "Successfully updated group:\n" + to_string(group); });
+    }, [](const auto& group) { return "Successfully updated group:\n" + groupInfo(group); });
 }
 
 static CommandResult handle_group_delete(const CommandCall& call) {
@@ -72,7 +79,7 @@ static CommandResult handle_group_info(const CommandCall& call) {
     validatePositionals(call, usage);
 
     return runOp("group info", [&] { return ops::groups::get(call.user, groupCliRef(call.positionals[0])); },
-        [](const auto& group) { return to_string(group); });
+        [](const auto& group) { return groupInfo(group); });
 }
 
 static CommandResult handle_group_list(const CommandCall& call) {
@@ -80,7 +87,7 @@ static CommandResult handle_group_list(const CommandCall& call) {
     validatePositionals(call, usage);
 
     return runOp("group list", [&] { return ops::groups::list(call.user, parseListQuery(call)); },
-        [](const auto& groups) { return to_string(groups); });
+        [](const auto& groups) { return groupTable(groups); });
 }
 
 static CommandResult handle_group_add_user(const CommandCall& call) {

@@ -13,7 +13,6 @@
 #include <nlohmann/json_fwd.hpp>
 #include "identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::permission::admin {
     struct Identities;
@@ -46,6 +45,13 @@ namespace vh::rbac::permission::admin {
 }
 
 namespace vh::identities {
+
+    namespace detail {
+        // Seqlock over publications. A publication (one Manager refresh, possibly touching several users and groups)
+        // makes it odd while it stores new states and even again when done; User::authz() retries while it is odd or
+        // moved, so an authorization view never mixes states from two publications.
+        inline std::atomic<uint64_t> publicationSeq{0};
+    }
 
     struct GroupState;
 
@@ -202,8 +208,6 @@ namespace vh::identities {
         const bool detached_;
     };
 
-    [[nodiscard]] UserState stateFromRow(pqxx::row_ref row);
-
     void to_json(nlohmann::json &j, const User &u);
 
     nlohmann::json to_public_json(const std::shared_ptr<User> &u);
@@ -220,6 +224,4 @@ namespace vh::identities {
     nlohmann::json to_json(const std::shared_ptr<User> &user);
 
     std::string to_string(const std::shared_ptr<User> &user);
-
-    std::string to_string(const std::vector<std::shared_ptr<User> > &users);
 }

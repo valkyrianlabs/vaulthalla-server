@@ -1,4 +1,5 @@
 #include "db/query/identities/Loader.hpp"
+#include "db/query/identities/Rows.hpp"
 #include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
@@ -199,7 +200,7 @@ IdentitySnapshot Loader::load(const IdentitySelection& sel) {
             for (const auto& row : res) {
                 UserRecord rec;
                 rec.id = row["id"].as<uint32_t>();
-                rec.state = vh::identities::stateFromRow(row);
+                rec.state = userStateFromRow(row);
                 userAt[rec.id] = snap.users.size();
                 snap.users.push_back(std::move(rec));
             }
@@ -234,7 +235,7 @@ IdentitySnapshot Loader::load(const IdentitySelection& sel) {
             for (const auto& row : res) {
                 GroupRecord rec;
                 rec.id = row["id"].as<uint32_t>();
-                rec.state = vh::identities::groupStateFromRow(row);
+                rec.state = groupStateFromRow(row);
                 groupAt[rec.id] = snap.groups.size();
                 snap.groups.push_back(std::move(rec));
             }
