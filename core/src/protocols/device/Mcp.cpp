@@ -2,7 +2,7 @@
 
 #include "device/Peer.hpp"
 #include "device/ScopeAudit.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Session.hpp"
 
 #include <nlohmann/json.hpp>

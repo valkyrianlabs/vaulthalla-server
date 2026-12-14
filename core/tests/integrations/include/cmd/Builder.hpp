@@ -1,8 +1,8 @@
 #pragma once
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
 #include "updateAliases.hpp"
@@ -63,25 +63,26 @@ protected:
     virtual std::string updateAndResolveVar(const std::shared_ptr<T>& entity, const std::string& field) = 0;
 };
 
-class UserCommandBuilder final : Builder<identities::User> {
+class UserCommandBuilder final : Builder<rbac::identities::User> {
 public:
     UserCommandBuilder(const std::shared_ptr<protocols::shell::UsageManager>& usage,
                                 const std::shared_ptr<cli::Context>& ctx);
 
     ~UserCommandBuilder() override = default;
 
-    std::string create(const std::shared_ptr<identities::User>& entity) override;
+    std::string create(const std::shared_ptr<rbac::identities::User>& entity) override;
 
-    BuiltCommand update(const std::shared_ptr<identities::User>& entity) override;
+    BuiltCommand update(const std::shared_ptr<rbac::identities::User>& entity) override;
 
-    std::string remove(const std::shared_ptr<identities::User>& entity) override;
+    std::string remove(const std::shared_ptr<rbac::identities::User>& entity) override;
 
-    std::string info(const std::shared_ptr<identities::User>& entity) override;
+    std::string info(const std::shared_ptr<rbac::identities::User>& entity) override;
 
     std::string list() override;
 
 protected:
-    std::string updateAndResolveVar(const std::shared_ptr<identities::User>& entity, const std::string& field) override;
+    std::string updateAndResolveVar(const std::shared_ptr<rbac::identities::User>& entity,
+                                    const std::string& field) override;
 
 private:
     UserAliases userAliases_;
@@ -138,29 +139,29 @@ private:
     static std::string chooseVaultType();
 };
 
-class GroupCommandBuilder final : Builder<identities::Group> {
+class GroupCommandBuilder final : Builder<rbac::identities::Group> {
 public:
     GroupCommandBuilder(const std::shared_ptr<protocols::shell::UsageManager>& usage,
                                  const std::shared_ptr<cli::Context>& ctx);
 
     ~GroupCommandBuilder() override = default;
 
-    std::string create(const std::shared_ptr<identities::Group>& entity) override;
+    std::string create(const std::shared_ptr<rbac::identities::Group>& entity) override;
 
-    BuiltCommand update(const std::shared_ptr<identities::Group>& entity) override;
+    BuiltCommand update(const std::shared_ptr<rbac::identities::Group>& entity) override;
 
-    std::string remove(const std::shared_ptr<identities::Group>& entity) override;
+    std::string remove(const std::shared_ptr<rbac::identities::Group>& entity) override;
 
-    std::string info(const std::shared_ptr<identities::Group>& entity) override;
+    std::string info(const std::shared_ptr<rbac::identities::Group>& entity) override;
 
     std::string list() override;
 
-    [[nodiscard]] std::string addUser(const std::shared_ptr<identities::Group>& entity, const std::shared_ptr<identities::User>& user) const;
+    [[nodiscard]] std::string addUser(const std::shared_ptr<rbac::identities::Group>& entity, const std::shared_ptr<rbac::identities::User>& user) const;
 
-    [[nodiscard]] std::string removeUser(const std::shared_ptr<identities::Group>& entity, const std::shared_ptr<identities::User>& user) const;
+    [[nodiscard]] std::string removeUser(const std::shared_ptr<rbac::identities::Group>& entity, const std::shared_ptr<rbac::identities::User>& user) const;
 
 protected:
-    std::string updateAndResolveVar(const std::shared_ptr<identities::Group>& entity, const std::string& field) override;
+    std::string updateAndResolveVar(const std::shared_ptr<rbac::identities::Group>& entity, const std::string& field) override;
 
 private:
     GroupAliases groupAliases_;

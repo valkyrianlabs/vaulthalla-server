@@ -3,7 +3,7 @@
 #include "db/query/device/BackupGrant.hpp"
 #include "device/Device.hpp"
 #include "device/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "ops/Actor.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -78,7 +78,7 @@ enum class Revocation : uint8_t {
 [[nodiscard]] nlohmann::json toJson(const Grant& grant, const std::optional<vh::device::Device>& device);
 
 // Whether `user` may hold a key-backup grant at all: signs in, and is a super admin or holds encryption-key Export.
-[[nodiscard]] bool mayHold(const identities::User& user);
+[[nodiscard]] bool mayHold(const rbac::identities::User& user);
 
 // ---- commands (ws device.backup.grant.*). `self` is the calling device's connection on a paired device's session.
 

@@ -12,7 +12,7 @@
 
 #include "vault/model/Vault.hpp"
 #include "rbac/role/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include "config/Registry.hpp"
 #include "CommandUsage.hpp"
@@ -35,8 +35,8 @@ using namespace vh::protocols::shell;
 using namespace vh::protocols::shell::commands::vault;
 using namespace vh::vault::model;
 using namespace vh::rbac;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::storage;
 using namespace vh::config;
 using namespace vh::crypto;

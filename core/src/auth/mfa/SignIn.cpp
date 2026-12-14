@@ -7,7 +7,7 @@
 #include "auth/mfa/Policy.hpp"
 #include "auth/session/Manager.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/AccountSecurity.hpp"
 #include "ops/Error.hpp"
@@ -47,7 +47,7 @@ std::string signInJoin(const std::vector<std::string>& items, const std::string_
 
 }
 
-std::vector<std::string> methods(const identities::User& user) {
+std::vector<std::string> methods(const rbac::identities::User& user) {
     std::vector<std::string> out;
     if (!policy::allowedPasskeys(user).empty()) out.emplace_back("webauthn");
     if (policy::hasAllowedTotp(user)) out.emplace_back("totp");
@@ -56,7 +56,8 @@ std::vector<std::string> methods(const identities::User& user) {
     return out;
 }
 
-bool beginIfDue(const std::shared_ptr<protocols::ws::Session>& session, const std::shared_ptr<identities::User>& user) {
+bool beginIfDue(const std::shared_ptr<protocols::ws::Session>& session,
+                const std::shared_ptr<rbac::identities::User>& user) {
     if (!session || !user) throw std::invalid_argument("A sign-in needs a session and an account");
     const auto requirement = policy::requirement(*user);
     const bool enrolled = policy::hasAllowedFactor(*user);
@@ -99,8 +100,9 @@ bool beginIfDue(const std::shared_ptr<protocols::ws::Session>& session, const st
     return true;
 }
 
-void complete(const std::shared_ptr<protocols::ws::Session>& session, const std::shared_ptr<identities::User>& user,
-              const session::assurance::Proof& proof, const std::string_view method) {
+void complete(const std::shared_ptr<protocols::ws::Session>& session,
+              const std::shared_ptr<rbac::identities::User>& user, const session::assurance::Proof& proof,
+              const std::string_view method) {
     if (!session || !user) throw std::invalid_argument("A sign-in needs a session and an account");
     if (user->systemOnly() || !user->authorizing()) {
         end(session, "account_unavailable");

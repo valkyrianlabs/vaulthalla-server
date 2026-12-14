@@ -1,7 +1,7 @@
 #include "device/ScopeAudit.hpp"
 
 #include "audit/Trail.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/AuditOrigin.hpp"
 
 #include <nlohmann/json.hpp>
@@ -41,7 +41,7 @@ std::string auditOrigin(const Peer& peer, const std::string_view surface) {
 
 namespace scope_audit {
 
-void refused(const Peer& peer, const std::shared_ptr<identities::User>& user, const std::string_view surface,
+void refused(const Peer& peer, const std::shared_ptr<rbac::identities::User>& user, const std::string_view surface,
              const std::string_view what, const std::optional<std::string_view> effect) {
     namespace d = scope_audit_detail;
     const auto row = peer.deviceRowId.value_or(0);

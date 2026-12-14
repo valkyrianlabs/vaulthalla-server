@@ -12,7 +12,7 @@
 #include "db/query/upstream/Audit.hpp"
 #include "db/query/upstream/Bucket.hpp"
 #include "db/query/vault/Key.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Upstream.hpp"

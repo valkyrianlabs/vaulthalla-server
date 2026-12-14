@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Groups.hpp"
 #include "protocols/ws/Session.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
 #include "ops/Groups.hpp"
 
@@ -13,13 +13,13 @@ namespace {
 namespace group_ops = vh::ops::groups;
 
 // A group as the console reads it: with its current members.
-json groupJson(const std::shared_ptr<vh::identities::Group>& g) {
+json groupJson(const std::shared_ptr<vh::rbac::identities::Group>& g) {
     if (!g) return nullptr;
     const auto members = vh::identities::manager().members(g->id);
-    return vh::identities::to_json(*g, &members);
+    return vh::rbac::identities::to_json(*g, &members);
 }
 
-json groupsJson(const std::vector<std::shared_ptr<vh::identities::Group>>& groups) {
+json groupsJson(const std::vector<std::shared_ptr<vh::rbac::identities::Group>>& groups) {
     auto j = json::array();
     for (const auto& group : groups)
         if (group) j.push_back(groupJson(group));

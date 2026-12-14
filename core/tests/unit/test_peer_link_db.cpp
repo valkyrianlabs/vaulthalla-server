@@ -28,7 +28,7 @@
 #include "device/Pairing.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Mirrors.hpp"
 #include "ops/Peers.hpp"
@@ -72,7 +72,7 @@
 namespace vh::test_peer_link_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using vh::test::device::Client;
 using vh::test::device::ClientIdentity;
 namespace dc = vh::device::crypto;
@@ -1065,11 +1065,11 @@ TEST_F(PeerLinkDbTest, ARefusalSaysWhoMayAndWhoIsAsking) {
         return std::string("(not refused)");
     };
     // The host's root principal as the CLI server maps uid 0 to it (seeded by initdb, which the test database skips).
-    identities::UserState rootState;
+    rbac::identities::UserState rootState;
     rootState.name = "root";
     rootState.systemOnly = true;
     rootState.meta.linux_uid = 0;
-    const auto root = identities::User::detached(0, std::move(rootState));
+    const auto root = rbac::identities::User::detached(0, std::move(rootState));
     auto text = refusal([&] { (void)ops::peers::list(root); });
     EXPECT_NE(text.find("linked servers are managed by super admins; you are signed in as root"), std::string::npos) << text;
     EXPECT_NE(text.find("without sudo"), std::string::npos) << text;

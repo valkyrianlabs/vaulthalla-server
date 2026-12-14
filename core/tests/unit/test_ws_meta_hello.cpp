@@ -7,7 +7,7 @@
 #include "Contract.hpp"
 #include "WsProtocol.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Handler.hpp"
 #include "protocols/ws/Router.hpp"
@@ -41,11 +41,11 @@ std::shared_ptr<Router> daemonRouter() {
     return router;
 }
 
-std::shared_ptr<identities::User> admin(const uint32_t id, const std::string& name) {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> admin(const uint32_t id, const std::string& name) {
+    rbac::identities::UserState state;
     state.name = name;
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    return identities::User::detached(id, std::move(state));
+    return rbac::identities::User::detached(id, std::move(state));
 }
 
 // A paired device's session without a listener (the HTTP-lane principal: same mode, same router rules). Like every

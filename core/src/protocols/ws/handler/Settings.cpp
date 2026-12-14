@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Settings.hpp"
 #include "ops/Error.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Session.hpp"
 #include "config/Registry.hpp"
 #include "config/Config.hpp"

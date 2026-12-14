@@ -2,7 +2,7 @@
 // "invalid" (ops::Invalid through core::describeCurrentError) with the message it always had. DB-free: every case
 // is refused before the handler reaches an op or the database.
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -76,10 +76,10 @@ TEST(WsTypedRefusalsVaults, UnknownApiKeyProviderIsInvalid) {
 
 TEST(WsTypedRefusalsVaults, UnsupportedUserUpdateFieldsAreInvalid) {
     const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "typed_refusal_actor";
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    session->user = identities::User::detached(4244, std::move(state));
+    session->user = rbac::identities::User::detached(4244, std::move(state));
 
     expectInvalid(replyFor([&] { (void)protocols::ws::handler::Auth::updateUser({{"protected", true}}, session); }),
                   "Unsupported field in user update");

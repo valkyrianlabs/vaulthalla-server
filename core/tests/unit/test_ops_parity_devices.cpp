@@ -15,7 +15,7 @@
 #include "device/Pairing.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
 #include "protocols/shell/Router.hpp"
@@ -38,7 +38,7 @@
 namespace vh::test_ops_parity_devices {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace crypto = vh::device::crypto;
 namespace handler = protocols::ws::handler;
 

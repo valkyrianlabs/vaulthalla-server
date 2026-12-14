@@ -8,7 +8,7 @@
 #include "auth/session/Issuer.hpp"
 #include "auth/session/Manager.hpp"
 #include "config/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/http/handler/Archive.hpp"
@@ -408,9 +408,9 @@ TEST_F(HttpSharePreviewTest, SharePreviewDoesNotAcceptHumanRefreshCookie) {
     auto session = std::make_shared<vh::protocols::ws::Session>(std::make_shared<vh::protocols::ws::Router>());
     session->ipAddress = "127.0.0.1";
     session->userAgent = "http-share-preview-test";
-    vh::identities::UserState userState;
+    vh::rbac::identities::UserState userState;
     userState.name = "preview-human";
-    auto user = vh::identities::User::detached(9, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(9, std::move(userState));
 
     std::string humanRefresh;
     try {

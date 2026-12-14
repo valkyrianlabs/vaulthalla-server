@@ -12,7 +12,7 @@
 #include "config/Registry.hpp"
 #include "db/query/device/Device.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"
@@ -244,7 +244,7 @@ bool requireForFirstApprovalKey(const std::string& target) {
     return false;
 }
 
-std::vector<std::string> methods(const identities::User& user, const Family family) {
+std::vector<std::string> methods(const rbac::identities::User& user, const Family family) {
     std::vector<std::string> out;
     // A cooldown family while the cooldown runs is refused anyway (requireNoCooldown); never offer a factor enrolled
     // during the recovery for one.

@@ -9,7 +9,7 @@
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "protocols/s3/CredentialManager.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"

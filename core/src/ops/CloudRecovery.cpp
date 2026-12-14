@@ -11,7 +11,7 @@
 #include "db/query/cloud/RecoveryVault.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/RecoveryRecipients.hpp"
 #include "rbac/permission/admin/keys/Encryption.hpp"
 #include <vl/vaultfmt/manifest/Store.hpp>

@@ -2,7 +2,7 @@
 // that produce them, and the cheap dashboard severity read.
 
 #include "../helpers/db_suite.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -36,18 +36,18 @@ protocols::ws::core::ErrorReply replyFor(const E& error) {
     }
 }
 
-std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<identities::User>& user) {
+std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<rbac::identities::User>& user) {
     auto s = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     s->user = user;
     return s;
 }
 
 // An account whose admin role grants nothing (no DB needed for the gates under test).
-std::shared_ptr<identities::User> powerlessUser() {
-    vh::identities::UserState userState;
+std::shared_ptr<rbac::identities::User> powerlessUser() {
+    vh::rbac::identities::UserState userState;
     userState.name = "console_contract_nobody";
     userState.roles.admin = std::make_shared<rbac::role::Admin>();
-    auto user = vh::identities::User::detached(4242, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(4242, std::move(userState));
     return user;
 }
 

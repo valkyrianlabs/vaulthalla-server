@@ -27,7 +27,7 @@
 #include "db/query/vault/ReadGrants.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/APIKeys.hpp"
 #include "ops/Error.hpp"
 #include "ops/ReadGrants.hpp"
@@ -68,7 +68,7 @@
 namespace vh::test_read_grants_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using namespace test_support::upstream_admin;
 namespace rg = ops::read_grants;
 namespace gw = ops::s3_gateway;

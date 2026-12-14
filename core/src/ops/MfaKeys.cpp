@@ -9,7 +9,7 @@
 #include "crypto/secrets/Manager.hpp"
 #include "db/Transactions.hpp"
 #include "db/encoding/bytea.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
 
 #include <fmt/format.h>

@@ -21,7 +21,7 @@
 #include "fs/model/Symlink.hpp"
 #include "fs/ops/file.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
@@ -51,7 +51,7 @@ namespace vh::test_support::recovery_local {
 
 namespace rq = db::query::recovery;
 namespace local = vh::recovery::local;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 using vh::recovery::ItemAction;
 using vh::recovery::RecoveryId;

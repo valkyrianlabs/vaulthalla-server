@@ -39,7 +39,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "mirror/start/Start.hpp"
@@ -89,7 +89,7 @@
 namespace vh::test_mirror_leave_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 namespace mq = db::query::mirror;
 namespace start = vh::mirror::start;

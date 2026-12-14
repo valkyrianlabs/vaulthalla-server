@@ -12,7 +12,7 @@
 #include "db/query/upstream/Bucket.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "ops/RecoveryJson.hpp"

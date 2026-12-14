@@ -6,7 +6,7 @@
 #include "rbac/permission/admin/Keys.hpp"
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/role/Admin.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <utility>
 
@@ -17,9 +17,9 @@ namespace vh::rbac::resolver {
         static constexpr auto domain = Domain::APIKey;
 
         static const auto& direct(const role::Admin& role) { return role.keys; }
-        static const auto& self(const decltype(std::declval<identities::User>().apiKeysPerms().self)& perms) { return perms; }
-        static const auto& admin(const decltype(std::declval<identities::User>().apiKeysPerms().admin)& perms) { return perms; }
-        static const auto& user(const decltype(std::declval<identities::User>().apiKeysPerms().user)& perms) { return perms; }
+        static const auto& self(const decltype(std::declval<rbac::identities::User>().apiKeysPerms().self)& perms) { return perms; }
+        static const auto& admin(const decltype(std::declval<rbac::identities::User>().apiKeysPerms().admin)& perms) { return perms; }
+        static const auto& user(const decltype(std::declval<rbac::identities::User>().apiKeysPerms().user)& perms) { return perms; }
     };
 
     template <>
@@ -27,18 +27,18 @@ namespace vh::rbac::resolver {
         static constexpr auto domain = Domain::Identity;
 
         static const auto& direct(const role::Admin& role) { return role.identities; }
-        static const auto& group(const decltype(std::declval<identities::User>().identities().groups)& perms) { return perms; }
-        static const auto& admin(const decltype(std::declval<identities::User>().identities().admins)& perms) { return perms; }
-        static const auto& user(const decltype(std::declval<identities::User>().identities().users)& perms) { return perms; }
+        static const auto& group(const decltype(std::declval<rbac::identities::User>().identities().groups)& perms) { return perms; }
+        static const auto& admin(const decltype(std::declval<rbac::identities::User>().identities().admins)& perms) { return perms; }
+        static const auto& user(const decltype(std::declval<rbac::identities::User>().identities().users)& perms) { return perms; }
     };
 
     template <>
     struct AdminResolverTraits<permission::admin::VaultPermissions> {
         static constexpr auto domain = Domain::Vault;
         static const auto& direct(const role::Admin& role) { return role.vaults; }
-        static const auto& self(const decltype(std::declval<identities::User>().vaultsPerms().self)& perms) { return perms; }
-        static const auto& admin(const decltype(std::declval<identities::User>().vaultsPerms().admin)& perms) { return perms; }
-        static const auto& user(const decltype(std::declval<identities::User>().vaultsPerms().user)& perms) { return perms; }
+        static const auto& self(const decltype(std::declval<rbac::identities::User>().vaultsPerms().self)& perms) { return perms; }
+        static const auto& admin(const decltype(std::declval<rbac::identities::User>().vaultsPerms().admin)& perms) { return perms; }
+        static const auto& user(const decltype(std::declval<rbac::identities::User>().vaultsPerms().user)& perms) { return perms; }
     };
 
     template <>

@@ -1,7 +1,7 @@
 #include "protocols/http/handler/Handlers.hpp"
 
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "ops/Conflicts.hpp"

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "rbac/role/Vault.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
 #include "protocols/shell/Router.hpp"
 #include "cli/Context.hpp"

@@ -1,15 +1,15 @@
 #include "protocols/shell/util/identityTables.hpp"
 #include "db/encoding/timestamp.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/shell/Table.hpp"
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "rbac/role/Admin.hpp"
 
 namespace vh::protocols::shell {
 
-std::string userTable(const std::vector<std::shared_ptr<identities::User>>& users) {
+std::string userTable(const std::vector<std::shared_ptr<rbac::identities::User>>& users) {
     using db::encoding::timestampToString;
     if (users.empty()) return "No users found\n";
 
@@ -41,7 +41,7 @@ std::string userTable(const std::vector<std::shared_ptr<identities::User>>& user
     return "Vaulthalla users:\n" + tbl.render();
 }
 
-std::string groupTable(const std::vector<std::shared_ptr<identities::Group>>& groups) {
+std::string groupTable(const std::vector<std::shared_ptr<rbac::identities::Group>>& groups) {
     using db::encoding::timestampToString;
     if (groups.empty()) return "No groups found";
 

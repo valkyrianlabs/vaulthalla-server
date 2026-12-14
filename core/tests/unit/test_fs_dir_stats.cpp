@@ -14,7 +14,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/s3/ObjectStore.hpp"
 #include "runtime/Deps.hpp"

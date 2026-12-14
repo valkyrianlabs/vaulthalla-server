@@ -31,7 +31,7 @@ namespace vh::rbac::resolver::vault {
     template<>
     struct ContextPolicy<permission::vault::FilesystemAction> {
         static bool validate(
-            const std::shared_ptr<identities::User> &actor,
+            const std::shared_ptr<rbac::identities::User> &actor,
             const ResolvedContext &resolved,
             const permission::vault::FilesystemAction action,
             const Context<permission::vault::FilesystemAction> &ctx

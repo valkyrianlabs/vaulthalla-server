@@ -14,7 +14,7 @@
 #include "db/query/identities/User.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Users.hpp"
 #include "protocols/shell/Router.hpp"
@@ -50,7 +50,7 @@ std::string hashOf(const uint32_t userId) {
 
 namespace vh::test_auth_bootstrap {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace bootstrap = auth::bootstrap;
 
 constexpr const char* kRetiredDefault = "vh!adm1n";

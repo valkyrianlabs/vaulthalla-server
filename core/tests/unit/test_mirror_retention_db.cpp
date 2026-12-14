@@ -35,7 +35,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/RetentionRule.hpp"
 #include "mirror/retention/Retention.hpp"
 #include "mirror/start/Start.hpp"

@@ -30,7 +30,7 @@
 #include "fs/model/File.hpp"
 #include "fuse/resolver/Resolved.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/copy/Copy.hpp"
 #include "ops/Error.hpp"

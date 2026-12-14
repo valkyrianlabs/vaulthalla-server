@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 #include "share/Fwd.hpp"
 
@@ -20,7 +20,7 @@ public:
 
     [[nodiscard]] virtual std::shared_ptr<vh::fs::model::File> createFile(
         const vh::share::ResolvedTarget& parent,
-        const std::shared_ptr<vh::identities::User>& user,
+        const std::shared_ptr<vh::rbac::identities::User>& user,
         const std::string& finalVaultPath,
         const std::vector<uint8_t>& bytes
     ) const = 0;

@@ -2,7 +2,7 @@
 
 #include "protocols/s3/CredentialManager.hpp"
 #include "protocols/s3/Error.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <boost/beast/http.hpp>
 #include <vl/sigv4/streaming.hpp>
@@ -18,7 +18,7 @@
 namespace vh::protocols::s3 {
 
 struct AuthContext {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     db::query::s3::GatewayCredential credential;
     uint32_t credential_id{};
     std::string access_key;

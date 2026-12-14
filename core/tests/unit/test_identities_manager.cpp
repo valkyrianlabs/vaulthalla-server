@@ -13,9 +13,9 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Groups.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
@@ -50,10 +50,10 @@
 
 namespace vh::test_identities_manager {
 
-using identities::Group;
-using identities::GroupState;
-using identities::User;
-using identities::UserState;
+using rbac::identities::Group;
+using rbac::identities::GroupState;
+using rbac::identities::User;
+using rbac::identities::UserState;
 using FsAction = rbac::permission::vault::FilesystemAction;
 
 namespace {

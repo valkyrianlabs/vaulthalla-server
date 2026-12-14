@@ -1,13 +1,13 @@
 #include "db/query/identities/Group.hpp"
 #include "db/Transactions.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "db/query/identities/helpers.hpp"
 
 #include <stdexcept>
 
 namespace vh::db::query::identities {
 
-uint32_t Group::createGroup(const vh::identities::GroupState& draft) {
+uint32_t Group::createGroup(const vh::rbac::identities::GroupState& draft) {
     // Remote groups are made by the link's principal stream (a later phase), never by a group write.
     if (draft.remote || draft.homeNode || draft.homeId)
         throw std::runtime_error("remote groups are created only by a linked server's directory");
@@ -23,7 +23,7 @@ uint32_t Group::createGroup(const vh::identities::GroupState& draft) {
     });
 }
 
-void Group::updateGroup(const uint32_t id, const vh::identities::GroupState& next) {
+void Group::updateGroup(const uint32_t id, const vh::rbac::identities::GroupState& next) {
     Transactions::exec("Group::updateGroup", [&](pqxx::work& txn) {
         const auto remote = txn.exec("SELECT remote FROM groups WHERE id = $1", pqxx::params{id});
         if (!remote.empty() && remote.one_field_ref().as<bool>())

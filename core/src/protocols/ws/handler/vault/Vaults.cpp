@@ -2,7 +2,7 @@
 #include "ops/Pricing.hpp"
 #include "vault/model/APIKey.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "sync/model/Policy.hpp"

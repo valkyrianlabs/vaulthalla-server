@@ -12,7 +12,7 @@
 #include "db/query/share/VaultRole.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/fs/Share.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
@@ -294,7 +294,7 @@ public:
 [[nodiscard]] AuthorizationDecision allow() { return {true, "allowed"}; }
 [[nodiscard]] AuthorizationDecision deny(std::string reason) { return {false, std::move(reason)}; }
 
-[[nodiscard]] std::shared_ptr<identities::User> humanUser(const rbac::Actor& actor) {
+[[nodiscard]] std::shared_ptr<rbac::identities::User> humanUser(const rbac::Actor& actor) {
     if (!actor.isHuman() || !actor.canUseHumanPrivileges()) return nullptr;
     return actor.user();
 }
@@ -310,7 +310,7 @@ public:
 }
 
 [[nodiscard]] bool hasFsPermission(
-    const std::shared_ptr<identities::User>& user,
+    const std::shared_ptr<rbac::identities::User>& user,
     const uint32_t vaultId,
     const std::string& path,
     const FilesystemAction action
@@ -326,7 +326,7 @@ public:
 }
 
 [[nodiscard]] bool hasMetadataPermission(
-    const std::shared_ptr<identities::User>& user,
+    const std::shared_ptr<rbac::identities::User>& user,
     const uint32_t vaultId,
     const std::string& path
 ) {

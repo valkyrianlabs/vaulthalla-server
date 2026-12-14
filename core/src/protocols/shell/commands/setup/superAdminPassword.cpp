@@ -1,5 +1,5 @@
 #include "auth/Bootstrap.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Users.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/commands/router.hpp"

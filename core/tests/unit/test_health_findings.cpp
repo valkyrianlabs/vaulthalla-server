@@ -9,7 +9,7 @@
 #include "db/query/health/FindingState.hpp"
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
@@ -236,7 +236,7 @@ protected:
                                                                            rbac::role::Admin::OrgAdmin()));
     }
 
-    static std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<identities::User>& user) {
+    static std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<rbac::identities::User>& user) {
         auto s = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
         s->user = user;
         return s;
@@ -249,7 +249,7 @@ protected:
     }
 
     std::vector<Active> active;
-    std::shared_ptr<identities::User> viewer;
+    std::shared_ptr<rbac::identities::User> viewer;
 };
 
 TEST_F(HealthFindingsDb, AcknowledgeAndSilenceChangeWhatAsksForAPersonAndNeverTheSeverity) {

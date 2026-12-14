@@ -19,7 +19,7 @@
 #include "crypto/util/hash.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/permission/admin/identities/Base.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -56,14 +56,14 @@ bool can(const Actor& actor, const IdPerm perm, const AdminRolePtr& role) {
 
 const char* kindOf(const AdminRolePtr& role) { return roleIsAdminIdentity(role) ? "admin accounts" : "user accounts"; }
 
-std::shared_ptr<identities::User> requireUser(const uint32_t id) {
+std::shared_ptr<rbac::identities::User> requireUser(const uint32_t id) {
     auto user = vh::identities::manager().user(id);
     if (!user) throw NotFound("user not found: " + std::to_string(id));
     return user;
 }
 
 // The account's admin role as a mutable copy (role objects in published states are immutable).
-AdminRolePtr adminRoleOf(const identities::UserState& s) {
+AdminRolePtr adminRoleOf(const rbac::identities::UserState& s) {
     return s.roles.admin ? std::make_shared<rbac::role::Admin>(*s.roles.admin) : nullptr;
 }
 
@@ -93,7 +93,7 @@ void requireAssignable(const Actor& actor, const AdminRolePtr& role) {
 }
 
 // Managing an existing account: its class decides the permission, and an account above the actor is off limits.
-void requireManage(const Actor& actor, const identities::UserState& target, const IdPerm perm,
+void requireManage(const Actor& actor, const rbac::identities::UserState& target, const IdPerm perm,
                    const std::string& verb) {
     if (target.remote) throw Denied("accounts from another server are read-only here");
     if (target.isProtected) throw Denied("protected accounts cannot be " + verb + " here: " + target.name);
@@ -133,7 +133,7 @@ void applyRolePreset(rbac::role::Admin& role, const uint32_t userId) {
 // (ILIKE '%filter%', ORDER BY <column> <direction> with id ascending by default, LIMIT/OFFSET with 100 per page).
 std::vector<UserPtr> listUsersPage(db::model::ListQueryParams params) {
     auto all = vh::identities::manager().users();
-    std::vector<std::pair<UserPtr, std::shared_ptr<const identities::UserState>>> rows;
+    std::vector<std::pair<UserPtr, std::shared_ptr<const rbac::identities::UserState>>> rows;
     rows.reserve(all.size());
     const auto lower = [](std::string v) {
         std::ranges::transform(v, v.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -199,7 +199,7 @@ Created create(const Actor& actor, const Create& req) {
     if (vh::identities::manager().userByName(req.name)) throw Conflict("a user named '" + req.name + "' already exists");
     if (req.linux_uid) requireBindableUid(*req.linux_uid, std::nullopt);
 
-    identities::UserState draft;
+    rbac::identities::UserState draft;
     draft.name = req.name;
     draft.email = req.email && !req.email->empty() ? req.email : std::nullopt;
     draft.meta.is_active = req.is_active;
@@ -282,7 +282,7 @@ UserPtr update(const Actor& actor, const Update& req) {
     // is not.
     if (newRole || active || (!isSelf && (name || email || linuxUid)))
         auth::stepup::require(auth::stepup::Family::IdentityAdmin);
-    (void)vh::identities::manager().updateUser(target->id, [&](identities::UserState& s) {
+    (void)vh::identities::manager().updateUser(target->id, [&](rbac::identities::UserState& s) {
         if (name) s.name = *name;
         if (email) s.email = *email;
         if (active) {
@@ -304,7 +304,7 @@ UserPtr remove(const Actor& actor, const Remove& req) {
     requireManage(actor, *target->state(), IdPerm::Delete, "deleted");
     const auto targetName = target->name();
 
-    std::shared_ptr<identities::User> heir;
+    std::shared_ptr<rbac::identities::User> heir;
     if (req.transfer_to) {
         heir = requireUser(*req.transfer_to);
         if (heir->id == target->id) throw Invalid("vaults can't be transferred to the account being deleted");
@@ -453,7 +453,7 @@ UserPtr requireMfaManager(const Actor& actor, const uint32_t targetId) {
     return target;
 }
 
-bool mayManageMfa(const Actor& actor, const identities::User& target) {
+bool mayManageMfa(const Actor& actor, const rbac::identities::User& target) {
     try {
         (void)requireMfaManager(actor, target.id);
         return true;

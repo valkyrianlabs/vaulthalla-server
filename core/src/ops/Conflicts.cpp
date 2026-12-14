@@ -5,7 +5,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "fs/model/File.hpp"
 #include "preview/FilePlan.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"

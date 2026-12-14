@@ -16,7 +16,7 @@
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "crypto/ScratchFile.hpp"
 #include "log/Redact.hpp"
@@ -136,7 +136,7 @@ std::optional<VaultRef> vaultFor(const CommandCall& call, const std::shared_ptr<
 }
 
 // The user as the daemon knows it now (roles reloaded); null if the account is gone.
-std::shared_ptr<identities::User> currentUser(const CommandCall& call) {
+std::shared_ptr<vh::rbac::identities::User> currentUser(const CommandCall& call) {
     if (!call.user) return nullptr;
     if (call.user->id == 0) return call.user;  // the synthetic users of read-only commands never reach here
     return identities::manager().user(call.user->id);

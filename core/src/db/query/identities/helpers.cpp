@@ -1,7 +1,7 @@
 #include "db/query/identities/helpers.hpp"
 #include "rbac/role/Vault.hpp"
 #include "log/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/role/Admin.hpp"
 
@@ -9,7 +9,7 @@
 
 namespace vh::db::query::identities {
 
-    void upsertUserRoles(pqxx::work &txn, const uint32_t userId, const vh::identities::UserState &state) {
+    void upsertUserRoles(pqxx::work &txn, const uint32_t userId, const vh::rbac::identities::UserState &state) {
         upsertAdminRoleAssignment(txn, userId, state.roles.admin->id);
         upsertGlobalVRoles(txn, state.roles.admin->vGlobals, userId);
         upsertVaultRoles(txn, state.roles.vaults, "user", userId);

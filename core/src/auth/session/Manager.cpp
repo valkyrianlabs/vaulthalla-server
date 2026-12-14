@@ -16,15 +16,15 @@
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
 #include "protocols/ws/Router.hpp"
 
 #include <algorithm>
 
 using namespace vh::protocols::ws;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 namespace vh::auth::session {
 

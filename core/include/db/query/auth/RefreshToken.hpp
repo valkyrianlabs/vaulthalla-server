@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include "auth/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 namespace vh::db::query::auth {
 

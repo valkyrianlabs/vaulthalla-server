@@ -10,7 +10,7 @@
 #include "log/Registry.hpp"
 #include "protocols/shell/SocketIO.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "platform/Fd.hpp"
 #include "platform/LocalAccounts.hpp"
 #include "platform/PeerCredentials.hpp"
@@ -271,12 +271,12 @@ void Server::handleClient(const int cfd) {
             return;
         }
 
-        std::shared_ptr<identities::User> user;
+        std::shared_ptr<rbac::identities::User> user;
         if (cliCommandRunsWithoutUserLookup(cmd)) {
             // Read-only health/version output must not depend on the DB it reports on.
-            identities::UserState synthetic;
+            rbac::identities::UserState synthetic;
             synthetic.name = p.uid == 0 ? "root" : "uid:" + std::to_string(p.uid);
-            user = identities::User::detached(0, std::move(synthetic));
+            user = rbac::identities::User::detached(0, std::move(synthetic));
         } else {
             if (!paths::testMode && p.uid != 0 && p.uid >= vh::platform::accounts::firstHumanUid() && !adminUIDSet_.load()) {
                 std::scoped_lock adminLock(adminInitMutex_);

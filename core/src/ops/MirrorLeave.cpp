@@ -10,7 +10,7 @@
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
@@ -35,8 +35,8 @@ bool leaveDigits(const std::string& s) {
 }
 
 // A sign-in account of this server: never a remote account (another server's person), never a deactivated one.
-std::shared_ptr<identities::User> ownerOf(const Actor& actor, const std::optional<std::string>& ref) {
-    std::shared_ptr<identities::User> user;
+std::shared_ptr<rbac::identities::User> ownerOf(const Actor& actor, const std::optional<std::string>& ref) {
+    std::shared_ptr<rbac::identities::User> user;
     if (!ref || ref->empty()) user = actor;
     else if (leaveDigits(*ref)) user = vh::identities::manager().user(static_cast<uint32_t>(std::strtoul(ref->c_str(), nullptr, 10)));
     else user = vh::identities::manager().userByName(*ref);
@@ -48,8 +48,8 @@ std::shared_ptr<identities::User> ownerOf(const Actor& actor, const std::optiona
 
 }
 
-std::shared_ptr<identities::User> homeOwner(const Actor& actor, const uint32_t currentOwnerId,
-                                            const std::optional<std::string>& named, const bool keepCurrent) {
+std::shared_ptr<rbac::identities::User> homeOwner(const Actor& actor, const uint32_t currentOwnerId,
+                                                  const std::optional<std::string>& named, const bool keepCurrent) {
     if ((!named || named->empty()) && keepCurrent)
         if (const auto current = vh::identities::manager().user(currentOwnerId);
             current && !current->remote() && current->isActive())

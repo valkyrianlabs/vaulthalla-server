@@ -3,7 +3,7 @@
 #include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "config/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Pricing.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"

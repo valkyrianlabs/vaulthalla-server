@@ -7,7 +7,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "preview/cache/Maintenance.hpp"
 #include "preview/cache/Store.hpp"
@@ -82,7 +82,7 @@ std::string photoWithExif() {
 
 class DeriveQueueDbTest : public vh::test::db::Suite {
 protected:
-    inline static std::shared_ptr<identities::User> admin;
+    inline static std::shared_ptr<rbac::identities::User> admin;
 
     std::shared_ptr<storage::Engine> engine;
     config::Config original;

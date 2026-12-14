@@ -4,7 +4,7 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Issuer.hpp"
 #include "auth/session/Validator.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
@@ -46,10 +46,10 @@ std::shared_ptr<protocols::ws::Session> pendingShareSession() {
     return session;
 }
 
-std::shared_ptr<identities::User> testUser() {
-    vh::identities::UserState userState;
+std::shared_ptr<rbac::identities::User> testUser() {
+    vh::rbac::identities::UserState userState;
     userState.name = "session-refresh-human";
-    auto user = vh::identities::User::detached(17, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(17, std::move(userState));
     return user;
 }
 

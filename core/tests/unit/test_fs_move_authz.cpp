@@ -11,7 +11,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
@@ -40,7 +40,7 @@
 namespace vh::test_fs_move_authz {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 using Handler = std::function<json(const json&, const std::shared_ptr<protocols::ws::Session>&)>;
 

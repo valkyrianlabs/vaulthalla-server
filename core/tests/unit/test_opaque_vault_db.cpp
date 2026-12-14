@@ -23,7 +23,7 @@
 #include "db/query/vault/Opaque.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
@@ -82,7 +82,7 @@ namespace vh::test_opaque_vault_db {
 namespace opq = vh::vault::opaque;
 namespace stdfs = std::filesystem;
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Reason = opq::GenerationRefused::Reason;
 
 std::string ovTag() {

@@ -2,7 +2,7 @@
 // "invalid") with the message the validation always had. Every case is refused before a database transaction opens,
 // so the suite is DB-free.
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -24,10 +24,10 @@ using Prefs = protocols::ws::handler::dashboard::Preferences;
 
 std::shared_ptr<protocols::ws::Session> signedIn() {
     auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "dashboard_refusals";
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    session->user = identities::User::detached(4244, std::move(state));
+    session->user = rbac::identities::User::detached(4244, std::move(state));
     return session;
 }
 

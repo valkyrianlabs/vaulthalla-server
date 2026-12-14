@@ -5,8 +5,8 @@
 #include "auth/mfa/Factors.hpp"
 #include "model_suites.hpp"
 
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Sessions.hpp"
 #include "protocols/ws/handler/Auth.hpp"
 #include "rbac/permission/Override.hpp"
@@ -48,8 +48,8 @@ std::shared_ptr<rbac::role::Vault> vaultRole(const bool assigned) {
     return role;
 }
 
-identities::UserState userState(const bool full) {
-    identities::UserState s;
+rbac::identities::UserState userState(const bool full) {
+    rbac::identities::UserState s;
     s.name = full ? "alice" : "bob";
     s.meta.created_at = kT0;
     s.meta.updated_at = kT0 + 5;
@@ -99,25 +99,26 @@ void checkIdentityModels(Checker& c) {
     c.check(json(deny), "PermissionOverride", "deny override");
 
     // Users: full (every optional, a vault role) and bare (no email, no vault roles: vault_roles is {}).
-    const auto alice = identities::User::detached(7, userState(true));
-    const auto bob = identities::User::detached(8, userState(false));
+    const auto alice = rbac::identities::User::detached(7, userState(true));
+    const auto bob = rbac::identities::User::detached(8, userState(false));
     c.check(json(*alice), "User", "full user");
     c.check(json(*bob), "User", "user without email or vault roles");
     c.check(protocols::ws::handler::Auth::sessionUser(*alice), "SessionUser", "session user with a vault role");
     c.check(protocols::ws::handler::Auth::sessionUser(*bob), "SessionUser", "session user without vault roles");
-    c.check(identities::to_public_json(alice), "PublicUser", "public user");
-    c.check(identities::to_public_json(bob), "PublicUser", "public user without email");
+    c.check(rbac::identities::to_public_json(alice), "PublicUser", "public user");
+    c.check(rbac::identities::to_public_json(bob), "PublicUser", "public user without email");
 
     // UserSummary (to_list_json): a user without an admin role has admin_role null.
     auto noAdmin = userState(false);
     noAdmin.name = "carol";
     noAdmin.roles.admin.reset();
-    const auto carol = identities::User::detached(9, std::move(noAdmin));
-    for (const auto& row : identities::to_list_json({alice, bob, carol})) c.check(row, "UserSummary", "user list row");
+    const auto carol = rbac::identities::User::detached(9, std::move(noAdmin));
+    for (const auto& row : rbac::identities::to_list_json({alice, bob, carol}))
+        c.check(row, "UserSummary", "user list row");
 
     // A remote account (another server's person): no admin role, its home server named, and one whose home server
     // this server has no row for (home_node_name null).
-    identities::UserState remote;
+    rbac::identities::UserState remote;
     remote.name = "admin";
     remote.meta.created_at = kT0;
     remote.meta.updated_at = kT0;
@@ -125,10 +126,10 @@ void checkIdentityModels(Checker& c) {
     remote.homeNode = "8d0f6c1e-5a3b-4c2d-9e1f-0a1b2c3d4e5f";
     remote.homeId = 3;
     remote.homeNodeName = "vps";
-    const auto dave = identities::User::detached(10, remote);
+    const auto dave = rbac::identities::User::detached(10, remote);
     remote.homeNodeName.reset();
-    const auto erin = identities::User::detached(11, std::move(remote));
-    for (const auto& row : identities::to_list_json({dave, erin})) c.check(row, "UserSummary", "remote account list row");
+    const auto erin = rbac::identities::User::detached(11, std::move(remote));
+    for (const auto& row : rbac::identities::to_list_json({dave, erin})) c.check(row, "UserSummary", "remote account list row");
     // User and SessionUser are always local accounts: a remote one cannot sign in, and auth.user.get refuses it.
     for (const auto* model : {"User", "SessionUser"})
         for (const auto* field : {"home_node", "home_id", "home_node_name"})
@@ -164,20 +165,21 @@ void checkIdentityModels(Checker& c) {
     }
 
     // Group with a member (gid and updated_at set), a bare group, and a member whose account no longer resolves.
-    identities::GroupState gs;
+    rbac::identities::GroupState gs;
     gs.name = "engineering";
     gs.description = "Engineers";
     gs.linux_gid = 2900000100;
     gs.created_at = kT0;
     gs.updated_at = kT0 + 40;
-    const auto group = identities::Group::detached(12, std::move(gs));
-    const std::vector<identities::GroupMember> members{{.user = alice, .joined_at = kT0 + 60},
-                                                       {.user = nullptr, .joined_at = kT0 + 70}};
-    c.check(identities::to_json(*group, &members), "Group", "group with members");
-    identities::GroupState bare;
+    const auto group = rbac::identities::Group::detached(12, std::move(gs));
+    const std::vector<rbac::identities::GroupMember> members{{.user = alice, .joined_at = kT0 + 60},
+                                                             {.user = nullptr, .joined_at = kT0 + 70}};
+    c.check(rbac::identities::to_json(*group, &members), "Group", "group with members");
+    rbac::identities::GroupState bare;
     bare.name = "empty";
     bare.created_at = kT0;
-    c.check(identities::to_json(*identities::Group::detached(13, std::move(bare))), "Group", "group without members");
+    c.check(rbac::identities::to_json(*rbac::identities::Group::detached(13, std::move(bare))), "Group",
+            "group without members");
 }
 
 }

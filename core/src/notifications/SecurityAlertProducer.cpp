@@ -2,7 +2,7 @@
 
 #include "config/Registry.hpp"
 #include "email/templates/OperatorTemplates.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/OperatorNotification.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
@@ -174,7 +174,7 @@ void enqueueAdminRoleAlert(
 
 SecurityAlertActor actorFromUser(
     std::string source,
-    const std::shared_ptr<identities::User>& user
+    const std::shared_ptr<rbac::identities::User>& user
 ) {
     SecurityAlertActor actor{
         .source = std::move(source),

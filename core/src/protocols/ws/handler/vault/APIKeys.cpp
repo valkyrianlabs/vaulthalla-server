@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/vault/APIKeys.hpp"
 #include "vault/model/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Session.hpp"
 #include "ops/APIKeys.hpp"
 #include "ops/Error.hpp"

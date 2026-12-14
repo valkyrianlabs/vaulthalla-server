@@ -4,7 +4,7 @@
 #include "fs/model/File.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "ops/Vaults.hpp"
@@ -27,7 +27,7 @@
 
 namespace wcrbac {
 
-using UserPtr = std::shared_ptr<vh::identities::User>;
+using UserPtr = std::shared_ptr<vh::rbac::identities::User>;
 
 std::string tag() {
     return std::to_string(::getpid()) + "_" +

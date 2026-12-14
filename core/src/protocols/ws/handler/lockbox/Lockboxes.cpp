@@ -1,7 +1,7 @@
 #include "protocols/ws/handler/lockbox/Lockboxes.hpp"
 
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "lockbox/Manager.hpp"
 #include "lockbox/Types.hpp"
 #include "ops/Error.hpp"

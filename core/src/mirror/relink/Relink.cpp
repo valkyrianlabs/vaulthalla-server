@@ -16,7 +16,7 @@
 #include "fs/model/File.hpp"
 #include "fs/tree_apply/TreeApply.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/Hash.hpp"
 #include "mirror/access/Access.hpp"
@@ -606,7 +606,7 @@ Who relinkPerson(const uint32_t vaultId, const json& by) {
     throw vh::ops::Refused("mirror_relink_no_person", "this server has no local account to make its changes as");
 }
 
-std::shared_ptr<vh::identities::User> relinkUser(const Who& w) {
+std::shared_ptr<vh::rbac::identities::User> relinkUser(const Who& w) {
     const auto& manager = vh::runtime::Deps::get().identityManager;
     auto u = manager ? manager->user(w.id) : nullptr;
     if (!u) throw vh::ops::Refused("mirror_relink_no_person", "this server's account " + std::to_string(w.id) + " is gone");

@@ -1,6 +1,6 @@
 #include "protocols/shell/commands/all.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Cloud.hpp"
 #include "ops/CloudKeys.hpp"
 #include "ops/CloudRecovery.hpp"

@@ -1,14 +1,9 @@
 #pragma once
 
-// Forward declarations for the identities subsystem. Declarations only: include the defining header to use a type.
+// Forward declarations for the identities subsystem (the daemon's cache and loader of the rbac::identities models).
+// Declarations only: include the defining header to use a type.
 
 namespace vh::identities {
-    class User;
-    class Group;
     class Manager;
     class RevisionWatcher;
-    struct UserState;
-    struct GroupState;
-    struct GroupMember;
-    struct AuthzView;
 }

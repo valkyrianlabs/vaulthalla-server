@@ -40,7 +40,7 @@
 
 namespace vh::test_vault_retention {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Clock = std::chrono::system_clock;
 using vault::model::DeletionState;
 using DeletionQuery = db::query::vault::Deletion;

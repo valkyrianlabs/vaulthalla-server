@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -20,15 +20,15 @@ namespace vh::rbac::fs::visibility {
 using EntryPtr = std::shared_ptr<vh::fs::model::Entry>;
 
 // Whether `user` may Lookup `entry`. Hidden is an answer here, not a refused request: denials are not logged.
-[[nodiscard]] bool canLookup(const std::shared_ptr<identities::User>& user, const EntryPtr& entry);
+[[nodiscard]] bool canLookup(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& entry);
 
 // Whether `user` can see every entry in `directory`'s subtree, so a listing and the stored totals need no filtering.
 // True for a super admin and the vault's owner (FUSE readdir's long-standing rule), and when no override of the
 // user's can reach the subtree and the base permissions show both files and folders there.
-[[nodiscard]] bool seesWholeSubtree(const std::shared_ptr<identities::User>& user, const EntryPtr& directory);
+[[nodiscard]] bool seesWholeSubtree(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory);
 
 // `children` (the entries directly in `directory`) without the ones `user` cannot Lookup, order kept.
-[[nodiscard]] std::vector<EntryPtr> visibleChildren(const std::shared_ptr<identities::User>& user,
+[[nodiscard]] std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user,
                                                     const EntryPtr& directory, std::vector<EntryPtr> children);
 
 // A folder's subtree totals as `user` sees them: what a walk down through visible folders would find.
@@ -42,7 +42,7 @@ struct Totals {
 
 // nullopt when the stored totals already are what `user` sees (seesWholeSubtree); otherwise recounted over the
 // visible part of the subtree (one cached subtree listing).
-[[nodiscard]] std::optional<Totals> visibleTotals(const std::shared_ptr<identities::User>& user,
+[[nodiscard]] std::optional<Totals> visibleTotals(const std::shared_ptr<rbac::identities::User>& user,
                                                   const EntryPtr& directory);
 
 }

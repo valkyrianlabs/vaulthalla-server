@@ -3,7 +3,7 @@
 #include "config/Registry.hpp"
 #include "email/templates/OperatorTemplates.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/OperatorNotification.hpp"
 #include "notifications/OperatorNotificationBus.hpp"

@@ -9,7 +9,7 @@
 #include "log/Registry.hpp"
 #include "crypto/util/hash.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
 #include "db/query/auth/RefreshToken.hpp"
 

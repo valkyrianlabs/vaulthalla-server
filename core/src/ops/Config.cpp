@@ -9,7 +9,7 @@
 #include "config/Registry.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "email/Message.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/admin/S3Gateway.hpp"

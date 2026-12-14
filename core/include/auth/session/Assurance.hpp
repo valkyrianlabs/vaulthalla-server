@@ -1,7 +1,7 @@
 #pragma once
 
 #include "auth/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -38,13 +38,13 @@ struct Proof {
 [[nodiscard]] Proof password();
 
 // Whether the stored row still satisfies the account's MFA policy.
-using Policy = std::function<bool(const identities::User& user, const model::RefreshToken& row)>;
+using Policy = std::function<bool(const rbac::identities::User& user, const model::RefreshToken& row)>;
 
-[[nodiscard]] bool satisfied(const identities::User& user, const model::RefreshToken& row);
+[[nodiscard]] bool satisfied(const rbac::identities::User& user, const model::RefreshToken& row);
 
 // The check on a session's use: when `row` no longer satisfies the policy, revokes it (the stored row and this copy),
 // records auth.session.revoke (reason assurance_policy) and throws std::runtime_error. A no-op otherwise.
-void enforce(const identities::User& user, model::RefreshToken& row);
+void enforce(const rbac::identities::User& user, model::RefreshToken& row);
 
 // Installs the policy (null: every row satisfies it). Bumps rbac::policyEpoch(), so no validation cache keeps a session
 // that the new policy refuses.

@@ -5,7 +5,7 @@
 #include "cloud/Identity.hpp"
 #include "crypto/SecretBytes.hpp"
 #include "db/query/cloud/Link.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 
 #include <vl/keykit/kev1.hpp>

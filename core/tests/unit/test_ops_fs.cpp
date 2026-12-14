@@ -13,7 +13,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "ops/Roles.hpp"
@@ -41,7 +41,7 @@
 
 namespace vh::test_ops_fs {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 
 std::string tag() {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "protocols/shell/SocketIO.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/shell/Fwd.hpp"
 
 #include <cstdint>
@@ -36,7 +36,7 @@ struct CommandCall {
     std::vector<FlagKV> options;
     std::vector<std::string> positionals, original_positionals;
     bool rewrote = false;
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     SocketIO* io = nullptr; // if set, command was run interactively
     std::optional<TransferPeer> transfer;
     // A document the vh client read on the caller's side and attached (protocols/shell/ClientInput.hpp); the daemon

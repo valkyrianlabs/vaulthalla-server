@@ -3,12 +3,12 @@
 #include "cli/Context.hpp"
 #include "CommandUsage.hpp"
 #include "vault/model/Vault.hpp"
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 
 using namespace vh::vault::model;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 
 namespace vh::test::integration::cmd {

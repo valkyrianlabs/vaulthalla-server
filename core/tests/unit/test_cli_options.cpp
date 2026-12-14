@@ -2,7 +2,7 @@
 // definitions, so the definitions must cover what the commands read and what the help documents.
 
 #include "CommandUsage.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/shell/ClientInput.hpp"
 #include "UsageManager.hpp"
 #include "protocols/shell/Router.hpp"
@@ -83,9 +83,9 @@ TEST(CliOptions, HelpAnywhereOnALineShowsThatCommandsUsageAndRunsNothing) {
             return protocols::shell::CommandResult{0, "ran", ""};
         });
 
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "help_walker";
-    const auto user = identities::User::detached(0, std::move(state));
+    const auto user = rbac::identities::User::detached(0, std::move(state));
 
     std::size_t checked = 0;
     std::function<void(const std::shared_ptr<protocols::shell::CommandUsage>&, std::vector<std::string>)> walk =

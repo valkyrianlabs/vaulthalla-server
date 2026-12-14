@@ -9,7 +9,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/resolver/vault/policy/Filesystem.hpp"

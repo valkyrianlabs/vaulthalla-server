@@ -5,7 +5,7 @@
 #include "model_suites.hpp"
 
 #include "db/query/s3/Gateway.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/handler/S3GatewayJson.hpp"
 #include "rbac/fs/glob/model/Pattern.hpp"
 #include "rbac/permission/Override.hpp"
@@ -79,17 +79,17 @@ std::shared_ptr<vault::model::APIKey> profileKey() {
     return key;
 }
 
-std::shared_ptr<identities::User> principal() {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> principal() {
+    rbac::identities::UserState state;
     state.name = "alice";
     state.email = "alice@example.com";
-    return identities::User::detached(3, std::move(state));
+    return rbac::identities::User::detached(3, std::move(state));
 }
 
-std::shared_ptr<identities::User> principalWithoutEmail() {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> principalWithoutEmail() {
+    rbac::identities::UserState state;
     state.name = "bob";
-    return identities::User::detached(4, std::move(state));
+    return rbac::identities::User::detached(4, std::move(state));
 }
 
 std::shared_ptr<vault::model::Vault> vaultRow(const bool withFuseName) {

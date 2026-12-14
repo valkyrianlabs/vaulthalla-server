@@ -1,4 +1,4 @@
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/Actor.hpp"
 #include "rbac/fs/Share.hpp"
 #include "share/Link.hpp"
@@ -343,9 +343,9 @@ TEST(SharePrincipalRbacTest, ShareActorDoesNotInheritHumanPrivileges) {
     EXPECT_EQ(actor.user(), nullptr);
     EXPECT_EQ(actor.sharePrincipal(), principal);
 
-    vh::identities::UserState userState;
+    vh::rbac::identities::UserState userState;
     userState.name = "human";
-    auto user = vh::identities::User::detached(123, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(123, std::move(userState));
 
     const auto human = vh::rbac::Actor::human(user);
     EXPECT_TRUE(human.isHuman());
@@ -504,9 +504,9 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyKeepsOverwriteDeferred) {
 }
 
 TEST(SharePrincipalRbacTest, RbacSharePolicyRejectsHumanActors) {
-    vh::identities::UserState userState;
+    vh::rbac::identities::UserState userState;
     userState.name = "human";
-    auto user = vh::identities::User::detached(123, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(123, std::move(userState));
 
     const auto actor = vh::rbac::Actor::human(user);
     const auto decision = vh::rbac::fs::Share::evaluate(actor, {

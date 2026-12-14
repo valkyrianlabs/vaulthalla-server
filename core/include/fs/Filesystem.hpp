@@ -17,7 +17,7 @@
 #include "fuse/resolver/Resolved.hpp"
 #include "fs/Fwd.hpp"
 #include "fs/PlaintextSource.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "recovery/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
@@ -39,7 +39,7 @@ struct RenameJournal {
 struct RenameContext {
     std::filesystem::path from, to;
     std::vector<uint8_t> buffer;
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     std::shared_ptr<storage::Engine> engine;
     std::shared_ptr<model::Entry> entry;   // a private copy: published to the cache only once the rename commits
     std::shared_ptr<model::Entry> parent;  // its destination parent (as it will be after the rename)
@@ -70,8 +70,8 @@ struct NewFileContext {
     // Plaintext to seal, streamed (staged uploads: a crypto::ScratchFile; fs::sourceOf). Takes precedence over buffer.
     std::optional<PlaintextSource> source{};
     std::shared_ptr<storage::Engine> engine = nullptr;
-    std::shared_ptr<identities::User> user = nullptr;
-    std::shared_ptr<identities::Group> group = nullptr;
+    std::shared_ptr<rbac::identities::User> user = nullptr;
+    std::shared_ptr<rbac::identities::Group> group = nullptr;
     mode_t mode = 0644;
     bool overwrite = false;
     // Conditional overwrite: only replace the content if it is still this generation (storage::Generation::sourceId)
@@ -98,8 +98,8 @@ struct MkdirContext {
     std::filesystem::path path{};
     mode_t mode = 0755;
     std::shared_ptr<storage::Engine> engine = nullptr;
-    std::shared_ptr<identities::User> user = nullptr;
-    std::shared_ptr<identities::Group> group = nullptr;
+    std::shared_ptr<rbac::identities::User> user = nullptr;
+    std::shared_ptr<rbac::identities::Group> group = nullptr;
     std::shared_ptr<model::Entry> parent = nullptr;
     bool failIfExists = false;
 };
@@ -162,7 +162,7 @@ public:
     // checking Delete on it): a file is trashed like an unlink (row, backing bytes, derived artifacts), a symlink or
     // an empty folder deleted; -EISDIR / -ENOTDIR / -ENOTEMPTY when the types don't allow it.
     static int rename(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
-                      const std::shared_ptr<identities::User>& user = nullptr,
+                      const std::shared_ptr<rbac::identities::User>& user = nullptr,
                       std::shared_ptr<storage::Engine> engine = nullptr, RenameMode mode = RenameMode::NoReplace);
 
     static std::pair<int, std::shared_ptr<model::Entry>> createFile(const FuseCreateFileContext& ctx);
@@ -196,7 +196,7 @@ private:
     static int mkdirImpl(const MkdirContext& ctx);
     static int copyImpl(const CopyContext& ctx, bool checkOnly = false);
     static int renameImpl(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
-                          const std::shared_ptr<identities::User>& user, std::shared_ptr<storage::Engine> engine,
+                          const std::shared_ptr<rbac::identities::User>& user, std::shared_ptr<storage::Engine> engine,
                           RenameMode mode);
     static void removeImpl(const std::filesystem::path& path, unsigned int userId);
     static std::shared_ptr<model::File> createFileImpl(const NewFileContext& ctx);

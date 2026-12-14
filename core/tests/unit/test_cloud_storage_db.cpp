@@ -1421,7 +1421,7 @@ TEST_F(CloudStorageTest, ABucketTheCloudIsDeletingWhileThePlanIsActiveMakesTheVa
 struct DeviceScope {
     std::shared_ptr<protocols::ws::Session> session;
     explicit DeviceScope(std::shared_ptr<protocols::ws::Session> paired) : session(std::move(paired)) {}
-    explicit DeviceScope(const std::shared_ptr<identities::User>& user) {
+    explicit DeviceScope(const std::shared_ptr<rbac::identities::User>& user) {
         auto peer = std::make_shared<vh::device::Peer>();
         peer->spki.fill(0x6d);
         peer->spkiHex = std::string(64, 'd');

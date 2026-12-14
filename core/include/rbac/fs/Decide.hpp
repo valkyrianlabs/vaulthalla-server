@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/fs/policy/Decision.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 
@@ -16,7 +16,7 @@
 // identities. The decision itself is the rules set's rbac::fs::policy::Evaluator.
 namespace vh::rbac::fs {
     struct Request {
-        std::shared_ptr<identities::User> user;
+        std::shared_ptr<rbac::identities::User> user;
         permission::vault::FilesystemAction action{};
         std::optional<uint32_t> vaultId{};
         std::optional<std::filesystem::path> path{};

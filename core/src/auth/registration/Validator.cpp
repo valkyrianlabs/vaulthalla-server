@@ -1,6 +1,6 @@
 #include "auth/registration/Validator.hpp"
 #include "crypto/password/Strength.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 
 #include <paths.h>
@@ -18,7 +18,7 @@ constexpr std::size_t kPassphraseLength = 20;
 constexpr unsigned short kMinPasswordStrength = 50;
 }
 
-void Validator::validateRegistration(const identities::UserState& user, const std::string& password) {
+void Validator::validateRegistration(const rbac::identities::UserState& user, const std::string& password) {
     std::vector<std::string> errors;
 
     if (!isValidName(user.name)) errors.emplace_back("Name must be between 3 and 50 characters.");

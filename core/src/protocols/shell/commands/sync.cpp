@@ -3,7 +3,7 @@
 #include "db/encoding/timestamp.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Conflicts.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/SocketIO.hpp"

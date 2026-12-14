@@ -1,7 +1,7 @@
 #pragma once
 
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -18,13 +18,13 @@ namespace vh::db::query::identities {
 
 struct UserRecord {
     uint32_t id{};
-    vh::identities::UserState state;                          // groups not resolved: see memberships
+    vh::rbac::identities::UserState state;                          // groups not resolved: see memberships
     std::vector<std::pair<uint32_t, std::time_t>> memberships; // group id, joined_at
 };
 
 struct GroupRecord {
     uint32_t id{};
-    vh::identities::GroupState state;
+    vh::rbac::identities::GroupState state;
 };
 
 struct IdentitySelection {

@@ -16,8 +16,8 @@
 #include "rbac/permission/Permission.hpp"
 #include "sync/model/LocalPolicy.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -50,8 +50,8 @@
 using namespace vh::seed;
 using namespace vh::config;
 using namespace vh::crypto;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::vault::model;
 using namespace vh::crypto;
@@ -337,7 +337,7 @@ void vh::seed::initSystemUser() {
                         "[initdb] linux_uid={} belongs to '{}'; clearing it so the system principal can claim it",
                         *sysUid,
                         name);
-                    (void)identities.updateUser(existingByUid->id, [](vh::identities::UserState& s) {
+                    (void)identities.updateUser(existingByUid->id, [](vh::rbac::identities::UserState& s) {
                         s.meta.linux_uid = std::nullopt;
                     });
                 } else {
@@ -348,7 +348,7 @@ void vh::seed::initSystemUser() {
 
                     auto role = db::query::rbac::role::Admin::get("super_admin");
                     role->user_id = existingByUid->id;
-                    (void)identities.updateUser(existingByUid->id, [&](vh::identities::UserState& s) {
+                    (void)identities.updateUser(existingByUid->id, [&](vh::rbac::identities::UserState& s) {
                         s.email = "no-reply@system";
                         s.meta.linux_uid = sysUid;
                         s.roles.admin = role;
@@ -371,7 +371,7 @@ void vh::seed::initSystemUser() {
 
             auto role = db::query::rbac::role::Admin::get("super_admin");
             role->user_id = existingByName->id;
-            (void)identities.updateUser(existingByName->id, [&](vh::identities::UserState& s) {
+            (void)identities.updateUser(existingByName->id, [&](vh::rbac::identities::UserState& s) {
                 s.meta.linux_uid = sysUid;
                 s.email = "";
                 s.roles.admin = role;
@@ -383,7 +383,7 @@ void vh::seed::initSystemUser() {
     }
 
     // 4) Create a fresh system user
-    vh::identities::UserState user;
+    vh::rbac::identities::UserState user;
     user.name = "system";
     user.email = "no-reply@system";
     user.meta.linux_uid = sysUid;
@@ -450,7 +450,7 @@ static std::optional<unsigned int> loadPendingSuperAdminUid() {
 void initAdmin() {
     log::Registry::vaulthalla()->debug("[initdb] Initializing admin user...");
 
-    vh::identities::UserState user;
+    vh::rbac::identities::UserState user;
     user.name = "admin";
     user.email = "";
     user.meta.linux_uid = loadPendingSuperAdminUid();
@@ -470,7 +470,7 @@ void vh::seed::initAdminGroup() {
     log::Registry::vaulthalla()->debug("[initdb] Initializing admin group...");
 
     auto& identities = vh::identities::manager();
-    vh::identities::GroupState draft;
+    vh::rbac::identities::GroupState draft;
     draft.name = "admin";
     draft.description = "Core administrative group for system management";
     const auto group = identities.createGroup(draft);

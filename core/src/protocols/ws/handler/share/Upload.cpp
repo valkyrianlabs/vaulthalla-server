@@ -5,7 +5,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/fs/Upload.hpp"
@@ -39,7 +39,7 @@ class DefaultUploadWriter final : public UploadWriter {
 public:
     std::shared_ptr<vh::fs::model::File> createFile(
         const vh::share::ResolvedTarget& parent,
-        const std::shared_ptr<vh::identities::User>& user,
+        const std::shared_ptr<vh::rbac::identities::User>& user,
         const std::string& finalVaultPath,
         const std::vector<uint8_t>& bytes
     ) const override {
@@ -377,7 +377,7 @@ void requireAcceptedDuplicatePolicy(const json& payload) {
             if (refreshed->link_created_by == 0)
                 throw std::runtime_error("Share upload link creator user is missing");
             // Attribution only (created_by): an id-only detached user, as before.
-            const auto creator = vh::identities::User::detached(refreshed->link_created_by, {});
+            const auto creator = vh::rbac::identities::User::detached(refreshed->link_created_by, {});
 
             auto file = writer->createFile(currentParent, creator, finalVaultPath, bytes);
             if (!file) throw std::runtime_error("Share upload file creation failed");

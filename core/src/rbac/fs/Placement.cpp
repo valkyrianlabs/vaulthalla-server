@@ -2,7 +2,7 @@
 
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "runtime/Deps.hpp"
@@ -16,7 +16,7 @@ permission::vault::FilesystemAction createAction(const vh::fs::model::Entry& ent
                                : permission::vault::FilesystemAction::Write;
 }
 
-std::optional<std::filesystem::path> firstRefusedDescendant(const std::shared_ptr<identities::User>& user,
+std::optional<std::filesystem::path> firstRefusedDescendant(const std::shared_ptr<rbac::identities::User>& user,
                                                             const std::shared_ptr<vh::fs::model::Entry>& source,
                                                             const std::filesystem::path& destination) {
     if (!source || !source->isDirectory()) return std::nullopt;

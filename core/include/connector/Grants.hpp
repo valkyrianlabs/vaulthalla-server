@@ -2,7 +2,7 @@
 
 #include "Mcp.hpp"  // vh::mcp: the effect ceiling a grant's scope is
 #include "db/query/connector/Connector.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -55,7 +55,7 @@ enum class Revocation {
 [[nodiscard]] std::optional<Revocation> parseRevocation(std::string_view s) noexcept;
 
 // The grantor policy: who may approve a grant (for their own account only). Super admins (decided 2026-11-22).
-[[nodiscard]] bool mayGrant(const identities::User& user);
+[[nodiscard]] bool mayGrant(const rbac::identities::User& user);
 
 // `prefix` + base64url of 32 random bytes.
 [[nodiscard]] std::string mintToken(std::string_view prefix);
@@ -86,7 +86,7 @@ struct NewGrant {
 
 // A grant for `approver`'s own account; the caller checked mayGrant, the scope against the node's maximum, and the
 // approver's step-up. Audited connector.grant.create.
-Grant create(const identities::User& approver, const NewGrant& grant);
+Grant create(const rbac::identities::User& approver, const NewGrant& grant);
 
 // The first refresh token of a grant whose code is being redeemed; nullopt when the grant ended or already has one
 // (a second redemption: the caller then revokes it, CodeReuse). Audited connector.token.issue {from: code}.

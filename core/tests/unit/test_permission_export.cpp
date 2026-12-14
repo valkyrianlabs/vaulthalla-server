@@ -4,7 +4,7 @@
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/vault/Global.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "crypto/util/hash.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"

@@ -14,7 +14,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/stats/MetricSamples.hpp"
 #include "db/query/stats/Snapshot.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Vaults.hpp"
@@ -45,7 +45,7 @@
 namespace vh::test_stats_access {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using rbac::role::Admin;
 
 std::string statsTag() {

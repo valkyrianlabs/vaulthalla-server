@@ -8,7 +8,7 @@
 #include "vault/model/Vault.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/Path.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -32,8 +32,8 @@
 
 using namespace vh::storage;
 using namespace vh::vault::model;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::config;
 using namespace vh::fs::model;
 using namespace vh::crypto;

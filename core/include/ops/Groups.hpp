@@ -2,7 +2,7 @@
 
 #include "ops/Actor.hpp"
 #include "db/model/ListQueryParams.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 
 #include <memory>
 #include <optional>
@@ -15,7 +15,7 @@
 // and persistence live here once; the frontends only parse their input and format the result.
 namespace vh::ops::groups {
 
-using GroupPtr = std::shared_ptr<identities::Group>;
+using GroupPtr = std::shared_ptr<rbac::identities::Group>;
 
 // A group or user as the caller named it: by id, or by its unique name.
 using Ref = std::variant<unsigned int, std::string>;
@@ -54,6 +54,6 @@ GroupPtr remove(const Actor& actor, const Ref& group);
 // Both return the group as it is after the change.
 GroupPtr addMember(const Actor& actor, const Membership& req);
 GroupPtr removeMember(const Actor& actor, const Membership& req);
-[[nodiscard]] std::vector<identities::GroupMember> members(const Actor& actor, const Ref& group);
+[[nodiscard]] std::vector<rbac::identities::GroupMember> members(const Actor& actor, const Ref& group);
 
 }

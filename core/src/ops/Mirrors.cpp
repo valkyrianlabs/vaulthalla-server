@@ -11,7 +11,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "db/query/vault/Deletion.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/leave/Leave.hpp"

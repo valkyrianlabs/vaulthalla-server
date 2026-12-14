@@ -8,7 +8,7 @@
 #include "cloud/RelayProtocol.hpp"
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Handler.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -225,11 +225,11 @@ TEST(CloudRelayProof, FailuresAreLimitedPerKeyAndInAll) {
 
 // ---- the read-only capability set -----------------------------------------------------------------------------------
 
-std::shared_ptr<identities::User> superAdmin() {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> superAdmin() {
+    rbac::identities::UserState state;
     state.name = "relay-owner";
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    return identities::User::detached(9301, std::move(state));
+    return rbac::identities::User::detached(9301, std::move(state));
 }
 
 std::shared_ptr<protocols::ws::Session> deviceSession(const bool relayed, const bool pairedViaRelay) {

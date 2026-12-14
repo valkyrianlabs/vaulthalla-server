@@ -6,7 +6,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/audit/Trail.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
@@ -199,7 +199,7 @@ TEST(AuditTrailConfig, ValidatesRetentionIntervalAndFacility) {
 
 class AuditTrailDbTest : public vh::test::db::Suite {
 protected:
-    inline static std::shared_ptr<vh::identities::User> admin, plain;
+    inline static std::shared_ptr<vh::rbac::identities::User> admin, plain;
 
     static void TearDownTestSuite() { tearDownDbSuite(); }
 

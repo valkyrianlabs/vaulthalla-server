@@ -10,7 +10,7 @@
 #include "db/query/share/Link.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"

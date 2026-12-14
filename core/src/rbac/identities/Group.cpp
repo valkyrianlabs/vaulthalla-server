@@ -1,5 +1,5 @@
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/Timestamp.hpp"
 #include "rbac/role/Vault.hpp"
 
@@ -7,7 +7,7 @@
 
 #include <stdexcept>
 
-namespace vh::identities {
+namespace vh::rbac::identities {
 
 Group::Group(const unsigned int id, std::shared_ptr<const GroupState> initial, const bool detached)
     : id(id), state_(std::move(initial)), detached_(detached) {}

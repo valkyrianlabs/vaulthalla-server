@@ -9,7 +9,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "ops/Error.hpp"
@@ -316,8 +316,8 @@ std::vector<std::string> missingParents(const storage::Engine& engine, const Pla
     return out;
 }
 
-ItemOutcome restore(const std::shared_ptr<storage::Engine>& engine, const std::shared_ptr<identities::User>& actor,
-                    const PlanItem& item) {
+ItemOutcome restore(const std::shared_ptr<storage::Engine>& engine,
+                    const std::shared_ptr<rbac::identities::User>& actor, const PlanItem& item) {
     ItemOutcome out{.destination_path = item.destination_path, .outcome = "failed", .error = std::nullopt};
     const auto notes = [&item] {
         std::string s;

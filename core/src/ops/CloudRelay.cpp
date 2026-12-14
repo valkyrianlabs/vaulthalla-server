@@ -4,7 +4,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "db/query/cloud/Link.hpp"
 #include "db/query/cloud/Relay.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/device/Service.hpp"
 #include "rbac/permission/admin/Cloud.hpp"

@@ -5,7 +5,7 @@
 #include "auth/session/Idle.hpp"
 #include "auth/session/Manager.hpp"
 #include "db/query/auth/RefreshToken.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 

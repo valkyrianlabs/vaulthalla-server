@@ -16,7 +16,7 @@
 #include "device/Device.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Sessions.hpp"
@@ -62,7 +62,7 @@ std::optional<std::string> approvalTarget(const stepup::Family family, const std
 }
 
 struct ApprovalDevice {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     const device::Peer* peer;
     uint32_t row_id;
 };
@@ -76,7 +76,7 @@ ApprovalDevice approvalDeviceCaller(const std::shared_ptr<protocols::ws::Session
 }
 
 struct ApprovalWeb {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     std::string jti;
 };
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "db/query/s3/Gateway.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <memory>
 #include <optional>

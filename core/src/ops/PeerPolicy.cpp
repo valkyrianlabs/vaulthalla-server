@@ -7,7 +7,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "device/Peer.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "ops/Peers.hpp"
 #include "protocols/ws/Session.hpp"

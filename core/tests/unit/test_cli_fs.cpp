@@ -9,7 +9,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Fs.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
@@ -47,7 +47,7 @@
 namespace vh::protocols::shell::test_cli_fs {
 
 namespace tx = transfer;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::vector<uint8_t> randomBytes(const std::size_t n, const unsigned seed) {
     std::vector<uint8_t> out(n);

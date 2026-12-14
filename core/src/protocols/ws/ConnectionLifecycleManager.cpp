@@ -9,7 +9,7 @@
 #include "config/Registry.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/model/RefreshToken.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 using namespace vh::protocols::ws;
 using namespace vh::auth;

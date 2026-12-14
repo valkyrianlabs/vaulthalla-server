@@ -21,7 +21,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/rbac/role/admin/Assignments.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
@@ -458,14 +458,15 @@ protected:
         return label + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000000);
     }
 
-    static std::shared_ptr<identities::User> createUser(const std::string& name, const std::string& roleName) {
+    static std::shared_ptr<rbac::identities::User> createUser(const std::string& name, const std::string& roleName) {
         auto role = db::query::rbac::role::Admin::get(roleName);
         if (!role) throw std::runtime_error("Missing admin role: " + roleName);
         return test::identities::createUser(name, role, name + "@vaulthalla.test");
     }
 
     // exit code + combined output; handler exceptions are what the shell server turns into exit 1.
-    static std::pair<int, std::string> run(const std::string& line, const std::shared_ptr<identities::User>& user) {
+    static std::pair<int, std::string> run(const std::string& line,
+                                           const std::shared_ptr<rbac::identities::User>& user) {
         try {
             const auto res = router->executeLine(line, user, nullptr);
             return {res.exit_code, res.stdout_text + res.stderr_text};
@@ -482,7 +483,7 @@ protected:
                role->s3Gateway.toBitString() + "|" + role->description;
     }
 
-    static std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<identities::User>& user) {
+    static std::shared_ptr<protocols::ws::Session> sessionFor(const std::shared_ptr<rbac::identities::User>& user) {
         auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
         session->user = user;
         return session;
@@ -593,7 +594,7 @@ TEST_F(CliRbacDbTest, TransactionRefusalsAreNotLoggedAsErrors) {
 // Issue #103: default admin password enforced server-side, and auth.login rate limited.
 
 std::shared_ptr<protocols::ws::Session> closedSessionWith(const std::shared_ptr<protocols::ws::Router>& router,
-                                                          const std::shared_ptr<identities::User>& user) {
+                                                          const std::shared_ptr<rbac::identities::User>& user) {
     auto session = std::make_shared<protocols::ws::Session>(router);
     session->ipAddress = "203.0.113.7";
     session->user = user;
@@ -602,7 +603,7 @@ std::shared_ptr<protocols::ws::Session> closedSessionWith(const std::shared_ptr<
 }
 
 // A logged-in human for routing checks; credentials are never consulted on this path.
-std::shared_ptr<identities::User> userWithPassword(const std::string& password) {
+std::shared_ptr<rbac::identities::User> userWithPassword(const std::string& password) {
     (void)password;
     return test::identities::detachedUser(4242, "admin");
 }

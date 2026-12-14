@@ -1,7 +1,7 @@
 #include "auth/Manager.hpp"
 #include "connector/Grants.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "auth/session/Manager.hpp"
 #include "auth/registration/Validator.hpp"
 #include "crypto/util/hash.hpp"
@@ -27,8 +27,8 @@
 
 using namespace vh::auth;
 using namespace vh::auth::model;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::crypto;
 using namespace vh::storage;
 using namespace vh::protocols::ws;
@@ -49,7 +49,7 @@ std::string hashNewPassword(const std::string& newPassword) {
 }
 }
 
-std::shared_ptr<User> Manager::registerUser(const identities::UserState& draft, const std::string& password) {
+std::shared_ptr<User> Manager::registerUser(const rbac::identities::UserState& draft, const std::string& password) {
     registration::Validator::validateRegistration(draft, password);
 
     auto& identities = vh::identities::manager();
@@ -178,7 +178,7 @@ std::shared_ptr<User> Manager::getUser(const std::string& name) {
     throw std::runtime_error("User not found: " + name);
 }
 
-std::shared_ptr<identities::User> Manager::getUser(const uint32_t id) {
+std::shared_ptr<rbac::identities::User> Manager::getUser(const uint32_t id) {
     if (const auto user = vh::identities::manager().user(id)) return user;
     throw std::runtime_error("User not found: " + std::to_string(id));
 }

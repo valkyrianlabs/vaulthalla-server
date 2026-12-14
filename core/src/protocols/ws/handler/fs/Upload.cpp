@@ -1,7 +1,7 @@
 #include "protocols/ws/handler/fs/Upload.hpp"
 #include "protocols/ws/Session.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "fs/Filesystem.hpp"
 #include "ops/Error.hpp"
@@ -14,8 +14,8 @@
 #include <system_error>
 
 using namespace vh::storage;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::fs;
 
 namespace vh::protocols::ws::handler::fs {

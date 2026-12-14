@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <unordered_map>
 #include "fs/Inode.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
@@ -25,7 +25,7 @@ public:
 
     std::shared_ptr<Engine> resolveStorageEngine(const std::filesystem::path& fusePath) const;
 
-    void initUserStorage(const std::shared_ptr<identities::User>& user);
+    void initUserStorage(const std::shared_ptr<rbac::identities::User>& user);
 
     std::shared_ptr<vault::model::Vault> addVault(std::shared_ptr<vault::model::Vault> vault,
                                            const std::shared_ptr<sync::model::Policy>& sync = nullptr);

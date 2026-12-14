@@ -4,7 +4,7 @@
 #include "rbac/permission/Override.hpp"
 #include "db/model/ListQueryParams.hpp"
 #include "rbac/fs/glob/model/Pattern.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
 #include <optional>
@@ -79,7 +79,7 @@ namespace vh::protocols::shell {
 
     Lookup<rbac::role::Admin> resolveAdminRole(const std::string &roleArg, const std::string &errPrefix);
 
-    Lookup<identities::User> resolveUser(const std::string &userArg, const std::string &errPrefix);
+    Lookup<rbac::identities::User> resolveUser(const std::string &userArg, const std::string &errPrefix);
 
     std::pair<std::string_view, CommandCall> descend(const CommandCall &call);
 

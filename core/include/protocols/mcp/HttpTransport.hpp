@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/http/Router.hpp"
 #include "Mcp.hpp"  // vh::mcp (core/usage): the catalog, the server and CommandEffect
 
@@ -22,7 +22,7 @@
 namespace vh::protocols::mcp {
 
 struct Principal {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     // Read by the audit sink on every line the command writes ("device 1a2b3c4d5e6f7a8b mcp").
     std::string origin;
     // The principal's limit (vh::mcp::withinCeiling): tools/list shows, and tools/call runs, nothing above it.

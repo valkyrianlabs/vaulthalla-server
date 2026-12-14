@@ -2,7 +2,7 @@
 
 #include "TestCase.hpp"
 #include "types/Type.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
@@ -31,8 +31,8 @@ namespace vh::test::integration::fuse {
     };
 
     struct FuseSubject {
-        std::shared_ptr<identities::User> user;
-        std::shared_ptr<identities::Group> group; // optional
+        std::shared_ptr<rbac::identities::User> user;
+        std::shared_ptr<rbac::identities::Group> group; // optional
         std::shared_ptr<rbac::role::Vault> userVaultRole;  // optional
         std::shared_ptr<rbac::role::Vault> groupVaultRole; // optional
         uid_t uid{};
@@ -41,7 +41,7 @@ namespace vh::test::integration::fuse {
 
     struct FuseScenarioContext {
         std::string name;
-        std::shared_ptr<identities::User> admin;
+        std::shared_ptr<rbac::identities::User> admin;
         std::shared_ptr<storage::Engine> engine;
         std::filesystem::path root;
         std::string baseDir;

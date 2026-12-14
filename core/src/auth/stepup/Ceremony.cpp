@@ -15,7 +15,7 @@
 #include "crypto/util/hash.hpp"
 #include "crypto/util/uuid.hpp"
 #include "db/query/identities/Loader.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Sessions.hpp"
@@ -31,7 +31,7 @@ namespace vh::auth::stepup {
 namespace {
 
 struct StepUpCaller {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     std::string jti;
 };
 
@@ -77,7 +77,7 @@ bool stepUpExcludeRecovery(const uint32_t userId, const Family family) {
 // The factor that answered: allowed by the account's policy rule, and not one enrolled during a recovery whose cooldown
 // still holds this family back. Checked after the verifier (the options offered only such factors, but an assertion
 // names its own credential).
-bool stepUpFactorCounts(const identities::User& user, const Family family, const mfa::FactorKind kind,
+bool stepUpFactorCounts(const rbac::identities::User& user, const Family family, const mfa::FactorKind kind,
                         const uint32_t factorId) {
     const bool excludeRecovery = stepUpExcludeRecovery(user.id, family);
     for (const auto& f : mfa::factors(user.id))

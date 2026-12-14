@@ -1,7 +1,7 @@
 #pragma once
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "storage/Engine.hpp"
 #include "log/Registry.hpp"
 #include "vault/model/Vault.hpp"
@@ -14,9 +14,9 @@ namespace vh::rbac::resolver::vault {
     struct ResolvedContext {
         std::shared_ptr<storage::Engine> engine;
         std::shared_ptr<::vh::vault::model::Vault> vault;
-        std::shared_ptr<identities::User> owner;
-        std::shared_ptr<identities::User> targetUser;
-        std::shared_ptr<identities::Group> targetGroup;
+        std::shared_ptr<rbac::identities::User> owner;
+        std::shared_ptr<rbac::identities::User> targetUser;
+        std::shared_ptr<rbac::identities::Group> targetGroup;
         // A linked server as the subject of a vault role (migration 162): the `peer` row's id. Whether it exists and
         // may be named is ops::roles' and ops::peer_policy's to check; the resolver judges the actor's right.
         std::optional<uint32_t> targetPeer;

@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Upstream.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Upstream.hpp"
 #include "ops/UpstreamJson.hpp"

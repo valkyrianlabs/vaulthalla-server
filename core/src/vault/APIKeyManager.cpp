@@ -5,7 +5,7 @@
 #include "crypto/SecretBytes.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/APIKey.hpp"
 
 #include <sodium.h>

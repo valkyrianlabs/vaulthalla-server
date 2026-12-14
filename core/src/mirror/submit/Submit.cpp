@@ -16,7 +16,7 @@
 #include "fs/ops/file.hpp"
 #include "fs/tree_apply/TreeApply.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/apply/Applier.hpp"
 #include "mirror/submit/Contents.hpp"
@@ -399,7 +399,7 @@ bool submitConflictCopy(const mq::PendingChange& p, const std::string& code, con
         const auto parent = std::filesystem::path(at->path).parent_path();
         const auto target = (parent.empty() ? std::filesystem::path("/") : parent) / copyName;
         if (vh::fs::Filesystem::exists(engine->vaultPathToFusePath(target.string()))) return false;
-        std::shared_ptr<vh::identities::User> person;
+        std::shared_ptr<vh::rbac::identities::User> person;
         if (const auto& ids = vh::runtime::Deps::get().identityManager) person = ids->user(p.actor.id);
         const Local::Suppress suppress(p.vault_id);   // this server's own bringing-into-line: no new pending change
         const vh::db::SessionSettings::Scope settings(mq::Pending::localSettings(requestId));
@@ -434,7 +434,7 @@ bool submitContentConflictCopy(const mq::PendingChange& p, const std::string& co
     const auto& manager = vh::runtime::Deps::get().storageManager;
     const auto engine = manager ? manager->getEngine(p.vault_id) : nullptr;
     if (!engine) return false;
-    std::shared_ptr<vh::identities::User> person;
+    std::shared_ptr<vh::rbac::identities::User> person;
     if (const auto& ids = vh::runtime::Deps::get().identityManager) person = ids->user(p.actor.id);
     if (!person) return false;
 

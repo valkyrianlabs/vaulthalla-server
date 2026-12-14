@@ -3,7 +3,7 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
 #include "crypto/secrets/Manager.hpp"
 #include "auth/mfa/Keys.hpp"
@@ -32,8 +32,8 @@
 
 using namespace vh;
 using namespace vh::protocols::shell;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::fs::ops;
 
 static std::vector<uint8_t> trimSecret(const std::vector<uint8_t>& secret) {

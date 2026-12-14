@@ -1,10 +1,10 @@
 #pragma once
 
 #include "concurrency/AsyncService.hpp"
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 #include "db/query/identities/Loader.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -61,18 +61,18 @@ public:
     Manager& operator=(const Manager&) = delete;
 
     // ---------------------------------------------------------------- reads
-    [[nodiscard]] std::shared_ptr<User> user(uint32_t id);
-    [[nodiscard]] std::shared_ptr<User> userByName(const std::string& name);
-    [[nodiscard]] std::shared_ptr<User> userByLinuxUid(uint32_t uid);
-    [[nodiscard]] std::shared_ptr<Group> group(uint32_t id);
-    [[nodiscard]] std::shared_ptr<Group> groupByName(const std::string& name);
-    [[nodiscard]] std::shared_ptr<Group> groupByLinuxGid(uint32_t gid);
+    [[nodiscard]] std::shared_ptr<rbac::identities::User> user(uint32_t id);
+    [[nodiscard]] std::shared_ptr<rbac::identities::User> userByName(const std::string& name);
+    [[nodiscard]] std::shared_ptr<rbac::identities::User> userByLinuxUid(uint32_t uid);
+    [[nodiscard]] std::shared_ptr<rbac::identities::Group> group(uint32_t id);
+    [[nodiscard]] std::shared_ptr<rbac::identities::Group> groupByName(const std::string& name);
+    [[nodiscard]] std::shared_ptr<rbac::identities::Group> groupByLinuxGid(uint32_t gid);
 
     // Every live account by id / every live group by name. Loads everything first when the index is not complete.
-    [[nodiscard]] std::vector<std::shared_ptr<User>> users();
-    [[nodiscard]] std::vector<std::shared_ptr<Group>> groups();
-    [[nodiscard]] std::vector<std::shared_ptr<Group>> groupsOf(uint32_t userId);
-    [[nodiscard]] std::vector<GroupMember> members(uint32_t groupId);
+    [[nodiscard]] std::vector<std::shared_ptr<rbac::identities::User>> users();
+    [[nodiscard]] std::vector<std::shared_ptr<rbac::identities::Group>> groups();
+    [[nodiscard]] std::vector<std::shared_ptr<rbac::identities::Group>> groupsOf(uint32_t userId);
+    [[nodiscard]] std::vector<rbac::identities::GroupMember> members(uint32_t groupId);
     [[nodiscard]] std::size_t memberCount(uint32_t groupId);
 
     // Whether `userId` currently holds an admin role (used for vault-owner checks; no DB on a warm index).
@@ -93,19 +93,22 @@ public:
 
     // ---------------------------------------------------------------- writes
     // Creates an account (the draft's roles must name an admin role) and returns its canonical object.
-    std::shared_ptr<User> createUser(const UserState& draft, const std::string& passwordHash);
+    std::shared_ptr<rbac::identities::User> createUser(const rbac::identities::UserState& draft,
+                                                       const std::string& passwordHash);
 
     // Persists `edit` applied to a copy of the current state (name, email, active, Linux uid, admin role and its
     // global vault policy, direct vault roles), then publishes. Returns the canonical object.
-    std::shared_ptr<User> updateUser(uint32_t id, const std::function<void(UserState&)>& edit);
+    std::shared_ptr<rbac::identities::User> updateUser(
+        uint32_t id, const std::function<void(rbac::identities::UserState&)>& edit);
 
     void setPasswordHash(uint32_t id, const std::string& passwordHash);
     void recordLogin(uint32_t id);
     void bindLinuxUid(uint32_t id, uint32_t linuxUid, std::optional<uint32_t> updatedBy);
     void deleteUser(uint32_t id);
 
-    std::shared_ptr<Group> createGroup(const GroupState& draft);
-    std::shared_ptr<Group> updateGroup(uint32_t id, const std::function<void(GroupState&)>& edit);
+    std::shared_ptr<rbac::identities::Group> createGroup(const rbac::identities::GroupState& draft);
+    std::shared_ptr<rbac::identities::Group> updateGroup(
+        uint32_t id, const std::function<void(rbac::identities::GroupState&)>& edit);
     void deleteGroup(uint32_t id);
     void addMembers(uint32_t groupId, const std::vector<uint32_t>& userIds);
     void removeMembers(uint32_t groupId, const std::vector<uint32_t>& userIds);
@@ -138,12 +141,12 @@ public:
 
 private:
     struct Index {
-        std::unordered_map<uint32_t, std::shared_ptr<User>> users;
-        std::unordered_map<uint32_t, std::shared_ptr<User>> byUid;
-        std::unordered_map<std::string, std::shared_ptr<User>> byName;
-        std::unordered_map<uint32_t, std::shared_ptr<Group>> groups;
-        std::unordered_map<uint32_t, std::shared_ptr<Group>> byGid;
-        std::unordered_map<std::string, std::shared_ptr<Group>> groupsByName;
+        std::unordered_map<uint32_t, std::shared_ptr<rbac::identities::User>> users;
+        std::unordered_map<uint32_t, std::shared_ptr<rbac::identities::User>> byUid;
+        std::unordered_map<std::string, std::shared_ptr<rbac::identities::User>> byName;
+        std::unordered_map<uint32_t, std::shared_ptr<rbac::identities::Group>> groups;
+        std::unordered_map<uint32_t, std::shared_ptr<rbac::identities::Group>> byGid;
+        std::unordered_map<std::string, std::shared_ptr<rbac::identities::Group>> groupsByName;
         // Negative entries: keys a database read found nothing for. Every publication clears them (any change may
         // have created the identity), so a miss costs one query until something changes, then one more.
         std::unordered_set<uint32_t> missingUserIds, missingUids, missingGroupIds, missingGids;
@@ -162,7 +165,7 @@ private:
     void ensureComplete();
     void apply(db::query::identities::IdentitySnapshot&& snap, bool loadedAll);
 
-    concurrency::AtomicSharedPtr<const Index> index_{std::make_shared<const Index>()};
+    rbac::AtomicSharedPtr<const Index> index_{std::make_shared<const Index>()};
     mutable std::mutex publishMutex_;   // index and publication changes; never held across database I/O
     std::mutex loadMutex_;              // single-flight cold loads
 

@@ -17,7 +17,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/s3/CredentialManager.hpp"
 #include "protocols/s3/Listing.hpp"
 #include "protocols/s3/Router.hpp"

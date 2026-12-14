@@ -13,7 +13,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/APIKeys.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
@@ -40,7 +40,7 @@
 namespace vh::test_ops_parity_api_keys {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 using vh::test::parity::tag;
 

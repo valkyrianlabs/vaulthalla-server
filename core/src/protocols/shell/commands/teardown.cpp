@@ -4,7 +4,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <string>
 #include <string_view>

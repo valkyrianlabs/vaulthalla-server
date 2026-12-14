@@ -8,7 +8,7 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Idle.hpp"
 #include "config/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/ConnectionLifecycleManager.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -30,9 +30,9 @@ namespace {
 std::shared_ptr<protocols::ws::Session> signedIn(const std::chrono::system_clock::time_point lastActivity) {
     auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     session->markHandshakeCompleteForTesting();
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "idle-test";
-    session->user = identities::User::detached(41, std::move(state));
+    session->user = rbac::identities::User::detached(41, std::move(state));
     auto token = std::make_shared<auth::model::RefreshToken>();
     token->jti = "00000000-0000-4000-8000-000000000319";
     token->hashedToken = "sha256:test";

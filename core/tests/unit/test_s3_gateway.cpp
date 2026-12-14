@@ -11,7 +11,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/Path.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/s3/CredentialManager.hpp"
 #include "ops/Error.hpp"
 #include "ops/S3Gateway.hpp"
@@ -418,10 +418,10 @@ TEST(S3GatewayObjectStoreTest, UserAccessCredentialDoesNotAuthorizeBucketAdminWi
     using vh::protocols::s3::ObjectStore;
     using vh::protocols::s3::ResolvedBucket;
 
-    vh::identities::UserState userState;
+    vh::rbac::identities::UserState userState;
     userState.name = "gateway-user-access-non-admin";
     userState.roles.admin = std::make_shared<vh::rbac::role::Admin>( vh::rbac::role::Admin::None(42));
-    auto user = vh::identities::User::detached(42, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(42, std::move(userState));
 
     ResolvedBucket bucket{
         .bucket_name = "admin-op",
@@ -888,7 +888,7 @@ protected:
     }
 
     static vh::rbac::s3::policy::Decision evaluateS3(
-        const std::shared_ptr<vh::identities::User>& principal,
+        const std::shared_ptr<vh::rbac::identities::User>& principal,
         const uint32_t credentialId,
         const std::string& scopeMode,
         const uint32_t targetVaultId,
@@ -1317,10 +1317,10 @@ TEST_F(S3GatewayDbTest, ManagementS3ActionsRequireExplicitManagementGates) {
 }
 
 TEST_F(S3GatewayDbTest, VaultAllowlistScopesMirrorToGatewayVaultRoles) {
-    vh::identities::UserState adminState;
+    vh::rbac::identities::UserState adminState;
     adminState.name = "admin-principal";
     adminState.roles.admin = std::make_shared<vh::rbac::role::Admin>( vh::rbac::role::Admin::SuperAdmin(userId));
-    auto admin = vh::identities::User::detached(userId, std::move(adminState));
+    auto admin = vh::rbac::identities::User::detached(userId, std::move(adminState));
 
     vh::db::query::s3::GatewayCredential credential;
     credential.user_id = admin->id;

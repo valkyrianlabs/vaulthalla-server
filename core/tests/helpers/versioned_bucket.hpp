@@ -1237,7 +1237,7 @@ private:
 
 #include "db/Transactions.hpp"
 #include "db/query/sync/Event.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
@@ -1266,7 +1266,7 @@ struct CloudVault {
 // An S3 vault of `owner` (a new API key; `<prefix>_vault_<tag>` on bucket `<prefix>-<tag>`) whose controller is a
 // VersionedBucket of that name, every remote fetch allowed, sync strategy `strategy`. With `opaque`, it is made
 // opaque_v1 before it holds anything (opaque_v1 is internal: test mode only).
-inline CloudVault makeCloudVault(const std::shared_ptr<identities::User>& owner, const std::string& prefix,
+inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& owner, const std::string& prefix,
                                  const Versioning mode, const bool opaque,
                                  const sync::model::RemotePolicy::Strategy strategy =
                                      sync::model::RemotePolicy::Strategy::Sync) {

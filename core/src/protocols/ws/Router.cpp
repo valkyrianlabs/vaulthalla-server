@@ -11,7 +11,7 @@
 #include "protocols/ws/ShareRateLimit.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
 #include "runtime/Deps.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "device/Peer.hpp"
 #include "peer/Peer.hpp"
 #include "device/ScopeAudit.hpp"

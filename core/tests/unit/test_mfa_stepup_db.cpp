@@ -11,7 +11,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "device/Pairing.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "ops/BackupGrants.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/handler/Devices.hpp"

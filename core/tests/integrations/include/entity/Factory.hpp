@@ -3,9 +3,9 @@
 #include "types/Type.hpp"
 #include "cmd/generators.hpp"
 #include "cli/Context.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "entity/Edit.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -16,8 +16,8 @@
 #include <memory>
 #include <optional>
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::vault::model;
 
@@ -30,7 +30,7 @@ public:
     [[nodiscard]] std::shared_ptr<void> create(const EntityType& type) const {
         if (type == EntityType::USER) {
             const std::string usage = "user/create";
-            vh::identities::UserState spec;
+            vh::rbac::identities::UserState spec;
             spec.name = generateName(usage);
             if (coin()) spec.email = generateEmail(usage);
             spec.roles.admin = ctx_->randomAdminRole();
@@ -47,7 +47,7 @@ public:
         }
 
         if (type == EntityType::GROUP) {
-            vh::identities::GroupState spec;
+            vh::rbac::identities::GroupState spec;
             spec.name = generateName("group/create");
             return Group::detached(0, std::move(spec));
         }

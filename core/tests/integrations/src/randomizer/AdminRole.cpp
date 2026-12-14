@@ -1,7 +1,7 @@
 #include "randomizer/AdminRole.hpp"
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 
 #include "rbac/role/Admin.hpp"
 #include "db/query/rbac/role/Admin.hpp"
@@ -18,7 +18,7 @@ std::shared_ptr<role::Admin> AdminRole::getRandomRole() {
     return roles[generateRandomIndex(roles.size())];
 }
 
-void AdminRole::assignRandomRole(const std::shared_ptr<identities::User> &user) {
+void AdminRole::assignRandomRole(const std::shared_ptr<rbac::identities::User> &user) {
     {
         auto next = *user->state();
         next.roles.admin = getRandomRole();

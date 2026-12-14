@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -100,6 +100,6 @@ void to_json(nlohmann::json& j, const ResetEffects& e);
 
 // Resets `target`'s MFA (see the namespace comment), recorded as auth.mfa.admin.reset by `by` with `reason`, plus
 // auth.mfa.factor.remove per factor and keys.backup.grant.revoke per device, and notified.
-ResetEffects reset(const identities::User& target, const Resetter& by, std::string_view reason);
+ResetEffects reset(const rbac::identities::User& target, const Resetter& by, std::string_view reason);
 
 }

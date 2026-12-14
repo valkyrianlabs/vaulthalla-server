@@ -9,9 +9,9 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
 
@@ -60,9 +60,9 @@ template <EntityType type, typename T>
 struct Validator {
     // Nice hard error if someone mismatches <type, T>
     static constexpr bool TypeOK =
-        (type == EntityType::USER      && std::is_same_v<T, identities::User>)      ||
+        (type == EntityType::USER      && std::is_same_v<T, rbac::identities::User>)      ||
         (type == EntityType::VAULT     && std::is_same_v<T, vault::model::Vault>)     ||
-        (type == EntityType::GROUP     && std::is_same_v<T, identities::Group>)     ||
+        (type == EntityType::GROUP     && std::is_same_v<T, rbac::identities::Group>)     ||
         (type == EntityType::ADMIN_ROLE && std::is_same_v<T, rbac::role::Admin>)  ||
         (type == EntityType::VAULT_ROLE&& std::is_same_v<T, rbac::role::Vault>);
     static_assert(TypeOK, "Validator<type,T> mismatch: T must match the entity class for 'type'.");

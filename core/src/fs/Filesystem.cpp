@@ -29,8 +29,8 @@
 #include "crypto/id/Generator.hpp"
 #include "fs/cache/Registry.hpp"
 #include "db/encoding/u8.hpp"
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "recovery/local/Versions.hpp"
@@ -96,19 +96,19 @@ bool targetEscapesVaultRoot(const std::filesystem::path& linkVaultPath, const st
     return false;
 }
 
-std::optional<int32_t> linuxUidFor(const std::shared_ptr<vh::identities::User>& user) {
+std::optional<int32_t> linuxUidFor(const std::shared_ptr<vh::rbac::identities::User>& user) {
     const auto uid = user ? user->linuxUid() : std::nullopt;
     if (!uid) return std::nullopt;
     return static_cast<int32_t>(*uid);
 }
 
-std::optional<int32_t> linuxGidFor(const std::shared_ptr<vh::identities::Group>& group) {
+std::optional<int32_t> linuxGidFor(const std::shared_ptr<vh::rbac::identities::Group>& group) {
     const auto gid = group ? group->linuxGid() : std::nullopt;
     if (!gid) return std::nullopt;
     return static_cast<int32_t>(*gid);
 }
 
-std::optional<int32_t> userIdFor(const std::shared_ptr<vh::identities::User>& user) {
+std::optional<int32_t> userIdFor(const std::shared_ptr<vh::rbac::identities::User>& user) {
     if (!user) return std::nullopt;
     return static_cast<int32_t>(user->id);
 }
@@ -1283,7 +1283,7 @@ std::shared_ptr<Engine> filesystemEngineOf(const std::shared_ptr<Manager>& manag
     return manager ? manager->resolveStorageEngine(fusePath) : nullptr;
 }
 
-std::shared_ptr<vh::identities::User> filesystemPersonOf(const unsigned int userId) {
+std::shared_ptr<vh::rbac::identities::User> filesystemPersonOf(const unsigned int userId) {
     const auto& ids = vh::runtime::Deps::get().identityManager;
     return ids ? ids->user(userId) : nullptr;
 }
@@ -1319,7 +1319,7 @@ int Filesystem::mkdir(const MkdirContext& ctx) {
 }
 
 int Filesystem::rename(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
-                       const std::shared_ptr<identities::User>& user, std::shared_ptr<Engine> engine,
+                       const std::shared_ptr<rbac::identities::User>& user, std::shared_ptr<Engine> engine,
                        const RenameMode mode) {
     if (!engine) engine = filesystemEngineOf(storageManager_, oldPath);
     if (!engine || !engine->vault || !user || oldPath == newPath) return renameImpl(oldPath, newPath, user, engine, mode);
@@ -1474,7 +1474,7 @@ int replaceRefusal(const std::shared_ptr<Entry>& source, const std::shared_ptr<E
 
 int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                            const std::filesystem::path& newPath,
-                           const std::shared_ptr<identities::User>& user,
+                           const std::shared_ptr<rbac::identities::User>& user,
                            std::shared_ptr<Engine> engine,
                            const RenameMode mode) {
     std::scoped_lock lock(mutex_);

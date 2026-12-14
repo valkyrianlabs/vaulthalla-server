@@ -14,7 +14,7 @@
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
 #include "ops/S3Gateway.hpp"
@@ -47,7 +47,7 @@
 namespace vh::test_ops_parity_s3_gateway {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace gw = ops::s3_gateway;
 
 std::string gwTag() {
@@ -128,7 +128,7 @@ TEST_F(GatewayParityTest, RoleAdministrationIsNotGrantedByNonAdminsOnEitherSurfa
     const auto dave = seedUser("gwp_dave");
     const auto carol = seedUser("gwp_carol", managerRole);
     // Vault-role authority over other users comes from the global vault policy on the admin role.
-    (void)vh::identities::manager().updateUser(carol->id, [&](identities::UserState& s) {
+    (void)vh::identities::manager().updateUser(carol->id, [&](rbac::identities::UserState& s) {
         auto role = std::make_shared<rbac::role::Admin>(*s.roles.admin);
         role->vGlobals = rbac::permission::admin::VaultGlobals::Manager(carol->id);
         s.roles.admin = role;

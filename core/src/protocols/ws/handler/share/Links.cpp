@@ -5,7 +5,7 @@
 
 #include "db/encoding/timestamp.hpp"
 #include "db/model/ListQueryParams.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/Actor.hpp"
 #include "rbac/fs/glob/model/Pattern.hpp"

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 #include "share/Fwd.hpp"
@@ -103,7 +103,7 @@ private:
                                  Expect expect = Expect::File);
 // The same human resolution for a caller that isn't an HTTP session (`vh fs`, whose user comes from the CLI socket's
 // peer credentials): one evaluator, one path normalization, one no-existence-oracle rule for every surface.
-[[nodiscard]] Target resolveUserPath(const std::shared_ptr<identities::User>& user, uint32_t vaultId,
+[[nodiscard]] Target resolveUserPath(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
                                      const std::string& path, Need need, Expect expect = Expect::File);
 // A new file at the addressed path (the create-only form of PUT /upload/content, `If-None-Match: *`): human callers
 // only, Write on the path itself, as an upload needs. Refuses the vault root and paths that escape the vault.
@@ -111,7 +111,7 @@ private:
 [[nodiscard]] Target resolveCreate(const Caller& caller, const Params& params);
 
 // Throws Forbidden unless `user` holds `action` on `vaultPath` (normalized) in the engine's vault.
-void requireUser(const std::shared_ptr<identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
+void requireUser(const std::shared_ptr<rbac::identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
                  const std::filesystem::path& vaultPath, rbac::permission::vault::FilesystemAction action);
 
 // Human directory archives: every child must be readable (and directories listable).

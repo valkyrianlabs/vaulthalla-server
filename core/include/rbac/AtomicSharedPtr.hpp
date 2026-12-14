@@ -6,7 +6,7 @@
 #include <utility>
 #include <version>
 
-namespace vh::concurrency {
+namespace vh::rbac {
 
 #if defined(__cpp_lib_atomic_shared_ptr)
 
@@ -19,7 +19,7 @@ using AtomicSharedPtr = std::atomic<std::shared_ptr<T>>;
 // libc++ (macOS) doesn't implement std::atomic<std::shared_ptr> (P0718) yet. The same interface for the operations
 // Vaulthalla uses (load, store, exchange), with every operation sequentially consistent. A spinlock guards the
 // shared_ptr copy: the critical section is one reference-count update, so it is held for nanoseconds and never
-// across a call that can block. Readers of identity state take it once per check (identities::User::state()).
+// across a call that can block. Readers of identity state take it once per check (rbac::identities::User::state()).
 template <class T>
 class AtomicSharedPtr {
 public:

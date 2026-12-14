@@ -16,7 +16,7 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"

@@ -14,7 +14,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
@@ -52,7 +52,7 @@
 namespace vh::test_fs_list_visibility {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 using Names = std::set<std::string>;
 namespace visibility = rbac::fs::visibility;

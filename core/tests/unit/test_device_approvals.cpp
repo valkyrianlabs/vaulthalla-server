@@ -10,7 +10,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -154,11 +154,11 @@ TEST(DeviceApprovalKeys, OnlyTheProtocolsOneP256SpkiEncoding) {
 
 // ── the router ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-std::shared_ptr<identities::User> detachedAdmin(const uint32_t id) {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> detachedAdmin(const uint32_t id) {
+    rbac::identities::UserState state;
     state.name = "approvals-" + std::to_string(id);
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    return identities::User::detached(id, std::move(state));
+    return rbac::identities::User::detached(id, std::move(state));
 }
 
 std::shared_ptr<protocols::ws::Session> deviceSession(const uint32_t userId, const uint8_t fill = 0x31) {

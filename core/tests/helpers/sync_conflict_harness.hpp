@@ -16,7 +16,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Conflicts.hpp"
 #include "ops/Error.hpp"
 #include "ops/Users.hpp"
@@ -59,7 +59,7 @@
 
 namespace vh::test_support::sync_conflicts {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Decision = sync::ConflictDecision;
 using ActionType = sync::model::ActionType;
 

@@ -12,7 +12,7 @@
 #include "config/Registry.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "preview/FilePlan.hpp"
 #include "preview/contract/Plan.hpp"
@@ -185,7 +185,7 @@ TEST(PreviewStillsOrient, AllEightExifOrientationsLandUpright) {
 
 class PreviewStillsDbTest : public vh::test::db::Suite {
 protected:
-    inline static std::shared_ptr<identities::User> admin;
+    inline static std::shared_ptr<rbac::identities::User> admin;
 
     std::shared_ptr<storage::Engine> engine;
     config::Config original;

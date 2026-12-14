@@ -9,7 +9,7 @@
 #include "fs/cache/Record.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "preview/cache/Store.hpp"
 #include "runtime/Deps.hpp"
@@ -53,7 +53,7 @@ bool contains(const std::vector<uint8_t>& haystack, const std::string& needle) {
 class PreviewStoreDbTest : public vh::test::db::Suite {
 protected:
     static void TearDownTestSuite() { tearDownDbSuite(); }  // test vault backing (encrypted files up to 300 MiB)
-    inline static std::shared_ptr<identities::User> admin;
+    inline static std::shared_ptr<rbac::identities::User> admin;
 
     std::shared_ptr<storage::Engine> engine;
     std::shared_ptr<fs::model::File> file;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
 #include <filesystem>
@@ -19,7 +19,7 @@ namespace vh::rbac::fs::placement {
 // itself, which the caller checks with its own surface's answer), where `user` may not create that entry once
 // `source` sits at `destination` (a FUSE path); nullopt when all of them may be placed, or `source` is no folder.
 [[nodiscard]] std::optional<std::filesystem::path> firstRefusedDescendant(
-    const std::shared_ptr<identities::User>& user,
+    const std::shared_ptr<rbac::identities::User>& user,
     const std::shared_ptr<vh::fs::model::Entry>& source,
     const std::filesystem::path& destination);
 

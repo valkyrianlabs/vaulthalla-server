@@ -8,7 +8,7 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Manager.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "lockbox/Token.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/ws/ConnectionLifecycleManager.hpp"
@@ -48,10 +48,10 @@ const std::vector<std::string>& publicCommands() {
     return commands;
 }
 
-std::shared_ptr<identities::User> user(const uint32_t id = 7) {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> user(const uint32_t id = 7) {
+    rbac::identities::UserState state;
     state.name = "lockbox-owner";
-    return identities::User::detached(id, std::move(state));
+    return rbac::identities::User::detached(id, std::move(state));
 }
 
 std::shared_ptr<Session> anonymousSession() {

@@ -5,8 +5,8 @@
 #include "CommandUsage.hpp"
 
 using namespace vh::protocols::shell;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 namespace vh::test::integration::cmd {
     GroupCommandBuilder::GroupCommandBuilder(const std::shared_ptr<UsageManager>& usage, const std::shared_ptr<cli::Context>& ctx)

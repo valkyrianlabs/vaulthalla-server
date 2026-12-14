@@ -1,7 +1,7 @@
 #pragma once
 
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <memory>
 #include <utility>
@@ -11,14 +11,14 @@
 namespace vh::test::integration::entity {
 
 template <typename Fn>
-void edit(const std::shared_ptr<identities::User>& user, Fn&& fn) {
+void edit(const std::shared_ptr<rbac::identities::User>& user, Fn&& fn) {
     auto next = *user->state();
     std::forward<Fn>(fn)(next);
     user->replaceDetachedState(std::move(next));
 }
 
 template <typename Fn>
-void edit(const std::shared_ptr<identities::Group>& group, Fn&& fn) {
+void edit(const std::shared_ptr<rbac::identities::Group>& group, Fn&& fn) {
     auto next = *group->state();
     std::forward<Fn>(fn)(next);
     group->replaceDetachedState(std::move(next));

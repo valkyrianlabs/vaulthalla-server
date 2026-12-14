@@ -1,7 +1,7 @@
 #pragma once
 
 #include "db/model/ListQueryParams.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
 #include <cstdint>

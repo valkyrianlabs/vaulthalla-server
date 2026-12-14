@@ -19,7 +19,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "ops/Vaults.hpp"
@@ -63,7 +63,7 @@
 namespace vh::test_vault_scope_rbac {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Action = rbac::permission::vault::FilesystemAction;
 using Scope = rbac::role::vault::Global::Scope;
 using Base = rbac::role::vault::Base;

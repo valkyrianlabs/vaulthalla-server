@@ -10,7 +10,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "log/Redact.hpp"
@@ -135,7 +135,7 @@ std::optional<GatewayAccessContext> accessFromAuth(const AuthContext& auth) {
 ResolvedBucket resolvedFromBinding(
     const db::query::s3::BucketBinding& binding,
     std::shared_ptr<storage::Engine> engine,
-    std::shared_ptr<identities::User> actor,
+    std::shared_ptr<rbac::identities::User> actor,
     std::optional<GatewayAccessContext> access) {
     return {
         .bucket_name = binding.bucket_name,
@@ -149,7 +149,7 @@ ResolvedBucket resolvedFromBinding(
 }
 
 void requireCanCreateGatewayBucketForOwner(
-    const std::shared_ptr<identities::User>& actor,
+    const std::shared_ptr<rbac::identities::User>& actor,
     const uint32_t ownerUserId,
     const std::string& bucket) {
     if (!actor) throw accessDenied(bucket);
@@ -162,7 +162,7 @@ void requireCanCreateGatewayBucketForOwner(
         throw accessDenied(bucket);
 }
 
-bool hasGatewayBucketManagement(const std::shared_ptr<identities::User>& actor) {
+bool hasGatewayBucketManagement(const std::shared_ptr<rbac::identities::User>& actor) {
     if (!actor) return false;
     if (actor->isSuperAdmin()) return true;
     using Perm = rbac::permission::admin::S3GatewayPermissions;
@@ -241,7 +241,7 @@ std::vector<db::query::s3::BucketBinding> ObjectStore::listBuckets(const AuthCon
     return visible;
 }
 
-std::vector<db::query::s3::BucketBinding> ObjectStore::listBuckets(const std::shared_ptr<identities::User>& actor) const {
+std::vector<db::query::s3::BucketBinding> ObjectStore::listBuckets(const std::shared_ptr<rbac::identities::User>& actor) const {
     if (!actor) throw accessDenied("/");
     const auto bindings = db::query::s3::Gateway::listBuckets(std::nullopt);
     if (actor->isSuperAdmin()) return bindings;
@@ -284,7 +284,7 @@ ResolvedBucket ObjectStore::resolveBucket(const std::string& bucket, const AuthC
     return out;
 }
 
-ResolvedBucket ObjectStore::resolveBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const {
+ResolvedBucket ObjectStore::resolveBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const {
     requireBucketName(bucket);
     if (!actor) throw accessDenied(bucket);
 
@@ -303,7 +303,7 @@ ResolvedBucket ObjectStore::headBucket(const std::string& bucket, const AuthCont
     return out;
 }
 
-ResolvedBucket ObjectStore::headBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const {
+ResolvedBucket ObjectStore::headBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const {
     auto out = resolveBucket(bucket, actor);
     requireS3Permission(out, "/", S3Action::HeadBucket);
     return out;
@@ -354,7 +354,7 @@ ResolvedBucket ObjectStore::createBucket(
 
 ResolvedBucket ObjectStore::createBucket(
     const std::string& bucket,
-    const std::shared_ptr<identities::User>& actor,
+    const std::shared_ptr<rbac::identities::User>& actor,
     const std::string& mode,
     const uintmax_t quotaBytes) const {
     if (!actor) throw accessDenied(bucket);
@@ -363,7 +363,7 @@ ResolvedBucket ObjectStore::createBucket(
 
 ResolvedBucket ObjectStore::createBucket(
     const std::string& bucket,
-    const std::shared_ptr<identities::User>& actor,
+    const std::shared_ptr<rbac::identities::User>& actor,
     const uint32_t ownerUserId,
     const std::string& mode,
     const uintmax_t quotaBytes) const {
@@ -429,7 +429,7 @@ void ObjectStore::deleteBucket(const std::string& bucket, const AuthContext& aut
         runtime::Deps::get().storageManager->removeVault(resolved.vault_id);
 }
 
-void ObjectStore::deleteBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const {
+void ObjectStore::deleteBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const {
     auto resolved = resolveBucket(bucket, actor);
     requirePermission(resolved, "/", Action::Delete);
     object_store_mirror::refuseMirroredBucketOf(resolved.vault_id, bucket);
@@ -959,7 +959,7 @@ bool ObjectStore::credentialAllows(
 
 bool ObjectStore::credentialAllows(
     const GatewayAccessContext& access,
-    const std::shared_ptr<identities::User>& principal,
+    const std::shared_ptr<rbac::identities::User>& principal,
     const uint32_t vaultId,
     const rbac::permission::vault::FilesystemAction action) {
     if (access.dev_context || access.credential_id == 0) return true;

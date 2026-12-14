@@ -1,7 +1,7 @@
 #pragma once
 
 #include "randomizer/Permission.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
 #include <cstdint>

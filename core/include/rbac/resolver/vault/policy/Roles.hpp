@@ -3,14 +3,14 @@
 #include "rbac/resolver/vault/policy/Base.hpp"
 #include "rbac/resolver/vault/ResolvedContext.hpp"
 #include "rbac/role/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
 
 namespace vh::rbac::resolver::vault {
     template<>
     struct ContextPolicy<permission::vault::RolePermissions> {
     private:
-        static bool validateAssignUser(const std::shared_ptr<identities::User> &actor,
+        static bool validateAssignUser(const std::shared_ptr<rbac::identities::User> &actor,
                                        const ResolvedContext &resolved) {
             if (!resolved.targetUser) return false;
             if (resolved.targetUser->id == actor->id) return false;
@@ -20,7 +20,7 @@ namespace vh::rbac::resolver::vault {
             return true;
         }
 
-        static bool validateAssignGroup(const std::shared_ptr<identities::User> &actor,
+        static bool validateAssignGroup(const std::shared_ptr<rbac::identities::User> &actor,
                                         const ResolvedContext &resolved) {
             if (!actor) return false;
             if (!resolved.targetGroup) return false;
@@ -30,7 +30,7 @@ namespace vh::rbac::resolver::vault {
             return true;
         }
 
-        static bool validateAssign(const std::shared_ptr<identities::User> &actor,
+        static bool validateAssign(const std::shared_ptr<rbac::identities::User> &actor,
                                    const ResolvedContext &resolved) {
             if (!actor || !resolved.isValid()) return false;
             if (!resolved.hasTargetSubject()) return false;
@@ -49,7 +49,7 @@ namespace vh::rbac::resolver::vault {
         }
 
     public:
-        static bool validate(const std::shared_ptr<identities::User> &actor,
+        static bool validate(const std::shared_ptr<rbac::identities::User> &actor,
                      const ResolvedContext &resolved,
                      permission::vault::RolePermissions permission,
                      const Context<permission::vault::RolePermissions> &) {

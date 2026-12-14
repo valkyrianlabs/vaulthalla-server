@@ -20,7 +20,7 @@
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
 #include "protocols/device/Listener.hpp"
@@ -50,7 +50,7 @@
 namespace vh::test_device_listener {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using vh::test::device::Client;
 using vh::test::device::ClientIdentity;
 namespace crypto = vh::device::crypto;
@@ -460,20 +460,20 @@ TEST_F(DeviceListenerTest, LiveDeviceSessionsFollowTheirUser) {
     EXPECT_EQ(code(client.call("device.list", {{"all", true}})), "denied");
 
     // A role change reaches the open session through the canonical user object.
-    (void)identities::manager().updateUser(owner->id, [](identities::UserState& s) {
+    (void)identities::manager().updateUser(owner->id, [](rbac::identities::UserState& s) {
         s.roles.admin = db::query::rbac::role::Admin::get("super_admin");
     });
     EXPECT_TRUE(ok(client.call("device.remote.status")));
     EXPECT_TRUE(ok(client.call("device.list", {{"all", true}})));
 
     // Deactivation: the next command is refused.
-    (void)identities::manager().updateUser(owner->id, [](identities::UserState& s) { s.meta.is_active = false; });
+    (void)identities::manager().updateUser(owner->id, [](rbac::identities::UserState& s) { s.meta.is_active = false; });
     EXPECT_EQ(client.call("device.list")->value("status", ""), "UNAUTHORIZED");
     const auto session = serverSession(device, true);
     ASSERT_TRUE(session);
     EXPECT_EQ(protocols::ws::ConnectionLifecycleManager::verdict(*session, std::chrono::system_clock::now(), 60s),
               protocols::ws::ConnectionLifecycleManager::SweepVerdict::DeviceEnded);
-    (void)identities::manager().updateUser(owner->id, [](identities::UserState& s) { s.meta.is_active = true; });
+    (void)identities::manager().updateUser(owner->id, [](rbac::identities::UserState& s) { s.meta.is_active = true; });
     EXPECT_TRUE(ok(client.call("device.list")));
     EXPECT_EQ(protocols::ws::ConnectionLifecycleManager::verdict(*session, std::chrono::system_clock::now() + 24h, 60s),
               protocols::ws::ConnectionLifecycleManager::SweepVerdict::Keep)

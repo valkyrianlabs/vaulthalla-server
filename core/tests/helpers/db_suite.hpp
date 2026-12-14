@@ -18,7 +18,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "rbac/Mirrored.hpp"
 #include "recovery/local/Versions.hpp"
@@ -88,7 +88,7 @@ struct Options {
 class Suite : public ::testing::Test {
 protected:
     inline static bool skipTests = false;
-    inline static std::shared_ptr<vh::identities::User> superUser;
+    inline static std::shared_ptr<vh::rbac::identities::User> superUser;
     inline static std::filesystem::path root;  // backing/ and mount/ live here, removed by tearDownDbSuite
 
     // False (and every test of the suite skips) without VH_TEST_DB_*.

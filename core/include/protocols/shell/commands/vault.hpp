@@ -4,7 +4,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "helpers.hpp"
 #include "ops/Vaults.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/shell/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 #include "storage/Fwd.hpp"
@@ -98,10 +98,12 @@ namespace vh::protocols::shell::commands::vault {
     // helpers.cpp
     std::optional<unsigned int> parsePositiveUint(const std::string &s, const char *errLabel, std::string &errOut);
 
-    std::shared_ptr<identities::User> resolveOwner(const CommandCall &call, const std::shared_ptr<CommandUsage> &usage);
+    std::shared_ptr<vh::rbac::identities::User> resolveOwner(const CommandCall &call,
+                                                             const std::shared_ptr<CommandUsage> &usage);
 
-    Lookup<identities::User> resolveOwnerRequired(const CommandCall &call, const std::shared_ptr<CommandUsage> &usage,
-                                                  const std::string &errPrefix);
+    Lookup<vh::rbac::identities::User> resolveOwnerRequired(const CommandCall &call,
+                                                            const std::shared_ptr<CommandUsage> &usage,
+                                                            const std::string &errPrefix);
 
     Lookup<vh::vault::model::Vault> resolveVault(const CommandCall &call, const std::string &vaultArg,
                                                  const std::shared_ptr<CommandUsage> &usage,

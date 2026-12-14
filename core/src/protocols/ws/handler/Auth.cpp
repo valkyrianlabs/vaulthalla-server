@@ -8,7 +8,7 @@
 #include "auth/Bootstrap.hpp"
 #include "auth/Manager.hpp"
 #include "auth/session/Validator.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "db/query/identities/User.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/ShareRateLimit.hpp"
@@ -19,8 +19,8 @@
 
 using namespace vh::protocols::ws::handler;
 using namespace vh::auth;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 namespace {
 // The refresh token of the web session asking (none on a device session).
@@ -198,7 +198,7 @@ json Auth::logout(const std::shared_ptr<Session> &session) {
 
 json Auth::listUsers(const std::shared_ptr<Session> &session) {
     // The slim list projection; auth.user.get keeps the full role with its permissions.
-    return {{"users", vh::identities::to_list_json(ops::users::list(requireSessionUser(session)))}};
+    return {{"users", vh::rbac::identities::to_list_json(ops::users::list(requireSessionUser(session)))}};
 }
 
 json Auth::isUserAuthenticated(const std::string &token, const std::shared_ptr<Session> &session) {

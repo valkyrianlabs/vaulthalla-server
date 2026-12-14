@@ -1,7 +1,7 @@
 #include "randomizer/VaultRole.hpp"
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 
 #include "rbac/role/Vault.hpp"
 #include "db/query/rbac/role/Vault.hpp"

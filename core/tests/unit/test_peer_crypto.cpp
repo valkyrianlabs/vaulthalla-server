@@ -11,7 +11,7 @@
 #include "device/Crypto.hpp"
 #include "device/Pairing.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Peers.hpp"
 #include "peer/Crypto.hpp"
@@ -375,11 +375,11 @@ TEST_F(PeerPairingState, TheLimitsAreDevicePairings) {
 
 // ---- the router and who may link ------------------------------------------------------------------------------------
 
-std::shared_ptr<identities::User> detachedSuperAdmin(const uint32_t id) {
-    identities::UserState state;
+std::shared_ptr<rbac::identities::User> detachedSuperAdmin(const uint32_t id) {
+    rbac::identities::UserState state;
     state.name = "peer-admin-" + std::to_string(id);
     state.roles.admin = std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin());
-    return identities::User::detached(id, std::move(state));
+    return rbac::identities::User::detached(id, std::move(state));
 }
 
 std::shared_ptr<protocols::ws::Session> deviceSession(const std::string& scope, const bool relayed) {

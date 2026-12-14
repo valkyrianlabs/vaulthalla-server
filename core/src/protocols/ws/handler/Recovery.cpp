@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Recovery.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/RecoveryJson.hpp"

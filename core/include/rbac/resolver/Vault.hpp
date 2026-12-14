@@ -9,9 +9,9 @@
 #include "rbac/resolver/vault/policy/Filesystem.hpp"
 #include "rbac/resolver/vault/policy/Roles.hpp"
 
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
@@ -40,7 +40,7 @@ namespace vh::rbac::resolver {
     class Vault {
         template<typename EnumT>
         static bool checkSinglePermissionTraits(
-            const std::shared_ptr<identities::User> &user,
+            const std::shared_ptr<rbac::identities::User> &user,
             const vault::ResolvedContext &resolved,
             const vault::Context<EnumT> &ctx,
             const EnumT permission
@@ -71,7 +71,7 @@ namespace vh::rbac::resolver {
         template<typename EnumT>
         static bool grantedByGlobals(
             const permission::admin::VaultGlobals &globals,
-            const std::shared_ptr<identities::User> &user,
+            const std::shared_ptr<rbac::identities::User> &user,
             const vault::ResolvedContext &resolved,
             const EnumT permission
         ) {
@@ -86,7 +86,7 @@ namespace vh::rbac::resolver {
         // A vault role on this vault, the account's own or one of its groups'. The bits only grant (no role denies
         // what another role or the globals grant).
         template<typename EnumT>
-        static bool grantedByVaultRoles(const identities::AuthzView &view, const uint32_t vaultId, const EnumT permission) {
+        static bool grantedByVaultRoles(const rbac::identities::AuthzView &view, const uint32_t vaultId, const EnumT permission) {
             const auto grants = [&](const auto &roles) {
                 const auto it = roles.find(vaultId);
                 return it != roles.end() && it->second && VaultResolverTraits<EnumT>::direct(*it->second).has(permission);
@@ -115,7 +115,7 @@ namespace vh::rbac::resolver {
 
         template<typename EnumT>
         static bool checkSinglePermission(
-            const std::shared_ptr<identities::User> &user,
+            const std::shared_ptr<rbac::identities::User> &user,
             const vault::ResolvedContext &resolved,
             const vault::Context<EnumT> &ctx,
             const EnumT permission
@@ -132,7 +132,7 @@ namespace vh::rbac::resolver {
 
         template<typename EnumT>
         static bool checkPermissions(
-            const std::shared_ptr<identities::User> &user,
+            const std::shared_ptr<rbac::identities::User> &user,
             const vault::ResolvedContext &resolved,
             const vault::Context<EnumT> &ctx
         ) {
@@ -180,7 +180,7 @@ namespace vh::rbac::resolver {
             const std::shared_ptr<::vh::fs::model::Entry> &entry,
             const std::optional<std::string> &targetSubjectType,
             const std::optional<uint32_t> &targetSubjectId,
-            const std::shared_ptr<identities::User> &actor
+            const std::shared_ptr<rbac::identities::User> &actor
         ) {
             vault::ResolvedContext resolved{};
 

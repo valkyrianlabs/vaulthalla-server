@@ -14,9 +14,9 @@
 #include "db/query/identities/Group.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/Router.hpp"
@@ -45,8 +45,8 @@
 namespace vh::test_ops_parity_groups {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
-using GroupPtr = std::shared_ptr<identities::Group>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
+using GroupPtr = std::shared_ptr<rbac::identities::Group>;
 using GroupPerms = rbac::permission::admin::identities::Groups;
 using SessionPtr = std::shared_ptr<protocols::ws::Session>;
 

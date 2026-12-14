@@ -3,12 +3,12 @@
 #include <string>
 #include <memory>
 #include <optional>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 namespace vh::auth::registration {
 
 struct Validator {
-    static void validateRegistration(const identities::UserState& user, const std::string& password);
+    static void validateRegistration(const rbac::identities::UserState& user, const std::string& password);
     static bool isValidName(const std::string& name);
     static bool isValidEmail(const std::string& email);
     static bool isValidPassword(const std::string& password);

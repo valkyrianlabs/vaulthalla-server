@@ -13,7 +13,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/auth/RefreshToken.hpp"
 #include "db/query/device/Device.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/AccountSecurity.hpp"
 #include "ops/Sessions.hpp"
@@ -167,7 +167,7 @@ SignInEffects afterRecoveryCodeSignIn(const std::shared_ptr<protocols::ws::Sessi
     return out;
 }
 
-ResetEffects reset(const identities::User& target, const Resetter& by, const std::string_view reason) {
+ResetEffects reset(const rbac::identities::User& target, const Resetter& by, const std::string_view reason) {
     ResetEffects out;
     (void)ensureUser(target.id);
     const auto hours = static_cast<int>(cooldown().count());

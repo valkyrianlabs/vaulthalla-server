@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/vault/Opaque.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueVaults.hpp"
 #include "protocols/ws/Session.hpp"

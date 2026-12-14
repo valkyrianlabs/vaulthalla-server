@@ -30,7 +30,7 @@
 
 namespace vh::test_vault_lifecycle_regressions {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::string tag() { return test::uniqueTag('x'); }
 

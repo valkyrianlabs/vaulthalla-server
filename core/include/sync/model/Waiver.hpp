@@ -4,7 +4,7 @@
 #include <string>
 #include <variant>
 #include <cstdint>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
@@ -18,7 +18,7 @@ namespace vh::sync::model {
 
         unsigned int id{};
         std::shared_ptr<vault::model::S3Vault> vault;
-        std::shared_ptr<identities::User> user, owner;
+        std::shared_ptr<rbac::identities::User> user, owner;
         std::shared_ptr<vault::model::APIKey> apiKey;
         std::variant<std::shared_ptr<rbac::role::Vault>, std::shared_ptr<rbac::role::Admin> > overridingRole;
         bool encrypt_upstream{};

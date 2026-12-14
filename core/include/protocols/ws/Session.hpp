@@ -10,7 +10,7 @@
 #include "auth/Fwd.hpp"
 #include "rbac/Actor.hpp"
 #include "device/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "peer/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 #include "share/Fwd.hpp"
@@ -69,7 +69,7 @@ struct PeerHooks {
 class Session : public std::enable_shared_from_this<Session> {
 public:
     const std::string uuid{generateUUIDv4()};
-    std::shared_ptr<identities::User> user{nullptr};
+    std::shared_ptr<rbac::identities::User> user{nullptr};
     std::shared_ptr<auth::model::TokenPair> tokens;
     // True once the websocket handshake finished. Until then the session is still being set up (tokens included).
     [[nodiscard]] bool handshakeComplete() const noexcept { return handshakeComplete_.load(std::memory_order_acquire); }
@@ -92,7 +92,8 @@ public:
     // The device listener's /ws: TLS is up and the upgrade request read. `user` (the canonical object) makes a Device
     // session, null a pairing-only one.
     void acceptDevice(std::shared_ptr<TlsTransport> transport, const RequestType& req,
-                      std::shared_ptr<const ::vh::device::Peer> peer, std::shared_ptr<identities::User> deviceUser);
+                      std::shared_ptr<const ::vh::device::Peer> peer,
+                      std::shared_ptr<rbac::identities::User> deviceUser);
     // design/peers/link.md: the device listener's /ws for a linked server's key (TLS is up, the upgrade request read).
     void acceptPeer(std::shared_ptr<TlsTransport> transport, const RequestType& req,
                     std::shared_ptr<const ::vh::peer::Principal> principal, PeerHooks hooks);
@@ -104,7 +105,7 @@ public:
     // /upload, /mcp). It is registered with the session manager like any device session, so revocation,
     // revokeSessions and the sweeper close it; `onClose` then ends the HTTP connection.
     [[nodiscard]] static std::shared_ptr<Session> devicePrincipal(std::shared_ptr<const ::vh::device::Peer> peer,
-                                                                  std::shared_ptr<identities::User> deviceUser,
+                                                                  std::shared_ptr<rbac::identities::User> deviceUser,
                                                                   std::function<void()> onClose);
     // Tests: a Peer session with no websocket (the router's classification of a linked server's session).
     [[nodiscard]] static std::shared_ptr<Session> peerForTesting(std::shared_ptr<const ::vh::peer::Principal> principal);
@@ -129,7 +130,7 @@ public:
     // Closes once the reply to the command being handled has gone out (a device unpairing itself gets its answer).
     void closeAfterReply();
 
-    void setAuthenticatedUser(const std::shared_ptr<identities::User>& u);
+    void setAuthenticatedUser(const std::shared_ptr<rbac::identities::User>& u);
     void setPendingShareSession(std::string sessionId, std::string sessionToken);
     void setSharePrincipal(std::shared_ptr<vh::share::Principal> principal, std::string sessionToken);
     void clearShareSession();

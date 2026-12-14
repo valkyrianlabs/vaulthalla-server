@@ -1,7 +1,7 @@
 #include "protocols/ws/ChangeNotifier.hpp"
 
 #include "auth/identity/Gate.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/FsChanges.hpp"
 #include "protocols/ws/Session.hpp"
@@ -29,7 +29,7 @@ nlohmann::json changedEvent(const uint32_t vaultId, const uint64_t revision, con
 
 // RBAC alone decides who follows a vault (subscribe, revalidate); a protected vault's identity check is applied per
 // push (notifierMayPush), so a session that verifies later gets that vault's pushes without subscribing again.
-bool notifierCanFollow(const std::shared_ptr<identities::User>& user, const uint32_t vaultId) {
+bool notifierCanFollow(const std::shared_ptr<rbac::identities::User>& user, const uint32_t vaultId) {
     const auth::identity::FollowScope following;
     return ops::fs_changes::canFollow(user, vaultId);
 }

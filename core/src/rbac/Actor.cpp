@@ -5,7 +5,7 @@
 
 namespace vh::rbac {
 
-Actor Actor::human(std::shared_ptr<identities::User> user) {
+Actor Actor::human(std::shared_ptr<rbac::identities::User> user) {
     if (!user) throw std::invalid_argument("rbac actor human user is required");
 
     Actor actor{Kind::Human};

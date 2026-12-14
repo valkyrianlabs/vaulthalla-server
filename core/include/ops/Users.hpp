@@ -19,7 +19,7 @@
 // super_admin is never assigned, renamed or removed here, and protected accounts are not managed here at all.
 namespace vh::ops::users {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 struct Create {
     std::string name;
@@ -89,7 +89,7 @@ SuperAdminPasswordSet setSuperAdminPassword(const Actor& actor, const std::strin
 // Throws Denied / NotFound.
 UserPtr requireMfaManager(const Actor& actor, uint32_t targetId);
 // The same question without throwing (the CLI's "bound UID or users-manage" rule).
-[[nodiscard]] bool mayManageMfa(const Actor& actor, const identities::User& target);
+[[nodiscard]] bool mayManageMfa(const Actor& actor, const rbac::identities::User& target);
 
 // Your own password needs the current one; anyone else's needs reset-password over them (and ends their sessions).
 UserPtr changePassword(const Actor& actor, uint32_t id, const std::optional<std::string>& currentPassword,

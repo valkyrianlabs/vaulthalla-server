@@ -3,7 +3,7 @@
 #include "protocols/shell/Parser.hpp"
 #include "protocols/shell/types.hpp"
 #include "log/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "CommandUsage.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/usageOptions.hpp"
@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 using namespace vh::protocols::shell;
 

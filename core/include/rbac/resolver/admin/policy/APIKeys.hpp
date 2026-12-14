@@ -3,7 +3,7 @@
 #include "Base.hpp"
 #include "rbac/resolver/admin/ResolvedContext.hpp"
 #include "rbac/permission/admin/Keys.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <functional>
 #include <memory>
@@ -14,7 +14,7 @@ template <>
 struct ContextPolicy<permission::admin::keys::APIPermissions> {
 private:
     using Perm = permission::admin::keys::APIPermissions;
-    using User = identities::User;
+    using User = rbac::identities::User;
 
     enum class TargetClass {
         Invalid,

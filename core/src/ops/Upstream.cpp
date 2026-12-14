@@ -11,7 +11,7 @@
 #include "db/query/upstream/Subscription.hpp"
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/vault/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "rbac/permission/admin/Upstream.hpp"

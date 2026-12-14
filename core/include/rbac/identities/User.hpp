@@ -1,6 +1,6 @@
 #pragma once
 
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 #include <nlohmann/json_fwd.hpp>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
 namespace vh::rbac::permission::admin {
@@ -44,7 +44,7 @@ namespace vh::rbac::permission::admin {
     }
 }
 
-namespace vh::identities {
+namespace vh::rbac::identities {
 
     namespace detail {
         // Seqlock over publications. A publication (one Manager refresh, possibly touching several users and groups)
@@ -55,8 +55,8 @@ namespace vh::identities {
 
     struct GroupState;
 
-    // One immutable version of a user. Published into the canonical User by identities::Manager; never modified after
-    // publication. Readers take one (User::state(), or User::authz() together with the user's groups) per logical
+    // One immutable version of a user. Published into the canonical User by vh::identities::Manager; never modified
+    // after publication. Readers take one (User::state(), or User::authz() together with the user's groups) per logical
     // operation and drop it when done, so a superseded state lives only as long as the reads that started on it.
     struct UserState {
         struct RoleAssignments {
@@ -129,10 +129,10 @@ namespace vh::identities {
         [[nodiscard]] bool isAdmin() const;
     };
 
-    // The canonical, stable identity of one account. identities::Manager owns one per user id and hands out the same
-    // shared_ptr to every caller; it never replaces the object, it publishes a new UserState into it. Anything holding
-    // a shared_ptr<User> (a session, an engine, a request) sees every committed change on its next read, without
-    // asking the Manager again. A deleted account keeps its object as a non-authorizing tombstone.
+    // The canonical, stable identity of one account. vh::identities::Manager owns one per user id and hands out the
+    // same shared_ptr to every caller; it never replaces the object, it publishes a new UserState into it. Anything
+    // holding a shared_ptr<User> (a session, an engine, a request) sees every committed change on its next read,
+    // without asking the Manager again. A deleted account keeps its object as a non-authorizing tombstone.
     class User final : public std::enable_shared_from_this<User> {
     public:
         const uint32_t id;
@@ -193,18 +193,18 @@ namespace vh::identities {
         [[nodiscard]] rbac::permission::admin::Lockbox lockboxPerms() const;
 
         // Replaces a detached object's state (tests). Throws for a canonical object: those change only through
-        // identities::Manager.
+        // vh::identities::Manager.
         void replaceDetachedState(UserState next);
 
     private:
-        friend class Manager;
+        friend class vh::identities::Manager;
 
         User(uint32_t id, std::shared_ptr<const UserState> initial, bool detached);
 
-        // Manager only, inside a publication (see identities::detail::Publication).
+        // Manager only, inside a publication (see Publication in src/identities/Manager.cpp).
         void publish(std::shared_ptr<const UserState> next) noexcept { state_.store(std::move(next)); }
 
-        concurrency::AtomicSharedPtr<const UserState> state_;
+        rbac::AtomicSharedPtr<const UserState> state_;
         const bool detached_;
     };
 

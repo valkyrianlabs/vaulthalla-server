@@ -183,7 +183,7 @@ void requireTransferable(const Actor& actor, unsigned int vaultId, unsigned int 
 // A vault created on this server is owned by an account of this server (Cooper, 2026-12-02): Invalid for a remote
 // account (another server's person). Every create, recover-into and owner change asks it; the mirror stream's own
 // writes of a mirrored copy (which keeps its home server's owner) never come through here.
-void requireLocalOwner(const identities::User& owner);
+void requireLocalOwner(const rbac::identities::User& owner);
 void requireRemovable(const Actor& actor, unsigned int vaultId);
 [[nodiscard]] Details get(const Actor& actor, unsigned int vaultId);
 [[nodiscard]] std::vector<VaultPtr> list(const Actor& actor, db::model::ListQueryParams params = {},

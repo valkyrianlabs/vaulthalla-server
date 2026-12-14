@@ -1,7 +1,7 @@
 #pragma once
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "storage/Engine.hpp"
 #include "rbac/resolver/admin/Context.hpp"
 #include "vault/model/Vault.hpp"
@@ -13,8 +13,8 @@ namespace vh::rbac::resolver::admin {
     struct ResolvedContext {
         std::shared_ptr<storage::Engine> engine;
         std::shared_ptr<::vh::vault::model::Vault> vault;
-        std::shared_ptr<identities::User> owner;
-        std::shared_ptr<identities::Group> group;
+        std::shared_ptr<rbac::identities::User> owner;
+        std::shared_ptr<rbac::identities::Group> group;
         std::optional<Entity> identity{};  // Users, Admins, Groups
 
         [[nodiscard]] bool isValid() const {

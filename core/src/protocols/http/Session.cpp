@@ -19,7 +19,7 @@
 #include "protocols/ws/TlsTransport.hpp"
 #include "device/Peer.hpp"
 #include "peer/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/AuditOrigin.hpp"
 #include "storage/PlaintextReader.hpp"
 

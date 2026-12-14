@@ -5,7 +5,7 @@
 #include "config/util.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "db/query/vault/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Deletion.hpp"
 #include "vault/opaque/Gate.hpp"

@@ -3,7 +3,7 @@
 #include "config/Registry.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "fs/PlaintextSource.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "protocols/s3/Error.hpp"
 #include "protocols/s3/PartCipher.hpp"

@@ -3,8 +3,8 @@
 #include "types/Type.hpp"
 #include "fuse/helpers.hpp"
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 
 #include "vault/model/Vault.hpp"
 
@@ -29,8 +29,8 @@
 
 using namespace vh;
 using namespace vh::test::integration::fuse;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 // Scenario users and groups take ids from the run's reserved range (cmd/generators.hpp allocateLinuxId): never a
 // real account's uid on this host, never one another test already holds.
@@ -104,7 +104,7 @@ void Builder::buildAssignVRole(VaultRoleSpec&& spec) {
 }
 
 void Builder::makeUser(UserSpec&& userSpec) {
-    vh::identities::UserState draft;
+    vh::rbac::identities::UserState draft;
     draft.name = generateName(userSpec.userNameSeed);
     draft.roles.admin = db::query::rbac::role::Admin::get(userSpec.adminRoleTemplateName);
     if (!draft.roles.admin) throw std::runtime_error("Failed to create admin role: " + userSpec.adminRoleTemplateName);
@@ -126,7 +126,7 @@ void Builder::makeUser(UserSpec&& userSpec) {
 }
 
 void Builder::makeGroup(std::string&& nameSeed) {
-    vh::identities::GroupState draft;
+    vh::rbac::identities::GroupState draft;
     draft.name = generateName(nameSeed);
     draft.linux_gid = test::integration::allocateLinuxId();
     gids_.push_back(*draft.linux_gid);

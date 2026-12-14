@@ -13,7 +13,7 @@
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Config.hpp"
 #include "protocols/device/Service.hpp"
@@ -86,7 +86,7 @@ void requirePairForOthers(const Actor& actor) {
 }
 
 // The account a device is paired into on someone else's behalf: an account that can sign in.
-std::shared_ptr<identities::User> pairingTarget(const uint32_t userId) {
+std::shared_ptr<rbac::identities::User> pairingTarget(const uint32_t userId) {
     auto user = identities::manager().user(userId);
     if (!user) throw NotFound("no account " + std::to_string(userId));
     if (user->systemOnly() || !user->authorizing())
@@ -250,7 +250,7 @@ Device approve(const Actor& actor, const std::string& requestId, const std::stri
                                      ": approve it naming that account (user_id)"
                                : "this request pairs a device into your own account: approve it without another "
                                  "account");
-    std::shared_ptr<identities::User> target;
+    std::shared_ptr<rbac::identities::User> target;
     if (forOther) {
         requirePairForOthers(actor);
         target = pairingTarget(check.owner_id);

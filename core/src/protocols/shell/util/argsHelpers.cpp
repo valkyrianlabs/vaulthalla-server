@@ -7,8 +7,8 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "ops/Error.hpp"
 #include "ops/Peers.hpp"
 #include "rbac/role/Vault.hpp"
@@ -20,8 +20,8 @@
 #include <algorithm>
 #include <limits>
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::db::model;
 

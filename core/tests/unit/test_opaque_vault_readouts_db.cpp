@@ -15,7 +15,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "Mcp.hpp"
 #include "ops/Error.hpp"
 #include "ops/OpaqueVaults.hpp"
@@ -58,7 +58,7 @@ namespace opq = vh::vault::opaque;
 namespace stdfs = std::filesystem;
 namespace tx = protocols::shell::transfer;
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::string orTag() {
     static std::atomic<unsigned> n{0};

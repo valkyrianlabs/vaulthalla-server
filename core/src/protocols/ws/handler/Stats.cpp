@@ -17,7 +17,7 @@
 #include "protocols/ws/Session.hpp"
 #include "vault/task/Stats.hpp"
 #include "vault/model/Stat.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "stats/model/CacheStats.hpp"
 #include "stats/model/ConnectionStats.hpp"
 #include "health/Findings.hpp"
