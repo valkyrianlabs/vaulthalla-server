@@ -1,9 +1,8 @@
 #pragma once
 
 #include "rbac/role/Meta.hpp"
-#include "db/Fwd.hpp"
 #include "rbac/role/Vault.hpp"
-#include "Base.hpp"
+#include "rbac/role/vault/Base.hpp"
 
 #include <string>
 #include <vector>
@@ -22,8 +21,6 @@ namespace vh::rbac::role::vault {
         bool enforce_template{false};
 
         Global() = default;
-
-        explicit Global(pqxx::row_ref row);
 
         explicit Global(const nlohmann::json &j);
 

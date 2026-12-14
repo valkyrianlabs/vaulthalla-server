@@ -1,20 +1,11 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
+
 #include <ostream>
+#include <sstream>
 
 namespace vh::rbac::permission::vault {
-
-Filesystem::Filesystem(pqxx::row_ref row)
-    : files(static_cast<typename decltype(files)::Mask>(row["files_permissions"].as<uint64_t>())),
-      directories(static_cast<typename decltype(directories)::Mask>(row["directories_permissions"].as<uint64_t>())) {}
-
-Filesystem::Filesystem(pqxx::row_ref row, const pqxx::result& overrideRes)
-    : files(static_cast<typename decltype(files)::Mask>(row["files_permissions"].as<uint64_t>())),
-      directories(static_cast<typename decltype(directories)::Mask>(row["directories_permissions"].as<uint64_t>())) {
-    if (!overrideRes.empty()) for (const auto& r : overrideRes) overrides.emplace_back(r);
-}
 
 std::string Filesystem::toString(const uint8_t indent) const {
     std::ostringstream oss;

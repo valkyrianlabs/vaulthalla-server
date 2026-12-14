@@ -2108,6 +2108,9 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   txn.exec(...); res.one_row_ref()`); a `row_ref` from `txn.exec(...)[0]` in a declaration dangles. Only an owning
   `one_row()` may outlive its result. `db/Rows.hpp` maps results (`db::sharedRows<T>`, `db::rowsAs<T>`,
   `db::mapRows(res, fn)`); enums bound as parameters go through their SQL text (`to_string`).
+  RBAC models have no row constructors (the rules set, below): their rows are decoded by `db/query/rbac/Rows.hpp`
+  (`permissionFromRow`, `overrideFromRow`, `adminRoleFromRow`, `vaultRoleFromRow`, `globalVaultRoleFromRow`,
+  `vaultGlobalsFromResult`, ...).
   `core/include/db/Transactions.hpp` has `Transactions::exec(ctx, fn)`, the only path to a `pqxx::work`. It
   reconnects and retries once only when BEGIN fails on a dead connection (before `fn` runs); later failures
   surface. Pool state is in `SystemHealth.database` (`vh status`, stats ws, watchdog). Queries live in
@@ -2134,6 +2137,15 @@ controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault mod
 `ops` actor-authorized operations shared by the CLI and ws handlers (below) · `device` paired devices: protocol
 crypto, server identity, in-memory pairing, handshake authorization (the listener itself is `protocols/device`) ·
 `peer` linked servers: card and transcript crypto, link requests, keys, the link service (see "Linked servers").
+
+**The RBAC rules set** (`rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/resolver/permission/` with
+`rbac/resolver/Permission.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes only itself, the standard library,
+nlohmann/json and fmt, so it can become a library that hosts other than the daemon (Vaulthalla Desktop) link, feeding
+roles from their own store. Rows are decoded server-side (`db/query/rbac/Rows.hpp`), the CLI's override table is
+`protocols/shell/util/overrideTable.hpp`, and the rules set keeps its own timestamp codec (`rbac/Timestamp.hpp`, held
+equal to `db::encoding`'s by test_role_permissions). `tools/contracts/include_direction.py` enforces it (a table of
+tree -> allowed includes; add a row for another tree); the rest of `rbac/` (resolver/vault, admin, fs/policy, s3,
+Actor, Mirrored, PolicyEpoch) is server-side and may include both.
 
 **Config keys renamed or moved (#164).** `config.yaml` is never rewritten on upgrade, so `loadConfig` keeps reading
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and

@@ -5,8 +5,8 @@
 #include <string>
 #include <optional>
 #include <string_view>
+#include <vector>
 #include <nlohmann/json_fwd.hpp>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::role {
     struct BasicMeta {
@@ -16,8 +16,6 @@ namespace vh::rbac::role {
         virtual ~BasicMeta() = default;
 
         BasicMeta() = default;
-
-        explicit BasicMeta(pqxx::row_ref row);
 
         [[nodiscard]] virtual std::string toString(uint8_t indent) const;
 
@@ -35,8 +33,6 @@ namespace vh::rbac::role {
         std::string name, description;
 
         Meta() = default;
-
-        explicit Meta(pqxx::row_ref row);
 
         explicit Meta(const nlohmann::json &json);
 

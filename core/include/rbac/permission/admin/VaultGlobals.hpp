@@ -2,8 +2,9 @@
 
 #include "rbac/role/vault/Global.hpp"
 
+#include <cstdint>
+#include <optional>
 #include <nlohmann/json_fwd.hpp>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::permission::admin {
     struct VaultGlobals {
@@ -12,11 +13,6 @@ namespace vh::rbac::permission::admin {
         // Each entry labelled with its own scope. The writer keys rows by scope, so three default (all "self")
         // entries collapsed into one empty self row and the admin/user rows were never written.
         VaultGlobals();
-
-        explicit VaultGlobals(const pqxx::result &res);
-
-        // One user_global_vault_policy row, into the scope it names.
-        void assign(pqxx::row_ref row);
 
     public:
         static VaultGlobals None(const uint32_t userId) {

@@ -2,6 +2,8 @@
 // and the web (role.*.add/update snapshots) use. A missing or mis-typed trait used to make apply() a silent no-op
 // for 77 of 87 admin permissions and every share/vault-global permission, which broke role editing on both surfaces.
 
+#include "db/encoding/timestamp.hpp"
+#include "rbac/Timestamp.hpp"
 #include "rbac/resolver/permission/EnumPack.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -10,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <ctime>
 #include <memory>
 #include <sstream>
 #include <set>
@@ -109,6 +112,22 @@ TEST(RolePermissions, GrantingEverySuperAdminPermissionReproducesSuperAdmin) {
     EXPECT_EQ(staged->roles.toBitString(), super->roles.toBitString());
     EXPECT_EQ(staged->keys.toBitString(), super->keys.toBitString());
     EXPECT_EQ(staged->s3Gateway.toBitString(), super->s3Gateway.toBitString());
+}
+
+// The rules set keeps its own copy of the timestamp codec (rbac/Timestamp.hpp) so it needs no database code; it reads
+// and prints exactly what db::encoding does.
+TEST(RolePermissions, TimestampCodecMatchesTheDatabaseEncoding) {
+    for (const std::string text : {"2026-01-02 03:04:05", "2026-01-02T03:04:05Z", "2026-01-02 03:04:05.123456+00",
+                                   "2026-01-02 03:04:05+05:30", "2026-01-02 03:04:05.5-0700", "1999-12-31 23:59:59-08"}) {
+        EXPECT_EQ(rbac::parseTimestamp(text), db::encoding::parsePostgresTimestamp(text)) << text;
+        const auto ts = rbac::parseTimestamp(text);
+        EXPECT_EQ(rbac::formatTimestamp(ts), db::encoding::timestampToString(ts)) << text;
+    }
+    for (const std::string bad : {"", "2026-01-02", "not a timestamp at all", "2026-01-02 03:04:05+x"}) {
+        EXPECT_ANY_THROW((void)rbac::parseTimestamp(bad)) << bad;
+        EXPECT_ANY_THROW((void)db::encoding::parsePostgresTimestamp(bad)) << bad;
+    }
+    EXPECT_EQ(rbac::formatTimestamp(std::time_t{0}), "1970-01-01T00:00:00Z");
 }
 
 }

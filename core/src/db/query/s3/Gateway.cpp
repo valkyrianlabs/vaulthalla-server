@@ -1,4 +1,5 @@
 #include "db/query/s3/Gateway.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Rows.hpp"
 #include "db/Transactions.hpp"
@@ -693,7 +694,7 @@ std::vector<::vh::rbac::permission::Override> Gateway::listCredentialVaultRoleOv
     const uint32_t vaultId) {
     return Transactions::exec("S3Gateway::listCredentialVaultRoleOverrides", [&](pqxx::work& txn) {
         const auto assignmentId = credentialRoleAssignmentId(txn, credentialId, vaultId);
-        return ::vh::rbac::permission::permissionOverridesFromPqRes(credentialRoleOverrides(txn, assignmentId));
+        return ::vh::db::query::rbac::overridesFromResult(credentialRoleOverrides(txn, assignmentId));
     });
 }
 
@@ -753,7 +754,8 @@ std::shared_ptr<::vh::rbac::role::Vault> Gateway::getCredentialVaultRoleForVault
         const auto res = credentialVaultRoleRow(txn, credentialId, vaultId);
         if (res.empty()) return nullptr;
         const auto assignmentId = res.one_row_ref()["assignment_id"].as<uint32_t>();
-        return std::make_shared<::vh::rbac::role::Vault>(res.one_row_ref(), credentialRoleOverrides(txn, assignmentId));
+        return std::make_shared<::vh::rbac::role::Vault>(::vh::db::query::rbac::vaultRoleFromRow(
+            res.one_row_ref(), credentialRoleOverrides(txn, assignmentId)));
     });
 }
 
@@ -812,7 +814,7 @@ std::vector<::vh::rbac::permission::Override> Gateway::listCredentialDefaultVaul
     const uint32_t credentialId) {
     return Transactions::exec("S3Gateway::listCredentialDefaultVaultRoleOverrides", [&](pqxx::work& txn) {
         const auto defaultRoleId = credentialDefaultRoleId(txn, credentialId);
-        return ::vh::rbac::permission::permissionOverridesFromPqRes(credentialDefaultRoleOverrides(txn, defaultRoleId));
+        return ::vh::db::query::rbac::overridesFromResult(credentialDefaultRoleOverrides(txn, defaultRoleId));
     });
 }
 
@@ -969,17 +971,17 @@ std::shared_ptr<::vh::rbac::role::Vault> Gateway::getEffectiveCredentialVaultRol
         const auto usePerVaultRole = !perVaultRole.empty();
         const auto roleRow = usePerVaultRole ? perVaultRole.one_row_ref() : defaultRole.one_row_ref();
 
-        auto overrides = ::vh::rbac::permission::permissionOverridesFromPqRes(
+        auto overrides = ::vh::db::query::rbac::overridesFromResult(
             credentialDefaultRoleOverrides(txn, defaultRoleId));
         if (usePerVaultRole) {
             const auto perVaultAssignmentId = perVaultRole.one_row_ref()["assignment_id"].as<uint32_t>();
             overrides = mergeDefaultAndPerVaultOverrides(
                 std::move(overrides),
-                ::vh::rbac::permission::permissionOverridesFromPqRes(
+                ::vh::db::query::rbac::overridesFromResult(
                     credentialRoleOverrides(txn, perVaultAssignmentId)));
         }
 
-        auto role = std::make_shared<::vh::rbac::role::Vault>(roleRow);
+        auto role = std::make_shared<::vh::rbac::role::Vault>(::vh::db::query::rbac::vaultRoleFromRow(roleRow));
         role->fs.overrides = std::move(overrides);
         return role;
     });

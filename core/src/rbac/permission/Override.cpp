@@ -1,10 +1,5 @@
 #include "rbac/permission/Override.hpp"
-#include "protocols/shell/Table.hpp"
-#include "protocols/shell/util/lineHelpers.hpp"
-#include "db/encoding/has.hpp"
-#include "rbac/fs/glob/Tokenizer.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -13,8 +8,6 @@
 #include <stdexcept>
 
 using namespace vh::rbac::permission;
-using namespace vh::protocols::shell;
-using namespace vh::db::encoding;
 
 namespace {
     [[nodiscard]] std::string lowerCopy(std::string value) {
@@ -23,19 +16,6 @@ namespace {
         });
         return value;
     }
-}
-
-Override::Override(pqxx::row_ref row)
-    : assignment_id(row["assignment_id"].as<unsigned int>()),
-      permission(row),
-      effect(overrideOptFromString(row["effect"].as<std::string>())),
-      enabled(row["enabled"].as<bool>()),
-      pattern(rbac::fs::glob::Tokenizer::parse(row["glob_path"].as<std::string>())) {
-    if (const auto v = try_get<uint32_t>(row, std::vector<std::string_view>{"override_id", "id"}))
-        id = *v;
-
-    if (const auto v = try_get<uint32_t>(row, std::vector<std::string_view>{"role_assignment_id", "assignment_id"}))
-        assignment_id = *v;
 }
 
 Override::Override(const nlohmann::json &j)
@@ -88,15 +68,6 @@ void vh::rbac::permission::from_json(const nlohmann::json &j, Override &po) {
     po.pattern = fs::glob::model::Pattern(j.value("glob_path", std::string()));
 }
 
-std::vector<Override> vh::rbac::permission::permissionOverridesFromPqRes(const pqxx::result &res) {
-    std::vector<Override> overrides;
-    overrides.reserve(res.size());
-
-    for (const auto &row: res) overrides.emplace_back(row);
-
-    return overrides;
-}
-
 std::vector<Override> vh::rbac::permission::permissionOverridesFromJson(const nlohmann::json &j) {
     if (!j.is_array())
         throw std::runtime_error("permissionOverridesFromJson expected a JSON array");
@@ -125,30 +96,4 @@ std::string vh::rbac::permission::to_string(const Override &override) {
             << "Assignment ID: " << override.assignment_id << "\n";
 
     return ss.str();
-}
-
-std::string vh::rbac::permission::to_string(const std::vector<Override> &overrides) {
-    if (overrides.empty()) return "No overrides";
-
-    Table tbl({
-                  {"ID", Align::Left, 4, 8, false, false},
-                  {"NAME", Align::Left, 4, 32, false, false},
-                  {"DESCRIPTION", Align::Left, 4, 64, false, false},
-                  {"GLOB PATH", Align::Left, 4, 64, false, false},
-                  {"EFFECT", Align::Left, 4, 8, false, false},
-                  {"ENABLED", Align::Left, 4, 8, false, false}
-              }, term_width());
-
-    for (const auto &ovr: overrides) {
-        tbl.add_row({
-            std::to_string(ovr.id),
-            ovr.permission.qualified_name,
-            ovr.permission.description,
-            ovr.glob_path(),
-            to_string(ovr.effect),
-            ovr.enabled ? "On" : "Off"
-        });
-    }
-
-    return tbl.render();
 }

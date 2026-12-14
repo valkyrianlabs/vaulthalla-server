@@ -1,4 +1,5 @@
 #include "db/query/rbac/role/vault/Assignments.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
 #include "rbac/role/Vault.hpp"
@@ -13,7 +14,7 @@ namespace {
             pqxx::params{roleId}
         );
 
-        return std::make_shared<vh::rbac::role::Vault>(row, overridesRes);
+        return std::make_shared<vh::rbac::role::Vault>(vh::db::query::rbac::vaultRoleFromRow(row, overridesRes));
     }
 
 }

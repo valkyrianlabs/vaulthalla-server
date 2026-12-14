@@ -1,4 +1,5 @@
 #include "db/query/rbac/role/admin/Assignments.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
 #include "rbac/role/Admin.hpp"
@@ -44,7 +45,7 @@ namespace vh::db::query::rbac::role::admin {
 
             if (result.empty()) return nullptr;
 
-            return std::make_shared<vh::rbac::role::Admin>(result.one_row_ref());
+            return std::make_shared<vh::rbac::role::Admin>(vh::db::query::rbac::adminRoleFromRow(result.one_row_ref()));
         });
     }
 
@@ -57,7 +58,7 @@ namespace vh::db::query::rbac::role::admin {
 
             if (result.empty()) return nullptr;
 
-            return std::make_shared<vh::rbac::role::Admin>(result.one_row_ref());
+            return std::make_shared<vh::rbac::role::Admin>(vh::db::query::rbac::adminRoleFromRow(result.one_row_ref()));
         });
     }
 
@@ -72,7 +73,7 @@ namespace vh::db::query::rbac::role::admin {
             roles.reserve(result.size());
 
             for (const auto& row : result)
-                roles.emplace_back(std::make_shared<vh::rbac::role::Admin>(row));
+                roles.emplace_back(std::make_shared<vh::rbac::role::Admin>(vh::db::query::rbac::adminRoleFromRow(row)));
 
             return roles;
         });

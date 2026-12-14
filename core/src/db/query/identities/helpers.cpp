@@ -16,7 +16,7 @@ namespace vh::db::query::identities {
     }
 
     void upsertVaultRoles(pqxx::work& txn,
-                          const std::unordered_map<uint32_t, std::shared_ptr<const rbac::role::Vault>>& vRoles,
+                          const std::unordered_map<uint32_t, std::shared_ptr<const vh::rbac::role::Vault>>& vRoles,
                           const std::string &subjectType, const uint32_t subjectId) {
         for (const auto &[_, role]: vRoles) {
             if (!role || !role->assignment) {
@@ -54,7 +54,7 @@ namespace vh::db::query::identities {
         }
     }
 
-    void upsertGlobalVRoles(pqxx::work &txn, const rbac::permission::admin::VaultGlobals& vGlobal, const uint32_t userId) {
+    void upsertGlobalVRoles(pqxx::work &txn, const vh::rbac::permission::admin::VaultGlobals& vGlobal, const uint32_t userId) {
         const std::array userGlobalVaultRoles{ vGlobal.self, vGlobal.user, vGlobal.admin };
 
         for (const auto &globalPolicy: userGlobalVaultRoles) {
@@ -64,7 +64,7 @@ namespace vh::db::query::identities {
                     userId,
                     globalPolicy.template_role_id,
                     globalPolicy.enforce_template,
-                    rbac::role::vault::to_string(globalPolicy.scope),
+                    vh::rbac::role::vault::to_string(globalPolicy.scope),
                     globalPolicy.fs.files.toBitString(),
                     globalPolicy.fs.directories.toBitString(),
                     globalPolicy.sync.toBitString(),

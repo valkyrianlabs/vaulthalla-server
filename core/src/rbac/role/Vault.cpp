@@ -1,39 +1,13 @@
 #include "rbac/role/Vault.hpp"
-#include "db/encoding/timestamp.hpp"
-#include "db/encoding/has.hpp"
 #include "rbac/resolver/permission/all.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
-#include <ostream>
 
-using namespace vh::db::encoding;
+#include <iterator>
+#include <ostream>
+#include <sstream>
 
 namespace vh::rbac::role {
-    Vault::Vault(pqxx::row_ref row)
-        : Meta(row),
-          Base(row),
-          assignment(std::nullopt) {
-        if (hasColumn(row, "assignment_id") && !row["assignment_id"].is_null()) {
-            assignment = AssignmentInfo();
-            if (const auto id = try_get<uint32_t>(row, "subject_id")) assignment->subject_id = *id;
-            if (const auto type = try_get<std::string>(row, "subject_type")) assignment->subject_type = *type;
-            if (const auto vId = try_get<uint32_t>(row, "vault_id")) assignment->vault_id = *vId;
-        }
-    }
-
-    Vault::Vault(pqxx::row_ref row, const pqxx::result &overrides)
-        : Meta(row),
-          Base(row, overrides),
-          assignment(std::nullopt) {
-        if (hasColumn(row, "assignment_id") && !row["assignment_id"].is_null()) {
-            assignment = AssignmentInfo();
-            if (const auto id = try_get<uint32_t>(row, "subject_id")) assignment->subject_id = *id;
-            if (const auto type = try_get<std::string>(row, "subject_type")) assignment->subject_type = *type;
-            if (const auto vId = try_get<uint32_t>(row, "vault_id")) assignment->vault_id = *vId;
-        }
-    }
-
     Vault::Vault(const nlohmann::json &j)
         : Meta(j),
           Base(j),
@@ -198,16 +172,6 @@ namespace vh::rbac::role {
     }
 
     void from_json(const nlohmann::json &j, Vault &r) { r = Vault(j); }
-
-    std::unordered_map<uint32_t, std::shared_ptr<Vault> > vault_roles_from_pq_result(
-        const pqxx::result &res, const pqxx::result &overrides) {
-        std::unordered_map<uint32_t, std::shared_ptr<Vault> > roles;
-        for (const auto &row: res) {
-            const auto role = std::make_shared<Vault>(row, overrides);
-            roles[role->id] = role;
-        }
-        return roles;
-    }
 
     std::vector<Vault> vault_roles_from_json(const nlohmann::json &j) {
         std::vector<Vault> roles;

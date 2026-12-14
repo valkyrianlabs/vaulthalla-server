@@ -4,8 +4,9 @@
 #include "rbac/permission/vault/Sync.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 
+#include <cstdint>
+#include <string>
 #include <nlohmann/json_fwd.hpp>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::role::vault {
 
@@ -16,8 +17,6 @@ struct Base {
 
     virtual ~Base() = default;
     Base() = default;
-    explicit Base(pqxx::row_ref row);
-    Base(pqxx::row_ref row, const pqxx::result& overrides);
 
     [[nodiscard]] virtual std::string toString(uint8_t indent) const;
     [[nodiscard]] std::string toFlagsString() const;

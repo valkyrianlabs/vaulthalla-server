@@ -6,7 +6,6 @@
 
 #include <nlohmann/json_fwd.hpp>
 #include <utility>
-#include "db/Fwd.hpp"
 
 namespace vh::rbac::permission {
 

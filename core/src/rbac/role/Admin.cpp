@@ -1,72 +1,35 @@
 #include "rbac/role/Admin.hpp"
-#include "db/encoding/timestamp.hpp"
-#include "db/encoding/has.hpp"
-#include "protocols/shell/util/lineHelpers.hpp"
-#include "usages.hpp"
 #include "rbac/resolver/permission/all.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
+
+#include <cctype>
+#include <iterator>
 #include <sstream>
 #include <string>
 
-using namespace vh::db::encoding;
-using namespace vh::protocols::shell;
-
 namespace vh::rbac::role {
-    Admin::Admin(pqxx::row_ref row, const pqxx::result &globalVaultRoles)
-        : Meta(row),
-          identities(static_cast<typename decltype(identities)::Mask>(
-              row["identity_permissions"].as<uint64_t>())),
-          vaults(row["vaults_permissions"].as<typename decltype(vaults)::Mask>()),
-          audits(static_cast<typename decltype(audits)::Mask>(row["audit_permissions"].as<uint64_t>())),
-          settings(static_cast<typename decltype(settings)::Mask>(
-              row["settings_permissions"].as<uint64_t>())),
-          roles(static_cast<typename decltype(roles)::Mask>(
-              row["roles_permissions"].as<uint64_t>())),
-          keys(static_cast<typename decltype(keys)::Mask>(
-              row["keys_permissions"].as<uint64_t>())),
-          s3Gateway(static_cast<typename decltype(s3Gateway)::Mask>(
-              try_get<uint64_t>(row, "s3_gateway_permissions").value_or(0))),
-          stats(static_cast<typename decltype(stats)::Mask>(
-              try_get<uint64_t>(row, "stats_permissions").value_or(0))),
-          upstream(static_cast<typename decltype(upstream)::Mask>(
-              try_get<uint64_t>(row, "upstream_permissions").value_or(0))),
-          cloud(static_cast<typename decltype(cloud)::Mask>(
-              try_get<uint64_t>(row, "cloud_permissions").value_or(0))),
-          mirror(static_cast<typename decltype(mirror)::Mask>(
-              try_get<uint64_t>(row, "mirror_permissions").value_or(0))),
-          lockbox(static_cast<typename decltype(lockbox)::Mask>(
-              try_get<uint64_t>(row, "lockbox_permissions").value_or(0))),
-          vGlobals(globalVaultRoles) {
-        if (const auto id = try_get<uint32_t>(row, "user_id")) user_id = *id;
-    }
+    namespace {
+        // "snake_case_name" as "Snake Case Name", the heading of a role's listing.
+        std::string snakeCaseToTitle(const std::string &s) {
+            std::string out;
+            out.reserve(s.size());
+            bool next_upper = true;
+            for (char c : s) {
+                if (c == '_') {
+                    out.push_back(' ');
+                    next_upper = true;
+                    continue;
+                }
 
-    Admin::Admin(pqxx::row_ref row)
-        : Meta(row),
-          identities(static_cast<typename decltype(identities)::Mask>(
-              row["identity_permissions"].as<uint64_t>())),
-          vaults(row["vaults_permissions"].as<typename decltype(vaults)::Mask>()),
-          audits(static_cast<typename decltype(audits)::Mask>(row["audit_permissions"].as<uint64_t>())),
-          settings(static_cast<typename decltype(settings)::Mask>(
-              row["settings_permissions"].as<uint64_t>())),
-          roles(static_cast<typename decltype(roles)::Mask>(
-              row["roles_permissions"].as<uint64_t>())),
-          keys(static_cast<typename decltype(keys)::Mask>(
-              row["keys_permissions"].as<uint64_t>())),
-          s3Gateway(static_cast<typename decltype(s3Gateway)::Mask>(
-              try_get<uint64_t>(row, "s3_gateway_permissions").value_or(0))),
-          stats(static_cast<typename decltype(stats)::Mask>(
-              try_get<uint64_t>(row, "stats_permissions").value_or(0))),
-          upstream(static_cast<typename decltype(upstream)::Mask>(
-              try_get<uint64_t>(row, "upstream_permissions").value_or(0))),
-          cloud(static_cast<typename decltype(cloud)::Mask>(
-              try_get<uint64_t>(row, "cloud_permissions").value_or(0))),
-          mirror(static_cast<typename decltype(mirror)::Mask>(
-              try_get<uint64_t>(row, "mirror_permissions").value_or(0))),
-          lockbox(static_cast<typename decltype(lockbox)::Mask>(
-              try_get<uint64_t>(row, "lockbox_permissions").value_or(0))) {
-        if (const auto id = try_get<uint32_t>(row, "user_id")) user_id = *id;
+                if (next_upper) {
+                    out.push_back(static_cast<char>(std::toupper(c)));
+                    next_upper = false;
+                } else out.push_back(static_cast<char>(std::tolower(c)));
+            }
+
+            return out;
+        }
     }
 
     Admin::Admin(const nlohmann::json &j)
@@ -256,7 +219,7 @@ namespace vh::rbac::role {
 
     std::string Admin::toString(const uint8_t indent) const {
         std::ostringstream oss;
-        oss << std::string(indent, ' ') << snake_case_to_title(name) << " (ID: " << id << ")\n";
+        oss << std::string(indent, ' ') << snakeCaseToTitle(name) << " (ID: " << id << ")\n";
         const auto i = indent + 2;
         const std::string in(i, ' ');
         if (user_id) oss << in << "- User ID: " << std::to_string(*user_id) << std::endl;

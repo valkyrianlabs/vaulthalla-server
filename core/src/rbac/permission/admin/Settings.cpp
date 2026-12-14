@@ -2,8 +2,7 @@
 
 #include <nlohmann/json.hpp>
 #include <ostream>
-
-#include "protocols/http/Server.hpp"
+#include <sstream>
 
 namespace vh::rbac::permission::admin {
 

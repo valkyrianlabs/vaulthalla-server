@@ -1,4 +1,5 @@
 #include "db/query/share/VaultRole.hpp"
+#include "db/query/rbac/Rows.hpp"
 
 #include "db/Transactions.hpp"
 #include "db/encoding/bytea.hpp"
@@ -140,7 +141,8 @@ std::shared_ptr<vh::rbac::role::Vault> getAssignmentWithPrepared(
         pqxx::params{assignmentId}
     );
 
-    return std::make_shared<vh::rbac::role::Vault>(roleRes.one_row_ref(), overrideRes);
+    return std::make_shared<vh::rbac::role::Vault>(
+        vh::db::query::rbac::vaultRoleFromRow(roleRes.one_row_ref(), overrideRes));
 }
 
 }
@@ -282,7 +284,8 @@ std::shared_ptr<vh::rbac::role::Vault> VaultRole::getForShare(const std::string&
             pqxx::params{mappingId}
         );
 
-        return std::make_shared<vh::rbac::role::Vault>(roleRes.one_row_ref(), overrideRes);
+        return std::make_shared<vh::rbac::role::Vault>(
+            vh::db::query::rbac::vaultRoleFromRow(roleRes.one_row_ref(), overrideRes));
     });
 }
 

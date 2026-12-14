@@ -1,8 +1,10 @@
 #include "rbac/permission/admin/Vaults.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
+
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
 
 namespace vh::rbac::permission::admin {
 

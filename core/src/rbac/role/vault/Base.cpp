@@ -1,26 +1,11 @@
 #include "rbac/role/vault/Base.hpp"
 
 #include <nlohmann/json.hpp>
-#include <pqxx/result>
+
 #include <ostream>
+#include <sstream>
 
 namespace vh::rbac::role::vault {
-    Base::Base(pqxx::row_ref row)
-        : roles(static_cast<permission::vault::Roles::Mask>(
-              row["roles_permissions"].as<uint64_t>())),
-          sync(static_cast<permission::vault::Sync::Mask>(
-              row["sync_permissions"].as<uint64_t>())),
-          fs(row) {
-    }
-
-    Base::Base(pqxx::row_ref row, const pqxx::result &overrides)
-        : roles(static_cast<permission::vault::Roles::Mask>(
-              row["roles_permissions"].as<uint64_t>())),
-          sync(static_cast<permission::vault::Sync::Mask>(
-              row["sync_permissions"].as<uint64_t>())),
-          fs(row, overrides) {
-    }
-
     std::string Base::toFlagsString() const {
         std::ostringstream oss;
         // Space-separated like role::Admin's: these are CLI flags, and gluing the groups together produced

@@ -1,27 +1,15 @@
 #include "rbac/role/vault/Global.hpp"
 #include "rbac/role/Vault.hpp"
-#include "db/encoding/has.hpp"
 #include "rbac/resolver/permission/all.hpp"
 
-#include <pqxx/result>
 #include <nlohmann/json.hpp>
-#include <ostream>
 
-using namespace vh::db::encoding;
+#include <iterator>
+#include <ostream>
+#include <sstream>
+#include <stdexcept>
 
 namespace vh::rbac::role::vault {
-    Global::Global(pqxx::row_ref row)
-        : BasicMeta(row),
-          Base(row),
-          user_id(row["user_id"].as<uint32_t>()),
-          scope(global_vault_role_scope_from_string(row["scope"].as<std::string>())),
-          enforce_template(row["enforce_template"].as<bool>()) {
-        if (hasColumn(row, "role_template_id") && !row["role_template_id"].is_null())
-            template_role_id = row["role_template_id"].as<uint32_t>();
-        else if (hasColumn(row, "template_id") && !row["template_id"].is_null())
-            template_role_id = row["template_id"].as<uint32_t>();
-    }
-
     Global::Global(const nlohmann::json &j)
         : BasicMeta(), // nothing to instantiate from client
           Base(j),

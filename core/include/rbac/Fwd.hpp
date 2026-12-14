@@ -9,10 +9,21 @@ namespace vh::rbac::role {
     struct Vault;
 }
 
+namespace vh::rbac::role::vault {
+    struct Base;
+    struct Global;
+}
+
 namespace vh::rbac::permission {
+    struct Permission;
     struct Override;
+}
+
+namespace vh::rbac::permission::admin {
+    struct VaultGlobals;
 }
 
 namespace vh::rbac::permission::vault {
     enum class FilesystemAction : uint16_t;  // rbac/permission/vault/Filesystem.hpp
+    struct Filesystem;
 }
