@@ -1,6 +1,6 @@
 #pragma once
 
-#include "preview/Plan.hpp"
+#include "preview/contract/Plan.hpp"
 #include "storage/Fwd.hpp"
 
 #include <cstdint>
@@ -15,12 +15,12 @@
 namespace vh::preview::render {
 
 // The helper binary a still comes from; empty when it is decoded in process (or the plan has none).
-[[nodiscard]] std::string_view stillHelper(StillSource source);
+[[nodiscard]] std::string_view stillHelper(contract::StillSource source);
 
 // Whether a still of this source can be made on this host now: in-process decodes always; helper stills when the
 // helper is installed and trusted and has not refused to run for want of its sandbox in the last few minutes.
 // Cheap enough per request (a few stat calls).
-[[nodiscard]] bool stillAvailable(StillSource source);
+[[nodiscard]] bool stillAvailable(contract::StillSource source);
 
 struct HelperStill {
     std::vector<uint8_t> image;   // JPEG or binary PPM (P6), as the helper wrote it
@@ -31,7 +31,7 @@ struct HelperStill {
 // ConverterUnavailable (helper missing, untrusted or unconfined), InvalidInput or LimitExceeded (a property of this
 // file: callers remember it), the reader's exceptions (storage::ContentUnavailable, storage::IntegrityError), and
 // std::runtime_error for anything transient (cancelled, protocol trouble, internal helper errors).
-[[nodiscard]] HelperStill runStillHelper(StillSource source, storage::PlaintextReader& input, uint32_t size);
+[[nodiscard]] HelperStill runStillHelper(contract::StillSource source, storage::PlaintextReader& input, uint32_t size);
 
 // Test hook: forget that a helper refused to run unconfined.
 void resetStillHelperStateForTesting();

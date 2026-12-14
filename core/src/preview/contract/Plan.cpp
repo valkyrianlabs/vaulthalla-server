@@ -1,6 +1,4 @@
-#include "preview/Plan.hpp"
-
-#include "fs/model/File.hpp"
+#include "preview/contract/Plan.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -9,9 +7,10 @@
 #include <cctype>
 #include <filesystem>
 
-namespace vh::preview {
+namespace vh::preview::contract {
 
-namespace {
+// Named (not anonymous): Plan.cpp shares unity chunks with the rest of preview.
+namespace plan_impl {
 
 [[nodiscard]] std::string lower(std::string value) {
     std::ranges::transform(value, value.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -80,14 +79,12 @@ constexpr std::array<std::string_view, 13> kCameraRawMimes{
 }
 
 bool isCameraRawExtension(const std::string_view extension) {
+    using plan_impl::kCameraRawExts;
     return std::ranges::find(kCameraRawExts, extension) != kCameraRawExts.end();
 }
 
-PreviewPlan classify(const fs::model::File& file) {
-    return classify(file.name.empty() ? file.path.filename().string() : file.name, file.mime_type);
-}
-
 PreviewPlan classify(const std::string_view name, const std::optional<std::string>& mimeType) {
+    using namespace plan_impl;
     const auto ext = extensionOf(name);
     auto mime = lower(mimeType.value_or(""));
     if (const auto semi = mime.find(';'); semi != std::string::npos) mime.resize(semi);

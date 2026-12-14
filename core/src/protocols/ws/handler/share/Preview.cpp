@@ -5,6 +5,7 @@
 #include "fs/model/File.hpp"
 #include "preview/image.hpp"
 #include "preview/pdf.hpp"
+#include "preview/contract/Thumbnails.hpp"
 #include "preview/render/Service.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
@@ -28,7 +29,7 @@ namespace vh::protocols::ws::handler::share {
 namespace share_preview_handler_detail {
 constexpr uint64_t kMaxPreviewInputBytes = 16u * 1024u * 1024u;
 constexpr unsigned kDefaultPreviewSize = 1024;
-constexpr unsigned kMaxPreviewSize = 2048;
+constexpr unsigned kMaxPreviewSize = vh::preview::contract::kMaxRenderSize;
 
 class DefaultPreviewReader final : public PreviewReader {
 public:

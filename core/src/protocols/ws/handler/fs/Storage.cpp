@@ -22,7 +22,7 @@
 #include "share/Manager.hpp"
 #include "share/Principal.hpp"
 #include "share/TargetResolver.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 
@@ -490,7 +490,7 @@ json Storage::shareEntryJson(const vh::fs::model::Entry& entry, const vh::share:
         const auto& file = static_cast<const vh::fs::model::File&>(entry);
         out["mime_type"] = file.mime_type ? json(*file.mime_type) : json(nullptr);
         // The same server-authoritative plan human listings carry; the share's capabilities still gate each lane.
-        out["preview"] = vh::preview::classify(file);
+        out["preview"] = vh::preview::planFor(file);
     }
     return out;
 }

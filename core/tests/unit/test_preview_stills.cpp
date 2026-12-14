@@ -14,7 +14,8 @@
 #include "fs/model/File.hpp"
 #include "identities/User.hpp"
 #include "ops/Vaults.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
+#include "preview/contract/Plan.hpp"
 #include "preview/derive/Runner.hpp"
 #include "preview/render/Raster.hpp"
 #include "preview/render/Service.hpp"
@@ -41,6 +42,12 @@
 namespace vh::preview::test_stills {
 
 namespace {
+
+using contract::Capability;
+using contract::classify;
+using contract::isCameraRawExtension;
+using contract::PreviewKind;
+using contract::StillSource;
 
 std::string tag() {
     return std::to_string(::getpid()) + "_" +
@@ -260,7 +267,7 @@ protected:
 
 TEST_F(PreviewStillsDbTest, ARawStillBecomesUprightThumbnailsAndAnUprightLargeRender) {
     const auto shot = write("/P1000123.RW2", "FAKE-STILL 6\n", twoToneJpeg(96, 48));
-    ASSERT_EQ(classify(*shot).still, StillSource::CameraRaw);
+    ASSERT_EQ(planFor(*shot).still, StillSource::CameraRaw);
     EXPECT_EQ(state(shot), render::ThumbnailState::Missing);
 
     render::generateThumbnails(engine, shot);
@@ -281,7 +288,7 @@ TEST_F(PreviewStillsDbTest, ARawStillBecomesUprightThumbnailsAndAnUprightLargeRe
 
 TEST_F(PreviewStillsDbTest, AVideoPosterIsTheThumbnailAndOneHelperRunFillsEverySize) {
     const auto clip = write("/clip.mp4", "FAKE-STILL 1\n", twoToneJpeg(640, 360), "video/mp4");
-    ASSERT_EQ(classify(*clip).still, StillSource::VideoPoster);
+    ASSERT_EQ(planFor(*clip).still, StillSource::VideoPoster);
     const auto before = render::decodesForTesting();
     const auto large = render::render(engine, clip, {.size = 512, .page = 0});
     EXPECT_FALSE(large.cacheHit);
@@ -307,8 +314,8 @@ TEST_F(PreviewStillsDbTest, AnUploadQueuesThumbnailsByThePlanWhateverLibmagicCal
     const auto shot = write("/IMG_0001.CR3", isoMedia("FAKE-STILL 6\n"), twoToneJpeg(96, 48));
     EXPECT_EQ(clip->mime_type.value_or(""), "video/mp4");
     EXPECT_EQ(shot->mime_type.value_or(""), "video/mp4");
-    ASSERT_EQ(classify(*clip).still, StillSource::VideoPoster);
-    ASSERT_EQ(classify(*shot).still, StillSource::CameraRaw);
+    ASSERT_EQ(planFor(*clip).still, StillSource::VideoPoster);
+    ASSERT_EQ(planFor(*shot).still, StillSource::CameraRaw);
 
     // Covers the queued tasks too, so this returns once both uploads' thumbnails are done (or failed).
     ASSERT_TRUE(render::waitForFlightsForTesting());

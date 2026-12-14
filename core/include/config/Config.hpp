@@ -1,6 +1,7 @@
 #pragma once
 
 #include "log/Rotator.hpp"
+#include "preview/contract/Thumbnails.hpp"
 
 #include <array>
 #include <filesystem>
@@ -116,7 +117,9 @@ struct S3GatewayConfig {
 
 struct ThumbnailsConfig {
     std::vector<std::string> formats = {"jpg", "jpeg", "png", "webp", "pdf"};
-    std::vector<unsigned int> sizes = {128, 256, 512};  // @fact config:caching.thumbnails.sizes default="[128, 256, 512]"
+    // The default set is the preview contract's (preview/contract/Thumbnails.hpp).
+    std::vector<unsigned int> sizes = std::vector<unsigned int>(  // @fact config:caching.thumbnails.sizes default="[128, 256, 512]"
+        preview::contract::kDefaultThumbnailSizes.begin(), preview::contract::kDefaultThumbnailSizes.end());
     unsigned int expiry_days = 30;  // @fact config:caching.thumbnails.expiry_days
 };
 

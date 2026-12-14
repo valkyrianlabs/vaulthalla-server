@@ -51,12 +51,12 @@ void rememberUnconfined(const std::string_view helper) {
     unconfinedUntil()[std::string(helper)] = Clock::now() + kUnconfinedMemo;
 }
 
-[[nodiscard]] std::string_view command(const StillSource source) {
-    return source == StillSource::VideoPoster ? "poster" : "still";
+[[nodiscard]] std::string_view command(const contract::StillSource source) {
+    return source == contract::StillSource::VideoPoster ? "poster" : "still";
 }
 
-[[nodiscard]] std::vector<std::string> args(const StillSource source, const uint32_t size) {
-    if (source == StillSource::VideoPoster)
+[[nodiscard]] std::vector<std::string> args(const contract::StillSource source, const uint32_t size) {
+    if (source == contract::StillSource::VideoPoster)
         return {"--max-width", std::to_string(std::clamp<uint32_t>(size, 16, 4096)), "--deadline-seconds",
                 std::string(kPosterDeadlineSeconds)};
     return {"--size", std::to_string(std::clamp<uint32_t>(size, 16, 8192))};
@@ -72,24 +72,24 @@ void rememberUnconfined(const std::string_view helper) {
 
 }
 
-std::string_view stillHelper(const StillSource source) {
+std::string_view stillHelper(const contract::StillSource source) {
     switch (source) {
-        case StillSource::VideoPoster: return derive::kMediaHelper;
-        case StillSource::CameraRaw: return derive::kRawHelper;
-        case StillSource::Decoded:
-        case StillSource::None: break;
+        case contract::StillSource::VideoPoster: return derive::kMediaHelper;
+        case contract::StillSource::CameraRaw: return derive::kRawHelper;
+        case contract::StillSource::Decoded:
+        case contract::StillSource::None: break;
     }
     return {};
 }
 
-bool stillAvailable(const StillSource source) {
-    if (source == StillSource::Decoded) return true;
+bool stillAvailable(const contract::StillSource source) {
+    if (source == contract::StillSource::Decoded) return true;
     const auto helper = stillHelper(source);
     if (helper.empty()) return false;
     return derive::Runner::helperAvailable(helper) && !still_impl::recentlyUnconfined(helper);
 }
 
-HelperStill runStillHelper(const StillSource source, storage::PlaintextReader& input, const uint32_t size) {
+HelperStill runStillHelper(const contract::StillSource source, storage::PlaintextReader& input, const uint32_t size) {
     const auto helper = stillHelper(source);
     if (helper.empty()) throw std::invalid_argument("This still is not made by a helper");
     if (still_impl::recentlyUnconfined(helper))
@@ -120,7 +120,7 @@ HelperStill runStillHelper(const StillSource source, storage::PlaintextReader& i
 
     if (result.ok()) {
         if (still.image.empty()) throw InvalidInput(std::string(helper) + " produced no image");
-        if (source == StillSource::CameraRaw) still.orientation = still_impl::orientationOf(result.result);
+        if (source == contract::StillSource::CameraRaw) still.orientation = still_impl::orientationOf(result.result);
         return still;
     }
 

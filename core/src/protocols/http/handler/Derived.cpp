@@ -2,7 +2,7 @@
 
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "preview/Plan.hpp"
+#include "preview/contract/Plan.hpp"
 #include "preview/cache/Store.hpp"
 #include "preview/derive/Queue.hpp"
 #include "protocols/http/Access.hpp"
@@ -47,14 +47,14 @@ model::preview::Response derived(request&& req) {
         if (kindIt == params.end() || kindIt->second.empty())
             return jsonError(req, status::bad_request, "invalid", "Missing required parameter: kind");
         const auto& kind = kindIt->second;
-        const auto capability = preview::derivedKindCapability(kind);
+        const auto capability = preview::contract::derivedKindCapability(kind);
         if (!capability || !preview::derive::kindKnown(kind))
             return jsonError(req, status::bad_request, "invalid", "Unknown derived artifact kind");
         const auto variantIt = params.find("variant");
         const std::string variant = variantIt == params.end() || variantIt->second.empty() ? "v1" : variantIt->second;
 
         const auto caller = access::authenticate(req, params);
-        const auto need = *capability == preview::Capability::Download ? access::Need::Download : access::Need::Preview;
+        const auto need = *capability == preview::contract::Capability::Download ? access::Need::Download : access::Need::Preview;
         const auto target = access::resolve(caller, params, need, access::Expect::File);
 
         const auto result = preview::derive::Queue::instance().request(target.engine, target.file, kind, variant);
@@ -108,7 +108,7 @@ model::preview::Response derived(request&& req) {
             return preview::cache::Store::open(engine, artifact);
         };
         spec.admit = [target, caller, kind, capability](bool) {
-            const bool download = *capability == preview::Capability::Download;
+            const bool download = *capability == preview::contract::Capability::Download;
             if (target.share) return access::recordShareAccess(target, "share.derived.http", download, std::nullopt);
             access::recordHumanAccess(caller, target, "derived." + kind);
             return true;

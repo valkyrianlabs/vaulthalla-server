@@ -1886,6 +1886,14 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `caching.max_size_mb`, idle expiry `caching.thumbnails.expiry_days`, per-file/vault purge, retired-key purge after
   rotation, startup sweep. Not charged to vault quotas (`Engine::getCacheSize` excludes `derived/`); never synced,
   never visible over FUSE.
+- **Preview contract** (`preview/contract/`, namespace `preview::contract`): what a preview *is*, kept apart from how
+  this daemon makes one so it can later become a library Desktop links. `Plan` (`classify(name, mime)`, plan JSON,
+  `derivedKindCapability`, camera-RAW extensions), `Thumbnails` (default sizes 128/256/512 that `Config.hpp` takes,
+  render sizes 16-2048 and default 1024, the configured-set filter and the batch's nearest-size rule) and `PhotoMeta`
+  (the `image-meta-json` model and JSON, the bounded Exif/JPEG parser, the RAW report re-check). Its files include
+  only each other, the standard library, nlohmann/json and fmt: no daemon state, I/O or globals. Server glue stays
+  outside: `preview::planFor(const fs::model::File&)` (`preview/FilePlan.hpp`), `render::readPhotoMeta` (stb-sized
+  non-JPEG stills, throws `InvalidInput`).
 - **Render pipeline** (`preview::render::{Raster,Service}`). Header-checked decodes against
   `preview.max_render_pixels` and `http_preview_server.max_preview_size_mb`; TurboJPEG DCT-scaled decode, stb from
   memory otherwise; PDF pages behind one process-wide PDFium lock (`PdfiumLibrary` is the one init/teardown, held by
@@ -1897,7 +1905,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   meanwhile waits instead of decoding again (`render::waitForFlightsForTesting` for tests). Two render gates of `clamp(cores/4,1,4)` slots each (interactive renders, background thumbnailing), so
   imports never hold the slots a viewer needs (`render::Busy` → 503 + Retry-After). Thumbnail-sized outputs (≤ 512)
   use the fast IDCT and 4:2:0 chroma; images with alpha are composited over white; JPEG originals are turned upright by their EXIF orientation (`render::decodePhoto`, bounded parser `jpegExifOrientation`; helper stills take the helper's orientation instead) (generator version 4). Uploads hand their in-memory plaintext to thumbnailing. A derived-cache outage
-  degrades to uncached renders. Preview plans (`preview::classify`, file JSON `"preview"`, see `web-client.md`) decide
+  degrades to uncached renders. Preview plans (`preview::contract::classify`, for a stored file `preview::planFor`; file
+  JSON `"preview"`, see `web-client.md`) decide
   which files render at all; `caching.thumbnails.formats` is no longer read.
 - **Helper stills** (`preview/render/Still.{hpp,cpp}`, #544/#545). `PreviewPlan::still` (server-internal, not in the
   JSON) says where a thumbnail's still comes from: `Decoded` (photos, PDFs), `VideoPoster` (every `video/*`:
@@ -2128,8 +2137,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 
 `auth` sessions/tokens · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` users/groups ·
-`log` spdlog registries + rotation · `notifications` operator emails · `preview` plans (`Plan.cpp`), in-memory
-renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
+`log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
+below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
 converter-helper runner/queue (`derive/`, below) · `protocols` · `rbac` roles/permissions/resolver/actor · `runtime` Manager · `share` link
 sharing · `stats` dashboard telemetry + snapshots · `storage` local + S3 backends, remote index · `sync`
 controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault model, slugs, FUSE names ·
@@ -2205,12 +2214,13 @@ over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test
   on conversion. Kind table (helper, command, args, generator version, producer) is `queue_impl::kKinds`; bump a kind's
   generator version when its output changes. **Photo details** (`image-meta-json`, producer `PhotoMeta`, plan entry on
   every renderer-`image` plan, capability Preview like the photo itself): for stills the daemon decodes it writes the
-  document itself from `preview::render::readPhotoMeta` (`render/PhotoMeta.cpp`: JPEG marker walk over positioned
+  document itself from `preview::render::readPhotoMeta` over `contract::readStillPhotoMeta` (`contract/PhotoMeta.cpp`:
+  JPEG marker walk over positioned
   reads, only segment headers + the first Exif APP1 + the first SOFn, ≤ 4096 steps; IFD0 + Exif sub-IFD whitelist,
   every offset checked, 64-byte printable-ASCII strings, zero-denominator rationals dropped; PNG/GIF/BMP/PNM size via
   `render::imageDimensions` = stbi_info on the first 64 KiB), no helper needed; for camera RAWs it runs
   `vaulthalla-preview-raw meta` (source capped at the photo size limit, report ≤ 64 KiB) and re-checks the report with
-  `photoMetaFromReport` (whitelist, types, ranges) before storing it. No location, serial or name field is ever read.
+  `contract::photoMetaFromReport` (whitelist, types, ranges) before storing it. No location, serial or name field is ever read.
   `jpegExifOrientation` is the same parser. The JSON shape is described in `PreviewPlan.derived` (an HTTP body, so not a ws contract model). Flow: kind known + listed in the file's `PreviewPlan::derived` (transcodes
   not with `preview.media.transcode: off`, variant `v1`) else Unsupported → helper executable else Unavailable → `Store::lookup` Ready/Failed → in-flight key ⇒ Queued →
   `preview.derive.max_queue` pending ⇒ Busy → enqueue. `max_concurrency` `std::jthread` workers start lazily.

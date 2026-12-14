@@ -4,7 +4,8 @@
 #include "log/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "preview/Plan.hpp"
+#include "preview/FilePlan.hpp"
+#include "preview/contract/Thumbnails.hpp"
 #include "preview/render/Service.hpp"
 #include "preview/render/Still.hpp"
 #include "protocols/http/Access.hpp"
@@ -46,17 +47,9 @@ namespace {
 [[nodiscard]] uint32_t batchSize(const nlohmann::json& body) {
     uint32_t requested = 128;
     if (body.contains("size") && body.at("size").is_number_unsigned()) requested = body.at("size").get<uint32_t>();
-    auto sizes = config::Registry::get().caching.thumbnails.sizes;
-    if (sizes.empty()) return preview::render::normalizeSize(requested);
-    // The configured thumbnail size closest to the request (ties go up).
-    std::ranges::sort(sizes);
-    auto best = sizes.front();
-    for (const auto candidate : sizes) {
-        const auto d = candidate > requested ? candidate - requested : requested - candidate;
-        const auto bd = best > requested ? best - requested : requested - best;
-        if (d < bd || (d == bd && candidate > best)) best = candidate;
-    }
-    return best;
+    const auto& sizes = config::Registry::get().caching.thumbnails.sizes;
+    if (sizes.empty()) return preview::contract::normalizeRenderSize(requested);
+    return preview::contract::nearestThumbnailSize(sizes, requested);   // ties go up
 }
 
 }
@@ -67,14 +60,14 @@ model::preview::Response preview(request&& req) {
         const auto caller = access::authenticate(req, params);
         const auto target = access::resolve(caller, params, access::Need::Preview, access::Expect::File);
         // Photos, PDFs, camera RAWs and video posters: always a lossy JPEG, never the original bytes.
-        const auto plan = preview::classify(*target.file);
+        const auto plan = preview::planFor(*target.file);
         if (!plan.thumbnail)
             return jsonError(req, status::unsupported_media_type, "unsupported",
                              "No server render for this file type; original bytes require download access");
 
         // `scale` (legacy) is accepted but ignored: output is always fit into `size`.
         const preview::render::Request request{
-            .size = preview::render::normalizeSize(uintParam(params, "size", 1024)),
+            .size = preview::contract::normalizeRenderSize(uintParam(params, "size", preview::contract::kDefaultRenderSize)),
             .page = uintParam(params, "page", 0)
         };
         const auto generation = storage::generationOf(*target.file);
@@ -136,7 +129,7 @@ model::preview::Response previewBatch(request&& req) {
         std::vector<Pending> pending;
         // Whether each still source can be made on this host, asked once per request (a few stat calls each).
         std::unordered_map<int, bool> available;
-        const auto canMake = [&available](const preview::StillSource source) {
+        const auto canMake = [&available](const preview::contract::StillSource source) {
             const auto key = static_cast<int>(source);
             if (const auto it = available.find(key); it != available.end()) return it->second;
             return available[key] = preview::render::stillAvailable(source);
@@ -157,7 +150,7 @@ model::preview::Response previewBatch(request&& req) {
                     itemParams["vault_id"] = std::to_string(vaultId);
                 }
                 auto target = access::resolve(caller, itemParams, access::Need::Preview, access::Expect::File);
-                if (!preview::classify(*target.file).thumbnail) out["status"] = "unsupported";
+                if (!preview::planFor(*target.file).thumbnail) out["status"] = "unsupported";
                 else pending.push_back({items.size(), std::move(target)});
             } catch (const access::NotFound&) {
                 out["status"] = "missing";
@@ -194,7 +187,7 @@ model::preview::Response previewBatch(request&& req) {
                         out["status"] = "failed";   // invalid or over a limit: asking again won't help
                         break;
                     case preview::render::ThumbnailState::Missing:
-                        if (!canMake(preview::classify(*p.target.file).still)) {
+                        if (!canMake(preview::planFor(*p.target.file).still)) {
                             // The helper this still needs (video poster, camera RAW) is not installed or can't run
                             // confined here: final, never an endless `queued`.
                             out["status"] = "unsupported";

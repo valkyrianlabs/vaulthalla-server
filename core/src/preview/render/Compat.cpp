@@ -1,5 +1,6 @@
 #include "preview/image.hpp"
 #include "preview/pdf.hpp"
+#include "preview/contract/Thumbnails.hpp"
 #include "preview/render/Raster.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@ namespace {
             size = 512;
         }
     }
-    return std::clamp<uint32_t>(size, 16, 2048);
+    return std::clamp<uint32_t>(size, contract::kMinRenderSize, contract::kMaxRenderSize);
 }
 }
 

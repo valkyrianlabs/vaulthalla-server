@@ -4,6 +4,7 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/model/File.hpp"
+#include "preview/FilePlan.hpp"
 #include "identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
@@ -138,7 +139,7 @@ std::vector<ConflictView> list(const Actor& actor, const std::optional<uint32_t>
         ConflictView view;
         view.vault_name = engine->vault->name;
         view.can_overwrite = !record.path.empty() && fsAllows(actor, *engine, record.path, FsAction::Overwrite);
-        view.preview = preview::classify(*previewFile(record));
+        view.preview = preview::planFor(*previewFile(record));
         view.record = std::move(record);
         out.push_back(std::move(view));
     }

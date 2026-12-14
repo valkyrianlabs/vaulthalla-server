@@ -2,7 +2,7 @@
 
 #include "ops/Actor.hpp"
 #include "db/query/sync/Conflict.hpp"
-#include "preview/Plan.hpp"
+#include "preview/contract/Plan.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/ConflictResolver.hpp"
 
@@ -30,7 +30,7 @@ struct ConflictView {
     ConflictRecord record;
     std::string vault_name;
     bool can_overwrite{false};
-    preview::PreviewPlan preview;
+    preview::contract::PreviewPlan preview;
 };
 
 struct VaultCount {

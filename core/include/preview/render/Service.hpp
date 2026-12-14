@@ -37,8 +37,6 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-[[nodiscard]] uint32_t normalizeSize(uint32_t requested);
-
 // Cached render, rendering on a miss. `remote` controls whether a cloud file without local bytes may be fetched
 // (a user opening one file: FromConfig/hydrate; grid thumbnails: Off).
 [[nodiscard]] Result render(const std::shared_ptr<storage::Engine>& engine,
