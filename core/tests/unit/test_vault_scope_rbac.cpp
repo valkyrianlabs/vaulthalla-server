@@ -34,7 +34,7 @@
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
-#include "rbac/resolver/VaultScope.hpp"
+#include "rbac/resolver/VaultOwner.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "rbac/role/Admin.hpp"

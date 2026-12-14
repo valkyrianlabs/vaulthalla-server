@@ -1,29 +1,14 @@
 #include "rbac/fs/policy/Evaluator.hpp"
 
-#include "fs/cache/Registry.hpp"
-#include "fs/model/Entry.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
-#include "rbac/permission/admin/VaultGlobals.hpp"
-#include "rbac/Mirrored.hpp"
 #include "rbac/fs/glob/Matcher.hpp"
-#include "rbac/resolver/VaultScope.hpp"
 #include "rbac/permission/Override.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
-#include "rbac/role/Admin.hpp"
-#include "rbac/role/Vault.hpp"
-#include "runtime/Deps.hpp"
-#include "storage/Engine.hpp"
-#include "storage/Manager.hpp"
-#include "vault/model/Vault.hpp"
-#include "fs/model/Path.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
-
-#include "auth/Manager.hpp"
 
 using namespace vh::rbac::fs::policy;
 
@@ -53,156 +38,106 @@ namespace {
     }
 }
 
-Decision Evaluator::evaluate(const Request &req) {
-    const auto user = req.user;
-    if (!user)
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::MissingUser
-        };
+Decision Evaluator::evaluate(const VaultRoles &roles, const ResolvedRequest &req) {
+    if (const auto refused = refuseMalformed(req)) return *refused;
 
-    // One coherent version of the user and its groups for the whole decision. A deactivated or deleted account
-    // (a tombstone still referenced somewhere) is denied like an unknown one.
-    const auto view = user->authz();
-    if (!view.authorizing())
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::MissingUser
-        };
+    // 1) The account's own vault role: base policy + its overrides
+    if (roles.own)
+        if (auto decision = decideBy(*roles.own, req, true)) return std::move(*decision);
 
-    TargetContext target;
-    if (const auto invalid = resolveTarget(req, target))
-        return *invalid;
+    // 2) Its groups' vault roles, in group order
+    for (const auto *group : roles.groups)
+        if (group)
+            if (auto decision = decideBy(*group, req, true)) return std::move(*decision);
 
-    const auto vaultId = target.engine->vault->id;
-
-    // 0) The core's server grant caps local super admins and explicitly linked accounts.
-    if (const auto held = vh::rbac::mirrored::find(vaultId)) {
-        const auto* account = held->account(user->id);
-        if (!held->grant || !held->grant->role || (!account && !view.isSuperAdmin()) ||
-            (account && (account->created != view.user->meta.created_at || !account->role)))
-            return {
-                .allowed = false,
-                .reason = Decision::Reason::NotGrantedOnMirror,
-                .evaluated_path = target.vaultPath
-            };
-        const auto stage = resolveStage(held->grant->role->fs, target, req.action);
-        if (account && stage.allowed.value_or(false))
-            return evaluate(account->role->fs, {.action = req.action, .vaultPath = target.vaultPath,
-                                                .exists = target.exists, .isDirectory = target.isDir});
-        return {
-            .allowed = stage.allowed.value_or(false),
-            .reason = stage.reason,
-            .evaluated_path = target.vaultPath
-        };
-    }
-
-    // 1) Local/direct vault role: base policy + local overrides
-    if (const auto it = view.user->roles.vaults.find(vaultId); it != view.user->roles.vaults.end()) {
-        if (const auto &role = it->second) {
-            const auto stage = resolveStage(role->fs, target, req.action);
-            if (stage.matched && stage.allowed.has_value()) {
-                if (!*stage.allowed && req.action == permission::vault::FilesystemAction::Lookup
-                    && requiresTraversalThrough(role->fs.overrides, target.vaultPath.string()))
-                    return {
-                        .allowed = true,
-                        .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                        .evaluated_path = target.vaultPath
-                    };
-
-                if (!*stage.allowed && req.action == permission::vault::FilesystemAction::List
-                    && allowsDirectoryListTraversalThrough(role->fs.overrides, target.vaultPath))
-                    return {
-                        .allowed = true,
-                        .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                        .evaluated_path = target.vaultPath
-                    };
-
-                return {
-                    .allowed = *stage.allowed,
-                    .reason = stage.reason,
-                    .evaluated_path = target.vaultPath,
-                    .matched_override = stage.matchedOverride,
-                    .override_effect = stage.overrideEffect
-                };
-            }
-        }
-    }
-
-    // 2) Group vault roles
-    for (const auto &group: view.groups) {
-        const auto it = group->roles.vaults.find(vaultId);
-        if (it == group->roles.vaults.end()) continue;
-
-        const auto &role = it->second;
-        if (!role) continue;
-
-        const auto stage = resolveStage(role->fs, target, req.action);
-        if (stage.matched && stage.allowed.has_value()) {
-            if (!*stage.allowed && req.action == permission::vault::FilesystemAction::Lookup
-                && requiresTraversalThrough(role->fs.overrides, target.vaultPath.string()))
-                return {
-                    .allowed = true,
-                    .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                    .evaluated_path = target.vaultPath
-                };
-
-            if (!*stage.allowed && req.action == permission::vault::FilesystemAction::List
-                && allowsDirectoryListTraversalThrough(role->fs.overrides, target.vaultPath))
-                return {
-                    .allowed = true,
-                    .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                    .evaluated_path = target.vaultPath
-                };
-
-            return {
-                .allowed = *stage.allowed,
-                .reason = stage.reason,
-                .evaluated_path = target.vaultPath,
-                .matched_override = stage.matchedOverride,
-                .override_effect = stage.overrideEffect
-            };
-        }
-    }
-
-    // 3) Global vault filesystem policy: last resort, in the one scope this vault falls under for the account (its
+    // 3) Its global vault filesystem policy, last resort, in the one scope this vault falls under for the account (its
     // own, an admin's, a user's; resolver::vaultScope, the rule admin.vaults.<scope> and the sync/role globals use).
-    // It used to try self, admin, user in turn, but a stage always decides, so the self scope answered for every vault.
-    const auto *globals = view.vaultGlobals();
-    const auto scope = globals && target.engine->vault
-                           ? resolver::vaultScope(*user, target.engine->vault->owner_id)
-                           : std::nullopt;
-    if (!scope)
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::DeniedByBasePermissions,
-            .evaluated_path = target.vaultPath
-        };
-    const auto &global = resolver::inScope(*scope, *globals);
-    if (const auto stage = resolveStage(global.fs, target, req.action); stage.matched && stage.allowed.has_value()) {
-        if (!*stage.allowed && req.action == permission::vault::FilesystemAction::List
-            && allowsDirectoryListTraversalThrough(global.fs.overrides, target.vaultPath))
-            return {
-                .allowed = true,
-                .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                .evaluated_path = target.vaultPath
-            };
-
-        return {
-            .allowed = *stage.allowed,
-            .reason = stage.reason,
-            .evaluated_path = target.vaultPath,
-            .matched_override = stage.matchedOverride,
-            .override_effect = stage.overrideEffect
-        };
-    }
+    if (roles.global)
+        if (auto decision = decideBy(*roles.global, req, false)) return std::move(*decision);
 
     // 4) Default deny
     return {
         .allowed = false,
         .reason = Decision::Reason::DeniedByBasePermissions,
-        .evaluated_path = target.vaultPath
+        .evaluated_path = req.vaultPath
     };
+}
+
+Decision Evaluator::evaluate(
+    const permission::vault::Filesystem &perms,
+    const ResolvedRequest &req
+) {
+    return evaluate(VaultRoles{.own = &perms}, req);
+}
+
+Decision Evaluator::evaluateStrict(
+    const permission::vault::Filesystem &perms,
+    const ResolvedRequest &req
+) {
+    if (const auto refused = refuseMalformed(req)) return *refused;
+    const auto stage = resolveStage(perms, req, req.action);
+    return {
+        .allowed = stage.allowed.value_or(false),
+        .reason = stage.reason,
+        .evaluated_path = req.vaultPath
+    };
+}
+
+std::optional<Decision> Evaluator::decideBy(
+    const permission::vault::Filesystem &perms,
+    const ResolvedRequest &req,
+    const bool lookupTraversal
+) {
+    const auto stage = resolveStage(perms, req, req.action);
+    if (!stage.matched || !stage.allowed.has_value()) return std::nullopt;
+
+    if (!*stage.allowed && lookupTraversal && req.action == permission::vault::FilesystemAction::Lookup
+        && requiresTraversalThrough(perms.overrides, req.vaultPath.string()))
+        return Decision{
+            .allowed = true,
+            .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
+            .evaluated_path = req.vaultPath
+        };
+
+    if (!*stage.allowed && req.action == permission::vault::FilesystemAction::List
+        && allowsDirectoryListTraversalThrough(perms.overrides, req.vaultPath))
+        return Decision{
+            .allowed = true,
+            .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
+            .evaluated_path = req.vaultPath
+        };
+
+    return Decision{
+        .allowed = *stage.allowed,
+        .reason = stage.reason,
+        .evaluated_path = req.vaultPath,
+        .matched_override = stage.matchedOverride,
+        .override_effect = stage.overrideEffect
+    };
+}
+
+std::optional<Decision> Evaluator::refuseMalformed(const ResolvedRequest &req) {
+    if (req.vaultPath.empty())
+        return Decision{
+            .allowed = false,
+            .reason = Decision::Reason::MissingPath
+        };
+
+    if (!req.exists && requiresExistingEntry(req.action))
+        return Decision{
+            .allowed = false,
+            .reason = Decision::Reason::MissingEntry,
+            .evaluated_path = req.vaultPath
+        };
+
+    if (req.isDirectory ? !isValidForDirectory(req.action) : !isValidForFile(req.action))
+        return Decision{
+            .allowed = false,
+            .reason = Decision::Reason::InvalidActionForEntryType,
+            .evaluated_path = req.vaultPath
+        };
+
+    return std::nullopt;
 }
 
 std::optional<vh::rbac::permission::vault::fs::DirectoryPermissions> Evaluator::directoryPermissionForAction(
@@ -261,166 +196,6 @@ std::optional<vh::rbac::permission::vault::fs::FilePermissions> Evaluator::fileP
     return std::nullopt;
 }
 
-Decision Evaluator::evaluate(
-    const permission::vault::Filesystem &perms,
-    const ResolvedRequest &req
-) {
-    if (req.vaultPath.empty())
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::MissingPath
-        };
-
-    if (!req.exists && requiresExistingEntry(req.action))
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::MissingEntry,
-            .evaluated_path = req.vaultPath
-        };
-
-    if (req.isDirectory) {
-        if (!isValidForDirectory(req.action))
-            return {
-                .allowed = false,
-                .reason = Decision::Reason::InvalidActionForEntryType,
-                .evaluated_path = req.vaultPath
-            };
-    } else {
-        if (!isValidForFile(req.action))
-            return {
-                .allowed = false,
-                .reason = Decision::Reason::InvalidActionForEntryType,
-                .evaluated_path = req.vaultPath
-            };
-    }
-
-    TargetContext target;
-    target.vaultPath = req.vaultPath;
-    target.exists = req.exists;
-    target.isDir = req.isDirectory;
-
-    const auto stage = resolveStage(perms, target, req.action);
-    if (stage.matched && stage.allowed.has_value()) {
-        if (!*stage.allowed && req.action == permission::vault::FilesystemAction::Lookup
-            && requiresTraversalThrough(perms.overrides, target.vaultPath.string()))
-            return {
-                .allowed = true,
-                .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                .evaluated_path = target.vaultPath
-            };
-
-        if (!*stage.allowed && req.action == permission::vault::FilesystemAction::List
-            && allowsDirectoryListTraversalThrough(perms.overrides, target.vaultPath))
-            return {
-                .allowed = true,
-                .reason = Decision::Reason::LowRiskOpRequiredForOverrideTraversal,
-                .evaluated_path = target.vaultPath
-            };
-
-        return {
-            .allowed = *stage.allowed,
-            .reason = stage.reason,
-            .evaluated_path = target.vaultPath,
-            .matched_override = stage.matchedOverride,
-            .override_effect = stage.overrideEffect
-        };
-    }
-
-    return {
-        .allowed = false,
-        .reason = Decision::Reason::DeniedByBasePermissions,
-        .evaluated_path = target.vaultPath
-    };
-}
-
-[[nodiscard]]
-static bool hasTargetIdentity(const Request &req) noexcept {
-    return req.hasEntry() || req.hasPath();
-}
-
-std::optional<Decision> Evaluator::resolveTarget(const Request &req, TargetContext &out) {
-    if (!hasTargetIdentity(req))
-        return Decision{
-            .allowed = false,
-            .reason = Decision::Reason::MissingPathAndEntry
-        };
-
-    if (req.hasPath()) out.fusePath = *req.path;
-    if (req.hasEntry()) out.vaultPath = req.entry->path;
-
-    if (req.vaultId) out.engine = runtime::Deps::get().storageManager->getEngine(*req.vaultId);
-
-    if (!out.engine && req.hasEntry() && req.entry->vault_id)
-        out.engine = runtime::Deps::get().storageManager->getEngine(*req.entry->vault_id);
-
-    if (!out.engine && !out.fusePath.empty())
-        out.engine = runtime::Deps::get().storageManager->resolveStorageEngine(std::filesystem::path{out.fusePath});
-
-    if (!out.engine)
-        return Decision{
-            .allowed = false,
-            .reason = Decision::Reason::StorageEngineNotFound,
-            .evaluated_path = out.fusePath
-        };
-
-    if (out.fusePath.empty())
-        out.fusePath = out.engine->vaultPathToFusePath(out.vaultPath);
-
-    if (out.vaultPath.empty())
-        out.vaultPath = out.engine->fusePathToVaultPath(out.fusePath);
-
-    // sanity check - paths should resolve by now one way or another for valid requests
-    if (out.fusePath.empty() || out.vaultPath.empty())
-        return Decision{
-            .allowed = false,
-            .reason = Decision::Reason::UnableToResolvePaths,
-            .evaluated_path = out.fusePath
-        };
-
-    out.entry = req.hasEntry()
-                    ? req.entry
-                    : runtime::Deps::get().fsCache->getEntry(out.fusePath);
-
-    // An entry from another vault must never be judged under this vault's roles (e.g. a vault-relative path
-    // mistaken for a FUSE path that names a different vault's root).
-    if (out.entry && out.entry->vault_id && out.engine->vault && static_cast<uint32_t>(*out.entry->vault_id) != out.engine->vault->id)
-        return Decision{
-            .allowed = false,
-            .reason = Decision::Reason::EntryVaultMismatch,
-            .evaluated_path = out.fusePath
-        };
-
-    out.exists = !!out.entry;
-    out.isDir = out.entry
-                    ? out.entry->isDirectory()
-                    : inferIsDirectoryForMissingEntry(req.action);
-
-    if (!out.exists && requiresExistingEntry(req.action))
-        return Decision{
-            .allowed = false,
-            .reason = Decision::Reason::MissingEntry,
-            .evaluated_path = out.vaultPath
-        };
-
-    if (out.isDir) {
-        if (!isValidForDirectory(req.action))
-            return Decision{
-                .allowed = false,
-                .reason = Decision::Reason::InvalidActionForEntryType,
-                .evaluated_path = out.vaultPath
-            };
-    } else {
-        if (!isValidForFile(req.action))
-            return Decision{
-                .allowed = false,
-                .reason = Decision::Reason::InvalidActionForEntryType,
-                .evaluated_path = out.vaultPath
-            };
-    }
-
-    return std::nullopt;
-}
-
 bool Evaluator::overridesMayAffectListing(
     const permission::vault::Filesystem& perms,
     const std::filesystem::path& directory
@@ -435,14 +210,14 @@ bool Evaluator::overridesMayAffectListing(
 
 Evaluator::StageResult Evaluator::resolveStage(
     const permission::vault::Filesystem &perms,
-    const TargetContext &target,
+    const ResolvedRequest &target,
     const permission::vault::FilesystemAction action
 ) {
     const auto resolve = [&](const permission::vault::FilesystemAction a) -> StageResult {
         if (const auto overrides = resolveOverrides(perms.overrides, target.vaultPath.string(), a); overrides.matched)
             return overrides;
 
-        const bool allowed = allowedByBase(perms, target.isDir, a);
+        const bool allowed = allowedByBase(perms, target.isDirectory, a);
         return {
             .matched = true,
             .allowed = allowed,
@@ -457,7 +232,7 @@ Evaluator::StageResult Evaluator::resolveStage(
     // Seeing a file is implied by being allowed to download it. A file Lookup (Preview) that is denied falls back to
     // the Read decision, so a download-only grant (e.g. an allow override on vault.fs.files.download) is reachable
     // and listed through FUSE. It used to work only while another uid's walk had left the dentries cached (#183).
-    if (action == permission::vault::FilesystemAction::Lookup && !target.isDir && target.exists &&
+    if (action == permission::vault::FilesystemAction::Lookup && !target.isDirectory && target.exists &&
         stage.allowed.has_value() && !*stage.allowed) {
         if (auto read = resolve(permission::vault::FilesystemAction::Read); read.allowed.value_or(false))
             return read;

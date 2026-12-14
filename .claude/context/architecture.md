@@ -841,7 +841,7 @@ server's vault role".
   a core row; written only by `db::query::mirror::MirrorVaults::recordGrant|clearGrant`, rows by `startMirror`).
   `rbac::mirrored` (`rbac/Mirrored.hpp`): a vault whose role here is mirror or orphaned resolves from its grant alone,
   for this server's super admins; nobody else, no local source, no grant = nobody. Applied in `resolver::Vault::has`
-  (before the super-admin short-circuit), `fs::policy::Evaluator` (stage 0), `resolver::Admin` (`admin.vaults.*`: super
+  (before the super-admin short-circuit), `rbac::fs::decide` (stage 0, `Evaluator::evaluateStrict` on the grant), `resolver::Admin` (`admin.vaults.*`: super
   admins View/ViewStats only), `fs::visibility::seesWholeSubtree`, the S3 policy evaluator and
   `ObjectStore::requireRbacPermission`, `ops::s3_gateway` principal checks, `ops::vaults::listAccessible`; the access
   listing shows the grant (`subject_type: server`, `owned_by`, `editable: false`) and local rows `in_effect: false`;
@@ -1891,7 +1891,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `derivedKindCapability`, camera-RAW extensions), `Thumbnails` (default sizes 128/256/512 that `Config.hpp` takes,
   render sizes 16-2048 and default 1024, the configured-set filter and the batch's nearest-size rule) and `PhotoMeta`
   (the `image-meta-json` model and JSON, the bounded Exif/JPEG parser, the RAW report re-check). Its files include
-  only each other, the standard library, nlohmann/json and fmt: no daemon state, I/O or globals. Server glue stays
+  only each other, the standard library, nlohmann/json and fmt (enforced: `tools/contracts/include_direction.py`, row
+  `preview-contract`): no daemon state, I/O or globals. Server glue stays
   outside: `preview::planFor(const fs::model::File&)` (`preview/FilePlan.hpp`), `render::readPhotoMeta` (stb-sized
   non-JPEG stills, throws `InvalidInput`).
 - **Render pipeline** (`preview::render::{Raster,Service}`). Header-checked decodes against
@@ -2147,14 +2148,25 @@ controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault mod
 crypto, server identity, in-memory pairing, handshake authorization (the listener itself is `protocols/device`) ·
 `peer` linked servers: card and transcript crypto, link requests, keys, the link service (see "Linked servers").
 
-**The RBAC rules set** (`rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/resolver/permission/` with
-`rbac/resolver/Permission.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes only itself, the standard library,
+**The RBAC rules set** (`rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/fs/policy/`, `rbac/resolver/permission/`
+with `rbac/resolver/Permission.hpp`, `rbac/resolver/VaultScope.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes
+only itself, the standard library,
 nlohmann/json and fmt, so it can become a library that hosts other than the daemon (Vaulthalla Desktop) link, feeding
 roles from their own store. Rows are decoded server-side (`db/query/rbac/Rows.hpp`), the CLI's override table is
 `protocols/shell/util/overrideTable.hpp`, and the rules set keeps its own timestamp codec (`rbac/Timestamp.hpp`, held
-equal to `db::encoding`'s by test_role_permissions). `tools/contracts/include_direction.py` enforces it (a table of
-tree -> allowed includes; add a row for another tree); the rest of `rbac/` (resolver/vault, admin, fs/policy, s3,
-Actor, Mirrored, PolicyEpoch) is server-side and may include both.
+equal to `db::encoding`'s by test_role_permissions). The filesystem path decision is in it:
+`fs::policy::Evaluator::evaluate(VaultRoles{own, groups, global}, ResolvedRequest{action, vaultPath, exists,
+isDirectory})` (the first role present decides; the global one opens no Lookup traversal), the one-role `evaluate`,
+`evaluateStrict` (no traversal allowance: a mirror's grant cap), `refuseMalformed`, `Decision` and its reason strings
+(`test_fs_policy_decision.cpp`, no database). The daemon side is `rbac::fs::decide(const rbac::fs::Request&)`
+(`rbac/fs/Decide.hpp`): it resolves the storage engine, paths and entry, applies a mirrored vault's grant, and picks
+the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope) before
+calling the evaluator. `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
+`rbac-rules` and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
+fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner) is
+server-side and may include both. The non-filesystem vault permissions (`resolver::Vault`: sync and role bits, the
+globals in scope OR any own/group vault role) are still chosen there, through `VaultResolverTraits`, which names
+`identities::User`.
 
 **Config keys renamed or moved (#164).** `config.yaml` is never rewritten on upgrade, so `loadConfig` keeps reading
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and
@@ -2381,14 +2393,15 @@ subject's assignment; both `vh vault role override ...` and ws `role.vault.overr
   (`vault::attestation::signNodeMessage`); the tables are append-only except `vh_audit_purge_before`.
 
 **Filesystem RBAC paths, FS cache and account deletion** (#178–#180, `VaultLifecycleRegressionTest`)
-- `rbac::resolver::vault::Context::path` (and `fs::policy::Request::path`) is a **FUSE** path. Callers holding a vault
+- `rbac::resolver::vault::Context::path` (and `rbac::fs::Request::path`) is a **FUSE** path. Callers holding a vault
   path convert it with `engine->vaultPathToFusePath()` first; `share::Manager` once didn't, so only share root `/`
-  ever passed and a vault path equal to another vault's FUSE root resolved to that vault. The evaluator refuses an
+  ever passed and a vault path equal to another vault's FUSE root resolved to that vault. `rbac::fs::decide` refuses an
   entry whose `vault_id` differs from the request's vault (`EntryVaultMismatch`).
-- **Per-scope vault permissions use one rule** (`rbac::resolver::vaultScope`, `rbac/resolver/VaultScope.hpp`): the
-  actor's own vault is `self`, a vault whose owner is `User::isAdmin()` is `admin`, any other is `user`. It picks the
+- **Per-scope vault permissions use one rule** (`rbac::resolver::vaultScope`, pure in `rbac/resolver/VaultScope.hpp`
+  from actor id, owner id and the owner's admin standing; `rbac/resolver/VaultOwner.hpp` reads the owner from the
+  identities): the actor's own vault is `self`, a vault whose owner is `User::isAdmin()` is `admin`, any other is `user`. It picks the
   scope for the admin role's `admin.vaults.<scope>` (`resolver::Admin`), the global vault policy's sync/role bits
-  (`resolver::Vault::grantedByGlobals`), the filesystem evaluator's globals stage (`Evaluator::evaluate` step 3) and
+  (`resolver::Vault::grantedByGlobals`), the filesystem decision's globals stage (`VaultRoles::global`, chosen by `rbac::fs::decide`) and
   the listing-override check (`rbac::fs::visibility`). The evaluator used to loop self, admin, user, but a stage always decides, so the
   `self` bits answered for every vault (fixed 2026-10-22; `VaultScopeRbacTest` compares every action on a file and a
   directory with the evaluator applied to exactly the expected scope, plus ws, `vh fs ls`, the access layer and the

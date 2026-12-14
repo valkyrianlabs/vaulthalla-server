@@ -4,7 +4,7 @@
 #include "ResolverTraits/Fwd.hpp"
 #include "admin/policy/Base.hpp"
 #include "admin/ResolvedContext.hpp"
-#include "rbac/resolver/VaultScope.hpp"
+#include "rbac/resolver/VaultOwner.hpp"
 
 #include "identities/Manager.hpp"
 #include "identities/User.hpp"
@@ -94,7 +94,7 @@ namespace vh::rbac::resolver {
                 if (!resolved.owner) return false;
                 if (!resolved.vault && permission != vh::rbac::permission::admin::VaultPermissions::Create) return false;
 
-                // The same scope rule as the global vault policy (rbac::resolver::Vault, fs::policy::Evaluator).
+                // The same scope rule as the global vault policy (rbac::resolver::Vault, rbac::fs::decide).
                 allowed = inScope(vaultScope(user->id, *resolved.owner), perms.self, perms.admin, perms.user)
                               .has(permission);
             }

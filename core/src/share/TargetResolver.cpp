@@ -12,7 +12,7 @@
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
 #include "rbac/Actor.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "share/Policy.hpp"
 #include "share/Scope.hpp"
 
@@ -195,7 +195,7 @@ ResolvedTarget finishResolve(const Principal& principal, const uint32_t vaultId,
         .entry = std::move(entry)
     };
 
-    const auto rbacDecision = rbac::fs::policy::Share::evaluate(principal, resolved);
+    const auto rbacDecision = rbac::fs::Share::evaluate(principal, resolved);
     if (!rbacDecision.allowed)
         throw ops::Denied(
             "Share filesystem RBAC denied: " + rbac::fs::policy::reasonToString(rbacDecision.reason));

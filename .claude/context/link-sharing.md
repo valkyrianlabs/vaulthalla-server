@@ -92,7 +92,7 @@ generates a fresh plaintext pepper). Restore without the master key: the operato
    recipients only, with the same reply for any address. Without email delivery, creating or switching to an
    email-validated link and starting a challenge fail with `ops::Refused{"share_email_unavailable"}`. A failed
    send is logged and audited (`share_email_delivery_failed`), not reported to the visitor.
-2. Actor-native RBAC is incomplete. `rbac/resolver/vault/Context.hpp` and `rbac/fs/policy/Request.hpp`
+2. Actor-native RBAC is incomplete. `rbac/resolver/vault/Context.hpp` and `rbac/fs/Decide.hpp` (`rbac::fs::Request`)
    still carry `shared_ptr<identities::User>`.
 3. `fs.dir.create` isn't in the share allowlists, so share mkdir is unsupported.
 4. Duplicate policy: `rename` and `overwrite` throw "not supported in this pass"

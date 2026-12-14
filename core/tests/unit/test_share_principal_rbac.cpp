@@ -1,6 +1,6 @@
 #include "identities/User.hpp"
 #include "rbac/Actor.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "share/Link.hpp"
 #include "share/PrincipalResolver.hpp"
 #include "share/Scope.hpp"
@@ -368,7 +368,7 @@ TEST(SharePrincipalRbacTest, ShareGrantHasNoDeleteRenameMoveOrCopyOperation) {
 TEST(SharePrincipalRbacTest, EffectiveShareVaultRoleIsInMemoryAndImplicitDenyBased) {
     const auto principal = makePrincipal();
 
-    const auto role = vh::rbac::fs::policy::Share::effectiveVaultRole(*principal, Operation::Download);
+    const auto role = vh::rbac::fs::Share::effectiveVaultRole(*principal, Operation::Download);
 
     ASSERT_TRUE(role.assignment.has_value());
     EXPECT_EQ(role.assignment->subject_type, "share");
@@ -389,7 +389,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyAllowsScopedGrantedOperation) {
     const auto principal = makePrincipal();
     const auto actor = vh::rbac::Actor::share(principal);
 
-    auto decision = vh::rbac::fs::policy::Share::evaluate(actor, {
+    auto decision = vh::rbac::fs::Share::evaluate(actor, {
         .vault_id = 42,
         .vault_path = "/reports/2026/summary.pdf",
         .operation = Operation::Download,
@@ -398,7 +398,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyAllowsScopedGrantedOperation) {
     });
     EXPECT_TRUE(decision.allowed);
 
-    decision = vh::rbac::fs::policy::Share::evaluate(actor, {
+    decision = vh::rbac::fs::Share::evaluate(actor, {
         .vault_id = 42,
         .vault_path = "/reports",
         .operation = Operation::List,
@@ -411,7 +411,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyAllowsScopedGrantedOperation) {
 TEST(SharePrincipalRbacTest, RbacSharePolicyDeniesOutsideRootAndPrefixTricks) {
     const auto principal = makePrincipal();
 
-    auto decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    auto decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/secret/summary.pdf",
         .operation = Operation::Download,
@@ -424,7 +424,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyDeniesOutsideRootAndPrefixTricks) {
     sharedRoot.root_path = "/shared";
     sharedRoot.grant.root_path = "/shared";
 
-    decision = vh::rbac::fs::policy::Share::evaluate(sharedRoot, {
+    decision = vh::rbac::fs::Share::evaluate(sharedRoot, {
         .vault_id = 42,
         .vault_path = "/shared_evil/summary.pdf",
         .operation = Operation::Download,
@@ -438,7 +438,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyDoesNotLetMetadataGrantPreview) {
     auto principal = makePrincipal();
     principal->grant.allowed_ops = bit(Operation::Metadata);
 
-    auto decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    auto decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/summary.pdf",
         .operation = Operation::Metadata,
@@ -447,7 +447,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyDoesNotLetMetadataGrantPreview) {
     });
     EXPECT_TRUE(decision.allowed);
 
-    decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/summary.pdf",
         .operation = Operation::Preview,
@@ -461,7 +461,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyKeepsUploadIndependentFromReadOperat
     auto principal = makePrincipal();
     principal->grant.allowed_ops = bit(Operation::Upload);
 
-    auto decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    auto decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/incoming/new.pdf",
         .operation = Operation::Upload,
@@ -470,7 +470,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyKeepsUploadIndependentFromReadOperat
     });
     EXPECT_TRUE(decision.allowed);
 
-    decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/incoming",
         .operation = Operation::List,
@@ -479,7 +479,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyKeepsUploadIndependentFromReadOperat
     });
     EXPECT_FALSE(decision.allowed);
 
-    decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/incoming/new.pdf",
         .operation = Operation::Download,
@@ -493,7 +493,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyKeepsOverwriteDeferred) {
     auto principal = makePrincipal();
     principal->grant.allowed_ops |= bit(Operation::Overwrite);
 
-    const auto decision = vh::rbac::fs::policy::Share::evaluate(*principal, {
+    const auto decision = vh::rbac::fs::Share::evaluate(*principal, {
         .vault_id = 42,
         .vault_path = "/reports/summary.pdf",
         .operation = Operation::Overwrite,
@@ -509,7 +509,7 @@ TEST(SharePrincipalRbacTest, RbacSharePolicyRejectsHumanActors) {
     auto user = vh::identities::User::detached(123, std::move(userState));
 
     const auto actor = vh::rbac::Actor::human(user);
-    const auto decision = vh::rbac::fs::policy::Share::evaluate(actor, {
+    const auto decision = vh::rbac::fs::Share::evaluate(actor, {
         .vault_id = 42,
         .vault_path = "/reports/summary.pdf",
         .operation = Operation::Download,

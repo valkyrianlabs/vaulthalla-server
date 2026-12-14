@@ -3,7 +3,7 @@
 #include "ops/Error.hpp"
 
 #include "protocols/ws/Session.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "share/EmailChallenge.hpp"
 #include "share/Link.hpp"
 #include "share/Manager.hpp"
@@ -107,7 +107,7 @@ void requireNonHumanShareBootstrap(const std::shared_ptr<Session>& session) {
     for (const auto operation : operations) {
         if (!principal.allows(operation)) continue;
 
-        const auto decision = vh::rbac::fs::policy::Share::evaluate(principal, {
+        const auto decision = vh::rbac::fs::Share::evaluate(principal, {
             .vault_id = principal.vault_id,
             .vault_path = principal.root_path,
             .operation = operation,
