@@ -538,12 +538,17 @@ std::vector<WsModel> vaultKeyModels() {
                 {str("node_id").desc("The node that minted the version."),
                  uinteger("vault_id").desc("The vault's id on that node."),
                  uinteger("key_id").desc("That node's attestation key that signed it."),
-                 str("anchor").oneOf({"kit", "export"}).desc("The customer material whose pinned key verified it."),
-                 vaultKeyTime("recovered_at")})
+                 str("anchor").oneOf({"kit", "export", "peer"})
+                     .desc("What verified it: kit or export, the customer material whose pinned key verified the "
+                           "attestation; peer, the attestation key pinned when the linked core that handed the version "
+                           "over was paired."),
+                 vaultKeyTime("recovered_at").desc("Unix seconds: when it was recovered or handed over.")})
              .nullable()
              .opt()
-             .desc("Recovered by `vh vault recover` (#371): attested by its original node, verified with a key the "
-                   "customer pinned; null for versions this node minted.")}));
+             .desc("Where a version this node did not mint came from, attested by its original node: recovered by "
+                   "`vh vault recover` (#371) and verified with a key the customer pinned, or handed over by the "
+                   "linked core this node mirrors the vault for and verified with the attestation key pinned at "
+                   "pairing. Null for versions this node minted.")}));
 
     out.push_back(model("VaultKeyStatus",
         "One vault's key backup state: ops::vault_keys::toJson(KeyStatus) (core/src/ops/VaultKeys.cpp; also "

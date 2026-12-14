@@ -12,7 +12,7 @@
 #include "db/query/fs/Entry.hpp"
 #include "db/model/ListQueryParams.hpp"
 #include "fs/model/Entry.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "rbac/role/Vault.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "seed/include/init_db_tables.hpp"
@@ -214,7 +214,7 @@ TEST_F(ShareQueryTest, ShareVaultRoleMappingRoundTripsScopedOverrides) {
 
     auto role = db::query::rbac::role::Vault::get(rbac::role::Vault::ImplicitDeny().name);
     ASSERT_NE(role, nullptr);
-    role->fs.overrides = rbac::fs::policy::Share::scopedVaultRoleForGrant(link->id, link->grant()).fs.overrides;
+    role->fs.overrides = rbac::fs::Share::scopedVaultRoleForGrant(link->id, link->grant()).fs.overrides;
     ASSERT_GT(role->fs.overrides.size(), 0u);
     const auto persistedRoleId = role->id;
 
@@ -241,7 +241,7 @@ TEST_F(ShareQueryTest, ShareVaultRoleMappingRoundTripsScopedOverrides) {
     principal.grant = link->grant();
     principal.scoped_vault_role = loaded;
 
-    auto decision = rbac::fs::policy::Share::evaluate(principal, {
+    auto decision = rbac::fs::Share::evaluate(principal, {
         .vault_id = link->vault_id,
         .vault_path = "/roundtrip.txt",
         .operation = share::Operation::Download,
@@ -250,7 +250,7 @@ TEST_F(ShareQueryTest, ShareVaultRoleMappingRoundTripsScopedOverrides) {
     });
     EXPECT_TRUE(decision.allowed);
 
-    decision = rbac::fs::policy::Share::evaluate(principal, {
+    decision = rbac::fs::Share::evaluate(principal, {
         .vault_id = link->vault_id,
         .vault_path = "/roundtrip.txt",
         .operation = share::Operation::Preview,

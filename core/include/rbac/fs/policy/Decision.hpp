@@ -2,9 +2,8 @@
 
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/permission/Override.hpp"
-#include "fs/model/Entry.hpp"
 
-#include <filesystem>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>

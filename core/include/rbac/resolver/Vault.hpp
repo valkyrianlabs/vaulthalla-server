@@ -5,7 +5,7 @@
 #include "ResolverTraits/Fwd.hpp"
 #include "vault/policy/Base.hpp"
 #include "vault/ResolverMode.hpp"
-#include "rbac/resolver/VaultScope.hpp"
+#include "rbac/resolver/VaultOwner.hpp"
 #include "rbac/resolver/vault/policy/Filesystem.hpp"
 #include "rbac/resolver/vault/policy/Roles.hpp"
 
@@ -21,7 +21,7 @@
 #include "storage/Manager.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/Path.hpp"
-#include "rbac/fs/policy/Evaluator.hpp"
+#include "rbac/fs/Decide.hpp"
 #include "rbac/Mirrored.hpp"
 #include "auth/identity/Gate.hpp"
 #include "vault/opaque/Gate.hpp"
@@ -221,9 +221,9 @@ namespace vh::rbac::resolver {
                 if (!ctx.user->isSuperAdmin()) return false;
             for (const auto permission : collectPermissions(ctx)) {
                 if constexpr (VaultResolverMode<EnumT>::policy_only) {
-                    const fs::policy::Request req{.user = ctx.user, .action = permission, .vaultId = resolved.vault->id,
-                                                  .path = ctx.path, .entry = ctx.entry};
-                    const auto decision = fs::policy::Evaluator::evaluate(req);
+                    const fs::Request req{.user = ctx.user, .action = permission, .vaultId = resolved.vault->id,
+                                          .path = ctx.path, .entry = ctx.entry};
+                    const auto decision = fs::decide(req);
                     if (!decision.allowed) {
                         if (!vault::QuietFilesystemDenials::engaged())
                             log::Registry::auth()->warn("Filesystem permission denied on a mirrored vault. Context:\n{}",

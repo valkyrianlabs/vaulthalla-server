@@ -18,6 +18,7 @@
 #include "db/query/identities/helpers.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "db/query/peer/VaultPolicy.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/rbac/role/Vault.hpp"
 #include "device/Crypto.hpp"
@@ -36,6 +37,8 @@
 #include "mirror/access/Access.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/PolicyEpoch.hpp"
+#include "rbac/fs/Decide.hpp"
+#include "rbac/fs/policy/Decision.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
@@ -58,7 +61,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -609,6 +614,84 @@ TEST_F(PeerVaultRoleDb, OnAMirroredVaultASuperAdminGetsExactlyTheGrantAndNobodyE
         EXPECT_TRUE(fsAllows(u, v, Action::Read, "/doc.txt")) << u->name() << ": its local source again";
     EXPECT_TRUE(adminHas(super, AdminVaultPerm::Edit));
     EXPECT_TRUE(listedFor(selfOwner));
+}
+
+// rbac::fs::decide on a mirrored vault: the core's grant caps every decision (strictly, before anything local is
+// read); inside the cap, an account the core linked is decided by the role the core gave it; and a request that has
+// no grant to stand on is refused as NotGrantedOnMirror.
+TEST_F(PeerVaultRoleDb, OnAMirroredVaultTheGrantCapsAndALinkedAccountsOwnRoleDecidesInsideIt) {
+    using Reason = rbac::fs::policy::Decision::Reason;
+    const auto core = newPeer("core");
+    const auto linked = account("pv_linked", "unprivileged");
+    const auto linkedCreated = linked->state()->meta.created_at;
+    const auto v = vaultFor(selfOwner);
+    (void)mirror::MirrorVaults::startMirror(v, core.id);
+    ASSERT_TRUE(rbac::mirrored::find(v));
+
+    const auto decide = [&](const UserPtr& u, const Action action, const std::string& path) {
+        const auto engine = runtime::Deps::get().storageManager->getEngine(v);
+        return rbac::fs::decide({.user = u, .action = action, .vaultId = v, .path = engine->vaultPathToFusePath(path)});
+    };
+    // What the core tells this server about the accounts it linked (peer.mirror.roles), as the follower imports it.
+    uint64_t revision = 0;
+    const auto link = [&](const std::optional<rbac::role::Vault>& role, const std::time_t created) {
+        json roles = json::object();
+        json grant{{"account_id", linked->id}, {"account_created", static_cast<int64_t>(created)}, {"role_id", nullptr}};
+        if (role) {
+            grant["role_id"] = 4242;
+            roles["4242"] = {{"id", 4242}, {"name", role->name}, {"files", role->fs.files.toMask()},
+                             {"directories", role->fs.directories.toMask()}, {"sync", role->sync.toMask()},
+                             {"roles", role->roles.toMask()}};
+        }
+        db::query::peer::VaultPolicy::importAccountGrants(
+            core.id, v, {{"revision", ++revision}, {"grants", json::array({grant})}, {"roles", roles}, {"more", false}});
+        rbac::mirrored::reload();
+        const auto held = rbac::mirrored::find(v);
+        ASSERT_TRUE(held && held->account(linked->id));
+    };
+
+    // No grant: nobody, whether a super admin or an account the core linked.
+    link(rbac::role::Vault::Full(), linkedCreated);
+    for (const auto& u : {super, linked}) {
+        const auto d = decide(u, Action::Read, "/doc.txt");
+        EXPECT_FALSE(d.allowed) << u->name();
+        EXPECT_EQ(d.reason, Reason::NotGrantedOnMirror) << u->name();
+        EXPECT_EQ(d.evaluated_path, std::optional<std::string>{"/doc.txt"});
+    }
+
+    // The cap denies: a reader grant refuses the write the linked account's own (full) role would allow.
+    ASSERT_TRUE(mirror::MirrorVaults::recordGrant(v, grantOf(rbac::role::Vault::Reader(), core.node_id)));
+    auto d = decide(linked, Action::Write, "/new.txt");
+    EXPECT_FALSE(d.allowed);
+    EXPECT_EQ(d.reason, Reason::DeniedByBasePermissions);
+    d = decide(linked, Action::Read, "/doc.txt");
+    EXPECT_TRUE(d.allowed);
+    EXPECT_EQ(d.reason, Reason::AllowedByBasePermissions);
+
+    // The cap allows, then the account's own role decides: a full grant, a reader role for the account.
+    ASSERT_TRUE(mirror::MirrorVaults::recordGrant(v, grantOf(rbac::role::Vault::Full(), core.node_id)));
+    link(rbac::role::Vault::Reader(), linkedCreated);
+    d = decide(linked, Action::Write, "/new.txt");
+    EXPECT_FALSE(d.allowed) << "the account's own role, inside a cap that allows it";
+    EXPECT_EQ(d.reason, Reason::DeniedByBasePermissions);
+    EXPECT_TRUE(decide(linked, Action::Read, "/doc.txt").allowed);
+    d = decide(super, Action::Write, "/new.txt");
+    EXPECT_TRUE(d.allowed) << "a super admin gets exactly the grant";
+    EXPECT_EQ(d.reason, Reason::AllowedByBasePermissions);
+
+    // Refused for want of a grant: an account the core didn't link, one linked under another creation time (an id
+    // reused by a new account), and one whose role the core revoked.
+    for (const auto& u : {plainMember, roleHolder}) {
+        d = decide(u, Action::Read, "/doc.txt");
+        EXPECT_FALSE(d.allowed) << u->name();
+        EXPECT_EQ(d.reason, Reason::NotGrantedOnMirror) << u->name();
+    }
+    link(rbac::role::Vault::Reader(), linkedCreated + 1);
+    EXPECT_EQ(decide(linked, Action::Read, "/doc.txt").reason, Reason::NotGrantedOnMirror) << "another account's link";
+    link(std::nullopt, linkedCreated);
+    EXPECT_EQ(decide(linked, Action::Read, "/doc.txt").reason, Reason::NotGrantedOnMirror) << "a revoked link";
+    EXPECT_TRUE(decide(super, Action::Read, "/doc.txt").allowed);
+    ASSERT_TRUE(mirror::MirrorVaults::remove(v));
 }
 
 TEST_F(PeerVaultRoleDb, AMirroredVaultsAccessListingShowsTheCoresGrantReadOnly) {

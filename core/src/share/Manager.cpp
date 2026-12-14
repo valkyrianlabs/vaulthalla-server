@@ -13,7 +13,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "fs/model/Entry.hpp"
 #include "identities/User.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "runtime/Deps.hpp"
@@ -1168,7 +1168,7 @@ ScopeDecision Manager::authorize(
             return decision;
         }
 
-        const auto rbacDecision = rbac::fs::policy::Share::evaluate(principal, {
+        const auto rbacDecision = rbac::fs::Share::evaluate(principal, {
             .vault_id = vaultId.value_or(principal.vault_id),
             .vault_path = decision.normalized_path,
             .operation = operation,

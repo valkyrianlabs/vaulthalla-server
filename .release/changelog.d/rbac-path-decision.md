@@ -1,0 +1,1 @@
+- Separate the filesystem path decision (the evaluator, its request and decision types, the order in which a vault role, group roles and the global policy decide, and the vault scope rule) into the RBAC rules set; resolving the account, entry and vault stays in the daemon, and the include contract now covers it and the preview contract. No behaviour change.

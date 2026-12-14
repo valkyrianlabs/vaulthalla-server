@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rbac/fs/policy/Evaluator.hpp"
+#include "rbac/fs/Decide.hpp"
 #include "rbac/resolver/vault/Context.hpp"
 #include "rbac/resolver/vault/ResolvedContext.hpp"
 #include "rbac/resolver/vault/policy/Base.hpp"
@@ -43,7 +43,7 @@ namespace vh::rbac::resolver::vault {
 
             if (!resolved.isValid()) return false;
 
-            const fs::policy::Request req{
+            const fs::Request req{
                 .user = actor,
                 .action = action,
                 .vaultId = resolved.vault ? std::optional<uint32_t>{resolved.vault->id} : ctx.vault_id,
@@ -51,7 +51,7 @@ namespace vh::rbac::resolver::vault {
                 .entry = ctx.entry
             };
 
-            const auto decision = fs::policy::Evaluator::evaluate(req);
+            const auto decision = fs::decide(req);
 
             if (!decision.allowed && !QuietFilesystemDenials::engaged())
                 log::Registry::auth()->warn("Filesystem permission denied. Context:\n{}", decision.toString());

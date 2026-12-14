@@ -92,7 +92,7 @@ calls the resolver below). Experimental and off by default, like the rest of lin
   at that moment would be a grant nobody committed, invariant 4), a local account's effective permissions are exactly
   the granted role's if it is a super admin of this server, and none otherwise; no grant recorded, nobody. It applies
   in `rbac::resolver::Vault::has` (every vault permission; super admins no longer short-circuit there),
-  `fs::policy::Evaluator` (filesystem actions; the grant is a whole role, no overrides), `resolver::Admin` for
+  `rbac::fs::decide` (filesystem actions; the grant is a whole role, no overrides), `resolver::Admin` for
   `admin.vaults.*` (no admin role's vault powers; a super admin keeps View and ViewStats, design decision: that the
   vault exists and its size, never Edit or Remove, whose changes commit on the core or are the mirror's own Detach
   permission, later), the listing shortcut (`fs::visibility`), the S3 gateway (principal checks, and the shortcut

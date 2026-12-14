@@ -106,6 +106,14 @@ keys::KeyStatus freshStatus() {
             .recovery = {.required = true, .state = "recipient", .recipients = 1}};
 }
 
+// A vault this node mirrors: its current version handed over by the linked core (vault_key_origin.anchor 'peer',
+// written by db::query::mirror::MirrorKeys::install).
+keys::KeyStatus mirroredStatus() {
+    auto s = freshStatus();
+    s.needed_versions.front().origin->anchor = "peer";
+    return s;
+}
+
 ops::recovery_recipients::Recipient recipient(const bool revoked) {
     ops::recovery_recipients::Recipient r{.grant_id = "79y1x7s0pkawdszr14d2pf2dbr", .recipient_id = std::string(64, 'e'),
                                           .public_key = std::string(43, 'D') + "=", .suite = 1,
@@ -376,6 +384,7 @@ void checkVaultKeyModels(Checker& c) {
     namespace keys = ops::vault_keys;
     c.check(keys::toJson(t::unavailableStatus()), "VaultKeyStatus", "vault.keys.status vaults[] (unavailable)");
     c.check(keys::toJson(t::freshStatus()), "VaultKeyStatus", "vault.keys.status vaults[] (healthy)");
+    c.check(keys::toJson(t::mirroredStatus()), "VaultKeyStatus", "vault.keys.status vaults[] (a mirror's, from its core)");
     c.check(keys::toJson(t::fullExport(), "alice"), "VaultKeyExport", "vault.keys.export (deleted, mid-rotation)");
     c.check(keys::toJson(t::currentOnlyExport(), "alice"), "VaultKeyExport", "vault.keys.export (current only)");
     c.checkInput(keys::toJson(t::fullExport(), "alice"), "VaultKeyImportDocument", "vault.keys.import keys (an export)");

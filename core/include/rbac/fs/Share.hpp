@@ -15,7 +15,7 @@ namespace vh::share {
 struct Grant;
 }
 
-namespace vh::rbac::fs::policy {
+namespace vh::rbac::fs {
 
 struct ShareRequest {
     uint32_t vault_id{};
@@ -40,16 +40,16 @@ public:
     static std::optional<permission::vault::FilesystemAction> actionForOperation(share::Operation operation);
 
     [[nodiscard]]
-    static Decision evaluate(const share::Principal& principal, const ShareRequest& request);
+    static policy::Decision evaluate(const share::Principal& principal, const ShareRequest& request);
 
     [[nodiscard]]
-    static Decision evaluate(const Actor& actor, const ShareRequest& request);
+    static policy::Decision evaluate(const Actor& actor, const ShareRequest& request);
 
     [[nodiscard]]
-    static Decision evaluate(const share::Principal& principal, const share::ResolvedTarget& target);
+    static policy::Decision evaluate(const share::Principal& principal, const share::ResolvedTarget& target);
 
     [[nodiscard]]
-    static Decision evaluate(const Actor& actor, const share::ResolvedTarget& target);
+    static policy::Decision evaluate(const Actor& actor, const share::ResolvedTarget& target);
 };
 
 }

@@ -1,10 +1,12 @@
 """Contract: trees of core/ that must not reach into the rest of the daemon keep to what they may include.
 
 tools/contracts/include_direction.py holds the table (tree -> what it may include). The rules half of RBAC
-(rbac-rules: permission sets, roles, globs, the permission resolver) includes only itself, the standard library,
-nlohmann/json and fmt, so it can be lifted out for hosts that load roles from their own store. Rows are decoded on
-the server side (core/src/db/query/rbac/Rows.cpp) and the override table is drawn by the shell
-(core/src/protocols/shell/util/overrideTable.cpp).
+(rbac-rules: permission sets, roles, globs, the permission resolver, the vault scope rule and the filesystem path
+decision) includes only itself, the standard library, nlohmann/json and fmt, so it can be lifted out for hosts that
+load roles from their own store. Rows are decoded on the server side (core/src/db/query/rbac/Rows.cpp), the override
+table is drawn by the shell (core/src/protocols/shell/util/overrideTable.cpp), and resolving an account, an entry and
+a vault into a path decision is the daemon's (core/src/rbac/fs/Decide.cpp). The preview contract (preview-contract)
+keeps to itself, the standard library, nlohmann/json and fmt the same way.
 
 Run by module: python3 -m unittest tools.contracts.test_include_direction_contract
 """
@@ -40,10 +42,21 @@ class IncludeDirectionContract(unittest.TestCase):
         files = set(inc.check(rules).files)
         for must in ("include/rbac/permission/Permission.hpp", "src/rbac/role/Admin.cpp",
                      "include/rbac/role/vault/Global.hpp", "src/rbac/fs/glob/Matcher.cpp",
-                     "include/rbac/resolver/Permission.hpp"):
+                     "include/rbac/resolver/Permission.hpp", "include/rbac/resolver/VaultScope.hpp",
+                     "include/rbac/fs/policy/Evaluator.hpp", "src/rbac/fs/policy/Evaluator.cpp",
+                     "include/rbac/fs/policy/Decision.hpp", "src/rbac/fs/policy/Decision.cpp"):
             self.assertIn(must, files)
-        # The server side of RBAC is outside it.
-        self.assertFalse(any(f.startswith(("include/rbac/resolver/vault/", "src/rbac/fs/policy/")) for f in files))
+        # The server side of RBAC is outside it: resolving a request against identities, storage and shares.
+        self.assertFalse(any(f.startswith(("include/rbac/resolver/vault/", "src/rbac/fs/Decide", "src/rbac/fs/Share",
+                                           "include/rbac/resolver/VaultOwner", "src/rbac/s3/")) for f in files))
+
+    def test_the_preview_contract_tree_covers_the_contract(self) -> None:
+        preview = next(c for c in inc.CONTRACTS if c.name == "preview-contract")
+        files = set(inc.check(preview).files)
+        for must in ("include/preview/contract/Plan.hpp", "src/preview/contract/Plan.cpp",
+                     "include/preview/contract/Thumbnails.hpp", "src/preview/contract/PhotoMeta.cpp"):
+            self.assertIn(must, files)
+        self.assertFalse(any(f.startswith(("include/preview/render/", "src/preview/cache/")) for f in files))
 
 
 class IncludeDirectionCheck(unittest.TestCase):

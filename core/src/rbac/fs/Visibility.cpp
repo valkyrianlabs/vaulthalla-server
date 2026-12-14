@@ -12,7 +12,7 @@
 #include "rbac/Mirrored.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
-#include "rbac/resolver/VaultScope.hpp"
+#include "rbac/resolver/VaultOwner.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/vault/Global.hpp"

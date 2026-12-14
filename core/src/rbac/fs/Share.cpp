@@ -1,4 +1,4 @@
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 
 #include "rbac/fs/glob/model/Pattern.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
@@ -16,8 +16,10 @@
 #include <string>
 #include <vector>
 
-namespace vh::rbac::fs::policy {
+namespace vh::rbac::fs {
 namespace {
+using policy::Decision;
+using policy::Evaluator;
 using Action = permission::vault::FilesystemAction;
 using DirectoryPermission = permission::vault::fs::DirectoryPermissions;
 using FilePermission = permission::vault::fs::FilePermissions;

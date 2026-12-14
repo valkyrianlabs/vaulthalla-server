@@ -50,6 +50,7 @@
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "ops/Vaults.hpp"
+#include "peer/Links.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/ChangeNotifier.hpp"

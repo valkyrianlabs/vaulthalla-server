@@ -85,7 +85,7 @@ struct KeyOriginInfo {
     std::string node_id{};
     uint64_t vault_id{};
     unsigned int key_id{};
-    std::string anchor{};  // kit | export
+    std::string anchor{};  // kit | export | peer (a version the linked core handed over to its mirror)
     std::time_t recovered_at{};
 };
 

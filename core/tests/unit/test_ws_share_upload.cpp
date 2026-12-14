@@ -5,7 +5,7 @@
 #include "protocols/http/upload/Staging.hpp"
 #include "protocols/ws/handler/fs/Upload.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
-#include "rbac/fs/policy/Share.hpp"
+#include "rbac/fs/Share.hpp"
 #include "runtime/Deps.hpp"
 #include "seed/include/seed_db.hpp"
 #include "stats/model/FuseStats.hpp"
@@ -779,7 +779,7 @@ TEST_F(WsShareUploadTest, UploadOnlyDropboxUploadsWithoutListOrMetadata) {
     EXPECT_FALSE(manager->authorize(actor, vh::share::Operation::Download, "/reports/existing.txt", vh::share::TargetType::File, 42).allowed);
 
     // Even a link that asks for list can't list through the seeded role.
-    const auto rbac = vh::rbac::fs::policy::Share::evaluate(*session->sharePrincipal(), {
+    const auto rbac = vh::rbac::fs::Share::evaluate(*session->sharePrincipal(), {
         .vault_id = 42,
         .vault_path = "/reports",
         .operation = vh::share::Operation::Upload,

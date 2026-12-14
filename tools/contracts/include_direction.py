@@ -58,19 +58,30 @@ class Contract:
 CONTRACTS: tuple[Contract, ...] = (
     Contract(
         name="rbac-rules",
-        why="the rules half of RBAC (permission sets, roles, globs, the permission resolver), to be lifted into a "
-            "library that hosts other than the daemon load their roles into: no database, protocol, filesystem, "
-            "vault, identity, runtime or logging code, no file, process or thread access",
+        why="the rules half of RBAC (permission sets, roles, globs, the permission resolver, the vault scope rule "
+            "and the filesystem path decision), to be lifted into a library that hosts other than the daemon load "
+            "their roles into: no database, protocol, filesystem, vault, identity, runtime or logging code, no file, "
+            "process or thread access",
         tree=(
             "include/rbac/permission/", "src/rbac/permission/",
             "include/rbac/role/", "src/rbac/role/",
             "include/rbac/fs/glob/", "src/rbac/fs/glob/",
+            "include/rbac/fs/policy/", "src/rbac/fs/policy/",
             "include/rbac/resolver/permission/", "include/rbac/resolver/Permission.hpp",
+            "include/rbac/resolver/VaultScope.hpp",
             "include/rbac/Fwd.hpp",
             "include/rbac/Timestamp.hpp", "src/rbac/Timestamp.cpp",
         ),
         system=(STD, "nlohmann/", "fmt/"),
         deny=("fstream", "cstdio", "cstdlib", "csignal", "thread", "future", "stop_token", "iostream"),
+    ),
+    Contract(
+        name="preview-contract",
+        why="what a preview is (file classification and plans, thumbnail and render sizes, the photo-details "
+            "document and its bounded parser), apart from how the daemon renders, derives and caches one, to be "
+            "lifted into a library Vaulthalla Desktop links: no daemon state, I/O or globals",
+        tree=("include/preview/contract/", "src/preview/contract/"),
+        system=(STD, "nlohmann/", "fmt/"),
     ),
 )
 
