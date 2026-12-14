@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '7343c442becdfa106cba233d61ca8da0c2b61a01174512f3a4df0f1f388bd98d'
+export const WS_MODELS_HASH = '6371226644a17efcaaed44aff60df364156a332d5ae71b97c25246b30ec39be2'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3511,7 +3511,13 @@ export interface WsModels {
     key_check: string | null
     reason: 'current' | 'rotation' | 'recovery'
     attestation: WsModels['VaultKeyAttestation'] | null
-    origin?: { node_id: string; vault_id: number; key_id: number; anchor: 'kit' | 'export'; recovered_at: number } | null
+    origin?: {
+      node_id: string
+      vault_id: number
+      key_id: number
+      anchor: 'kit' | 'export' | 'peer'
+      recovered_at: number
+    } | null
   }
   /**
    * One file a key salvage could not re-encrypt.

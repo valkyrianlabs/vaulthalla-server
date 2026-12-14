@@ -23144,7 +23144,7 @@
           ]
         },
         {
-          "description": "Recovered by `vh vault recover` (#371): attested by its original node, verified with a key the customer pinned; null for versions this node minted.",
+          "description": "Where a version this node did not mint came from, attested by its original node: recovered by `vh vault recover` (#371) and verified with a key the customer pinned, or handed over by the linked core this node mirrors the vault for and verified with the attestation key pinned at pairing. Null for versions this node minted.",
           "fields": [
             {
               "description": "The node that minted the version.",
@@ -23173,10 +23173,11 @@
               ]
             },
             {
-              "description": "The customer material whose pinned key verified it.",
+              "description": "What verified it: kit or export, the customer material whose pinned key verified the attestation; peer, the attestation key pinned when the linked core that handed the version over was paired.",
               "enum": [
                 "kit",
-                "export"
+                "export",
+                "peer"
               ],
               "name": "anchor",
               "required": true,
@@ -23185,7 +23186,7 @@
               ]
             },
             {
-              "description": "Unix seconds.",
+              "description": "Unix seconds: when it was recovered or handed over.",
               "minimum": 0,
               "name": "recovered_at",
               "required": true,
@@ -28544,7 +28545,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "7343c442becdfa106cba233d61ca8da0c2b61a01174512f3a4df0f1f388bd98d",
+  "models_hash": "6371226644a17efcaaed44aff60df364156a332d5ae71b97c25246b30ec39be2",
   "protocol": {
     "min": 1,
     "version": 1
