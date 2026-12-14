@@ -130,4 +130,19 @@ TEST(RolePermissions, TimestampCodecMatchesTheDatabaseEncoding) {
     EXPECT_EQ(rbac::formatTimestamp(std::time_t{0}), "1970-01-01T00:00:00Z");
 }
 
+// formatTimestamp must not use std::gmtime: its result is one buffer shared by every caller, so a concurrent call (any
+// thread's gmtime or localtime) can change the time being printed. Holding that buffer across a call shows it.
+TEST(RolePermissions, TimestampFormattingLeavesTheSharedGmtimeBufferAlone) {
+    const std::time_t held = 86400;  // 1970-01-02
+    const std::tm* shared = std::gmtime(&held);
+    ASSERT_NE(shared, nullptr);
+    const std::tm before = *shared;
+
+    EXPECT_EQ(rbac::formatTimestamp(std::time_t{1767323045}), "2026-01-02T03:04:05Z");
+
+    EXPECT_EQ(shared->tm_year, before.tm_year);
+    EXPECT_EQ(shared->tm_yday, before.tm_yday);
+    EXPECT_EQ(shared->tm_hour, before.tm_hour);
+}
+
 }
