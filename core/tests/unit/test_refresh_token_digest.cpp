@@ -12,7 +12,7 @@
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
@@ -136,7 +136,7 @@ TEST_F(RefreshTokenDigestIssuer, NewHumanAndShareRefreshTokensAreStoredAsDigest)
 class RefreshTokenDigestDb : public ::testing::Test {
 protected:
     inline static bool skipTests = false;
-    inline static std::shared_ptr<identities::User> user;
+    inline static std::shared_ptr<rbac::identities::User> user;
 
     static void SetUpTestSuite() {
         if (!vh::test::db::available()) {
@@ -296,11 +296,11 @@ TEST_F(RefreshTokenDigestDb, AccountStateDecidesRehydrationFromTheCanonicalUser)
 
     ASSERT_NO_THROW((void)validateRaw(token->rawToken));
 
-    (void)vh::identities::manager().updateUser(account->id, [](vh::identities::UserState& s) { s.meta.is_active = false; });
+    (void)vh::identities::manager().updateUser(account->id, [](vh::rbac::identities::UserState& s) { s.meta.is_active = false; });
     EXPECT_ANY_THROW((void)validateRaw(token->rawToken)) << "a deactivated account must not rehydrate over HTTP";
     EXPECT_ANY_THROW((void)validateViaSocket(token->rawToken)) << "nor over a socket";
 
-    (void)vh::identities::manager().updateUser(account->id, [](vh::identities::UserState& s) { s.meta.is_active = true; });
+    (void)vh::identities::manager().updateUser(account->id, [](vh::rbac::identities::UserState& s) { s.meta.is_active = true; });
     const auto back = validateRaw(token->rawToken);
     ASSERT_TRUE(back && back->user);
     EXPECT_EQ(account.get(), back->user.get()) << "rehydration hands out the canonical account";

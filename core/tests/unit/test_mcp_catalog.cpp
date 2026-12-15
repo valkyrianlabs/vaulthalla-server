@@ -11,7 +11,7 @@
 #include "protocols/shell/Token.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "runtime/Deps.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <gtest/gtest.h>
 
@@ -797,9 +797,9 @@ TEST(McpCatalog, RouterAttachesTheConfirmationNoteToARefusal) {
         if (std::ranges::any_of(call.options, [](const auto& o) { return o.key == "ok"; })) return CommandResult{0, "done", ""};
         return CommandResult{2, "", "refused: Re-run with --yes"};
     });
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "mcp-test";
-    const auto user = identities::User::detached(1, std::move(state));
+    const auto user = rbac::identities::User::detached(1, std::move(state));
 
     auto res = r.executeLine("mcptestcmd", user);
     EXPECT_EQ(res.exit_code, 2);

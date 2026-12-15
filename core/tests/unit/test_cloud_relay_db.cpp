@@ -27,7 +27,7 @@
 #include "device/Pairing.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/CloudRelay.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
@@ -65,7 +65,7 @@ extern char** environ;
 namespace vh::test_cloud_relay_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace relay = cloud::relay;
 namespace crypto = vh::device::crypto;
 namespace handler = protocols::ws::handler;

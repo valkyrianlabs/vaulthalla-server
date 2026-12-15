@@ -1,7 +1,7 @@
 #include "protocols/shell/commands/all.hpp"
 
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/Table.hpp"
 #include "protocols/shell/commands/helpers.hpp"

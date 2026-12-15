@@ -4,8 +4,8 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
@@ -39,7 +39,7 @@ using Action = permission::vault::FilesystemAction;
     return manager->getVault(static_cast<unsigned int>(*entry->vault_id));
 }
 
-[[nodiscard]] bool isVaultOwner(const std::shared_ptr<identities::User>& user, const EntryPtr& entry) {
+[[nodiscard]] bool isVaultOwner(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& entry) {
     const auto vault = vaultOf(entry);
     return user && vault && vault->owner_id == user->id;
 }
@@ -51,7 +51,7 @@ using Action = permission::vault::FilesystemAction;
 
 // Whether any override the evaluator would read for `user` in this vault (its own vault role, its groups' vault roles,
 // the global policy in the vault's scope) can reach `directory` or anything below it.
-[[nodiscard]] bool overridesMayReach(const std::shared_ptr<identities::User>& user, const EntryPtr& directory) {
+[[nodiscard]] bool overridesMayReach(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory) {
     const auto vaultId = static_cast<std::uint32_t>(*directory->vault_id);
     const auto& vaultPath = directory->path;
     const auto view = user->authz();
@@ -98,7 +98,7 @@ using Action = permission::vault::FilesystemAction;
 
 }
 
-bool canLookup(const std::shared_ptr<identities::User>& user, const EntryPtr& entry) {
+bool canLookup(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& entry) {
     if (!user || !entry) return false;
     const resolver::vault::QuietFilesystemDenials quiet;
     try {
@@ -111,7 +111,7 @@ bool canLookup(const std::shared_ptr<identities::User>& user, const EntryPtr& en
     }
 }
 
-bool seesWholeSubtree(const std::shared_ptr<identities::User>& user, const EntryPtr& directory) {
+bool seesWholeSubtree(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory) {
     if (!user || !directory || !directory->vault_id) return false;
     // A vault held here as another server's copy: neither being a super admin nor owning it shows anything by itself
     // (rbac/Mirrored.hpp). Its grant has no path overrides, so one probe per kind answers for the whole subtree.
@@ -123,7 +123,7 @@ bool seesWholeSubtree(const std::shared_ptr<identities::User>& user, const Entry
     return canLookup(user, probeIn(directory, true)) && canLookup(user, probeIn(directory, false));
 }
 
-std::vector<EntryPtr> visibleChildren(const std::shared_ptr<identities::User>& user, const EntryPtr& directory,
+std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory,
                                       std::vector<EntryPtr> children) {
     std::erase(children, nullptr);
     if (seesWholeSubtree(user, directory)) return children;
@@ -131,7 +131,7 @@ std::vector<EntryPtr> visibleChildren(const std::shared_ptr<identities::User>& u
     return children;
 }
 
-std::optional<Totals> visibleTotals(const std::shared_ptr<identities::User>& user, const EntryPtr& directory) {
+std::optional<Totals> visibleTotals(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory) {
     if (!directory || !directory->isDirectory()) return std::nullopt;
     if (seesWholeSubtree(user, directory)) return std::nullopt;
 

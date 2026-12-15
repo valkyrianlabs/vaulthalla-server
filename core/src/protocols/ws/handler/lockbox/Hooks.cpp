@@ -1,7 +1,7 @@
 #include "protocols/ws/handler/lockbox/Hooks.hpp"
 
 #include "auth/session/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "lockbox/Types.hpp"
 #include "log/Registry.hpp"
 #include "protocols/ws/Session.hpp"

@@ -31,7 +31,7 @@
 
 #include "vault/model/Vault.hpp"
 #include "vault/model/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include "config/Registry.hpp"
 #include "CommandUsage.hpp"

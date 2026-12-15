@@ -5,7 +5,7 @@
 #include "config/Registry.hpp"
 #include "db/query/vault/LayoutMigration.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "rbac/permission/admin/Keys.hpp"

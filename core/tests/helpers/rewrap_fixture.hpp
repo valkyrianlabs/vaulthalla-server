@@ -13,7 +13,7 @@
 #include "db/Transactions.hpp"
 #include "fs/cache/Registry.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Users.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
@@ -108,14 +108,14 @@ protected:
 
     void TearDown() override { vh::crypto::secrets::rewrap::setCrashHookForTesting(nullptr); }
 
-    static std::shared_ptr<vh::identities::User> createUser(const std::string& prefix, const std::string& role) {
+    static std::shared_ptr<vh::rbac::identities::User> createUser(const std::string& prefix, const std::string& role) {
         const auto created = vh::ops::users::create(superUser, {.name = prefix + "_" + uniqueTag('r'), .role = role,
                                                             .password = std::string("Secret-Rotation-Pass-123")});
         return vh::identities::manager().user(created.user->id);
     }
 
     static vh::protocols::shell::CommandResult cli(const std::string& line,
-                                                   const std::shared_ptr<vh::identities::User>& user) {
+                                                   const std::shared_ptr<vh::rbac::identities::User>& user) {
         return router->executeLine(line, user, nullptr);
     }
 

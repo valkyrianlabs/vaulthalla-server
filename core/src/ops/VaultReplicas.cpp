@@ -3,7 +3,7 @@
 #include "audit/Trail.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/sync/Manifest.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/CloudStorage.hpp"
 #include "ops/Error.hpp"
 #include "ops/Vaults.hpp"

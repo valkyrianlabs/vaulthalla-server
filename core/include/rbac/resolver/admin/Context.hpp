@@ -3,7 +3,7 @@
 #include <memory>
 #include <optional>
 #include <type_traits>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
 #include <cstdint>
@@ -17,7 +17,7 @@ namespace vh::rbac::resolver::admin {
     struct Context {
         static_assert(std::is_enum_v<EnumT>, "vh::rbac::vault::Context<EnumT>: EnumT must be an enum type");
 
-        std::shared_ptr<identities::User> user;
+        std::shared_ptr<rbac::identities::User> user;
         std::optional<EnumT> permission{std::nullopt};
         std::vector<EnumT> permissions{};
         std::optional<Entity> identity{};

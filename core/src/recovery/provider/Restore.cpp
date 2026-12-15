@@ -20,7 +20,7 @@
 #include "fs/ops/file.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "platform/Durable.hpp"
 #include "recovery/provider/Capabilities.hpp"
@@ -233,7 +233,8 @@ bool sameGeneration(const fs::model::File& local, const VersionRow& v) {
            local.encrypted_with_key_version == *v.key_version;
 }
 
-std::shared_ptr<identities::User> ownerOf(const storage::CloudEngine& engine, const std::optional<uint32_t>& userId) {
+std::shared_ptr<rbac::identities::User> ownerOf(const storage::CloudEngine& engine,
+                                                const std::optional<uint32_t>& userId) {
     if (userId)
         if (auto user = identities::manager().user(*userId)) return user;
     auto owner = identities::manager().user(engine.vault->owner_id);
@@ -247,7 +248,7 @@ bool cacheStrategy(const storage::CloudEngine& engine) {
 }
 
 void ensureParentDirectories(const std::shared_ptr<storage::CloudEngine>& engine, const std::filesystem::path& vaultPath,
-                             const std::shared_ptr<identities::User>& user) {
+                             const std::shared_ptr<rbac::identities::User>& user) {
     const auto parent = vaultPath.parent_path();
     if (parent.empty() || parent == "/") return;
     const auto fuseParent = engine->vaultPathToFusePath(parent);
@@ -329,7 +330,7 @@ private:
 // file's content lock, the lock every content writer takes). A missing destination is created index-only.
 FilePtr adoptIndexOnly(const std::shared_ptr<storage::CloudEngine>& engine, const std::filesystem::path& vaultPath,
                        const fs::model::File& gen, const std::optional<std::string>& expected,
-                       const std::shared_ptr<identities::User>& user) {
+                       const std::shared_ptr<rbac::identities::User>& user) {
     auto row = currentRow(*engine, vaultPath);
     if (!row) {
         if (expected) throw fs::ContentConflict("the destination was removed since the plan");
@@ -378,7 +379,7 @@ FilePtr adoptIndexOnly(const std::shared_ptr<storage::CloudEngine>& engine, cons
 FilePtr commitSealed(const std::shared_ptr<storage::CloudEngine>& engine, const std::filesystem::path& vaultPath,
                      RestoreTemp& sealed, const std::string& ivB64, const unsigned int keyVersion,
                      const uint64_t plaintextSize, const std::string& expected,
-                     const std::shared_ptr<identities::User>& user) {
+                     const std::shared_ptr<rbac::identities::User>& user) {
     sealed.closeFd();
     fs::ops::fsyncFile(sealed.path());   // also covers a re-sealed file written by path
     const auto from = sealed.path();

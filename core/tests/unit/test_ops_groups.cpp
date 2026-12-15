@@ -5,8 +5,8 @@
 #include "../helpers/identities.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Groups.hpp"
 #include "rbac/role/Admin.hpp"
 #include "seed/include/seed_db.hpp"
@@ -46,7 +46,7 @@ TEST(OpsGroups, PermissionlessActorIsDeniedBeforeAnyLookup) {
 
 class OpsGroupsDbTest : public vh::test::db::Suite {
 protected:
-    inline static std::shared_ptr<identities::User> superAdmin;
+    inline static std::shared_ptr<rbac::identities::User> superAdmin;
 
     static void SetUpTestSuite() {
         if (!setUpDbSuite("test_ops_groups", {.seed = false, .runtime = false})) return;

@@ -15,7 +15,7 @@
 #include "fs/model/Symlink.hpp"
 #include "fuse/resolver/Resolved.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/start/Start.hpp"
@@ -136,7 +136,7 @@ bool missingBytes(const std::exception& e) {
 
 // One file: decrypted from the held vault as it is read and written through the new vault's ordinary write path.
 Written copyFile(const std::shared_ptr<storage::Engine>& from, const std::shared_ptr<storage::Engine>& to,
-                 const std::shared_ptr<identities::User>& owner, const mq::CopyEntry& e, Progress& progress) {
+                 const std::shared_ptr<rbac::identities::User>& owner, const mq::CopyEntry& e, Progress& progress) {
     for (int attempt = 1;; ++attempt) {
         const auto file = vh::db::query::fs::File::getFileById(e.id);
         if (!file || !file->vault_id || static_cast<uint32_t>(*file->vault_id) != from->vault->id)
@@ -202,7 +202,7 @@ uint32_t entryIdAt(const std::shared_ptr<storage::Engine>& to, const std::string
     return entry->id;
 }
 
-uint32_t makeSymlink(const std::shared_ptr<storage::Engine>& to, const std::shared_ptr<identities::User>& owner,
+uint32_t makeSymlink(const std::shared_ptr<storage::Engine>& to, const std::shared_ptr<rbac::identities::User>& owner,
                      const mq::CopyEntry& e) {
     const auto fusePath = to->vaultPathToFusePath(e.path);
     fuse::resolver::Resolved r;

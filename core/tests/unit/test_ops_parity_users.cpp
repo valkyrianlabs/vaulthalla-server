@@ -21,7 +21,7 @@
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/model/Token.hpp"
@@ -53,7 +53,7 @@
 namespace vh::test_ops_parity_users {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 using vh::test::parity::tag;
 

@@ -5,7 +5,7 @@
 #include "Mcp.hpp"
 #include "Contract.hpp"
 #include "device/Crypto.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
 #include "protocols/device/Service.hpp"

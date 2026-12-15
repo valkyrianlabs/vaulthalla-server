@@ -34,7 +34,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/ClaimEnvelope.hpp"
 #include "mirror/opaque/ClaimToken.hpp"

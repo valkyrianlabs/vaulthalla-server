@@ -26,7 +26,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
 #include "ops/RecoveryRecipients.hpp"
@@ -85,7 +85,7 @@
 namespace vh::test_recovery_recipients {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 namespace rr = ops::recovery_recipients;
 namespace keys = ops::vault_keys;

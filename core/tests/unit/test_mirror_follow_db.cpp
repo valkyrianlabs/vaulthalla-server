@@ -32,7 +32,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/Hash.hpp"
 #include "mirror/apply/Applier.hpp"
 #include "mirror/follow/Follower.hpp"

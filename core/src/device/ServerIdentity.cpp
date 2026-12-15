@@ -1,6 +1,6 @@
 #include "device/ServerIdentity.hpp"
 
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
 #include "db/Transactions.hpp"
 #include "fs/ops/file.hpp"
@@ -157,8 +157,8 @@ std::string toPem(X509* cert) {
     return {data, static_cast<std::size_t>(len)};
 }
 
-concurrency::AtomicSharedPtr<const ServerIdentity>& current() {
-    static concurrency::AtomicSharedPtr<const ServerIdentity> identity;
+rbac::AtomicSharedPtr<const ServerIdentity>& current() {
+    static rbac::AtomicSharedPtr<const ServerIdentity> identity;
     return identity;
 }
 

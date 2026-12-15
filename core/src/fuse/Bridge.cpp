@@ -1,7 +1,7 @@
 #include "fuse/Bridge.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Engine.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "fs/model/Entry.hpp"
 #include "config/Registry.hpp"
 #include "fs/Filesystem.hpp"
@@ -48,8 +48,8 @@
 static_assert(std::is_same_v<fuse_ino_t, vh::fs::Inode>);
 static_assert(FUSE_ROOT_ID == vh::fs::kRootInode);
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::storage;
 using namespace vh::config;
 using namespace vh::fs;
@@ -117,7 +117,7 @@ int errnoFrom(const std::exception& e) {
     return EIO;
 }
 
-std::optional<int32_t> userIdOf(const std::shared_ptr<identities::User>& user) {
+std::optional<int32_t> userIdOf(const std::shared_ptr<rbac::identities::User>& user) {
     if (!user) return std::nullopt;
     return static_cast<int32_t>(user->id);
 }

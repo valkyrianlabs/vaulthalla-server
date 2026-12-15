@@ -5,7 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 namespace vh::rbac::s3::policy {
 
@@ -34,7 +34,7 @@ enum class S3Action {
 };
 
 struct S3PolicyRequest {
-    std::shared_ptr<identities::User> principal;
+    std::shared_ptr<rbac::identities::User> principal;
     uint32_t credential_id{};
     std::string scope_mode{"user_access"};
     uint32_t vault_id{};

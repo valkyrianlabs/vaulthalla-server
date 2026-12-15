@@ -16,7 +16,7 @@
 #include "config/Registry.hpp"
 #include "crypto/util/uuid.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Mfa.hpp"
@@ -61,13 +61,14 @@ bool mfaWsRecoveryRestricted(const std::shared_ptr<Session>& session) {
 
 // Who an enrollment command acts for: the signed-in web user, or the account of a pending enrollment.
 struct MfaWsTarget {
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<vh::rbac::identities::User> user;
     bool pending{false};
     bool recovery_session{false};  // signed in with a recovery code (its replacement factor needs no step-up)
     bool during_recovery{false};   // a factor enrolled now is marked created_during_recovery (that, or the cooldown)
 };
 
-std::shared_ptr<identities::User> mfaWsPendingUser(const std::shared_ptr<Session>& session, const mfa::Pending& p) {
+std::shared_ptr<vh::rbac::identities::User> mfaWsPendingUser(const std::shared_ptr<Session>& session,
+                                                             const mfa::Pending& p) {
     auto user = vh::identities::manager().user(p.user_id);
     if (!user || user->systemOnly() || !user->authorizing()) {
         mfa::signin::end(session, "account_unavailable");
@@ -111,7 +112,7 @@ void mfaWsRequireForAnotherFactor(const MfaWsTarget& target) {
     auth::stepup::require(auth::stepup::Family::AccountCredentials);
 }
 
-const std::shared_ptr<identities::User>& mfaWsSignedIn(const std::shared_ptr<Session>& session) {
+const std::shared_ptr<vh::rbac::identities::User>& mfaWsSignedIn(const std::shared_ptr<Session>& session) {
     mfaWsWebOnly(session);
     if (!session->user) throw std::runtime_error("User not authenticated");
     return session->user;
@@ -389,7 +390,7 @@ json Mfa::registerFinish(const json& payload, const std::shared_ptr<Session>& se
 
 namespace {
 // auth.mfa.admin_webauthn_only / admin_device_bound_only: an admin can't set up an authenticator app.
-void mfaWsTotpAllowed(const identities::User& user) {
+void mfaWsTotpAllowed(const vh::rbac::identities::User& user) {
     if (!mfa::policy::factorRule(user).totp)
         throw ops::Invalid("This server's policy allows only passkeys for administrators: set up a passkey instead");
 }
@@ -521,7 +522,7 @@ json Mfa::passkeyLogin(const json& payload, const std::shared_ptr<Session>& sess
         throw ops::Invalid("credential is a PublicKeyCredential's JSON form");
 
     const auto signedIn = mfa::passkeys::verifyLogin(session->uuid, credential->dump());
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<vh::rbac::identities::User> user;
     if (signedIn) {
         user = vh::identities::manager().user(signedIn->user_id);
         if (user && (user->systemOnly() || !user->authorizing())) {

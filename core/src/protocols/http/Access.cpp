@@ -6,7 +6,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "mirror/access/Access.hpp"
@@ -282,8 +282,9 @@ share::RateLimiter& directOpens() {
     return share::Operation::Preview;
 }
 
-void requireUserAction(const std::shared_ptr<identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
-                       const std::filesystem::path& vaultPath, const FsAction action) {
+void requireUserAction(const std::shared_ptr<rbac::identities::User>& user,
+                       const std::shared_ptr<storage::Engine>& engine, const std::filesystem::path& vaultPath,
+                       const FsAction action) {
     if (!user) throw Unauthorized("Request requires a user");
     if (!engine || !engine->vault) throw NotFound("Storage engine is unavailable");
     if (!rbac::resolver::Vault::has<FsAction>({
@@ -299,8 +300,9 @@ void requireUserAction(const std::shared_ptr<identities::User>& user, const std:
         vh::mirror::access::requireWritable(engine->vault->id, "an upload");
 }
 
-void requireUserNeed(const std::shared_ptr<identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
-                     const std::shared_ptr<fs::model::Entry>& entry, const Need need) {
+void requireUserNeed(const std::shared_ptr<rbac::identities::User>& user,
+                     const std::shared_ptr<storage::Engine>& engine, const std::shared_ptr<fs::model::Entry>& entry,
+                     const Need need) {
     switch (need) {
         case Need::Preview:
         case Need::Download:
@@ -438,7 +440,7 @@ Caller authenticateDirectLink(const Request& req, const std::string& publicToken
     return caller;
 }
 
-Target resolveUserPath(const std::shared_ptr<identities::User>& user, const uint32_t vaultId, const std::string& rawPath,
+Target resolveUserPath(const std::shared_ptr<rbac::identities::User>& user, const uint32_t vaultId, const std::string& rawPath,
                        const Need need, const Expect expect) {
     if (!share::Scope::contains("/", rawPath)) throw BadRequest("Path escapes the vault");
     const auto vaultPath = share::Scope::normalizeVaultPath(rawPath);
@@ -462,7 +464,7 @@ Target resolveUserPath(const std::shared_ptr<identities::User>& user, const uint
     return fromEntry(engine, entry, vaultId, vaultPath);
 }
 
-void requireUser(const std::shared_ptr<identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
+void requireUser(const std::shared_ptr<rbac::identities::User>& user, const std::shared_ptr<storage::Engine>& engine,
                  const std::filesystem::path& vaultPath, const FsAction action) {
     if (!share::Scope::contains("/", vaultPath.string())) throw BadRequest("Path escapes the vault");
     requireUserAction(user, engine, share::Scope::normalizeVaultPath(vaultPath.string()), action);

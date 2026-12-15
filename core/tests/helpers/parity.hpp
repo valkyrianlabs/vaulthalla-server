@@ -2,7 +2,7 @@
 
 // What the CLI/ws parity suites (test_ops_parity_*.cpp) share: run a shell line and open a ws session as a user.
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -35,7 +35,7 @@ inline std::shared_ptr<protocols::shell::Router> shellRouter() {
 
 // Exit code and stdout + stderr of one line run as `user`; a throw is exit 1 with its message.
 inline std::pair<int, std::string> cli(protocols::shell::Router& router, const std::string& line,
-                                       const std::shared_ptr<identities::User>& user) {
+                                       const std::shared_ptr<rbac::identities::User>& user) {
     try {
         const auto res = router.executeLine(line, user, nullptr);
         return {res.exit_code, res.stdout_text + res.stderr_text};
@@ -44,7 +44,7 @@ inline std::pair<int, std::string> cli(protocols::shell::Router& router, const s
     }
 }
 
-inline std::shared_ptr<protocols::ws::Session> ws(const std::shared_ptr<identities::User>& user) {
+inline std::shared_ptr<protocols::ws::Session> ws(const std::shared_ptr<rbac::identities::User>& user) {
     auto s = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     s->user = user;
     return s;

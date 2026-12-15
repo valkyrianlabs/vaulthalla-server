@@ -7,7 +7,7 @@
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "protocols/ws/Router.hpp"
@@ -36,7 +36,7 @@
 namespace vh::auth::test_password_change {
 using json = nlohmann::json;
 
-std::shared_ptr<vh::protocols::ws::Session> sessionFor(const std::shared_ptr<vh::identities::User>& user) {
+std::shared_ptr<vh::protocols::ws::Session> sessionFor(const std::shared_ptr<vh::rbac::identities::User>& user) {
     auto session = std::make_shared<vh::protocols::ws::Session>(std::make_shared<vh::protocols::ws::Router>());
     session->user = user;
     return session;
@@ -72,7 +72,7 @@ protected:
         if (skipTests) GTEST_SKIP() << "Skipping db tests due to missing environment variables.";
     }
 
-    static std::shared_ptr<vh::identities::User> createUser(
+    static std::shared_ptr<vh::rbac::identities::User> createUser(
         const std::string& name,
         const std::string& password,
         const std::string& roleName = "unprivileged"
@@ -83,7 +83,7 @@ protected:
                                                 vh::crypto::hash::password(password));
     }
 
-    static std::shared_ptr<vh::identities::User> createSystemOnlyUser(
+    static std::shared_ptr<vh::rbac::identities::User> createSystemOnlyUser(
         const std::string& name,
         const std::string& password
     ) {
@@ -336,7 +336,7 @@ TEST_F(AuthPasswordChangeTest, UpdatesThatKeepThePasswordKeepPasswordChangedAt) 
     const auto user = createUser("pwd_changed_keep", "same-password");
     backdatePasswordChange(user->id);
 
-    (void)vh::identities::manager().updateUser(user->id, [](vh::identities::UserState& s) {
+    (void)vh::identities::manager().updateUser(user->id, [](vh::rbac::identities::UserState& s) {
         s.email = "pwd_changed_keep_new@vaulthalla.test";
     });
 

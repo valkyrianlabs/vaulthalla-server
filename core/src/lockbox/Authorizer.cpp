@@ -1,7 +1,7 @@
 #include "lockbox/Authorizer.hpp"
 
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/Lockbox.hpp"
 
 namespace vh::lockbox {
@@ -20,7 +20,7 @@ public:
     }
 
 private:
-    static std::shared_ptr<identities::User> active(const uint32_t userId) {
+    static std::shared_ptr<rbac::identities::User> active(const uint32_t userId) {
         if (userId == 0) return nullptr;
         auto user = identities::manager().user(userId);
         return user && user->isActive() ? user : nullptr;

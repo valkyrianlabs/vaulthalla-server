@@ -28,9 +28,9 @@
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "db/query/vault/Waiver.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -580,7 +580,7 @@ void requireTransferable(const Actor& actor, const unsigned int vaultId, const u
         throw Conflict("the new owner already has a vault named '" + vault->name + "'");
 }
 
-void requireLocalOwner(const identities::User& owner) {
+void requireLocalOwner(const rbac::identities::User& owner) {
     if (!owner.remote()) return;
     const auto server = owner.homeNodeName() ? "linked server '" + *owner.homeNodeName() + "'"
                         : owner.homeNode()   ? "server " + *owner.homeNode()

@@ -10,7 +10,7 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/Router.hpp"
@@ -37,7 +37,7 @@
 namespace vh::protocols::http::test_entry_versions {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Storage = protocols::ws::handler::fs::Storage;
 
 namespace {

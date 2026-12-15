@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <optional>
 #include <string>
@@ -12,11 +12,11 @@ namespace vh::db::query::identities {
 class User {
 public:
     // Inserts the account with its admin role, global vault policy and direct vault roles. Returns the new id.
-    static unsigned int createUser(const vh::identities::UserState& draft, const std::string& passwordHash);
+    static unsigned int createUser(const vh::rbac::identities::UserState& draft, const std::string& passwordHash);
 
     // Name, email, active flag, Linux uid, updated_by, admin role, global vault policy and direct vault roles. Never
     // the password hash.
-    static void updateUser(unsigned int id, const vh::identities::UserState& next);
+    static void updateUser(unsigned int id, const vh::rbac::identities::UserState& next);
 
     static void updateUserPassword(unsigned int userId, const std::string& passwordHash);
     static void deleteUser(unsigned int userId);

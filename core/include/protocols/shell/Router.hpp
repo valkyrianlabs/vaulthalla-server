@@ -2,7 +2,7 @@
 
 #include <protocols/shell/types.hpp>
 #include "protocols/shell/SocketIO.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/shell/Fwd.hpp"
 
 #include <optional>
@@ -22,7 +22,7 @@ public:
     void registerCommand(const std::shared_ptr<CommandUsage>& usage, CommandHandler handler);
 
     CommandResult executeLine(const std::string& line,
-        const std::shared_ptr<identities::User>& user,
+        const std::shared_ptr<rbac::identities::User>& user,
         SocketIO* io = nullptr,
         std::optional<TransferPeer> transfer = std::nullopt,
         std::optional<std::string> input = std::nullopt) const;

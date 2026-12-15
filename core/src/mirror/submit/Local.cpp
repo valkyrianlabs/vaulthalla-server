@@ -8,7 +8,7 @@
 #include "db/query/mirror/MirrorVault.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/follow/Follower.hpp"

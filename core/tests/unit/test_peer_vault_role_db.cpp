@@ -25,7 +25,7 @@
 #include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "ops/Roles.hpp"
@@ -70,7 +70,7 @@
 namespace vh::test_peer_vault_role_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Action = rbac::permission::vault::FilesystemAction;
 using RolePerm = rbac::permission::vault::RolePermissions;
 using SyncActionPerm = rbac::permission::vault::sync::SyncActionPermissions;

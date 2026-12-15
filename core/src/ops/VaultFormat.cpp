@@ -4,7 +4,7 @@
 #include "db/query/vault/FormatConversion.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/permission/admin/Keys.hpp"
 #include "runtime/Deps.hpp"

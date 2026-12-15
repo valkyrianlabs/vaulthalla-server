@@ -8,7 +8,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "runtime/Deps.hpp"
@@ -50,9 +50,9 @@ APIKeyPtr requireKey(const Ref& ref) {
     return key;
 }
 
-std::shared_ptr<identities::User> requireOwner(const Actor& actor, const std::optional<Ref>& ref) {
+std::shared_ptr<rbac::identities::User> requireOwner(const Actor& actor, const std::optional<Ref>& ref) {
     if (!ref) return actor;
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     if (const auto* id = std::get_if<unsigned int>(&*ref)) user = vh::identities::manager().user(*id);
     else user = vh::identities::manager().userByName(std::get<std::string>(*ref));
     if (!user) throw NotFound("owner not found: " + describe(*ref));

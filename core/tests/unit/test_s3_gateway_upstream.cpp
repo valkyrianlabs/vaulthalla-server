@@ -28,7 +28,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/APIKeys.hpp"
 #include "ops/Config.hpp"
 #include "ops/Error.hpp"
@@ -80,7 +80,7 @@
 namespace vh::test_s3_gateway_upstream {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using namespace test_support::upstream_admin;
 namespace gw = ops::s3_gateway;
 namespace up = ops::upstream;

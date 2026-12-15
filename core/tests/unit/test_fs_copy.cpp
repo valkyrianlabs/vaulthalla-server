@@ -18,7 +18,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "ops/Vaults.hpp"
@@ -51,7 +51,7 @@
 
 namespace vh::test_fs_copy {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 
 std::string cpTag() {

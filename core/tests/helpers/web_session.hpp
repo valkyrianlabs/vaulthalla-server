@@ -32,7 +32,7 @@
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/Refusal.hpp"
@@ -63,7 +63,7 @@ namespace vh::test::web {
 
 using json = nlohmann::json;
 using SessionPtr = std::shared_ptr<vh::protocols::ws::Session>;
-using UserPtr = std::shared_ptr<vh::identities::User>;
+using UserPtr = std::shared_ptr<vh::rbac::identities::User>;
 
 inline constexpr auto kPassword = "Web-Session-Pass-1-xyz";
 
@@ -306,9 +306,9 @@ inline SessionPtr detachedWebSession(const uint32_t userId, const uint8_t aal = 
                                      const std::chrono::system_clock::time_point authTime =
                                          std::chrono::system_clock::now() - std::chrono::hours(1)) {
     auto s = std::make_shared<vh::protocols::ws::Session>(std::make_shared<vh::protocols::ws::Router>());
-    vh::identities::UserState state;
+    vh::rbac::identities::UserState state;
     state.name = "stepup-" + std::to_string(userId);
-    s->user = vh::identities::User::detached(userId, std::move(state));
+    s->user = vh::rbac::identities::User::detached(userId, std::move(state));
     s->tokens->refreshToken = std::make_shared<vh::auth::model::RefreshToken>();
     s->tokens->refreshToken->jti = "jti-" + std::to_string(userId);
     s->tokens->refreshToken->aal = aal;

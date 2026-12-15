@@ -4,7 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
 namespace vh::notifications {
@@ -17,7 +17,7 @@ struct SecurityAlertActor {
 
 [[nodiscard]] SecurityAlertActor actorFromUser(
     std::string source,
-    const std::shared_ptr<identities::User>& user
+    const std::shared_ptr<rbac::identities::User>& user
 );
 
 void enqueueAdminRoleCreated(

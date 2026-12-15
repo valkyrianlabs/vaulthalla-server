@@ -198,7 +198,7 @@ protected:
     }
 
     // A person whose admin role holds only "Take over as core" (admin.mirror.takeover).
-    static std::shared_ptr<identities::User> takeoverHolder(const std::string& tag) {
+    static std::shared_ptr<rbac::identities::User> takeoverHolder(const std::string& tag) {
         auto role = std::make_shared<rbac::role::Admin>(rbac::role::Admin::None());
         role->name = "mto_" + tag + "_" + msTag();
         role->description = "mirror permission " + tag;
@@ -208,7 +208,7 @@ protected:
                                             role->name + "@vaulthalla.test");
     }
 
-    static std::shared_ptr<identities::User> plainUser(const std::string& tag) {
+    static std::shared_ptr<rbac::identities::User> plainUser(const std::string& tag) {
         const auto name = "mto_" + tag + "_" + msTag();
         return test::identities::createUser(name, db::query::rbac::role::Admin::get("unprivileged"),
                                             name + "@vaulthalla.test");

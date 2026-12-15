@@ -6,7 +6,7 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/s3/policy/Request.hpp"
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
 #include <cstdint>
@@ -34,7 +34,7 @@ struct ResolvedBucket {
     std::string mode;
     bool api_exclusive{};
     std::shared_ptr<storage::Engine> engine;
-    std::shared_ptr<identities::User> actor;
+    std::shared_ptr<rbac::identities::User> actor;
     std::optional<GatewayAccessContext> gateway_access;
 };
 
@@ -81,11 +81,11 @@ struct BucketEmptyResult {
 class ObjectStore {
 public:
     std::vector<db::query::s3::BucketBinding> listBuckets(const AuthContext& auth) const;
-    std::vector<db::query::s3::BucketBinding> listBuckets(const std::shared_ptr<identities::User>& actor) const;
+    std::vector<db::query::s3::BucketBinding> listBuckets(const std::shared_ptr<rbac::identities::User>& actor) const;
     ResolvedBucket resolveBucket(const std::string& bucket, const AuthContext& auth) const;
-    ResolvedBucket resolveBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const;
+    ResolvedBucket resolveBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const;
     ResolvedBucket headBucket(const std::string& bucket, const AuthContext& auth) const;
-    ResolvedBucket headBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const;
+    ResolvedBucket headBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const;
     // A gateway CreateBucket. Where the bucket's vault lives follows the credential's upstream profile, or the profile
     // the request names with `locationConstraint` or its signing region (ops::s3_gateway::profileForCreate); with
     // none, a local vault. An existing bucket answers as HeadBucket does.
@@ -93,15 +93,15 @@ public:
                                 const std::string& mode = "local",
                                 uintmax_t quotaBytes = 0,
                                 const std::string& locationConstraint = {}) const;
-    ResolvedBucket createBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor,
+    ResolvedBucket createBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor,
                                 const std::string& mode = "local",
                                 uintmax_t quotaBytes = 0) const;
-    ResolvedBucket createBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor,
+    ResolvedBucket createBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor,
                                 uint32_t ownerUserId,
                                 const std::string& mode = "local",
                                 uintmax_t quotaBytes = 0) const;
     void deleteBucket(const std::string& bucket, const AuthContext& auth) const;
-    void deleteBucket(const std::string& bucket, const std::shared_ptr<identities::User>& actor) const;
+    void deleteBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const;
 
     db::query::s3::ObjectListResult listObjects(const ResolvedBucket& bucket,
                                                 const db::query::s3::ObjectListParams& params) const;
@@ -175,7 +175,7 @@ private:
     static void requireS3Writable(const ResolvedBucket& bucket, rbac::s3::policy::S3Action action);
     static bool isDirectoryMarker(const std::string& key);
     static bool credentialAllows(const GatewayAccessContext& access,
-                                 const std::shared_ptr<identities::User>& principal,
+                                 const std::shared_ptr<rbac::identities::User>& principal,
                                  uint32_t vaultId,
                                  rbac::permission::vault::FilesystemAction action);
     static std::map<std::string, std::string> lowerMetadata(const std::map<std::string, std::string>& metadata);

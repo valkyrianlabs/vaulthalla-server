@@ -13,7 +13,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "recovery/Model.hpp"
@@ -134,7 +134,7 @@ struct PendingMember {
 
 }
 
-Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared_ptr<identities::User>& actor,
+Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared_ptr<rbac::identities::User>& actor,
                const std::string& vaultPath, const std::optional<std::string>& name, const Authorizer& authorize) {
     if (!engine || !engine->vault) throw std::invalid_argument("a snapshot needs the vault's storage engine");
     const auto vaultId = engine->vault->id;

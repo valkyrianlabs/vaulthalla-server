@@ -16,7 +16,7 @@
 #include "crypto/util/hash.hpp"
 #include "protocols/ws/handler/fs/Upload.hpp"
 #include "runtime/Deps.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/cookie.hpp"
 #include "rbac/Actor.hpp"
 #include "share/Principal.hpp"
@@ -51,8 +51,8 @@ bool isHandshakeTarget(const std::string_view target, const std::string_view pat
 bool isShareHandshakeTarget(const std::string_view target) { return isHandshakeTarget(target, "/ws/share"); }
 } // namespace
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::protocols;
 
 namespace vh::protocols::ws {
@@ -253,7 +253,7 @@ void Session::onHeadersRead(const std::shared_ptr<RequestType>& req, const beast
 }
 
 void Session::acceptDevice(std::shared_ptr<TlsTransport> transport, const RequestType& req,
-                           std::shared_ptr<const ::vh::device::Peer> peer, std::shared_ptr<identities::User> deviceUser) {
+                           std::shared_ptr<const ::vh::device::Peer> peer, std::shared_ptr<rbac::identities::User> deviceUser) {
     if (!transport || !peer) throw std::invalid_argument("device session needs its transport and peer");
     if (deviceUser && deviceUser->systemOnly()) throw std::runtime_error("System-only users cannot own devices");
 
@@ -387,7 +387,7 @@ void Session::setHello(const int protocolVersion, ClientInfo client) {
 }
 
 std::shared_ptr<Session> Session::devicePrincipal(std::shared_ptr<const ::vh::device::Peer> peer,
-                                                  std::shared_ptr<identities::User> deviceUser,
+                                                  std::shared_ptr<rbac::identities::User> deviceUser,
                                                   std::function<void()> onClose) {
     if (!peer || !deviceUser) throw std::invalid_argument("a device principal needs a paired device and its user");
     if (deviceUser->systemOnly()) throw std::runtime_error("System-only users cannot own devices");

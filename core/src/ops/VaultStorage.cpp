@@ -4,7 +4,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "runtime/Deps.hpp"

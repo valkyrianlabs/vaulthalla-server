@@ -23,7 +23,7 @@
 #include "ops/VaultReplicas.hpp"
 #include "protocols/shell/Transfer.hpp"
 #include "mirror/opaque/Recover.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "ops/Error.hpp"
 #include "storage/Fwd.hpp"
 
@@ -59,7 +59,7 @@ struct Created {
 // Exceptions from `authorize` propagate before any row or blob exists. A failure after the snapshot row exists marks
 // it failed (with the error) and releases whatever it had captured, then rethrows.
 [[nodiscard]] Created create(const std::shared_ptr<storage::Engine>& engine,
-                             const std::shared_ptr<identities::User>& actor, const std::string& vaultPath,
+                             const std::shared_ptr<rbac::identities::User>& actor, const std::string& vaultPath,
                              const std::optional<std::string>& name, const Authorizer& authorize = {});
 
 // Startup: snapshots left `creating` by a crash (older than minAge; at startup nothing of this process is in flight,

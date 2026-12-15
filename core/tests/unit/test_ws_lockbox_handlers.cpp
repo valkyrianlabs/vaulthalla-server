@@ -8,7 +8,7 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Manager.hpp"
 #include "device/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Handler.hpp"
 #include "protocols/ws/Router.hpp"
@@ -83,10 +83,10 @@ protected:
         ManagerFixture::TearDown();
     }
 
-    static std::shared_ptr<identities::User> user(const uint32_t id) {
-        identities::UserState state;
+    static std::shared_ptr<rbac::identities::User> user(const uint32_t id) {
+        rbac::identities::UserState state;
         state.name = "user-" + std::to_string(id);
-        return identities::User::detached(id, std::move(state));
+        return rbac::identities::User::detached(id, std::move(state));
     }
 
     static std::shared_ptr<Session> consoleSession(const uint32_t id = kOwner) {

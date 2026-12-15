@@ -4,7 +4,7 @@
 #include "RunOptions.hpp"
 #include "rbac/permission/Override.hpp"
 #include "TestStage.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/shell/Fwd.hpp"
 
 #include <chrono>
@@ -78,7 +78,7 @@ private:
     void teardownStage();
 
     // FUSE steps
-    std::shared_ptr<identities::User> createUser(unsigned int vaultId, const std::optional<uint16_t>& vaultPerms = std::nullopt, const std::vector<rbac::permission::Override>& overrides = {});
+    std::shared_ptr<rbac::identities::User> createUser(unsigned int vaultId, const std::optional<uint16_t>& vaultPerms = std::nullopt, const std::vector<rbac::permission::Override>& overrides = {});
     void runFUSETests();
 
     // Helpers

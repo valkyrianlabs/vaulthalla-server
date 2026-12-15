@@ -55,7 +55,7 @@ class Contract:
     deny: tuple[str, ...] = ()
 
 
-# The rbac-rules tree. The identity models may include its headers.
+# The rbac-rules tree. The identity models (rbac/identities/) may include its headers; it never includes theirs.
 RBAC_RULES: tuple[str, ...] = (
     "include/rbac/permission/", "src/rbac/permission/",
     "include/rbac/role/", "src/rbac/role/",
@@ -80,19 +80,19 @@ CONTRACTS: tuple[Contract, ...] = (
     ),
     Contract(
         name="identity-models",
-        why="the user and group models (one canonical object per account or group publishing immutable states, the "
-            "authorization view, their JSON and text forms), to be lifted with the RBAC rules into the library its "
-            "hosts link: no database, protocol, runtime, logging or identity-manager code. Rows are decoded by "
-            "db/query/identities/Rows.hpp, the CLI tables are protocols/shell/util/identityTables.hpp, and the "
-            "member lookups of a group's views are their callers'. The one header outside the rules set is "
-            "concurrency/AtomicSharedPtr.hpp (standard library only: std::atomic<std::shared_ptr> where the library "
-            "has it, a spinlock stand-in on libc++), which holds each model's current state",
+        why="the user and group models, rbac::identities (one canonical object per account or group publishing "
+            "immutable states, the authorization view, their JSON and text forms), to be lifted with the RBAC rules "
+            "into the library its hosts link: no database, protocol, runtime, logging or identity-manager code. Rows "
+            "are decoded by db/query/identities/Rows.hpp, the CLI tables are protocols/shell/util/identityTables.hpp, "
+            "and the member lookups of a group's views are their callers'. rbac/AtomicSharedPtr.hpp (standard "
+            "library only: std::atomic<std::shared_ptr> where the library has it, a spinlock stand-in on libc++) "
+            "holds each model's current state and is part of this tree, not the rules set's (it uses <thread>, "
+            "which the rules may not)",
         tree=(
-            "include/identities/Fwd.hpp",
-            "include/identities/User.hpp", "src/identities/User.cpp",
-            "include/identities/Group.hpp", "src/identities/Group.cpp",
+            "include/rbac/identities/", "src/rbac/identities/",
+            "include/rbac/AtomicSharedPtr.hpp",
         ),
-        also=tuple(p for p in RBAC_RULES if p.startswith("include/")) + ("include/concurrency/AtomicSharedPtr.hpp",),
+        also=tuple(p for p in RBAC_RULES if p.startswith("include/")),
         system=(STD, "nlohmann/", "fmt/"),
     ),
     Contract(

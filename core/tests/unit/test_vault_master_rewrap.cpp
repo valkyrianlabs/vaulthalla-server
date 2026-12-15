@@ -44,7 +44,7 @@
 namespace vh::test_vault_master_rewrap {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 namespace rw = vault::master::rewrap;
 namespace vm = vault::master;

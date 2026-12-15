@@ -12,7 +12,7 @@
 #include "storage/s3/provider/admin/Admin.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/s3/CredentialManager.hpp"
 #include "protocols/s3/Error.hpp"
 #include "protocols/s3/ObjectStore.hpp"
@@ -58,7 +58,7 @@ using RolePerm = rbac::permission::vault::RolePermissions;
 using FsAction = rbac::permission::vault::FilesystemAction;
 using AdminVaultPerm = rbac::permission::admin::VaultPermissions;
 using VaultRolePtr = std::shared_ptr<rbac::role::Vault>;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace pricing = storage::s3::pricing;
 
 constexpr const char* USER_ACCESS = "user_access";

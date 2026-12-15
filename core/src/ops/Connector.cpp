@@ -4,7 +4,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "connector/Urls.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 
 #include <nlohmann/json.hpp>

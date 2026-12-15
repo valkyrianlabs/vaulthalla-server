@@ -4,7 +4,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/identityTables.hpp"
 #include "protocols/shell/util/runOp.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Mfa.hpp"
 #include "ops/Users.hpp"
 #include "runtime/Deps.hpp"
@@ -52,7 +52,7 @@ CommandResult createUser(const CommandCall& call) {
             .linux_uid = linuxUidFromOption(call, usage)
         });
     }, [](const ops::users::Created& created) {
-        std::string out = "User created successfully: " + identities::to_string(created.user) + "\n";
+        std::string out = "User created successfully: " + vh::rbac::identities::to_string(created.user) + "\n";
         if (created.generated_password) out += "Password: " + *created.generated_password + "\n";
         return out;
     });
@@ -77,7 +77,7 @@ CommandResult updateUser(const CommandCall& call) {
         if (hasFlag(call, "enable")) req.is_active = true;
         return ops::users::update(call.user, req);
     }, [](const ops::users::UserPtr& user) {
-        return "User updated successfully: " + user->name() + "\n" + identities::to_string(user);
+        return "User updated successfully: " + user->name() + "\n" + vh::rbac::identities::to_string(user);
     });
 }
 
@@ -116,7 +116,7 @@ CommandResult userInfo(const CommandCall& call) {
     const auto id = userIdFromPositional(call.positionals[0]);
     if (!id) return userNotFound("user info", call.positionals[0]);
     return runOp("user info", [&] { return ops::users::get(call.user, *id); },
-                 [](const ops::users::UserPtr& user) { return identities::to_string(user); });
+                 [](const ops::users::UserPtr& user) { return vh::rbac::identities::to_string(user); });
 }
 
 CommandResult listUsers(const CommandCall& call) {

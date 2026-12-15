@@ -37,7 +37,7 @@
 #include "db/query/vault/Deletion.hpp"
 #include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
@@ -83,7 +83,7 @@
 namespace vh::test_opaque_teardown_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace lane = vh::peer::opaque;
 namespace om = vh::ops::opaque_mirrors;
 namespace oq = vh::mirror::opaque;

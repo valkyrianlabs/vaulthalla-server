@@ -5,7 +5,7 @@
 #include "auth/model/RefreshToken.hpp"
 #include "auth/session/Assurance.hpp"
 #include "config/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/admin/all.hpp"
 
@@ -58,7 +58,7 @@ bool policySettingsEditable(const rbac::permission::admin::Settings& s) {
 }
 
 // The level's own answer, without the per-account flag.
-Reason policyLevelReason(const identities::User& user) {
+Reason policyLevelReason(const rbac::identities::User& user) {
     switch (level()) {
         case Level::All: return Reason::PolicyAll;
         case Level::Admins: return privileged(user) ? Reason::PolicyAdmins : Reason::None;
@@ -106,7 +106,7 @@ void setLevel(const Level next) {
     session::assurance::policyChanged();
 }
 
-bool privileged(const identities::User& user) {
+bool privileged(const rbac::identities::User& user) {
     if (!user.authorizing() || user.systemOnly()) return false;
     if (user.isSuperAdmin() || user.isAdmin()) return true;
     const auto users = user.users();
@@ -125,36 +125,36 @@ bool privileged(const identities::User& user) {
     return keys.canExport() || keys.canRotate();
 }
 
-Requirement requirement(const identities::User& user) {
+Requirement requirement(const rbac::identities::User& user) {
     if (user.systemOnly()) return {};
     if (const auto reason = policyLevelReason(user); reason != Reason::None) return {.required = true, .reason = reason};
     if (policyUserRequired(user.id)) return {.required = true, .reason = Reason::UserRequired};
     return {};
 }
 
-FactorRule factorRule(const identities::User& user) {
+FactorRule factorRule(const rbac::identities::User& user) {
     const auto& mfa = config::Registry::get().auth.mfa;
     if (!(mfa.admin_webauthn_only || mfa.admin_device_bound_only) || !privileged(user)) return {};
     return {.totp = false, .synced_passkeys = !mfa.admin_device_bound_only};
 }
 
-bool factorAllowed(const identities::User& user, const FactorKind kind, const bool backupEligible) {
+bool factorAllowed(const rbac::identities::User& user, const FactorKind kind, const bool backupEligible) {
     const auto rule = factorRule(user);
     if (kind == FactorKind::Totp) return rule.totp;
     return rule.synced_passkeys || !backupEligible;
 }
 
-bool factorAllowed(const identities::User& user, const Factor& factor) {
+bool factorAllowed(const rbac::identities::User& user, const Factor& factor) {
     return factorAllowed(user, factor.kind, factor.backup_eligible.value_or(false));
 }
 
-bool hasAllowedFactor(const identities::User& user) {
+bool hasAllowedFactor(const rbac::identities::User& user) {
     if (!factorRule(user).restricted()) return hasUsableFactor(user.id);
     return std::ranges::any_of(factors(user.id),
                                [&](const Factor& f) { return !f.suspended && factorAllowed(user, f); });
 }
 
-std::vector<WebAuthnCredential> allowedPasskeys(const identities::User& user, const bool excludeRecovery) {
+std::vector<WebAuthnCredential> allowedPasskeys(const rbac::identities::User& user, const bool excludeRecovery) {
     auto out = passkeys::usableCredentials(user.id);
     std::erase_if(out, [&](const WebAuthnCredential& c) {
         return !factorAllowed(user, FactorKind::WebAuthn, c.backup_eligible) ||
@@ -163,14 +163,14 @@ std::vector<WebAuthnCredential> allowedPasskeys(const identities::User& user, co
     return out;
 }
 
-bool hasAllowedTotp(const identities::User& user, const bool excludeRecovery) {
+bool hasAllowedTotp(const rbac::identities::User& user, const bool excludeRecovery) {
     if (!factorRule(user).totp) return false;
     return std::ranges::any_of(factors(user.id), [&](const Factor& f) {
         return f.kind == FactorKind::Totp && !f.suspended && !(excludeRecovery && f.created_during_recovery);
     });
 }
 
-bool rowSatisfies(const identities::User& user, const model::RefreshToken& row) {
+bool rowSatisfies(const rbac::identities::User& user, const model::RefreshToken& row) {
     if (row.aal >= 2) {
         const auto rule = factorRule(user);
         if (!rule.restricted()) return true;

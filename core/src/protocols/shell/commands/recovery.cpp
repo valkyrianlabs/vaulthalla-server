@@ -15,7 +15,7 @@
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "db/encoding/timestamp.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/RecoveryJson.hpp"
 #include "runtime/Deps.hpp"

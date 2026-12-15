@@ -1,7 +1,7 @@
 #pragma once
 
 #include "db/query/s3/Gateway.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
@@ -21,7 +21,8 @@ struct S3GatewayJson {
     // `principal`: the credential's principal user, or null when it no longer exists. `upstream`: the shaped
     // credentialUpstream (what the credential's CreateBucket creates).
     static nlohmann::json credential(const db::query::s3::GatewayCredential& credential,
-                                     const std::shared_ptr<identities::User>& principal, nlohmann::json upstream);
+                                     const std::shared_ptr<vh::rbac::identities::User>& principal,
+                                     nlohmann::json upstream);
     // `key`: the profile's API key (metadata only), or null when it can't be read. `serverDefault`: the profile is
     // s3_gateway.default_upstream_profile.
     static nlohmann::json upstreamProfile(const db::query::s3::UpstreamProfile& profile,

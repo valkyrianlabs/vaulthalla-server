@@ -8,7 +8,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "fs/ops/file.hpp"
@@ -391,7 +391,7 @@ void WorkingCopies::seal(WorkingCopy& copy) const {
         if (takenAsPending) {
             // The change's person: who wrote (or opened it for writing) here, a local account. Never the file's last
             // modifier, which on a mirror may be an account of the core (a remote account names nobody here).
-            std::shared_ptr<identities::User> writer;
+            std::shared_ptr<rbac::identities::User> writer;
             if (copy.lastWriter && *copy.lastWriter > 0)
                 if (const auto& ids = runtime::Deps::get().identityManager)
                     writer = ids->user(static_cast<uint32_t>(*copy.lastWriter));

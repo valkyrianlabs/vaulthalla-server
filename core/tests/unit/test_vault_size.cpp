@@ -23,7 +23,7 @@
 
 namespace vh::test_vault_size {
 
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::string vsTag() { return test::uniqueTag('x'); }
 

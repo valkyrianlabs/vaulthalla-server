@@ -22,12 +22,13 @@ using db::query::identities::Loader;
 constexpr auto kPruneEvery = std::chrono::hours(1);
 constexpr auto kChangeLogRetention = std::chrono::hours(24);
 
-// One publication: odd while states are being stored, even once they all are (see detail::publicationSeq).
+// One publication: odd while states are being stored, even once they all are (see
+// rbac::identities::detail::publicationSeq).
 // Every operation on the sequence and on the published states is sequentially consistent (no fences: they are not
 // modelled by ThreadSanitizer, and publications are rare).
 struct Publication {
-    Publication() { detail::publicationSeq.fetch_add(1); }
-    ~Publication() { detail::publicationSeq.fetch_add(1); }
+    Publication() { rbac::identities::detail::publicationSeq.fetch_add(1); }
+    ~Publication() { rbac::identities::detail::publicationSeq.fetch_add(1); }
     Publication(const Publication&) = delete;
     Publication& operator=(const Publication&) = delete;
 };
@@ -37,8 +38,9 @@ void sortUnique(std::vector<uint32_t>& v) {
     v.erase(std::unique(v.begin(), v.end()), v.end());
 }
 
-std::shared_ptr<const UserState> tombstone(const UserState& last, const uint64_t revision) {
-    auto t = std::make_shared<UserState>(last);
+std::shared_ptr<const rbac::identities::UserState> tombstone(const rbac::identities::UserState& last,
+                                                             const uint64_t revision) {
+    auto t = std::make_shared<rbac::identities::UserState>(last);
     t->deleted = true;
     t->meta.is_active = false;
     t->roles = {};
@@ -48,8 +50,9 @@ std::shared_ptr<const UserState> tombstone(const UserState& last, const uint64_t
     return t;
 }
 
-std::shared_ptr<const GroupState> tombstone(const GroupState& last, const uint64_t revision) {
-    auto t = std::make_shared<GroupState>(last);
+std::shared_ptr<const rbac::identities::GroupState> tombstone(const rbac::identities::GroupState& last,
+                                                              const uint64_t revision) {
+    auto t = std::make_shared<rbac::identities::GroupState>(last);
     t->deleted = true;
     t->roles = {};
     t->revision = revision;
@@ -67,7 +70,7 @@ std::shared_ptr<T> Manager::lookupOrLoad(const Key key, const uint32_t number, c
             const auto it = map.find(k);
             return it == map.end() ? nullptr : it->second;
         };
-        if constexpr (std::is_same_v<T, User>) {
+        if constexpr (std::is_same_v<T, rbac::identities::User>) {
             switch (key) {
                 case Key::UserId: return pick(idx.users, number);
                 case Key::UserName: return pick(idx.byName, text);
@@ -133,29 +136,33 @@ std::shared_ptr<T> Manager::lookupOrLoad(const Key key, const uint32_t number, c
     return hit;
 }
 
-std::shared_ptr<User> Manager::user(const uint32_t id) {
+std::shared_ptr<rbac::identities::User> Manager::user(const uint32_t id) {
     if (id == 0) return nullptr;
-    return lookupOrLoad<User>(Key::UserId, id, {});
+    return lookupOrLoad<rbac::identities::User>(Key::UserId, id, {});
 }
 
-std::shared_ptr<User> Manager::userByName(const std::string& name) {
+std::shared_ptr<rbac::identities::User> Manager::userByName(const std::string& name) {
     if (name.empty()) return nullptr;
-    return lookupOrLoad<User>(Key::UserName, 0, name);
+    return lookupOrLoad<rbac::identities::User>(Key::UserName, 0, name);
 }
 
-std::shared_ptr<User> Manager::userByLinuxUid(const uint32_t uid) { return lookupOrLoad<User>(Key::Uid, uid, {}); }
+std::shared_ptr<rbac::identities::User> Manager::userByLinuxUid(const uint32_t uid) {
+    return lookupOrLoad<rbac::identities::User>(Key::Uid, uid, {});
+}
 
-std::shared_ptr<Group> Manager::group(const uint32_t id) {
+std::shared_ptr<rbac::identities::Group> Manager::group(const uint32_t id) {
     if (id == 0) return nullptr;
-    return lookupOrLoad<Group>(Key::GroupId, id, {});
+    return lookupOrLoad<rbac::identities::Group>(Key::GroupId, id, {});
 }
 
-std::shared_ptr<Group> Manager::groupByName(const std::string& name) {
+std::shared_ptr<rbac::identities::Group> Manager::groupByName(const std::string& name) {
     if (name.empty()) return nullptr;
-    return lookupOrLoad<Group>(Key::GroupName, 0, name);
+    return lookupOrLoad<rbac::identities::Group>(Key::GroupName, 0, name);
 }
 
-std::shared_ptr<Group> Manager::groupByLinuxGid(const uint32_t gid) { return lookupOrLoad<Group>(Key::Gid, gid, {}); }
+std::shared_ptr<rbac::identities::Group> Manager::groupByLinuxGid(const uint32_t gid) {
+    return lookupOrLoad<rbac::identities::Group>(Key::Gid, gid, {});
+}
 
 void Manager::ensureComplete() {
     if (index()->complete) return;
@@ -178,20 +185,20 @@ void Manager::preload() {
     while (seen < revision && !seenRevision_.compare_exchange_weak(seen, revision)) {}
 }
 
-std::vector<std::shared_ptr<User>> Manager::users() {
+std::vector<std::shared_ptr<rbac::identities::User>> Manager::users() {
     ensureComplete();
     const auto idx = index();
-    std::vector<std::shared_ptr<User>> out;
+    std::vector<std::shared_ptr<rbac::identities::User>> out;
     out.reserve(idx->users.size());
     for (const auto& [_, u] : idx->users) out.push_back(u);
     std::ranges::sort(out, {}, [](const auto& u) { return u->id; });
     return out;
 }
 
-std::vector<std::shared_ptr<Group>> Manager::groups() {
+std::vector<std::shared_ptr<rbac::identities::Group>> Manager::groups() {
     ensureComplete();
     const auto idx = index();
-    std::vector<std::shared_ptr<Group>> out;
+    std::vector<std::shared_ptr<rbac::identities::Group>> out;
     out.reserve(idx->groups.size());
     for (const auto& [_, g] : idx->groups) out.push_back(g);
     std::ranges::sort(out, [](const auto& a, const auto& b) {
@@ -201,11 +208,11 @@ std::vector<std::shared_ptr<Group>> Manager::groups() {
     return out;
 }
 
-std::vector<std::shared_ptr<Group>> Manager::groupsOf(const uint32_t userId) {
+std::vector<std::shared_ptr<rbac::identities::Group>> Manager::groupsOf(const uint32_t userId) {
     const auto u = user(userId);
     if (!u) return {};
     const auto s = u->state();
-    std::vector<std::shared_ptr<Group>> out;
+    std::vector<std::shared_ptr<rbac::identities::Group>> out;
     for (const auto& g : s->groups)
         if (g && !g->deleted()) out.push_back(g);
     std::ranges::sort(out, [](const auto& a, const auto& b) {
@@ -215,15 +222,15 @@ std::vector<std::shared_ptr<Group>> Manager::groupsOf(const uint32_t userId) {
     return out;
 }
 
-std::vector<GroupMember> Manager::members(const uint32_t groupId) {
+std::vector<rbac::identities::GroupMember> Manager::members(const uint32_t groupId) {
     ensureComplete();
-    std::vector<GroupMember> out;
+    std::vector<rbac::identities::GroupMember> out;
     for (const auto& [_, u] : index()->users) {
         const auto s = u->state();
         if (s->deleted) continue;
         if (const auto it = s->joinedAt.find(groupId); it != s->joinedAt.end()) out.push_back({u, it->second});
     }
-    std::ranges::sort(out, [](const GroupMember& a, const GroupMember& b) {
+    std::ranges::sort(out, [](const rbac::identities::GroupMember& a, const rbac::identities::GroupMember& b) {
         const auto an = a.user->name(), bn = b.user->name();
         return an != bn ? an < bn : a.user->id < b.user->id;
     });
@@ -259,9 +266,11 @@ void Manager::apply(IdentitySnapshot&& snap, const bool loadedAll) {
         std::unordered_set<uint32_t> seenGroups;
         for (auto& rec : snap.groups) {
             seenGroups.insert(rec.id);
-            auto state = std::make_shared<const GroupState>(std::move(rec.state));
+            auto state = std::make_shared<const rbac::identities::GroupState>(std::move(rec.state));
             auto& slot = next->groups[rec.id];
-            if (!slot) slot = std::shared_ptr<Group>(new Group(rec.id, std::move(state), false));
+            if (!slot)
+                slot = std::shared_ptr<rbac::identities::Group>(
+                    new rbac::identities::Group(rec.id, std::move(state), false));
             else if (slot->state()->revision <= state->revision) slot->publish(std::move(state));
         }
         // Gone from the snapshot: tombstoned and unindexed, unless something newer than the snapshot published it
@@ -287,13 +296,15 @@ void Manager::apply(IdentitySnapshot&& snap, const bool loadedAll) {
         std::unordered_set<uint32_t> seenUsers;
         for (auto& rec : snap.users) {
             seenUsers.insert(rec.id);
-            auto state = std::make_shared<UserState>(std::move(rec.state));
+            auto state = std::make_shared<rbac::identities::UserState>(std::move(rec.state));
             state->groups.reserve(rec.memberships.size());
             for (const auto& [gid, _] : rec.memberships)
                 if (const auto it = next->groups.find(gid); it != next->groups.end())
                     state->groups.push_back(it->second);
             auto& slot = next->users[rec.id];
-            if (!slot) slot = std::shared_ptr<User>(new User(rec.id, std::move(state), false));
+            if (!slot)
+                slot = std::shared_ptr<rbac::identities::User>(
+                    new rbac::identities::User(rec.id, std::move(state), false));
             else if (slot->state()->revision <= state->revision) slot->publish(std::move(state));
         }
         const auto dropUser = [&](const uint32_t id) {
@@ -503,7 +514,8 @@ ManagerStats Manager::stats() const {
 
 // ------------------------------------------------------------------------------------------------ writes
 
-std::shared_ptr<User> Manager::createUser(const UserState& draft, const std::string& passwordHash) {
+std::shared_ptr<rbac::identities::User> Manager::createUser(const rbac::identities::UserState& draft,
+                                                            const std::string& passwordHash) {
     uint32_t id = 0;
     mutate({}, [&] { id = db::query::identities::User::createUser(draft, passwordHash); });
     refresh({.users = {id}});
@@ -512,10 +524,11 @@ std::shared_ptr<User> Manager::createUser(const UserState& draft, const std::str
     return created;
 }
 
-std::shared_ptr<User> Manager::updateUser(const uint32_t id, const std::function<void(UserState&)>& edit) {
+std::shared_ptr<rbac::identities::User> Manager::updateUser(
+    const uint32_t id, const std::function<void(rbac::identities::UserState&)>& edit) {
     const auto target = user(id);
     if (!target) throw std::runtime_error("User not found: " + std::to_string(id));
-    UserState next = *target->state();
+    rbac::identities::UserState next = *target->state();
     edit(next);
     mutate({.users = {id}}, [&] { db::query::identities::User::updateUser(id, next); });
     return target;
@@ -540,7 +553,7 @@ void Manager::deleteUser(const uint32_t id) {
     mutate({.users = {id}}, [&] { db::query::identities::User::deleteUser(id); });
 }
 
-std::shared_ptr<Group> Manager::createGroup(const GroupState& draft) {
+std::shared_ptr<rbac::identities::Group> Manager::createGroup(const rbac::identities::GroupState& draft) {
     uint32_t id = 0;
     mutate({}, [&] { id = db::query::identities::Group::createGroup(draft); });
     refresh({.groups = {id}});
@@ -549,10 +562,11 @@ std::shared_ptr<Group> Manager::createGroup(const GroupState& draft) {
     return created;
 }
 
-std::shared_ptr<Group> Manager::updateGroup(const uint32_t id, const std::function<void(GroupState&)>& edit) {
+std::shared_ptr<rbac::identities::Group> Manager::updateGroup(
+    const uint32_t id, const std::function<void(rbac::identities::GroupState&)>& edit) {
     const auto target = group(id);
     if (!target) throw std::runtime_error("Group not found: " + std::to_string(id));
-    GroupState next = *target->state();
+    rbac::identities::GroupState next = *target->state();
     edit(next);
     mutate({.groups = {id}}, [&] { db::query::identities::Group::updateGroup(id, next); });
     return target;

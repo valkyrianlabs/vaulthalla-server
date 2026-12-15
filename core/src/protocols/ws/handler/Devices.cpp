@@ -3,7 +3,7 @@
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/BackupGrants.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"

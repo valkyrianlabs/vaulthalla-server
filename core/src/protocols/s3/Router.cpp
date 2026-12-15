@@ -4,7 +4,7 @@
 #include "config/Registry.hpp"
 #include "crypto/ScratchFile.hpp"
 #include "fs/PlaintextSource.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "protocols/s3/Listing.hpp"
 #include "protocols/s3/RequestBody.hpp"

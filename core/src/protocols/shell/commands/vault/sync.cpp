@@ -7,7 +7,7 @@
 #include "sync/Cloud.hpp"
 #include "sync/Planner.hpp"
 #include "storage/Engine.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
 #include "sync/model/LocalPolicy.hpp"
 #include "sync/model/RemotePolicy.hpp"

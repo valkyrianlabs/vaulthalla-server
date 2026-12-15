@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "recovery/Model.hpp"
 #include "storage/Fwd.hpp"
 
@@ -64,7 +64,7 @@ struct LocalPlan {
 // is an ordinary local write (the next sync uploads it once). Outcome: restored | skipped | conflict | unavailable |
 // failed (error says why). Never throws for an item-level failure.
 [[nodiscard]] ItemOutcome restore(const std::shared_ptr<storage::Engine>& engine,
-                                  const std::shared_ptr<identities::User>& actor, const PlanItem& item);
+                                  const std::shared_ptr<rbac::identities::User>& actor, const PlanItem& item);
 
 // The missing ancestors of an item's destination that restore(item) would create, shallowest first, for the
 // dispatcher's Touch checks (a directory item also needs Touch on its own destination_path).

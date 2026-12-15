@@ -16,7 +16,7 @@
 #include "vault/model/APIKey.hpp"
 #include "sync/model/LocalPolicy.hpp"
 #include "sync/model/RemotePolicy.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "db/encoding/interval.hpp"
 #include "CommandUsage.hpp"
 #include "ops/Upstream.hpp"

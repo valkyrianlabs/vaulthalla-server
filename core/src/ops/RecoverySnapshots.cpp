@@ -3,7 +3,7 @@
 
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "recovery/local/Points.hpp"

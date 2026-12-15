@@ -3,7 +3,7 @@
 #include "crypto/SecretBytes.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
 
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 
 #include <atomic>
 #include <memory>
@@ -48,7 +48,7 @@ private:
     // The JWT secret signs and verifies every session token; it is read and unsealed once, then served from
     // memory. Every write goes through setJWTSecret()/getOrInitSecret() in this process, which republish it.
     mutable std::mutex jwtMutex_;
-    mutable concurrency::AtomicSharedPtr<const std::string> jwtSecret_;
+    mutable rbac::AtomicSharedPtr<const std::string> jwtSecret_;
     std::unique_ptr<KeyProvider> tpmKeyProvider_;
     mutable std::optional<std::unordered_map<std::string, std::string>> testSecrets_;
 

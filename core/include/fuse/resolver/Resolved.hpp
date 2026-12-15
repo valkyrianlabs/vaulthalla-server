@@ -6,7 +6,7 @@
 #include <vector>
 #include "fs/Fwd.hpp"
 #include "fs/Inode.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
 namespace vh {
@@ -35,8 +35,8 @@ namespace vh {
             Status status {Status::Ok};
             int errnum {0};
 
-            std::shared_ptr<identities::User> user{};
-            std::shared_ptr<identities::Group> group{};  // the caller's gid, when a group maps it (new entries' group_gid)
+            std::shared_ptr<rbac::identities::User> user{};
+            std::shared_ptr<rbac::identities::Group> group{};  // the caller's gid, when a group maps it (new entries' group_gid)
             std::shared_ptr<fs::model::Entry> entry{};
             std::shared_ptr<fs::model::Entry> parentEntry{};
             std::optional<std::filesystem::path> path{};

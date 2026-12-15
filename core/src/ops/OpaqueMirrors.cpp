@@ -3,7 +3,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
 #include "mirror/opaque/PublishService.hpp"

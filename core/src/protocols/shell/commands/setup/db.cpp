@@ -4,7 +4,7 @@
 #include "protocols/shell/commands/router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <sstream>
 #include <string>

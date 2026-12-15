@@ -1,7 +1,7 @@
 // s3.gateway.* request refusals the ws handler raises itself (before any ops:: call) answer a typed data.code with
 // their message unchanged. DB-free: each case is refused while parsing the payload.
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
@@ -23,10 +23,10 @@ using SessionPtr = std::shared_ptr<protocols::ws::Session>;
 
 SessionPtr humanSession() {
     auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "gw_refusal_reader";
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    session->user = identities::User::detached(4251, std::move(state));
+    session->user = rbac::identities::User::detached(4251, std::move(state));
     return session;
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "device/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "peer/Fwd.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/SessionLifetimes.hpp"
@@ -95,7 +95,7 @@ using HeaderParser = boost::beast::http::request_parser<boost::beast::http::buff
 struct DeviceConnection {
     std::shared_ptr<ws::TlsTransport> transport;
     std::shared_ptr<const ::vh::device::Peer> peer;
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     std::unique_ptr<ws::ConnectionSlot> slot;
     // POST /mcp (Streamable HTTP) for the principal; null answers 404.
     std::function<model::preview::Response(request&&, const std::shared_ptr<ws::Session>&)> mcp;

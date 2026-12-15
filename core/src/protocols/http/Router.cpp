@@ -16,7 +16,7 @@
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <nlohmann/json.hpp>
 #include <zlib.h>

@@ -40,7 +40,7 @@ WsField identityVaultRolesUnion(const std::string& roleModel) {
         .desc("Direct vault role assignments.");
 }
 
-// identities::to_json(User) / to_list_json: baseJson's members.
+// rbac::identities::to_json(User) / to_list_json: baseJson's members.
 std::vector<WsField> identityUserBase() {
     return {uinteger("id"),
             str("name"),
@@ -114,11 +114,12 @@ std::vector<WsModel> identityModels() {
          str("glob_path").desc("Vault-relative glob (\"/docs/**\").")}));
 
     out.push_back(model("PublicUser",
-        "A user's public identity (identities::to_public_json, core/src/identities/User.cpp).",
+        "A user's public identity (rbac::identities::to_public_json, core/src/rbac/identities/User.cpp).",
         {uinteger("id"), str("name"), str("email").nullable(), boolean("is_active")}));
 
     out.push_back(model("User",
-        "A user with its full roles and permissions (identities::to_json(User), core/src/identities/User.cpp).",
+        "A user with its full roles and permissions (rbac::identities::to_json(User), "
+        "core/src/rbac/identities/User.cpp).",
         identityWith(identityUserBase(),
                      {object("admin_role", "AdminRole"), identityVaultRolesUnion("VaultRole")})));
 
@@ -178,7 +179,7 @@ std::vector<WsModel> identityModels() {
              "to passkeys, or to device-bound passkeys, by auth.mfa.admin_webauthn_only / admin_device_bound_only).")}));
 
     out.push_back(model("RoleSummary",
-        "A role's identity without its permissions (identities::to_list_json's roleSummary).",
+        "A role's identity without its permissions (rbac::identities::to_list_json's roleSummary).",
         {uinteger("id"),
          str("name"),
          str("description"),
@@ -187,18 +188,18 @@ std::vector<WsModel> identityModels() {
          object("assignment", "VaultRoleAssignment").opt().desc("Vault roles.")}));
 
     out.push_back(model("UserSummary",
-        "The slim user list projection (identities::to_list_json, core/src/identities/User.cpp): the user fields of "
-        "User, roles as RoleSummary.",
+        "The slim user list projection (rbac::identities::to_list_json, core/src/rbac/identities/User.cpp): the user "
+        "fields of User, roles as RoleSummary.",
         identityWith(identityUserBase(),
                      {object("admin_role", "RoleSummary").nullable(), objectArray("vault_roles", "RoleSummary")})));
 
     out.push_back(model("GroupMember",
-        "A group membership (identities::to_json(GroupMember), core/src/identities/Group.cpp).",
+        "A group membership (rbac::identities::to_json(GroupMember), core/src/rbac/identities/Group.cpp).",
         {object("user", "PublicUser").nullable().desc("null if the member's account no longer resolves."),
          identityTimestamp("joined_at")}));
 
     out.push_back(model("Group",
-        "A group with its members (identities::to_json(Group, members), core/src/identities/Group.cpp).",
+        "A group with its members (rbac::identities::to_json(Group, members), core/src/rbac/identities/Group.cpp).",
         {uinteger("id"),
          str("name"),
          str("description").nullable(),

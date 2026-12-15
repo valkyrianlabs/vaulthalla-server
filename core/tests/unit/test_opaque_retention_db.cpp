@@ -33,7 +33,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "fs/Filesystem.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/opaque/Hosted.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
@@ -77,7 +77,7 @@
 namespace vh::test_opaque_retention_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace lane = vh::peer::opaque;
 namespace om = vh::ops::opaque_mirrors;
 namespace oq = vh::mirror::opaque;

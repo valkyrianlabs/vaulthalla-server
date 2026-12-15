@@ -80,9 +80,9 @@ TEST(WsAuthRouting, APendingSessionRunsOnlyItsAllowlist) {
 TEST(WsAuthRouting, ThePendingCommandsAreNeitherSessionLifecycleNorPublic) {
     const auto anonymous = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     const auto human = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    vh::identities::UserState state;
+    vh::rbac::identities::UserState state;
     state.name = "routing-human";
-    human->user = vh::identities::User::detached(9, std::move(state));
+    human->user = vh::rbac::identities::User::detached(9, std::move(state));
     for (const auto& list : {std::vector<std::string_view>(kPendingCommands.begin(), kPendingCommands.end()),
                              std::vector<std::string_view>(kPendingEnrollmentCommands.begin(),
                                                            kPendingEnrollmentCommands.end())})
@@ -116,9 +116,9 @@ TEST(WsAuthRouting, APendingSessionReachesNoOtherHandler) {
 TEST(WsAuthRouting, PasskeySignInIsForAnonymousWebSocketsOnly) {
     const auto anonymous = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     const auto human = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    vh::identities::UserState state;
+    vh::rbac::identities::UserState state;
     state.name = "routing-passkey";
-    human->user = vh::identities::User::detached(11, std::move(state));
+    human->user = vh::rbac::identities::User::detached(11, std::move(state));
     for (const auto cmd : {"auth.passkey.options", "auth.passkey.login"}) {
         EXPECT_EQ(Decision::Allow, protocols::ws::Router::classifyCommand(cmd, *anonymous)) << cmd;
         EXPECT_EQ(Decision::Deny, protocols::ws::Router::classifyCommand(cmd, *pendingSocket(PendingKind::Mfa))) << cmd;
@@ -706,7 +706,7 @@ TEST_F(MfaSignInDb, PasskeySignInRefusesWithOneAnswer) {
     EXPECT_EQ(call([&] { return Mfa::passkeyLogin(json::object(), connect()); }).code, "invalid");
 
     // The account itself must be able to sign in.
-    (void)vh::identities::manager().updateUser(user->id, [](vh::identities::UserState& s) { s.meta.is_active = false; });
+    (void)vh::identities::manager().updateUser(user->id, [](vh::rbac::identities::UserState& s) { s.meta.is_active = false; });
     refused("a deactivated account", [&](const json& pk) { return loginAssertion(key, pk, kUv, handle, ++key.signCount); });
     EXPECT_TRUE(liveRows(user).empty());
     EXPECT_TRUE(liveRows(other).empty());

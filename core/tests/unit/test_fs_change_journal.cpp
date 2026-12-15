@@ -17,7 +17,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/FsChanges.hpp"
 #include "ops/Roles.hpp"
@@ -48,7 +48,7 @@
 namespace vh::test_fs_change_journal {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 using Lines = std::vector<std::string>;
 using ChangeLog = db::query::fs::ChangeLog;

@@ -4,7 +4,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "peer/Peer.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/BackupGrants.hpp"
 

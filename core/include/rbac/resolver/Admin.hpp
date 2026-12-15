@@ -7,7 +7,7 @@
 #include "rbac/resolver/VaultOwner.hpp"
 
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/Mirrored.hpp"
 #include "runtime/Deps.hpp"
@@ -45,7 +45,7 @@ namespace vh::rbac::resolver {
         }
 
         template<typename EnumT>
-        static bool checkSinglePermission(const std::shared_ptr<identities::User> &user,
+        static bool checkSinglePermission(const std::shared_ptr<rbac::identities::User> &user,
                                           const admin::ResolvedContext &resolved,
                                           const admin::Context<EnumT> &ctx,
                                           const EnumT permission) {
@@ -113,7 +113,7 @@ namespace vh::rbac::resolver {
         }
 
         template<typename EnumT>
-        static bool checkPermissions(const std::shared_ptr<identities::User> &user,
+        static bool checkPermissions(const std::shared_ptr<rbac::identities::User> &user,
                                      const admin::ResolvedContext &resolved,
                                      const admin::Context<EnumT> &ctx) {
             const auto permissions = collectPermissions(ctx);

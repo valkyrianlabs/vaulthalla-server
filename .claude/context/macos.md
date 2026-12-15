@@ -127,7 +127,7 @@ introspection, unmount, account helpers) is still Linux-only, and so are `_valid
 
 - **libpqxx `row[name]` is `[[gnu::pure]]`.** clang treats pure functions as non-throwing, so `try { row["x"] }
   catch (...)` never catches a missing column. Check `db::encoding::hasColumn` first. GCC hides this.
-- libc++ has no `std::atomic<std::shared_ptr>`: use `concurrency::AtomicSharedPtr` (the std type on libstdc++).
+- libc++ has no `std::atomic<std::shared_ptr>`: use `rbac::AtomicSharedPtr` (`rbac/AtomicSharedPtr.hpp`; the std type on libstdc++).
 - libc++'s `filesystem::path::iterator` isn't bidirectional (no `std::prev(end())`).
 - macOS `uuid_unparse` is upper case; PostgreSQL returns uuid lower case. Use `uuid_unparse_lower`.
 - `sockaddr_un` on BSD starts with `sun_len`; use `offsetof(sockaddr_un, sun_path)`; `sun_path` is 104 bytes.

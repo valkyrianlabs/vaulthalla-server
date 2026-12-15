@@ -19,7 +19,7 @@
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "audit/Trail.hpp"
 #include "log/Registry.hpp"
 #include "ops/Vaults.hpp"

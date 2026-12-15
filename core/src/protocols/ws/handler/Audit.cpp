@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Audit.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "fs/model/Entry.hpp"
 
 #include <cstdint>
@@ -16,7 +16,7 @@ namespace vh::rbac::resolver::vault {
     struct Context {
         static_assert(std::is_enum_v<EnumT>, "vh::rbac::vault::Context<EnumT>: EnumT must be an enum type");
 
-        std::shared_ptr<identities::User> user;
+        std::shared_ptr<rbac::identities::User> user;
         std::optional<EnumT> permission{std::nullopt};
         std::vector<EnumT> permissions{};
         std::optional<std::string> target_subject_type{std::nullopt};

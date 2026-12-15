@@ -15,8 +15,8 @@
 #include "cli/Task.hpp"
 #include "seed/Stream.hpp"
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "vault/model/Vault.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -32,8 +32,8 @@
 #include <future>
 
 using namespace vh::args;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::vault::model;
 using namespace vh::rbac;
 
@@ -187,7 +187,7 @@ static void harvestIdsIntoContext(
 
         if (const auto id = IntegrationsTestRunner::extractId(r->result.stdout_text, idPrefix); id.has_value() && r->entity) {
             auto obj = std::static_pointer_cast<T>(r->entity);
-            if constexpr (std::is_same_v<T, identities::User> || std::is_same_v<T, identities::Group>) {
+            if constexpr (std::is_same_v<T, rbac::identities::User> || std::is_same_v<T, rbac::identities::Group>) {
                 // Identity ids are immutable: the created spec is re-minted with its id.
                 obj = T::detached(*id, *obj->state());
                 r->entity = obj;
@@ -517,7 +517,7 @@ void IntegrationsTestRunner::validateAllTestObjects() {
     if (options_.negativeControl == NegativeControl::Oracle) {
         // A user the harness never created: the state oracle must report it missing, so this test must fail.
         check("negative control (oracle): a user that was never created exists", "validate/negative_control", [] {
-            vh::identities::UserState phantom;
+            vh::rbac::identities::UserState phantom;
             phantom.name = "vh_negative_control_phantom";
             const auto r = Validator<EntityType::USER, User>::assert_exists(User::detached(0xFFFFFFF0u, std::move(phantom)));
             if (r.ok) return r;

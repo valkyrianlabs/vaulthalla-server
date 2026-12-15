@@ -7,7 +7,7 @@
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/AccountSecurity.hpp"
 #include "ops/Devices.hpp"
@@ -267,7 +267,7 @@ nlohmann::json toJson(const Grant& g, const std::optional<vh::device::Device>& d
             {"active", g.active()}};
 }
 
-bool mayHold(const identities::User& user) {
+bool mayHold(const rbac::identities::User& user) {
     return user.authorizing() && (user.isSuperAdmin() || user.encryptionKeysPerms().canExport());
 }
 
@@ -515,7 +515,7 @@ std::size_t migratePending() {
     std::size_t made = 0;
     for (const auto& p : Grants::pendingMigration()) {
         std::optional<std::vector<uint32_t>> vaults;
-        std::shared_ptr<identities::User> user;
+        std::shared_ptr<rbac::identities::User> user;
         if (p.device_live) user = identities::manager().user(p.user_id);
         if (user && !user->systemOnly() && mayHold(*user)) {
             const auto exportable = vault_keys::exportableVaults(user);

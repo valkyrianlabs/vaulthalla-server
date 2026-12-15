@@ -40,7 +40,7 @@ TEST(SessionAssurance, WithoutAPolicyEveryRealLevelSatisfiesItAndInstallingOneBu
     EXPECT_FALSE(assurance::satisfied(*user, row)) << "not a level";
 
     const auto before = rbac::policyEpoch();
-    assurance::setPolicy([](const identities::User&, const model::RefreshToken& r) { return r.aal >= 2; });
+    assurance::setPolicy([](const rbac::identities::User&, const model::RefreshToken& r) { return r.aal >= 2; });
     EXPECT_GT(rbac::policyEpoch(), before) << "the 30 s validation cache must not hide a policy change";
     row.aal = 1;
     EXPECT_FALSE(assurance::satisfied(*user, row));
@@ -76,7 +76,7 @@ TEST(SessionAssurance, SessionIdsAreOpaqueStableAndDistinct) {
 class SessionAssuranceDb : public ::testing::Test {
 protected:
     inline static bool skipTests = false;
-    inline static std::shared_ptr<identities::User> alice, mallory;
+    inline static std::shared_ptr<rbac::identities::User> alice, mallory;
     AuthRuntime auth_{{.webauthn = false}};
 
     static void SetUpTestSuite() {
@@ -108,11 +108,11 @@ protected:
         db::query::auth::RefreshToken::revokeAll(mallory->id);
     }
 
-    static void login(const std::shared_ptr<identities::User>& user, const SessionPtr& s) {
+    static void login(const std::shared_ptr<rbac::identities::User>& user, const SessionPtr& s) {
         runtime::Deps::get().authManager->loginUser(user->name(), kPassword, s);
     }
 
-    static int rowsFor(const std::shared_ptr<identities::User>& user) {
+    static int rowsFor(const std::shared_ptr<rbac::identities::User>& user) {
         return static_cast<int>(db::query::auth::RefreshToken::list(user->id).size());
     }
 };
@@ -325,7 +325,7 @@ TEST_F(SessionAssuranceDb, TheMfaPolicyIsCheckedAgainstTheRowOnEveryUse) {
     login(mallory, bystander);
 
     const auto aliceId = alice->id;
-    assurance::setPolicy([aliceId](const identities::User& user, const model::RefreshToken& row) {
+    assurance::setPolicy([aliceId](const rbac::identities::User& user, const model::RefreshToken& row) {
         return user.id != aliceId || row.aal >= 2;
     });
 
@@ -348,7 +348,7 @@ TEST_F(SessionAssuranceDb, TheMfaPolicyRefusesARowOnRehydrationAndAuthRefresh) {
     const auto cookie = cookieOf(socket);
 
     const auto aliceId = alice->id;
-    assurance::setPolicy([aliceId](const identities::User& user, const model::RefreshToken& row) {
+    assurance::setPolicy([aliceId](const rbac::identities::User& user, const model::RefreshToken& row) {
         return user.id != aliceId || row.aal >= 2;
     });
 

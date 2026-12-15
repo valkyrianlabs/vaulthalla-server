@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Health.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
 #include "protocols/ws/HealthNotifier.hpp"

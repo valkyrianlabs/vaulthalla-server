@@ -5,7 +5,7 @@
 #include "rbac/role/vault/Global.hpp"
 #include "crypto/util/hash.hpp"
 #include "db/Transactions.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "db/query/identities/helpers.hpp"
 #include "db/encoding/has.hpp"
@@ -16,7 +16,7 @@
 
 namespace vh::db::query::identities {
     namespace {
-        using State = vh::identities::UserState;
+        using State = vh::rbac::identities::UserState;
 
         bool rowBool(pqxx::row_ref row, const char* column, const bool fallback = false) {
             // libpqxx's row[name] is [[gnu::pure]]: under clang a missing column can't be caught, so check first.

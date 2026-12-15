@@ -14,7 +14,7 @@
 #include "db/query/upstream/WriteIntent.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "rbac/role/Admin.hpp"
 #include "runtime/Deps.hpp"
@@ -38,7 +38,7 @@ namespace vh::test_upstream_store {
 namespace q = db::query::upstream;
 namespace m = storage::upstream::model;
 using storage::upstream::BucketIdentity;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::string tag() {
     static std::atomic<unsigned> n{0};

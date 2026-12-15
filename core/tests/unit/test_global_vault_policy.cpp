@@ -9,7 +9,7 @@
 #include "db/query/identities/User.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
@@ -35,7 +35,7 @@
 namespace vh::test_global_vault_policy {
 
 using Action = rbac::permission::vault::FilesystemAction;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 
 std::string gvpTag() {
     static std::atomic<unsigned> n{0};

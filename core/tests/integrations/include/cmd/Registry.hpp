@@ -39,9 +39,11 @@ public:
                                            const std::shared_ptr<void>& entity) const {
         switch (entityType) {
         case EntityType::USER: switch (cmdType) {
-            case CommandType::CREATE: return userBuilder->create(std::static_pointer_cast<identities::User>(entity));
-            case CommandType::DELETE: return userBuilder->remove(std::static_pointer_cast<identities::User>(entity));
-            case CommandType::INFO: return userBuilder->info(std::static_pointer_cast<identities::User>(entity));
+            case CommandType::CREATE:
+                return userBuilder->create(std::static_pointer_cast<rbac::identities::User>(entity));
+            case CommandType::DELETE:
+                return userBuilder->remove(std::static_pointer_cast<rbac::identities::User>(entity));
+            case CommandType::INFO: return userBuilder->info(std::static_pointer_cast<rbac::identities::User>(entity));
             case CommandType::LIST: return userBuilder->list();
             default: throw std::runtime_error("CommandBuilderRegistry: unsupported command type for USER");
             }
@@ -53,9 +55,12 @@ public:
             default: throw std::runtime_error("CommandBuilderRegistry: unsupported command type for VAULT");
             }
         case EntityType::GROUP: switch (cmdType) {
-            case CommandType::CREATE: return groupBuilder->create(std::static_pointer_cast<identities::Group>(entity));
-            case CommandType::DELETE: return groupBuilder->remove(std::static_pointer_cast<identities::Group>(entity));
-            case CommandType::INFO: return groupBuilder->info(std::static_pointer_cast<identities::Group>(entity));
+            case CommandType::CREATE:
+                return groupBuilder->create(std::static_pointer_cast<rbac::identities::Group>(entity));
+            case CommandType::DELETE:
+                return groupBuilder->remove(std::static_pointer_cast<rbac::identities::Group>(entity));
+            case CommandType::INFO:
+                return groupBuilder->info(std::static_pointer_cast<rbac::identities::Group>(entity));
             case CommandType::LIST: return groupBuilder->list();
             default: throw std::runtime_error("CommandBuilderRegistry: unsupported command type for GROUP");
             }
@@ -82,9 +87,9 @@ public:
     // Updates return the proposed model change with the command; the caller commits it once the command succeeded.
     [[nodiscard]] BuiltCommand buildUpdate(const EntityType& entityType, const std::shared_ptr<void>& entity) const {
         switch (entityType) {
-        case EntityType::USER: return userBuilder->update(std::static_pointer_cast<identities::User>(entity));
+        case EntityType::USER: return userBuilder->update(std::static_pointer_cast<rbac::identities::User>(entity));
         case EntityType::VAULT: return vaultBuilder->update(std::static_pointer_cast<vault::model::Vault>(entity));
-        case EntityType::GROUP: return groupBuilder->update(std::static_pointer_cast<identities::Group>(entity));
+        case EntityType::GROUP: return groupBuilder->update(std::static_pointer_cast<rbac::identities::Group>(entity));
         case EntityType::ADMIN_ROLE: return userRoleBuilder->update(std::static_pointer_cast<rbac::role::Admin>(entity));
         case EntityType::VAULT_ROLE: return vaultRoleBuilder->update(std::static_pointer_cast<rbac::role::Vault>(entity));
         default: throw std::runtime_error("CommandBuilderRegistry: unsupported entity type for update");
@@ -125,11 +130,12 @@ public:
         switch (entityType) {
         case EntityType::GROUP: switch (targetType) {
             case EntityType::USER: switch (actionType) {
-                case ActionType::ADD: return groupBuilder->addUser(std::static_pointer_cast<identities::Group>(entity),
-                                                                   std::static_pointer_cast<identities::User>(target));
+                case ActionType::ADD: return groupBuilder->addUser(
+                        std::static_pointer_cast<rbac::identities::Group>(entity),
+                        std::static_pointer_cast<rbac::identities::User>(target));
                 case ActionType::REMOVE: return groupBuilder->removeUser(
-                        std::static_pointer_cast<identities::Group>(entity),
-                        std::static_pointer_cast<identities::User>(target));
+                        std::static_pointer_cast<rbac::identities::Group>(entity),
+                        std::static_pointer_cast<rbac::identities::User>(target));
                 default: throw std::runtime_error("CommandBuilderRegistry: unsupported action type for GROUP-USER assignment");
                 }
             default: throw std::runtime_error("CommandBuilderRegistry: unsupported target entity type for GROUP assignment");

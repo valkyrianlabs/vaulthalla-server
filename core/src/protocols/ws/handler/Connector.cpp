@@ -1,6 +1,6 @@
 #include "protocols/ws/handler/Connector.hpp"
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Connector.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"

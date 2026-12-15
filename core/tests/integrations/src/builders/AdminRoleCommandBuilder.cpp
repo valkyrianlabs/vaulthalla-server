@@ -6,8 +6,8 @@
 #include "randomizer/AdminRole.hpp"
 
 using namespace vh::rbac;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::vault::model;
 
 namespace vh::test::integration::cmd {

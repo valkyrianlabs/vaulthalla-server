@@ -2,7 +2,7 @@
 #include "vault/model/Vault.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/permission/Override.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -37,7 +37,8 @@ std::optional<unsigned int> parsePositiveUint(const std::string& s, const char* 
     return std::nullopt;
 }
 
-std::shared_ptr<identities::User> resolveOwner(const CommandCall& call, const std::shared_ptr<CommandUsage>& usage) {
+std::shared_ptr<vh::rbac::identities::User> resolveOwner(const CommandCall& call,
+                                                         const std::shared_ptr<CommandUsage>& usage) {
     const auto ownerUsage = usage ? usage->resolveOptional("owner") : nullptr;
     if (ownerUsage) {
         if (const auto ownerOpt = optVal(call, ownerUsage->option_tokens)) {
@@ -55,8 +56,8 @@ std::shared_ptr<identities::User> resolveOwner(const CommandCall& call, const st
     return call.user;
 }
 
-Lookup<identities::User> resolveOwnerRequired(const CommandCall& call, const std::shared_ptr<CommandUsage>& usage, const std::string& errPrefix) {
-    Lookup<identities::User> out;
+Lookup<vh::rbac::identities::User> resolveOwnerRequired(const CommandCall& call, const std::shared_ptr<CommandUsage>& usage, const std::string& errPrefix) {
+    Lookup<vh::rbac::identities::User> out;
     const auto ownerUsage = usage ? usage->resolveOptional("owner") : nullptr;
     if (!ownerUsage) {
         out.error = errPrefix + ": --owner is not supported by this command";

@@ -1,8 +1,8 @@
 #include "db/query/identities/Rows.hpp"
 #include "db/encoding/has.hpp"
 #include "db/encoding/timestamp.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 
 #include <pqxx/row>
 
@@ -72,8 +72,8 @@ std::time_t try_as_timestamp_or_now(pqxx::row_ref row, const char *column) {
 
 } // namespace
 
-vh::identities::UserState userStateFromRow(pqxx::row_ref row) {
-    vh::identities::UserState s;
+vh::rbac::identities::UserState userStateFromRow(pqxx::row_ref row) {
+    vh::rbac::identities::UserState s;
     s.name = try_as_optional_string(row, "name").value_or("");
     s.email = try_as_optional_string(row, "email");
     s.isProtected = try_as_optional<bool>(row, "protected").value_or(false);
@@ -102,8 +102,8 @@ vh::identities::UserState userStateFromRow(pqxx::row_ref row) {
     return s;
 }
 
-vh::identities::GroupState groupStateFromRow(pqxx::row_ref gr) {
-    vh::identities::GroupState s;
+vh::rbac::identities::GroupState groupStateFromRow(pqxx::row_ref gr) {
+    vh::rbac::identities::GroupState s;
     s.linux_gid = gr["linux_gid"].as<std::optional<unsigned int>>();
     s.name = gr["name"].as<std::string>();
     s.description = gr["description"].is_null() ? std::nullopt : std::make_optional(gr["description"].as<std::string>());

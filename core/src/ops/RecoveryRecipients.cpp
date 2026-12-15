@@ -10,7 +10,7 @@
 #include "db/query/cloud/Storage.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/CloudKeys.hpp"
 #include "rbac/permission/admin/Keys.hpp"

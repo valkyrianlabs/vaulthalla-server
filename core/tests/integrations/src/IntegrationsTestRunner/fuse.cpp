@@ -3,7 +3,7 @@
 #include "cmd/generators.hpp"
 #include "fuse/helpers.hpp"
 #include "fuse/Builder.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "fs/model/Path.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
@@ -41,8 +41,8 @@
 
 using namespace vh::test::integration::fuse;
 using namespace vh::rbac;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 namespace vh::test::integration {
 

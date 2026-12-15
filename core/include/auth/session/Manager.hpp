@@ -10,7 +10,7 @@
 #include <vector>
 #include <boost/asio/ip/tcp.hpp>
 #include "auth/session/Assurance.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 
 namespace vh::auth::session {
@@ -69,7 +69,8 @@ public:
 
     std::shared_ptr<protocols::ws::Session> get(const std::string& token);
     std::shared_ptr<protocols::ws::Session> getShareByRefreshJti(const std::string& token);
-    std::vector<std::shared_ptr<protocols::ws::Session>> getSessions(const std::shared_ptr<identities::User>& user);
+    std::vector<std::shared_ptr<protocols::ws::Session>> getSessions(
+        const std::shared_ptr<rbac::identities::User>& user);
     std::vector<std::shared_ptr<protocols::ws::Session>> getSessionsByUserId(uint32_t userId);
 
     std::unordered_map<std::string, std::shared_ptr<protocols::ws::Session>> getActive();

@@ -69,7 +69,7 @@ protected:
                                    .redirect_uris = {"https://client.example/cb"}, .created_by = superUser->id});
     }
 
-    static connector::Grant grantFor(const identities::User& user, const connector::Scope scope = connector::Scope::Read) {
+    static connector::Grant grantFor(const rbac::identities::User& user, const connector::Scope scope = connector::Scope::Read) {
         const auto c = client();
         return connector::create(user, {.client_row = c.id, .client_id = c.client_id, .client_name = c.name,
                                         .redirect_uri = c.redirect_uris.front(), .scope = scope,
@@ -131,7 +131,7 @@ protected:
         });
     }
 
-    static std::shared_ptr<identities::User> ordinaryUser(const bool active = true) {
+    static std::shared_ptr<rbac::identities::User> ordinaryUser(const bool active = true) {
         return ops::users::create(superUser, {.name = "conn_" + tag(), .role = "unprivileged", .is_active = active}).user;
     }
 };

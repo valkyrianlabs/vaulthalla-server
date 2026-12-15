@@ -40,7 +40,7 @@ CI-only `reference to 'Vault' is ambiguous` failures came from filesystem-order-
 - Never weaken the unity, warning, or werror settings to get a build green.
 
 **Forward declarations.** Each subsystem that other code refers to by pointer or reference has a declaration-only
-`Fwd.hpp` (`identities/`, `auth/`, `storage/`, `vault/`, `fs/`, `rbac/`, `share/`, `sync/`, `crypto/`,
+`Fwd.hpp` (`rbac/identities/`, `identities/`, `auth/`, `storage/`, `vault/`, `fs/`, `rbac/`, `share/`, `sync/`, `crypto/`,
 `protocols/ws/`, `protocols/shell/`; earlier: `rbac/resolver/*/Fwd.hpp`). Include the narrowest one instead of
 writing `namespace vh::x { struct Y; }` again, and `db/Fwd.hpp` for libpqxx classes (it adds libpqxx 8's `row_ref`/`field_ref`
 to `<pqxx/types>`). Keep them declarations only:
@@ -1347,7 +1347,8 @@ reset permissions and ws/CLI parity, password reset, last factor, 10th-failure n
 recovery path), `SqlDeployerHistoryDb.MfaRecoveryGrants*`; Tier B ws/CLI parity: `tools/harness/tests/test_mfa_reset_live.py` (opt-in,
 `VHH_WS_LIVE_BUILD`; on #395's TOTP/step-up lab clients).
 
-**Identities (`identities::Manager`, `core/{include,src}/identities/`).** One canonical `User`/`Group` object per id,
+**Identities (`identities::Manager`, `core/{include,src}/identities/`; the models are `rbac::identities`, below).** One
+canonical `rbac::identities::User`/`Group` object per id,
 handed out as the same `shared_ptr` everywhere (sessions, engines, FUSE, HTTP, S3). Each holds an immutable
 `UserState`/`GroupState` in an `std::atomic<std::shared_ptr<const ...>>`; the Manager never replaces the object, it
 publishes a new state into it, so every holder sees a committed change on its next read. Readers take one state per
@@ -1369,10 +1370,15 @@ SQL). Lookups: `preload()` at startup loads everything; misses go to the databas
 remembered negatively until the next publication. The test schema reset calls `Manager::reset()`. Guard:
 `tools/contracts/test_identity_writes_contract.py` (identity row writers only in Manager.cpp, RBAC writers only
 inside `mutate`), `IdentitiesManagerDbTest`.
-The models themselves (`identities/{Fwd,User,Group}.hpp`, `User.cpp`, `Group.cpp`: states, `authz()`, the
-publication seqlock `detail::publicationSeq` in User.hpp, their JSON and text forms) include only the RBAC rules set's
-headers, `concurrency/AtomicSharedPtr.hpp`, the standard library, nlohmann/json and fmt (contract row `identity-models`,
-below). Their rows are decoded by `db/query/identities/Rows.hpp` (`userStateFromRow`, `groupStateFromRow`), the CLI's
+The models themselves are part of RBAC: `vh::rbac::identities` in `core/{include,src}/rbac/identities/`
+(`{Fwd,User,Group}.hpp`, `User.cpp`, `Group.cpp`: states, `authz()`, the publication seqlock `detail::publicationSeq`
+in User.hpp, their JSON and text forms). They include only themselves, the RBAC rules set's headers,
+`rbac/AtomicSharedPtr.hpp` (`rbac::AtomicSharedPtr`, the holder of each model's state), the standard library,
+nlohmann/json and fmt (contract row `identity-models`, below), and the rules set never includes them. The daemon's
+`identities/Fwd.hpp` declares only `Manager` and `RevisionWatcher`; the models befriend `vh::identities::Manager`, the
+one publisher of their state. Inside `vh::rbac` (and wherever `using namespace vh::rbac` is in effect) name the
+daemon's `vh::identities::manager()` in full: a bare `identities::` finds the models (or, under
+`rbac::permission::admin`, the admin permission set `admin::identities`). Their rows are decoded by `db/query/identities/Rows.hpp` (`userStateFromRow`, `groupStateFromRow`), the CLI's
 user and group tables are `protocols/shell/util/identityTables.hpp`, and a group's views with members take them from
 the caller (`to_json(group, &members)`, `to_string(group, members)`; the ws handler and the shell look them up in the
 Manager).
@@ -2144,10 +2150,10 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 ## Subsystem directory map (`core/src`, mirrored in `core/include`)
 
 `auth` sessions/tokens · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
-key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` users/groups ·
+key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
-converter-helper runner/queue (`derive/`, below) · `protocols` · `rbac` roles/permissions/resolver/actor · `runtime` Manager · `share` link
+converter-helper runner/queue (`derive/`, below) · `protocols` · `rbac` roles/permissions/resolver/actor, the user/group models (`rbac/identities/`) · `runtime` Manager · `share` link
 sharing · `stats` dashboard telemetry + snapshots · `storage` local + S3 backends, remote index · `sync`
 controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault model, slugs, FUSE names ·
 `recovery` file recovery: local snapshots/versions, provider versioning, usage ledger, cost model (below) ·
@@ -2170,12 +2176,12 @@ isDirectory})` (the first role present decides; the global one opens no Lookup t
 the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope) before
 calling the evaluator. The global policy is resolved only when no own or group role is present, because placing the
 vault in a scope looks its owner up, which on a cold identity index is a database load (test_identities_manager). `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
-`rbac-rules`, `identity-models` (the user and group models: the rules set's headers and `concurrency/AtomicSharedPtr.hpp`
-besides) and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
+`rbac-rules`, `identity-models` (the user and group models under `rbac/identities/` with `rbac/AtomicSharedPtr.hpp`:
+the rules set's headers besides; the rules never include them) and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
 fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner) is
 server-side and may include both. The non-filesystem vault permissions (`resolver::Vault`: sync and role bits, the
 globals in scope OR any own/group vault role) are still chosen there, through `VaultResolverTraits`, which names
-`identities::User`.
+`rbac::identities::User`.
 
 **Config keys renamed or moved (#164).** `config.yaml` is never rewritten on upgrade, so `loadConfig` keeps reading
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and

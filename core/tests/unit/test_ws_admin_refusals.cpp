@@ -1,7 +1,7 @@
 // The settings, email and pricing ws handlers answer refusals with a typed data.code (ops::Error through
 // handler_templates.hpp), keeping their message text. DB-free: every case is refused before a query.
 
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
@@ -25,10 +25,10 @@ using protocols::ws::Session;
 
 std::shared_ptr<Session> sessionAs(const std::uint32_t id, rbac::role::Admin role) {
     auto session = std::make_shared<Session>(std::make_shared<protocols::ws::Router>());
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "refusal_user_" + std::to_string(id);
     state.roles.admin = std::make_shared<rbac::role::Admin>(std::move(role));
-    session->user = identities::User::detached(id, std::move(state));
+    session->user = rbac::identities::User::detached(id, std::move(state));
     return session;
 }
 

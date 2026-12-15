@@ -13,7 +13,7 @@
 #include "device/Pairing.hpp"
 #include "device/ServerIdentity.hpp"
 #include "db/query/peer/Peer.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "peer/Links.hpp"
 #include "peer/Pairing.hpp"
 #include "protocols/device/Service.hpp"

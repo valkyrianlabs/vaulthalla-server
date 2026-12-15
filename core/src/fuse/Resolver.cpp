@@ -3,8 +3,8 @@
 #include "db/query/identities/User.hpp"
 #include "db/query/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "runtime/Deps.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
@@ -76,7 +76,7 @@ namespace vh::fuse {
 
         [[nodiscard]]
         bool isVaultOwner(
-            const std::shared_ptr<identities::User>& user,
+            const std::shared_ptr<rbac::identities::User>& user,
             const std::shared_ptr<fs::model::Entry>& entry
         ) {
             if (!user) return false;
@@ -86,7 +86,7 @@ namespace vh::fuse {
 
         [[nodiscard]]
         bool hasAdminVaultView(
-            const std::shared_ptr<identities::User>& user,
+            const std::shared_ptr<rbac::identities::User>& user,
             const std::shared_ptr<fs::model::Entry>& entry
         ) {
             if (!user || !entry || !entry->vault_id) return false;
@@ -110,7 +110,7 @@ namespace vh::fuse {
 
         [[nodiscard]]
         bool hasVaultPermission(
-            const std::shared_ptr<identities::User>& user,
+            const std::shared_ptr<rbac::identities::User>& user,
             const rbac::permission::vault::FilesystemAction action,
             const std::shared_ptr<fs::model::Entry>& entry,
             const std::optional<std::filesystem::path>& path = std::nullopt
@@ -125,7 +125,7 @@ namespace vh::fuse {
 
         [[nodiscard]]
         bool canExposeVaultRoot(
-            const std::shared_ptr<identities::User>& user,
+            const std::shared_ptr<rbac::identities::User>& user,
             const std::shared_ptr<fs::model::Entry>& entry,
             const rbac::permission::vault::FilesystemAction action
         ) {
@@ -142,7 +142,7 @@ namespace vh::fuse {
 
         [[nodiscard]]
         bool canSeeEntry(
-            const std::shared_ptr<identities::User>& user,
+            const std::shared_ptr<rbac::identities::User>& user,
             const std::shared_ptr<fs::model::Entry>& entry
         ) {
             using Action = rbac::permission::vault::FilesystemAction;
@@ -383,7 +383,7 @@ namespace vh::fuse {
     }
 
     static bool enforcePermission(
-        const std::shared_ptr<vh::identities::User>& user,
+        const std::shared_ptr<vh::rbac::identities::User>& user,
         const rbac::permission::vault::FilesystemAction& action,
         const std::shared_ptr<fs::model::Entry>& entry,
         const std::optional<std::filesystem::path>& path = std::nullopt

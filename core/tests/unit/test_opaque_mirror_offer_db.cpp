@@ -38,7 +38,7 @@
 #include "device/Peer.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Wire.hpp"
@@ -89,7 +89,7 @@
 namespace vh::test_opaque_mirror_offer_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace om = vh::ops::opaque_mirrors;
 namespace oq = vh::mirror::opaque;
 namespace wire = vh::mirror::opaque::wire;
@@ -311,7 +311,7 @@ protected:
         const auto user = test::identities::createUser(role->name, db::query::rbac::role::Admin::get(role->name),
                                                        role->name + "@vaulthalla.test");
         if (fullVaultPolicy)
-            (void)identities::manager().updateUser(user->id, [&](identities::UserState& st) {
+            (void)identities::manager().updateUser(user->id, [&](rbac::identities::UserState& st) {
                 auto r = std::make_shared<rbac::role::Admin>(*st.roles.admin);
                 r->vGlobals = rbac::permission::admin::VaultGlobals::Full(user->id);
                 st.roles.admin = r;

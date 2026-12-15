@@ -18,7 +18,7 @@
 #include "sync/model/Event.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "storage/GcmFileReader.hpp"
 #include "storage/Vhf1FileReader.hpp"
 #include "vault/Content.hpp"
@@ -278,7 +278,7 @@ namespace vh::storage {
         }
     }
 
-    void Engine::mkdir(const fs::path &relPath, const std::shared_ptr<identities::User>& user) {
+    void Engine::mkdir(const fs::path &relPath, const std::shared_ptr<rbac::identities::User>& user) {
         if (const auto err = Filesystem::mkdir({
                 .path = vaultPathToFusePath(relPath),
                 .engine = shared_from_this(),
@@ -287,14 +287,14 @@ namespace vh::storage {
             throw std::runtime_error("Failed to create directory: " + relPath.string());
     }
 
-    void Engine::move(const fs::path &from, const fs::path &to, const std::shared_ptr<identities::User>& user) {
+    void Engine::move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user) {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this()); err)
             throw std::runtime_error("Failed to move directory: " + from.string() + " to " + to.string());
     }
 
-    void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<identities::User>& user) {
+    void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user) {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this()); err)

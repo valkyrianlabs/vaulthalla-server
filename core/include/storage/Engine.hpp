@@ -6,7 +6,7 @@
 #include <memory>
 #include <shared_mutex>
 #include "fs/Fwd.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -62,11 +62,11 @@ namespace vh::storage {
         [[nodiscard]] std::vector<uint8_t> decrypt(unsigned int vaultId, const std::filesystem::path &relPath,
                                                    const std::vector<uint8_t> &payload) const;
 
-        void mkdir(const fs::path &relPath, const std::shared_ptr<identities::User>& user);
+        void mkdir(const fs::path &relPath, const std::shared_ptr<rbac::identities::User>& user);
 
-        void move(const fs::path &from, const fs::path &to, const std::shared_ptr<identities::User>& user);
+        void move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user);
 
-        void rename(const fs::path &from, const fs::path &to, const std::shared_ptr<identities::User>& user);
+        void rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user);
 
         // Copies an entry (a directory with everything under it) within this vault; vault paths. `authorize` sees every
         // source entry and its destination FUSE path before anything is written, and throws to refuse

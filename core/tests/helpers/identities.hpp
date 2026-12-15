@@ -3,9 +3,9 @@
 // Identity fixtures for tests. Accounts and groups are created through identities::Manager (as every product path
 // does), so the objects a test holds are the canonical ones and see later changes.
 
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/role/Admin.hpp"
 
 #include <memory>
@@ -16,10 +16,10 @@
 
 namespace vh::test::identities {
 
-using vh::identities::Group;
-using vh::identities::GroupState;
-using vh::identities::User;
-using vh::identities::UserState;
+using vh::rbac::identities::Group;
+using vh::rbac::identities::GroupState;
+using vh::rbac::identities::User;
+using vh::rbac::identities::UserState;
 
 inline std::shared_ptr<User> createUser(const std::string& name, std::shared_ptr<rbac::role::Admin> role,
                                         std::optional<std::string> email = std::nullopt,

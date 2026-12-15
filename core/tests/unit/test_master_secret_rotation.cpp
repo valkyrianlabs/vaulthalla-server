@@ -43,7 +43,7 @@
 namespace vh::test_master_secret_rotation {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace rw = crypto::secrets::rewrap;
 namespace vs = crypto::secrets::versioned;
 using Slot = vs::Slot;

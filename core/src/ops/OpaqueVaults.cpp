@@ -2,7 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/opaque/Retention.hpp"
 #include "ops/Error.hpp"
 #include "rbac/permission/admin/Mirror.hpp"

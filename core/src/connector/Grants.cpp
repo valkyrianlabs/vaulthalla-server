@@ -3,7 +3,7 @@
 #include "audit/Trail.hpp"
 #include "crypto/util/hash.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "notifications/AccountSecurity.hpp"
 
@@ -94,7 +94,7 @@ std::string auditOrigin(const Grant& grant) {
     return "connector " + grant.row.id.substr(0, 8) + " scope " + std::string(protocols::shell::effectName(grant.scope));
 }
 
-bool mayGrant(const identities::User& user) { return user.authorizing() && user.isSuperAdmin(); }
+bool mayGrant(const rbac::identities::User& user) { return user.authorizing() && user.isSuperAdmin(); }
 
 std::string mintToken(const std::string_view prefix) {
     std::array<unsigned char, 32> raw{};
@@ -107,7 +107,7 @@ std::string mintToken(const std::string_view prefix) {
 
 std::string digestOf(const std::string_view token) { return crypto::hash::tokenDigest(token); }
 
-Grant create(const identities::User& approver, const NewGrant& g) {
+Grant create(const rbac::identities::User& approver, const NewGrant& g) {
     namespace d = connector_grants_detail;
     const auto now = std::time(nullptr);
     auto row = d::q::Grants::create({.user_id = approver.id,

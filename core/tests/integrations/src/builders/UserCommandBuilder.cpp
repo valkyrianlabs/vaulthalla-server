@@ -4,8 +4,8 @@
 #include "cli/Context.hpp"
 #include "CommandUsage.hpp"
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 namespace vh::test::integration::cmd {
     UserCommandBuilder::UserCommandBuilder(const std::shared_ptr<protocols::shell::UsageManager>& usage, const std::shared_ptr<cli::Context>& ctx)

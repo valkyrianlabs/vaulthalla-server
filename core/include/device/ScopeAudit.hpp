@@ -1,7 +1,7 @@
 #pragma once
 
 #include "device/Peer.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <chrono>
 #include <memory>
@@ -28,7 +28,7 @@ inline constexpr std::chrono::seconds kWindow{60};
 // Records device.scope.refused (outcome denied) for a request the device's scope refused: the device row, the surface
 // ("ws", "http" or "mcp"), what was asked (a ws command, an HTTP method and lane, an MCP command), its effect (null
 // when unknown) and the scope. A command the contract doesn't know is recorded as "(unknown)", never as sent.
-void refused(const Peer& peer, const std::shared_ptr<identities::User>& user, std::string_view surface,
+void refused(const Peer& peer, const std::shared_ptr<rbac::identities::User>& user, std::string_view surface,
              std::string_view what, std::optional<std::string_view> effect);
 
 void resetForTesting();

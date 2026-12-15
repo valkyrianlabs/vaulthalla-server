@@ -14,7 +14,7 @@
 #include "fs/model/File.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Users.hpp"
 #include "ops/Vaults.hpp"
@@ -56,7 +56,7 @@
 namespace vh::protocols::http::test_upload_content {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Response = model::preview::Response;
 
 using namespace vh::test::http_upload;

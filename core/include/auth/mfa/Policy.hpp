@@ -3,7 +3,7 @@
 #include "auth/Fwd.hpp"
 #include "auth/mfa/Factors.hpp"
 #include "config/Config.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -47,7 +47,7 @@ void setLevel(Level level);
 // The super admin, or an account whose admin role may change users or admins (add, edit, delete, reset passwords),
 // admin or vault roles (add, edit, delete), any settings section (edit), or encryption keys (export, rotate). The
 // list is published in the auth.mfa.status contract entry.
-[[nodiscard]] bool privileged(const identities::User& user);
+[[nodiscard]] bool privileged(const rbac::identities::User& user);
 
 enum class Reason : uint8_t { None, PolicyAdmins, PolicyAll, UserRequired };
 // "none", "policy_admins", "policy_all", "user_required" (auth.mfa.status policy.reason).
@@ -59,7 +59,7 @@ struct Requirement {
 };
 
 // Whether `user` must sign in with a second factor. Reads user_mfa.required from the database.
-[[nodiscard]] Requirement requirement(const identities::User& user);
+[[nodiscard]] Requirement requirement(const rbac::identities::User& user);
 
 // What `user` may use as a factor (auth.mfa.admin_webauthn_only / admin_device_bound_only, for privileged accounts).
 struct FactorRule {
@@ -67,23 +67,23 @@ struct FactorRule {
     bool synced_passkeys{true};  // passkeys with the backup-eligible flag (1Password, iCloud Keychain, ...)
     [[nodiscard]] bool restricted() const noexcept { return !totp || !synced_passkeys; }
 };
-[[nodiscard]] FactorRule factorRule(const identities::User& user);
+[[nodiscard]] FactorRule factorRule(const rbac::identities::User& user);
 // `backupEligible` is the passkey's BE flag (ignored for TOTP).
-[[nodiscard]] bool factorAllowed(const identities::User& user, FactorKind kind, bool backupEligible = false);
-[[nodiscard]] bool factorAllowed(const identities::User& user, const Factor& factor);
+[[nodiscard]] bool factorAllowed(const rbac::identities::User& user, FactorKind kind, bool backupEligible = false);
+[[nodiscard]] bool factorAllowed(const rbac::identities::User& user, const Factor& factor);
 // Whether the account has a factor it can sign in with now that the rule allows (not suspended).
-[[nodiscard]] bool hasAllowedFactor(const identities::User& user);
+[[nodiscard]] bool hasAllowedFactor(const rbac::identities::User& user);
 // The account's passkeys usable on this server (passkeys::usableCredentials) that the rule allows. `excludeRecovery`:
 // also leave out those marked created_during_recovery (a step-up of a cooldown family while the cooldown runs).
-[[nodiscard]] std::vector<WebAuthnCredential> allowedPasskeys(const identities::User& user, bool excludeRecovery = false);
+[[nodiscard]] std::vector<WebAuthnCredential> allowedPasskeys(const rbac::identities::User& user, bool excludeRecovery = false);
 // Whether the account has a confirmed authenticator app the rule allows (`excludeRecovery` as above).
-[[nodiscard]] bool hasAllowedTotp(const identities::User& user, bool excludeRecovery = false);
+[[nodiscard]] bool hasAllowedTotp(const rbac::identities::User& user, bool excludeRecovery = false);
 
 // The session assurance policy: a row satisfies it at aal 2 (with a proof the factor rule allows; a recovery code
 // always does, since enrolling an allowed factor is what that session must do next), or when its account need not
 // have MFA. Cheap on the hot path: an aal 2 row is decided without a lookup, and user_mfa.required is cached per
 // account and policy epoch.
-[[nodiscard]] bool rowSatisfies(const identities::User& user, const model::RefreshToken& row);
+[[nodiscard]] bool rowSatisfies(const rbac::identities::User& user, const model::RefreshToken& row);
 
 // What a settings change weakens (design 7.1): "policy" (to a level that requires fewer accounts),
 // "admin_webauthn_only" / "admin_device_bound_only" (turned off), "webauthn.rp_id" (changed from a set value). Empty when nothing

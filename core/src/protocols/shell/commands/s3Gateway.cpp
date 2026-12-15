@@ -8,7 +8,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Config.hpp"
 #include "ops/S3Gateway.hpp"
 #include "auth/identity/Gate.hpp"
@@ -85,7 +85,7 @@ std::optional<std::time_t> parseExpiresAt(const CommandCall& call) {
 
 gw::Ref credentialRef(const std::string& value) { return gw::Ref{value}; }
 
-std::shared_ptr<identities::User> requireUserArg(const std::string& value, const std::string& errPrefix) {
+std::shared_ptr<vh::rbac::identities::User> requireUserArg(const std::string& value, const std::string& errPrefix) {
     auto lookup = resolveUser(value, errPrefix);
     if (!lookup || !lookup.ptr) throw std::runtime_error(lookup.error);
     return lookup.ptr;

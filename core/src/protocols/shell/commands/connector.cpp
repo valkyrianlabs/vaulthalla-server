@@ -1,7 +1,7 @@
 #include "protocols/shell/commands/all.hpp"
 
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Connector.hpp"
 #include "ops/Error.hpp"
 #include "protocols/shell/Router.hpp"

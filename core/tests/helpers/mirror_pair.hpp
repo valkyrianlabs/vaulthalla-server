@@ -23,7 +23,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/ops/file.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/Hash.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/apply/Applier.hpp"

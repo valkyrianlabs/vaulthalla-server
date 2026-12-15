@@ -2,7 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "db/query/device/Device.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "rbac/permission/admin/Audits.hpp"
 #include "rbac/resolver/admin/all.hpp"

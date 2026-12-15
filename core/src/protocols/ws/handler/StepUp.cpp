@@ -3,7 +3,7 @@
 #include "auth/identity/Gate.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/VaultIdentity.hpp"
 #include "protocols/ws/Session.hpp"

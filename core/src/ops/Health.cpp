@@ -2,7 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "db/query/health/FindingState.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Stats.hpp"
 #include "rbac/permission/admin/Stats.hpp"
 #include "rbac/resolver/admin/all.hpp"

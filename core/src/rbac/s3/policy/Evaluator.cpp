@@ -1,7 +1,7 @@
 #include "rbac/s3/policy/Evaluator.hpp"
 
 #include "db/query/s3/Gateway.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/resolver/vault/all.hpp"

@@ -3,8 +3,9 @@
 tools/contracts/include_direction.py holds the table (tree -> what it may include). The rules half of RBAC
 (rbac-rules: permission sets, roles, globs, the permission resolver, the vault scope rule and the filesystem path
 decision) includes only itself, the standard library, nlohmann/json and fmt, so it can be lifted out for hosts that
-load roles from their own store. The user and group models (identity-models) include only themselves, those rules
-headers, concurrency/AtomicSharedPtr.hpp, the standard library, nlohmann/json and fmt; their rows are decoded in
+load roles from their own store, and never includes the user and group models. The models (identity-models,
+rbac::identities under rbac/identities/, with rbac/AtomicSharedPtr.hpp) include only themselves, those rules headers,
+the standard library, nlohmann/json and fmt; their rows are decoded in
 core/src/db/query/identities/Rows.cpp and their CLI tables drawn in core/src/protocols/shell/util/identityTables.cpp. Rows are decoded on the server side (core/src/db/query/rbac/Rows.cpp), the override
 table is drawn by the shell (core/src/protocols/shell/util/overrideTable.cpp), and resolving an account, an entry and
 a vault into a path decision is the daemon's (core/src/rbac/fs/Decide.cpp). The preview contract (preview-contract)
@@ -55,18 +56,45 @@ class IncludeDirectionContract(unittest.TestCase):
     def test_the_identity_models_tree_covers_the_models(self) -> None:
         models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
         files = set(inc.check(models).files)
-        self.assertEqual(files, {"include/identities/Fwd.hpp", "include/identities/User.hpp",
-                                 "src/identities/User.cpp", "include/identities/Group.hpp",
-                                 "src/identities/Group.cpp"})
-        # They reach the rules set's headers and the one atomic holder of their state, nothing else of core/.
+        self.assertEqual(files, {"include/rbac/identities/Fwd.hpp", "include/rbac/identities/User.hpp",
+                                 "src/rbac/identities/User.cpp", "include/rbac/identities/Group.hpp",
+                                 "src/rbac/identities/Group.cpp", "include/rbac/AtomicSharedPtr.hpp"})
+        # Beyond themselves they reach the rules set's headers, nothing else of core/.
         rules = next(c for c in inc.CONTRACTS if c.name == "rbac-rules")
         for prefix in models.also:
-            self.assertTrue(prefix == "include/concurrency/AtomicSharedPtr.hpp"
-                            or (prefix.startswith("include/") and prefix in rules.tree), prefix)
+            self.assertTrue(prefix.startswith("include/") and prefix in rules.tree, prefix)
         # The host's side stays out: the cache and loader, row decoding, the CLI tables.
-        for host in ("include/identities/Manager.hpp", "src/identities/Manager.cpp",
+        for host in ("include/identities/Manager.hpp", "src/identities/Manager.cpp", "include/identities/Fwd.hpp",
                      "include/db/query/identities/Rows.hpp", "include/protocols/shell/util/identityTables.hpp"):
             self.assertFalse(inc.under(host, models.tree + models.also), host)
+
+    def test_the_rbac_rules_never_include_the_identity_models(self) -> None:
+        rules = next(c for c in inc.CONTRACTS if c.name == "rbac-rules")
+        models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
+        # The models sit beside the rules under rbac/ but outside the rules' tree and everything it may include.
+        for model in inc.check(models).files:
+            self.assertFalse(inc.under(model, rules.tree + rules.also), model)
+        # So a rules header that reaches for a model is a violation, however the include is spelled.
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp) / "core"
+            for rel, text in {
+                "include/rbac/role/Admin.hpp": '#include "rbac/identities/User.hpp"\n',
+                "src/rbac/role/Admin.cpp": '#include "../../../include/rbac/identities/Fwd.hpp"\n'
+                                           '#include <rbac/AtomicSharedPtr.hpp>\n',
+                "include/rbac/identities/User.hpp": "#pragma once\n",
+                "include/rbac/identities/Fwd.hpp": "#pragma once\n",
+                "include/rbac/AtomicSharedPtr.hpp": "#pragma once\n",
+            }.items():
+                path = core / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            pic = inc.check(rules, core)
+        self.assertEqual(sorted(pic.violations), [
+            'include/rbac/role/Admin.hpp: #include "rbac/identities/User.hpp" (include/rbac/identities/User.hpp)',
+            'src/rbac/role/Admin.cpp: #include "../../../include/rbac/identities/Fwd.hpp" '
+            '(include/rbac/identities/Fwd.hpp)',
+            "src/rbac/role/Admin.cpp: #include <rbac/AtomicSharedPtr.hpp> (include/rbac/AtomicSharedPtr.hpp)",
+        ])
 
     def test_the_preview_contract_tree_covers_the_contract(self) -> None:
         preview = next(c for c in inc.CONTRACTS if c.name == "preview-contract")

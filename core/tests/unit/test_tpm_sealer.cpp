@@ -5,7 +5,7 @@
 #include "db/query/crypto/SecretExport.hpp"
 #include <pqxx/pqxx>
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/MasterSecrets.hpp"
 #include "runtime/Deps.hpp"
@@ -883,7 +883,7 @@ class PcrResealOpsTest : public PcrDrillTest {
 protected:
     inline static bool dbReady = false;
     inline static bool dbTried = false;
-    std::shared_ptr<vh::identities::User> admin;
+    std::shared_ptr<vh::rbac::identities::User> admin;
 
     void SetUp() override {
         PcrDrillTest::SetUp();

@@ -8,7 +8,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "auth/identity/Gate.hpp"
 #include "ops/S3Gateway.hpp"
@@ -34,7 +34,7 @@ namespace vh::protocols::ws::handler {
 // ------------------------------------------------------------------------------------------------- shapes
 
 json S3GatewayJson::credential(const db::query::s3::GatewayCredential& credential,
-                               const std::shared_ptr<identities::User>& principal, json upstream) {
+                               const std::shared_ptr<vh::rbac::identities::User>& principal, json upstream) {
     json principalJson = nullptr;
     if (principal) {
         principalJson = {
@@ -207,7 +207,7 @@ namespace {
 
 namespace gw = ::vh::ops::s3_gateway;
 
-const std::shared_ptr<identities::User>& gwActor(const std::shared_ptr<Session>& session) {
+const std::shared_ptr<vh::rbac::identities::User>& gwActor(const std::shared_ptr<Session>& session) {
     if (!session || !session->user) throw std::runtime_error("User not authenticated");
     return session->user;
 }

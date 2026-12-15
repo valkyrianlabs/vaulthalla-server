@@ -33,7 +33,7 @@
 #include "fs/model/File.hpp"
 #include "fs/ops/file.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/Contents.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "mirror/start/BackgroundContents.hpp"
@@ -79,7 +79,7 @@
 namespace vh::test_mirror_start_db {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using Action = rbac::permission::vault::FilesystemAction;
 namespace start = vh::mirror::start;
 namespace mq = db::query::mirror;
@@ -1197,7 +1197,7 @@ TEST_F(MirrorStartDbTest, DeletingAMirroredVaultIsRefusedUntilItsMirrorEnded) {
 // ============================================================================ step-up in the console
 
 namespace {
-std::shared_ptr<protocols::ws::Session> mirrorConsole(const std::shared_ptr<identities::User>& user) {
+std::shared_ptr<protocols::ws::Session> mirrorConsole(const std::shared_ptr<rbac::identities::User>& user) {
     auto web = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     web->user = user;
     web->tokens->refreshToken = std::make_shared<auth::model::RefreshToken>();

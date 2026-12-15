@@ -1,5 +1,5 @@
-// Wire shapes for identities, groups and roles, exactly as core serializes them (identities/User.cpp,
-// identities/Group.cpp, rbac/role/{Meta,Admin,Vault}.cpp, rbac/permission/Permission.cpp). Timestamps are strings
+// Wire shapes for identities, groups and roles, exactly as core serializes them (rbac/identities/User.cpp,
+// rbac/identities/Group.cpp, rbac/role/{Meta,Admin,Vault}.cpp, rbac/permission/Permission.cpp). Timestamps are strings
 // or unix numbers depending on the object; render them through lib/format, never `new Date()` directly.
 
 export interface PermissionRecord {

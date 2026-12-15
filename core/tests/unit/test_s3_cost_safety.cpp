@@ -19,7 +19,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/s3/CredentialManager.hpp"
 #include "protocols/s3/ObjectStore.hpp"
 #include "protocols/s3/Router.hpp"
@@ -930,22 +930,22 @@ uint32_t seedLocalGatewayRouteVaultForDbTest(const std::string& suffix) {
     return vaultId;
 }
 
-std::shared_ptr<vh::identities::User> dryRunActor(
+std::shared_ptr<vh::rbac::identities::User> dryRunActor(
     const uint32_t id,
     vh::rbac::role::Admin role) {
-    vh::identities::UserState state;
+    vh::rbac::identities::UserState state;
     state.name = "dry-run-actor-" + std::to_string(id);
     state.roles.admin = std::make_shared<vh::rbac::role::Admin>(std::move(role));
-    return vh::identities::User::detached(id, std::move(state));
+    return vh::rbac::identities::User::detached(id, std::move(state));
 }
 
 std::shared_ptr<vh::protocols::ws::Session> superAdminWsSession() {
     auto session = std::make_shared<vh::protocols::ws::Session>(
         std::make_shared<vh::protocols::ws::Router>());
-    vh::identities::UserState state;
+    vh::rbac::identities::UserState state;
     state.name = "admin";
     state.roles.admin = std::make_shared<vh::rbac::role::Admin>(vh::rbac::role::Admin::SuperAdmin(1));
-    session->user = vh::identities::User::detached(1, std::move(state));
+    session->user = vh::rbac::identities::User::detached(1, std::move(state));
     return session;
 }
 
@@ -969,7 +969,7 @@ std::shared_ptr<vh::protocols::shell::Router> s3GatewayShellRouterForDbTest() {
 
 vh::protocols::shell::CommandResult runDryRunCommand(
     const uint32_t vaultId,
-    const std::shared_ptr<vh::identities::User>& user,
+    const std::shared_ptr<vh::rbac::identities::User>& user,
     const bool refreshIndex = false) {
     vh::protocols::shell::CommandCall call;
     call.name = "vault";
@@ -2172,7 +2172,7 @@ TEST(S3CostSafetyTest, RegisterUserCreatesOwnedDefaultVault) {
     // Regression: web-console registration always failed ("Sync cannot be null on vault creation") after
     // the user row was written, because the default vault was upserted with no owner and no sync policy.
     auto manager = std::make_shared<vh::auth::Manager>();
-    vh::identities::UserState draft;
+    vh::rbac::identities::UserState draft;
     draft.name = "reg_" + uniqueSuffix("default_vault");
     draft.email = draft.name + "@vaulthalla.test";
     draft.roles.admin = vh::db::query::rbac::role::Admin::get("unprivileged");
@@ -2191,7 +2191,7 @@ TEST(S3CostSafetyTest, DeletingAVaultOwnerDoesNotBreakVaultLoading) {
     // Regression: owner_id is ON DELETE SET NULL; the next listVaults threw "Attempt to convert SQL null to
     // unsigned int" and the daemon could not start after any vault owner was deleted.
     auto manager = std::make_shared<vh::auth::Manager>();
-    vh::identities::UserState draft;
+    vh::rbac::identities::UserState draft;
     draft.name = "orphan_" + uniqueSuffix("owner");
     draft.email = draft.name + "@vaulthalla.test";
     draft.roles.admin = vh::db::query::rbac::role::Admin::get("unprivileged");

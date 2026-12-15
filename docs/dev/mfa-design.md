@@ -871,8 +871,8 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
 );
 ```
 
-MFA state stays out of `users` and out of `identities::UserState`: the identity revision triggers (migration 108) and
-the "state never carries credentials" rule stay as they are. `mfa_seal` and `mfa_pepper` live in `internal_secrets`
+MFA state stays out of `users` and out of `rbac::identities::UserState`: the identity revision triggers (migration 108)
+and the "state never carries credentials" rule stay as they are. `mfa_seal` and `mfa_pepper` live in `internal_secrets`
 through `crypto::secrets::Manager`, sealed like the JWT secret and the share pepper.
 
 **Device approvals** (issue 8 takes `device_approval_keys`; issue 9 the grant tables)

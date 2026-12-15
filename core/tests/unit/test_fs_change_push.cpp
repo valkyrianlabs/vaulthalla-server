@@ -11,7 +11,7 @@
 #include "db/query/fs/ChangeLog.hpp"
 #include "fs/Filesystem.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/FsChanges.hpp"
 #include "ops/Roles.hpp"
@@ -44,7 +44,7 @@
 namespace vh::test_fs_change_push {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using EnginePtr = std::shared_ptr<storage::Engine>;
 using SessionPtr = std::shared_ptr<protocols::ws::Session>;
 using protocols::ws::ChangeNotifier;

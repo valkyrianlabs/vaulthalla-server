@@ -7,7 +7,7 @@
 #include "db/encoding/bytea.hpp"
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/role/Vault.hpp"
@@ -598,9 +598,9 @@ inline std::shared_ptr<vh::protocols::ws::Session> publicSession() {
 
 inline std::shared_ptr<vh::protocols::ws::Session> humanSession() {
     auto session = publicSession();
-    vh::identities::UserState userState;
+    vh::rbac::identities::UserState userState;
     userState.name = "human";
-    session->user = vh::identities::User::detached(9, std::move(userState));
+    session->user = vh::rbac::identities::User::detached(9, std::move(userState));
     return session;
 }
 
@@ -619,7 +619,7 @@ protected:
     std::shared_ptr<vh::share::Manager> manager;
     std::shared_ptr<FakeEntryProvider> provider = std::make_shared<FakeEntryProvider>();
     std::shared_ptr<vh::share::TargetResolver> resolver = std::make_shared<vh::share::TargetResolver>(provider);
-    std::shared_ptr<vh::identities::User> user = owner();
+    std::shared_ptr<vh::rbac::identities::User> user = owner();
     vh::share::Link link = makeLink(0);                         // create() sets its allowed_ops
     std::string publicRole = vh::rbac::role::Vault::Reader().name;
     uint32_t readyOps = 0;                                      // readySession()'s ops
@@ -652,10 +652,10 @@ protected:
     std::shared_ptr<vh::protocols::ws::Session> readySession() { return readySession(readyOps); }
 
 private:
-    static std::shared_ptr<vh::identities::User> owner() {
-        vh::identities::UserState userState;
+    static std::shared_ptr<vh::rbac::identities::User> owner() {
+        vh::rbac::identities::UserState userState;
         userState.name = "share-owner";
-        return vh::identities::User::detached(7, std::move(userState));
+        return vh::rbac::identities::User::detached(7, std::move(userState));
     }
 };
 

@@ -2,8 +2,8 @@
 
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
-#include "identities/Group.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/Group.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"

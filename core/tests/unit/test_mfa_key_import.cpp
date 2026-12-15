@@ -15,7 +15,7 @@
 #include "db/Transactions.hpp"
 #include "fs/cache/Registry.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/MfaKeys.hpp"
 #include "ops/Users.hpp"
@@ -39,7 +39,7 @@
 namespace vh::auth::mfa::test_key_import {
 
 using Clock = std::chrono::system_clock;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using json = nlohmann::json;
 
 using vh::test::web::fromBase32;

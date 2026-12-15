@@ -5,7 +5,7 @@
 #include "auth/mfa/Policy.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Users.hpp"
 
 #include <nlohmann/json.hpp>
@@ -42,8 +42,9 @@ void opsMfaRequireBoundCliUser(const Actor& actor) {
 // Who may act on `targetId` through `channel` (see the header). Audits and rethrows a refusal.
 // `selfOnCli`: the bound Linux user may act on its own account (reset, status: the host recovery path), never to
 // change its own requirement.
-std::shared_ptr<identities::User> opsMfaAuthorize(const Actor& actor, const uint32_t targetId, const Channel channel,
-                                                  const char* action, const bool selfOnCli = true) {
+std::shared_ptr<rbac::identities::User> opsMfaAuthorize(const Actor& actor, const uint32_t targetId,
+                                                        const Channel channel, const char* action,
+                                                        const bool selfOnCli = true) {
     requireActor(actor);
     try {
         if (actor->id == targetId && !selfOnCli)

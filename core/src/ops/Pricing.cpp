@@ -7,7 +7,7 @@
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "vault/model/Vault.hpp"

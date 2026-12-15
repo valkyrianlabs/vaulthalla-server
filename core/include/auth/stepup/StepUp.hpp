@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "protocols/ws/Fwd.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -219,7 +219,7 @@ void requireForServerLink(const std::string& target);
 // with no factor asked for keys, device.trust or data.destroy). Factors the account's policy rule refuses
 // (auth.mfa.admin_webauthn_only / admin_device_bound_only) are never offered, nor, for a cooldown family while the
 // cooldown runs, factors enrolled during recovery.
-[[nodiscard]] std::vector<std::string> methods(const identities::User& user, Family family);
+[[nodiscard]] std::vector<std::string> methods(const rbac::identities::User& user, Family family);
 
 // The refusal for `family`/`target` as the caller in scope sees it (methods for its channel). Not audited.
 [[noreturn]] void refuse(Family family, const std::optional<std::string>& target, std::vector<std::string> methods,

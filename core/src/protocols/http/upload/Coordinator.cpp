@@ -11,7 +11,7 @@
 #include "fs/model/Path.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/upload/Staging.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "protocols/cookie.hpp"
 #include "protocols/ws/Session.hpp"
@@ -515,7 +515,7 @@ void checkCompletedUploadFile(const UploadFileState& file) {
 
 std::shared_ptr<vh::fs::model::File> commitCompletedUploadFile(
     const UploadFileState& file,
-    const std::shared_ptr<vh::identities::User>& user
+    const std::shared_ptr<vh::rbac::identities::User>& user
 ) {
     if (!user) throw std::runtime_error("Upload requires a user");
     checkCompletedUploadFile(file);
@@ -954,7 +954,7 @@ nlohmann::json Coordinator::finishSession(const request& req, const std::string_
             if (principal->link_created_by == 0)
                 throw std::runtime_error("Share upload link creator user is missing");
             // Attribution only (created_by): an id-only detached user, as before.
-            const auto creator = vh::identities::User::detached(principal->link_created_by, {});
+            const auto creator = vh::rbac::identities::User::detached(principal->link_created_by, {});
 
             for (const auto& file : files) {
                 auto currentParent = resolver->resolve(actor, {

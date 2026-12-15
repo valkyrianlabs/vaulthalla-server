@@ -1,7 +1,7 @@
 #include "protocols/mcp/HttpTransport.hpp"
 
 #include "auth/stepup/StepUp.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/AuditOrigin.hpp"
 #include "log/Registry.hpp"
 #include "protocols/shell/Router.hpp"

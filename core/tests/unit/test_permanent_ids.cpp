@@ -30,9 +30,9 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/Directory.hpp"
 #include "fs/model/Symlink.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/ws/Router.hpp"
@@ -136,7 +136,7 @@ void expectRefusedForRemote(const std::string& statement, const pqxx::params& pa
 
 // Publishes `id`'s current state with `edit` applied, as if the database said so (the database itself would refuse
 // such a state: these prove the paths ask UserState::authorizing, whatever put the account in that state).
-void publishEdited(const uint32_t id, const std::function<void(identities::UserState&)>& edit) {
+void publishEdited(const uint32_t id, const std::function<void(rbac::identities::UserState&)>& edit) {
     auto snap = db::query::identities::Loader::load({.userIds = {id}});
     ASSERT_EQ(snap.users.size(), 1u);
     edit(snap.users[0].state);
@@ -148,13 +148,13 @@ void publishEdited(const uint32_t id, const std::function<void(identities::UserS
 // ------------------------------------------------------------------------------------------------ DB-free
 
 TEST(RemoteAccounts, ARemoteStateAuthorizesNothing) {
-    identities::UserState s;
+    rbac::identities::UserState s;
     s.name = "cooper";
     s.remote = true;
     s.homeNode = kPeerNode;
     s.roles.admin = std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin());
     s.roles.vaults[1] = std::make_shared<rbac::role::Vault>(rbac::role::Vault::Manager());
-    const auto u = identities::User::detached(9101, s);
+    const auto u = rbac::identities::User::detached(9101, s);
     EXPECT_FALSE(u->authorizing());
     EXPECT_FALSE(u->isSuperAdmin());
     EXPECT_FALSE(u->isAdmin());
@@ -168,11 +168,11 @@ TEST(RemoteAccounts, ARemoteStateAuthorizesNothing) {
               protocols::ws::Router::CommandAuthDecision::Deny);
 
     s.remote = false;
-    EXPECT_TRUE(identities::User::detached(9102, s)->isSuperAdmin()) << "the same state, local, does authorize";
+    EXPECT_TRUE(rbac::identities::User::detached(9102, s)->isSuperAdmin()) << "the same state, local, does authorize";
 }
 
 TEST(RemoteAccounts, ARemoteGroupsVaultRolesTakeNoEffect) {
-    identities::GroupState remote;
+    rbac::identities::GroupState remote;
     remote.name = "editors";
     remote.remote = true;
     remote.homeNode = kPeerNode;
@@ -181,10 +181,10 @@ TEST(RemoteAccounts, ARemoteGroupsVaultRolesTakeNoEffect) {
     local.remote = false;
     local.homeNode.reset();
 
-    identities::UserState s;
+    rbac::identities::UserState s;
     s.name = "member";
-    s.groups = {identities::Group::detached(1, remote), identities::Group::detached(2, local)};
-    const auto view = identities::User::detached(9103, s)->authz();
+    s.groups = {rbac::identities::Group::detached(1, remote), rbac::identities::Group::detached(2, local)};
+    const auto view = rbac::identities::User::detached(9103, s)->authz();
     ASSERT_EQ(view.groups.size(), 1u);
     EXPECT_FALSE(view.groups.front()->remote);
 }
@@ -192,20 +192,20 @@ TEST(RemoteAccounts, ARemoteGroupsVaultRolesTakeNoEffect) {
 // User JSON says whether an account is another server's person and which server (#3@<node> and two "admin" rows were
 // indistinguishable in clients): remote is always sent, the home fields are null on a local account.
 TEST(RemoteAccounts, UserJsonSaysWhoseAccountItIs) {
-    identities::UserState local;
+    rbac::identities::UserState local;
     local.name = "admin";
     local.roles.admin = std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin());
-    const auto mine = identities::User::detached(9104, local);
+    const auto mine = rbac::identities::User::detached(9104, local);
 
-    identities::UserState other;
+    rbac::identities::UserState other;
     other.name = "admin";
     other.remote = true;
     other.homeNode = kPeerNode;
     other.homeId = 3;
     other.homeNodeName = "vps";
-    const auto theirs = identities::User::detached(9105, other);
+    const auto theirs = rbac::identities::User::detached(9105, other);
 
-    const auto rows = identities::to_list_json({mine, theirs});
+    const auto rows = rbac::identities::to_list_json({mine, theirs});
     ASSERT_EQ(rows.size(), 2u);
     for (const auto& j : {rows[0], json(*mine), protocols::ws::handler::Auth::sessionUser(*mine)}) {
         EXPECT_EQ(j.at("remote"), false) << j.dump();
@@ -220,7 +220,7 @@ TEST(RemoteAccounts, UserJsonSaysWhoseAccountItIs) {
     EXPECT_TRUE(rows[1].at("admin_role").is_null()) << "a remote account holds no admin role here";
 
     other.homeNodeName.reset();
-    const auto unknown = identities::to_list_json({identities::User::detached(9106, other)});
+    const auto unknown = rbac::identities::to_list_json({rbac::identities::User::detached(9106, other)});
     EXPECT_TRUE(unknown[0].at("home_node_name").is_null()) << "a home server this server has no row for";
     EXPECT_EQ(unknown[0].at("home_node"), kPeerNode);
 }
@@ -393,11 +393,11 @@ TEST_F(PermanentIdsDb, ARemoteAccountHasNoCredentialsAndNoLocalAccountBecomesOne
     // The account writes refuse a remote account: it changes only on its home server.
     const auto remoteId = insertRemoteUser(name);
     EXPECT_ANY_THROW(identities::manager().setPasswordHash(remoteId, crypto::hash::password(kPassword)));
-    EXPECT_ANY_THROW((void)identities::manager().updateUser(remoteId, [](identities::UserState& s) {
+    EXPECT_ANY_THROW((void)identities::manager().updateUser(remoteId, [](rbac::identities::UserState& s) {
         s.meta.linux_uid = 54321;
     }));
     EXPECT_ANY_THROW(runtime::Deps::get().authManager->resetPassword(remoteId, kPassword));
-    identities::UserState draft;
+    rbac::identities::UserState draft;
     draft.name = "t_drafted_remote_" + tag();
     draft.remote = true;
     draft.homeNode = kPeerNode;
@@ -477,7 +477,7 @@ TEST_F(PermanentIdsDb, SessionsAndRefreshTokensNeverServeARemoteAccount) {
     const auto cookie = cookieOf(s);
     ASSERT_TRUE(httpLaneAccepts(cookie));
 
-    publishEdited(local->id, [](identities::UserState& st) {
+    publishEdited(local->id, [](rbac::identities::UserState& st) {
         st.remote = true;
         st.homeNode = kPeerNode;
     });
@@ -497,7 +497,7 @@ TEST_F(PermanentIdsDb, PairedDevicesNeverServeARemoteAccount) {
 
     const auto local = newUser("unprivileged");
     const auto device = pairedDevice(local);
-    publishEdited(local->id, [](identities::UserState& st) {
+    publishEdited(local->id, [](rbac::identities::UserState& st) {
         st.remote = true;
         st.homeNode = kPeerNode;
     });
@@ -551,14 +551,14 @@ TEST_F(PermanentIdsDb, ARemoteAccountCarriesItsHomeServersName) {
     auto remote = identities::manager().user(remoteId);
     ASSERT_TRUE(remote);
     EXPECT_FALSE(remote->homeNodeName()) << "no linked server with that node id yet";
-    EXPECT_TRUE(identities::to_list_json({remote})[0].at("home_node_name").is_null());
+    EXPECT_TRUE(rbac::identities::to_list_json({remote})[0].at("home_node_name").is_null());
 
     const auto before = identityChanges(remoteId);
     const auto peer = insertPeer(node, "vps-" + tag());
     EXPECT_GT(identityChanges(remoteId), before) << "linking its home server reloads the account";
     identities::manager().refresh({.users = {remoteId}});
     EXPECT_EQ(identities::manager().user(remoteId)->homeNodeName(), peer.name);
-    const auto row = identities::to_list_json({identities::manager().user(remoteId)})[0];
+    const auto row = rbac::identities::to_list_json({identities::manager().user(remoteId)})[0];
     EXPECT_EQ(row.at("remote"), true);
     EXPECT_EQ(row.at("home_node"), node);
     EXPECT_EQ(row.at("home_node_name"), peer.name);

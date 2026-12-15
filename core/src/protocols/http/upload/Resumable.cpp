@@ -13,7 +13,7 @@
 #include "fs/model/File.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
@@ -1276,7 +1276,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
     }
 
     // Who the file is committed as, authorized again as they are now.
-    std::shared_ptr<identities::User> user;
+    std::shared_ptr<rbac::identities::User> user;
     std::shared_ptr<share::Manager> manager;
     std::shared_ptr<share::Principal> principal;
     try {
@@ -1302,7 +1302,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
                                                   s->vaultId);
             if (!scope.allowed) throw access::Forbidden("Share upload scope denied: " + scope.reason);
             if (principal->link_created_by == 0) throw access::Forbidden("The share link's creator is missing");
-            user = vh::identities::User::detached(principal->link_created_by, {});
+            user = vh::rbac::identities::User::detached(principal->link_created_by, {});
         }
     } catch (const access::Forbidden& e) {
         failFile(s, ordinal, "forbidden", e.what());

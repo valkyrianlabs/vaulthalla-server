@@ -1,6 +1,6 @@
 #include "rbac/Mirrored.hpp"
 
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/VaultPolicy.hpp"
 #include "log/Registry.hpp"
@@ -26,7 +26,7 @@ struct Snapshot {
 };
 
 std::atomic<bool> anyHeld{false};
-concurrency::AtomicSharedPtr<const Snapshot> published{std::make_shared<const Snapshot>()};
+rbac::AtomicSharedPtr<const Snapshot> published{std::make_shared<const Snapshot>()};
 std::mutex publishMutex;  // one reader of the table publishes at a time, so an older read never replaces a newer one
 
 // The granted role as a role of its own: the core's name and bits, no id, no overrides, no assignment.

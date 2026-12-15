@@ -16,7 +16,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/rbac/role/vault/Assignments.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
 #include "protocols/shell/Router.hpp"
@@ -43,7 +43,7 @@
 namespace vh::test_ops_parity_roles {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using AdminResolver = rbac::resolver::PermissionResolverEnumPack<std::shared_ptr<rbac::role::Admin>>::type;
 using vh::test::parity::tag;
 

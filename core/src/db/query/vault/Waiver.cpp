@@ -2,7 +2,7 @@
 #include "db/Transactions.hpp"
 #include "sync/model/Waiver.hpp"
 #include "vault/model/S3Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "vault/model/APIKey.hpp"
 
 namespace vh::db::query::vault {

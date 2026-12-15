@@ -3,7 +3,7 @@
 #include "config/Registry.hpp"
 #include "db/query/identities/User.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/s3/Error.hpp"
 
 #include <algorithm>

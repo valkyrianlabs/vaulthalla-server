@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '6371226644a17efcaaed44aff60df364156a332d5ae71b97c25246b30ec39be2'
+export const WS_MODELS_HASH = '96204be3d0b4604ae741b5113ae6b91274d1166e1502b14339450762f4503725'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -882,7 +882,7 @@ export interface WsModels {
     checked_at: number
   }
   /**
-   * A group with its members (identities::to_json(Group, members), core/src/identities/Group.cpp).
+   * A group with its members (rbac::identities::to_json(Group, members), core/src/rbac/identities/Group.cpp).
    */
   'Group': {
     id: number
@@ -894,7 +894,7 @@ export interface WsModels {
     updated_at?: string
   }
   /**
-   * A group membership (identities::to_json(GroupMember), core/src/identities/Group.cpp).
+   * A group membership (rbac::identities::to_json(GroupMember), core/src/rbac/identities/Group.cpp).
    */
   'GroupMember': { user: WsModels['PublicUser'] | null; joined_at: string }
   /**
@@ -1771,7 +1771,7 @@ export interface WsModels {
     managed_bot: WsModels['PricingManagedBot']
   }
   /**
-   * A user's public identity (identities::to_public_json, core/src/identities/User.cpp).
+   * A user's public identity (rbac::identities::to_public_json, core/src/rbac/identities/User.cpp).
    */
   'PublicUser': { id: number; name: string; email: string | null; is_active: boolean }
   /**
@@ -2169,7 +2169,7 @@ export interface WsModels {
     checked_at: number
   }
   /**
-   * A role's identity without its permissions (identities::to_list_json's roleSummary).
+   * A role's identity without its permissions (rbac::identities::to_list_json's roleSummary).
    */
   'RoleSummary': {
     id: number
@@ -3192,7 +3192,8 @@ export interface WsModels {
     foreign: boolean
   }
   /**
-   * A user with its full roles and permissions (identities::to_json(User), core/src/identities/User.cpp).
+   * A user with its full roles and permissions (rbac::identities::to_json(User),
+   * core/src/rbac/identities/User.cpp).
    */
   'User': {
     id: number
@@ -3217,8 +3218,8 @@ export interface WsModels {
     vault_roles: WsModels['VaultRole'][] | object
   }
   /**
-   * The slim user list projection (identities::to_list_json, core/src/identities/User.cpp): the user fields
-   * of User, roles as RoleSummary.
+   * The slim user list projection (rbac::identities::to_list_json, core/src/rbac/identities/User.cpp): the
+   * user fields of User, roles as RoleSummary.
    */
   'UserSummary': {
     id: number

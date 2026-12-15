@@ -8,7 +8,7 @@
 #include "device/Device.hpp"
 #include "device/Peer.hpp"
 #include "device/ServerIdentity.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "peer/Crypto.hpp"

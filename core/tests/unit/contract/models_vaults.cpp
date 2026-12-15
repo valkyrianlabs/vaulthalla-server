@@ -8,7 +8,7 @@
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/stepup/StepUp.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "mirror/versions/Versions.hpp"
 #include "ops/VaultIdentity.hpp"
 #include "protocols/ws/Router.hpp"
@@ -162,9 +162,9 @@ void checkVaultModels(Checker& c) {
         prot->require_identity_check = true;
         prot->identity_allow_s3 = true;
         auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-        identities::UserState state;
+        rbac::identities::UserState state;
         state.name = "contract-identity";
-        session->user = identities::User::detached(4242, std::move(state));
+        session->user = rbac::identities::User::detached(4242, std::move(state));
         session->tokens->refreshToken = std::make_shared<auth::model::RefreshToken>();
         session->tokens->refreshToken->jti = "contract-models-identity";
         auth::identity::grant(session, "test");

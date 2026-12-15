@@ -3,8 +3,8 @@
 #include "entity/Registrar.hpp"
 #include "cli/Context.hpp"
 
-#include "identities/User.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/User.hpp"
+#include "rbac/identities/Group.hpp"
 #include "vault/model/Vault.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -14,8 +14,8 @@
 #include <stdexcept>
 
 using namespace vh::protocols::shell;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::vault::model;
 

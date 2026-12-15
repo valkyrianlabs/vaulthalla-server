@@ -4,9 +4,9 @@
 #include "rbac/PolicyEpoch.hpp"
 
 #include "auth/registration/Validator.hpp"
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/identities/Groups.hpp"
 
 #include <string>
@@ -17,8 +17,8 @@ namespace vh::ops::groups {
 namespace {
 
 // Group and membership changes go to the audit trail (#323).
-void auditGroup(const Actor& actor, const std::string& action, const std::string& what, const identities::Group& group,
-                nlohmann::json details = nlohmann::json::object()) {
+void auditGroup(const Actor& actor, const std::string& action, const std::string& what,
+                const rbac::identities::Group& group, nlohmann::json details = nlohmann::json::object()) {
     details["group_id"] = group.id;
     details["group"] = group.name();
     vh::audit::record({.action = action, .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
@@ -49,8 +49,8 @@ GroupPtr requireGroup(const Ref& ref) {
     return group;
 }
 
-std::shared_ptr<identities::User> requireUser(const UserRef& ref) {
-    std::shared_ptr<identities::User> user;
+std::shared_ptr<rbac::identities::User> requireUser(const UserRef& ref) {
+    std::shared_ptr<rbac::identities::User> user;
     if (const auto* id = std::get_if<unsigned int>(&ref)) {
         if (*id == 0) throw Invalid("user ID must be a positive integer");
         user = identities::manager().user(*id);
@@ -91,7 +91,7 @@ GroupPtr create(const Actor& actor, const Create& req) {
     requireNameFree(req.name, 0);
     if (req.linux_gid) requireGidFree(*req.linux_gid, 0);
 
-    identities::GroupState draft;
+    rbac::identities::GroupState draft;
     draft.name = req.name;
     draft.description = req.description;
     draft.linux_gid = req.linux_gid;
@@ -115,7 +115,7 @@ GroupPtr update(const Actor& actor, const Update& req) {
         requireGidFree(*req.linux_gid, group->id);
     }
 
-    auto updated = identities::manager().updateGroup(group->id, [&](identities::GroupState& s) {
+    auto updated = identities::manager().updateGroup(group->id, [&](rbac::identities::GroupState& s) {
         if (req.name) s.name = *req.name;
         if (req.description) s.description = *req.description;
         if (req.linux_gid) s.linux_gid = *req.linux_gid;
@@ -181,7 +181,7 @@ GroupPtr removeMember(const Actor& actor, const Membership& req) {
     return group;
 }
 
-std::vector<identities::GroupMember> members(const Actor& actor, const Ref& ref) {
+std::vector<rbac::identities::GroupMember> members(const Actor& actor, const Ref& ref) {
     if (!perms(actor).canViewMembers()) throw Denied("you do not have permission to view group members");
     return identities::manager().members(requireGroup(ref)->id);
 }

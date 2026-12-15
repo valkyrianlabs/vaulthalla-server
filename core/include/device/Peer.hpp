@@ -1,7 +1,7 @@
 #pragma once
 
 #include "device/Crypto.hpp"
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "peer/Fwd.hpp"
 
 #include <atomic>
@@ -48,7 +48,7 @@ struct Peer {
 struct Authorization {
     std::shared_ptr<Peer> peer{};
     // The device's user (the canonical object) for a Device session; null for a pairing-only connection.
-    std::shared_ptr<identities::User> user{};
+    std::shared_ptr<rbac::identities::User> user{};
     // A linked server (design/peers/link.md): the key is a live `peer` row's. Its connection is a Peer session, never
     // a Device one (`user` stays null).
     std::shared_ptr<const vh::peer::Principal> linked{};

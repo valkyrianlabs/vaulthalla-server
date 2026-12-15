@@ -12,7 +12,7 @@
 #include "rbac/fs/Visibility.hpp"
 #include "rbac/role/Vault.hpp"
 #include "vault/model/Vault.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/handler/fs/Upload.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
 #include "storage/Engine.hpp"

@@ -6,7 +6,7 @@
 #include "Contract.hpp"
 #include "UsageManager.hpp"
 #include "WsProtocol.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "protocols/ws/Handler.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -268,7 +268,7 @@ const std::map<std::string, std::string>& opaqueObjects() {
         {"SharePublicLink.metadata", "the link creator's free-form metadata, returned parsed"},
         {"SyncEvent.s3_price_breakdown", "price-estimate line items as the pricing engine (or the remote price bot) returned them, stored verbatim per sync run"},
         {"UpstreamAuditEntry.detail", "free-form per audit action (what the action recorded); {raw} when the stored text is not JSON"},
-        {"User.vault_roles", "the {} alternative: identities::to_json(User) sends an empty object instead of [] for a user without vault roles"},
+        {"User.vault_roles", "the {} alternative: rbac::identities::to_json(User) sends an empty object instead of [] for a user without vault roles"},
         {"share.link.create payload.metadata", "the object alternative: the link creator's free-form metadata, stored as given"},
         {"share.link.update payload.metadata", "the object alternative: the link creator's free-form metadata, stored as given"},
         {"vault.recover payload.kit", "the customer's recovery kit (vh.recovery-kit v1, design spec 03 §5.3) as a whole document: vl::keykit::parseKit reads it, never the contract"},
@@ -894,10 +894,10 @@ TEST(UsageContract, MetaContractGetNeedsASignedInHuman) {
     using Decision = protocols::ws::Router::CommandAuthDecision;
     const auto unauth = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     const auto human = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
-    identities::UserState state;
+    rbac::identities::UserState state;
     state.name = "contract_reader";
     state.roles.admin = std::make_shared<rbac::role::Admin>();
-    human->user = identities::User::detached(4243, std::move(state));
+    human->user = rbac::identities::User::detached(4243, std::move(state));
 
     EXPECT_EQ(protocols::ws::Router::classifyCommand("meta.contract.get", *unauth), Decision::Deny);
     EXPECT_EQ(protocols::ws::Router::classifyCommand("meta.contract.get", *human), Decision::RequireHumanAuth);

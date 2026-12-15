@@ -1,6 +1,6 @@
 #pragma once
 
-#include "concurrency/AtomicSharedPtr.hpp"
+#include "rbac/AtomicSharedPtr.hpp"
 
 #include <atomic>
 #include <ctime>
@@ -11,10 +11,10 @@
 #include <vector>
 #include <unordered_map>
 #include <nlohmann/json_fwd.hpp>
-#include "identities/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
-namespace vh::identities {
+namespace vh::rbac::identities {
 
 struct GroupMember {
     std::shared_ptr<User> user;   // canonical
@@ -70,17 +70,17 @@ public:
     void replaceDetachedState(GroupState next);
 
 private:
-    friend class Manager;
+    friend class vh::identities::Manager;
 
     Group(unsigned int id, std::shared_ptr<const GroupState> initial, bool detached);
 
     void publish(std::shared_ptr<const GroupState> next) noexcept { state_.store(std::move(next)); }
 
-    concurrency::AtomicSharedPtr<const GroupState> state_;
+    rbac::AtomicSharedPtr<const GroupState> state_;
     const bool detached_;
 };
 
-// `members` (from identities::Manager::members) is optional: without it the list is empty.
+// `members` (from vh::identities::Manager::members) is optional: without it the list is empty.
 nlohmann::json to_json(const Group& g, const std::vector<GroupMember>* members = nullptr);
 
 void to_json(nlohmann::json& j, const GroupMember& gm);

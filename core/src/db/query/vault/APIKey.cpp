@@ -3,7 +3,7 @@
 #include "db/Transactions.hpp"
 #include "vault/model/APIKey.hpp"
 #include "db/encoding/bytea.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
 namespace vh::db::query::vault {
 

@@ -8,7 +8,7 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Vaults.hpp"
 #include "preview/render/Raster.hpp"
 #include "protocols/http/Router.hpp"
@@ -144,7 +144,7 @@ protected:
         if (!root.empty()) std::filesystem::remove_all(root, ec);  // test vault backing (encrypted files up to 300 MiB)
         pdfium.reset();
     }
-    inline static std::shared_ptr<identities::User> admin;
+    inline static std::shared_ptr<rbac::identities::User> admin;
     inline static std::shared_ptr<storage::Engine> engine;
 
     static void SetUpTestSuite() {

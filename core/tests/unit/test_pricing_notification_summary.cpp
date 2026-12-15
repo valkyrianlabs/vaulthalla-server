@@ -9,7 +9,7 @@
 #include "db/query/identities/User.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/ws/Router.hpp"
@@ -32,7 +32,7 @@
 namespace vh::test_pricing_notification_summary {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 namespace budget = storage::s3::pricing;
 
 std::string pnTag() {

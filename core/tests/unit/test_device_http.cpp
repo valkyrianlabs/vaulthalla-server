@@ -18,7 +18,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/BackupGrants.hpp"
 #include "ops/Devices.hpp"
 #include "ops/Roles.hpp"
@@ -61,7 +61,7 @@
 namespace vh::test_device_http {
 
 using json = nlohmann::json;
-using UserPtr = std::shared_ptr<identities::User>;
+using UserPtr = std::shared_ptr<rbac::identities::User>;
 using vh::test::device::Client;
 using vh::test::device::ClientIdentity;
 using vh::test::device::HttpClient;

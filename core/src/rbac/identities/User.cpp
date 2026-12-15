@@ -1,6 +1,6 @@
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 
-#include "identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "rbac/Timestamp.hpp"
 #include "rbac/role/Admin.hpp"
 #include "rbac/role/Vault.hpp"
@@ -26,12 +26,12 @@ namespace {
     }
 
     // The admin role of an authorizing state; null otherwise (every permission accessor then answers "no").
-    const vh::rbac::role::Admin *authorizingAdmin(const vh::identities::UserState &s) {
+    const vh::rbac::role::Admin *authorizingAdmin(const vh::rbac::identities::UserState &s) {
         return s.authorizing() && s.roles.admin ? s.roles.admin.get() : nullptr;
     }
 } // namespace
 
-namespace vh::identities {
+namespace vh::rbac::identities {
     bool UserState::hasSuperAdminRole() const { return roles.admin && superAdminShape(*roles.admin); }
 
     bool UserState::hasAdminRole() const { return roles.admin && adminShape(*roles.admin); }

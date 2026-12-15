@@ -1,7 +1,7 @@
 #include "protocols/ws/handler/dashboard/Preferences.hpp"
 
 #include "db/query/dashboard/Preferences.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"
 #include "stats/model/DashboardPreferences.hpp"

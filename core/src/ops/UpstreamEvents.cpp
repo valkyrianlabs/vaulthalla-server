@@ -5,7 +5,7 @@
 
 #include "db/query/upstream/Audit.hpp"
 #include "db/query/vault/APIKey.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "rbac/permission/admin/Upstream.hpp"
 #include "rbac/permission/admin/Vaults.hpp"

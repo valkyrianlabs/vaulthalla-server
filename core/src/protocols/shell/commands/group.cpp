@@ -6,17 +6,17 @@
 #include "protocols/shell/util/identityTables.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/Groups.hpp"
-#include "include/identities/Group.hpp"
+#include "include/rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
-#include "identities/User.hpp"
+#include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
 using namespace vh;
 using namespace vh::protocols::shell;
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 
 // A group with its current members, as `group info|create|update` print it.
 static std::string groupInfo(const std::shared_ptr<Group>& group) {

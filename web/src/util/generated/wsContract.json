@@ -5961,7 +5961,7 @@
       "name": "FuseStatsSnapshot"
     },
     {
-      "description": "A group with its members (identities::to_json(Group, members), core/src/identities/Group.cpp).",
+      "description": "A group with its members (rbac::identities::to_json(Group, members), core/src/rbac/identities/Group.cpp).",
       "fields": [
         {
           "minimum": 0,
@@ -6024,7 +6024,7 @@
       "name": "Group"
     },
     {
-      "description": "A group membership (identities::to_json(GroupMember), core/src/identities/Group.cpp).",
+      "description": "A group membership (rbac::identities::to_json(GroupMember), core/src/rbac/identities/Group.cpp).",
       "fields": [
         {
           "description": "null if the member's account no longer resolves.",
@@ -11637,7 +11637,7 @@
       "name": "PricingSourceStatus"
     },
     {
-      "description": "A user's public identity (identities::to_public_json, core/src/identities/User.cpp).",
+      "description": "A user's public identity (rbac::identities::to_public_json, core/src/rbac/identities/User.cpp).",
       "fields": [
         {
           "minimum": 0,
@@ -14158,7 +14158,7 @@
       "name": "RetentionStats"
     },
     {
-      "description": "A role's identity without its permissions (identities::to_list_json's roleSummary).",
+      "description": "A role's identity without its permissions (rbac::identities::to_list_json's roleSummary).",
       "fields": [
         {
           "minimum": 0,
@@ -21001,7 +21001,7 @@
       "name": "UpstreamNotificationRule"
     },
     {
-      "description": "A user with its full roles and permissions (identities::to_json(User), core/src/identities/User.cpp).",
+      "description": "A user with its full roles and permissions (rbac::identities::to_json(User), core/src/rbac/identities/User.cpp).",
       "fields": [
         {
           "minimum": 0,
@@ -21191,7 +21191,7 @@
       "name": "User"
     },
     {
-      "description": "The slim user list projection (identities::to_list_json, core/src/identities/User.cpp): the user fields of User, roles as RoleSummary.",
+      "description": "The slim user list projection (rbac::identities::to_list_json, core/src/rbac/identities/User.cpp): the user fields of User, roles as RoleSummary.",
       "fields": [
         {
           "minimum": 0,
@@ -28545,7 +28545,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "6371226644a17efcaaed44aff60df364156a332d5ae71b97c25246b30ec39be2",
+  "models_hash": "96204be3d0b4604ae741b5113ae6b91274d1166e1502b14339450762f4503725",
   "protocol": {
     "min": 1,
     "version": 1

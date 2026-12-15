@@ -6,8 +6,8 @@
 
 #include <iomanip>
 
-using vh::identities::User;
-using vh::identities::Group;
+using vh::rbac::identities::User;
+using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::vault::model;
 
