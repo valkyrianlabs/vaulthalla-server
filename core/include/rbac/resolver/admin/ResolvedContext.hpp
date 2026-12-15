@@ -2,17 +2,16 @@
 
 #include "rbac/identities/User.hpp"
 #include "rbac/identities/Group.hpp"
-#include "storage/Engine.hpp"
 #include "rbac/resolver/admin/Context.hpp"
-#include "vault/model/Vault.hpp"
+#include "rbac/VaultRef.hpp"
 
 #include <memory>
+#include <optional>
 
 namespace vh::rbac::resolver::admin {
 
     struct ResolvedContext {
-        std::shared_ptr<storage::Engine> engine;
-        std::shared_ptr<::vh::vault::model::Vault> vault;
+        std::shared_ptr<rbac::VaultRef> vault;
         std::shared_ptr<rbac::identities::User> owner;
         std::shared_ptr<rbac::identities::Group> group;
         std::optional<Entity> identity{};  // Users, Admins, Groups

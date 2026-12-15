@@ -10,12 +10,7 @@
 // The scope a vault falls under for an account (rbac/resolver/VaultScope.hpp), with the owner's admin standing read
 // from the daemon's identities.
 namespace vh::rbac::resolver {
-    [[nodiscard]]
-    inline VaultScope vaultScope(const uint32_t actorId, const rbac::identities::User &owner) {
-        return vaultScope(actorId, owner.id, owner.id != actorId && owner.isAdmin());
-    }
-
-    // The same, for a vault known by its owner's id (the canonical account; memory, no database round trip on a warm
+    // The scope of a vault known by its owner's id (the canonical account; memory, no database round trip on a warm
     // index). nullopt when the owner is unknown: no scope applies, so nothing is granted.
     [[nodiscard]]
     inline std::optional<VaultScope> vaultScope(const rbac::identities::User &actor, const uint32_t ownerId) {

@@ -1,15 +1,21 @@
 #pragma once
 
 #include "rbac/identities/User.hpp"
-#include "fs/model/Entry.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <type_traits>
-#include <ostream>
-#include <sstream>
+#include <vector>
+
+// The host's filesystem entry, which a caller may name instead of a vault id or path. The resolver cores never read
+// it: they hand the context to the host's ContextPolicy, and the daemon resolves the entry's vault (resolver::Vault,
+// rbac/fs/Decide.hpp). Declared here only so the context can carry it; a host without one leaves it null.
+namespace vh::fs::model {
+    struct Entry;
+}
 
 namespace vh::rbac::resolver::vault {
     template<typename EnumT>
@@ -27,16 +33,6 @@ namespace vh::rbac::resolver::vault {
 
         [[nodiscard]] bool isValid() const {
             return !!user && (permission || !permissions.empty());
-        }
-
-        [[nodiscard]] std::string dump() const {
-            std::ostringstream oss;
-            const std::string in(2, ' ');
-            oss << in << "User: " << user->name() << "\n";
-            oss << in << "Vault ID: " << (vault_id ? std::to_string(*vault_id) : "nullopt") << "\n";
-            oss << in << "Path: " << (path ? path->string() : "nullopt") << "\n";
-            oss << in << "Entry: " << (entry ? entry->name : "nullopt") << ", Entry Path: " << (entry ? entry->path : "nullopt") << "\n";
-            return oss.str();
         }
     };
 }

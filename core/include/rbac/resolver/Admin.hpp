@@ -1,10 +1,10 @@
 #pragma once
 
-#include "admin/Context.hpp"
-#include "ResolverTraits/Fwd.hpp"
-#include "admin/policy/Base.hpp"
-#include "admin/ResolvedContext.hpp"
-#include "rbac/resolver/VaultOwner.hpp"
+#include "rbac/resolver/admin/Context.hpp"
+#include "rbac/resolver/admin/Core.hpp"
+#include "rbac/resolver/ResolverTraits/Fwd.hpp"
+#include "rbac/resolver/admin/policy/Base.hpp"
+#include "rbac/resolver/admin/ResolvedContext.hpp"
 
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
@@ -12,6 +12,7 @@
 #include "rbac/Mirrored.hpp"
 #include "runtime/Deps.hpp"
 #include "db/query/vault/APIKey.hpp"
+#include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "rbac/role/Admin.hpp"
 #include "vault/model/Vault.hpp"
@@ -25,106 +26,10 @@
 #include <vector>
 
 namespace vh::rbac::resolver {
-    class Admin {
-        template<typename EnumT>
-        static std::vector<EnumT> collectPermissions(const admin::Context<EnumT> &ctx) {
-            static_assert(std::is_enum_v<EnumT>,
-                          "vh::rbac::resolver::Admin::collectPermissions(): EnumT must be an enum type");
-
-            // One allocation, filled in place (growing after reserve() trips GCC's -O3 -Wfree-nonheap-object).
-            std::vector<EnumT> out((ctx.permission ? 1u : 0u) + ctx.permissions.size());
-            auto next = out.begin();
-            if (ctx.permission) *next++ = *ctx.permission;
-            std::ranges::copy(ctx.permissions, next);
-
-            if (out.empty())
-                throw std::invalid_argument(
-                    "vh::rbac::resolver::Admin::has(): Context must provide either permission or permissions");
-
-            return out;
-        }
-
-        template<typename EnumT>
-        static bool checkSinglePermission(const std::shared_ptr<rbac::identities::User> &user,
-                                          const admin::ResolvedContext &resolved,
-                                          const admin::Context<EnumT> &ctx,
-                                          const EnumT permission) {
-            static_assert(std::is_enum_v<EnumT>,
-                          "vh::rbac::resolver::Admin::checkSinglePermission(): EnumT must be an enum type");
-
-            if (!user || !resolved.isValid()) return false;
-
-            bool allowed = false;
-
-            if constexpr (AdminResolverTraits<EnumT>::domain == Domain::APIKey) {
-                const auto &perms = user->apiKeysPerms();
-
-                if (!resolved.owner) return false;
-
-                if (user->id == resolved.owner->id)
-                    allowed = AdminResolverTraits<EnumT>::self(perms.self).has(permission);
-                else if (resolved.owner->isAdmin())
-                    allowed = AdminResolverTraits<EnumT>::admin(perms.admin).has(permission);
-                else
-                    allowed = AdminResolverTraits<EnumT>::user(perms.user).has(permission);
-            }
-            else if constexpr (AdminResolverTraits<EnumT>::domain == Domain::Identity) {
-                const auto &perms = user->identities();
-
-                if (!resolved.identity) return false;
-
-                switch (*resolved.identity) {
-                    case admin::Entity::Group:
-                        // Groups are governed by GroupPermissions (their own enum and target trait), not these.
-                        allowed = false;
-                        break;
-
-                    case admin::Entity::User:
-                        allowed = AdminResolverTraits<EnumT>::user(perms.users).has(permission);
-                        break;
-
-                    case admin::Entity::Admin:
-                        allowed = AdminResolverTraits<EnumT>::admin(perms.admins).has(permission);
-                        break;
-                }
-            }
-            else if constexpr (AdminResolverTraits<EnumT>::domain == Domain::Vault) {
-                const auto &perms = user->vaultsPerms();
-
-                if (!resolved.owner) return false;
-                if (!resolved.vault && permission != vh::rbac::permission::admin::VaultPermissions::Create) return false;
-
-                // The same scope rule as the global vault policy (rbac::resolver::Vault, rbac::fs::decide).
-                allowed = inScope(vaultScope(user->id, *resolved.owner), perms.self, perms.admin, perms.user)
-                              .has(permission);
-            }
-            else if constexpr (AdminResolverTraits<EnumT>::domain == Domain::Global) {
-                const auto state = user->state();
-                if (!state->authorizing() || !state->roles.admin) return false;
-                allowed = AdminResolverTraits<EnumT>::direct(*state->roles.admin).has(permission);
-            }
-            else {
-                static_assert([] { return false; }(), "Unhandled AdminResolverTraits domain");
-            }
-
-            if (!allowed) return false;
-
-            return admin::ContextPolicy<EnumT>::validate(user, resolved, permission, ctx);
-        }
-
-        template<typename EnumT>
-        static bool checkPermissions(const std::shared_ptr<rbac::identities::User> &user,
-                                     const admin::ResolvedContext &resolved,
-                                     const admin::Context<EnumT> &ctx) {
-            const auto permissions = collectPermissions(ctx);
-
-            for (const auto permission : permissions)
-                if (!checkSinglePermission(user, resolved, ctx, permission))
-                    return false;
-
-            return true;
-        }
-
+    // The daemon's admin resolver. It finds the target (an API key's owner, an account, a vault through its storage
+    // engine and its owner), answers mirrored vaults and lets super admins through; what the admin role grants is the
+    // core's (admin::Core, rbac/resolver/admin/Core.hpp), which other hosts reuse.
+    class Admin : admin::Core {
         template<typename EnumT>
         static admin::ResolvedContext resolveContext(const admin::Context<EnumT> &ctx) {
             static_assert(std::is_enum_v<EnumT>,
@@ -132,6 +37,8 @@ namespace vh::rbac::resolver {
 
             admin::ResolvedContext resolved{};
             resolved.identity = ctx.identity;
+            // The vault's storage engine, where the vault is found through one; the core reads only the vault.
+            std::shared_ptr<storage::Engine> engine;
 
             if constexpr (AdminResolverTraits<EnumT>::domain == Domain::APIKey) {
                 if (ctx.api_key_id)
@@ -142,10 +49,10 @@ namespace vh::rbac::resolver {
                     resolved.owner = vh::identities::manager().user(*ctx.target_user_id);
 
                 if (ctx.vault_id)
-                    resolved.engine = runtime::Deps::get().storageManager->getEngine(*ctx.vault_id);
+                    engine = runtime::Deps::get().storageManager->getEngine(*ctx.vault_id);
 
-                if (resolved.engine)
-                    resolved.vault = resolved.engine->vault;
+                if (engine)
+                    resolved.vault = engine->vault;
             }
             else if constexpr (AdminResolverTraits<EnumT>::domain == Domain::Identity) {
                 if (ctx.target_user_id)
@@ -158,10 +65,10 @@ namespace vh::rbac::resolver {
             else if constexpr (AdminResolverTraits<EnumT>::domain == Domain::Vault) {
                 if (ctx.vault) resolved.vault = ctx.vault;
                 else if (ctx.vault_id)
-                    resolved.engine = runtime::Deps::get().storageManager->getEngine(*ctx.vault_id);
+                    engine = runtime::Deps::get().storageManager->getEngine(*ctx.vault_id);
 
-                if (resolved.engine)
-                    resolved.vault = resolved.engine->vault;
+                if (engine)
+                    resolved.vault = engine->vault;
 
                 if (resolved.vault)
                     resolved.owner = resolved.vault->owner_id == ctx.user->id

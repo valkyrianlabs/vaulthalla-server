@@ -2,9 +2,7 @@
 
 #include "rbac/identities/User.hpp"
 #include "rbac/identities/Group.hpp"
-#include "storage/Engine.hpp"
-#include "log/Registry.hpp"
-#include "vault/model/Vault.hpp"
+#include "rbac/VaultRef.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -12,8 +10,7 @@
 
 namespace vh::rbac::resolver::vault {
     struct ResolvedContext {
-        std::shared_ptr<storage::Engine> engine;
-        std::shared_ptr<::vh::vault::model::Vault> vault;
+        std::shared_ptr<rbac::VaultRef> vault;
         std::shared_ptr<rbac::identities::User> owner;
         std::shared_ptr<rbac::identities::User> targetUser;
         std::shared_ptr<rbac::identities::Group> targetGroup;
@@ -21,11 +18,11 @@ namespace vh::rbac::resolver::vault {
         // may be named is ops::roles' and ops::peer_policy's to check; the resolver judges the actor's right.
         std::optional<uint32_t> targetPeer;
 
+        // A vault and its owner. The host resolves the vault from its storage (the daemon: from the vault's storage
+        // engine, so a vault present means an engine was found too) and says what it could not resolve; nothing is
+        // logged here.
         [[nodiscard]] bool isValid() const {
-            if (!engine) log::Registry::auth()->warn("ResolvedContext is missing engine");
-            if (!vault) log::Registry::auth()->warn("ResolvedContext is missing vault");
-            if (!owner) log::Registry::auth()->warn("ResolvedContext is missing owner");
-            return engine && vault && owner;
+            return vault && owner;
         }
 
         [[nodiscard]] bool hasTargetUser() const { return !!targetUser; }

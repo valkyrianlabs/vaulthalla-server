@@ -10,6 +10,7 @@
 #include <filesystem>
 #include "db/Fwd.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "rbac/VaultRef.hpp"
 
 namespace vh::vault::model {
 
@@ -18,8 +19,8 @@ enum class VaultType { Local, S3 };
 std::string to_string(const VaultType& type);
 VaultType from_string(const std::string& type);
 
-struct Vault {
-    uint32_t id{}, owner_id{};
+// id and owner_id are rbac::VaultRef's: the part of a vault the RBAC resolvers read.
+struct Vault : rbac::VaultRef {
     // vault.uid (spec 01 §4.1): drawn by Vault::upsertVault when the vault is created, never changed. Empty only on a
     // vault not yet stored.
     std::optional<vh::crypto::id::ObjectUid> uid{};

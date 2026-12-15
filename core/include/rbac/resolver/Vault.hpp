@@ -1,11 +1,11 @@
 #pragma once
 
-#include "vault/Context.hpp"
-#include "vault/ResolvedContext.hpp"
-#include "ResolverTraits/Fwd.hpp"
-#include "vault/policy/Base.hpp"
-#include "vault/ResolverMode.hpp"
-#include "rbac/resolver/VaultOwner.hpp"
+#include "rbac/resolver/vault/Context.hpp"
+#include "rbac/resolver/vault/Core.hpp"
+#include "rbac/resolver/vault/ResolvedContext.hpp"
+#include "rbac/resolver/ResolverTraits/Fwd.hpp"
+#include "rbac/resolver/vault/policy/Base.hpp"
+#include "rbac/resolver/vault/ResolverMode.hpp"
 #include "rbac/resolver/vault/policy/Filesystem.hpp"
 #include "rbac/resolver/vault/policy/Roles.hpp"
 
@@ -26,125 +26,24 @@
 #include "auth/identity/Gate.hpp"
 #include "vault/opaque/Gate.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
+#include "log/Registry.hpp"
 
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <algorithm>
 #include <vector>
 
 namespace vh::rbac::resolver {
-    class Vault {
-        template<typename EnumT>
-        static bool checkSinglePermissionTraits(
-            const std::shared_ptr<rbac::identities::User> &user,
-            const vault::ResolvedContext &resolved,
-            const vault::Context<EnumT> &ctx,
-            const EnumT permission
-        ) {
-            const auto allowed = [&] {
-                if constexpr (VaultResolverMode<EnumT>::vault_roles) {
-                    // One coherent version of the user and its groups for the whole check.
-                    const auto view = user->authz();
-                    if (!view.authorizing()) return false;
-                    if (const auto *globals = view.vaultGlobals();
-                        globals && grantedByGlobals(*globals, user, resolved, permission))
-                        return true;
-                    return grantedByVaultRoles(view, resolved.vault->id, permission);
-                } else {
-                    // One state for the whole check (no copy of the global policy per permission).
-                    const auto state = user->state();
-                    if (!state->authorizing() || !state->roles.admin) return false;
-                    return grantedByGlobals(state->roles.admin->vGlobals, user, resolved, permission);
-                }
-            }();
-
-            if (!allowed) return false;
-            return vault::ContextPolicy<EnumT>::validate(user, resolved, permission, ctx);
-        }
-
-        // The admin vault globals, in the scope the vault falls under for this user (VaultScope.hpp): its own, an
-        // admin's, a user's. The filesystem evaluator's globals stage reads the same scope.
-        template<typename EnumT>
-        static bool grantedByGlobals(
-            const permission::admin::VaultGlobals &globals,
-            const std::shared_ptr<rbac::identities::User> &user,
-            const vault::ResolvedContext &resolved,
-            const EnumT permission
-        ) {
-            switch (vaultScope(user->id, *resolved.owner)) {
-                case VaultScope::Self: return VaultResolverTraits<EnumT>::self(globals.self).has(permission);
-                case VaultScope::Admin: return VaultResolverTraits<EnumT>::admin(globals.admin).has(permission);
-                case VaultScope::User: return VaultResolverTraits<EnumT>::user(globals.user).has(permission);
-            }
-            return false;
-        }
-
-        // A vault role on this vault, the account's own or one of its groups'. The bits only grant (no role denies
-        // what another role or the globals grant).
-        template<typename EnumT>
-        static bool grantedByVaultRoles(const rbac::identities::AuthzView &view, const uint32_t vaultId, const EnumT permission) {
-            const auto grants = [&](const auto &roles) {
-                const auto it = roles.find(vaultId);
-                return it != roles.end() && it->second && VaultResolverTraits<EnumT>::direct(*it->second).has(permission);
-            };
-            if (grants(view.user->roles.vaults)) return true;
-            return std::ranges::any_of(view.groups, [&](const auto &group) { return group && grants(group->roles.vaults); });
-        }
-
-        template<typename EnumT>
-        static std::vector<EnumT> collectPermissions(const vault::Context<EnumT> &ctx) {
-            static_assert(std::is_enum_v<EnumT>,
-                          "vh::rbac::resolver::Vault::collectPermissions(): EnumT must be an enum type");
-
-            // One allocation, filled in place (growing after reserve() trips GCC's -O3 -Wfree-nonheap-object).
-            std::vector<EnumT> out((ctx.permission ? 1u : 0u) + ctx.permissions.size());
-            auto next = out.begin();
-            if (ctx.permission) *next++ = *ctx.permission;
-            std::ranges::copy(ctx.permissions, next);
-
-            if (out.empty())
-                throw std::invalid_argument(
-                    "vh::rbac::resolver::Vault::has(): Context must provide either permission or permissions");
-
-            return out;
-        }
-
-        template<typename EnumT>
-        static bool checkSinglePermission(
-            const std::shared_ptr<rbac::identities::User> &user,
-            const vault::ResolvedContext &resolved,
-            const vault::Context<EnumT> &ctx,
-            const EnumT permission
-        ) {
-            static_assert(std::is_enum_v<EnumT>,
-                          "vh::rbac::resolver::Vault::checkSinglePermission(): EnumT must be an enum type");
-
-            if (!user || !resolved.isValid()) return false;
-
-            if constexpr (VaultResolverMode<EnumT>::policy_only)
-                return vault::ContextPolicy<EnumT>::validate(user, resolved, permission, ctx);
-            else return checkSinglePermissionTraits(user, resolved, ctx, permission);
-        }
-
-        template<typename EnumT>
-        static bool checkPermissions(
-            const std::shared_ptr<rbac::identities::User> &user,
-            const vault::ResolvedContext &resolved,
-            const vault::Context<EnumT> &ctx
-        ) {
-            const auto permissions = collectPermissions(ctx);
-
-            for (const auto permission: permissions)
-                if (!checkSinglePermission(user, resolved, ctx, permission))
-                    return false;
-
-            return true;
-        }
-
+    // The daemon's vault resolver. It finds the vault's storage engine and owner, refuses opaque vaults, answers
+    // mirrored ones from their grant, lets super admins through, applies the identity gate and logs; what the roles
+    // grant is the core's (vault::Core, rbac/resolver/vault/Core.hpp), which other hosts reuse.
+    class Vault : vault::Core {
         static std::shared_ptr<storage::Engine> resolveEngine(
             const std::optional<uint32_t> &vaultId,
             const std::optional<std::filesystem::path> &path,
@@ -174,20 +73,19 @@ namespace vh::rbac::resolver {
             return nullptr;
         }
 
+        // The core's context for the vault `engine` holds (resolveEngine). The vault is only ever set from the engine,
+        // so the core's ResolvedContext::isValid() (a vault and its owner) also means an engine was found.
         static vault::ResolvedContext resolveVaultContext(
-            const std::optional<uint32_t> &vaultId,
-            const std::optional<std::filesystem::path> &path,
-            const std::shared_ptr<::vh::fs::model::Entry> &entry,
+            const std::shared_ptr<storage::Engine> &engine,
             const std::optional<std::string> &targetSubjectType,
             const std::optional<uint32_t> &targetSubjectId,
             const std::shared_ptr<rbac::identities::User> &actor
         ) {
             vault::ResolvedContext resolved{};
 
-            resolved.engine = resolveEngine(vaultId, path, entry);
-            if (!resolved.engine) return resolved;
+            if (!engine) return resolved;
 
-            resolved.vault = resolved.engine->vault;
+            resolved.vault = engine->vault;
             if (!resolved.vault) return resolved;
 
             // The owner only answers "is the vault owned by an admin": the caller when it owns the vault, else the
@@ -209,6 +107,29 @@ namespace vh::rbac::resolver {
             return resolved;
         }
 
+        // ResolvedContext::isValid(), saying what is missing (the core does not log).
+        static bool resolvedOrWarn(const std::shared_ptr<storage::Engine> &engine,
+                                   const vault::ResolvedContext &resolved) {
+            if (!engine) log::Registry::auth()->warn("ResolvedContext is missing engine");
+            if (!resolved.vault) log::Registry::auth()->warn("ResolvedContext is missing vault");
+            if (!resolved.owner) log::Registry::auth()->warn("ResolvedContext is missing owner");
+            return resolved.isValid();
+        }
+
+        // What a context named, for the log when it could not be resolved.
+        static std::string dump(const std::shared_ptr<rbac::identities::User> &user,
+                                const std::optional<uint32_t> &vault_id,
+                                const std::optional<std::filesystem::path> &path,
+                                const std::shared_ptr<::vh::fs::model::Entry> &entry) {
+            std::ostringstream oss;
+            const std::string in(2, ' ');
+            oss << in << "User: " << user->name() << "\n";
+            oss << in << "Vault ID: " << (vault_id ? std::to_string(*vault_id) : "nullopt") << "\n";
+            oss << in << "Path: " << (path ? path->string() : "nullopt") << "\n";
+            oss << in << "Entry: " << (entry ? entry->name : "nullopt") << ", Entry Path: " << (entry ? entry->path : "nullopt") << "\n";
+            return oss.str();
+        }
+
         // A vault this server holds as another server's copy (rbac/Mirrored.hpp): exactly what its core granted this
         // server, for this server's super admins, and nothing for anyone else. No local source applies (vault roles,
         // groups', the admin role's globals, ownership); no grant recorded, nobody. Filesystem actions go to the
@@ -219,6 +140,9 @@ namespace vh::rbac::resolver {
             if (!held.grant || !held.grant->role) return false;
             if constexpr (!VaultResolverMode<EnumT>::policy_only)
                 if (!ctx.user->isSuperAdmin()) return false;
+            // The core does not log; this is the warning ResolvedContext::isValid() gave here.
+            if constexpr (!VaultResolverMode<EnumT>::policy_only)
+                if (!resolved.owner) log::Registry::auth()->warn("ResolvedContext is missing owner");
             for (const auto permission : collectPermissions(ctx)) {
                 if constexpr (VaultResolverMode<EnumT>::policy_only) {
                     const fs::Request req{.user = ctx.user, .action = permission, .vaultId = resolved.vault->id,
@@ -266,15 +190,17 @@ namespace vh::rbac::resolver {
             // atomic load and everything below is as it always was. Otherwise the vault is resolved first, super
             // admins included, so that a mirrored one answers from its grant alone.
             if (vh::rbac::mirrored::any()) {
-                const auto resolved = resolveVaultContext(ctx.vault_id, ctx.path, ctx.entry, ctx.target_subject_type,
-                                                          ctx.target_subject_id, ctx.user);
+                const auto engine = resolveEngine(ctx.vault_id, ctx.path, ctx.entry);
+                const auto resolved = resolveVaultContext(engine, ctx.target_subject_type, ctx.target_subject_id,
+                                                          ctx.user);
                 if (resolved.vault)
                     if (const auto held = vh::rbac::mirrored::find(resolved.vault->id))
                         return hasOnMirror(ctx, resolved, *held);
                 if (ctx.user->isSuperAdmin()) return true;
-                if (!resolved.isValid()) {
+                if (!resolvedOrWarn(engine, resolved)) {
                     log::Registry::auth()->warn(
-                        "vh::rbac::resolver::Vault::resolveVaultContext(): Failed to resolve:\n{}", ctx.dump());
+                        "vh::rbac::resolver::Vault::resolveVaultContext(): Failed to resolve:\n{}",
+                        dump(ctx.user, ctx.vault_id, ctx.path, ctx.entry));
                     return false;
                 }
                 return checkPermissions(ctx.user, resolved, ctx);
@@ -282,18 +208,17 @@ namespace vh::rbac::resolver {
 
             if (ctx.user->isSuperAdmin()) return true;
 
+            const auto engine = resolveEngine(ctx.vault_id, ctx.path, ctx.entry);
             const auto resolved = resolveVaultContext(
-                ctx.vault_id,
-                ctx.path,
-                ctx.entry,
+                engine,
                 ctx.target_subject_type,
                 ctx.target_subject_id,
                 ctx.user
             );
 
-            if (!resolved.isValid()) {
+            if (!resolvedOrWarn(engine, resolved)) {
                 log::Registry::auth()->warn("vh::rbac::resolver::Vault::resolveVaultContext(): Failed to resolve:\n{}",
-                                            ctx.dump());
+                                            dump(ctx.user, ctx.vault_id, ctx.path, ctx.entry));
                 return false;
             }
 
