@@ -120,6 +120,31 @@ TEST(RolePermissions, VaultGlobalsJsonRoundTrips) {
     EXPECT_EQ(read.user.template_role_id, std::nullopt);
 }
 
+// An admin role read from JSON is the role that wrote it, bound to an account or not. to_json writes an unbound role's
+// user_id as null, which the reader took for a number ("type must be number, but is null"); updateFromJson leaves the
+// binding alone on null, as role::Vault does with a null assignment.
+TEST(RolePermissions, AdminRoleJsonRoundTrips) {
+    for (const auto userId : {std::optional<uint32_t>{}, std::optional<uint32_t>{42}}) {
+        auto role = rbac::role::Admin::SecurityAdmin(userId);
+        role.description = "audits, and keys";
+        role.stats.grant(rbac::permission::admin::StatsPermissions::Manage);
+        role.keys.encryptionKeys.revoke(rbac::permission::admin::keys::EncryptionKeyPermissions::Export);
+
+        const nlohmann::json written = role;
+        std::optional<rbac::role::Admin> read;
+        ASSERT_NO_THROW(read.emplace(written)) << written.dump();
+        EXPECT_EQ(nlohmann::json(*read), written);
+        EXPECT_EQ(read->user_id, userId);
+        EXPECT_EQ(read->toFlagsString(), role.toFlagsString());
+        EXPECT_EQ(nlohmann::json(written.get<rbac::role::Admin>()), written);
+
+        const auto target = std::make_shared<rbac::role::Admin>(rbac::role::Admin::None(7));
+        ASSERT_NO_THROW(target->updateFromJson(written)) << written.dump();
+        EXPECT_EQ(target->toFlagsString(), role.toFlagsString());
+        EXPECT_EQ(target->user_id, userId ? userId : std::optional<uint32_t>{7});
+    }
+}
+
 // A permission reads back what it writes: {bit_position, qualified, description, slug, value}. The reader wanted name, id
 // and created_at, none of which to_json emits. The id is the catalog's and never comes from JSON (Meta's rule).
 TEST(RolePermissions, PermissionJsonReadsWhatItWrites) {
