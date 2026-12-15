@@ -1,14 +1,19 @@
 """Contract: trees of core/ that must not reach into the rest of the daemon keep to what they may include.
 
 tools/contracts/include_direction.py holds the table (tree -> what it may include). The rules half of RBAC
-(rbac-rules: permission sets, roles, globs, the permission resolver, the vault scope rule and the filesystem path
-decision) includes only itself, the standard library, nlohmann/json and fmt, so it can be lifted out for hosts that
+(rbac-rules: permission sets, roles, globs, the permission resolver and the filesystem path decision) includes only
+itself, the standard library, nlohmann/json and fmt, so it can be lifted out for hosts that
 load roles from their own store, and never includes the user and group models. The models (identity-models,
 rbac::identities under rbac/identities/, with rbac/AtomicSharedPtr.hpp) include only themselves, those rules headers,
 the standard library, nlohmann/json and fmt; their rows are decoded in
 core/src/db/query/identities/Rows.cpp and their CLI tables drawn in core/src/protocols/shell/util/identityTables.cpp. Rows are decoded on the server side (core/src/db/query/rbac/Rows.cpp), the override
 table is drawn by the shell (core/src/protocols/shell/util/overrideTable.cpp), and resolving an account, an entry and
-a vault into a path decision is the daemon's (core/src/rbac/fs/Decide.cpp). The preview contract (preview-contract)
+a vault into a path decision is the daemon's (core/src/rbac/fs/Decide.cpp). The resolver cores (rbac-resolvers: the
+vault and admin resolvers' template cores, their contexts, traits and pure policies, the vault scope rule and
+rbac::VaultRef) include only themselves, the rules set's and the models' headers, the standard library, nlohmann/json
+and fmt; neither the rules nor the models include them (rules <- identities <- resolvers), and finding the vault, the
+mirror, opaque and identity gates, the filesystem ContextPolicy and logging stay in the daemon's shells
+(core/include/rbac/resolver/{Vault,Admin,VaultOwner}.hpp). The preview contract (preview-contract)
 keeps to itself, the standard library, nlohmann/json and fmt the same way.
 
 Run by module: python3 -m unittest tools.contracts.test_include_direction_contract
@@ -45,13 +50,15 @@ class IncludeDirectionContract(unittest.TestCase):
         files = set(inc.check(rules).files)
         for must in ("include/rbac/permission/Permission.hpp", "src/rbac/role/Admin.cpp",
                      "include/rbac/role/vault/Global.hpp", "src/rbac/fs/glob/Matcher.cpp",
-                     "include/rbac/resolver/Permission.hpp", "include/rbac/resolver/VaultScope.hpp",
+                     "include/rbac/resolver/Permission.hpp",
                      "include/rbac/fs/policy/Evaluator.hpp", "src/rbac/fs/policy/Evaluator.cpp",
                      "include/rbac/fs/policy/Decision.hpp", "src/rbac/fs/policy/Decision.cpp"):
             self.assertIn(must, files)
         # The server side of RBAC is outside it: resolving a request against identities, storage and shares.
         self.assertFalse(any(f.startswith(("include/rbac/resolver/vault/", "src/rbac/fs/Decide", "src/rbac/fs/Share",
-                                           "include/rbac/resolver/VaultOwner", "src/rbac/s3/")) for f in files))
+                                           "include/rbac/resolver/VaultOwner", "src/rbac/s3/",
+                                           "include/rbac/resolver/VaultScope", "include/rbac/resolver/admin/"))
+                             for f in files))
 
     def test_the_identity_models_tree_covers_the_models(self) -> None:
         models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
@@ -94,6 +101,66 @@ class IncludeDirectionContract(unittest.TestCase):
             'src/rbac/role/Admin.cpp: #include "../../../include/rbac/identities/Fwd.hpp" '
             '(include/rbac/identities/Fwd.hpp)',
             "src/rbac/role/Admin.cpp: #include <rbac/AtomicSharedPtr.hpp> (include/rbac/AtomicSharedPtr.hpp)",
+        ])
+
+    def test_the_rbac_resolvers_tree_covers_the_cores(self) -> None:
+        resolvers = next(c for c in inc.CONTRACTS if c.name == "rbac-resolvers")
+        files = set(inc.check(resolvers).files)
+        for must in ("include/rbac/resolver/vault/Core.hpp", "include/rbac/resolver/admin/Core.hpp",
+                     "include/rbac/resolver/vault/Context.hpp", "include/rbac/resolver/vault/ResolvedContext.hpp",
+                     "include/rbac/resolver/admin/Context.hpp", "include/rbac/resolver/admin/ResolvedContext.hpp",
+                     "include/rbac/resolver/vault/ResolverTraits.hpp", "include/rbac/resolver/admin/ResolverTraits.hpp",
+                     "include/rbac/resolver/ResolverTraits/Fwd.hpp", "include/rbac/resolver/vault/ResolverMode.hpp",
+                     "include/rbac/resolver/vault/policy/Base.hpp", "include/rbac/resolver/vault/policy/Roles.hpp",
+                     "include/rbac/resolver/admin/policy/Base.hpp", "include/rbac/resolver/VaultScope.hpp",
+                     "include/rbac/VaultRef.hpp"):
+            self.assertIn(must, files)
+        # The daemon's shells stay out: finding vaults and owners, mirror/opaque/identity gates, the filesystem
+        # ContextPolicy (rbac::fs::decide), logging.
+        for shell in ("include/rbac/resolver/Vault.hpp", "include/rbac/resolver/Admin.hpp",
+                      "include/rbac/resolver/VaultOwner.hpp", "include/rbac/resolver/vault/policy/Filesystem.hpp",
+                      "include/rbac/resolver/vault/all.hpp", "include/rbac/resolver/admin/all.hpp",
+                      "include/rbac/resolver/PeerVault.hpp", "include/vault/model/Vault.hpp",
+                      "include/identities/Manager.hpp", "include/storage/Engine.hpp", "include/log/Registry.hpp"):
+            self.assertFalse(inc.under(shell, resolvers.tree + resolvers.also), shell)
+        # Beyond themselves they reach the rules set's and the identity models' headers, nothing else of core/.
+        rules = next(c for c in inc.CONTRACTS if c.name == "rbac-rules")
+        models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
+        for prefix in resolvers.also:
+            self.assertTrue(prefix.startswith("include/") and prefix in rules.tree + models.tree, prefix)
+
+    def test_neither_the_rules_nor_the_models_include_the_resolvers(self) -> None:
+        rules = next(c for c in inc.CONTRACTS if c.name == "rbac-rules")
+        models = next(c for c in inc.CONTRACTS if c.name == "identity-models")
+        resolvers = next(c for c in inc.CONTRACTS if c.name == "rbac-resolvers")
+        # rules <- identities <- resolvers: the resolvers are outside both trees and everything either may include.
+        for resolver in inc.check(resolvers).files:
+            self.assertFalse(inc.under(resolver, rules.tree + rules.also), resolver)
+            self.assertFalse(inc.under(resolver, models.tree + models.also), resolver)
+        # So a rules or model header that reaches for a resolver header is a violation.
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp) / "core"
+            for rel, text in {
+                "include/rbac/role/Admin.hpp": '#include "rbac/resolver/VaultScope.hpp"\n',
+                "include/rbac/identities/User.hpp": '#include "rbac/resolver/vault/Core.hpp"\n'
+                                                    '#include "rbac/VaultRef.hpp"\n',
+                "include/rbac/resolver/VaultScope.hpp": "#pragma once\n",
+                "include/rbac/resolver/vault/Core.hpp": "#pragma once\n",
+                "include/rbac/VaultRef.hpp": "#pragma once\n",
+            }.items():
+                path = core / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            rules_pic = inc.check(rules, core)
+            models_pic = inc.check(models, core)
+        self.assertEqual(rules_pic.violations, [
+            'include/rbac/role/Admin.hpp: #include "rbac/resolver/VaultScope.hpp" '
+            '(include/rbac/resolver/VaultScope.hpp)',
+        ])
+        self.assertEqual(sorted(models_pic.violations), [
+            'include/rbac/identities/User.hpp: #include "rbac/VaultRef.hpp" (include/rbac/VaultRef.hpp)',
+            'include/rbac/identities/User.hpp: #include "rbac/resolver/vault/Core.hpp" '
+            '(include/rbac/resolver/vault/Core.hpp)',
         ])
 
     def test_the_preview_contract_tree_covers_the_contract(self) -> None:
