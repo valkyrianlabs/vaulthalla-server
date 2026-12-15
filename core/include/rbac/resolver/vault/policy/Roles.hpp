@@ -4,7 +4,6 @@
 #include "rbac/resolver/vault/ResolvedContext.hpp"
 #include "rbac/role/Vault.hpp"
 #include "rbac/identities/User.hpp"
-#include "vault/model/Vault.hpp"
 
 namespace vh::rbac::resolver::vault {
     template<>
