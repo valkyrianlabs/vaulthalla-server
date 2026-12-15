@@ -140,6 +140,9 @@ namespace vh::rbac::resolver {
             if (!held.grant || !held.grant->role) return false;
             if constexpr (!VaultResolverMode<EnumT>::policy_only)
                 if (!ctx.user->isSuperAdmin()) return false;
+            // The core does not log; this is the warning ResolvedContext::isValid() gave here.
+            if constexpr (!VaultResolverMode<EnumT>::policy_only)
+                if (!resolved.owner) log::Registry::auth()->warn("ResolvedContext is missing owner");
             for (const auto permission : collectPermissions(ctx)) {
                 if constexpr (VaultResolverMode<EnumT>::policy_only) {
                     const fs::Request req{.user = ctx.user, .action = permission, .vaultId = resolved.vault->id,

@@ -9,6 +9,8 @@
 #include "rbac/resolver/ResolverTraits/Fwd.hpp"
 #include "rbac/resolver/VaultScope.hpp"
 
+#include "rbac/Fwd.hpp"
+
 #include "rbac/identities/Group.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
@@ -30,9 +32,14 @@
 // identity gate).
 //
 // A host supplies ContextPolicy<permission::vault::FilesystemAction> (policy_only: the filesystem decision is all of
-// it). The generic ContextPolicy (policy/Base.hpp) answers true, so a host that resolves filesystem actions without
-// its own specialisation would grant every one. The daemon's is rbac/resolver/vault/policy/Filesystem.hpp.
+// it). The daemon's is rbac/resolver/vault/policy/Filesystem.hpp.
 namespace vh::rbac::resolver::vault {
+    // Declared here, defined by the host. The generic ContextPolicy (policy/Base.hpp) answers true, so without this a
+    // host that resolved filesystem actions without its own policy would grant every one; with it, that host does not
+    // compile.
+    template<>
+    struct ContextPolicy<permission::vault::FilesystemAction>;
+
     struct Core {
         template<typename EnumT>
         static bool checkSinglePermissionTraits(
