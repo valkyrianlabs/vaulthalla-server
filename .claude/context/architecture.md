@@ -2162,7 +2162,7 @@ crypto, server identity, in-memory pairing, handshake authorization (the listene
 `peer` linked servers: card and transcript crypto, link requests, keys, the link service (see "Linked servers").
 
 **The RBAC rules set** (`rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/fs/policy/`, `rbac/resolver/permission/`
-with `rbac/resolver/Permission.hpp`, `rbac/resolver/VaultScope.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes
+with `rbac/resolver/Permission.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes
 only itself, the standard library,
 nlohmann/json and fmt, so it can become a library that hosts other than the daemon (Vaulthalla Desktop) link, feeding
 roles from their own store. Rows are decoded server-side (`db/query/rbac/Rows.hpp`), the CLI's override table is
@@ -2177,11 +2177,29 @@ the roles from the identities (own vault role, groups' in group order, the globa
 calling the evaluator. The global policy is resolved only when no own or group role is present, because placing the
 vault in a scope looks its owner up, which on a cold identity index is a database load (test_identities_manager). `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
 `rbac-rules`, `identity-models` (the user and group models under `rbac/identities/` with `rbac/AtomicSharedPtr.hpp`:
-the rules set's headers besides; the rules never include them) and `preview-contract`; add a row for another tree); the rest of `rbac/` (resolver/vault, admin,
-fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner) is
-server-side and may include both. The non-filesystem vault permissions (`resolver::Vault`: sync and role bits, the
-globals in scope OR any own/group vault role) are still chosen there, through `VaultResolverTraits`, which names
-`rbac::identities::User`.
+the rules set's headers besides; the rules never include them), `rbac-resolvers` (below) and `preview-contract`; add a
+row for another tree). The direction is rules <- identities <- resolvers: neither the rules nor the models include a
+resolver header.
+
+**The resolver cores** (`rbac-resolvers`: `rbac/resolver/{vault,admin}/Core.hpp`, their `Context`, `ResolvedContext`,
+`ResolverTraits`, `vault/ResolverMode.hpp`, `ResolverTraits/Fwd.hpp`, `ContextPolicy/Fwd.hpp`, the generic
+`policy/Base.hpp`s, `vault/policy/Roles.hpp`, `admin/policy/`, `rbac/resolver/VaultScope.hpp` and `rbac/VaultRef.hpp`)
+include only themselves, the rules set's and the models' headers, the standard library, nlohmann/json and fmt.
+`vault::Core` holds the vault resolver's templates (`checkSinglePermissionTraits`, `grantedByGlobals`,
+`grantedByVaultRoles`, `collectPermissions`, `checkSinglePermission`, `checkPermissions`: the globals in the vault's
+scope, OR any own/group vault role where `VaultResolverMode::vault_roles`, then the permission's `ContextPolicy`;
+`policy_only` permissions are the policy alone) and `admin::Core` the admin resolver's (`collectPermissions`,
+`checkSinglePermission`, `checkPermissions`). They read a vault as `rbac::VaultRef` (`id`, `owner_id`), which
+`vault::model::Vault` derives from; the resolved contexts hold a `shared_ptr<rbac::VaultRef>` and no storage engine.
+`vault::ResolvedContext::isValid()` is a vault and an owner and logs nothing. A host supplies the
+`ContextPolicy<FilesystemAction>` specialisation (the generic one answers true): the daemon's is
+`rbac/resolver/vault/policy/Filesystem.hpp` (`rbac::fs::decide`, logging, `QuietFilesystemDenials`).
+`test_rbac_resolver_cores.cpp` exercises the cores with detached users and includes only library-side headers. The
+daemon's shells, `resolver::Vault` and `resolver::Admin` (`rbac/resolver/{Vault,Admin}.hpp`), derive privately from the
+cores and keep the public `has*` API: they find the vault's engine and owner (the engine stays in a local), refuse
+opaque vaults, answer mirrored ones, pass super admins, apply the identity gate and log what they could not resolve.
+The rest of `rbac/` (fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch,
+resolver/VaultOwner, resolver/PeerVault, the shells) is server-side and may include all three.
 
 **Config keys renamed or moved (#164).** `config.yaml` is never rewritten on upgrade, so `loadConfig` keeps reading
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and
@@ -2413,7 +2431,8 @@ subject's assignment; both `vh vault role override ...` and ws `role.vault.overr
   ever passed and a vault path equal to another vault's FUSE root resolved to that vault. `rbac::fs::decide` refuses an
   entry whose `vault_id` differs from the request's vault (`EntryVaultMismatch`).
 - **Per-scope vault permissions use one rule** (`rbac::resolver::vaultScope`, pure in `rbac/resolver/VaultScope.hpp`
-  from actor id, owner id and the owner's admin standing; `rbac/resolver/VaultOwner.hpp` reads the owner from the
+  from actor id, owner id and the owner's admin standing, or from the owner's account; `rbac/resolver/VaultOwner.hpp`
+  reads an owner known only by id from the
   identities): the actor's own vault is `self`, a vault whose owner is `User::isAdmin()` is `admin`, any other is `user`. It picks the
   scope for the admin role's `admin.vaults.<scope>` (`resolver::Admin`), the global vault policy's sync/role bits
   (`resolver::Vault::grantedByGlobals`), the filesystem decision's globals stage (`VaultRoles::global`, chosen by `rbac::fs::decide`) and
