@@ -148,10 +148,11 @@ VaultType vh::vault::model::from_string(const std::string& type) {
 }
 
 Vault::Vault(pqxx::row_ref row)
-    : id(row["id"].as<unsigned int>()),
-      // vault.owner_id is ON DELETE SET NULL: deleting a user leaves their vaults ownerless (0, shown as N/A).
-      // Reading it as non-null threw in listVaults and stopped the daemon from starting at all (vh-storage).
-      owner_id(row["owner_id"].is_null() ? 0u : row["owner_id"].as<unsigned int>()),
+    : rbac::VaultRef{
+          .id = row["id"].as<unsigned int>(),
+          // vault.owner_id is ON DELETE SET NULL: deleting a user leaves their vaults ownerless (0, shown as N/A).
+          // Reading it as non-null threw in listVaults and stopped the daemon from starting at all (vh-storage).
+          .owner_id = row["owner_id"].is_null() ? 0u : row["owner_id"].as<unsigned int>()},
       uid(try_get<std::string>(row, "uid").transform([](const std::string& text) { return vh::crypto::id::fromUuid(text); })),
       name(row["name"].as<std::string>()),
       description(try_get<std::string>(row, "description").value_or("")),
