@@ -40,8 +40,10 @@ void to_json(nlohmann::json& j, const Directories& v) {
     };
 }
 
+// The share set is read in place (get_to): assigning a freshly read Share replaced its flag prefix ("dirs-share") with a
+// default one, so a read-back role printed --allow-undefined_share-* flags that no command accepts.
 void from_json(const nlohmann::json& j, Directories& v) {
-    v.share = j.at("share").get<Share>();
+    j.at("share").get_to(v.share);
     v.clear();
     if (j.at("list").get<bool>()) v.grant(DirectoryPermissions::List);
     if (j.at("upload").get<bool>()) v.grant(DirectoryPermissions::Upload);

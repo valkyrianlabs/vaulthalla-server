@@ -145,6 +145,65 @@ TEST(RolePermissions, AdminRoleJsonRoundTrips) {
     }
 }
 
+// Every permission group reads back what it writes, with every bit and the same flags: identities::Groups dropped
+// ViewMembers on the way back, and vault::fs::Directories lost its share set's flag prefix (--allow-undefined_share-*).
+template<class T>
+void expectGroupJsonRoundTrips(const T& group, const char* label) {
+    const nlohmann::json written = group;
+    T read{};
+    ASSERT_NO_THROW(written.get_to(read)) << label << ": " << written.dump();
+    EXPECT_EQ(nlohmann::json(read), written) << label;
+    if constexpr (requires { group.toBitString(); }) EXPECT_EQ(read.toBitString(), group.toBitString()) << label;
+    else if constexpr (requires { group.toFlagsString(); })
+        EXPECT_EQ(read.toFlagsString(), group.toFlagsString()) << label;
+    else EXPECT_EQ(read.toFlagString(), group.toFlagString()) << label;
+}
+
+template<class RoleT>
+void expectAdminGroupsRoundTrip(const RoleT& r, const char* label) {
+    expectGroupJsonRoundTrips(r.identities, label);
+    expectGroupJsonRoundTrips(r.identities.users, label);
+    expectGroupJsonRoundTrips(r.identities.groups, label);
+    expectGroupJsonRoundTrips(r.identities.admins, label);
+    expectGroupJsonRoundTrips(r.vaults, label);
+    expectGroupJsonRoundTrips(r.audits, label);
+    expectGroupJsonRoundTrips(r.settings, label);
+    expectGroupJsonRoundTrips(r.roles, label);
+    expectGroupJsonRoundTrips(r.keys, label);
+    expectGroupJsonRoundTrips(r.keys.apiKeys, label);
+    expectGroupJsonRoundTrips(r.keys.encryptionKeys, label);
+    expectGroupJsonRoundTrips(r.s3Gateway, label);
+    expectGroupJsonRoundTrips(r.stats, label);
+    expectGroupJsonRoundTrips(r.upstream, label);
+    expectGroupJsonRoundTrips(r.cloud, label);
+    expectGroupJsonRoundTrips(r.mirror, label);
+    expectGroupJsonRoundTrips(r.lockbox, label);
+}
+
+template<class RoleT>
+void expectVaultGroupsRoundTrip(const RoleT& r, const char* label) {
+    expectGroupJsonRoundTrips(static_cast<const rbac::role::vault::Base&>(r), label);
+    expectGroupJsonRoundTrips(r.roles, label);
+    expectGroupJsonRoundTrips(r.sync, label);
+    expectGroupJsonRoundTrips(r.sync.config, label);
+    expectGroupJsonRoundTrips(r.sync.action, label);
+    expectGroupJsonRoundTrips(r.fs, label);
+    expectGroupJsonRoundTrips(r.fs.files, label);
+    expectGroupJsonRoundTrips(r.fs.directories, label);
+    expectGroupJsonRoundTrips(r.fs.files.share, label);
+}
+
+TEST(RolePermissions, EveryPermissionGroupJsonRoundTrips) {
+    expectAdminGroupsRoundTrip(rbac::role::Admin::SuperAdmin(), "super_admin");
+    expectAdminGroupsRoundTrip(rbac::role::Admin::SecurityAdmin(), "security_admin");
+    expectAdminGroupsRoundTrip(rbac::role::Admin::None(), "unprivileged");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::Full(), "vault full");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::Contributor(), "vault contributor");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::ImplicitDeny(), "vault none");
+    using Global = rbac::role::vault::Global;
+    expectVaultGroupsRoundTrip(Global::Editor(5, Global::Scope::User), "global editor");
+}
+
 // A permission reads back what it writes: {bit_position, qualified, description, slug, value}. The reader wanted name, id
 // and created_at, none of which to_json emits. The id is the catalog's and never comes from JSON (Meta's rule).
 TEST(RolePermissions, PermissionJsonReadsWhatItWrites) {
