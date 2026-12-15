@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -305,9 +306,8 @@ TEST(FsPolicyDecision, TheVaultScopeRule) {
 TEST(FsPolicyDecision, AnOverrideReadFromJsonIsTheOverrideBuiltFromItsGlob) {
     const nlohmann::json j = {
         {"id", 9}, {"assignment_id", 4}, {"effect", "allow"}, {"enabled", true}, {"glob_path", "/docs/secret/*.txt"},
-        {"permission", {{"id", 12}, {"bit_position", 1}, {"name", "vault.fs.files.download"},
-                        {"description", "download"}, {"created_at", "2026-01-02 03:04:05+00"},
-                        {"updated_at", "2026-01-02 03:04:05+00"}}},
+        {"permission", {{"id", 12}, {"bit_position", 1}, {"qualified", "vault.fs.files.download"},
+                        {"description", "download"}, {"slug", "download"}}},
     };
     const rbac::permission::Override read(j);
     const auto built = allow("vault.fs.files.download", "/docs/secret/*.txt");
@@ -345,6 +345,63 @@ TEST(FsPolicyDecision, AnOverrideReadFromJsonIsTheOverrideBuiltFromItsGlob) {
     auto missing = j;
     missing.erase("glob_path");
     EXPECT_ANY_THROW((void)rbac::permission::Override(missing));
+}
+
+// Overrides read back from their own JSON (permissionOverridesFromJson of to_json) decide exactly as the ones that wrote
+// them. The permission part of an override's JSON could not be read: the writer emits `qualified`, the reader wanted
+// `name`, `id` and `created_at`.
+TEST(FsPolicyDecision, OverridesReadBackFromTheirJsonDecideTheSame) {
+    const auto exported = rbac::role::Vault::Full().toPermissions();
+    const auto overrideOf = [&](const std::string& qualified, const rbac::permission::OverrideOpt effect,
+                                const std::string& glob, const bool enabled = true) {
+        const auto it = std::ranges::find(exported, qualified, &rbac::permission::Permission::qualified_name);
+        EXPECT_NE(it, exported.end()) << qualified;
+        rbac::permission::Override out;
+        if (it != exported.end()) out.permission = *it;
+        out.id = 40;
+        out.assignment_id = 9;
+        out.effect = effect;
+        out.enabled = enabled;
+        out.pattern = rbac::fs::glob::model::Pattern::make(glob);
+        return out;
+    };
+
+    using rbac::permission::OverrideOpt;
+    auto perms = reader();
+    perms.files.revoke(rbac::permission::vault::fs::FilePermissions::Upload);
+    perms.overrides = {
+        overrideOf("vault.fs.files.download", OverrideOpt::DENY, "/private/**"),
+        overrideOf("vault.fs.files.download", OverrideOpt::ALLOW, "/private/shared/*.txt"),
+        overrideOf("vault.fs.files.upload", OverrideOpt::ALLOW, "/inbox/*"),
+        overrideOf("vault.fs.files.delete", OverrideOpt::ALLOW, "/scratch/**", false),
+        overrideOf("vault.fs.directories.list", OverrideOpt::DENY, "/hidden"),
+    };
+
+    const nlohmann::json written = perms.overrides;
+    auto read = perms;
+    read.overrides.clear();
+    ASSERT_NO_THROW(read.overrides = rbac::permission::permissionOverridesFromJson(written)) << written.dump();
+    ASSERT_EQ(read.overrides.size(), perms.overrides.size());
+    EXPECT_EQ(nlohmann::json(read.overrides), written);
+
+    for (const auto& request :
+         {file(Action::Read, "/private/a.txt"), file(Action::Read, "/private/shared/b.txt"),
+          file(Action::Read, "/docs/c.txt"), file(Action::Write, "/inbox/d.txt", false),
+          file(Action::Write, "/docs/e.txt", false), file(Action::Delete, "/scratch/f.txt"),
+          folder(Action::List, "/hidden"), folder(Action::List, "/docs"), folder(Action::Lookup, "/private"),
+          folder(Action::Lookup, "/private/shared")}) {
+        const auto want = Evaluator::evaluate(perms, request);
+        const auto got = Evaluator::evaluate(read, request);
+        const auto at = request.vaultPath.string();
+        EXPECT_EQ(got.allowed, want.allowed) << at;
+        EXPECT_EQ(got.reason, want.reason) << at;
+        EXPECT_EQ(got.evaluated_path, want.evaluated_path) << at;
+        EXPECT_EQ(got.matched_override, want.matched_override) << at;
+        EXPECT_EQ(got.override_effect, want.override_effect) << at;
+    }
+    // The overrides decide something here, or the comparison proves nothing.
+    EXPECT_EQ(Evaluator::evaluate(read, file(Action::Read, "/private/a.txt")).reason, Reason::DeniedByOverride);
+    EXPECT_EQ(Evaluator::evaluate(read, file(Action::Write, "/inbox/d.txt", false)).reason, Reason::AllowedByOverride);
 }
 
 // Reasons are logged, put in share and S3 refusals and compared by operators: their spelling is part of the surface.

@@ -1,0 +1,5 @@
+- RBAC: a permission reads back the JSON it writes (`qualified`, `value`; ids and timestamps still never come from JSON), so a permission override round-trips through JSON with the same filesystem decisions.
+- RBAC: an admin role with no bound account (`user_id: null`) reads back from its JSON; `updateFromJson` leaves the binding alone on null.
+- RBAC: the admin group permission set writes and reads `view_members`, which its JSON dropped; its text listing printed Remove Member from the delete bit and left View Members out.
+- RBAC: a vault directory permission set read from JSON keeps its share flag prefix (it printed `--allow-undefined_share-*` flags no command accepts).
+- `db::encoding::timestampToString`, `getCurrentTimestamp`, `getDate` and the S3 gateway's `iso8601`/`httpDate` use `gmtime_r` instead of the shared `std::gmtime` buffer.

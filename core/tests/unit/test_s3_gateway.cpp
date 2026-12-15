@@ -314,6 +314,22 @@ TEST(S3GatewayXmlTest, EscapesXmlReservedCharacters) {
               "a&amp;b&lt;c&gt;d&quot;e&apos;f");
 }
 
+// The response dates are printed with gmtime_r: std::gmtime's result is one buffer shared by every thread, so a
+// concurrent request (or any gmtime/localtime call) could change the date being printed. Holding that buffer shows it.
+TEST(S3GatewayXmlTest, DatesLeaveTheSharedGmtimeBufferAlone) {
+    const std::time_t held = 86400;  // 1970-01-02
+    const std::tm* shared = std::gmtime(&held);
+    ASSERT_NE(shared, nullptr);
+    const std::tm before = *shared;
+
+    EXPECT_EQ(vh::protocols::s3::xml::iso8601(std::time_t{1767323045}), "2026-01-02T03:04:05.000Z");
+    EXPECT_EQ(vh::protocols::s3::xml::httpDate(std::time_t{1767323045}), "Fri, 02 Jan 2026 03:04:05 GMT");
+
+    EXPECT_EQ(shared->tm_year, before.tm_year);
+    EXPECT_EQ(shared->tm_yday, before.tm_yday);
+    EXPECT_EQ(shared->tm_hour, before.tm_hour);
+}
+
 TEST(S3GatewayXmlTest, DeleteResultHonorsQuietModeAndErrors) {
     using namespace vh::protocols::s3::xml;
     const auto xml = deleteResult({DeletedObject{.key = "ok.txt"}},

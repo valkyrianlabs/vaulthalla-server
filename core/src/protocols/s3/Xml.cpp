@@ -3,8 +3,11 @@
 #include "protocols/s3/Listing.hpp"
 
 #include <cctype>
+#include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 
 namespace vh::protocols::s3::xml {
 
@@ -49,15 +52,27 @@ std::string escape(const std::string_view value) {
     return out;
 }
 
+namespace {
+// gmtime_r: std::gmtime returns the process's one shared buffer, which a concurrent request may overwrite before it is
+// read.
+std::tm utcCalendarTime(const std::time_t ts) {
+    std::tm tm{};
+    if (!gmtime_r(&ts, &tm)) throw std::runtime_error("Failed to format timestamp: " + std::to_string(ts));
+    return tm;
+}
+}
+
 std::string iso8601(const std::time_t ts) {
+    const std::tm tm = utcCalendarTime(ts);
     std::ostringstream out;
-    out << std::put_time(std::gmtime(&ts), "%Y-%m-%dT%H:%M:%S.000Z");
+    out << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S.000Z");
     return out.str();
 }
 
 std::string httpDate(const std::time_t ts) {
+    const std::tm tm = utcCalendarTime(ts);
     std::ostringstream out;
-    out << std::put_time(std::gmtime(&ts), "%a, %d %b %Y %H:%M:%S GMT");
+    out << std::put_time(&tm, "%a, %d %b %Y %H:%M:%S GMT");
     return out.str();
 }
 

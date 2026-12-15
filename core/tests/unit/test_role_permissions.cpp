@@ -4,6 +4,7 @@
 
 #include "db/encoding/timestamp.hpp"
 #include "rbac/Timestamp.hpp"
+#include "rbac/permission/Permission.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/resolver/permission/EnumPack.hpp"
 #include "rbac/role/Admin.hpp"
@@ -119,6 +120,117 @@ TEST(RolePermissions, VaultGlobalsJsonRoundTrips) {
     EXPECT_EQ(read.user.template_role_id, std::nullopt);
 }
 
+// An admin role read from JSON is the role that wrote it, bound to an account or not. to_json writes an unbound role's
+// user_id as null, which the reader took for a number ("type must be number, but is null"); updateFromJson leaves the
+// binding alone on null, as role::Vault does with a null assignment.
+TEST(RolePermissions, AdminRoleJsonRoundTrips) {
+    for (const auto userId : {std::optional<uint32_t>{}, std::optional<uint32_t>{42}}) {
+        auto role = rbac::role::Admin::SecurityAdmin(userId);
+        role.description = "audits, and keys";
+        role.stats.grant(rbac::permission::admin::StatsPermissions::Manage);
+        role.keys.encryptionKeys.revoke(rbac::permission::admin::keys::EncryptionKeyPermissions::Export);
+
+        const nlohmann::json written = role;
+        std::optional<rbac::role::Admin> read;
+        ASSERT_NO_THROW(read.emplace(written)) << written.dump();
+        EXPECT_EQ(nlohmann::json(*read), written);
+        EXPECT_EQ(read->user_id, userId);
+        EXPECT_EQ(read->toFlagsString(), role.toFlagsString());
+        EXPECT_EQ(nlohmann::json(written.get<rbac::role::Admin>()), written);
+
+        const auto target = std::make_shared<rbac::role::Admin>(rbac::role::Admin::None(7));
+        ASSERT_NO_THROW(target->updateFromJson(written)) << written.dump();
+        EXPECT_EQ(target->toFlagsString(), role.toFlagsString());
+        EXPECT_EQ(target->user_id, userId ? userId : std::optional<uint32_t>{7});
+    }
+}
+
+// Every permission group reads back what it writes, with every bit and the same flags: identities::Groups dropped
+// ViewMembers on the way back, and vault::fs::Directories lost its share set's flag prefix (--allow-undefined_share-*).
+template<class T>
+void expectGroupJsonRoundTrips(const T& group, const char* label) {
+    const nlohmann::json written = group;
+    T read{};
+    ASSERT_NO_THROW(written.get_to(read)) << label << ": " << written.dump();
+    EXPECT_EQ(nlohmann::json(read), written) << label;
+    if constexpr (requires { group.toBitString(); }) EXPECT_EQ(read.toBitString(), group.toBitString()) << label;
+    else if constexpr (requires { group.toFlagsString(); })
+        EXPECT_EQ(read.toFlagsString(), group.toFlagsString()) << label;
+    else EXPECT_EQ(read.toFlagString(), group.toFlagString()) << label;
+}
+
+template<class RoleT>
+void expectAdminGroupsRoundTrip(const RoleT& r, const char* label) {
+    expectGroupJsonRoundTrips(r.identities, label);
+    expectGroupJsonRoundTrips(r.identities.users, label);
+    expectGroupJsonRoundTrips(r.identities.groups, label);
+    expectGroupJsonRoundTrips(r.identities.admins, label);
+    expectGroupJsonRoundTrips(r.vaults, label);
+    expectGroupJsonRoundTrips(r.audits, label);
+    expectGroupJsonRoundTrips(r.settings, label);
+    expectGroupJsonRoundTrips(r.roles, label);
+    expectGroupJsonRoundTrips(r.keys, label);
+    expectGroupJsonRoundTrips(r.keys.apiKeys, label);
+    expectGroupJsonRoundTrips(r.keys.encryptionKeys, label);
+    expectGroupJsonRoundTrips(r.s3Gateway, label);
+    expectGroupJsonRoundTrips(r.stats, label);
+    expectGroupJsonRoundTrips(r.upstream, label);
+    expectGroupJsonRoundTrips(r.cloud, label);
+    expectGroupJsonRoundTrips(r.mirror, label);
+    expectGroupJsonRoundTrips(r.lockbox, label);
+}
+
+template<class RoleT>
+void expectVaultGroupsRoundTrip(const RoleT& r, const char* label) {
+    expectGroupJsonRoundTrips(static_cast<const rbac::role::vault::Base&>(r), label);
+    expectGroupJsonRoundTrips(r.roles, label);
+    expectGroupJsonRoundTrips(r.sync, label);
+    expectGroupJsonRoundTrips(r.sync.config, label);
+    expectGroupJsonRoundTrips(r.sync.action, label);
+    expectGroupJsonRoundTrips(r.fs, label);
+    expectGroupJsonRoundTrips(r.fs.files, label);
+    expectGroupJsonRoundTrips(r.fs.directories, label);
+    expectGroupJsonRoundTrips(r.fs.files.share, label);
+}
+
+TEST(RolePermissions, EveryPermissionGroupJsonRoundTrips) {
+    expectAdminGroupsRoundTrip(rbac::role::Admin::SuperAdmin(), "super_admin");
+    expectAdminGroupsRoundTrip(rbac::role::Admin::SecurityAdmin(), "security_admin");
+    expectAdminGroupsRoundTrip(rbac::role::Admin::None(), "unprivileged");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::Full(), "vault full");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::Contributor(), "vault contributor");
+    expectVaultGroupsRoundTrip(rbac::role::Vault::ImplicitDeny(), "vault none");
+    using Global = rbac::role::vault::Global;
+    expectVaultGroupsRoundTrip(Global::Editor(5, Global::Scope::User), "global editor");
+}
+
+// A permission reads back what it writes: {bit_position, qualified, description, slug, value}. The reader wanted name, id
+// and created_at, none of which to_json emits. The id is the catalog's and never comes from JSON (Meta's rule).
+TEST(RolePermissions, PermissionJsonReadsWhatItWrites) {
+    for (const auto& p : rbac::role::Vault::Manager().toPermissions()) {
+        const nlohmann::json written = p;
+        std::optional<rbac::permission::Permission> read;
+        ASSERT_NO_THROW(read.emplace(written)) << written.dump();
+        EXPECT_EQ(nlohmann::json(*read), written);
+        EXPECT_EQ(read->qualified_name, p.qualified_name);
+        EXPECT_EQ(read->value, p.value);
+        EXPECT_EQ(nlohmann::json(written.get<rbac::permission::Permission>()), written);
+    }
+
+    rbac::permission::Permission catalog(3, "vault.fs.files.download", "Download files");
+    catalog.id = 12;
+    const nlohmann::json written = catalog;
+    ASSERT_TRUE(written.contains("id"));
+    ASSERT_FALSE(written.contains("value"));
+    const auto read = written.get<rbac::permission::Permission>();
+    EXPECT_EQ(read.id, 0u);
+    EXPECT_EQ(read.created_at, std::time_t{0});
+    EXPECT_EQ(read.value, std::nullopt);
+    EXPECT_EQ(read.bit_position, 3u);
+    EXPECT_EQ(read.qualified_name, "vault.fs.files.download");
+    EXPECT_EQ(read.slug, "download");
+}
+
 // The CLI accepts exactly the flags `vh permission` documents (getFlags()); each must map to one permission, and the
 // flag map must be collision-free (buildFlagMap throws on a duplicate).
 template<class RoleT>
@@ -206,6 +318,22 @@ TEST(RolePermissions, TimestampFormattingLeavesTheSharedGmtimeBufferAlone) {
     const std::tm before = *shared;
 
     EXPECT_EQ(rbac::formatTimestamp(std::time_t{1767323045}), "2026-01-02T03:04:05Z");
+
+    EXPECT_EQ(shared->tm_year, before.tm_year);
+    EXPECT_EQ(shared->tm_yday, before.tm_yday);
+    EXPECT_EQ(shared->tm_hour, before.tm_hour);
+}
+
+// The daemon's own printers (db::encoding, the sibling of formatTimestamp) must not use std::gmtime either.
+TEST(DbTimestampEncoding, FormattingLeavesTheSharedGmtimeBufferAlone) {
+    const std::time_t held = 86400;  // 1970-01-02
+    const std::tm* shared = std::gmtime(&held);
+    ASSERT_NE(shared, nullptr);
+    const std::tm before = *shared;
+
+    EXPECT_EQ(db::encoding::timestampToString(std::time_t{1767323045}), "2026-01-02T03:04:05Z");
+    EXPECT_EQ(db::encoding::getCurrentTimestamp().size(), 16u);
+    EXPECT_EQ(db::encoding::getDate().size(), 8u);
 
     EXPECT_EQ(shared->tm_year, before.tm_year);
     EXPECT_EQ(shared->tm_yday, before.tm_yday);

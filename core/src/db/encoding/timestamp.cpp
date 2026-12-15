@@ -2,9 +2,11 @@
 
 #include <chrono>
 #include <cctype>
+#include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
 namespace vh::db::encoding {
 
@@ -51,9 +53,20 @@ std::time_t parsePostgresTimestamp(const std::string& timestampStr) {
     return sign == '+' ? ts - offsetSeconds : ts + offsetSeconds;
 }
 
+namespace {
+// gmtime_r: std::gmtime returns the process's one shared buffer, which another thread's call may overwrite before it
+// is read (rbac::formatTimestamp does the same).
+std::tm utcCalendarTime(const std::time_t ts) {
+    std::tm tm{};
+    if (!gmtime_r(&ts, &tm)) throw std::runtime_error("Failed to format timestamp: " + std::to_string(ts));
+    return tm;
+}
+}
+
 std::string timestampToString(const std::time_t ts) {
+    const std::tm tm = utcCalendarTime(ts);
     std::ostringstream oss;
-    oss << std::put_time(std::gmtime(&ts), "%Y-%m-%dT%H:%M:%SZ"); // ISO 8601 UTC
+    oss << std::put_time(&tm, "%Y-%m-%dT%H:%M:%SZ"); // ISO 8601 UTC
     return oss.str();
 }
 
@@ -67,7 +80,7 @@ std::time_t parseTimestampFromString(const std::string& iso) {
 std::string getCurrentTimestamp() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t now_c = std::chrono::system_clock::to_time_t(now);
-    const std::tm tm = *gmtime(&now_c);
+    const std::tm tm = utcCalendarTime(now_c);
     char buffer[17];
     strftime(buffer, sizeof(buffer), "%Y%m%dT%H%M%SZ", &tm);
     return {buffer};
@@ -76,7 +89,7 @@ std::string getCurrentTimestamp() {
 std::string getDate() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t now_c = std::chrono::system_clock::to_time_t(now);
-    const std::tm tm = *gmtime(&now_c);
+    const std::tm tm = utcCalendarTime(now_c);
     char buffer[9];
     strftime(buffer, sizeof(buffer), "%Y%m%d", &tm);
     return {buffer};
