@@ -324,4 +324,20 @@ TEST(RolePermissions, TimestampFormattingLeavesTheSharedGmtimeBufferAlone) {
     EXPECT_EQ(shared->tm_hour, before.tm_hour);
 }
 
+// The daemon's own printers (db::encoding, the sibling of formatTimestamp) must not use std::gmtime either.
+TEST(DbTimestampEncoding, FormattingLeavesTheSharedGmtimeBufferAlone) {
+    const std::time_t held = 86400;  // 1970-01-02
+    const std::tm* shared = std::gmtime(&held);
+    ASSERT_NE(shared, nullptr);
+    const std::tm before = *shared;
+
+    EXPECT_EQ(db::encoding::timestampToString(std::time_t{1767323045}), "2026-01-02T03:04:05Z");
+    EXPECT_EQ(db::encoding::getCurrentTimestamp().size(), 16u);
+    EXPECT_EQ(db::encoding::getDate().size(), 8u);
+
+    EXPECT_EQ(shared->tm_year, before.tm_year);
+    EXPECT_EQ(shared->tm_yday, before.tm_yday);
+    EXPECT_EQ(shared->tm_hour, before.tm_hour);
+}
+
 }
