@@ -4,6 +4,7 @@
 
 #include "db/encoding/timestamp.hpp"
 #include "rbac/Timestamp.hpp"
+#include "rbac/permission/Permission.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
 #include "rbac/resolver/permission/EnumPack.hpp"
 #include "rbac/role/Admin.hpp"
@@ -117,6 +118,33 @@ TEST(RolePermissions, VaultGlobalsJsonRoundTrips) {
     EXPECT_EQ(read.admin.template_role_id, std::optional<uint32_t>{11});
     EXPECT_TRUE(read.admin.enforce_template);
     EXPECT_EQ(read.user.template_role_id, std::nullopt);
+}
+
+// A permission reads back what it writes: {bit_position, qualified, description, slug, value}. The reader wanted name, id
+// and created_at, none of which to_json emits. The id is the catalog's and never comes from JSON (Meta's rule).
+TEST(RolePermissions, PermissionJsonReadsWhatItWrites) {
+    for (const auto& p : rbac::role::Vault::Manager().toPermissions()) {
+        const nlohmann::json written = p;
+        std::optional<rbac::permission::Permission> read;
+        ASSERT_NO_THROW(read.emplace(written)) << written.dump();
+        EXPECT_EQ(nlohmann::json(*read), written);
+        EXPECT_EQ(read->qualified_name, p.qualified_name);
+        EXPECT_EQ(read->value, p.value);
+        EXPECT_EQ(nlohmann::json(written.get<rbac::permission::Permission>()), written);
+    }
+
+    rbac::permission::Permission catalog(3, "vault.fs.files.download", "Download files");
+    catalog.id = 12;
+    const nlohmann::json written = catalog;
+    ASSERT_TRUE(written.contains("id"));
+    ASSERT_FALSE(written.contains("value"));
+    const auto read = written.get<rbac::permission::Permission>();
+    EXPECT_EQ(read.id, 0u);
+    EXPECT_EQ(read.created_at, std::time_t{0});
+    EXPECT_EQ(read.value, std::nullopt);
+    EXPECT_EQ(read.bit_position, 3u);
+    EXPECT_EQ(read.qualified_name, "vault.fs.files.download");
+    EXPECT_EQ(read.slug, "download");
 }
 
 // The CLI accepts exactly the flags `vh permission` documents (getFlags()); each must map to one permission, and the
