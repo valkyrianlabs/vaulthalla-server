@@ -32,9 +32,11 @@ namespace vh::rbac::role {
         }
     }
 
+    // Reads what to_json writes: the permission bits from the {qualified, value} snapshot in "permissions", and user_id
+    // a number or null (an unbound role, which to_json writes as null).
     Admin::Admin(const nlohmann::json &j)
         : Meta(j) {
-        if (j.contains("user_id")) user_id = j["user_id"].get<uint32_t>();
+        if (j.contains("user_id") && !j["user_id"].is_null()) user_id = j["user_id"].get<uint32_t>();
         if (!j.contains("permissions") || !j["permissions"].is_array()) return;
 
         std::unordered_map<std::string, bool> pMap;
@@ -50,7 +52,8 @@ namespace vh::rbac::role {
 
     void Admin::updateFromJson(const nlohmann::json &j) {
         Meta::updateFromJson(j);
-        if (j.contains("user_id")) user_id = j["user_id"].get<uint32_t>();
+        // A null user_id leaves the binding as it is, as role::Vault does with a null assignment.
+        if (j.contains("user_id") && !j["user_id"].is_null()) user_id = j["user_id"].get<uint32_t>();
 
         if (!j.contains("permissions") || !j["permissions"].is_array()) return;
 
