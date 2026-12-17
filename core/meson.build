@@ -176,14 +176,14 @@ vl_vaultfmt_dep = dependency('vl-vaultfmt', version: '>=0.4.0', fallback: ['vl-v
 # shells, rbac/fs/{Decide,Share,...}, s3, Actor, Mirrored, PolicyEpoch), and no path is in both
 # (tools/contracts/test_rbac_library_contract.py). It builds against the vendored nlohmann/json overridden above: its
 # models are in the daemon's JSON API, so a second copy would not link. Changes land in valkyrianlabs/vl-rbac first.
-vl_rbac_dep = dependency('vl-rbac', version: '>=0.1.0', fallback: ['vl-rbac', 'vl_rbac_dep'])
+vl_rbac_dep = dependency('vl-rbac', version: '>=0.2.0', fallback: ['vl-rbac', 'vl_rbac_dep'])
 
 # The file tools AI apps get over MCP (fs_list ... fs_delete: their definitions, argument checks and results; Valkyrian
 # Labs, MIT; shared with Vaulthalla Desktop), statically linked from the commit pinned in subprojects/vl-mcp.wrap, whose
 # tarball is committed under subprojects/packagecache/ like vl-rbac's. Built against the vendored nlohmann/json above.
 # The daemon (protocols/mcp/FileTools) and the vh client (`vh mcp`) link it; the usage module does not (its native
 # copy, vhusage-native, can't link a host library), so mcp::Server takes the file tools as a hook from its transport.
-vl_mcp_dep = dependency('vl-mcp', version: '>=0.1.0', fallback: ['vl-mcp', 'vl_mcp_dep'])
+vl_mcp_dep = dependency('vl-mcp', version: '>=0.2.0', fallback: ['vl-mcp', 'vl_mcp_dep'])
 
 deps = [
     dependency('libsodium', required: true),
@@ -351,8 +351,12 @@ if get_option('build_unit_tests')
     if is_variable('preview_raw_helper')
         unit_test_helper_targets += preview_raw_helper
     endif
+    # vl-mcp's conformance table (conformance/fs_flow.json) and its reader: test_mcp_conformance_db runs every case on
+    # the daemon's file tools, as vl-mcp runs it on its FakeHost.
+    vl_mcp_testing_dep = dependency('vl-mcp-testing', fallback: ['vl-mcp', 'vl_mcp_testing_dep'])
     unit_test_defines = [
         '-DVH_TEST_FAKE_HELPER="' + fake_derive_helper.full_path() + '"',
+        '-DVH_TEST_MCP_CONFORMANCE="' + vl_mcp_testing_dep.get_variable(internal: 'conformance') + '"',
         '-DVH_TEST_CAD_HELPER="' + cad_helper_path + '"',
         '-DVH_TEST_ASSETS_DIR="' + join_paths(core_root, 'test-assets') + '"',
         '-DVH_TEST_PASSWORD_LISTS_DIR="' + join_paths(repo_root, 'deploy', 'password-lists') + '"',
@@ -368,7 +372,7 @@ if get_option('build_unit_tests')
         'vh_unit_test_objects',
         unit_test_sources,
         include_directories: inc,
-        dependencies: test_deps,
+        dependencies: [test_deps, vl_mcp_testing_dep],
         cpp_args: unit_test_defines,
         install: false,
         override_options: ['optimization=0'],
@@ -494,7 +498,7 @@ if get_option('build_unit_tests')
         link_whole: unit_test_objects,
         link_with: [lib_core, lib_seed, lib_usage],
         include_directories: inc,
-        dependencies: test_deps,
+        dependencies: [test_deps, vl_mcp_testing_dep],
         install: false,
     )
 
