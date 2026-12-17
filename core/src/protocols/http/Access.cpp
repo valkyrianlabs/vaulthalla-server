@@ -17,6 +17,7 @@
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/PolicyEpoch.hpp"
+#include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/Vault.hpp"
 #include "runtime/Deps.hpp"
@@ -318,6 +319,18 @@ void requireUserNeed(const std::shared_ptr<rbac::identities::User>& user,
     }
 }
 
+// Nothing the caller may see at `vaultPath`: nothing is there, or an entry it cannot Lookup (hidden equals missing).
+// 404 only to a caller who may list the nearest folder it can see, which would show the name absent anyway; 403, the
+// answer an existing entry it may not use gets, to anyone else (no existence oracle). The one rule ops::fs answers by
+// too (rbac::fs::visibility::mayKnowAbsent).
+[[noreturn]] void throwAbsent(const std::shared_ptr<rbac::identities::User>& user,
+                              const std::shared_ptr<storage::Engine>& engine, const std::filesystem::path& vaultPath) {
+    if (!user) throw Unauthorized("Request requires a user");
+    if (!engine || !engine->vault) throw NotFound("Storage engine is unavailable");
+    if (rbac::fs::visibility::mayKnowAbsent(user, engine->vault->id, vaultPath)) throw NotFound("Not found");
+    throw Forbidden("Permission denied");
+}
+
 void requireHumanNeed(const Caller& caller, const std::shared_ptr<storage::Engine>& engine,
                       const std::shared_ptr<fs::model::Entry>& entry, const Need need) {
     if (!caller.session || !caller.session->user) throw Unauthorized("Request requires a user session");
@@ -448,17 +461,8 @@ Target resolveUserPath(const std::shared_ptr<rbac::identities::User>& user, cons
     const auto engine = hooks::engineResolver()(vaultId);
     if (!engine) throw NotFound("Not found");
 
-    const auto& cache = runtime::Deps::get().fsCache;
-    const auto entry = cache ? cache->getEntry(engine->vaultPathToFusePath(vaultPath)) : nullptr;
-    if (!entry) {
-        // Only a caller who can read the nearest existing ancestor learns that a path doesn't exist there; anyone
-        // else gets the same 403 an existing path would give (no existence oracle under denied subtrees).
-        std::filesystem::path ancestor = std::filesystem::path(vaultPath).parent_path();
-        while (cache && ancestor != ancestor.root_path() && !cache->getEntry(engine->vaultPathToFusePath(ancestor)))
-            ancestor = ancestor.parent_path();
-        requireUserAction(user, engine, ancestor.empty() ? std::filesystem::path("/") : ancestor, FsAction::Read);
-        throw NotFound("Not found");
-    }
+    const auto entry = engine->vault ? rbac::fs::visibility::visibleEntry(user, engine->vault->id, vaultPath) : nullptr;
+    if (!entry) throwAbsent(user, engine, vaultPath);
     requireUserNeed(user, engine, entry, need);
     checkExpect(entry, expect);
     return fromEntry(engine, entry, vaultId, vaultPath);
@@ -501,14 +505,16 @@ Target resolve(const Caller& caller, const Params& params, const Need need, cons
     if (!caller.share) {
         const auto vaultId = parseVaultId(params);
         if (!entryId) return resolvePath(caller, vaultId, pathParam(params), need, expect);
-        // By id: the same resolution as by path (one evaluator). An unknown id, or one from another vault, says no
-        // more than a missing path would: 404 only to a caller who can read the vault root, 403 otherwise.
-        if (const auto path = entryVaultPath(*entryId, vaultId))
+        // By id: the same resolution as by path (one evaluator). An unknown id, one from another vault, or one the
+        // caller cannot see (hidden equals missing), says no more than a missing top-level path would: 404 only to a
+        // caller who may list the vault root, 403 otherwise.
+        const auto& user = caller.session ? caller.session->user : nullptr;
+        if (const auto path = entryVaultPath(*entryId, vaultId);
+            path && rbac::fs::visibility::visibleEntry(user, vaultId, *path))
             return resolvePath(caller, vaultId, *path, need, expect);
         const auto engine = hooks::engineResolver()(vaultId);
         if (!engine) throw NotFound("Not found");
-        requireUserAction(caller.session ? caller.session->user : nullptr, engine, "/", FsAction::Read);
-        throw NotFound("Not found");
+        throwAbsent(user, engine, "/");
     }
     if (need == Need::Overwrite) throw Forbidden("Editing through share links is not supported");
 
