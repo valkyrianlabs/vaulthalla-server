@@ -19,4 +19,6 @@ reached the web console, `vh fs rm --recursive`, `vh fs mv`, the mount, and AI a
 - A linked server's submitted change is checked against its role for every entry a folder holds, not just the
   folder.
 
-Vaults without path overrides behave as before.
+Most vaults without path overrides behave as before. The exception is a custom role that allows an action on folders but
+not on files, or the other way round: deleting, moving or renaming a folder now needs the permission for both when the
+folder holds both.
