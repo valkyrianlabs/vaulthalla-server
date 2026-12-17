@@ -17,11 +17,13 @@
 #include "rbac/role/Vault.hpp"
 #include "rbac/role/vault/Global.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -50,10 +52,9 @@ using Action = permission::vault::FilesystemAction;
 }
 
 // Whether any override the evaluator would read for `user` in this vault (its own vault role, its groups' vault roles,
-// the global policy in the vault's scope) can reach `directory` or anything below it.
-[[nodiscard]] bool overridesMayReach(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory) {
-    const auto vaultId = static_cast<std::uint32_t>(*directory->vault_id);
-    const auto& vaultPath = directory->path;
+// the global policy in the vault's scope) can reach `vaultPath` or anything below it.
+[[nodiscard]] bool rolesMayReach(const std::shared_ptr<rbac::identities::User>& user, const std::uint32_t vaultId,
+                                 const std::filesystem::path& vaultPath) {
     const auto view = user->authz();
     if (!view.authorizing()) return true;  // nothing is visible; take the filtered (denying) path
 
@@ -69,10 +70,16 @@ using Action = permission::vault::FilesystemAction;
     if (!globals) return false;
 
     // Only the scope the evaluator reads for this vault; an unknown owner takes the filtered (denying) path.
-    const auto vault = vaultOf(directory);
+    const auto& manager = runtime::Deps::get().storageManager;
+    const auto vault = manager ? manager->getVault(vaultId) : nullptr;
     const auto scope = vault ? resolver::vaultScope(*user, vault->owner_id) : std::nullopt;
     if (!scope) return true;
     return policy::Evaluator::overridesMayAffectListing(resolver::inScope(*scope, *globals).fs, vaultPath);
+}
+
+[[nodiscard]] std::shared_ptr<storage::Engine> engineOf(const std::uint32_t vaultId) {
+    const auto& manager = runtime::Deps::get().storageManager;
+    return manager ? manager->getEngine(vaultId) : nullptr;
 }
 
 // A stand-in for "an entry of this kind inside `directory`". With no override reaching the subtree, the evaluator
@@ -119,8 +126,47 @@ bool seesWholeSubtree(const std::shared_ptr<rbac::identities::User>& user, const
         return canLookup(user, probeIn(directory, true)) && canLookup(user, probeIn(directory, false));
     if (user->isSuperAdmin()) return true;
     if (isVaultOwner(user, directory)) return true;
-    if (overridesMayReach(user, directory)) return false;
+    if (rolesMayReach(user, static_cast<std::uint32_t>(*directory->vault_id), directory->path)) return false;
     return canLookup(user, probeIn(directory, true)) && canLookup(user, probeIn(directory, false));
+}
+
+bool overridesMayReach(const std::shared_ptr<rbac::identities::User>& user, const std::uint32_t vaultId,
+                       const std::filesystem::path& vaultPath) {
+    if (!user) return true;
+    if (vh::rbac::mirrored::find(vaultId)) return false;
+    if (user->isSuperAdmin()) return false;
+    return rolesMayReach(user, vaultId, vaultPath);
+}
+
+EntryPtr visibleEntry(const std::shared_ptr<rbac::identities::User>& user, const std::uint32_t vaultId,
+                      const std::filesystem::path& vaultPath) {
+    const auto engine = engineOf(vaultId);
+    if (!engine) return nullptr;
+    auto entry = runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(vaultPath));
+    if (!entry) return nullptr;
+    if (vaultPath.lexically_normal() == vaultPath.root_path()) return entry;  // the vault root
+    return canLookup(user, entry) ? entry : nullptr;
+}
+
+bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, const std::uint32_t vaultId,
+                   const std::filesystem::path& vaultPath) {
+    const auto engine = engineOf(vaultId);
+    if (!user || !engine) return false;
+    auto ancestor = vaultPath.lexically_normal();
+    if (!ancestor.has_filename() && ancestor.has_relative_path()) ancestor = ancestor.parent_path();  // "/a/b/"
+    ancestor = ancestor.parent_path();
+    while (!ancestor.empty() && ancestor != ancestor.root_path() && !visibleEntry(user, vaultId, ancestor))
+        ancestor = ancestor.parent_path();
+    if (ancestor.empty()) ancestor = "/";
+    const resolver::vault::QuietFilesystemDenials quiet;
+    try {
+        return resolver::Vault::has<Action>({.user = user, .permission = Action::List, .vault_id = vaultId,
+                                             .path = engine->vaultPathToFusePath(ancestor)});
+    } catch (const std::exception& e) {
+        log::Registry::auth()->warn("[visibility] Failed to evaluate List on an ancestor in vault {}: {}", vaultId,
+                                    e.what());
+        return false;
+    }
 }
 
 std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory,

@@ -64,9 +64,13 @@ namespace vh::storage {
 
         void mkdir(const fs::path &relPath, const std::shared_ptr<rbac::identities::User>& user);
 
-        void move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user);
+        // `authorize`: a user's check on everything the change moves or removes, run under the lock the change holds
+        // (vh::fs::ChangeAuthorizer, fs/Filesystem.hpp); it throws to refuse and its exception propagates.
+        void move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
+                  const std::function<void()> &authorize = {});
 
-        void rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user);
+        void rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
+                    const std::function<void()> &authorize = {});
 
         // Copies an entry (a directory with everything under it) within this vault; vault paths. `authorize` sees every
         // source entry and its destination FUSE path before anything is written, and throws to refuse
@@ -75,7 +79,7 @@ namespace vh::storage {
                   const std::function<void(const vh::fs::model::Entry &source, const fs::path &destination)> &authorize = {},
                   bool checkOnly = false);
 
-        void remove(const fs::path &rel_path, unsigned int userId) const;
+        void remove(const fs::path &rel_path, unsigned int userId, const std::function<void()> &authorize = {}) const;
 
         void removeLocally(const std::filesystem::path &rel_path) const;
 

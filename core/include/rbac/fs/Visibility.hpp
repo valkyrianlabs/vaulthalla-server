@@ -4,6 +4,7 @@
 #include "rbac/identities/Fwd.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -26,6 +27,26 @@ using EntryPtr = std::shared_ptr<vh::fs::model::Entry>;
 // True for a super admin and the vault's owner (FUSE readdir's long-standing rule), and when no override of the
 // user's can reach the subtree and the base permissions show both files and folders there.
 [[nodiscard]] bool seesWholeSubtree(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory);
+
+// Whether any path override the evaluator reads for `user` on vault `vaultId` (its own vault role, its groups' vault
+// roles, the global policy in the vault's scope) may match `vaultPath` or anything below it. False also wherever no
+// override applies at all (a super admin outside a mirrored vault; a mirrored vault, whose grant and borrowed account
+// roles carry none): every entry in that subtree is then judged by the base permissions of its kind alone. An unknown
+// vault or owner answers true (the per-entry path, which denies what it cannot resolve).
+[[nodiscard]] bool overridesMayReach(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
+                                     const std::filesystem::path& vaultPath);
+
+// Hidden equals missing (#170): the entry at `vaultPath` (vault-relative) in vault `vaultId` as `user` may know it,
+// null when nothing is there or `user` cannot Lookup what is. The vault root is always there.
+[[nodiscard]] EntryPtr visibleEntry(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
+                                    const std::filesystem::path& vaultPath);
+
+// The one ancestor rule for a path that holds nothing `user` may see (nothing there, or an entry it cannot Lookup):
+// may it be told so? True when it may List the nearest ancestor that exists and that it can see (the vault root at
+// the latest), where a listing would show the name absent anyway; the answer is then "not found", otherwise the
+// refusal an entry it may see but not use gets. ops::fs and the HTTP lanes both answer by it.
+[[nodiscard]] bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
+                                 const std::filesystem::path& vaultPath);
 
 // `children` (the entries directly in `directory`) without the ones `user` cannot Lookup, order kept.
 [[nodiscard]] std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user,
