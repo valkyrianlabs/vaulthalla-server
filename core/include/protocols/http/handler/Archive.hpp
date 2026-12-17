@@ -44,7 +44,8 @@ using Opener = std::function<std::shared_ptr<storage::PlaintextReader>(const Mem
 
 // Walks `root` (a directory target) and authorizes every entry exactly as the buffered archive did: humans need
 // Read on every file and Read + List on every directory, share recipients need the share's Download (and List for
-// folders) on each one; one refusal refuses the whole archive (403), so a partial archive never hides a denial.
+// folders) on each one; one refusal refuses the whole archive (403), so a partial archive never hides a denial. What a
+// human cannot even see (Lookup) is left out, as listings leave it out: a 403 would say it is there.
 // Reads no file bytes. Over kMaxEntries: std::length_error (413).
 [[nodiscard]] std::vector<Member> plan(const access::Caller& caller, const access::Target& root);
 

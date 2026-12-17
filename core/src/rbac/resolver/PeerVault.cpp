@@ -48,7 +48,11 @@ PeerVaultRole PeerVault::role(const uint32_t peerId, const uint32_t vaultId) {
 
 bool PeerVault::may(const uint32_t peerId, const uint32_t vaultId, const permission::vault::FilesystemAction action,
                     const std::filesystem::path& vaultPath, const bool exists, const bool isDirectory) {
-    const auto standing = role(peerId, vaultId);
+    return allows(role(peerId, vaultId), action, vaultPath, exists, isDirectory);
+}
+
+bool PeerVault::allows(const PeerVaultRole& standing, const permission::vault::FilesystemAction action,
+                       const std::filesystem::path& vaultPath, const bool exists, const bool isDirectory) {
     if (!standing.mirrored || !standing.role) return false;
     return fs::policy::Evaluator::evaluate(standing.role->fs, {.action = action,
                                                            .vaultPath = vaultPath.empty() ? std::filesystem::path{"/"} : vaultPath,

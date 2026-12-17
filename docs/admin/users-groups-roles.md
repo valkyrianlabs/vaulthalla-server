@@ -245,6 +245,22 @@ vh vault role override list archive <role-id> --user alice
 vh vault role override remove archive <role-id> <bit-position> --user alice
 ```
 
+How overrides behave:
+
+- **Hidden means not there.** A file the user may neither preview nor download, or a folder they may not list, is
+  left out of listings and answered everywhere (console, `vh fs`, downloads, agents) exactly as a path that doesn't
+  exist would be: "not found" when they may list the nearest folder above it that they can see, "permission denied"
+  otherwise. The name is still taken: creating something there fails.
+- **Folders carry their contents.** Deleting a folder needs Delete on everything in it, and moving or renaming one
+  needs Move or Rename on everything in it, including that each entry is visible. If anything inside is protected or
+  hidden, the whole change is refused and nothing changes. The refusal says the folder holds something the user may
+  not delete or move; it never names the entry.
+- **A move can't escape a rule.** Overrides follow paths, so a move or rename that would let the user list, preview or
+  download something at its new path that they may not where it is now is refused. Moving into another folder also
+  needs what creating each entry there needs.
+- Vault owners, admins and super admins get what their own roles and the global policy give them; overrides on other
+  people's roles don't restrict them.
+
 Keep overrides rare. They are powerful but harder to audit than simple role assignments.
 
 ## Troubleshooting Access

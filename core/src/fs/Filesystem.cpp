@@ -832,7 +832,14 @@ int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
     return 0;
 }
 
-void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned int userId) {
+void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned int userId,
+                            const ChangeAuthorizer& authorize) {
+    // A user's delete: its check and the removal under one hold of mutex_ (ChangeAuthorizer). Nothing below takes it.
+    std::unique_lock structure(mutex_, std::defer_lock);
+    if (authorize) {
+        structure.lock();
+        authorize();
+    }
     const auto& cache = runtime::Deps::get().fsCache;
     const auto entry = cache->getEntry(path);
     if (!entry) throw std::runtime_error("[Filesystem] Path does not exist in cache: " + path.string());
@@ -1320,13 +1327,14 @@ int Filesystem::mkdir(const MkdirContext& ctx) {
 
 int Filesystem::rename(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
                        const std::shared_ptr<rbac::identities::User>& user, std::shared_ptr<Engine> engine,
-                       const RenameMode mode) {
+                       const RenameMode mode, const ChangeAuthorizer& authorize) {
     if (!engine) engine = filesystemEngineOf(storageManager_, oldPath);
-    if (!engine || !engine->vault || !user || oldPath == newPath) return renameImpl(oldPath, newPath, user, engine, mode);
+    if (!engine || !engine->vault || !user || oldPath == newPath)
+        return renameImpl(oldPath, newPath, user, engine, mode, authorize);
     const auto from = engine->fusePathToVaultPath(oldPath);
     const auto to = engine->fusePathToVaultPath(newPath);
     vh::mirror::submit::Local pending(user, engine->vault->id, from.parent_path() == to.parent_path() ? "rename" : "move");
-    if (!pending.active()) return renameImpl(oldPath, newPath, user, engine, mode);
+    if (!pending.active()) return renameImpl(oldPath, newPath, user, engine, mode, authorize);
     const auto& cache = runtime::Deps::get().fsCache;
     if (!cache->entryExists(oldPath)) return -ENOENT;
     pending.on(from, true);   // the moved entry names the change (a folder re-stamps what is under it)
@@ -1337,21 +1345,22 @@ int Filesystem::rename(const std::filesystem::path& oldPath, const std::filesyst
         pending.arg("replace", true);
     }
     pending.into(to);
-    return filesystemRunPending(pending, [&] { return renameImpl(oldPath, newPath, user, engine, mode); });
+    return filesystemRunPending(pending, [&] { return renameImpl(oldPath, newPath, user, engine, mode, authorize); });
 }
 
-void Filesystem::remove(const std::filesystem::path& path, const unsigned int userId) {
+void Filesystem::remove(const std::filesystem::path& path, const unsigned int userId,
+                        const ChangeAuthorizer& authorize) {
     const auto engine = filesystemEngineOf(storageManager_, path);
     if (engine && engine->vault && isUploadStagingName(path.filename().string())) {
         const vh::mirror::submit::Scratch scratch(engine->vault->id);
-        return removeImpl(path, userId);
+        return removeImpl(path, userId, authorize);
     }
     const auto person = engine && engine->vault ? filesystemPersonOf(userId) : nullptr;
-    if (!person) return removeImpl(path, userId);
+    if (!person) return removeImpl(path, userId, authorize);
     vh::mirror::submit::Local pending(person, engine->vault->id, "remove");
-    if (!pending.active()) return removeImpl(path, userId);
+    if (!pending.active()) return removeImpl(path, userId, authorize);
     pending.on(engine->fusePathToVaultPath(path), true);
-    pending.run([&] { removeImpl(path, userId); });
+    pending.run([&] { removeImpl(path, userId, authorize); });
 }
 
 int Filesystem::copy(const CopyContext& ctx, const bool checkOnly) {
@@ -1476,8 +1485,11 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                            const std::filesystem::path& newPath,
                            const std::shared_ptr<rbac::identities::User>& user,
                            std::shared_ptr<Engine> engine,
-                           const RenameMode mode) {
+                           const RenameMode mode,
+                           const ChangeAuthorizer& authorize) {
     std::scoped_lock lock(mutex_);
+    // A user's check on what the rename moves, against the tree as the rename finds it (ChangeAuthorizer).
+    if (authorize) authorize();
     RenameJournal journal;
 
     try {

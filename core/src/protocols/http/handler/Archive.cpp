@@ -3,7 +3,9 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
+#include "protocols/ws/Session.hpp"
 #include "rbac/Actor.hpp"
+#include "rbac/fs/Visibility.hpp"
 #include "runtime/Deps.hpp"
 #include "share/Principal.hpp"
 #include "share/Scope.hpp"
@@ -102,7 +104,10 @@ void push(std::vector<Member>& members, const std::string& rel, const std::share
 
 void planHuman(std::vector<Member>& members, const access::Caller& caller, const access::Target& root,
                const std::shared_ptr<fs::model::Entry>& directory) {
-    auto children = runtime::Deps::get().fsCache->listDir(directory->id, false);
+    // What the caller cannot see is not in the archive, as it is not in a listing (hidden equals missing); what it can
+    // see but may not download still refuses the whole archive.
+    auto children = rbac::fs::visibility::visibleChildren(caller.session ? caller.session->user : nullptr, directory,
+                                                          runtime::Deps::get().fsCache->listDir(directory->id, false));
     sortByName(children);
     for (const auto& child : children) {
         if (child && !child->isDirectory() && isUploadStaging(child->name)) continue;

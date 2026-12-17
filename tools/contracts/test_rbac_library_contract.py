@@ -6,7 +6,7 @@ to valkyrianlabs/vl-rbac (MIT, shared with Vaulthalla Desktop) byte for byte, wi
 (`#include "rbac/..."`, vh::rbac). The daemon links the commit pinned in subprojects/vl-rbac.wrap, whose tarball is
 committed for the offline Debian build, and keeps no in-tree copy. Its own side of RBAC stays in core/: the resolver
 shells (rbac/resolver/{Vault,Admin,VaultOwner,PeerVault}.hpp), the filesystem ContextPolicy, rbac/fs/{Decide,Share,
-Visibility,Placement}, rbac/s3/, Actor, Mirrored, PolicyEpoch and identities::Manager.
+Visibility,Placement,Subtree}, rbac/s3/, Actor, Mirrored, PolicyEpoch and identities::Manager.
 
 Because both core/include/ and the library's include/ answer `"rbac/..."`, no path may exist in both: a file in an
 include root of core/ that names a library header would shadow it (or be shadowed), depending on the order of -I flags.

@@ -59,6 +59,10 @@ public:
     // base permissions (exists / isDirectory describe the target as the evaluator needs them).
     [[nodiscard]] static bool may(uint32_t peerId, uint32_t vaultId, permission::vault::FilesystemAction action,
                                   const std::filesystem::path& vaultPath, bool exists, bool isDirectory);
+
+    // may() with the role already read (role()): for asking it of many entries in one change without a query each.
+    [[nodiscard]] static bool allows(const PeerVaultRole& standing, permission::vault::FilesystemAction action,
+                                     const std::filesystem::path& vaultPath, bool exists, bool isDirectory);
 };
 
 }

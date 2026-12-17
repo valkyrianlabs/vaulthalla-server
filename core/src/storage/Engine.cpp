@@ -287,17 +287,19 @@ namespace vh::storage {
             throw std::runtime_error("Failed to create directory: " + relPath.string());
     }
 
-    void Engine::move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user) {
+    void Engine::move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
+                      const std::function<void()> &authorize) {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
-                           shared_from_this()); err)
+                           shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
             throw std::runtime_error("Failed to move directory: " + from.string() + " to " + to.string());
     }
 
-    void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user) {
+    void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
+                        const std::function<void()> &authorize) {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
-                           shared_from_this()); err)
+                           shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
             throw std::runtime_error("Failed to rename: " + from.string() + " to " + to.string());
     }
 
@@ -327,8 +329,9 @@ namespace vh::storage {
         throw std::runtime_error("Failed to copy " + from.string() + " to " + to.string() + ": " + reason);
     }
 
-    void Engine::remove(const fs::path &rel_path, const unsigned int userId) const {
-        Filesystem::remove(vaultPathToFusePath(rel_path), userId);
+    void Engine::remove(const fs::path &rel_path, const unsigned int userId,
+                        const std::function<void()> &authorize) const {
+        Filesystem::remove(vaultPathToFusePath(rel_path), userId, authorize);
     }
 
     void Engine::removeLocally(const fs::path &rel_path) const {

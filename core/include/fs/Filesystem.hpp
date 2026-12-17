@@ -29,6 +29,12 @@ enum class RenameMode {
     Replace     // POSIX rename(2): the destination goes the way an unlink/rmdir would take it, in the same transaction
 };
 
+// A user's check on everything a rename or delete is about to change (ops::fs, FUSE rename: rbac/fs/Subtree.hpp), run
+// under the lock that orders the tree's structural changes (Filesystem::mutex_, which every create, mkdir, copy's rows
+// and rename take), right before the change and in the same hold of it: what it checked is what the change finds.
+// Throws to refuse; nothing has changed then and the exception propagates.
+using ChangeAuthorizer = std::function<void()>;
+
 // Backing-path changes a rename made before its transaction committed, undone (newest first) if it does not commit.
 struct RenameJournal {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moved;  // from -> to
@@ -155,15 +161,19 @@ public:
     // whose target would leave the vault), -ENOSPC (the vault's quota), -ENODATA (remote content unavailable).
     // On a failure after that, nothing of the copy is left. Exceptions from ctx.authorize propagate.
     static int copy(const CopyContext& ctx, bool checkOnly = false);
-    static void remove(const std::filesystem::path& path, unsigned int userId);
+    // `authorize` (a user's delete): run under mutex_ first, and the removal holds it to the end. Without one (the
+    // daemon's own removals) the removal takes no lock, as always.
+    static void remove(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize = {});
     // Moves an entry (with everything under it) within one vault. Nothing changes on a refusal or a failure: -ENOENT,
     // -EXDEV (other vault), -EINVAL (into itself), -EBUSY (a vault root), -EEXIST (destination taken, NoReplace).
     // With RenameMode::Replace an existing destination is replaced as rename(2) replaces it (the FUSE handler, after
     // checking Delete on it): a file is trashed like an unlink (row, backing bytes, derived artifacts), a symlink or
     // an empty folder deleted; -EISDIR / -ENOTDIR / -ENOTEMPTY when the types don't allow it.
+    // `authorize` runs under mutex_ before anything is looked at (its exception propagates).
     static int rename(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
                       const std::shared_ptr<rbac::identities::User>& user = nullptr,
-                      std::shared_ptr<storage::Engine> engine = nullptr, RenameMode mode = RenameMode::NoReplace);
+                      std::shared_ptr<storage::Engine> engine = nullptr, RenameMode mode = RenameMode::NoReplace,
+                      const ChangeAuthorizer& authorize = {});
 
     static std::pair<int, std::shared_ptr<model::Entry>> createFile(const FuseCreateFileContext& ctx);
     static std::shared_ptr<model::File> createFile(const NewFileContext& ctx);
@@ -197,8 +207,8 @@ private:
     static int copyImpl(const CopyContext& ctx, bool checkOnly = false);
     static int renameImpl(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
                           const std::shared_ptr<rbac::identities::User>& user, std::shared_ptr<storage::Engine> engine,
-                          RenameMode mode);
-    static void removeImpl(const std::filesystem::path& path, unsigned int userId);
+                          RenameMode mode, const ChangeAuthorizer& authorize);
+    static void removeImpl(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize);
     static std::shared_ptr<model::File> createFileImpl(const NewFileContext& ctx);
     static std::pair<int, std::shared_ptr<model::Entry>> createFileImpl(const FuseCreateFileContext& ctx);
 
