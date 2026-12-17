@@ -1,13 +1,16 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
 // Path rules (permission overrides on globs) hold for everything inside a folder that is deleted, moved or renamed,
-// and an entry a user may not see is answered like one that isn't there (rbac/fs/Subtree.hpp, ops::fs). Before:
+// and an entry a user may not see is answered like one that isn't there (vl-rbac's rbac/fs/tree/Rules.hpp over the
+// daemon's rbac/fs/CacheTree.hpp, ops::fs). Before:
 // fs.entry.delete checked Delete on the folder alone and trashed the whole subtree, taking what a deny rule protected
 // below it or what the caller could not even see; a move or rename checked the source alone, and since rules are by
 // path, renaming /box took /box/secret/** out from under the rule that closed it; a hidden entry answered "denied" and
 // a missing one beside it "not found", so hidden names could be probed. Covered through ops::fs, the ws handlers,
-// `vh fs`, and the HTTP lanes' resolution; FUSE rename asks the same rbac::fs::subtree checks (Tier A covers the
-// mount). A linked server's submitted change is covered in test_mirror_submit_db.
+// `vh fs`, and the HTTP lanes' resolution; FUSE rename asks the same tree rules (Tier A covers the mount). A linked
+// server's submitted change is covered in test_mirror_submit_db. The two stricter rules every surface took with the
+// shared rules: a rename within a folder needs Rename at each new path, and a copy may not make listable or readable
+// what isn't where it is; an account without path rules sees no difference.
 
 #include "../helpers/db_suite.hpp"
 
@@ -27,7 +30,7 @@
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/fs/Storage.hpp"
-#include "rbac/fs/Subtree.hpp"
+#include "rbac/fs/CacheTree.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "runtime/Deps.hpp"
@@ -352,7 +355,7 @@ TEST_F(FsPathRulesSubtreeDbTest, AMoveIntoAFolderARuleOpensIsRefused) {
 // ---- cost: no walk without a rule that reaches -------------------------------------------------------------------------
 
 TEST_F(FsPathRulesSubtreeDbTest, AVaultWithoutPathRulesIsNeverWalked) {
-    namespace subtree = rbac::fs::subtree;
+    namespace subtree = rbac::fs::cache_tree;
     const auto plain = withRules({}, "/");
     const auto elsewhere = withRules(deny({"vault.fs.files.delete"}), "/pub/**");  // a rule that reaches no /box entry
 
@@ -369,6 +372,63 @@ TEST_F(FsPathRulesSubtreeDbTest, AVaultWithoutPathRulesIsNeverWalked) {
     const auto reaching = noDeleteInSecret();
     EXPECT_THROW(ops::fs::remove(reaching, vaultId(), "/box"), ops::Denied);
     EXPECT_GT(subtree::walksForTesting(), before);
+}
+
+// ---- the stricter rules: rename at the new path, a copy opens nothing ---------------------------------------------------
+
+// A rename within one folder needs Rename at the new path of each entry too: nothing is put where it couldn't be
+// renamed back.
+TEST_F(FsPathRulesSubtreeDbTest, ARenameWithinAFolderNeedsRenameAtEachNewPath) {
+    const auto user = withRules(deny({"vault.fs.files.rename", "vault.fs.directories.rename"}), "/box/locked/**");
+    addRules(user, deny({"vault.fs.files.rename", "vault.fs.directories.rename"}), "/box/locked");
+    EXPECT_THROW(ops::fs::rename(user, vaultId(), "/box/a.txt", "/box/locked"), ops::Denied);
+    const auto cli = this->cli(user, "fs mv " + std::to_string(vaultId()) + " /box/plain /box/locked");
+    EXPECT_NE(cli.exit_code, 0) << cli.stdout_text;
+    EXPECT_FALSE(exists("/box/locked"));
+    expectTreeIntact();
+    // Anywhere else in the folder: allowed.
+    ops::fs::rename(user, vaultId(), "/box/a.txt", "/box/b.txt");
+    EXPECT_TRUE(exists("/box/b.txt"));
+}
+
+// A copy may not make listable or readable what isn't where it is: a file that may be downloaded but not previewed
+// where it is may not be copied to where the base role lets it be previewed, alone or inside a folder.
+TEST_F(FsPathRulesSubtreeDbTest, ACopyMayNotOpenWhatARuleClosesWhereItIs) {
+    const auto user = withRules(deny({"vault.fs.files.preview"}), "/box/a.txt");
+    addRules(user, deny({"vault.fs.files.preview"}), "/box/plain/p.txt");
+    addRules(user, deny({"vault.fs.files.preview"}), "/open/closed.txt");
+    const auto fresh = vh::identities::manager().user(user->id);
+    EXPECT_THROW(ops::fs::copy(fresh, vaultId(), "/box/a.txt", "/open/a.txt"), ops::Denied);
+    EXPECT_THROW(ops::fs::copy(fresh, vaultId(), "/box/plain", "/open/plain"), ops::Denied);
+    EXPECT_THROW((void)Storage::copy(payload("/box/plain", "/pub/plain"), wsAs(fresh)), ops::Denied);
+    EXPECT_FALSE(exists("/open/a.txt"));
+    EXPECT_FALSE(exists("/open/plain"));
+    EXPECT_FALSE(exists("/pub/plain"));
+    // To where it is closed too: allowed.
+    ops::fs::copy(fresh, vaultId(), "/box/a.txt", "/open/closed.txt");
+    EXPECT_TRUE(exists("/open/closed.txt"));
+}
+
+// An account without path rules sees no difference: every rename, move and copy it could make before, it makes now,
+// and nothing is listed to decide it.
+TEST_F(FsPathRulesSubtreeDbTest, WithoutPathRulesTheStricterRulesChangeNothing) {
+    const auto plain = withRules({}, "/");
+    const auto reader = withRules({}, "/", "reader");
+    const auto before = rbac::fs::cache_tree::walksForTesting();
+    ops::fs::copy(plain, vaultId(), "/box", "/open/box");
+    EXPECT_TRUE(exists("/open/box/secret/deep/d.txt"));
+    ops::fs::rename(plain, vaultId(), "/open/box", "/open/box2");
+    ops::fs::rename(plain, vaultId(), "/open/box2/a.txt", "/open/box2/b.txt");
+    ops::fs::move(plain, vaultId(), "/open/box2", "/pub/box");
+    EXPECT_TRUE(exists("/pub/box/b.txt"));
+    (void)Storage::copy(payload("/box/plain", "/box/plain-copy"), wsAs(plain));
+    EXPECT_TRUE(exists("/box/plain-copy/p.txt"));
+    EXPECT_EQ(rbac::fs::cache_tree::walksForTesting(), before) << "no path rule: nothing was listed";
+    // And what it couldn't do before, it still can't, with the same refusal.
+    const auto refused = answerOf([&] { ops::fs::copy(reader, vaultId(), "/box/a.txt", "/open/a.txt"); });
+    EXPECT_EQ(refused.type, typeid(ops::Denied).name()) << refused;
+    EXPECT_THROW(ops::fs::rename(reader, vaultId(), "/box/a.txt", "/box/b.txt"), ops::Denied);
+    expectTreeIntact();
 }
 
 // ---- hidden equals missing ---------------------------------------------------------------------------------------------

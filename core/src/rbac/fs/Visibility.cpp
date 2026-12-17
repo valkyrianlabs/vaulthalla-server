@@ -8,6 +8,8 @@
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
+#include "rbac/fs/CacheTree.hpp"
+#include "rbac/fs/tree/Rules.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/permission/admin/VaultGlobals.hpp"
@@ -156,15 +158,8 @@ bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, const st
                    const std::filesystem::path& vaultPath) {
     const auto engine = engineOf(vaultId);
     if (!user || !engine) return false;
-    auto ancestor = vaultPath.lexically_normal();
-    if (!ancestor.has_filename() && ancestor.has_relative_path()) ancestor = ancestor.parent_path();  // "/a/b/"
-    ancestor = ancestor.parent_path();
-    while (!ancestor.empty() && ancestor != ancestor.root_path() && !visibleEntry(user, vaultId, ancestor))
-        ancestor = ancestor.parent_path();
-    if (ancestor.empty()) ancestor = "/";
-    const resolver::vault::QuietFilesystemDenials quiet;
-    return resolver::Vault::has<Action>({.user = user, .permission = Action::List, .vault_id = vaultId,
-                                         .path = engine->vaultPathToFusePath(ancestor)});
+    return tree::mayKnowAbsent(cache_tree::over(engine), cache_tree::forAccount(user, vaultId),
+                               cache_tree::pathOf(vaultPath), tree::Seeing::EntryAlone);
 }
 
 std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory,

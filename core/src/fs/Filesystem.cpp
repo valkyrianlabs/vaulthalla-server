@@ -622,8 +622,12 @@ int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
     }
 
     // 2. Authorize every entry before anything is written. A refusal propagates as thrown.
-    if (ctx.authorize)
-        for (const auto& item : items) ctx.authorize(*item.source, item.to);
+    if (ctx.authorize && !items.empty()) {
+        std::vector<std::shared_ptr<Entry>> planned;
+        planned.reserve(items.size());
+        for (const auto& item : items) planned.push_back(item.source);
+        ctx.authorize(planned, items.front().to);
+    }
     if (checkOnly) return 0;
 
     const auto cleanup = [&items] {
