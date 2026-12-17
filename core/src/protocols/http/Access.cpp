@@ -37,6 +37,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstdint>
 #include <limits>
 #include <future>
 #include <mutex>
@@ -173,8 +174,10 @@ void pruneLocked(const Clock::time_point now) {
     return value;
 }
 
-// The vault path of entry `id` when it belongs to `vaultId`, else nullopt.
+// The vault path of entry `id` when it belongs to `vaultId`, else nullopt. Entry ids are database integers: one past
+// their range names nothing (it used to reach the query and fail there, a 500).
 [[nodiscard]] std::optional<std::string> entryVaultPath(const uint32_t id, const uint32_t vaultId) {
+    if (id > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) return std::nullopt;
     const auto& cache = runtime::Deps::get().fsCache;
     const auto entry = cache ? cache->getEntryById(id) : nullptr;
     if (!entry || !entry->vault_id || static_cast<uint32_t>(*entry->vault_id) != vaultId) return std::nullopt;
