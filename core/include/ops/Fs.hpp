@@ -112,8 +112,9 @@ void copy(const Actor& actor, uint32_t vaultId, const std::filesystem::path& fro
 void checkDuplicate(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from,
                     const std::filesystem::path& to);
 
-// fs.entry.delete: Delete at `path`, and Delete and Lookup on everything a folder holds. Files go to the trash (local versioning keeps their last generation), folders
-// and symlinks are deleted (vh::fs::Filesystem::remove). Audited fs.delete.
+// fs.entry.delete: Delete at `path`, and Delete and Lookup on everything a folder holds. Files go to the trash (local
+// versioning keeps their last generation), folders and symlinks are deleted (vh::fs::Filesystem::remove). Audited
+// fs.delete.
 void remove(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
 // The ws upload lane (fs.upload.*), whose bytes the session writes through the mount to a staged entry beside the

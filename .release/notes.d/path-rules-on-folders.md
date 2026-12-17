@@ -13,8 +13,9 @@ reached the web console, `vh fs rm --recursive`, `vh fs mv`, the mount, and AI a
   they may not where it is now. This covers single files too.
 - A file or folder the user can't see is now answered exactly like one that doesn't exist, everywhere: the web
   console, `vh fs`, downloads and previews by path or by id, and agents. Before, a hidden name got "permission
-  denied" where a missing one beside it got "not found", so hidden names could be probed. Folder downloads (zip)
-  now leave out what the user can't see instead of refusing the whole download.
+  denied" where a missing one beside it got "not found", so hidden names could be probed. A hidden name is still
+  taken, so creating something there fails. Folder downloads (zip) now leave out what the user can't see instead of
+  refusing the whole download.
 - A linked server's submitted change is checked against its role for every entry a folder holds, not just the
   folder.
 

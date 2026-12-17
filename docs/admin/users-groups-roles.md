@@ -250,7 +250,7 @@ How overrides behave:
 - **Hidden means not there.** A file the user may neither preview nor download, or a folder they may not list, is
   left out of listings and answered everywhere (console, `vh fs`, downloads, agents) exactly as a path that doesn't
   exist would be: "not found" when they may list the nearest folder above it that they can see, "permission denied"
-  otherwise.
+  otherwise. The name is still taken: creating something there fails.
 - **Folders carry their contents.** Deleting a folder needs Delete on everything in it, and moving or renaming one
   needs Move or Rename on everything in it, including that each entry is visible. If anything inside is protected or
   hidden, the whole change is refused and nothing changes. The refusal says the folder holds something the user may

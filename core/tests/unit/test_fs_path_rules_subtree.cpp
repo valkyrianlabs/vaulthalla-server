@@ -21,6 +21,7 @@
 #include "ops/Users.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/http/handler/Archive.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/Router.hpp"
@@ -45,6 +46,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <typeinfo>
 #include <utility>
@@ -450,6 +452,29 @@ TEST_F(FsPathRulesSubtreeDbTest, WithoutListingTheNearestVisibleFolderBothAreRef
         EXPECT_EQ(ws.text, "Permission denied: User does not have delete permission for this path in the vault");
     }
     expectTreeIntact();
+}
+
+// A folder's zip holds what its listing shows: what the caller cannot see is left out, without a refusal that would say
+// it is there. What it can see but may not download still refuses the whole archive.
+TEST_F(FsPathRulesSubtreeDbTest, AFolderDownloadLeavesOutWhatTheCallerCannotSee) {
+    namespace access = protocols::http::access;
+    const auto names = [&](const UserPtr& user) {
+        const auto target = access::resolveUserPath(user, vaultId(), "/box", access::Need::Download,
+                                                    access::Expect::Directory);
+        std::set<std::string> out;
+        for (const auto& member : protocols::http::handler::archive::plan({.session = wsAs(user)}, target))
+            out.insert(member.name);
+        return out;
+    };
+    EXPECT_EQ(names(withRules({}, "")),
+              (std::set<std::string>{"a.txt", "plain/", "plain/p.txt", "secret/", "secret/deep/", "secret/deep/d.txt",
+                                     "secret/s.txt"}));
+    const auto hidden = names(secretHidden());
+    for (const auto& name : hidden) EXPECT_FALSE(name.starts_with("secret/") && name != "secret/") << name;
+    EXPECT_TRUE(hidden.contains("a.txt") && hidden.contains("plain/p.txt"));
+
+    const auto seesButMayNotDownload = withRules(deny({"vault.fs.files.download"}), "/box/secret/**");
+    EXPECT_THROW((void)names(seesButMayNotDownload), access::Forbidden);
 }
 
 }
