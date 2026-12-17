@@ -158,13 +158,13 @@ protected:
         return vh::identities::manager().user(created.user->id);
     }
 
-    // A user holding `role` on the vault, with these rules (permission, allowed) on `pattern`.
+    // A user holding `role` on the vault, with these rules (permission, allowed) on each of `patterns`.
     [[nodiscard]] UserPtr withRole(const std::string& role, const std::vector<std::pair<std::string, bool>>& rules = {},
-                                   const std::string& pattern = {}) const {
+                                   const std::vector<std::string>& patterns = {}) const {
         const auto user = newUser();
         const ops::roles::VaultSubject target{.vault_id = vaultId(), .subject = {.type = "user", .id = user->id}};
         (void)ops::roles::assignVaultRole(superUser, {.target = target, .role = role});
-        if (!rules.empty()) {
+        for (const auto& pattern : patterns) {
             ops::roles::PermissionEdit edit;
             for (const auto& [permission, allowed] : rules) edit.changes.emplace_back(permission, allowed);
             (void)ops::roles::addVaultRoleOverrides(superUser, {.target = target, .permissions = edit,
@@ -173,12 +173,15 @@ protected:
         return vh::identities::manager().user(user->id);
     }
 
-    // May do everything, but sees nothing under /box/secret.
-    [[nodiscard]] UserPtr secretHidden() const {
+    // Can't see (Lookup: a file's preview or download, a folder's list) these folders or anything in them.
+    [[nodiscard]] UserPtr hiding(const std::string& folder) const {
         return withRole("power_user", {{"vault.fs.files.preview", false}, {"vault.fs.files.download", false},
                                        {"vault.fs.directories.list", false}},
-                        "/box/secret/**");
+                        {folder, folder + "/**"});
     }
+
+    // May do everything, but sees nothing of /box/secret.
+    [[nodiscard]] UserPtr secretHidden() const { return hiding("/box/secret"); }
 };
 
 // ---- each tool, allowed ------------------------------------------------------------------------------------------------
@@ -193,7 +196,7 @@ TEST_F(McpFileToolsDbTest, EachToolDoesItsJobAsTheAccount) {
 
     r = call(user, "fs_read", {{"path", "/box/a.txt"}});
     ASSERT_TRUE(ok(r)) << r.dump();
-    EXPECT_EQ(r.at("structuredContent").at("text"), "content of /box/a.txt\n") << r.dump();
+    EXPECT_EQ(r.at("structuredContent").at("data"), "content of /box/a.txt\n") << r.dump();
     const auto version = r.at("structuredContent").at("version").get<std::string>();
     EXPECT_FALSE(version.empty());
     EXPECT_EQ(version.find('"'), std::string::npos) << "the etag without its quotes";
@@ -374,10 +377,7 @@ TEST_F(McpFileToolsDbTest, ListingsSearchesAndCountsLeaveOutWhatTheAccountMayNot
     // A folder holding only what the account can't see is not "not empty": refused as any refusal.
     engine->mkdir("/pub/only", superUser);
     engine->mkdir("/pub/only/secret", superUser);
-    const auto onlyHidden = withRole("power_user", {{"vault.fs.files.preview", false},
-                                                    {"vault.fs.files.download", false},
-                                                    {"vault.fs.directories.list", false}},
-                                     "/pub/only/secret/**");
+    const auto onlyHidden = hiding("/pub/only/secret");
     EXPECT_TRUE(call(onlyHidden, "fs_list", {{"path", "/pub/only"}}).at("structuredContent").at("entries").empty());
     r = call(onlyHidden, "fs_delete", {{"path", "/pub/only"}, {"confirm", kConfirm}});
     EXPECT_EQ(code(r), "denied") << r.dump();
@@ -432,7 +432,7 @@ TEST_F(McpFileToolsDbTest, DeleteRunsNothingWithoutConfirmationAndNeverAboveAPro
     expectTreeIntact();
 
     const auto keeper = withRole("power_user", {{"vault.fs.files.delete", false}, {"vault.fs.directories.delete", false}},
-                                 "/box/secret/**");
+                                 {"/box/secret/**"});
     r = call(keeper, "fs_delete", {{"path", "/box"}, {"recursive", true}, {"confirm", kConfirm}});
     EXPECT_EQ(code(r), "denied") << r.dump();
     EXPECT_EQ(r.dump().find("secret"), std::string::npos) << "never names the entry below";

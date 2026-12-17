@@ -14,8 +14,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -77,6 +82,32 @@ bool mentions(const std::string_view value, const std::string_view what) {
     return value.find(what) != std::string_view::npos;
 }
 
+std::chrono::milliseconds callDeadline() {
+    return std::chrono::milliseconds(callDeadlineMs.load(std::memory_order_relaxed));
+}
+
+// What `work` returns, run on a thread of its own; nullopt past the call deadline, when it is abandoned, not
+// interrupted. `work` owns what it uses (it may outlive the call) and doesn't throw.
+template <typename Result>
+std::optional<Result> withinDeadline(std::function<Result()> work) {
+    struct State {
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::optional<Result> result;
+    };
+    auto state = std::make_shared<State>();
+    std::thread([state, work = std::move(work)] {
+        auto result = work();
+        const std::scoped_lock lock(state->mutex);
+        state->result.emplace(std::move(result));
+        state->cv.notify_all();
+    }).detach();
+
+    std::unique_lock lock(state->mutex);
+    if (!state->cv.wait_for(lock, callDeadline(), [&] { return state->result.has_value(); })) return std::nullopt;
+    return std::move(state->result);
+}
+
 // One tool call: the CLI line for the principal's user, non-interactive. Abandoned (not interrupted) past the deadline.
 vh::mcp::CommandOutput execute(const vh::mcp::Invocation& call, const Principal& principal) {
     if (principal.ended)
@@ -88,14 +119,8 @@ vh::mcp::CommandOutput execute(const vh::mcp::Invocation& call, const Principal&
         return {.exit_code = 1, .out = {}, .err = vh::mcp::ceilingRefusal("vh " + call.command, call.effect, principal.ceiling),
                 .confirmation = std::nullopt};
 
-    struct State {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool done = false;
-        vh::mcp::CommandOutput output{};
-    };
-    auto state = std::make_shared<State>();
-    std::thread([state, user = principal.user, origin = principal.origin, line = call.line] {
+    auto output = withinDeadline<vh::mcp::CommandOutput>([user = principal.user, origin = principal.origin,
+                                                          line = call.line] {
         vh::mcp::CommandOutput out;
         try {
             const log::AuditOrigin scope(origin);
@@ -111,22 +136,14 @@ vh::mcp::CommandOutput execute(const vh::mcp::Invocation& call, const Principal&
         } catch (const std::exception& e) {
             out = {.exit_code = 1, .out = {}, .err = e.what(), .confirmation = std::nullopt};
         }
-        std::scoped_lock lock(state->mutex);
-        state->output = std::move(out);
-        state->done = true;
-        state->cv.notify_all();
-    }).detach();
-
-    std::unique_lock lock(state->mutex);
-    const auto deadline = std::chrono::milliseconds(callDeadlineMs.load(std::memory_order_relaxed));
-    if (!state->cv.wait_for(lock, deadline, [&] { return state->done; })) {
-        log::Registry::http()->warn("[mcp] abandoned `{}` after {} ms (it keeps running)", call.command, deadline.count());
-        return {.exit_code = 1, .out = {},
-                .err = "the command did not finish within " + std::to_string(deadline.count() / 1000) +
-                       " s; it may still complete on the node. Check its effect before retrying.",
-                .confirmation = std::nullopt};
-    }
-    return std::move(state->output);
+        return out;
+    });
+    if (output) return std::move(*output);
+    log::Registry::http()->warn("[mcp] abandoned `{}` after {} ms (it keeps running)", call.command, callDeadline().count());
+    return {.exit_code = 1, .out = {},
+            .err = "the command did not finish within " + std::to_string(callDeadline().count() / 1000) +
+                   " s; it may still complete on the node. Check its effect before retrying.",
+            .confirmation = std::nullopt};
 }
 
 // One file tool call (vl-mcp's fs_*): checked by prepare within the principal's ceiling, then run as the principal's
@@ -145,36 +162,19 @@ Json callFileTool(const std::string& name, const Json& arguments, const Principa
     if (!vh::mcp::fs::withinCeiling(request.effect, options.ceiling))
         return vh::mcp::fs::ceilingRefused(name, request.effect, options.ceiling);
 
-    struct State {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool done = false;
-        Json result;
-    };
-    auto state = std::make_shared<State>();
-    std::thread([state, user = principal.user, origin = principal.origin, request = std::move(request)] {
-        Json result;
+    auto result = withinDeadline<Json>([user = principal.user, origin = principal.origin, request = std::move(request)] {
         try {
-            result = files::run(user, request, origin);
+            return files::run(user, request, origin);
         } catch (const std::exception& e) {
             log::Registry::http()->error("[mcp] {} failed: {}", std::string(vh::mcp::fs::toolName(request.tool)),
                                          e.what());
-            result = local_files::errorResult("the file tool failed on this node");
+            return local_files::errorResult("the file tool failed on this node");
         }
-        std::scoped_lock lock(state->mutex);
-        state->result = std::move(result);
-        state->done = true;
-        state->cv.notify_all();
-    }).detach();
-
-    std::unique_lock lock(state->mutex);
-    const auto deadline = std::chrono::milliseconds(callDeadlineMs.load(std::memory_order_relaxed));
-    if (!state->cv.wait_for(lock, deadline, [&] { return state->done; })) {
-        log::Registry::http()->warn("[mcp] abandoned {} after {} ms (it keeps running)", name, deadline.count());
-        return local_files::errorResult("the call did not finish within " + std::to_string(deadline.count() / 1000) +
-                                        " s; it may still complete on the node. Check its effect before retrying.");
-    }
-    return std::move(state->result);
+    });
+    if (result) return std::move(*result);
+    log::Registry::http()->warn("[mcp] abandoned {} after {} ms (it keeps running)", name, callDeadline().count());
+    return local_files::errorResult("the call did not finish within " + std::to_string(callDeadline().count() / 1000) +
+                                    " s; it may still complete on the node. Check its effect before retrying.");
 }
 
 vh::mcp::FileTools fileTools(const Principal& principal) {
