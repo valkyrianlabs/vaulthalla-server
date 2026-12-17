@@ -22,6 +22,12 @@
 // (no permission, no actor), NotFound (no engine for the vault, a missing source or destination folder), Conflict
 // (the name is taken), Invalid (into itself), ContentConflict below. Anything else is a fault.
 //
+// Hidden equals missing: an entry the caller may not Lookup is answered, code and text, like nothing at its path
+// (check()). Path rules hold for what a folder carries: deleting, moving or renaming a folder needs that action, and
+// Lookup, on every entry below it, and a move or rename may not make readable at the new path what the caller may not
+// read where it is (rbac/fs/Subtree.hpp). Such a refusal says the folder holds something the account may not change,
+// never which entry.
+//
 // Every operation that changes the vault refuses first, after its permission check, for a vault held here as another
 // server's copy that is not Live (vh::mirror::access::requireWritable: MirrorReadOnly, ws code "read_only" with its
 // reason). On a Live mirror, mkdir, move, rename and remove are applied here at once as pending changes and submitted
@@ -38,9 +44,10 @@ namespace vh::ops::fs {
 // A change a linked server submitted for a vault this server is the core of (mirror::submit; design/peers/mirror.md
 // "A change made on the mirror" step 4). While one is alive on this thread, the ops run as the person the mirror named
 // (a remote account, which never authorizes on its own) and are authorized for vault `vault_id` by that linked server's
-// vault role, the ceiling (rbac::resolver::PeerVault::may: the role's base permissions, no path overrides), not by the
-// person's own RBAC; per-account rules for the mirror's people are a later piece, so for now the ceiling alone decides.
-// The audit event names the peer and the request. Other vaults resolve as always.
+// vault role, the ceiling (rbac::resolver::PeerVault: the role's base permissions, no path overrides), and, for an
+// account the core approved or revoked, that account's grant, not by the person's own RBAC. Both are asked for every
+// entry a change touches (a folder's contents included, rbac/fs/Subtree.hpp), each read once per change. The audit
+// event names the peer and the request. Other vaults resolve as always.
 class PeerSubmission {
 public:
     struct View {
@@ -73,9 +80,10 @@ struct ContentConflict final : Conflict {
 
 // Whether `actor` may do `action` at `path`, telling a missing entry from a refusal without an existence oracle
 // (design decision, wave 4; piece B's "changed meanwhile" needs it): Missing only for an action on an existing entry
-// (not Write, Touch or Link, which create one) when nothing is at `path` and the actor may list the nearest folder that
-// exists (they could see it is missing there anyway); Denied for a refusal, and for a missing entry under a folder the
-// actor may not list. Every op below refuses the same way: NotFound for Missing (commitSealed's replacement:
+// (not Write, Touch or Link, which create one) when nothing the actor may see is at `path` (nothing there, or an entry
+// it cannot Lookup) and it may list the nearest folder it can see (it could see the name is not there anyway:
+// rbac::fs::visibility::mayKnowAbsent, the HTTP lanes' rule too); Denied for a refusal, and for such a path under a
+// folder the actor may not list. Every op below refuses the same way: NotFound for Missing (commitSealed's replacement:
 // ContentConflict, the base is gone), Denied for Denied. NotFound (thrown) without an engine for the vault.
 enum class Access { Allowed, Denied, Missing };
 [[nodiscard]] Access check(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
@@ -85,7 +93,8 @@ enum class Access { Allowed, Denied, Missing };
 // fs.mkdir.
 void mkdir(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
-// fs.entry.move / fs.entry.rename: Move (or Rename) on the source and, into another folder, what creating the entry
+// fs.entry.move / fs.entry.rename: Move (or Rename), and Lookup, on the source and everything a folder carries; nothing
+// the caller may not list, preview or read becomes so at the new path; into another folder, what creating the entry
 // (and everything a folder carries) there needs (#256). NotFound for a missing source or destination folder,
 // Conflict for a taken destination (never replaced), Invalid for a folder into itself. Recorded in `operations`,
 // audited fs.move / fs.rename.
@@ -103,7 +112,7 @@ void copy(const Actor& actor, uint32_t vaultId, const std::filesystem::path& fro
 void checkDuplicate(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from,
                     const std::filesystem::path& to);
 
-// fs.entry.delete: Delete at `path`. Files go to the trash (local versioning keeps their last generation), folders
+// fs.entry.delete: Delete at `path`, and Delete and Lookup on everything a folder holds. Files go to the trash (local versioning keeps their last generation), folders
 // and symlinks are deleted (vh::fs::Filesystem::remove). Audited fs.delete.
 void remove(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 

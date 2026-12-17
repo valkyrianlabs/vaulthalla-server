@@ -14,9 +14,12 @@
 #include "mirror/submit/Local.hpp"
 #include "protocols/http/upload/CreateClaim.hpp"
 #include "rbac/fs/Placement.hpp"
+#include "rbac/fs/Subtree.hpp"
+#include "rbac/fs/Visibility.hpp"
 #include "rbac/fs/policy/Evaluator.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/PeerVault.hpp"
+#include "rbac/role/Vault.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
@@ -29,6 +32,7 @@
 
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -83,42 +87,94 @@ using SyncOperation = vh::sync::model::Operation;
                                                      .path = engine->vaultPathToFusePath(path)});
 }
 
-// The filesystem permission `action` at `path` (vault-relative), as the vault's RBAC resolves it. A refusal for an
-// entry that is not there is NotFound to a caller who may list the nearest folder that is (they could see it is
-// missing anyway), Denied to anyone else (no existence oracle): ops::fs::check.
+// A linked server's submission on one vault (PeerSubmission), its roles read once: the ceiling (the linked server's role
+// here, rbac::resolver::PeerVault) and, for an account the core approved or revoked, that account's grant. Both are
+// asked for every entry a change touches, without a query each.
+struct PeerRoles {
+    vh::rbac::resolver::PeerVaultRole ceiling;
+    vh::db::query::peer::AccountGrant grant;
+    bool linked{false};
+
+    PeerRoles(const PeerSubmission::View& peer)
+        : ceiling(vh::rbac::resolver::PeerVault::role(peer.peer_id, peer.vault_id)),
+          grant(vh::db::query::peer::VaultPolicy::accountGrant(peer.peer_id, peer.vault_id, peer.remote_account_id,
+                                                               peer.account_created)),
+          linked(peer.linked_account || grant.linked) {}
+
+    [[nodiscard]] bool ceilingAllows(const FsAction action, const std::filesystem::path& path, const bool exists,
+                                     const bool isDirectory) const {
+        return vh::rbac::resolver::PeerVault::allows(ceiling, action, path, exists, isDirectory);
+    }
+
+    [[nodiscard]] bool grantAllows(const FsAction action, const std::filesystem::path& path, const bool exists,
+                                   const bool isDirectory) const {
+        if (!linked) return true;
+        using vh::rbac::fs::policy::Evaluator;
+        return grant.role && Evaluator::evaluate(grant.role->fs, {.action = action, .vaultPath = path,
+                                                                  .exists = exists, .isDirectory = isDirectory})
+                                 .allowed;
+    }
+
+    // Whether a path rule either role carries may reach `path` or below. A linked server's role has none (PeerVault
+    // strips them) and an account grant is a role by id, without an assignment's overrides; asked, not assumed.
+    [[nodiscard]] bool rulesMayReach(const std::filesystem::path& path) const {
+        using vh::rbac::fs::policy::Evaluator;
+        return (ceiling.role && Evaluator::overridesMayAffectListing(ceiling.role->fs, path)) ||
+               (linked && grant.role && Evaluator::overridesMayAffectListing(grant.role->fs, path));
+    }
+};
+
+[[nodiscard]] const PeerSubmission::View* peerFor(const EnginePtr& engine) {
+    const auto* peer = PeerSubmission::current();
+    return peer && engine && engine->vault && peer->vault_id == engine->vault->id ? peer : nullptr;
+}
+
+// Who decides for a change to this vault's subtree (rbac/fs/Subtree.hpp): a linked server's submission, or the actor.
+[[nodiscard]] vh::rbac::fs::subtree::Judge judgeFor(const Actor& actor, const EnginePtr& engine) {
+    if (const auto* peer = peerFor(engine)) {
+        const auto roles = std::make_shared<const PeerRoles>(*peer);
+        return {.allows = [roles](const FsAction action, const std::filesystem::path& path, const bool exists,
+                                  const bool isDirectory) {
+                    return roles->ceilingAllows(action, path, exists, isDirectory) &&
+                           roles->grantAllows(action, path, exists, isDirectory);
+                },
+                .rulesMayReach = [roles](const std::filesystem::path& path) { return roles->rulesMayReach(path); }};
+    }
+    return vh::rbac::fs::subtree::forAccount(actor, engine->vault->id);
+}
+
+// The filesystem permission `action` at `path` (vault-relative), as the vault's RBAC resolves it. Hidden equals
+// missing: an entry the caller may not Lookup is answered like nothing at that path. For an action on an existing
+// entry (not Write, Touch or Link, which create one) where the caller can see nothing, NotFound to a caller who may
+// list the nearest folder it can see (it could see the name is not there anyway), Denied with `error` to anyone else
+// (no existence oracle): rbac::fs::visibility::mayKnowAbsent, the rule the HTTP lanes answer by too. ops::fs::check.
 void require(const Actor& actor, const EnginePtr& engine, const std::filesystem::path& path, const FsAction action,
              const std::string_view error) {
     requireActor(actor);
     if (!engine || !engine->vault) throw std::runtime_error("Internal server error: Storage engine not available");
     // A change submitted by a linked server must satisfy its ceiling and any authoritative account grant.
-    if (const auto* peer = PeerSubmission::current(); peer && peer->vault_id == engine->vault->id) {
+    if (const auto* peer = peerFor(engine)) {
         const auto entry = vh::runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(path));
         // A target that does not exist yet is what the action creates: a folder for Touch, a file otherwise.
         const bool isDirectory = entry ? entry->isDirectory() : action == FsAction::Touch;
-        if (!vh::rbac::resolver::PeerVault::may(peer->peer_id, peer->vault_id, action, path, !!entry, isDirectory))
+        const PeerRoles roles(*peer);
+        if (!roles.ceilingAllows(action, path, !!entry, isDirectory))
             throw Denied(std::string(error) + " (the linked server's role on this vault does not allow it)");
-        const auto grant = vh::db::query::peer::VaultPolicy::accountGrant(peer->peer_id, peer->vault_id,
-                                                                        peer->remote_account_id, peer->account_created);
-        if (peer->linked_account || grant.linked) {
-            using vh::rbac::fs::policy::Evaluator;
-            if (!grant.role || !Evaluator::evaluate(grant.role->fs, {.action = action, .vaultPath = path,
-                                                                    .exists = !!entry, .isDirectory = isDirectory}).allowed)
-                throw Denied(std::string(error) + " (the core's current role for the submitting account does not allow it)");
-        }
+        if (!roles.grantAllows(action, path, !!entry, isDirectory))
+            throw Denied(std::string(error) + " (the core's current role for the submitting account does not allow it)");
         return;
     }
-    if (allowedAt(actor, engine, path, action)) return;
-    // Only an action on an existing entry can be refused because the entry is missing; creating one (Write, Touch,
-    // Link) where nothing is yet is refused for what the caller may do there.
-    const bool creates = action == FsAction::Write || action == FsAction::Touch || action == FsAction::Link;
-    if (!creates && !vh::fs::Filesystem::exists(engine->vaultPathToFusePath(path))) {
-        auto ancestor = path.lexically_normal().parent_path();
-        while (!ancestor.empty() && ancestor != ancestor.root_path() &&
-               !vh::fs::Filesystem::exists(engine->vaultPathToFusePath(ancestor)))
-            ancestor = ancestor.parent_path();
-        if (ancestor.empty()) ancestor = "/";
-        if (allowedAt(actor, engine, ancestor, FsAction::List)) throw NotFound("no such entry: " + path.string());
+    // Creating an entry (Write, Touch, Link) is refused for what the caller may do there, whatever is there.
+    if (action == FsAction::Write || action == FsAction::Touch || action == FsAction::Link) {
+        if (allowedAt(actor, engine, path, action)) return;
+        throw Denied(std::string(error));
     }
+    const auto vaultId = engine->vault->id;
+    if (vh::rbac::fs::visibility::visibleEntry(actor, vaultId, path)) {
+        if (allowedAt(actor, engine, path, action)) return;
+        throw Denied(std::string(error));
+    }
+    if (vh::rbac::fs::visibility::mayKnowAbsent(actor, vaultId, path)) throw NotFound("no such entry: " + path.string());
     throw Denied(std::string(error));
 }
 
@@ -208,8 +264,11 @@ void finishOperation(const std::shared_ptr<SyncOperation>& operation, const Sync
 // The rule fs.entry.copy applies to every entry it writes, and what fs.dir.create and an upload check: Touch for a
 // folder, Write for a file or symlink, judged at the new path, for the entry and (a folder) everything it carries. A
 // rename within the entry's own folder adds nothing to that folder, so the source's Move/Rename is enough there, as
-// before. Checked before the endpoints are looked up, so a refused caller learns nothing about the destination.
-void requireCreateAtDestination(const Actor& actor, const EnginePtr& engine, const std::filesystem::path& from,
+// before. Checked before the endpoints are looked up, so a refused caller learns nothing about the destination. A
+// refusal below never names the entry (the caller may not be able to see it). A linked server's submission is judged
+// by its roles, per entry, like anyone's.
+void requireCreateAtDestination(const Actor& actor, const EnginePtr& engine,
+                                const vh::rbac::fs::subtree::Judge& judge, const std::filesystem::path& from,
                                 const std::filesystem::path& to) {
     if (parentFolder(from) == parentFolder(to)) return;
 
@@ -219,12 +278,37 @@ void requireCreateAtDestination(const Actor& actor, const EnginePtr& engine, con
 
     require(actor, engine, to, vh::rbac::fs::placement::createAction(*source),
             "Permission denied: User cannot create " + to.string() + " in the vault");
-    // A linked server's role has no path overrides: what it may create at the destination it may create under it.
-    if (PeerSubmission::current() && PeerSubmission::current()->vault_id == engine->vault->id) return;
-    if (const auto refused = vh::rbac::fs::placement::firstRefusedDescendant(actor, source,
-                                                                             engine->vaultPathToFusePath(to)))
-        throw Denied("Permission denied: User cannot create " + engine->fusePathToVaultPath(*refused).string() +
-                     " in the vault");
+    if (!vh::rbac::fs::subtree::allBelowPlaceable(judge, source, to))
+        throw Denied("Permission denied: this folder holds something your account may not create at " + to.string());
+}
+
+// Path rules hold for everything a folder carries (rbac/fs/Subtree.hpp). Deleting, moving or renaming a folder needs
+// that action, and Lookup, on every entry below; moving or renaming anything must not make readable at its new path
+// what the caller may not read where it is; moving into another folder, that it may create everything there. Never
+// names the entry below that refuses. `to` is unused for a delete.
+enum class SubtreeChange { Delete, Move, Rename };
+
+void requireSubtree(const vh::rbac::fs::subtree::Judge& judge, const std::shared_ptr<vh::fs::model::Entry>& entry,
+                    const SubtreeChange change,
+                    const std::filesystem::path& to = {}) {
+    namespace subtree = vh::rbac::fs::subtree;
+    if (!entry) return;
+    const auto [action, verb] = [&]() -> std::pair<FsAction, std::string_view> {
+        switch (change) {
+            case SubtreeChange::Delete: return {FsAction::Delete, "delete"};
+            case SubtreeChange::Move: return {FsAction::Move, "move"};
+            case SubtreeChange::Rename: return {FsAction::Rename, "rename"};
+        }
+        return {FsAction::Delete, "delete"};
+    }();
+    if (!subtree::allBelowAllow(judge, entry, action))
+        throw Denied("Permission denied: this folder holds something your account may not " + std::string(verb));
+    if (change == SubtreeChange::Delete) return;
+    if (!subtree::opensNothing(judge, entry, to))
+        throw Denied("Permission denied: at the new path your account could list or read something it may not where "
+                     "it is now");
+    if (parentFolder(entry->path) != parentFolder(to) && !subtree::allBelowPlaceable(judge, entry, to))
+        throw Denied("Permission denied: this folder holds something your account may not create at " + to.string());
 }
 
 // A move/rename/copy whose source or destination folder is missing is a typed not_found (the FUSE equivalent is
@@ -275,9 +359,13 @@ void transfer(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     require(actor, engine, from, isMove ? FsAction::Move : FsAction::Rename,
             isMove ? "Permission denied: User does not have move permission for the source path in the vault"
                    : "Permission denied: User does not have rename permission for the source path in the vault");
+    const auto& cache = vh::runtime::Deps::get().fsCache;
+    const auto judge = judgeFor(actor, engine);
+    const auto change = isMove ? SubtreeChange::Move : SubtreeChange::Rename;
+    requireSubtree(judge, cache->getEntry(engine->vaultPathToFusePath(from)), change, to);
     vh::mirror::access::requireWritable(engine->vault->id, isMove ? "fs.entry.move" : "fs.entry.rename");  // mirror gate
     vh::mirror::submit::Local pending(actor, vaultId, isMove ? "move" : "rename");
-    requireCreateAtDestination(actor, engine, from, to);
+    requireCreateAtDestination(actor, engine, judge, from, to);
     requireTransferEndpoints(engine, from, to);
     // A submitted FUSE replacement authorizes the source and destination before removing either entry.
     if (replaceSubmitted && PeerSubmission::current() && from != to && existsAt(engine, to))
@@ -290,9 +378,13 @@ void transfer(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     auto operation = startOperation(engine, from, to, actor->id,
                                     isMove ? SyncOperation::Op::Move : SyncOperation::Op::Rename);
     try {
+        // Checked again under the lock the move holds, against the tree as it moves it (vh::fs::ChangeAuthorizer).
+        const auto authorize = [&] {
+            requireSubtree(judge, cache->getEntry(engine->vaultPathToFusePath(from)), change, to);
+        };
         pending.run([&] {
-            if (isMove) engine->move(from, to, actor);
-            else engine->rename(from, to, actor);
+            if (isMove) engine->move(from, to, actor, authorize);
+            else engine->rename(from, to, actor, authorize);
         });
         finishOperation(operation, SyncOperation::Status::Success);
         auditFs(actor, engine, isMove ? "fs.move" : "fs.rename", isMove ? "moved" : "renamed", entryId);
@@ -399,6 +491,18 @@ void remove(const Actor& actor, const uint32_t vaultId, const std::filesystem::p
 
     require(actor, engine, path, FsAction::Delete,
             "Permission denied: User does not have delete permission for this path in the vault");
+    // Delete, and Lookup, on everything a folder holds. Where the answer could depend on what is in it (a path rule
+    // reaches it, or its kinds are refused), checked again under the lock the removal then holds to its end
+    // (vh::fs::ChangeAuthorizer); otherwise no entry added meanwhile could change it, and the removal locks nothing.
+    const auto& cache = vh::runtime::Deps::get().fsCache;
+    const auto judge = judgeFor(actor, engine);
+    const auto entry = cache->getEntry(engine->vaultPathToFusePath(path));
+    requireSubtree(judge, entry, SubtreeChange::Delete);
+    std::function<void()> authorize;
+    if (entry && entry->isDirectory() && !vh::rbac::fs::subtree::settledByKind(judge, entry, FsAction::Delete))
+        authorize = [&] {
+            requireSubtree(judge, cache->getEntry(engine->vaultPathToFusePath(path)), SubtreeChange::Delete);
+        };
     vh::mirror::access::requireWritable(engine->vault->id, "fs.entry.delete");  // mirror gate
     // An upload's staging file is this server's scratch on a mirror (vh::fs::isUploadStagingName): never a change.
     const bool staging = vh::fs::isUploadStagingName(path.filename().string());
@@ -407,7 +511,7 @@ void remove(const Actor& actor, const uint32_t vaultId, const std::filesystem::p
 
     const auto removedId = entryIdAt(engine, path);
     pending.on(path, true);
-    pending.run([&] { engine->remove(path, actor->id); });
+    pending.run([&] { engine->remove(path, actor->id, authorize); });
     auditFs(actor, engine, "fs.delete", "deleted", removedId);
     syncSoon(vaultId);
 }

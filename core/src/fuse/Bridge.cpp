@@ -23,6 +23,7 @@
 #include "fuse/WorkingCopies.hpp"
 #include "fuse/task/Request.hpp"
 #include "rbac/fs/Placement.hpp"
+#include "rbac/fs/Subtree.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "fs/model/Symlink.hpp"
 #include "fs/model/File.hpp"
@@ -762,14 +763,15 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
 
     // Into another folder (#256): the entry arrives there, so it needs what creating it there needs, Touch for a
     // folder and Write for a file or symlink (mkdir/create/ws copy), with a create's answer when refused
-    // (resolver::deniedErrno on that parent: ENOENT when the caller cannot see it, EACCES when it can). A folder
-    // carries its contents, each checked the same way at its new path (EACCES: the destination folder is visible by
-    // then). A rename within its folder adds nothing there. Across vaults nothing moves (Filesystem::rename answers
-    // EXDEV): nothing to authorize.
+    // (resolver::deniedErrno on that parent: ENOENT when the caller cannot see it, EACCES when it can). What a folder
+    // carries is checked below, with the rest of its subtree. A rename within its folder adds nothing there. Across
+    // vaults nothing moves (Filesystem::rename answers EXDEV): nothing to authorize.
+    const auto destinationParent = newparent != parent ? cache->getEntry(newparent) : nullptr;
+    const bool sameVault = newparent == parent ||
+                           (destinationParent && destinationParent->vault_id && resolved.entry &&
+                            destinationParent->vault_id == resolved.entry->vault_id);
     if (newparent != parent) {
-        const auto destinationParent = cache->getEntry(newparent);
-        if (destinationParent && destinationParent->vault_id && resolved.entry &&
-            destinationParent->vault_id == resolved.entry->vault_id) {
+        if (sameVault) {
             const auto destination = Resolver::resolve({
                 .caller = "rename",
                 .fuseReq = req,
@@ -783,13 +785,34 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
                 replyResolveError(req, timer, destination);
                 return;
             }
-
-            if (rbac::fs::placement::firstRefusedDescendant(resolved.user, resolved.entry, toPath)) {
-                timer.denied(EACCES);
-                fuse_reply_err(req, EACCES);
-                return;
-            }
         }
+    }
+
+    // Path rules hold for what a folder carries (rbac/fs/Subtree.hpp, as ops::fs move and rename): Rename, and Lookup,
+    // on every entry below it; nothing the caller may not list or read where it is becomes readable at the new path
+    // (a file too); into another folder, everything in it may be created there. EACCES: the caller sees the source.
+    // Checked under the lock the rename holds, against the tree as the rename moves it (vh::fs::ChangeAuthorizer).
+    struct SubtreeRefused {};
+    ChangeAuthorizer authorize;
+    if (sameVault && resolved.entry && resolved.entry->vault_id) {
+        const auto vaultId = static_cast<uint32_t>(*resolved.entry->vault_id);
+        const auto engine = resolved.engine ? resolved.engine : runtime::Deps::get().storageManager->getEngine(vaultId);
+        if (!engine) {
+            replyError(req, timer, EIO);
+            return;
+        }
+        const auto judge = rbac::fs::subtree::forAccount(resolved.user, vaultId);
+        const auto to = engine->fusePathToVaultPath(toPath);
+        const bool intoAnotherFolder = newparent != parent;
+        authorize = [&cache, &resolved, judge, to, intoAnotherFolder] {
+            namespace subtree = rbac::fs::subtree;
+            const auto entry = cache->getEntry(*resolved.path);
+            if (!entry) return;  // gone meanwhile: the rename answers ENOENT
+            if (!subtree::allBelowAllow(judge, entry, permission::vault::FilesystemAction::Rename) ||
+                !subtree::opensNothing(judge, entry, to) ||
+                (intoAnotherFolder && !subtree::allBelowPlaceable(judge, entry, to)))
+                throw SubtreeRefused{};
+        };
     }
 
     // Without RENAME_NOREPLACE an existing destination is replaced (editors save by renaming a temp file over the
@@ -813,8 +836,14 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
         }
     }
 
-    if (const auto err = Filesystem::rename(*resolved.path, toPath, resolved.user, nullptr, mode); err) {
-        replyError(req, timer, err);
+    try {
+        if (const auto err = Filesystem::rename(*resolved.path, toPath, resolved.user, nullptr, mode, authorize); err) {
+            replyError(req, timer, err);
+            return;
+        }
+    } catch (const SubtreeRefused&) {
+        timer.denied(EACCES);
+        fuse_reply_err(req, EACCES);
         return;
     }
 
