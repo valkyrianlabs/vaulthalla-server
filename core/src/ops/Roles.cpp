@@ -546,6 +546,22 @@ std::vector<VaultRolePtr> listVaultRoleAssignments(const Actor& actor, const std
 
 // ---------------------------------------------------------------------------------------------- overrides
 
+namespace {
+
+// One rule per permission and path on an assignment. The table keeps the same text out; this keeps out the same name in
+// another Unicode spelling (a composed or decomposed accent), which matches the same paths: with opposite effects the
+// older of the two would decide, and they look alike in every list.
+void refuseSecondSpelling(const rbac::permission::Override& ov,
+                          const std::vector<std::shared_ptr<rbac::permission::Override>>& assigned) {
+    for (const auto& other : assigned)
+        if (other && other->id != ov.id && other->permission.id == ov.permission.id &&
+            other->pattern.equivalent(ov.pattern))
+            throw Conflict("override " + std::to_string(other->id) + " already covers '" + ov.permission.qualified_name +
+                           "' on this path: update it instead");
+}
+
+}
+
 std::vector<rbac::permission::Override> addVaultRoleOverrides(const Actor& actor, const AddOverrides& req) {
     const PolicyEpochBump bumpOnExit;
     requireActor(actor);
@@ -582,6 +598,8 @@ std::vector<rbac::permission::Override> addVaultRoleOverrides(const Actor& actor
         staged.push_back(std::move(ov));
     }
     throwProblems("invalid overrides", problems);
+    const auto assigned = db::query::rbac::permission::Override::listAssigned(assignment->assignment_id);
+    for (const auto& ov : staged) refuseSecondSpelling(*ov, assigned);
 
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     std::vector<rbac::permission::Override> created;
@@ -611,6 +629,7 @@ rbac::permission::Override updateVaultRoleOverride(const Actor& actor, const Upd
     if (req.pattern) {
         if (!rbac::fs::glob::Tokenizer::isValid(*req.pattern)) throw Invalid("invalid override pattern '" + *req.pattern + "'");
         ov->pattern = rbac::fs::glob::model::Pattern::make(*req.pattern);
+        refuseSecondSpelling(*ov, db::query::rbac::permission::Override::listAssigned(assignment->assignment_id));
     }
     if (req.enabled) ov->enabled = *req.enabled;
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
