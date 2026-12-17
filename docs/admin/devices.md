@@ -15,7 +15,9 @@ tags:
 
 Vaulthalla Desktop (the native macOS app) talks to a node through the **device listener**, a separate endpoint
 the daemon serves itself on port `36972`. A paired device acts as the account that approved it, with that account's
-permissions, narrowed by the device's scope (read, write, destructive or full; `vh device scope`). Pairing never asks for a password and never uses
+permissions, narrowed by the device's scope (read, write, destructive or full; `vh device scope`). For an AI app on
+the device, a `read` scope allows the file tools `fs_list` and `fs_read`, a `write` scope all of them but `fs_delete`
+(`vh device scopes` lists every tool a scope allows). Pairing never asks for a password and never uses
 a browser cookie; each side pins the other's key instead.
 
 ## Quick answer

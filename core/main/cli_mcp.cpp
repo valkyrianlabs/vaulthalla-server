@@ -2,6 +2,8 @@
 // JSON-RPC handling are the usage module's (Mcp.hpp), shared with the daemon's remote /mcp; this file is only the
 // transport. Each tool call opens its own non-interactive control-socket connection, so the daemon authorizes it by
 // peer UID like any `vh` run, and a daemon that is down only fails the calls (initialize and tools/list still work).
+// The file tools (fs_list ... fs_delete, vl-mcp) are checked here first and answered here when refused; a valid call
+// goes to the daemon as its own request, which checks it again and runs it (protocols/mcp/LocalFiles.hpp).
 // stdout carries protocol messages only; diagnostics go to stderr.
 
 #include "cli_client.hpp"
@@ -9,6 +11,7 @@
 #include "CommandUsage.hpp"
 #include "Mcp.hpp"
 #include "UsageManager.hpp"
+#include "protocols/mcp/LocalFiles.hpp"
 #include "version.h"
 
 #include <fmt/core.h>
@@ -24,6 +27,8 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
+#include <variant>
 #include <string>
 #include <vector>
 
@@ -78,6 +83,24 @@ nlohmann::json rpcError(const nlohmann::json& id, const int code, std::string me
     return {{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", std::move(message)}}}};
 }
 
+// The file tools: checked by vl-mcp here (the local `vh mcp` has no ceiling), then sent to the daemon, which checks
+// the call again and runs it as the peer-UID account.
+mcp::FileTools fileTools(const int deadline) {
+    namespace local = protocols::mcp::local_files;
+    return {.list = [](const protocols::shell::CommandEffect ceiling) { return local::definitions(ceiling); },
+            .offers = [](const std::string& name) { return local::offers(name); },
+            .call = [deadline](const std::string& name, const nlohmann::json& arguments) -> nlohmann::json {
+                auto prepared = vh::mcp::fs::prepare(name, arguments,
+                                                     local::options(protocols::shell::CommandEffect::Destructive));
+                if (auto* finished = std::get_if<nlohmann::json>(&prepared)) return std::move(*finished);
+                const auto& request = std::get<vh::mcp::fs::Request>(prepared);
+                auto reply = runRequest(local::request(name, local::forwarded(request, arguments)), tlsCall, deadline);
+                if (reply.mcp) return std::move(*reply.mcp);
+                return local::errorResult(reply.err.empty() ? "vh: the daemon gave no result for the file tool"
+                                                            : reply.err);
+            }};
+}
+
 }
 
 int runMcp(const std::vector<std::string>& argv) {
@@ -98,7 +121,7 @@ int runMcp(const std::vector<std::string>& argv) {
         if (reply.confirmation)
             out.confirmation = mcp::Confirmation{.code = reply.confirmation->code, .flags = reply.confirmation->flags};
         return out;
-    }, VH_VERSION);
+    }, VH_VERSION, protocols::shell::CommandEffect::Destructive, fileTools(deadline));
 
     Stdio io;
     struct Call {

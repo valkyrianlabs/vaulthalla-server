@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // File operations as one account performs them on one vault: the operation layer every write surface is to share, so
 // that a change submitted by a linked server and one made in the console run the same code (design/peers/mirror.md,
@@ -36,7 +37,7 @@
 // confirmed through the log, or reverted and kept (a conflict copy or a held change) when the core refuses.
 //
 // Callers today: the ws fs.* handlers (protocols/ws/handler/fs/Storage.cpp, Upload.cpp), `vh fs mkdir|mv|rm`
-// (protocols/shell/commands/fs.cpp) and FUSE setattr. The HTTP
+// (protocols/shell/commands/fs.cpp), the AI file tools (protocols/mcp/FileTools.cpp) and FUSE setattr. The HTTP
 // lanes, text save, `vh fs put`, shares, the S3 gateway and the rest of FUSE still have their own paths to
 // vh::fs::Filesystem (which refuses for such a vault too).
 namespace vh::ops::fs {
@@ -157,5 +158,17 @@ struct SealedCommit {
     vh::fs::SealedWriter sealed{};
 };
 std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const SealedCommit& commit);
+
+// A file's whole content from memory, sealed here (the AI file tools' fs_write, protocols/mcp/FileTools): the rules
+// of commitSealed (a create never replaces, a replacement is a compare-and-swap on `base`, the folder must exist and is
+// never created), the same mirror gate and pending change on a Live mirror, audited fs.write. Free space is the
+// caller's to check, as with every commit.
+struct PlaintextCommit {
+    uint32_t vault_id{};
+    std::filesystem::path path{};
+    std::optional<std::string> base{};  // storage::Generation::sourceId of the file replaced; nullopt: create
+    std::vector<uint8_t> bytes{};
+};
+std::shared_ptr<vh::fs::model::File> commitPlaintext(const Actor& actor, const PlaintextCommit& write);
 
 }

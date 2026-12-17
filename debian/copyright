@@ -82,6 +82,20 @@ Comment:
  src/rbac/fs/glob/UnicodeTables.cpp is generated from the Unicode Character
  Database 17.0.0, used under the Unicode-3.0 license below.
 
+Files: subprojects/packagecache/vl-mcp-*.tar.xz
+       subprojects/vl-mcp-*/*
+Copyright:
+  2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
+License: MIT
+Comment:
+ vl-mcp (https://github.com/valkyrianlabs/vl-mcp, a private repository), the
+ file tools Vaulthalla offers AI apps over MCP (their definitions, argument
+ checks and results), shared with Vaulthalla Desktop and statically linked
+ into this package, built from the tarball pinned in subprojects/vl-mcp.wrap.
+ The tarball carries nlohmann/json 3.12.0 (MIT, Niels Lohmann) for the
+ library's standalone builds; this package builds vl-mcp against its own
+ vendored copy (core/vendor/nlohmann) instead.
+
 Files: deploy/password-lists/common-passwords.txt
 Copyright:
   2018 Daniel Miessler

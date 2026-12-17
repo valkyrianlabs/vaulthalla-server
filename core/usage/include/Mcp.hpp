@@ -127,13 +127,27 @@ private:
 // its Router.
 using Executor = std::function<CommandOutput(const Invocation&)>;
 
+// The file tools (fs_list ... fs_delete, from the vl-mcp library) as a transport offers them: the usage module doesn't
+// link vl-mcp (its native copy can't link a host library), so each transport hands the server these. `list` gives the
+// tools/list definitions within a ceiling, `offers` says whether a name is one of them, and `call` answers a tools/call
+// with the finished CallToolResult (a call above the ceiling carries _meta[kCeilingRefusalMeta], as the catalog's
+// refusals do). Without them (the default) the server lists no file tools.
+struct FileTools {
+    std::function<Json(protocols::shell::CommandEffect ceiling)> list{};
+    std::function<bool(const std::string& name)> offers{};
+    std::function<Json(const std::string& name, const Json& arguments)> call{};
+
+    [[nodiscard]] explicit operator bool() const { return list && offers && call; }
+};
+
 // The JSON-RPC 2.0 side: initialize, notifications/initialized, ping, tools/list, tools/call. One message in, at most
 // one response out (none for notifications and for responses the client sends).
 class Server {
 public:
     // `ceiling` limits what tools/list shows and tools/call runs (see withinCeiling); the default is no limit.
     Server(const Catalog& catalog, Executor executor, std::string version,
-           protocols::shell::CommandEffect ceiling = protocols::shell::CommandEffect::Destructive);
+           protocols::shell::CommandEffect ceiling = protocols::shell::CommandEffect::Destructive,
+           FileTools files = {});
 
     [[nodiscard]] std::optional<Json> handle(const Json& message);
     // A line that did not parse as JSON: the JSON-RPC parse error to answer with.
@@ -150,6 +164,7 @@ private:
     std::string version_;
     std::string protocolVersion_{kProtocolVersions.front()};
     protocols::shell::CommandEffect ceiling_;
+    FileTools files_;
     CeilingRefusalSink onCeilingRefusal_{};
 };
 

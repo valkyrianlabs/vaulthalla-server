@@ -268,6 +268,22 @@ usage book and the operation catalog and no daemon types, so the client links it
   identical skill = no-op, a changed one only with `--force`. Tests: `test_mcp_catalog.cpp` (DB-free),
   `core/tests/cli/test_mcp_client.py` (meson `cli_mcp_client`: real client, scripted daemon, temp HOME).
   Operator doc: `docs/admin/mcp-and-agents.md`.
+- **File tools** (`fs_list`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_copy`, `fs_rename`, `fs_delete`): definitions,
+  argument checks and results are the vl-mcp library's (`subprojects/vl-mcp.wrap`, MIT, shared with Desktop; plan in
+  its `docs/server-integration.md`). The usage module doesn't link it (its native copy for `vh_usage` can't link a
+  host library without a meson warning), so `mcp::Server` takes them as a hook (`mcp::FileTools`) from each transport;
+  `protocols/mcp/LocalFiles.hpp` (header-only, client and daemon) has the definitions per ceiling and the local wire
+  shape. Remote `/mcp`: prepare within the principal's ceiling, then `files::run` on the call's detached thread with
+  the same ended/authorizing/ceiling checks, scopes, origin and deadline as a line. Local `vh mcp`: prepare in the
+  client (no ceiling), then a control-socket request `{"cmd":"mcp-fs", "mcp_fs":{v,tool,arguments}}` (no `line`;
+  fs_write's data re-encoded as base64 so the largest write fits the 1 MiB frame), which `shell::Server` hands to
+  `files::callLocal` (prepare again, run as the peer-UID account); the reply's `mcp` is the CallToolResult.
+  Execution (`protocols/mcp/FileTools.cpp`) goes through `ops::fs` (`commitPlaintext` for fs_write: a create never
+  replaces, a replace compares the etag then commits as a compare-and-swap on the generation's sourceId) and
+  `rbac::fs::visibility` (hidden answered as missing; a taken hidden name on create is denied). Vault: an id or name
+  among `ops::vaults::listAccessible`; unreached = `vault_not_found`. Cursors: `n`+kind+hex(name) for a listing
+  (folders first, then name), `s`+hex(id)+hex(name) for a search (name, then id). Tests: `test_mcp_file_tools.cpp`
+  (DB-free: ceilings, frame bound, the daemon's own check), `test_mcp_file_tools_db.cpp`, `cli_mcp_client`.
 
 ### Remote connectors (`connector/`, migration 151; `design/core/mcp-remote-signin.md`)
 

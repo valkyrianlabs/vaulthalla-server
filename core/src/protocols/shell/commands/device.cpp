@@ -2,6 +2,7 @@
 
 #include "protocols/ws/Router.hpp"
 #include "protocols/device/Scope.hpp"
+#include "protocols/mcp/LocalFiles.hpp"
 #include "Mcp.hpp"
 #include "Contract.hpp"
 #include "device/Crypto.hpp"
@@ -312,7 +313,8 @@ CommandResult handleScope(const CommandCall& call) {
 }
 
 // `vh device scopes`: what each scope allows, read from the same sources the enforcement uses (the ws book's effects
-// and Router::scopedDeviceMayRun, the MCP catalog's ceiling, the lane table), so an auditor's answer can't drift.
+// and Router::scopedDeviceMayRun, the MCP catalog's ceiling and the file tools' definitions, the lane table), so an
+// auditor's answer can't drift.
 nlohmann::json scopeAllowance(const std::string& scope) {
     static const vh::mcp::Catalog catalog;
     const auto ceiling = vh::mcp::parseCeiling(scope).value_or(protocols::shell::CommandEffect::Read);
@@ -320,6 +322,7 @@ nlohmann::json scopeAllowance(const std::string& scope) {
     for (const auto& c : ::vh::contract::ws::commands())
         if (::vh::protocols::ws::Router::scopedDeviceMayRun(c.command, scope)) ws.push_back(c.command);
     for (const auto& t : catalog.tools(ceiling)) tools.push_back(t.at("name"));
+    for (const auto& t : protocols::mcp::local_files::definitions(ceiling)) tools.push_back(t.at("name"));
     for (const auto& l : catalog.leaves())
         if (!l.excluded && vh::mcp::withinCeiling(l.effect, ceiling)) cli.push_back("vh " + l.command);
     nlohmann::json lanes = nlohmann::json::array();

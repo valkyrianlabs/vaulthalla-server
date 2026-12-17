@@ -184,6 +184,13 @@ void require(const Actor& actor, const EnginePtr& engine, const std::filesystem:
     return vh::fs::Filesystem::exists(engine->vaultPathToFusePath(path));
 }
 
+// Whether a folder is at `path`: where a new entry may go. A file there is no folder (the engine failed untyped below
+// one).
+[[nodiscard]] bool folderAt(const EnginePtr& engine, const std::filesystem::path& path) {
+    const auto entry = vh::runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(path));
+    return entry && entry->isDirectory();
+}
+
 // File operations go to the audit trail (#323) by entry id: never a file or folder name.
 [[nodiscard]] std::optional<uint64_t> entryIdAt(const EnginePtr& engine, const std::filesystem::path& path) {
     try {
@@ -321,17 +328,23 @@ void requireTransferEndpoints(const EnginePtr& engine, const std::filesystem::pa
     if (!existsAt(engine, from)) throw NotFound("source does not exist: " + from.string());
     auto parent = to.parent_path();
     if (parent.empty()) parent = "/";
-    if (!existsAt(engine, parent)) throw NotFound("destination folder does not exist: " + parent.string());
+    if (!folderAt(engine, parent)) throw NotFound("destination folder does not exist: " + parent.string());
 }
 
 vh::fs::CopyAuthorizer copyAuthorizer(const Actor& actor, const EnginePtr& engine) {
     return [actor, engine](const vh::fs::model::Entry& source, const std::filesystem::path& destinationFuse) {
         const auto destination = engine->fusePathToVaultPath(destinationFuse);
-        require(actor, engine, source.path, FsAction::Copy,
-                "Permission denied: User does not have copy permission for " + source.path.string());
-        if (!source.isDirectory())
-            require(actor, engine, source.path, FsAction::Read,
-                    "Permission denied: User does not have read permission for " + source.path.string());
+        // An entry below the copied folder that the caller may not see is refused as any entry it may not copy, never
+        // answered "not found" (which would say the folder holds something hidden). The top entry was checked first.
+        try {
+            require(actor, engine, source.path, FsAction::Copy,
+                    "Permission denied: User does not have copy permission for " + source.path.string());
+            if (!source.isDirectory())
+                require(actor, engine, source.path, FsAction::Read,
+                        "Permission denied: User does not have read permission for " + source.path.string());
+        } catch (const NotFound&) {
+            throw Denied("Permission denied: this folder holds something your account may not copy");
+        }
         require(actor, engine, destination, vh::rbac::fs::placement::createAction(source),
                 "Permission denied: User cannot create " + destination.string() + " in the vault");
     };
@@ -410,7 +423,7 @@ void mkdir(const Actor& actor, const uint32_t vaultId, const std::filesystem::pa
 
     // The engine refuses both with one untyped error; tell them apart first (same text) so the answer is typed.
     if (existsAt(engine, path)) throw Conflict("Failed to create directory: " + path.string());
-    if (const auto parent = path.parent_path(); !parent.empty() && !existsAt(engine, parent))
+    if (const auto parent = path.parent_path(); !parent.empty() && !folderAt(engine, parent))
         throw NotFound("Failed to create directory: " + path.string());
 
     (void)pending.creates(path);
@@ -595,15 +608,16 @@ void setAttributes(const Actor& actor, const uint32_t vaultId, const std::filesy
                  {"group_gid", attrs.group_gid ? nlohmann::json(*attrs.group_gid) : nlohmann::json(nullptr)}});
 }
 
-std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const SealedCommit& commit) {
-    requireActor(actor);
-    if (!commit.sealed) throw Invalid("a sealed commit needs its sealed content");
-    const auto& path = commit.path;
-    if (path.empty() || !path.has_filename() || path.lexically_normal() == "/")
-        throw Invalid("a sealed commit needs a file path: " + path.string());
+namespace {
 
-    const auto engine = engineFor(commit.vault_id);
-    const bool replace = commit.base.has_value();
+// commitSealed and commitPlaintext: one path, the content filled in by `content`.
+std::shared_ptr<vh::fs::model::File> commitContent(const Actor& actor, const uint32_t vaultId,
+                                                   const std::filesystem::path& path,
+                                                   const std::optional<std::string>& base,
+                                                   const std::function<void(vh::fs::NewFileContext&)>& content,
+                                                   const std::string& auditAction) {
+    const auto engine = engineFor(vaultId);
+    const bool replace = base.has_value();
     try {
         require(actor, engine, path, replace ? FsAction::Overwrite : FsAction::Write,
                 replace ? "Permission denied: User does not have overwrite permission for this path in the vault"
@@ -612,10 +626,10 @@ std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const Seal
         // A replacement of a file that is gone, to a caller who may know it is: the base moved on (as below).
         throw ContentConflict("The file no longer exists: " + path.string());
     }
-    vh::mirror::access::requireWritable(engine->vault->id, "fs.commit");  // mirror gate
+    vh::mirror::access::requireWritable(engine->vault->id, auditAction);  // mirror gate
 
     const auto parent = parentFolder(path);
-    if (!existsAt(engine, parent)) throw NotFound("destination folder does not exist: " + parent.string());
+    if (!folderAt(engine, parent)) throw NotFound("destination folder does not exist: " + parent.string());
 
     const auto fusePath = engine->vaultPathToFusePath(path);
     const auto existing = vh::runtime::Deps::get().fsCache->getEntry(fusePath);
@@ -623,7 +637,7 @@ std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const Seal
     // first's file and is refused, instead of both taking the new-file branch of Filesystem::createFile.
     std::optional<vh::protocols::http::upload::CreateClaim> claim;
     if (!replace) {
-        claim.emplace(std::to_string(commit.vault_id) + ":" + path.string());
+        claim.emplace(std::to_string(vaultId) + ":" + path.string());
         if (!claim->held() || existing) throw Conflict("already exists: " + path.string());
     } else {
         if (!existing) throw ContentConflict("The file no longer exists: " + path.string());
@@ -632,13 +646,13 @@ std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const Seal
     }
 
     // overwrite with expected_source_id: a create is "only if nothing is there", a replacement a compare-and-swap.
-    const vh::fs::NewFileContext ctx{.path = path,
-                                     .fuse_path = fusePath,
-                                     .engine = engine,
-                                     .user = actor,
-                                     .overwrite = true,
-                                     .expected_source_id = replace ? *commit.base : std::string{},
-                                     .sealed = commit.sealed};
+    vh::fs::NewFileContext ctx{.path = path,
+                               .fuse_path = fusePath,
+                               .engine = engine,
+                               .user = actor,
+                               .overwrite = true,
+                               .expected_source_id = replace ? *base : std::string{}};
+    content(ctx);
     std::shared_ptr<vh::fs::model::File> committed;
     try {
         committed = vh::fs::Filesystem::createFile(ctx);
@@ -653,10 +667,30 @@ std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const Seal
     }
     if (!committed) throw std::runtime_error("The commit produced no file: " + path.string());
 
-    auditFs(actor, engine, "fs.commit", replace ? "replaced" : "created", committed->id,
-            {{"replaced", replace}});
-    syncSoon(commit.vault_id);
+    auditFs(actor, engine, auditAction, replace ? "replaced" : "created", committed->id, {{"replaced", replace}});
+    syncSoon(vaultId);
     return committed;
+}
+
+}
+
+std::shared_ptr<vh::fs::model::File> commitSealed(const Actor& actor, const SealedCommit& commit) {
+    requireActor(actor);
+    if (!commit.sealed) throw Invalid("a sealed commit needs its sealed content");
+    const auto& path = commit.path;
+    if (path.empty() || !path.has_filename() || path.lexically_normal() == "/")
+        throw Invalid("a sealed commit needs a file path: " + path.string());
+    return commitContent(actor, commit.vault_id, path, commit.base,
+                         [&](vh::fs::NewFileContext& ctx) { ctx.sealed = commit.sealed; }, "fs.commit");
+}
+
+std::shared_ptr<vh::fs::model::File> commitPlaintext(const Actor& actor, const PlaintextCommit& write) {
+    requireActor(actor);
+    const auto& path = write.path;
+    if (path.empty() || !path.has_filename() || path.lexically_normal() == "/")
+        throw Invalid("a file write needs a file path: " + path.string());
+    return commitContent(actor, write.vault_id, path, write.base,
+                         [&](vh::fs::NewFileContext& ctx) { ctx.buffer = write.bytes; }, "fs.write");
 }
 
 }
