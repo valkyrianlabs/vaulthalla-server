@@ -81,6 +81,13 @@ using SyncOperation = vh::sync::model::Operation;
 
 [[nodiscard]] bool allowedAt(const Actor& actor, const EnginePtr& engine, const std::filesystem::path& path,
                              const FsAction action) {
+    // Touch makes a folder: where a file or link has the name, it is judged as the folder it would make (the resolver
+    // would judge the file, which never has Touch), so a taken name is answered as taken, not as refused.
+    if (action == FsAction::Touch)
+        if (const auto entry = vh::runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(path));
+            entry && !entry->isDirectory())
+            return vh::rbac::fs::cache_tree::forAccount(actor, engine->vault->id)
+                .allows(action, vh::rbac::fs::cache_tree::pathOf(path), true, true);
     return vh::rbac::resolver::Vault::has<FsAction>({.user = actor,
                                                      .permission = action,
                                                      .vault_id = engine->vault->id,
@@ -159,8 +166,9 @@ void require(const Actor& actor, const EnginePtr& engine, const std::filesystem:
     // A change submitted by a linked server must satisfy its ceiling and any authoritative account grant.
     if (const auto* peer = peerFor(engine)) {
         const auto entry = vh::runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(path));
-        // A target that does not exist yet is what the action creates: a folder for Touch, a file otherwise.
-        const bool isDirectory = entry ? entry->isDirectory() : action == FsAction::Touch;
+        // Touch is judged as the folder it makes, whatever has the name (allowedAt); any other target that does not
+        // exist yet as a file.
+        const bool isDirectory = action == FsAction::Touch || (entry && entry->isDirectory());
         const PeerRoles roles(*peer);
         if (!roles.ceilingAllows(action, path, !!entry, isDirectory))
             throw Denied(std::string(error) + " (the linked server's role on this vault does not allow it)");
@@ -296,7 +304,7 @@ void requireCreateAtDestination(const Actor& actor, const EnginePtr& engine, con
 // below, and nothing the caller may not list or read where it is may become so at the new path; into another folder,
 // everything below must be creatable there (the entry itself: requireCreateAtDestination). Renaming within its folder
 // is tree::mayRename, which adds Rename at the new path of each entry: nothing is put where it couldn't be renamed
-// back. Never names the entry below that refuses. `to` is unused for a delete.
+// back. A move within its folder is the same rule with Move. Never names the entry below that refuses. `to` is unused for a delete.
 enum class SubtreeChange { Delete, Move, Rename };
 
 void requireSubtree(const tree::Judge& judge, const tree::Tree& tree,
@@ -312,12 +320,18 @@ void requireSubtree(const tree::Judge& judge, const tree::Tree& tree,
     const bool isMove = change == SubtreeChange::Move;
     const auto destination = cache_tree::pathOf(to);
     const bool sameFolder = parentFolder(entry->path) == parentFolder(to);
+    auto renaming = judge;
+    if (isMove)
+        renaming.allows = [allows = judge.allows](const FsAction action, const std::string& path, const bool exists,
+                                                  const bool isDirectory) {
+            return allows(action == FsAction::Rename ? FsAction::Move : action, path, exists, isDirectory);
+        };
     const bool allowed =
-        !isMove && sameFolder
-            ? tree::mayRename(tree, judge, node, destination)
+        sameFolder
+            ? tree::mayRename(tree, renaming, node, destination)
             : tree::allBelowAllow(tree, judge, node, isMove ? FsAction::Move : FsAction::Rename) &&
                   tree::opensNothing(tree, judge, node, destination) &&
-                  (sameFolder || tree::allBelowPlaceable(tree, judge, node, destination));
+                  tree::allBelowPlaceable(tree, judge, node, destination);
     if (!allowed)
         throw Denied(std::string("Permission denied: your account may not ") + (isMove ? "move" : "rename") +
                      " this, or something it holds, to the new path");

@@ -183,7 +183,7 @@ vl_rbac_dep = dependency('vl-rbac', version: '>=0.2.0', fallback: ['vl-rbac', 'v
 # tarball is committed under subprojects/packagecache/ like vl-rbac's. Built against the vendored nlohmann/json above.
 # The daemon (protocols/mcp/FileTools) and the vh client (`vh mcp`) link it; the usage module does not (its native
 # copy, vhusage-native, can't link a host library), so mcp::Server takes the file tools as a hook from its transport.
-vl_mcp_dep = dependency('vl-mcp', version: '>=0.2.0', fallback: ['vl-mcp', 'vl_mcp_dep'])
+vl_mcp_dep = dependency('vl-mcp', version: '>=0.3.0', fallback: ['vl-mcp', 'vl_mcp_dep'])
 
 deps = [
     dependency('libsodium', required: true),

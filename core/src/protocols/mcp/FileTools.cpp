@@ -154,28 +154,15 @@ class ServerHost final : public tool::Host {
 public:
     ServerHost(UserPtr user, const tool::Request& request) : user_(std::move(user)), request_(request) {}
 
-    // The first exception a question raised (the flow answers it as failed): the typed refusal it stands for.
-    [[nodiscard]] std::optional<Refusal> fault() const {
-        if (!fault_) return std::nullopt;
-        try {
-            std::rethrow_exception(fault_);
-        } catch (...) {
-            return fromException(request_, vaultId_);
-        }
-    }
-
     std::vector<tool::Vault> vaults() override {
         return asked([&] {
             std::vector<tool::Vault> out;
-            const auto& storage = runtime::Deps::get().storageManager;
             bool named = false;
             for (const auto& e : ops::vaults::listAccessible(user_)) {
                 if (!e.vault) continue;
                 tool::Vault v;
                 v.number = e.vault->id;
                 v.name = e.vault->name;
-                // Reached, but not served here now (its key is not available on this host): no surface can open it.
-                if (!storage || !storage->getEngine(e.vault->id)) v.state = tool::VaultState::Unavailable;
                 named = named || asciiSame(v.name, request_.vault);
                 out.push_back(std::move(v));
             }
@@ -186,10 +173,20 @@ public:
                 std::ranges::none_of(out, [&](const tool::Vault& v) { return v.number == request_.vault_id; })) {
                 try {
                     (void)ops::opaque_vaults::get(user_, *request_.vault_id);
-                    out.push_back({.number = *request_.vault_id, .state = tool::VaultState::Unsupported});
+                    out.push_back({.number = *request_.vault_id});
                 } catch (const std::exception&) {}
             }
             return out;
+        });
+    }
+
+    Refusal open(const tool::Vault& vault) override {
+        return asked([&] {
+            const auto id = idOf(vault);
+            if (vh::vault::opaque::isOpaque(id)) return Refusal::Unsupported;
+            // Reached, but not served here now (its key is not available on this host): no surface can open it.
+            const auto& storage = runtime::Deps::get().storageManager;
+            return storage && storage->getEngine(id) ? Refusal::None : Refusal::Unavailable;
         });
     }
 
@@ -283,12 +280,14 @@ public:
         return commit(vault, path, std::nullopt, data, "create");
     }
 
-    tool::Change replace(const tool::Vault& vault, const tool::Entry& file, const std::string&,
+    tool::Change replace(const tool::Vault& vault, const tool::Entry& file, const std::string& version,
                          const std::string& data) override {
         // The generation the flow compared the agent's version with: committed only while the file still has it.
         const auto compared = std::dynamic_pointer_cast<vh::fs::model::File>(held(file));
         if (!compared) return refusedChange(Refusal::Failed);
-        return commit(vault, file.path, vh::storage::generationOf(*compared).sourceId(), data, "replace");
+        const auto generation = vh::storage::generationOf(*compared);
+        if (versionOf(generation) != version) return refusedChange(Refusal::Changed);
+        return commit(vault, file.path, generation.sourceId(), data, "replace");
     }
 
     tool::Change mkdir(const tool::Vault& vault, const std::string& path) override {
@@ -338,18 +337,16 @@ private:
     UserPtr user_;
     const tool::Request& request_;
     uint32_t vaultId_{0};
-    std::exception_ptr fault_;
     // The entries handed to the flow, by their id: the flow passes them back, and a change acts on the entry it saw.
     std::unordered_map<std::string, EntryPtr> handed_;
 
-    // A question's answer; its exception kept (the first one) for fault(), then rethrown for the flow.
+    // A question's answer; an exception as the typed refusal it stands for, which ends the flow (vl-mcp's Refused).
     template <typename F>
     auto asked(F&& f) -> decltype(f()) {
         try {
             return f();
         } catch (...) {
-            if (!fault_) fault_ = std::current_exception();
-            throw;
+            throw tool::Refused{fromException(request_, vaultId_)};
         }
     }
 
@@ -447,14 +444,7 @@ vh::mcp::fs::Outcome execute(const UserPtr& user, const vh::mcp::fs::Request& re
         return out;
     }
     d::ServerHost host(user, request);
-    out = vh::mcp::fs::run(host, request);
-    // A question that threw ends the flow as failed: answered with the refusal its exception stands for.
-    if (out.refusal == vh::mcp::fs::Refusal::Failed)
-        if (const auto refusal = host.fault()) {
-            out = {};
-            out.refusal = *refusal;
-        }
-    return out;
+    return vh::mcp::fs::run(host, request);
 }
 
 Json run(const UserPtr& user, const vh::mcp::fs::Request& request, const std::string& origin) {

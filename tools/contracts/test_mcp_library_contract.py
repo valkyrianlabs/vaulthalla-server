@@ -42,7 +42,7 @@ class McpLibraryContract(unittest.TestCase):
 
     def test_the_daemon_and_the_client_link_it_and_the_usage_module_does_not(self) -> None:
         meson = read("core/meson.build")
-        line = "vl_mcp_dep = dependency('vl-mcp', version: '>=0.2.0', fallback: ['vl-mcp', 'vl_mcp_dep'])"
+        line = "vl_mcp_dep = dependency('vl-mcp', version: '>=0.3.0', fallback: ['vl-mcp', 'vl_mcp_dep'])"
         self.assertIn(line, meson)
         self.assertLess(meson.index("meson.override_dependency('nlohmann_json'"), meson.index(line))
         deps = meson[meson.index("deps = ["):]

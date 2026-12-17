@@ -1,15 +1,15 @@
 [wrap-file]
-directory = vl-mcp-0.2.0
-# Unreleased vl-mcp commit f310dbbcac25b01491e389361a0615e2ae1654c7 (version 0.2.0): the file tools AI apps get over MCP
+directory = vl-mcp-0.3.0
+# Unreleased vl-mcp commit c20dc8635f4f7b95317795026269a75e14d703b6 (version 0.3.0): the file tools AI apps get over MCP
 # (definitions, argument checks, results) and the flow from a request to its outcome (run over a host), shared with
 # Vaulthalla Desktop. Reproduce the offline archive with
-#   git -C vl-mcp archive --format=tar --prefix=vl-mcp-0.2.0/ f310dbbcac25b01491e389361a0615e2ae1654c7 \
-#     | xz -9 -T1 > vl-mcp-0.2.0.tar.xz
+#   git -C vl-mcp archive --format=tar --prefix=vl-mcp-0.3.0/ c20dc8635f4f7b95317795026269a75e14d703b6 \
+#     | xz -9 -T1 > vl-mcp-0.3.0.tar.xz
 # A change to a tool's definition, its argument checks, its flow or its results lands in valkyrianlabs/vl-mcp first;
 # this wrap is bumped then.
-source_url = https://github.com/valkyrianlabs/vl-mcp/releases/download/v0.2.0/vl-mcp-0.2.0.tar.xz
-source_filename = vl-mcp-0.2.0.tar.xz
-source_hash = 9675b60e7f3b9e7080860922cc1eafbb88120786006e1b3198f54c6b86911cbd
+source_url = https://github.com/valkyrianlabs/vl-mcp/releases/download/v0.3.0/vl-mcp-0.3.0.tar.xz
+source_filename = vl-mcp-0.3.0.tar.xz
+source_hash = be821e0b40980477c154c641b0b9c765be70ea7f5b6da80999678cdb5415678f
 
 [provide]
 vl-mcp = vl_mcp_dep

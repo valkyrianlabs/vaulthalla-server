@@ -6,8 +6,7 @@
 // verdict is the outcome's refusal and what it is about, as every host answers it (vl-mcp docs/server-integration.md,
 // section 4). Cases the daemon can't hold are skipped by reason and counted: those about how Desktop sees, those naming
 // a vault by uid (the server's vaults have none) and those with a vault list of their own (several vaults, an engine
-// not loaded, an opaque vault). Two cases the daemon answers otherwise, as it did before, are held to its answer and
-// named (kDaemonDiffers). An `inject` case makes the operation refuse once (files::refuseNextForTesting). What
+// not loaded, an opaque vault). An `inject` case makes the operation refuse once (files::refuseNextForTesting). What
 // the table doesn't cover about the daemon itself (audit, the compare-and-swap race, mirror states, the transports'
 // frames and ceilings) is test_mcp_file_tools_db and test_mcp_file_tools.
 
@@ -52,16 +51,6 @@ using EnginePtr = std::shared_ptr<storage::Engine>;
 namespace files = protocols::mcp::files;
 namespace conformance = vh::mcp::testing::conformance;
 namespace tool = vh::mcp::fs;
-
-// Where the daemon answers otherwise than the table, as it did before it served the shared flow, and why. Each is a
-// question for vl-mcp's table (or for the daemon), not settled here; the case is held to the daemon's answer so that
-// any other change shows.
-const std::map<std::string, std::pair<std::string, std::string>> kDaemonDiffers{
-    // ops::fs::check(Touch) resolves the entry at the path: Touch judged on the file there, which files never have.
-    {"fs_mkdir: the name taken by a file", {"denied@path", "Touch is judged on the file that takes the name"}},
-    // Filesystem::copy copies a link that stays inside the vault (only one pointing outside it is is_link).
-    {"fs_copy: a folder holding a link", {"done", "a link inside the vault is copied"}},
-};
 
 // The permissions a rule refuses: by the action, and for the changes by the kind at its path.
 std::vector<std::string> permissionsOf(const std::string& action, const bool folder) {
@@ -201,6 +190,10 @@ TEST_F(McpConformanceDbTest, TheDaemonAnswersEveryCaseOfTheTableAsVlMcpDoes) {
             skipped["Desktop's way of seeing (every folder above too)"].push_back(c.name);
             continue;
         }
+        if (c.copiesLinks && !*c.copiesLinks) {
+            skipped["a copy that refuses links (Desktop's)"].push_back(c.name);
+            continue;
+        }
         if (!c.vaults.empty()) {
             skipped["a vault list of its own (one fixture vault here)"].push_back(c.name);
             continue;
@@ -218,10 +211,8 @@ TEST_F(McpConformanceDbTest, TheDaemonAnswersEveryCaseOfTheTableAsVlMcpDoes) {
             slowest = took;
             slowestName = c.name;
         }
-        const auto differs = kDaemonDiffers.find(c.name);
-        const auto& expect = differs == kDaemonDiffers.end() ? c.expect : differs->second.first;
-        EXPECT_EQ(verdict, expect) << c.name;
-        if (verdict == expect) ++passed;
+        EXPECT_EQ(verdict, c.expect) << c.name;
+        if (verdict == c.expect) ++passed;
     }
 
     std::size_t skips = 0;
@@ -229,13 +220,10 @@ TEST_F(McpConformanceDbTest, TheDaemonAnswersEveryCaseOfTheTableAsVlMcpDoes) {
         skips += names.size();
         std::cout << "[conformance] skipped " << names.size() << ": " << reason << "\n";
     }
-    for (const auto& [name, differs] : kDaemonDiffers)
-        std::cout << "[conformance] the daemon answers " << differs.first << " to \"" << name << "\": " << differs.second
-                  << "\n";
     std::cout << "[conformance] " << passed << " of " << cases.size() - skips << " cases passed (" << skips
-              << " skipped, " << kDaemonDiffers.size() << " answered as the daemon did before); slowest " << std::chrono::duration_cast<std::chrono::milliseconds>(slowest).count()
-              << " ms: " << slowestName << std::endl;
-    EXPECT_EQ(skips, 7u) << "a case newly skipped is a case no longer run on the daemon";
+              << " skipped); slowest "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(slowest).count() << " ms: " << slowestName << std::endl;
+    EXPECT_EQ(skips, 8u) << "a case newly skipped is a case no longer run on the daemon";
 }
 
 }

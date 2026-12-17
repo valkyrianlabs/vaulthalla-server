@@ -391,6 +391,29 @@ TEST_F(FsPathRulesSubtreeDbTest, ARenameWithinAFolderNeedsRenameAtEachNewPath) {
     EXPECT_TRUE(exists("/box/b.txt"));
 }
 
+// fs.entry.move within one folder is the same change by the Move permission: it is no way around the rule.
+TEST_F(FsPathRulesSubtreeDbTest, AMoveWithinAFolderNeedsMoveAtEachNewPath) {
+    const auto user = withRules(deny({"vault.fs.files.move", "vault.fs.directories.move"}), "/box/locked/**");
+    addRules(user, deny({"vault.fs.files.move", "vault.fs.directories.move"}), "/box/locked");
+    EXPECT_THROW(ops::fs::move(user, vaultId(), "/box/a.txt", "/box/locked"), ops::Denied);
+    EXPECT_THROW(ops::fs::move(user, vaultId(), "/box/plain", "/box/locked"), ops::Denied);
+    EXPECT_FALSE(exists("/box/locked"));
+    expectTreeIntact();
+    ops::fs::move(user, vaultId(), "/box/a.txt", "/box/b.txt");
+    EXPECT_TRUE(exists("/box/b.txt"));
+}
+
+// A folder made where a file has the name: the name is taken (Conflict), as where a folder has it; refused only to an
+// account that may make no folder there.
+TEST_F(FsPathRulesSubtreeDbTest, MakingAFolderWhereAFileIsSaysTheNameIsTaken) {
+    const auto plain = withRules({}, "/");
+    EXPECT_THROW(ops::fs::mkdir(plain, vaultId(), "/box/a.txt"), ops::Conflict);
+    EXPECT_THROW(ops::fs::mkdir(plain, vaultId(), "/box/plain"), ops::Conflict);
+    const auto noFolders = withRules(deny({"vault.fs.directories.touch"}), "/box/a.txt");
+    EXPECT_THROW(ops::fs::mkdir(noFolders, vaultId(), "/box/a.txt"), ops::Denied);
+    expectTreeIntact();
+}
+
 // A copy may not make listable or readable what isn't where it is: a file that may be downloaded but not previewed
 // where it is may not be copied to where the base role lets it be previewed, alone or inside a folder.
 TEST_F(FsPathRulesSubtreeDbTest, ACopyMayNotOpenWhatARuleClosesWhereItIs) {
