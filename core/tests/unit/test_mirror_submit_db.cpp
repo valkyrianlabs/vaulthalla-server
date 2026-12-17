@@ -14,9 +14,9 @@
 // id in origin and the person as actor, audited with the peer, confirmed by the applier without a second apply (same
 // entry row, digests equal, nothing left pending or dirty); an unrelated core change to a pending entry arriving first;
 // the core's entry taking a name a pending folder holds (set aside, refused for the name, resubmitted under its conflict
-// name); a refusal by the ceiling held with the entry back at the core's state; a repeated submit answered from the
-// first time; pending rows surviving a restart and going in order; the gate refusing while the link is down; the wire's
-// refusals.
+// name); a refusal by the ceiling held with the entry back at the core's state, the ceiling asked for every entry a
+// folder carries; a repeated submit answered from the first time; pending rows surviving a restart and going in order;
+// the gate refusing while the link is down; the wire's refusals.
 
 #include "../helpers/mirror_pair.hpp"
 #include "../helpers/identities.hpp"
@@ -956,6 +956,42 @@ TEST_F(MirrorSubmitDbTest, ARefusalByTheCeilingIsHeldAndTheEntryComesBackToTheCo
     EXPECT_THROW((void)ops::mirrors::discardHeld(superUser, open[1].id), ops::Conflict);
     EXPECT_EQ(ops::mirrors::held(superUser, s.mirrorId, false).size(), 1u);
     EXPECT_EQ(pathsOf(s.mirrorId), corePaths(s)) << "neither touched the vault";
+}
+
+// The ceiling judges every entry a folder carries, not the folder alone: a linked server whose role may delete folders
+// but not files may not delete a folder that holds a file (before, the folder's own Delete took the file with it).
+TEST_F(MirrorSubmitDbTest, TheCeilingIsAskedForEveryEntryAFolderCarries) {
+    using RoleCatalog = db::query::rbac::role::Vault;
+    auto definition = std::make_shared<rbac::role::Vault>(rbac::role::Vault::Full());
+    definition->name = "ms_folders_only_" + msTag();
+    definition->fs.files.revoke(rbac::permission::vault::fs::FilePermissions::Delete);
+    definition->id = RoleCatalog::insert(definition);
+    auto s = begin([](const EnginePtr& e) {
+        e->mkdir("/docs", superUser);
+        e->mkdir("/empty", superUser);
+        write(e, "/docs/a.txt", "kept");
+    }, definition->name);
+    Wire wire(s);
+    followAll(wire, s);
+    receiveAll(s);
+    expectSettled(s);
+
+    ops::fs::remove(superUser, s.mirrorId, "/docs");
+    followAll(wire, s);
+    ASSERT_FALSE(wire.answersGiven.empty());
+    EXPECT_EQ(wire.answersGiven.back().value("status", ""), "refused") << wire.answersGiven.back().dump();
+    EXPECT_EQ(wire.answersGiven.back().value("code", ""), "denied");
+    expectSettled(s);
+    EXPECT_TRUE(pathsOf(s.mirrorId).contains("/docs/a.txt")) << "back to the core's state";
+    EXPECT_EQ(corePaths(s), pathsOf(s.mirrorId));
+
+    // A folder with nothing in it needs only its own Delete.
+    ops::fs::remove(superUser, s.mirrorId, "/empty");
+    followAll(wire, s);
+    EXPECT_EQ(wire.answersGiven.back().value("status", ""), "executed") << wire.answersGiven.back().dump();
+    expectSettled(s);
+    EXPECT_FALSE(pathsOf(s.mirrorId).contains("/empty"));
+    EXPECT_EQ(corePaths(s), pathsOf(s.mirrorId));
 }
 
 TEST_F(MirrorSubmitDbTest, ARepeatedSubmitIsAnsweredWithWhatTheCoreDidTheFirstTime) {
