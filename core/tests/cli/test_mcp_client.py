@@ -228,6 +228,40 @@ class McpServer(unittest.TestCase):
         self.assertIn("confirm", tools["users_delete"]["inputSchema"]["properties"])
         self.assertEqual(self.daemon.requests, [], "initialize and tools/list need no daemon")
 
+    def test_file_tools_are_listed_checked_here_and_sent_as_their_own_request(self) -> None:
+        self.initialize()
+        tools = {t["name"]: t for t in self.mcp.call("tools/list")["result"]["tools"]}
+        for name in ("fs_list", "fs_read", "fs_write", "fs_mkdir", "fs_copy", "fs_rename", "fs_delete"):
+            self.assertIn(name, tools)
+        self.assertTrue(tools["fs_delete"]["annotations"]["destructiveHint"])
+
+        # Refused here, never sent: a delete without the human's OK, a path that isn't one.
+        unconfirmed = self.mcp.tool("fs_delete", {"vault": "docs", "path": "/a.txt"})
+        self.assertTrue(unconfirmed["isError"])
+        self.assertEqual(unconfirmed["structuredContent"]["needs_confirmation"], "destructive")
+        self.assertTrue(self.mcp.tool("fs_read", {"vault": "docs", "path": "a.txt"})["isError"])
+        self.assertEqual(self.daemon.requests, [])
+
+        # A valid call: no command line, the arguments as checked with the data as base64, the daemon's result as is.
+        done = {"content": [{"type": "text", "text": "{}"}], "structuredContent": {"vault": "docs"}, "isError": False}
+        self.answers.append({"ok": True, "exit_code": 0, "mcp": done})
+        result = self.mcp.tool("fs_write", {"vault": "docs", "path": "/a.txt", "data": "h\u0001i"})
+        self.assertEqual(result, done)
+        (req,) = self.daemon.requests
+        self.assertEqual(req["cmd"], "mcp-fs")
+        self.assertNotIn("line", req, "a daemon without file tools refuses it instead of running a line")
+        self.assertIs(req["agent"], True)
+        self.assertEqual(req["mcp_fs"]["v"], 1)
+        self.assertEqual(req["mcp_fs"]["tool"], "fs_write")
+        self.assertEqual(req["mcp_fs"]["arguments"], {"vault": "docs", "path": "/a.txt", "data": "aAFp",
+                                                      "encoding": "base64"})
+
+        # A daemon that answers without a file tool result (an older one): a tool error, never a success.
+        self.answers.append({"ok": False, "exit_code": 1, "stderr": "invalid request"})
+        result = self.mcp.tool("fs_list", {"vault": "docs", "path": "/"})
+        self.assertTrue(result["isError"])
+        self.assertIn("invalid request", text_of(result))
+
     def test_unknown_protocol_version_gets_the_newest(self) -> None:
         self.assertEqual(self.initialize("1999-01-01")["protocolVersion"], "2025-11-25")
 
