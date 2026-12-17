@@ -35,6 +35,7 @@ Common repo surfaces:
 
 - `core/src/auth/*`
 - `core/src/rbac/*`
+- `subprojects/vl-rbac.wrap` (the RBAC rules, identity models and resolver cores: the vl-rbac library)
 - `core/src/crypto/*`
 - `core/src/protocols/shell/*`
 - `core/src/protocols/http/*`, `core/src/storage/{PlaintextReader,GcmFileReader}.cpp`, `core/src/preview/*`, `core/tools/*`

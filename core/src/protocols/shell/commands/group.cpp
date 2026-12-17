@@ -6,7 +6,7 @@
 #include "protocols/shell/util/identityTables.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/Groups.hpp"
-#include "include/rbac/identities/Group.hpp"
+#include "rbac/identities/Group.hpp"
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"

@@ -1,4 +1,4 @@
-"""Path-scoped override globs, written from the documented semantics (core/src/rbac/fs/glob/*):
+"""Path-scoped override globs, written from the documented semantics (vl-rbac's src/rbac/fs/glob/*):
 
 - patterns are vault-absolute ("/..."); no escapes; only "*" and "**"
 - "*"  one or more characters, never "/"

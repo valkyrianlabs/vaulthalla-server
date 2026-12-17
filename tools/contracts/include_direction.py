@@ -55,81 +55,11 @@ class Contract:
     deny: tuple[str, ...] = ()
 
 
-# The rbac-rules tree. The identity models (rbac/identities/) may include its headers; it never includes theirs.
-RBAC_RULES: tuple[str, ...] = (
-    "include/rbac/permission/", "src/rbac/permission/",
-    "include/rbac/role/", "src/rbac/role/",
-    "include/rbac/fs/glob/", "src/rbac/fs/glob/",
-    "include/rbac/fs/policy/", "src/rbac/fs/policy/",
-    "include/rbac/resolver/permission/", "include/rbac/resolver/Permission.hpp",
-    "include/rbac/Fwd.hpp",
-    "include/rbac/Timestamp.hpp", "src/rbac/Timestamp.cpp",
-)
-
-# The identity-models tree. It may include the rules set's headers; neither includes the resolvers below.
-IDENTITY_MODELS: tuple[str, ...] = (
-    "include/rbac/identities/", "src/rbac/identities/",
-    "include/rbac/AtomicSharedPtr.hpp",
-)
-
-# The rbac-resolvers tree: the template cores of the vault and admin resolvers with what they read (contexts, traits,
-# resolver modes, the generic and the pure context policies, the vault scope rule, the vault reference). The daemon's
-# shells around them (resolver/Vault.hpp, resolver/Admin.hpp, resolver/VaultOwner.hpp, the filesystem ContextPolicy in
-# resolver/vault/policy/Filesystem.hpp, the all.hpp aggregates) are outside it.
-RBAC_RESOLVERS: tuple[str, ...] = (
-    "include/rbac/VaultRef.hpp",
-    "include/rbac/resolver/VaultScope.hpp",
-    "include/rbac/resolver/ResolverTraits/",
-    "include/rbac/resolver/ContextPolicy/",
-    "include/rbac/resolver/vault/Core.hpp",
-    "include/rbac/resolver/vault/Context.hpp", "include/rbac/resolver/vault/ResolvedContext.hpp",
-    "include/rbac/resolver/vault/ResolverMode.hpp", "include/rbac/resolver/vault/ResolverTraits.hpp",
-    "include/rbac/resolver/vault/policy/Base.hpp", "include/rbac/resolver/vault/policy/Roles.hpp",
-    "include/rbac/resolver/admin/Core.hpp",
-    "include/rbac/resolver/admin/Context.hpp", "include/rbac/resolver/admin/ResolvedContext.hpp",
-    "include/rbac/resolver/admin/ResolverTraits.hpp",
-    "include/rbac/resolver/admin/policy/",
-)
+# The RBAC rules, the identity models and the resolver cores were rows here (rbac-rules, identity-models,
+# rbac-resolvers) until they moved to vl-rbac, which enforces the same layers itself (rules <- identities <- resolvers);
+# tools/contracts/test_rbac_library_contract.py keeps them out of core/.
 
 CONTRACTS: tuple[Contract, ...] = (
-    Contract(
-        name="rbac-rules",
-        why="the rules half of RBAC (permission sets, roles, globs, the permission resolver and the filesystem path "
-            "decision), to be lifted into a library that hosts other than the daemon load "
-            "their roles into: no database, protocol, filesystem, vault, identity, runtime or logging code, no file, "
-            "process or thread access",
-        tree=RBAC_RULES,
-        system=(STD, "nlohmann/", "fmt/"),
-        deny=("fstream", "cstdio", "cstdlib", "csignal", "thread", "future", "stop_token", "iostream"),
-    ),
-    Contract(
-        name="identity-models",
-        why="the user and group models, rbac::identities (one canonical object per account or group publishing "
-            "immutable states, the authorization view, their JSON and text forms), to be lifted with the RBAC rules "
-            "into the library its hosts link: no database, protocol, runtime, logging or identity-manager code. Rows "
-            "are decoded by db/query/identities/Rows.hpp, the CLI tables are protocols/shell/util/identityTables.hpp, "
-            "and the member lookups of a group's views are their callers'. rbac/AtomicSharedPtr.hpp (standard "
-            "library only: std::atomic<std::shared_ptr> where the library has it, a spinlock stand-in on libc++) "
-            "holds each model's current state and is part of this tree, not the rules set's (it uses <thread>, "
-            "which the rules may not)",
-        tree=IDENTITY_MODELS,
-        also=tuple(p for p in RBAC_RULES if p.startswith("include/")),
-        system=(STD, "nlohmann/", "fmt/"),
-    ),
-    Contract(
-        name="rbac-resolvers",
-        why="the template cores of the vault and admin permission resolvers (what an account's roles grant on a "
-            "resolved vault or target), with their contexts, traits, resolver modes, generic and pure context "
-            "policies, the vault scope rule and rbac::VaultRef (a vault's id and owner), to be lifted with the rules "
-            "and the identity models into the library its hosts link: no database, storage, filesystem, protocol, "
-            "runtime, logging or identity-manager code. Finding the vault and its owner, mirrored and opaque vaults, "
-            "super admins, the identity gate, the filesystem ContextPolicy and logging are the host's (the daemon: "
-            "resolver/Vault.hpp, resolver/Admin.hpp, resolver/VaultOwner.hpp, resolver/vault/policy/Filesystem.hpp). "
-            "The direction is rules <- identities <- resolvers: neither the rules nor the models include these",
-        tree=RBAC_RESOLVERS,
-        also=tuple(p for p in RBAC_RULES + IDENTITY_MODELS if p.startswith("include/")),
-        system=(STD, "nlohmann/", "fmt/"),
-    ),
     Contract(
         name="preview-contract",
         why="what a preview is (file classification and plans, thumbnail and render sizes, the photo-details "

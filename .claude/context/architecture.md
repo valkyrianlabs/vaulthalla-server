@@ -12,7 +12,8 @@ core-backend, and protocol-map docs, with stale claims corrected.
   libmagic libjpeg libturbojpeg pugixml zlib threads`, the WebAuthn verifier `vl-webauthn`
   (the pinned subproject: libcbor >= 0.10, OpenSSL, libsodium, the vendored nlohmann), the vault format `vl-vaultfmt`
   (the pinned subproject, `subprojects/vl-vaultfmt.wrap`: OpenSSL, vl-keykit, the vendored nlohmann; #443, below; the
-  server builds no fuzz target since its codecs moved to vl-webauthn and vl-vaultfmt), plus `fuse3` when the kernel bridge is built (`-Dfuse`, auto:
+  server builds no fuzz target since its codecs moved to vl-webauthn and vl-vaultfmt), the RBAC rules, identity models
+  and resolver cores `vl-rbac` (the pinned subproject, `subprojects/vl-rbac.wrap`: fmt, the vendored nlohmann; below), plus `fuse3` when the kernel bridge is built (`-Dfuse`, auto:
   required on Linux; never on macOS, where `-Dfuse=enabled` is a setup error) and the Linux-only `uuid tss2-esys tss2-tctildr tss2-rc`.
   OS-specific code lives only in `core/src/platform/{linux,darwin}/` behind `core/include/platform/*.hpp` (see
   `macos.md`); source discovery adds the host's directory and, without FUSE, swaps the four libfuse sources for
@@ -1370,11 +1371,11 @@ SQL). Lookups: `preload()` at startup loads everything; misses go to the databas
 remembered negatively until the next publication. The test schema reset calls `Manager::reset()`. Guard:
 `tools/contracts/test_identity_writes_contract.py` (identity row writers only in Manager.cpp, RBAC writers only
 inside `mutate`), `IdentitiesManagerDbTest`.
-The models themselves are part of RBAC: `vh::rbac::identities` in `core/{include,src}/rbac/identities/`
+The models themselves are part of RBAC: `vh::rbac::identities` in vl-rbac's `{include,src}/rbac/identities/`
 (`{Fwd,User,Group}.hpp`, `User.cpp`, `Group.cpp`: states, `authz()`, the publication seqlock `detail::publicationSeq`
 in User.hpp, their JSON and text forms). They include only themselves, the RBAC rules set's headers,
 `rbac/AtomicSharedPtr.hpp` (`rbac::AtomicSharedPtr`, the holder of each model's state), the standard library,
-nlohmann/json and fmt (contract row `identity-models`, below), and the rules set never includes them. The daemon's
+nlohmann/json and fmt (vl-rbac's `identity-models` layer, below), and the rules set never includes them. The daemon's
 `identities/Fwd.hpp` declares only `Manager` and `RevisionWatcher`; the models befriend `vh::identities::Manager`, the
 one publisher of their state. Inside `vh::rbac` (and wherever `using namespace vh::rbac` is in effect) name the
 daemon's `vh::identities::manager()` in full: a bare `identities::` finds the models (or, under
@@ -2153,7 +2154,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
-converter-helper runner/queue (`derive/`, below) · `protocols` · `rbac` roles/permissions/resolver/actor, the user/group models (`rbac/identities/`) · `runtime` Manager · `share` link
+converter-helper runner/queue (`derive/`, below) · `protocols` · `rbac` the daemon's side of RBAC (resolver shells, actor, fs decisions, s3 policy; the roles, permissions, user/group models and resolver cores are vl-rbac's, below) · `runtime` Manager · `share` link
 sharing · `stats` dashboard telemetry + snapshots · `storage` local + S3 backends, remote index · `sync`
 controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault model, slugs, FUSE names ·
 `recovery` file recovery: local snapshots/versions, provider versioning, usage ledger, cost model (below) ·
@@ -2161,45 +2162,57 @@ controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault mod
 crypto, server identity, in-memory pairing, handshake authorization (the listener itself is `protocols/device`) ·
 `peer` linked servers: card and transcript crypto, link requests, keys, the link service (see "Linked servers").
 
-**The RBAC rules set** (`rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/fs/policy/`, `rbac/resolver/permission/`
-with `rbac/resolver/Permission.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes
-only itself, the standard library,
-nlohmann/json and fmt, so it can become a library that hosts other than the daemon (Vaulthalla Desktop) link, feeding
-roles from their own store. Rows are decoded server-side (`db/query/rbac/Rows.hpp`), the CLI's override table is
-`protocols/shell/util/overrideTable.hpp`, and the rules set keeps its own timestamp codec (`rbac/Timestamp.hpp`, held
-equal to `db::encoding`'s by test_role_permissions). The filesystem path decision is in it:
-`fs::policy::Evaluator::evaluate(VaultRoles{own, groups, global}, ResolvedRequest{action, vaultPath, exists,
-isDirectory})` (the first role present decides; the global one opens no Lookup traversal), the one-role `evaluate`,
-`evaluateStrict` (no traversal allowance: a mirror's grant cap), `refuseMalformed`, `Decision` and its reason strings
-(`test_fs_policy_decision.cpp`, no database). The daemon side is `rbac::fs::decide(const rbac::fs::Request&)`
-(`rbac/fs/Decide.hpp`): it resolves the storage engine, paths and entry, applies a mirrored vault's grant, and picks
-the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope) before
-calling the evaluator. The global policy is resolved only when no own or group role is present, because placing the
-vault in a scope looks its owner up, which on a cold identity index is a database load (test_identities_manager). `tools/contracts/include_direction.py` enforces it (a table of tree -> allowed includes, rows
-`rbac-rules`, `identity-models` (the user and group models under `rbac/identities/` with `rbac/AtomicSharedPtr.hpp`:
-the rules set's headers besides; the rules never include them), `rbac-resolvers` (below) and `preview-contract`; add a
-row for another tree). The direction is rules <- identities <- resolvers: neither the rules nor the models include a
-resolver header.
+**vl-rbac: the RBAC rules, the identity models and the resolver cores** are `valkyrianlabs/vl-rbac` (MIT, private
+repository, shared with Vaulthalla Desktop), the commit pinned in `subprojects/vl-rbac.wrap` with its tarball in
+`subprojects/packagecache/`, statically linked (`vl_rbac_dep` in `core/meson.build`'s `deps`, after the nlohmann_json
+override, so the library builds against the vendored 3.12.0 and never its own fallback). The 154 files moved byte for
+byte from 10fd1d2d with the same include root and namespace (`#include "rbac/..."`, `vh::rbac`): `core/include/rbac/`
+and `core/src/rbac/` keep only the daemon's side, and no path is in both (`tools/contracts/test_rbac_library_contract.py`,
+which also reads the library's files from the tarball, as `tools/contracts/vl_rbac.py` does for other contracts).
+**A change to a rule, an identity model or a resolver core lands in vl-rbac first** (its own CI and unit tests), then
+the wrap and tarball are bumped here. vl-rbac enforces the three layers itself (rules <- identities <- resolvers; the
+rows `rbac-rules`, `identity-models` and `rbac-resolvers` left `tools/contracts/include_direction.py` with the code).
 
-**The resolver cores** (`rbac-resolvers`: `rbac/resolver/{vault,admin}/Core.hpp`, their `Context`, `ResolvedContext`,
-`ResolverTraits`, `vault/ResolverMode.hpp`, `ResolverTraits/Fwd.hpp`, `ContextPolicy/Fwd.hpp`, the generic
-`policy/Base.hpp`s, `vault/policy/Roles.hpp`, `admin/policy/`, `rbac/resolver/VaultScope.hpp` and `rbac/VaultRef.hpp`)
-include only themselves, the rules set's and the models' headers, the standard library, nlohmann/json and fmt.
-`vault::Core` holds the vault resolver's templates (`checkSinglePermissionTraits`, `grantedByGlobals`,
-`grantedByVaultRoles`, `collectPermissions`, `checkSinglePermission`, `checkPermissions`: the globals in the vault's
-scope, OR any own/group vault role where `VaultResolverMode::vault_roles`, then the permission's `ContextPolicy`;
-`policy_only` permissions are the policy alone) and `admin::Core` the admin resolver's (`collectPermissions`,
-`checkSinglePermission`, `checkPermissions`). They read a vault as `rbac::VaultRef` (`id`, `owner_id`), which
-`vault::model::Vault` derives from; the resolved contexts hold a `shared_ptr<rbac::VaultRef>` and no storage engine.
-`vault::ResolvedContext::isValid()` is a vault and an owner and logs nothing. A host supplies the
-`ContextPolicy<FilesystemAction>` specialisation (the generic one answers true): the daemon's is
-`rbac/resolver/vault/policy/Filesystem.hpp` (`rbac::fs::decide`, logging, `QuietFilesystemDenials`).
-`test_rbac_resolver_cores.cpp` exercises the cores with detached users and includes only library-side headers. The
-daemon's shells, `resolver::Vault` and `resolver::Admin` (`rbac/resolver/{Vault,Admin}.hpp`), derive privately from the
-cores and keep the public `has*` API: they find the vault's engine and owner (the engine stays in a local), refuse
-opaque vaults, answer mirrored ones, pass super admins, apply the identity gate and log what they could not resolve.
-The rest of `rbac/` (fs/Decide, fs/Share, fs/Visibility, fs/Placement, s3, Actor, Mirrored, PolicyEpoch,
-resolver/VaultOwner, resolver/PeerVault, the shells) is server-side and may include all three.
+- **The rules set** (vl-rbac's `rbac/permission/`, `rbac/role/`, `rbac/fs/glob/`, `rbac/fs/policy/`,
+  `rbac/resolver/permission/` with `rbac/resolver/Permission.hpp`, `rbac/Fwd.hpp`, `rbac/Timestamp.hpp`) includes only
+  itself, the standard library, nlohmann/json and fmt, so hosts other than the daemon (Vaulthalla Desktop) link it and
+  feed roles from their own store. Rows are decoded server-side (`db/query/rbac/Rows.hpp`), the CLI's override table
+  is `protocols/shell/util/overrideTable.hpp`, and the rules set keeps its own timestamp codec (`rbac/Timestamp.hpp`,
+  held equal to `db::encoding`'s here by `test_timestamp_encoding.cpp`). The filesystem path decision is in it:
+  `fs::policy::Evaluator::evaluate(VaultRoles{own, groups, global}, ResolvedRequest{action, vaultPath, exists,
+  isDirectory})` (the first role present decides; the global one opens no Lookup traversal), the one-role `evaluate`,
+  `evaluateStrict` (no traversal allowance: a mirror's grant cap), `refuseMalformed`, `Decision` and its reason strings
+  (vl-rbac's `tests/test_fs_policy_decision.cpp`). The daemon side is `rbac::fs::decide(const rbac::fs::Request&)`
+  (`rbac/fs/Decide.hpp`, here): it resolves the storage engine, paths and entry, applies a mirrored vault's grant, and
+  picks the roles from the identities (own vault role, groups' in group order, the global policy in the vault's scope)
+  before calling the evaluator. The global policy is resolved only when no own or group role is present, because
+  placing the vault in a scope looks its owner up, which on a cold identity index is a database load
+  (test_identities_manager).
+- **The identity models** (`identity-models`: `rbac/identities/`, `rbac/AtomicSharedPtr.hpp`) include the rules set's
+  headers besides themselves; the rules never include them. Their DB-free tests are vl-rbac's
+  (`tests/test_identities_detached.cpp`); the ws refusal of a session holding a non-authorizing user stays here
+  (`IdentitiesDetached` in `test_identities_manager.cpp`).
+- **The resolver cores** (`rbac-resolvers`: `rbac/resolver/{vault,admin}/Core.hpp`, their `Context`,
+  `ResolvedContext`, `ResolverTraits`, `vault/ResolverMode.hpp`, `ResolverTraits/Fwd.hpp`, `ContextPolicy/Fwd.hpp`, the
+  generic `policy/Base.hpp`s, `vault/policy/Roles.hpp`, `admin/policy/`, `rbac/resolver/VaultScope.hpp` and
+  `rbac/VaultRef.hpp`) include only themselves, the rules set's and the models' headers, the standard library,
+  nlohmann/json and fmt. `vault::Core` holds the vault resolver's templates (`checkSinglePermissionTraits`,
+  `grantedByGlobals`, `grantedByVaultRoles`, `collectPermissions`, `checkSinglePermission`, `checkPermissions`: the
+  globals in the vault's scope, OR any own/group vault role where `VaultResolverMode::vault_roles`, then the
+  permission's `ContextPolicy`; `policy_only` permissions are the policy alone) and `admin::Core` the admin resolver's
+  (`collectPermissions`, `checkSinglePermission`, `checkPermissions`). They read a vault as `rbac::VaultRef` (`id`,
+  `owner_id`), which `vault::model::Vault` derives from; the resolved contexts hold a `shared_ptr<rbac::VaultRef>` and
+  no storage engine. `vault::ResolvedContext::isValid()` is a vault and an owner and logs nothing. A host supplies the
+  `ContextPolicy<FilesystemAction>` specialisation (the core only declares it, so a host without one doesn't compile):
+  the daemon's is
+  `rbac/resolver/vault/policy/Filesystem.hpp` (`rbac::fs::decide`, logging, `QuietFilesystemDenials`). vl-rbac's
+  `tests/test_rbac_resolver_cores.cpp` exercises the cores with detached users.
+- **The daemon's side** (here): the shells `resolver::Vault` and `resolver::Admin` (`rbac/resolver/{Vault,Admin}.hpp`)
+  derive privately from the cores and keep the public `has*` API: they find the vault's engine and owner (the engine
+  stays in a local), refuse opaque vaults, answer mirrored ones, pass super admins, apply the identity gate and log
+  what they could not resolve. The rest of `core/{include,src}/rbac/` (fs/Decide, fs/Share, fs/Visibility,
+  fs/Placement, s3, Actor, Mirrored, PolicyEpoch, resolver/VaultOwner, resolver/PeerVault, the shells, the `all.hpp`s)
+  is server-side and may include all three layers. `identities::Manager` is the one publisher of the models' state.
 
 **Config keys renamed or moved (#164).** `config.yaml` is never rewritten on upgrade, so `loadConfig` keeps reading
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and
@@ -2408,8 +2421,8 @@ snapshot values and unapplicable permissions instead of skipping them. The CLI t
 (the short flags `vh permission` prints, from each set's `flagPrefix()`) into that delta via
 `shell/util/permissionFlags.hpp`; the web sends a complete `{qualified, value}` snapshot. The resolver only dispatches
 a permission if its target trait (`TargetTraits.hpp`) or context policy (`policy/*.hpp`, included by `EnumPack.hpp`)
-is visible; `test_role_permissions.cpp` round-trips every exported permission so a missing trait can't silently
-no-op again. `ops::roles` enforces the escalation ceiling: nobody grants an admin permission they do not hold
+is visible; vl-rbac's `tests/test_role_permissions.cpp` round-trips every exported permission so a missing trait
+can't silently no-op again. `ops::roles` enforces the escalation ceiling: nobody grants an admin permission they do not hold
 (`permissionsBeyondActor`). Vault-role overrides persist through `db::query::rbac::permission::Override` on the
 subject's assignment; both `vh vault role override ...` and ws `role.vault.overrides.{list,add,update,remove}` call
 `ops::roles::*VaultRoleOverride*` (parity in `test_ops_parity_roles.cpp`).

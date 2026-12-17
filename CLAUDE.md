@@ -108,6 +108,13 @@ versions, cutting releases), `payload-markdown` + `payload-markdown-docs` (doc a
   DB/nginx/TPM/web cache on upgrade, tolerate every Recommends being absent, and never block indefinitely.
 - **Migrations:** new `deploy/psql/NNN_*.sql` takes the next number and must be safe on upgraded installs.
 - **HTTP upload staging through FUSE (`.upload-http-*.part`) is intentional.** Don't move it out of FUSE.
+- **The RBAC rules, identity models and resolver cores are vl-rbac's** (`subprojects/vl-rbac.wrap`, MIT, shared with
+  Desktop): permission sets, roles and their templates, globs, the filesystem path decision, `rbac::identities`, the
+  vault/admin resolver cores. Same `#include "rbac/..."` and `vh::rbac` as before; `core/{include,src}/rbac/` keeps only
+  the daemon's side (resolver shells, filesystem ContextPolicy, `rbac/fs/{Decide,Share,...}`, s3, Actor, Mirrored).
+  A change to a rule, model or core lands in `valkyrianlabs/vl-rbac` first (its CI and unit tests), then bump the wrap
+  and its `packagecache/` tarball here (`git archive` of the commit, `xz -9 -T1`, new `source_hash`). Never re-add a
+  library path under `core/` (`tools/contracts/test_rbac_library_contract.py`); architecture.md has the layout.
 - **Share overwrite goes through filesystem RBAC** (`FilesystemAction::Overwrite`), never a share-only shortcut.
 - **Stats never fake health.** Unknown values are `null`/`"not_available"`, and the backend owns severity.
 
