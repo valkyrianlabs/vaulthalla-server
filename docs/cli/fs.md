@@ -26,8 +26,9 @@ vh fs rm <vault> <path> [--recursive] [--owner <user>]
 
 `vh` itself reads the local file (or standard input) for `put` and writes the local file for `get`; the daemon only
 ever sees the vault path. Permissions are the web console's: `ls` needs List, `get` needs Read, `put` needs Write on
-the new path (missing folders are created) and `--overwrite` needs Overwrite on the existing file. A path you can't
-read reports "permission denied" whether or not it exists. Removing someone's access stops their running transfer.
+the new path (missing folders are created) and `--overwrite` needs Overwrite on the existing file. Something you
+can't see is answered as if it weren't there: "no such file or directory" when you may list the nearest folder above it
+that you can see, "permission denied" otherwise, the same as for a path that doesn't exist. Removing someone's access stops their running transfer.
 `vh fs get` and `vh fs put` are never available to agents.
 
 ::docs-table[vh fs exit codes]{kind="exit-codes"}
@@ -100,7 +101,9 @@ A `put` stores nothing unless the whole file arrives, and a replacement fails if
 
 `mkdir`, `mv` and `rm` do what the web console's folder, move, rename and delete actions do, with the same permissions
 (Touch for a new folder; Rename within a folder, Move into another; Delete) and the same audit events. `mkdir` creates
-one folder in an existing one.
+one folder in an existing one. A folder's path overrides count for everything in it: `rm` of a folder needs Delete on
+everything it holds, and `mv` needs Move or Rename on everything it holds, or nothing changes. `mv` also refuses a move
+or rename that would let you list or read something at its new path that you may not list or read where it is now.
 
 ::docs-table[vh fs mkdir]{kind="options" from="cli:fs mkdir" complete}
 | Option | Aliases | Type | Default | Summary |

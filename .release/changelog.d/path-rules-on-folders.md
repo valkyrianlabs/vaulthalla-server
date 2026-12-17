@@ -1,0 +1,1 @@
+- Enforce path overrides on every entry a deleted, moved or renamed folder holds (ops::fs, FUSE rename, linked-server submissions), refuse moves that would open what a rule closes, and answer hidden entries exactly like missing ones on ops::fs and the HTTP lanes.

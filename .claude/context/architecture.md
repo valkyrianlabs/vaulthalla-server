@@ -2037,15 +2037,36 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `fs.entry.rename` used to check only Move/Rename on the source (plus Delete on a replaced target). Now, when the
   destination folder differs from the source's, the new path needs Touch (a folder) or Write (a file or symlink), the
   rule of mkdir/create/upload and of `fs.entry.copy`'s per-entry authorizer (`rbac::fs::placement::createAction`), and a
-  folder's contents are each checked at their new path (`firstRefusedDescendant`). FUSE answers a refusal like a create
-  in that folder (`resolver::deniedErrno`: ENOENT when the caller can't see it, EACCES when it can; EACCES for a
-  refused descendant); ws answers `denied` (the check is `ops::fs::move/rename`'s), checked before the endpoint
-  lookups, so a refused caller gets no not_found/conflict about the destination. A rename within its own folder is
-  unchanged (source check only), and across vaults FUSE still answers EXDEV with nothing authorized.
-  `storage::Engine::move/rename` and `Filesystem::rename` stay non-authorizing primitives; their callers are FUSE,
-  `ops::fs` and the ws upload commit (`ops::fs::commitStaged`: a same-folder rename of the staged part after Write on
-  the target). `FsMoveAuthzDbTest`, Tier A "Move Into
-  Unwritable Folder". `Filesystem::repairAtRest` (first sync pass per vault per start) seals plaintext left by older
+  folder's contents are each checked at their new path (`rbac::fs::subtree::allBelowPlaceable`). FUSE answers a refusal
+  like a create in that folder (`resolver::deniedErrno`: ENOENT when the caller can't see it, EACCES when it can; EACCES
+  for a refused descendant); ws answers `denied` (the check is `ops::fs::move/rename`'s), checked before the endpoint
+  lookups, so a refused caller gets no not_found/conflict about the destination. Across vaults FUSE still answers
+  EXDEV with nothing authorized. `storage::Engine::move/rename/remove` and `Filesystem::rename/remove` decide nothing
+  themselves; a user's caller hands them a `vh::fs::ChangeAuthorizer` that they run under `Filesystem::mutex_` before
+  the change (below). Their callers are FUSE, `ops::fs` and the ws upload commit (`ops::fs::commitStaged`: a
+  same-folder rename of the staged part after Write on the target). `FsMoveAuthzDbTest`, Tier A "Move Into
+  Unwritable Folder".
+- **Path rules hold for what a folder carries; hidden equals missing (`rbac/fs/Subtree.hpp`, `ops::fs`).** Deleting a
+  folder needs Delete, and Lookup, on every entry below it; moving or renaming one needs Move or Rename, and Lookup, on
+  every entry below; a move or rename (a file too) may not make List, Preview, Read or Lookup allowed at the new path
+  where it is refused now (`subtree::opensNothing`). Before, `ops::fs::remove` checked the folder alone and
+  `Filesystem::remove` trashed the subtree, and a rename took `/a/secret/**` out from under the rule that closed it.
+  The decision per entry is the evaluator's, through a `subtree::Judge`: `forAccount` (resolver::Vault::has with a
+  path-and-kind probe entry, quiet denials) or, for a `PeerSubmission`, its ceiling and account grant read once
+  (`PeerRoles` in Fs.cpp; `PeerVault::allows`), so a linked server's change is judged per entry too and no query runs per
+  entry. Cost: `Judge::rulesMayReach` (`visibility::overridesMayReach`: no override of the account's own, group or
+  scoped global role may match the subtree; mirrored vaults and super admins have none) lets one probe per kind answer
+  for the whole folder; a walk is one `fsCache->listDir(id, true)` (`subtree::walksForTesting`). Races: the check runs
+  again inside the change under `Filesystem::mutex_` (the lock every create, mkdir, copy's rows and rename take);
+  `removeImpl` takes it only when handed an authorizer, which `ops::fs::remove` does only when the probes don't settle
+  the folder (`settledByKind`), so daemon-internal removals and rule-free vaults lock nothing new. Refusals never name
+  the entry below. `require` answers an entry the caller cannot Lookup exactly like a missing one, with one ancestor
+  rule shared with the HTTP lanes (`visibility::visibleEntry` / `mayKnowAbsent`: NotFound only when the caller may
+  List the nearest ancestor it can see, else the same Denied text); `http::access::resolveUserPath` and lookups by id
+  use it too (a hidden id answers like an unknown one), and human folder archives leave hidden children out instead of
+  refusing. Checked and unaffected: trash/recovery restore (per item), share links and sessions (no delete, move or
+  rename), lockbox (no vault writes), S3 gateway (DeleteObject removes files only; copy is get+put per key), upload
+  commits and setAttributes (one entry). `FsPathRulesSubtreeDbTest`, `MirrorSubmitDbTest.TheCeilingIsAskedFor...`. `Filesystem::repairAtRest` (first sync pass per vault per start) seals plaintext left by older
   builds and corrects ciphertext-length sizes.
 - **No key is minted over sealed data (`EncryptionManager::load_key`, `key-backup.md`).** A vault without a
   `vault_keys` row gets a fresh key only when nothing is sealed under any key (no files row with an IV, recovery blob,
