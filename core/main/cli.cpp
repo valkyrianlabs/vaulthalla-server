@@ -876,6 +876,17 @@ bool cancelled(const CallControl* control) {
 // `control` lets another thread cancel it; `deadlineSeconds` (0: none) bounds the whole call.
 Reply runCaptured(const std::vector<std::string>& argv, const std::string& line, CallControl* control,
                   const int deadlineSeconds) {
+    return runRequest({{"cmd", argv.empty() ? std::string("help") : argv.front()},
+                       {"args", argv.size() > 1 ? std::vector<std::string>(argv.begin() + 1, argv.end())
+                                                : std::vector<std::string>{}},
+                       {"argv", argv},
+                       {"line", line},
+                       {"interactive", false},
+                       {"agent", true}},  // the daemon refuses key material to agents (D4)
+                      control, deadlineSeconds);
+}
+
+Reply runRequest(const nlohmann::json& request, CallControl* control, const int deadlineSeconds) {
     using clock = std::chrono::steady_clock;
     const auto deadline = deadlineSeconds > 0 ? clock::now() + std::chrono::seconds(deadlineSeconds) : clock::time_point::max();
     const auto cancelledReply = [] { return Reply{.exit_code = exit_code::kCancelled, .out = {},
@@ -894,13 +905,6 @@ Reply runCaptured(const std::vector<std::string>& argv, const std::string& line,
     }
     const int s = sock.fd;
 
-    nlohmann::json request{{"cmd", argv.empty() ? std::string("help") : argv.front()},
-                           {"args", argv.size() > 1 ? std::vector<std::string>(argv.begin() + 1, argv.end())
-                                                    : std::vector<std::string>{}},
-                           {"argv", argv},
-                           {"line", line},
-                           {"interactive", false},
-                           {"agent", true}};  // the daemon refuses key material to agents (D4)
     Reply reply;
     if (!send_json_frame(s, request)) {
         if (cancelled(control)) return cancelledReply();
@@ -955,6 +959,8 @@ Reply runCaptured(const std::vector<std::string>& argv, const std::string& line,
             reply.out += frame_text(frame, "stdout");
             reply.err += frame_text(frame, "stderr");
             reply.exit_code = final_exit_code(frame);
+            // A file tool's result (`vh mcp`, protocols/mcp/LocalFiles.hpp).
+            if (const auto m = frame.find("mcp"); m != frame.end() && m->is_object()) reply.mcp = *m;
             // Optional (newer daemons): the refusal was for want of a confirmation, and which flags give it.
             if (const auto c = frame.find("confirmation"); c != frame.end() && c->is_object()) {
                 reply.confirmation = Confirmation{};

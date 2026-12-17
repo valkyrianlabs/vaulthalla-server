@@ -1,4 +1,5 @@
 #include "protocols/shell/Server.hpp"
+#include "protocols/mcp/FileTools.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "protocols/shell/ClientInput.hpp"
 #include "protocols/shell/Transfer.hpp"
@@ -264,7 +265,17 @@ void Server::handleClient(const int cfd) {
         std::string cmd = req.value("cmd", "");
         if (cmd.empty()) cmd = "help";
 
-        if (!req.contains("line") || !req["line"].is_string()) {
+        // `vh mcp`'s file tools (protocols/mcp/LocalFiles.hpp): no command line, a call to check and run as the
+        // account.
+        const auto fileTool = req.find(std::string(vh::protocols::mcp::local_files::kKey));
+        if (fileTool != req.end()) {
+            const auto& f = *fileTool;
+            if (!f.is_object() || f.value("v", 0) != vh::protocols::mcp::local_files::kVersion || !f.contains("tool") ||
+                !f["tool"].is_string() || (f.contains("arguments") && !f["arguments"].is_object())) {
+                sendCliError(cfd, 2, "invalid file tool request (is vh newer than the daemon?)");
+                return;
+            }
+        } else if (!req.contains("line") || !req["line"].is_string()) {
             log::Registry::shell()->error("[CtlServerService] No 'line' field in request from UID {} (PID {})",
                                           p.uid, p.pid);
             sendCliError(cfd, 1, "invalid request");
@@ -297,6 +308,21 @@ void Server::handleClient(const int cfd) {
                 sendCliError(cfd, 1, "user not found: no Vaulthalla user is mapped to Linux UID " + std::to_string(p.uid));
                 return;
             }
+        }
+
+        if (fileTool != req.end()) {
+            json result;
+            try {
+                result = vh::protocols::mcp::files::callLocal(user, fileTool->at("tool").get<std::string>(),
+                                                              fileTool->value("arguments", json::object()));
+            } catch (const std::exception& e) {
+                log::Registry::shell()->error("[CtlServerService] file tool call failed: {}", e.what());
+                result = vh::protocols::mcp::local_files::errorResult("the file tool failed on this node");
+            }
+            const bool ok = !result.value("isError", false);
+            (void)SocketIO::send_json(cfd,
+                                      {{"type", "result"}, {"ok", ok}, {"exit_code", 0}, {"mcp", std::move(result)}});
+            return;
         }
 
         auto line = req["line"].get<std::string>();

@@ -87,10 +87,9 @@ const std::vector<Exclusion>& exclusions() {
                     "setup set-super-admin-password)"},
         {{"setup", "set-super-admin-password"}, "the super-admin password is set by a human at the terminal"},
         {{"teardown"}, "installation and lifecycle commands need root and a human at the terminal"},
-        {{"fs", "get"}, "file bytes have no channel over MCP yet"},
-        {{"fs", "put"}, "file bytes have no channel over MCP yet"},
-        {{"vault", "opaque", "dump"}, "what leaves an opaque vault is a person's decision (and file bytes have no "
-                                      "channel over MCP)"},
+        {{"fs", "get"}, "moves bytes to or from files on this machine; agents use fs_read and fs_write"},
+        {{"fs", "put"}, "moves bytes to or from files on this machine; agents use fs_read and fs_write"},
+        {{"vault", "opaque", "dump"}, "what leaves an opaque vault is a person's decision"},
         // Client-side commands: they only mean something to the vh binary itself.
         {{"mcp"}, "this is the MCP server itself"},
         {{"skill"}, "agent setup is done by the human"},

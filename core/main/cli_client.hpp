@@ -3,6 +3,8 @@
 // Pieces of the vh client (vaulthalla-cli) shared between cli.cpp and the client-side commands: `vh mcp`
 // (cli_mcp.cpp) and `vh skill` (cli_skill.cpp).
 
+#include <nlohmann/json.hpp>
+
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,6 +22,7 @@ struct Reply {
     int exit_code = 0;
     std::string out{}, err{};
     std::optional<Confirmation> confirmation{};
+    std::optional<nlohmann::json> mcp{};  // a file tool's CallToolResult (the result frame's `mcp`)
 };
 
 // Lets another thread cancel a running runCaptured (vh mcp's notifications/cancelled).
@@ -35,6 +38,8 @@ struct CallControl {
 // the same message in `err`; a cancelled call is 130, one past `deadlineSeconds` (0: none) is 124.
 Reply runCaptured(const std::vector<std::string>& argv, const std::string& line, CallControl* control = nullptr,
                   int deadlineSeconds = 0);
+// The same for a request frame built by the caller (`vh mcp`'s file tools: protocols/mcp/LocalFiles.hpp).
+Reply runRequest(const nlohmann::json& request, CallControl* control = nullptr, int deadlineSeconds = 0);
 
 int runMcp(const std::vector<std::string>& argv);
 int runSkill(const std::vector<std::string>& argv);

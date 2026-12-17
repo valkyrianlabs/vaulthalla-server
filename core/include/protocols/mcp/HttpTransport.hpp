@@ -16,6 +16,8 @@
 // exclusions, destructive gate and structured confirmations, limited to the principal's effect ceiling. Each tool call
 // runs as one non-interactive CLI line through shell::Router::executeLine for the principal's user, under
 // AgentCallScope and an Agent step-up scope (an agent never steps up), abandoned (not interrupted) after a deadline.
+// The file tools (fs_list ... fs_delete, protocols/mcp/FileTools.hpp) are listed and run the same way: within the
+// ceiling, after the same checks, under the same scopes, origin and deadline.
 //
 // Who the principal is, and how it authenticated, is the caller's: the device listener's /mcp (a paired device's
 // session, protocols/device/Mcp.hpp) and, later, the connector listener (a bearer grant).

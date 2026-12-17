@@ -1,5 +1,7 @@
 #include "protocols/mcp/HttpTransport.hpp"
 
+#include "protocols/mcp/FileTools.hpp"
+
 #include "auth/stepup/StepUp.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/AuditOrigin.hpp"
@@ -16,6 +18,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <variant>
 
 namespace vh::protocols::mcp {
 
@@ -125,6 +129,62 @@ vh::mcp::CommandOutput execute(const vh::mcp::Invocation& call, const Principal&
     return std::move(state->output);
 }
 
+// One file tool call (vl-mcp's fs_*): checked by prepare within the principal's ceiling, then run as the principal's
+// user (files::run) under the same checks, scopes and deadline as a command line.
+Json callFileTool(const std::string& name, const Json& arguments, const Principal& principal) {
+    const auto options = local_files::options(principal.ceiling);
+    auto prepared = vh::mcp::fs::prepare(name, arguments, options);
+    if (auto* finished = std::get_if<Json>(&prepared)) return std::move(*finished);
+    auto request = std::get<vh::mcp::fs::Request>(std::move(prepared));
+
+    if (principal.ended)
+        if (auto why = principal.ended()) return local_files::errorResult(std::move(*why));
+    if (!principal.user || !principal.user->authorizing())
+        return local_files::errorResult("this account can no longer act");
+    // prepare refused anything above the ceiling already; the executor holds the line on its own too.
+    if (!vh::mcp::fs::withinCeiling(request.effect, options.ceiling))
+        return vh::mcp::fs::ceilingRefused(name, request.effect, options.ceiling);
+
+    struct State {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
+        Json result;
+    };
+    auto state = std::make_shared<State>();
+    std::thread([state, user = principal.user, origin = principal.origin, request = std::move(request)] {
+        Json result;
+        try {
+            result = files::run(user, request, origin);
+        } catch (const std::exception& e) {
+            log::Registry::http()->error("[mcp] {} failed: {}", std::string(vh::mcp::fs::toolName(request.tool)),
+                                         e.what());
+            result = local_files::errorResult("the file tool failed on this node");
+        }
+        std::scoped_lock lock(state->mutex);
+        state->result = std::move(result);
+        state->done = true;
+        state->cv.notify_all();
+    }).detach();
+
+    std::unique_lock lock(state->mutex);
+    const auto deadline = std::chrono::milliseconds(callDeadlineMs.load(std::memory_order_relaxed));
+    if (!state->cv.wait_for(lock, deadline, [&] { return state->done; })) {
+        log::Registry::http()->warn("[mcp] abandoned {} after {} ms (it keeps running)", name, deadline.count());
+        return local_files::errorResult("the call did not finish within " + std::to_string(deadline.count() / 1000) +
+                                        " s; it may still complete on the node. Check its effect before retrying.");
+    }
+    return std::move(state->result);
+}
+
+vh::mcp::FileTools fileTools(const Principal& principal) {
+    return {.list = [](const shell::CommandEffect ceiling) { return local_files::definitions(ceiling); },
+            .offers = [](const std::string& name) { return local_files::offers(name); },
+            .call = [&principal](const std::string& name, const Json& arguments) {
+                return callFileTool(name, arguments, principal);
+            }};
+}
+
 }
 
 void setCallDeadlineForTesting(const std::chrono::milliseconds deadline) {
@@ -167,7 +227,7 @@ http::model::preview::Response handle(http::request&& req, const Principal& prin
         return d::jsonRpcError(req, bhttp::status::bad_request, -32600, "Batches are not supported: send one message");
 
     vh::mcp::Server server(d::catalog(), [&principal](const vh::mcp::Invocation& call) { return d::execute(call, principal); },
-                           VH_VERSION, principal.ceiling);
+                           VH_VERSION, principal.ceiling, d::fileTools(principal));
     if (principal.refused) server.onCeilingRefusal(principal.refused);
     const auto answer = server.handle(message);
     if (!answer) return d::reply(req, bhttp::status::accepted, {});  // a notification or a response: nothing to say
