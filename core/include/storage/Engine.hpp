@@ -83,10 +83,11 @@ namespace vh::storage {
                     const std::function<void()> &authorize = {});
 
         // Copies an entry (a directory with everything under it) within this vault; vault paths. `authorize` sees every
-        // source entry and its destination FUSE path before anything is written, and throws to refuse
-        // (fs::Filesystem::copy). Throws CopyFailed (the errno, and the reason in words) on any other failure.
+        // source entry and the copy's destination FUSE path at once, before anything is written, and throws to refuse
+        // (vh::fs::CopyAuthorizer). Throws CopyFailed (the errno, and the reason in words) on any other failure.
         void copy(const fs::path &from, const fs::path &to, unsigned int userId,
-                  const std::function<void(const vh::fs::model::Entry &source, const fs::path &destination)> &authorize = {},
+                  const std::function<void(const std::vector<std::shared_ptr<vh::fs::model::Entry>> &sources,
+                                           const fs::path &destination)> &authorize = {},
                   bool checkOnly = false);
 
         void remove(const fs::path &rel_path, unsigned int userId, const std::function<void()> &authorize = {}) const;

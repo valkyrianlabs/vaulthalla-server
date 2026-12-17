@@ -510,14 +510,15 @@ Target resolve(const Caller& caller, const Params& params, const Need need, cons
         if (!entryId) return resolvePath(caller, vaultId, pathParam(params), need, expect);
         // By id: the same resolution as by path (one evaluator). An unknown id, one from another vault, or one the
         // caller cannot see (hidden equals missing), says no more than a missing top-level path would: 404 only to a
-        // caller who may list the vault root, 403 otherwise.
+        // caller who may list the vault root, 403 otherwise. Asked of a top-level name (the rule reads only what is
+        // above it), never of the root itself, which is always there.
         const auto& user = caller.session ? caller.session->user : nullptr;
         if (const auto path = entryVaultPath(*entryId, vaultId);
             path && rbac::fs::visibility::visibleEntry(user, vaultId, *path))
             return resolvePath(caller, vaultId, *path, need, expect);
         const auto engine = hooks::engineResolver()(vaultId);
         if (!engine) throw NotFound("Not found");
-        throwAbsent(user, engine, "/");
+        throwAbsent(user, engine, "/entry");
     }
     if (need == Need::Overwrite) throw Forbidden("Editing through share links is not supported");
 

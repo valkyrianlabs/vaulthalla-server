@@ -29,7 +29,7 @@ enum class RenameMode {
     Replace     // POSIX rename(2): the destination goes the way an unlink/rmdir would take it, in the same transaction
 };
 
-// A user's check on everything a rename or delete is about to change (ops::fs, FUSE rename: rbac/fs/Subtree.hpp), run
+// A user's check on everything a rename or delete is about to change (ops::fs, FUSE rename: rbac/fs/tree/Rules.hpp), run
 // under the lock that orders the tree's structural changes (Filesystem::mutex_, which every create, mkdir, copy's rows
 // and rename take), right before the change and in the same hold of it: what it checked is what the change finds.
 // Throws to refuse; nothing has changed then and the exception propagates.
@@ -110,15 +110,17 @@ struct MkdirContext {
     bool failIfExists = false;
 };
 
-// Authorizes one entry of a copy before anything is written: the source entry and the FUSE path it would be copied
-// to. Throws to refuse the whole copy (the exception reaches the caller of Filesystem::copy unchanged).
-using CopyAuthorizer = std::function<void(const model::Entry& source, const std::filesystem::path& destination)>;
+// Authorizes a copy as a whole before anything is written: every entry it would copy (the copied entry first, then
+// everything under it, shallowest first, as the database holds them) and the FUSE path the copied entry would be
+// copied to. Throws to refuse the whole copy (the exception reaches the caller of Filesystem::copy unchanged).
+using CopyAuthorizer = std::function<void(const std::vector<std::shared_ptr<model::Entry>>& sources,
+                                          const std::filesystem::path& destination)>;
 
 struct CopyContext {
     std::filesystem::path from{}, to{};  // FUSE paths, in one vault
     unsigned int userId = 0;
     std::shared_ptr<storage::Engine> engine = nullptr;
-    // Called for the copied entry and, for a directory, every entry under it (shallowest first).
+    // Called once with the copied entry and, for a directory, every entry under it.
     CopyAuthorizer authorize{};
 };
 

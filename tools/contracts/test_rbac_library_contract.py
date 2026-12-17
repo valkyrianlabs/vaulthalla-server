@@ -6,7 +6,7 @@ to valkyrianlabs/vl-rbac (MIT, shared with Vaulthalla Desktop) byte for byte, wi
 (`#include "rbac/..."`, vh::rbac). The daemon links the commit pinned in subprojects/vl-rbac.wrap, whose tarball is
 committed for the offline Debian build, and keeps no in-tree copy. Its own side of RBAC stays in core/: the resolver
 shells (rbac/resolver/{Vault,Admin,VaultOwner,PeerVault}.hpp), the filesystem ContextPolicy, rbac/fs/{Decide,Share,
-Visibility,Placement,Subtree}, rbac/s3/, Actor, Mirrored, PolicyEpoch and identities::Manager.
+Visibility,CacheTree} (the daemon as a host of the library's tree rules), rbac/s3/, Actor, Mirrored, PolicyEpoch and identities::Manager.
 
 Because both core/include/ and the library's include/ answer `"rbac/..."`, no path may exist in both: a file in an
 include root of core/ that names a library header would shadow it (or be shadowed), depending on the order of -I flags.
@@ -63,7 +63,7 @@ class RbacLibraryContract(unittest.TestCase):
 
     def test_the_daemon_links_it_against_the_vendored_json(self) -> None:
         meson = read("core/meson.build")
-        line = "vl_rbac_dep = dependency('vl-rbac', version: '>=0.1.0', fallback: ['vl-rbac', 'vl_rbac_dep'])"
+        line = "vl_rbac_dep = dependency('vl-rbac', version: '>=0.2.0', fallback: ['vl-rbac', 'vl_rbac_dep'])"
         self.assertIn(line, meson)
         # After the nlohmann_json override, so the subproject's own fallback (in its tarball) is never used: its models
         # are in the daemon's JSON API, and two copies would not link.

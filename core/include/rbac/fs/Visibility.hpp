@@ -45,7 +45,9 @@ using EntryPtr = std::shared_ptr<vh::fs::model::Entry>;
 // The one ancestor rule for a path that holds nothing `user` may see (nothing there, or an entry it cannot Lookup):
 // may it be told so? True when it may List the nearest ancestor that exists and that it can see (the vault root at
 // the latest), where a listing would show the name absent anyway; the answer is then "not found", otherwise the
-// refusal an entry it may see but not use gets. ops::fs and the HTTP lanes both answer by it.
+// refusal an entry it may see but not use gets. vl-rbac's tree::mayKnowAbsent over the cache, with the server's way of
+// seeing (Seeing::EntryAlone: an entry is seen by its own Lookup, inside a hidden folder too). ops::fs, the HTTP lanes
+// and the AI file tools all answer by it.
 [[nodiscard]] bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
                                  const std::filesystem::path& vaultPath);
 
