@@ -19,6 +19,7 @@
 #include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
+#include "ops/Users.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/rbac.hpp"
 #include "protocols/shell/commands/vault.hpp"
@@ -383,6 +384,23 @@ TEST_F(RoleParityTest, AssignmentsAndOverridesPersistAndUnassigningNothingFails)
     removePayload["override_id"] = wsStored.front()->id;
     (void)protocols::ws::handler::rbac::roles::Vault::removeOverride(removePayload, ws(superUser));
     EXPECT_TRUE(db::query::rbac::permission::Override::listAssigned(assignment->assignment_id).empty());
+
+    // One rule per path, whichever way its accent is spelled: the composed and the decomposed form are one name.
+    addPayload["pattern"] = "/Caf\u00e9/**";
+    (void)protocols::ws::handler::rbac::roles::Vault::addOverrides(addPayload, ws(superUser));
+    addPayload["pattern"] = "/Cafe\u0301/**";
+    EXPECT_THROW((void)protocols::ws::handler::rbac::roles::Vault::addOverrides(addPayload, ws(superUser)), ops::Conflict);
+    addPayload["pattern"] = "/other/**";
+    const auto other = protocols::ws::handler::rbac::roles::Vault::addOverrides(addPayload, ws(superUser));
+    json respell = target;
+    respell["override_id"] = other.at("overrides").at(0).at("id");
+    respell["pattern"] = "/Cafe\u0301/**";
+    EXPECT_THROW((void)protocols::ws::handler::rbac::roles::Vault::updateOverride(respell, ws(superUser)), ops::Conflict);
+    EXPECT_EQ(db::query::rbac::permission::Override::listAssigned(assignment->assignment_id).size(), 2u);
+
+    // Changing an account that has path rules keeps them.
+    EXPECT_NO_THROW((void)ops::users::update(superUser, {.id = member->id, .email = "rp_" + tag() + "@x.test"}));
+    EXPECT_EQ(db::query::rbac::permission::Override::listAssigned(assignment->assignment_id).size(), 2u);
 
     // ws unassign of the same assignment, then nothing is left to remove on either surface.
     (void)protocols::ws::handler::rbac::roles::Vault::unassign(

@@ -409,7 +409,7 @@ std::vector<::vh::rbac::permission::Override> mergeDefaultAndPerVaultOverrides(
     for (const auto& overrideRule : perVault) {
         const auto existing = std::ranges::find_if(defaults, [&](const auto& candidate) {
             return candidate.permission.id == overrideRule.permission.id &&
-                candidate.glob_path() == overrideRule.glob_path();
+                candidate.pattern.equivalent(overrideRule.pattern);
         });
         if (existing == defaults.end())
             defaults.push_back(overrideRule);

@@ -41,7 +41,7 @@ namespace vh::db::query::identities {
 
             for (const auto &override: role->fs.overrides) {
                 txn.exec(
-                    pqxx::prepped{"vault_permission_override_upsert"},
+                    pqxx::prepped{"upsert_vault_permission_override"},
                     pqxx::params{
                         assignmentId,
                         override.permission.id,
