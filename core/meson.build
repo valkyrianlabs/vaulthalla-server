@@ -178,6 +178,13 @@ vl_vaultfmt_dep = dependency('vl-vaultfmt', version: '>=0.4.0', fallback: ['vl-v
 # models are in the daemon's JSON API, so a second copy would not link. Changes land in valkyrianlabs/vl-rbac first.
 vl_rbac_dep = dependency('vl-rbac', version: '>=0.1.0', fallback: ['vl-rbac', 'vl_rbac_dep'])
 
+# The file tools AI apps get over MCP (fs_list ... fs_delete: their definitions, argument checks and results; Valkyrian
+# Labs, MIT; shared with Vaulthalla Desktop), statically linked from the commit pinned in subprojects/vl-mcp.wrap, whose
+# tarball is committed under subprojects/packagecache/ like vl-rbac's. Built against the vendored nlohmann/json above.
+# The daemon (protocols/mcp/FileTools) and the vh client (`vh mcp`) link it; the usage module does not (its native
+# copy, vhusage-native, can't link a host library), so mcp::Server takes the file tools as a hook from its transport.
+vl_mcp_dep = dependency('vl-mcp', version: '>=0.1.0', fallback: ['vl-mcp', 'vl_mcp_dep'])
+
 deps = [
     dependency('libsodium', required: true),
     dependency('libcurl', required: true),
@@ -201,6 +208,7 @@ deps = [
     vl_keykit_dep,
     vl_vaultfmt_dep,
     vl_rbac_dep,
+    vl_mcp_dep,
     dependency('zlib', required: true),
     fmt_dep
 ]
@@ -425,7 +433,7 @@ vh_cli = executable('vaulthalla-cli',
                  join_paths(core_root, 'main/cli_skill.cpp'), src / 'platform' / platform_os_dir / 'Fd.cpp'),
            include_directories: include_directories('vendor', 'include', 'usage/include'),
            link_with: lib_usage,
-           dependencies: [fmt_dep, dependency('threads')],
+           dependencies: [fmt_dep, dependency('threads'), vl_mcp_dep],
            install: true
 )
 
