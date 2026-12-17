@@ -1,13 +1,13 @@
 [wrap-file]
 directory = vl-rbac-0.1.0
-# Unreleased vl-rbac commit 09931377375b76136dfb5d6eebfaa7d87167698c (version 0.1.0): the RBAC rules, the user and group
-# models and the resolver cores, byte for byte as this repository had them at 10fd1d2d. Reproduce the offline archive with
-#   git -C vl-rbac archive --format=tar --prefix=vl-rbac-0.1.0/ 09931377375b76136dfb5d6eebfaa7d87167698c \
+# Unreleased vl-rbac commit 6a7688d9f2c8a6c64ce0c82debe704bd36ac26da (version 0.1.0): the RBAC rules, the user and group
+# models and the resolver cores. Reproduce the offline archive with
+#   git -C vl-rbac archive --format=tar --prefix=vl-rbac-0.1.0/ 6a7688d9f2c8a6c64ce0c82debe704bd36ac26da \
 #     | xz -9 -T1 > vl-rbac-0.1.0.tar.xz
 # A change to a rule, an identity model or a resolver core lands in valkyrianlabs/vl-rbac first; this wrap is bumped then.
 source_url = https://github.com/valkyrianlabs/vl-rbac/releases/download/v0.1.0/vl-rbac-0.1.0.tar.xz
 source_filename = vl-rbac-0.1.0.tar.xz
-source_hash = b2a26619d7aa6d18bcfc911da1091f37f7484c8bded3141046b651337561a721
+source_hash = a779f99acd213bbdf7870cec3b567bad6b11ab525a73b6fcb48dfc7dcac9914e
 
 [provide]
 vl-rbac = vl_rbac_dep

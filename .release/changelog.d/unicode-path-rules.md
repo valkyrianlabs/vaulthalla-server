@@ -1,0 +1,3 @@
+- Bump vl-rbac: permission override globs match a path by its bytes or when both match in Unicode canonical composition (NFC, Unicode 17), in decisions, traversal and listing visibility alike; a deny rule no longer fails open on the other spelling of a name.
+- Refuse (conflict) a second override of one permission whose pattern is a canonically equivalent spelling of an existing one on the assignment, and let an S3 credential's per-vault override replace the default role's in either spelling.
+- Fix `User::updateUser` and `Group` updates for subjects with path overrides: they named a prepared statement that doesn't exist.
