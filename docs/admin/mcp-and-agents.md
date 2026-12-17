@@ -40,6 +40,7 @@ writes are in [Set up an agent](#set-up-an-agent).
 | Destructive commands always need your OK | Anything marked destructive (deleting a vault or a user, rotating keys, revoking a credential, restoring over files) is refused by the MCP server itself until the agent passes `confirm: {"destructive": true}`, even where the command wouldn't ask at a terminal. The agent is told to show you what will be affected and to pass it only after you approve. |
 | It asks before confirmations | Commands that would ask you to confirm in a terminal (deleting a user or a vault, accepting an encryption waiver, restoring over files, a bucket cleanup) refuse the first time. The agent gets the refusal's message and is told to show it to you; it can only go ahead by passing a `confirm` value, and its skill tells it to do so only after you explicitly approve that action. The server never passes `--yes`, `--accept-*` or `--confirm-token` on its own, and it rejects them inside a command. |
 | Keys and secrets stay with you | See the list below. To back up a vault key, run `vh vault keys export <vault>` yourself in a terminal. |
+| Files, as you | The file tools read and change files in the vaults your account reaches, with your permissions. What your account can't see, an agent can't see or find either. A file is only replaced when the agent passes the version it read, so it never overwrites a change it hasn't seen. Deleting needs your OK like any destructive command. |
 
 These commands are never available to agents:
 
@@ -48,7 +49,7 @@ These commands are never available to agents:
 | --- | --- |
 | `vh vault keys export`, `vh secrets export`, `vh secrets update` | Keys and secrets. |
 | Every `vh setup` and `vh teardown` command, including `vh setup set-super-admin-password` | Host setup and the super admin's password. |
-| `vh fs get`, `vh fs put` | File transfer through the CLI. |
+| `vh fs get`, `vh fs put` | They move bytes to or from files on your machine. Agents use the file tools instead. |
 | `vh device pair`, `approve`, `deny`; `vh device remote enable` and `disable` | Pairing decisions and who may connect. |
 | `vh cloud link`, `unlink`; `vh cloud key confirm`, `confirm-policy`, `forget` | Account link, key and recovery policy decisions. |
 | `vh secret master rotate`, `finalize`, `rollback`; `vh secret jwt rotate`; `vh secret device-identity rotate` | Master secret rotations. |
@@ -114,11 +115,22 @@ Vaulthalla account (see [Users, Groups And Roles](/admin/users-groups-roles)).
 | `vh_read` | Runs any read-only command (`vault list`, `user info alice`, `status`). |
 | `vh_run` | Runs any other command available to agents. |
 | Typed tools | One per catalogued operation, with typed arguments: `users_create`, `users_delete`, `groups_add_user`, `roles_vault_assign`, `vaults_create`, `vaults_delete`, `vaults_accessible_list`, `recovery_list`, `recovery_restore`, and more. |
+| `fs_list` | Lists a folder, one page at a time (up to 1000 entries), or with `search` finds entries below it whose names contain the text. Read. |
+| `fs_read` | Reads up to 256 KiB of a file, as text or base64, with its size and version. Read. |
+| `fs_write` | Creates a file of up to 256 KiB. Replacing a file needs `replace_version`, the version last read; if the file changed since, nothing is written. Missing folders are not created. Write. |
+| `fs_mkdir`, `fs_copy`, `fs_rename` | Create a folder; copy, rename or move a file or folder. They never replace what is already there. Write. |
+| `fs_delete` | Deletes a file, link or folder (a folder with something in it only with `recursive`). Files go to the vault's trash. Destructive. |
 
 Each command is marked **read** (changes nothing), **write** (changes something that can be changed back) or
 **destructive** (deletes, revokes, rotates keys, or can't be undone). The tools carry the matching MCP hints, so a
 client can run read-only tools without asking and ask you before destructive ones. Output is JSON where the command
 supports `--json`.
+
+The file tools take a vault by name or id and absolute paths in it (`/` is the top folder). They use the same
+permission checks as the console and `vh fs`: entries your account can't see are left out of listings and searches
+and answered exactly like entries that aren't there, deleting or moving a folder needs the permission for everything
+in it, and on a vault held here as another server's copy they follow its state (read-only while the copy is, changes
+sent to its home server while it is Live). They return file names and contents as data.
 
 The skill (`SKILL.md`) tells the agent to read before it writes, to prefer typed tools, never to set `confirm`
 without your explicit approval, to state the reason before a destructive action, never to handle keys or secrets,
@@ -133,7 +145,9 @@ by side, so one slow command doesn't hold up the others.
 
 A Mac paired with the node (see [Paired Devices](/admin/devices)) reaches the same MCP server remotely, at `/mcp` on
 the device listener (port `36972`), for clients that connect with the device's key over mutual TLS. It is the same catalog: the same tools, the same commands out of reach, the same `confirm` rules, acting as
-the account the Mac is paired with. Each call is abandoned after 10 minutes; the node may still finish it.
+the account the Mac is paired with, with the same file tools. A device with a scope gets only the tools within it:
+`read` lists `fs_list` and `fs_read`, `write` adds the other file tools except `fs_delete`. Each call is abandoned
+after 10 minutes; the node may still finish it.
 
 ## Troubleshooting
 
