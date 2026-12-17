@@ -74,32 +74,16 @@ uint64_t revision() { return db::query::identities::Loader::currentRevision(); }
 
 // ------------------------------------------------------------------------------------------------ DB-free
 
-TEST(IdentitiesDetached, CanonicalObjectsCannotBeEditedOutsideTheManager) {
-    const auto detached = test::identities::detachedUser(9001, "detached");
-    UserState next = *detached->state();
-    next.name = "renamed";
-    detached->replaceDetachedState(next);
-    EXPECT_EQ(detached->name(), "renamed");
-}
-
-TEST(IdentitiesDetached, NonAuthorizingStatesDenyEverything) {
+// The models' own DB-free tests (IdentitiesDetached, IdentitiesHost) are vl-rbac's (tests/test_identities_detached.cpp);
+// what needs the daemon stays here: a ws session holding a user whose state no longer authorizes is refused.
+TEST(IdentitiesDetached, AWsSessionHoldingANonAuthorizingUserIsRefused) {
     UserState s;
     s.name = "inactive";
     s.roles.admin = std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin());
     s.meta.is_active = false;
     const auto u = User::detached(9002, s);
-    EXPECT_FALSE(u->authorizing());
-    EXPECT_FALSE(u->isSuperAdmin()) << "a deactivated super admin must not authorize";
-    EXPECT_FALSE(u->isAdmin());
-    EXPECT_FALSE(u->identities().users.canView());
-    EXPECT_FALSE(u->authz().authorizing());
-    EXPECT_TRUE(s.hasSuperAdminRole()) << "the role shape is still there for display";
+    ASSERT_FALSE(u->authorizing());
 
-    s.meta.is_active = true;
-    s.deleted = true;
-    EXPECT_FALSE(User::detached(9003, s)->isSuperAdmin()) << "a tombstone authorizes nothing";
-
-    // ws: a session holding a non-authorizing user is refused at the next command.
     auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
     session->user = u;
     EXPECT_EQ(protocols::ws::Router::classifyCommand("storage.vault.list", *session),

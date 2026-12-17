@@ -1,6 +1,7 @@
 """Independent RBAC reference model: allow | deny | None ("no oracle") for (principal, vault, op, path).
 
-Rules (written from the product's documented RBAC, core/src/rbac/fs/policy/Evaluator.cpp and share/Manager.cpp):
+Rules (written from the product's documented RBAC, vl-rbac's src/rbac/fs/policy/Evaluator.cpp and
+core/src/share/Manager.cpp):
 
 1. Unknown or deactivated principals are denied everything.
 2. A principal's own vault role on the vault decides alone (user beats group): its path-scoped overrides first (best

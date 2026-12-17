@@ -66,6 +66,20 @@ Comment:
  release tarball for the library's standalone builds; this package builds
  vl-keykit from subprojects/vl-keykit.wrap instead.
 
+Files: subprojects/packagecache/vl-rbac-*.tar.xz
+       subprojects/vl-rbac-*/*
+Copyright:
+  2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
+License: MIT
+Comment:
+ vl-rbac (https://github.com/valkyrianlabs/vl-rbac, a private repository), the
+ RBAC rules (permission sets, roles, path globs, the filesystem decision), the
+ user and group models and the resolver cores, extracted from
+ vaulthalla-server and statically linked into it, built from the tarball
+ pinned in subprojects/vl-rbac.wrap. The tarball carries nlohmann/json 3.12.0
+ (MIT, Niels Lohmann) for the library's standalone builds; this package
+ builds vl-rbac against its own vendored copy (core/vendor/nlohmann) instead.
+
 Files: deploy/password-lists/common-passwords.txt
 Copyright:
   2018 Daniel Miessler

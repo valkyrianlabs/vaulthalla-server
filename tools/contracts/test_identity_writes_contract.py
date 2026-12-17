@@ -8,7 +8,8 @@ accounts logged in (1117ed3b). So:
   * identity row writers (db::query::identities::User/Group) are called only from core/src/identities/Manager.cpp;
   * every vault role assignment, permission override and role template write in core/src runs inside a
     `manager().mutate(...)` call, which republishes what it touched;
-  * canonical identities expose no mutable state: User and Group keep their state in a private atomic.
+  * canonical identities expose no mutable state: User and Group keep their state in a private atomic (the models
+    are vl-rbac's, read from the pinned tarball: tools/contracts/vl_rbac.py).
 
 Seeding (core/seed) runs before the daemon serves anything and republishes with a full refresh; tests may write behind
 the Manager on purpose (out-of-band coverage).
@@ -21,6 +22,8 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import unittest
+
+from tools.contracts import vl_rbac
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_SRC = REPO_ROOT / "core" / "src"
@@ -86,7 +89,7 @@ class IdentityWritesContractTests(unittest.TestCase):
 
     def test_canonical_identities_expose_no_mutable_state(self) -> None:
         for header, state in (("User.hpp", "UserState"), ("Group.hpp", "GroupState")):
-            text = (REPO_ROOT / "core" / "include" / "rbac" / "identities" / header).read_text(encoding="utf-8")
+            text = vl_rbac.read(f"include/rbac/identities/{header}")
             klass = text[text.index(f"class {header[:-4]} final"):]
             klass = klass[: re.search(r"\n\s*};", klass).start()]
             public, _, private = klass.partition("private:")
@@ -99,7 +102,7 @@ class IdentityWritesContractTests(unittest.TestCase):
     def test_atomic_shared_ptr_is_the_standard_type_where_it_exists(self) -> None:
         # Identity state is read on every authorization: where the library implements P0718 (libstdc++, Linux) the
         # wrapper must be exactly std::atomic<std::shared_ptr<T>>; the fallback is for libc++ (macOS) only.
-        text = (REPO_ROOT / "core" / "include" / "rbac" / "AtomicSharedPtr.hpp").read_text(encoding="utf-8")
+        text = vl_rbac.read("include/rbac/AtomicSharedPtr.hpp")
         standard = text.split("#if defined(__cpp_lib_atomic_shared_ptr)", 1)[1].split("#else", 1)[0]
         self.assertIn("using AtomicSharedPtr = std::atomic<std::shared_ptr<T>>;", standard)
 

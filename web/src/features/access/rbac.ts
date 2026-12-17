@@ -8,7 +8,7 @@ import type { AdminRoleRecord, PermissionRecord, UserRecord } from '@/features/a
 
 export const SUPER_ADMIN_ROLE = 'super_admin'
 
-// Seeded roles (core include/rbac/role/{Admin,Vault}.hpp and the share presets from deploy/psql/071).
+// Seeded roles (vl-rbac's include/rbac/role/{Admin,Vault}.hpp and the share presets from deploy/psql/071).
 export const BUILTIN_ADMIN_ROLES = new Set([
   'unprivileged',
   'auditor',

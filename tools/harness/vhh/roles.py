@@ -1,10 +1,10 @@
 """Role templates and permission names, transcribed from the daemon's RBAC sources (data only).
 
-Sources (keep in sync when they change):
-- vault filesystem bits: core/include/rbac/permission/vault/fs/{Files,Directories,Share}.hpp
-- filesystem presets:    core/include/rbac/permission/vault/Filesystem.hpp
-- vault role templates:  core/src/rbac/role/Vault.cpp + core/include/rbac/role/vault/Base.hpp
-- admin roles + globals: core/src/rbac/role/Admin.cpp + core/include/rbac/permission/admin/VaultGlobals.hpp
+Sources (keep in sync when they change; they are vl-rbac's, the commit pinned in subprojects/vl-rbac.wrap):
+- vault filesystem bits: include/rbac/permission/vault/fs/{Files,Directories,Share}.hpp
+- filesystem presets:    include/rbac/permission/vault/Filesystem.hpp
+- vault role templates:  src/rbac/role/Vault.cpp + include/rbac/role/vault/Base.hpp
+- admin roles + globals: src/rbac/role/Admin.cpp + include/rbac/permission/admin/VaultGlobals.hpp
 
 A permission set is a frozenset of names like "files.download", "dirs.list", "files.share.public".
 """

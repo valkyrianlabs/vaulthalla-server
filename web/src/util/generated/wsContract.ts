@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '96204be3d0b4604ae741b5113ae6b91274d1166e1502b14339450762f4503725'
+export const WS_MODELS_HASH = 'fa73f8a878c4c1ca120f007a7ad0f0431b02984808a912ca256f8ddb6edd526d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -95,7 +95,7 @@ export interface WsModels {
     identity_check: WsModels['VaultIdentityCheck']
   }
   /**
-   * An admin role (rbac::role::to_json(Admin), core/src/rbac/role/Admin.cpp): its identity, every admin
+   * An admin role (rbac::role::to_json(Admin), vl-rbac's src/rbac/role/Admin.cpp): its identity, every admin
    * permission with its value, and the S3 gateway capability summary.
    */
   'AdminRole': {
@@ -882,7 +882,8 @@ export interface WsModels {
     checked_at: number
   }
   /**
-   * A group with its members (rbac::identities::to_json(Group, members), core/src/rbac/identities/Group.cpp).
+   * A group with its members (rbac::identities::to_json(Group, members), vl-rbac's
+   * src/rbac/identities/Group.cpp).
    */
   'Group': {
     id: number
@@ -894,7 +895,7 @@ export interface WsModels {
     updated_at?: string
   }
   /**
-   * A group membership (rbac::identities::to_json(GroupMember), core/src/rbac/identities/Group.cpp).
+   * A group membership (rbac::identities::to_json(GroupMember), vl-rbac's src/rbac/identities/Group.cpp).
    */
   'GroupMember': { user: WsModels['PublicUser'] | null; joined_at: string }
   /**
@@ -1394,12 +1395,12 @@ export interface WsModels {
     security_alerts: WsModels['OperatorEmailSecurityAlertsConfig']
   }
   /**
-   * One permission (rbac::permission::to_json(Permission), core/src/rbac/permission/Permission.cpp).
+   * One permission (rbac::permission::to_json(Permission), vl-rbac's src/rbac/permission/Permission.cpp).
    */
   'Permission': { bit_position: number; qualified: string; description: string; slug: string; id?: number; value?: boolean }
   /**
    * A path-scoped allow/deny override on a vault role assignment (rbac::permission::to_json(Override),
-   * core/src/rbac/permission/Override.cpp).
+   * vl-rbac's src/rbac/permission/Override.cpp).
    */
   'PermissionOverride': {
     id: number
@@ -1771,7 +1772,7 @@ export interface WsModels {
     managed_bot: WsModels['PricingManagedBot']
   }
   /**
-   * A user's public identity (rbac::identities::to_public_json, core/src/rbac/identities/User.cpp).
+   * A user's public identity (rbac::identities::to_public_json, vl-rbac's src/rbac/identities/User.cpp).
    */
   'PublicUser': { id: number; name: string; email: string | null; is_active: boolean }
   /**
@@ -3192,8 +3193,8 @@ export interface WsModels {
     foreign: boolean
   }
   /**
-   * A user with its full roles and permissions (rbac::identities::to_json(User),
-   * core/src/rbac/identities/User.cpp).
+   * A user with its full roles and permissions (rbac::identities::to_json(User), vl-rbac's
+   * src/rbac/identities/User.cpp).
    */
   'User': {
     id: number
@@ -3218,8 +3219,8 @@ export interface WsModels {
     vault_roles: WsModels['VaultRole'][] | object
   }
   /**
-   * The slim user list projection (rbac::identities::to_list_json, core/src/rbac/identities/User.cpp): the
-   * user fields of User, roles as RoleSummary.
+   * The slim user list projection (rbac::identities::to_list_json, vl-rbac's src/rbac/identities/User.cpp):
+   * the user fields of User, roles as RoleSummary.
    */
   'UserSummary': {
     id: number
@@ -4061,8 +4062,8 @@ export interface WsModels {
     export_command: string
   }
   /**
-   * A vault role (rbac::role::to_json(Vault), core/src/rbac/role/Vault.cpp): a definition, or an assignment
-   * of one (then `assignment` and `assigned_at` are set).
+   * A vault role (rbac::role::to_json(Vault), vl-rbac's src/rbac/role/Vault.cpp): a definition, or an
+   * assignment of one (then `assignment` and `assigned_at` are set).
    */
   'VaultRole': {
     id: number
@@ -4075,7 +4076,8 @@ export interface WsModels {
     assignment?: WsModels['VaultRoleAssignment']
   }
   /**
-   * Who holds a vault role where (rbac::role::to_json(Vault::AssignmentInfo), core/src/rbac/role/Vault.cpp).
+   * Who holds a vault role where (rbac::role::to_json(Vault::AssignmentInfo), vl-rbac's
+   * src/rbac/role/Vault.cpp).
    */
   'VaultRoleAssignment': { subject_id: string; vault_id: string; subject_type: string }
   /**

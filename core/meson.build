@@ -169,6 +169,15 @@ vl_keykit_dep = dependency('vl-keykit', version: '>=0.5.0', fallback: ['vl-keyki
 # design/encryption/vectors/ (test_vaultfmt_vectors checks the copy). Fuzzed in its own CI.
 vl_vaultfmt_dep = dependency('vl-vaultfmt', version: '>=0.4.0', fallback: ['vl-vaultfmt', 'vl_vaultfmt_dep'])
 
+# The RBAC rules (permission sets, roles, globs, the filesystem path decision), the user and group models and the
+# resolver cores (Valkyrian Labs, MIT; shared with Vaulthalla Desktop), statically linked from the commit pinned in
+# subprojects/vl-rbac.wrap, whose tarball is committed under subprojects/packagecache/ like vl-vaultfmt's. Same include
+# root and namespace as before (`rbac/...`, vh::rbac): core/include/rbac/ keeps only the daemon's side (the resolver
+# shells, rbac/fs/{Decide,Share,...}, s3, Actor, Mirrored, PolicyEpoch), and no path is in both
+# (tools/contracts/test_rbac_library_contract.py). It builds against the vendored nlohmann/json overridden above: its
+# models are in the daemon's JSON API, so a second copy would not link. Changes land in valkyrianlabs/vl-rbac first.
+vl_rbac_dep = dependency('vl-rbac', version: '>=0.1.0', fallback: ['vl-rbac', 'vl_rbac_dep'])
+
 deps = [
     dependency('libsodium', required: true),
     dependency('libcurl', required: true),
@@ -191,6 +200,7 @@ deps = [
     dependency('vl-sigv4', version: '>=0.2.1', fallback: ['vl-sigv4', 'vl_sigv4_dep']),
     vl_keykit_dep,
     vl_vaultfmt_dep,
+    vl_rbac_dep,
     dependency('zlib', required: true),
     fmt_dep
 ]

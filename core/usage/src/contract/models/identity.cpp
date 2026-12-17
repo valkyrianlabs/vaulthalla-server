@@ -1,5 +1,5 @@
 // ws models: identity — users, groups, admin and vault roles, permissions and overrides (core/src/identities,
-// core/src/rbac). Checked against their serializers by core/tests/unit/contract/models_identity.cpp.
+// vl-rbac's src/rbac). Checked against their serializers by core/tests/unit/contract/models_identity.cpp.
 
 #include "models.hpp"
 
@@ -11,7 +11,7 @@ WsField identityTimestamp(std::string name) {
     return str(std::move(name)).desc("ISO-8601 UTC (\"2026-10-20T12:00:00Z\").");
 }
 
-// rbac::role::Meta (core/src/rbac/role/Meta.cpp to_json): the role identity every role JSON starts with.
+// rbac::role::Meta (vl-rbac's src/rbac/role/Meta.cpp to_json): the role identity every role JSON starts with.
 std::vector<WsField> identityRoleMeta() {
     return {uinteger("id"),
             str("name"),
@@ -70,7 +70,7 @@ std::vector<WsModel> identityModels() {
     std::vector<WsModel> out;
 
     out.push_back(model("Permission",
-        "One permission (rbac::permission::to_json(Permission), core/src/rbac/permission/Permission.cpp).",
+        "One permission (rbac::permission::to_json(Permission), vl-rbac's src/rbac/permission/Permission.cpp).",
         {uinteger("bit_position"),
          str("qualified").desc("Qualified name (\"admin.identities.users.view\")."),
          str("description"),
@@ -80,7 +80,7 @@ std::vector<WsModel> identityModels() {
          boolean("value").opt().desc("Granted: present on a role's exported permissions.")}));
 
     out.push_back(model("AdminRole",
-        "An admin role (rbac::role::to_json(Admin), core/src/rbac/role/Admin.cpp): its identity, every admin "
+        "An admin role (rbac::role::to_json(Admin), vl-rbac's src/rbac/role/Admin.cpp): its identity, every admin "
         "permission with its value, and the S3 gateway capability summary.",
         identityWith(identityRoleMeta(),
                      {uinteger("user_id").nullable().desc("The account the role is bound to; null on a definition."),
@@ -91,13 +91,13 @@ std::vector<WsModel> identityModels() {
                           .desc("rbac::permission::admin::S3Gateway to_json.")})));
 
     out.push_back(model("VaultRoleAssignment",
-        "Who holds a vault role where (rbac::role::to_json(Vault::AssignmentInfo), core/src/rbac/role/Vault.cpp).",
+        "Who holds a vault role where (rbac::role::to_json(Vault::AssignmentInfo), vl-rbac's src/rbac/role/Vault.cpp).",
         {str("subject_id").desc("A user or group id, as a decimal string."),
          str("vault_id").desc("Vault id, as a decimal string."),
          str("subject_type").desc("user, group, public or actor.")}));
 
     out.push_back(model("VaultRole",
-        "A vault role (rbac::role::to_json(Vault), core/src/rbac/role/Vault.cpp): a definition, or an assignment "
+        "A vault role (rbac::role::to_json(Vault), vl-rbac's src/rbac/role/Vault.cpp): a definition, or an assignment "
         "of one (then `assignment` and `assigned_at` are set).",
         identityWith(identityRoleMeta(),
                      {objectArray("permissions", "Permission"),
@@ -105,7 +105,7 @@ std::vector<WsModel> identityModels() {
 
     out.push_back(model("PermissionOverride",
         "A path-scoped allow/deny override on a vault role assignment (rbac::permission::to_json(Override), "
-        "core/src/rbac/permission/Override.cpp).",
+        "vl-rbac's src/rbac/permission/Override.cpp).",
         {uinteger("id"),
          object("permission", "Permission"),
          str("effect").oneOf({"allow", "deny"}),
@@ -114,12 +114,12 @@ std::vector<WsModel> identityModels() {
          str("glob_path").desc("Vault-relative glob (\"/docs/**\").")}));
 
     out.push_back(model("PublicUser",
-        "A user's public identity (rbac::identities::to_public_json, core/src/rbac/identities/User.cpp).",
+        "A user's public identity (rbac::identities::to_public_json, vl-rbac's src/rbac/identities/User.cpp).",
         {uinteger("id"), str("name"), str("email").nullable(), boolean("is_active")}));
 
     out.push_back(model("User",
         "A user with its full roles and permissions (rbac::identities::to_json(User), "
-        "core/src/rbac/identities/User.cpp).",
+        "vl-rbac's src/rbac/identities/User.cpp).",
         identityWith(identityUserBase(),
                      {object("admin_role", "AdminRole"), identityVaultRolesUnion("VaultRole")})));
 
@@ -188,18 +188,19 @@ std::vector<WsModel> identityModels() {
          object("assignment", "VaultRoleAssignment").opt().desc("Vault roles.")}));
 
     out.push_back(model("UserSummary",
-        "The slim user list projection (rbac::identities::to_list_json, core/src/rbac/identities/User.cpp): the user "
-        "fields of User, roles as RoleSummary.",
+        "The slim user list projection (rbac::identities::to_list_json, vl-rbac's src/rbac/identities/User.cpp): "
+        "the user fields of User, roles as RoleSummary.",
         identityWith(identityUserBase(),
                      {object("admin_role", "RoleSummary").nullable(), objectArray("vault_roles", "RoleSummary")})));
 
     out.push_back(model("GroupMember",
-        "A group membership (rbac::identities::to_json(GroupMember), core/src/rbac/identities/Group.cpp).",
+        "A group membership (rbac::identities::to_json(GroupMember), vl-rbac's src/rbac/identities/Group.cpp).",
         {object("user", "PublicUser").nullable().desc("null if the member's account no longer resolves."),
          identityTimestamp("joined_at")}));
 
     out.push_back(model("Group",
-        "A group with its members (rbac::identities::to_json(Group, members), core/src/rbac/identities/Group.cpp).",
+        "A group with its members (rbac::identities::to_json(Group, members), "
+        "vl-rbac's src/rbac/identities/Group.cpp).",
         {uinteger("id"),
          str("name"),
          str("description").nullable(),
