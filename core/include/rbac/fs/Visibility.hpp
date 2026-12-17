@@ -37,7 +37,8 @@ using EntryPtr = std::shared_ptr<vh::fs::model::Entry>;
                                      const std::filesystem::path& vaultPath);
 
 // Hidden equals missing (#170): the entry at `vaultPath` (vault-relative) in vault `vaultId` as `user` may know it,
-// null when nothing is there or `user` cannot Lookup what is. The vault root is always there.
+// null when nothing is there or `user` cannot Lookup what is. The vault root is always there. Unlike canLookup, a
+// refusal the resolver throws (an opaque vault's) propagates: callers answer requests with it.
 [[nodiscard]] EntryPtr visibleEntry(const std::shared_ptr<rbac::identities::User>& user, uint32_t vaultId,
                                     const std::filesystem::path& vaultPath);
 

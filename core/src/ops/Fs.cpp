@@ -95,7 +95,7 @@ struct PeerRoles {
     vh::db::query::peer::AccountGrant grant;
     bool linked{false};
 
-    PeerRoles(const PeerSubmission::View& peer)
+    explicit PeerRoles(const PeerSubmission::View& peer)
         : ceiling(vh::rbac::resolver::PeerVault::role(peer.peer_id, peer.vault_id)),
           grant(vh::db::query::peer::VaultPolicy::accountGrant(peer.peer_id, peer.vault_id, peer.remote_account_id,
                                                                peer.account_created)),
@@ -169,9 +169,11 @@ void require(const Actor& actor, const EnginePtr& engine, const std::filesystem:
         if (allowedAt(actor, engine, path, action)) return;
         throw Denied(std::string(error));
     }
+    // The action first: a refusal the resolver throws (an opaque vault's typed one) comes before anything else.
     const auto vaultId = engine->vault->id;
+    const bool allowed = allowedAt(actor, engine, path, action);
     if (vh::rbac::fs::visibility::visibleEntry(actor, vaultId, path)) {
-        if (allowedAt(actor, engine, path, action)) return;
+        if (allowed) return;
         throw Denied(std::string(error));
     }
     if (vh::rbac::fs::visibility::mayKnowAbsent(actor, vaultId, path)) throw NotFound("no such entry: " + path.string());

@@ -145,7 +145,11 @@ EntryPtr visibleEntry(const std::shared_ptr<rbac::identities::User>& user, const
     auto entry = runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(vaultPath));
     if (!entry) return nullptr;
     if (vaultPath.lexically_normal() == vaultPath.root_path()) return entry;  // the vault root
-    return canLookup(user, entry) ? entry : nullptr;
+    if (!user) return nullptr;
+    // Not canLookup: a refusal the resolver throws (an opaque vault's typed one) is the caller's answer, as it was
+    // before this question was asked.
+    const resolver::vault::QuietFilesystemDenials quiet;
+    return resolver::Vault::has<Action>({.user = user, .permission = Action::Lookup, .entry = entry}) ? entry : nullptr;
 }
 
 bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, const std::uint32_t vaultId,
@@ -159,14 +163,8 @@ bool mayKnowAbsent(const std::shared_ptr<rbac::identities::User>& user, const st
         ancestor = ancestor.parent_path();
     if (ancestor.empty()) ancestor = "/";
     const resolver::vault::QuietFilesystemDenials quiet;
-    try {
-        return resolver::Vault::has<Action>({.user = user, .permission = Action::List, .vault_id = vaultId,
-                                             .path = engine->vaultPathToFusePath(ancestor)});
-    } catch (const std::exception& e) {
-        log::Registry::auth()->warn("[visibility] Failed to evaluate List on an ancestor in vault {}: {}", vaultId,
-                                    e.what());
-        return false;
-    }
+    return resolver::Vault::has<Action>({.user = user, .permission = Action::List, .vault_id = vaultId,
+                                         .path = engine->vaultPathToFusePath(ancestor)});
 }
 
 std::vector<EntryPtr> visibleChildren(const std::shared_ptr<rbac::identities::User>& user, const EntryPtr& directory,
