@@ -5,6 +5,8 @@
 #include <vector>
 #include <memory>
 #include <shared_mutex>
+#include <stdexcept>
+#include <string>
 #include "fs/Fwd.hpp"
 #include "rbac/identities/Fwd.hpp"
 #include "sync/Fwd.hpp"
@@ -25,6 +27,14 @@ namespace vh::storage {
     namespace fs = std::filesystem;
 
     enum class StorageType { Local, Cloud };
+
+    // Engine::copy failed for a reason other than its authorizer's refusal: `error` is the errno fs::Filesystem::copy
+    // reported (ENOSPC: the vault's quota; ENODATA: content not stored here and not fetched; ...), what() says it in
+    // words. Nothing was copied.
+    struct CopyFailed final : std::runtime_error {
+        int error{};
+        CopyFailed(const int err, const std::string& what) : std::runtime_error(what), error(err) {}
+    };
 
     struct Engine : std::enable_shared_from_this<Engine> {
         std::shared_ptr<vault::model::Vault> vault;
@@ -74,7 +84,7 @@ namespace vh::storage {
 
         // Copies an entry (a directory with everything under it) within this vault; vault paths. `authorize` sees every
         // source entry and its destination FUSE path before anything is written, and throws to refuse
-        // (fs::Filesystem::copy). Throws std::runtime_error naming the reason on any other failure.
+        // (fs::Filesystem::copy). Throws CopyFailed (the errno, and the reason in words) on any other failure.
         void copy(const fs::path &from, const fs::path &to, unsigned int userId,
                   const std::function<void(const vh::fs::model::Entry &source, const fs::path &destination)> &authorize = {},
                   bool checkOnly = false);

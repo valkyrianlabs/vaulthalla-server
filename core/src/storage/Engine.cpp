@@ -326,7 +326,7 @@ namespace vh::storage {
             default: return std::strerror(-err);
             }
         }();
-        throw std::runtime_error("Failed to copy " + from.string() + " to " + to.string() + ": " + reason);
+        throw CopyFailed(-err, "Failed to copy " + from.string() + " to " + to.string() + ": " + reason);
     }
 
     void Engine::remove(const fs::path &rel_path, const unsigned int userId,
