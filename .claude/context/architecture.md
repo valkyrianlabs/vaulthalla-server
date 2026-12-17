@@ -2203,7 +2203,8 @@ rows `rbac-rules`, `identity-models` and `rbac-resolvers` left `tools/contracts/
   (`collectPermissions`, `checkSinglePermission`, `checkPermissions`). They read a vault as `rbac::VaultRef` (`id`,
   `owner_id`), which `vault::model::Vault` derives from; the resolved contexts hold a `shared_ptr<rbac::VaultRef>` and
   no storage engine. `vault::ResolvedContext::isValid()` is a vault and an owner and logs nothing. A host supplies the
-  `ContextPolicy<FilesystemAction>` specialisation (the generic one answers true): the daemon's is
+  `ContextPolicy<FilesystemAction>` specialisation (the core only declares it, so a host without one doesn't compile):
+  the daemon's is
   `rbac/resolver/vault/policy/Filesystem.hpp` (`rbac::fs::decide`, logging, `QuietFilesystemDenials`). vl-rbac's
   `tests/test_rbac_resolver_cores.cpp` exercises the cores with detached users.
 - **The daemon's side** (here): the shells `resolver::Vault` and `resolver::Admin` (`rbac/resolver/{Vault,Admin}.hpp`)
