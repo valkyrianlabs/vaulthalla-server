@@ -911,7 +911,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             gen->encrypted_with_key_version = meta.encrypted ? meta.key_version : 0u;
             gen->content_hash = meta.content_hash;
             gen->remote_encrypted = meta.encrypted;
-            gen->remote_storage_class = engine->writeStorageClass();
+            gen->remote_storage_class = engine->writeStorageClass(destPath);
             gen->updated_at = std::time(nullptr);
 
             std::string newEtag;

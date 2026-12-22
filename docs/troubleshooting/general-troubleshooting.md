@@ -112,6 +112,7 @@ journalctl -u vaulthalla.service -n 500 | grep -Ei 'HttpHandler|IntegrityRegistr
 | `422` `conversion_failed` | The helper rejected the file, hit a limit or crashed. See [STEP Conversion Or Media Transcode Failed](#step-conversion-or-media-transcode-failed). |
 | `503` with `Retry-After` | The conversion queue, render slots or preview connections are full. It clears on its own. |
 | `503` `content_unavailable` | A cloud file's bytes aren't cached and the server may not fetch them. See [Content Unavailable For Cloud Files](#content-unavailable-for-cloud-files). |
+| `409` `content_archived` | The file's only copy is in an archive storage class. Request a restore with `vh fs restore`; it takes hours. See [Archive tiers](/vaults/s3-r2-vaults#archive-tiers). |
 | `500` `integrity_failed` | The file failed its AES-GCM check. See [Integrity Failures](#integrity-failures). |
 
 ### Converter Unavailable
@@ -192,7 +193,7 @@ vh vault sync dry-run <vault>
 | Price budget enforcement denied the run | `vh pricing budget status`; see [Cost Control Blocks Work](#cost-control-blocks-work) |
 | Remote index is stale | [Remote Index Is Stale](#remote-index-is-stale) |
 | Manifest conflict repeated | The stall reason in `vh vault sync info <vault>` |
-| Archive-tier object needs provider restore | The provider's restore flow for that object |
+| Archive-tier object needs a restore | `vh fs restore <vault> <path>`; see [Archive tiers](/vaults/s3-r2-vaults#archive-tiers) |
 | Missing encryption metadata for an encrypted remote object | [Encrypted S3 Object Cannot Be Read](#encrypted-s3-object-cannot-be-read) |
 | Conflict policy requires operator decision | The vault's conflict policy |
 

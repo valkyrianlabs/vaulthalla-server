@@ -943,6 +943,8 @@ void putAndProve(const Ctx& ctx, Item& it, const std::filesystem::path& sealed, 
     generation->content_hash = it.content_hash;
     generation->size_bytes = it.plaintext_bytes.value_or(0);
     generation->remote_encrypted = true;
+    if (it.file_id)   // where the file is decides its storage class
+        if (const auto file = db::query::fs::File::getFileById(*it.file_id)) generation->path = file->path;
     const auto put = ctx.engine->putMigratedObject(keys::contentKey(*it.object_uid), sealed, size, generation);
     it.target_etag = put.etag;
     it.target_version_id = put.version_id && *put.version_id != "null" ? put.version_id : std::nullopt;
@@ -1263,7 +1265,6 @@ Q::CutoverInput cutoverInput(const Ctx& ctx, const unsigned int waitDays) {
         if (it.kind == ItemKind::Current) target[*it.file_id] = &it;
         else if (it.kind == ItemKind::Version && !target.contains(*it.file_id)) target[*it.file_id] = &it;
     }
-    const auto storageClass = ctx.engine->writeStorageClass();
     for (const auto& [fileId, it] : target) {
         Q::CutoverFile f;
         f.file_id = fileId;
@@ -1275,7 +1276,7 @@ Q::CutoverInput cutoverInput(const Ctx& ctx, const unsigned int waitDays) {
         f.content_hash = it->content_hash;
         f.etag = it->target_etag;
         f.version_id = it->target_version_id;
-        f.storage_class = storageClass;
+        f.storage_class = ctx.engine->writeStorageClass(f.path);
         f.empty_object = it->kind == ItemKind::Current && it->source_generation == std::optional<std::string>("");
         f.from_generation = it->kind == ItemKind::Current ? it->target_generation.value_or("")
                                                           : it->source_generation.value_or("");

@@ -34,6 +34,7 @@ export const fetchSide = async (conflictId: number, side: Side, signal?: AbortSi
     case 404:
       return { ok: false, message: 'This file or conflict no longer exists.' }
     case 409:
+      if (reason?.includes('archived')) return { ok: false, message: reason }
       return { ok: false, message: 'This conflict was already resolved or closed.' }
     case 413:
       return { ok: false, message: `Too large to preview from the bucket (limit ${formatBytes(REMOTE_PREVIEW_LIMIT)}).` }

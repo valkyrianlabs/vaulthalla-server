@@ -6,12 +6,14 @@
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace vh::protocols::http::handler {
 
@@ -32,6 +34,13 @@ namespace {
     // The walk authorizes every entry and fixes names and sizes; no file byte is read until the body is pulled.
     // HEAD stops here, with the exact length (STORE + known plaintext sizes) and the same refusals as GET.
     auto members = archive::plan(caller, target);
+    // An archived file would break the ZIP off in the middle: refuse before the first byte.
+    if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(target.engine)) {
+        std::vector<std::shared_ptr<fs::model::File>> files;
+        for (const auto& member : members)
+            if (member.file) files.push_back(member.file);
+        if (const auto archived = cloud->firstArchived(files)) throw *archived;
+    }
 
     model::preview::StreamResponse res;
     res.version(req.version());

@@ -216,7 +216,7 @@ bucket: choosing `off`/`local_snapshots` does not suspend a bucket that is versi
   `vaulthalla`, with IV/key version/hash/sizes) and from on-demand `ListObjectVersions` for a path (metadata only, no
   bodies, request-budgeted; origin `observed`). `became_noncurrent_at` when superseded; `gone_at` when no longer listed.
 - Restore of `pv-<id>` (takes the vault's pass lease; never concurrent with a sync pass):
-  1. HEAD `?versionId` (metadata: vh-iv, vh-key-version, content-hash, size, storage class). Archive tiers → unavailable.
+  1. HEAD `?versionId` (metadata: vh-iv, vh-key-version, content-hash, size, storage class). Archive tiers → unavailable (`points::archivedReason`; `vh fs restore` restores current versions only).
      Not origin `vaulthalla` → `recovery_unverified_version` acknowledgement.
   2. Same-key (or plaintext-upstream) and ≤ 5 GiB → **provider copy**: CopyObject `?versionId` onto the key with
      directive COPY (metadata preserved: IV, key version, hash) → new current version id + ETag recorded.

@@ -1,7 +1,7 @@
 ---
 title: vh fs
 navTitle: fs
-description: Reference for vh fs - list, download, upload, create, move and delete vault files over the control socket, without a mount.
+description: Reference for vh fs - list, download, upload, create, move, delete and restore archived vault files over the control socket, without a mount.
 order: 122
 status: published
 tags:
@@ -22,6 +22,7 @@ vh fs put <vault> <local-file|-> <path> [--overwrite] [--owner <user>]
 vh fs mkdir <vault> <path> [--owner <user>]
 vh fs mv <vault> <from> <to> [--owner <user>]
 vh fs rm <vault> <path> [--recursive] [--owner <user>]
+vh fs restore <vault> <path> [--days <n>] [--tier standard|bulk] [--yes] [--owner <user>]
 ```
 
 `vh` itself reads the local file (or standard input) for `put` and writes the local file for `get`; the daemon only
@@ -35,7 +36,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | Code | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | `rm`: a folder that isn't empty, without `--recursive`. |
+| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`: a request failed or was refused. |
 | `64` | Invalid arguments. |
 | `65` | A damaged or incomplete transfer. |
 | `66` | No such file (local or, where you can read, in the vault). |
@@ -133,3 +134,21 @@ trash, and one that isn't empty needs `--recursive`.
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--recursive` | `-r` | `flag` |  | Remove a folder that isn't empty, with everything in it. |
+
+## `vh fs restore`
+
+::usage[vh fs restore <vault> <path> [--owner id|name] [--days <n>] [--tier standard|bulk] [--yes]]
+
+Asks the provider to make archived files readable again: files whose only copy is in the bucket in an archive storage
+class (AWS `GLACIER` or `DEEP_ARCHIVE`). Without `--yes` nothing is requested; the command shows how many files at the
+path are archived, their size, how long the provider takes and how earlier requests are doing. The provider bills the
+requests, the retrieval and the temporary copy, and Vaulthalla has no prices for them.
+
+One run requests up to 1,000 files; run it again for the rest. A file that is already being restored isn't requested
+twice. It needs Read on each file (files you can't read are left out) and, with `--yes`, the vault's sync trigger
+permission; the bucket's credential needs `s3:RestoreObject`. See
+[Archive tiers](/vaults/s3-r2-vaults#archive-tiers).
+
+::docs-table[vh fs restore]{kind="options" from="cli:fs restore" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |

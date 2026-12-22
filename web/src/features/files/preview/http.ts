@@ -11,10 +11,15 @@ export class PreviewHttpError extends Error {
   }
 }
 
+export const ARCHIVED_TEXT =
+  'This file is archived in cloud storage. It can be read once it is restored (vh fs restore), which takes hours.'
+
 export const describeStatus = (status: number, what = 'this file') => {
   if (status === 401) return 'Your session has ended. Sign in again to view this file.'
   if (status === 403) return `You don’t have permission to view ${what}.`
   if (status === 404) return 'This file no longer exists.'
+  // The only 409 on these lanes: `content_archived`.
+  if (status === 409) return ARCHIVED_TEXT
   if (status === 413) return `${what[0].toUpperCase()}${what.slice(1)} is too large to show here.`
   if (status === 415) return `${what[0].toUpperCase()}${what.slice(1)} can’t be shown in the browser.`
   if (status === 429 || status === 503) return 'The server is busy. Try again in a moment.'

@@ -19,4 +19,11 @@ namespace vh::storage::s3::pricing {
     const std::shared_ptr<vault::model::APIKey>& apiKey,
     const std::optional<provider::StorageTier>& tier);
 
+// Why resolvePriceProfileTarget has none: a storage class the catalog has no price for (its cost is unknown, never
+// zero), or a provider or region without one.
+[[nodiscard]] std::string unpricedReason(
+    const provider::ProfilePtr& profile,
+    const std::shared_ptr<vault::model::APIKey>& apiKey,
+    const std::optional<provider::StorageTier>& tier);
+
 } // namespace vh::storage::s3::pricing

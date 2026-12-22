@@ -196,6 +196,11 @@ namespace vh::storage {
         // Intelligent-Tiering one, whose answer the index then keeps.
         [[nodiscard]] std::optional<ContentArchived> selectedDownloadBlocked(
             const std::shared_ptr<vh::fs::model::File>& remoteFile) const;
+        // The first of these files that is held only in the bucket and archived there, or nullopt: asked before a
+        // download of many files starts, which could only break off at it. From the index, plus one HEAD for each file
+        // whose restore is under way.
+        [[nodiscard]] std::optional<ContentArchived> firstArchived(
+            const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
         // Records what the provider said about an object's restore on its index row (a failure is only logged).
         void noteArchiveState(const std::string &objectKey, const s3::archive::Status &status) const;
 
@@ -219,6 +224,7 @@ namespace vh::storage {
         // conditional and has refused a condition since (it stays stalled until `vh vault storage probe`).
         [[nodiscard]] vl::vaultfmt::manifest::WriteCapability writeCapability() const;
         [[nodiscard]] s3::provider::ProfilePtr s3ProviderProfile() const { return s3Profile_; }
+        // The vault's own tier. What a write uses is contentTierFor(path).
         [[nodiscard]] std::optional<s3::provider::StorageTier> resolvedStorageTier() const { return storageTier_; }
 
         void setS3ControllerForTesting(std::shared_ptr<s3::Controller> s3Provider);
@@ -322,8 +328,13 @@ namespace vh::storage {
                                                    const std::string &destKey, uint64_t objectSize,
                                                    const std::string &sourceEtag,
                                                    const std::shared_ptr<vh::fs::model::File> &generation) const;
-        // The storage class this vault writes new objects with (wire value); nullopt = the provider's default.
-        [[nodiscard]] std::optional<std::string> writeStorageClass() const { return configuredStorageClass(); }
+        // The storage tier new content at vaultPath is written with (nullopt: the provider's default). The one place that
+        // decides it: every content write asks here, by the file's path in the vault. Today it is the vault's tier
+        // everywhere.
+        [[nodiscard]] std::optional<s3::provider::StorageTier> contentTierFor(
+            const std::filesystem::path &vaultPath) const;
+        // Its storage class, as the provider names it: what the index records for a write at vaultPath.
+        [[nodiscard]] std::optional<std::string> writeStorageClass(const std::filesystem::path &vaultPath) const;
 
     protected:
         // Remote-only file: preview.media.remote (ReaderOptions::remote) hydrate (default) | ranged | off.
@@ -401,10 +412,12 @@ namespace vh::storage {
         [[nodiscard]] OwnWrite noteOwnWrite(const std::filesystem::path &key, bool isDelete,
                                             std::optional<uint64_t> objectSize,
                                             const std::shared_ptr<vh::fs::model::File> &file = nullptr) const;
-        // What a write of objectKey sends for the provider: the vault's storage class on file content, and nothing on
-        // the vault's own objects (.vaulthalla/...), which must stay readable at once whatever the tier.
+        // What a write of objectKey, the content of the file at vaultPath, sends for the provider: the storage class of
+        // contentTierFor(vaultPath). Nothing on the vault's own objects (.vaulthalla/..., no vaultPath), which must stay
+        // readable at once whatever the tier.
         [[nodiscard]] s3::RequestOptions requestOptionsFor(s3::provider::RequestOperation operation,
-                                                           const std::string &objectKey) const;
+                                                           const std::string &objectKey,
+                                                           const std::filesystem::path &vaultPath) const;
         // What an upload of a content object sends: the provider's mutation and, except under opaque_v1, the file's
         // x-amz-meta-* (opaque_v1 sends none, spec 01 §4.3).
         [[nodiscard]] s3::RequestOptions uploadOptionsFor(s3::provider::RequestOperation operation,
@@ -433,7 +446,6 @@ namespace vh::storage {
         // authenticate as this vault's, this generation's and this file's (storage::IntegrityError otherwise, before
         // any request).
         void requireOpaqueHeader(std::span<const uint8_t> sealed, const vh::fs::model::File &f) const;
-        [[nodiscard]] std::optional<std::string> configuredStorageClass() const;
 
         std::unordered_map<std::string, std::string> getMetaMapFromFile(
             const std::shared_ptr<vh::fs::model::File> &f) const;

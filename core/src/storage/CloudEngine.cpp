@@ -245,7 +245,7 @@ void CloudEngine::upload(const std::shared_ptr<File>& f, const std::vector<uint8
 
 s3::RequestOptions CloudEngine::uploadOptionsFor(const s3::provider::RequestOperation operation,
                                                  const std::shared_ptr<File>& f) const {
-    auto options = requestOptionsFor(operation, objectKeyOf(*f));
+    auto options = requestOptionsFor(operation, objectKeyOf(*f), f->path);
     if (!opaqueLayout()) options.metadata = getMetaMapFromFile(f);
     else if (f->encryption_iv.empty() || f->encrypted_with_key_version == 0)
         // Nothing of it goes on the object (its header carries the generation), but nothing unsealed goes up either.
@@ -330,7 +330,7 @@ std::shared_ptr<File> CloudEngine::uploadBufferObject(
     file->size_bytes = plaintext.size();
     file->content_hash = std::move(contentHash);
     file->created_at = file->updated_at = std::time(nullptr);
-    file->remote_storage_class = configuredStorageClass();
+    file->remote_storage_class = writeStorageClass(file->path);
     if (opaqueLayout()) file->object_uid = crypto::id::newObjectUid();   // a new file: its own object
 
     std::vector<uint8_t> payload;
@@ -678,7 +678,7 @@ void CloudEngine::publishRemoteIndexManifest(const std::optional<std::string>& e
         ? std::optional<std::string>{}
         : std::make_optional<std::string>("*");
 
-    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, remote_manifest::INDEX_V1_KEY);
+    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, remote_manifest::INDEX_V1_KEY, {});
     options.metadata = {{"vh-manifest-version", std::to_string(remote_manifest::INDEX_V1_VERSION)}};
 
     try {
@@ -792,7 +792,7 @@ void CloudEngine::recordOwnUpload(const std::shared_ptr<File>& f) const {
         indexed->encryption_iv.clear();
         indexed->encrypted_with_key_version = 0;
     }
-    indexed->remote_storage_class = configuredStorageClass();
+    indexed->remote_storage_class = writeStorageClass(f->path);
     db::query::sync::RemoteObjectIndex::upsertFile(vault->id, indexed);
 }
 
@@ -902,6 +902,22 @@ std::optional<ContentArchived> CloudEngine::selectedDownloadBlocked(const std::s
     noteArchiveState(key, head->archive);
     if (!head->archive.blocksRead()) return std::nullopt;
     return archive::blocked(head->archive, remoteFile->path.string());
+}
+
+std::optional<ContentArchived> CloudEngine::firstArchived(const std::vector<std::shared_ptr<File>>& files) const {
+    namespace archive = s3::archive;
+    if (!vault) return std::nullopt;
+    for (const auto& file : files) {
+        std::error_code ec;
+        if (!file || file->size_bytes == 0 || fs::exists(file->backing_path, ec)) continue;
+        const auto row = db::query::sync::RemoteObjectIndex::getFile(vault->id, objectKeyOf(*file));
+        if (!row) continue;
+        const auto status = archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
+        if (status.state == archive::State::Archived) return archive::blocked(status, file->path.string());
+        if (status.state != archive::State::Restoring) continue;
+        if (auto blocked = selectedDownloadBlocked(row)) return archive::blocked(status, file->path.string());
+    }
+    return std::nullopt;
 }
 
 void CloudEngine::noteArchiveState(const std::string& objectKey, const s3::archive::Status& status) const {
@@ -1315,18 +1331,24 @@ void CloudEngine::resolveS3ProviderConfiguration() {
 }
 
 s3::RequestOptions CloudEngine::requestOptionsFor(const s3::provider::RequestOperation operation,
-                                                  const std::string& objectKey) const {
+                                                  const std::string& objectKey,
+                                                  const std::filesystem::path& vaultPath) const {
     if (!s3Profile_ || remote_manifest::isVaulthallaManifestKey(objectKey)) return {};
 
-    const auto mutation = s3Profile_->requestMutation(operation, storageTier_);
+    const auto mutation = s3Profile_->requestMutation(operation, contentTierFor(vaultPath));
     s3::RequestOptions options;
     options.system_headers = mutation.system_headers;
     return options;
 }
 
-std::optional<std::string> CloudEngine::configuredStorageClass() const {
-    if (!storageTier_ || !storageTier_->wire_class) return std::nullopt;
-    return storageTier_->wire_class;
+std::optional<s3::provider::StorageTier> CloudEngine::contentTierFor(
+    [[maybe_unused]] const std::filesystem::path& vaultPath) const {
+    return storageTier_;
+}
+
+std::optional<std::string> CloudEngine::writeStorageClass(const std::filesystem::path& vaultPath) const {
+    const auto tier = contentTierFor(vaultPath);
+    return tier ? tier->wire_class : std::nullopt;
 }
 
 std::shared_ptr<RemotePolicy> CloudEngine::remote_policy() const {

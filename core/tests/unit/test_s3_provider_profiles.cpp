@@ -95,11 +95,50 @@ TEST(S3ProviderProfilesTest, AwsNormalizesSelectableTiersAndRejectsInvalidValues
     EXPECT_FALSE(aws->normalizeStorageTier(std::string{"bad\nvalue"}).ok);
     EXPECT_FALSE(aws->normalizeStorageTier(std::string{"\n"}).ok);
 
-    const auto deepArchive = aws->normalizeStorageTier("deep_archive");
-    EXPECT_FALSE(deepArchive.ok);
-    EXPECT_EQ(
-        "storage tier 'deep_archive' is not selectable for AWS S3 vault defaults yet",
-        deepArchive.error);
+    const auto unknown = aws->normalizeStorageTier("express_onezone");
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_NE(std::string::npos, unknown.error.find("express_onezone")) << unknown.error;
+}
+
+// Every tier with its wire class and AWS's numbers ("Comparing the Amazon S3 storage classes").
+TEST(S3ProviderProfilesTest, AwsOffersEveryStorageClassWithItsConditions) {
+    const auto aws = vh::storage::s3::provider::resolve(vh::vault::model::S3Provider::AWS);
+    struct Expected {
+        std::string id, wire;
+        std::vector<std::string> spellings;
+        bool immediate, retrieval_fee;
+        std::optional<unsigned int> days;
+        std::optional<std::uint64_t> min_bytes, overhead;
+    };
+    constexpr std::uint64_t kib = 1024;
+    const std::vector<Expected> expected{
+        {"standard", "STANDARD", {"STANDARD"}, true, false, {}, {}, {}},
+        {"standard_ia", "STANDARD_IA", {"standard-ia"}, true, true, 30, 128 * kib, {}},
+        {"onezone_ia", "ONEZONE_IA", {"ONEZONE_IA", "one-zone-ia"}, true, true, 30, 128 * kib, {}},
+        {"intelligent_tiering", "INTELLIGENT_TIERING", {"Intelligent-Tiering"}, true, false, {}, {}, {}},
+        {"glacier_ir", "GLACIER_IR", {"Glacier-IR", "glacier-instant-retrieval"}, true, true, 90, 128 * kib, {}},
+        {"glacier", "GLACIER", {"Glacier", "glacier-flexible-retrieval"}, false, true, 90, {}, 40 * kib},
+        {"deep_archive", "DEEP_ARCHIVE", {"Deep-Archive", "glacier-deep-archive"}, false, true, 180, {}, 40 * kib},
+    };
+    EXPECT_EQ(expected.size(), aws->storageTiers().size());
+    for (const auto& e : expected) {
+        SCOPED_TRACE(e.id);
+        auto spellings = e.spellings;
+        spellings.push_back(e.id);
+        for (const auto& value : spellings) {
+            const auto tier = aws->normalizeStorageTier(value);
+            ASSERT_TRUE(tier.ok) << value << ": " << tier.error;
+            EXPECT_EQ(e.id, tier.normalized_id.value_or("")) << value;
+            ASSERT_TRUE(tier.resolved);
+            EXPECT_EQ(e.wire, tier.resolved->wire_class.value_or(""));
+            EXPECT_EQ(e.immediate, tier.resolved->immediate_read);
+            EXPECT_EQ(e.retrieval_fee, tier.resolved->retrieval_fee_possible);
+            EXPECT_EQ(e.days, tier.resolved->minimum_storage_duration_days);
+            EXPECT_EQ(e.min_bytes, tier.resolved->minimum_billable_object_size_bytes);
+            EXPECT_EQ(e.overhead, tier.resolved->billed_overhead_bytes);
+            EXPECT_EQ(e.immediate, tier.resolved->standard_retrieval.empty());
+        }
+    }
 }
 
 TEST(S3ProviderProfilesTest, R2NormalizesSelectableTiers) {

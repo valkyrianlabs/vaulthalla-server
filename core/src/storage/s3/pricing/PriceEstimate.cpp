@@ -111,7 +111,7 @@ PriceEstimateReport estimatePlannedS3Sync(
         subject.key,
         tier);
     if (!target)
-        return PriceEstimateReport::unsupported("S3 provider has no price-bot profile");
+        return PriceEstimateReport::unsupported(unpricedReason(subject.profile, subject.key, tier));
 
     auto ratedEstimate = s3Estimate;
     if (options.mode == PriceEstimateMode::BudgetConservative)

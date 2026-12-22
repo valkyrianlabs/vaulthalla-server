@@ -64,7 +64,7 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
         if (!file->object_uid) throw ContentUnavailable("the retained generation has no object key: " + generation.path);
     }
 
-    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, key.string());
+    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, key.string(), file->path);
     if (!opaque) options.metadata = getMetaMapFromFile(file);
 
     if (!s3Vault()->encrypt_upstream) {
@@ -92,7 +92,8 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
         if (plaintext.size() < s3::Controller::MIN_PART_SIZE)
             s3Provider_->uploadBufferWithMetadata(key, plaintext, options);
         else {
-            auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string());
+            auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string(),
+                                                      file->path);
             multipartOptions.metadata = options.metadata;
             s3Provider_->uploadLargeObject(key, plaintext, vl::vaultfmt::keys::partSizeFor(plaintext.size()), multipartOptions);
         }
@@ -117,7 +118,8 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
     if (size < s3::Controller::MIN_PART_SIZE)
         s3Provider_->uploadObjectWithMetadata(key, blob, options);
     else {
-        auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string());
+        auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string(),
+                                                      file->path);
         multipartOptions.metadata = options.metadata;
         s3Provider_->uploadLargeObject(key, blob, vl::vaultfmt::keys::partSizeFor(size), multipartOptions);
     }

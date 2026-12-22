@@ -6,6 +6,7 @@ import { onSessionReset } from '@/lib/session'
 import { randomId } from '@/lib/randomId'
 import { formatBytes } from '@/lib/format'
 import { normalizePath, parentOf } from '@/features/files/paths'
+import { ARCHIVED_TEXT } from '@/features/files/preview/http'
 import type { EntryRef, FsSource } from '@/features/files/source'
 import { RESUME_STORAGE_KEY } from '@/features/files/upload/resumeStore'
 import { ensureVaultIdentity } from '@/features/vaults/identity/ensure'
@@ -110,6 +111,7 @@ const headRefusal = (status: number, isDir: boolean) => {
   if (status === 401) return 'Your session has ended. Sign in again to download.'
   if (status === 403) return isDir ? 'You don’t have permission to download everything in this folder.' : 'You don’t have permission to download this.'
   if (status === 404) return 'This item no longer exists.'
+  if (status === 409) return isDir ? 'This folder holds files archived in cloud storage. They must be restored first (vh fs restore), which takes hours.' : ARCHIVED_TEXT
   // Folder archives have no size cap, only an entry-count limit for the up-front listing.
   if (status === 413) return isDir ? 'This folder has too many items to download as one archive. Download its subfolders instead.' : 'This is too large to download.'
   if (status === 429 || status === 503) return 'The server is busy. Try again in a moment.'

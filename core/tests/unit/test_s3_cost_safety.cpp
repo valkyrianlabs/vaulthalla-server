@@ -4568,7 +4568,10 @@ TEST(S3CostSafetyTest, SelectedDownloadBlocksIntelligentTieringArchiveStatus) {
     engine.setS3ControllerForTesting(fake);
 
     const auto file = remoteFile("archive-tier/object.bin", "INTELLIGENT_TIERING");
-    EXPECT_TRUE(engine.selectedDownloadRequiresRestore(file));
+    const auto blocked = engine.selectedDownloadBlocked(file);
+    ASSERT_TRUE(blocked);
+    EXPECT_EQ("INTELLIGENT_TIERING", blocked->storageClass());
+    EXPECT_FALSE(blocked->restoring());
 }
 
 TEST(S3CostSafetyTest, EncryptedUploadDoesNotDownloadAfterPut) {
