@@ -30,6 +30,7 @@
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/PrefixSealer.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fcntl.h>

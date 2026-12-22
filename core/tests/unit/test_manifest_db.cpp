@@ -25,6 +25,7 @@
 #include "sync/vault_manifest/Service.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"

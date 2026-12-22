@@ -47,6 +47,7 @@
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/LayoutMigration.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <set>
 
