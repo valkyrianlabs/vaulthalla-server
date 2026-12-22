@@ -135,6 +135,7 @@ TEST(McpCatalog, EffectsOfKnownCommands) {
     EXPECT_EQ(byCommand.at("fs rm"), CommandEffect::Destructive);
     EXPECT_EQ(byCommand.at("fs mkdir"), CommandEffect::Write);
     EXPECT_EQ(byCommand.at("fs mv"), CommandEffect::Write);
+    EXPECT_EQ(byCommand.at("fs restore"), CommandEffect::Write);
 }
 
 // ---- exclusions -------------------------------------------------------------------------------------------------

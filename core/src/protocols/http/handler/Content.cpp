@@ -87,6 +87,10 @@ namespace {
     addOriginalBytesHardening(spec);
 
     const auto engine = resolved.engine;
+    // A HEAD opens no reader, and the console asks with one before it starts a download: same refusal as the GET.
+    if (req.method() == verb::head)
+        if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine))
+            if (const auto archived = cloud->firstArchived({file})) throw *archived;
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };

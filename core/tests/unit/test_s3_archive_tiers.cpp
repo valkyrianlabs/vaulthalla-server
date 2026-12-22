@@ -137,16 +137,7 @@ TEST(S3ArchiveTiers, TheTierOfAPathIsTheVaultsTier) {
         ASSERT_TRUE(tier) << path;
         EXPECT_EQ(tier->id, "deep_archive");
         EXPECT_EQ(engine.writeStorageClass(path), "DEEP_ARCHIVE");
-        for (const auto op : {provider::RequestOperation::PutObject, provider::RequestOperation::CreateMultipartUpload,
-                              provider::RequestOperation::CopyObjectRewrite}) {
-            const auto options = engine.requestOptionsFor(op, "tapes/1.mkv", path);
-            ASSERT_EQ(options.system_headers.size(), 1u);
-            EXPECT_EQ(options.system_headers.begin()->second, "DEEP_ARCHIVE");
-        }
     }
-    // The vault's own objects get no class, whatever path is claimed for them.
-    for (const char* own : {".vaulthalla/index-v1.json", ".vaulthalla/layout.json", ".vaulthalla/root"})
-        EXPECT_TRUE(engine.requestOptionsFor(provider::RequestOperation::PutObject, own, "/a.txt").system_headers.empty());
 }
 
 // ---- the wire -----------------------------------------------------------------------------------------------------------
@@ -241,7 +232,7 @@ TEST_F(S3ArchiveWire, TheVaultsOwnObjectsAreNeverSentWithAStorageClass) {
 // ---- surfaces -----------------------------------------------------------------------------------------------------------
 
 TEST(S3ArchiveSurfaces, HttpAnswersConflictWithoutThePathOrARetry) {
-    protocols::http::handler::request req{boost::beast::http::verb::get, "/x", 11};
+    protocols::http::request req{boost::beast::http::verb::get, "/x", 11};
     const auto answered = [&](const archive::Status& status) {
         auto res = protocols::http::handler::errorFor(req, archive::blocked(status, "/secret/tape.mkv"));
         auto* text = std::get_if<boost::beast::http::response<boost::beast::http::string_body>>(&res);

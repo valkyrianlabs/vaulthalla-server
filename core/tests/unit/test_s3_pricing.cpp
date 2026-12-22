@@ -236,6 +236,30 @@ TEST(S3PricingTest, ResolvesProviderTierAndRegionMappings) {
     EXPECT_FALSE(resolvePriceProfileTarget(generic, priceKey(S3Provider::Other), std::nullopt));
 }
 
+// The catalog prices STANDARD and STANDARD_IA only. Every other tier is unknown, by name: never zero, never another
+// tier's price, never an exception.
+TEST(S3PricingTest, AwsTiersWithoutAPriceAreUnknownByName) {
+    using namespace vh::storage::s3::pricing;
+    using vh::vault::model::S3Provider;
+    const auto aws = vh::storage::s3::provider::resolve(S3Provider::AWS);
+    auto store = vh::test_support::recovery_pricing::catalogStore();
+    vh::sync::model::S3CostEstimate planned;
+    planned.put_requests = 1000;
+    for (const std::string id : {"onezone_ia", "intelligent_tiering", "glacier_ir", "glacier", "deep_archive"}) {
+        SCOPED_TRACE(id);
+        const auto tier = aws->normalizeStorageTier(id);
+        ASSERT_TRUE(tier.ok) << tier.error;
+        EXPECT_FALSE(resolvePriceProfileTarget(aws, priceKey(S3Provider::AWS), tier.resolved));
+        const auto report = estimatePlannedS3Sync(
+            PriceSubject{.profile = aws, .key = priceKey(S3Provider::AWS), .tier = tier.resolved}, planned, {},
+            store.get());
+        EXPECT_FALSE(report.available);
+        EXPECT_NE(report.unavailable_reason.find("no price for storage tier " + id), std::string::npos)
+            << report.unavailable_reason;
+        EXPECT_NE(report.unavailable_reason.find("unknown"), std::string::npos);
+    }
+}
+
 // Server #547: a B2 vault resolved to no price profile at all, so every estimate said "S3 provider has no price-bot
 // profile". B2 runs as a generic S3-compatible profile; the key names the provider, and B2's published rates are one
 // global pay-as-you-go profile whatever the bucket's region.

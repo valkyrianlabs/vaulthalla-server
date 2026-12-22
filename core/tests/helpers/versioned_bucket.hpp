@@ -1284,6 +1284,7 @@ private:
     mutable uint64_t versionSeq_{0};
     mutable uint64_t uploadSeq_{0};
     mutable std::vector<Request> requests_;
+    mutable std::vector<Restore> restores_;
 };
 
 }

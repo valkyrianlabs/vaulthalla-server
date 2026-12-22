@@ -60,6 +60,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `mkdir` | `<vault> <path>` |  | write | Create a folder in a vault. |
 | `mv` | `<vault> <from> <to>` | `move, rename` | write | Move or rename a file, link or folder in a vault. |
 | `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (restorable from there), folders and links are removed. |
+| `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
 
 ## `vh fs ls`
 
@@ -152,3 +153,7 @@ permission; the bucket's credential needs `s3:RestoreObject`. See
 ::docs-table[vh fs restore]{kind="options" from="cli:fs restore" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--days` |  | `n` |  | How many days the readable copy stays, 1 to 365 (default: 7). |
+| `--tier` |  | `standard\|bulk` |  | Retrieval speed: standard (default) or bulk (slower and cheaper). |
+| `--yes` |  | `flag` |  | Request the restore; without it the command only reports. |

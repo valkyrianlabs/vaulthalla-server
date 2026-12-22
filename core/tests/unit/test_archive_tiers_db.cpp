@@ -29,6 +29,7 @@ namespace vh::test_archive_tiers_db {
 
 using namespace test_support::recovery_provider;
 namespace versioned = test_support::versioned;
+namespace sync_conflicts = test_support::sync_conflicts;
 using storage::ContentArchived;
 
 class ArchiveTiersTest : public ProviderHarness {
@@ -58,7 +59,7 @@ protected:
     }
 
     static ops::fs::RestoreReport restore(const VFixture& f, const std::string& path, const bool send,
-                                          const UserPtr& actor = superUser) {
+                                          const sync_conflicts::UserPtr& actor = superUser) {
         return ops::fs::restore(actor, {.vault_id = f.vault->id, .path = path, .days = 3, .bulk = true, .send = send});
     }
 
@@ -93,6 +94,33 @@ TEST_F(ArchiveTiersTest, OnlyFileContentTakesTheTierOnAPathVault) {
         // The next pass opens the vault from its manifest and finds nothing to do.
         EXPECT_EQ(transfers(runPass(f)), 0u);
     }
+}
+
+// The other two ways content is written: in parts, and as a provider-side copy of an earlier version.
+TEST_F(ArchiveTiersTest, MultipartUploadsAndProviderCopiesTakeTheTier) {
+    namespace rp = recovery::provider;
+    const auto f = tieredVault("glacier_ir");
+    put(f, "/big.mkv", std::string(storage::s3::Controller::MIN_PART_SIZE + 1024, 'v'));
+    (void)runPass(f);
+    const auto big = f.bucket->current("big.mkv");
+    ASSERT_TRUE(big);
+    EXPECT_TRUE(big->etag.find('-') != std::string::npos) << "uploaded in parts: " << big->etag;
+    EXPECT_EQ(big->storage_class, "GLACIER_IR");
+
+    // Two versions uploaded before the tier was chosen, the first one restored after.
+    const auto g = versionedVault();
+    for (const char* text : {"first", "second"}) {
+        put(g, "/a.txt", text);
+        (void)runPass(g);
+    }
+    EXPECT_EQ(classOf(g.bucket, "a.txt"), std::nullopt);
+    setTier(g.engine, "glacier_ir");
+    const auto item = rp::planFor(g.engine, history(g, "/a.txt").back());
+    EXPECT_EQ(item.method, "provider_copy");
+    const auto copies = g.bucket->counters().copy;
+    EXPECT_EQ(rp::restore(g.engine, item, item.destination_source_id, restoreOptions()).outcome, "restored");
+    EXPECT_EQ(g.bucket->counters().copy, copies + 1);
+    EXPECT_EQ(classOf(g.bucket, "a.txt"), "GLACIER_IR");
 }
 
 // opaque_v1: layout.json, root, the segments and the key envelopes stay readable at once; o/<uid> takes the tier.
@@ -214,7 +242,7 @@ TEST_F(ArchiveTiersTest, TheCommandShowsTheCountBeforeItRequests) {
     const auto f = tieredVault("deep_archive");
     archive(f, {"/tapes/one.mkv", "/tapes/two.mkv"});
     const auto router = vh::test::parity::shellRouter();
-    protocols::shell::registerFsCommands(router);
+    protocols::shell::commands::registerFsCommands(router);
     const auto vaultId = std::to_string(f.vault->id);
 
     const auto [code, text] = vh::test::parity::cli(*router, "fs restore " + vaultId + " /tapes --tier bulk", superUser);

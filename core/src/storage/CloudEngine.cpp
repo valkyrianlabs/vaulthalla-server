@@ -906,16 +906,36 @@ std::optional<ContentArchived> CloudEngine::selectedDownloadBlocked(const std::s
 
 std::optional<ContentArchived> CloudEngine::firstArchived(const std::vector<std::shared_ptr<File>>& files) const {
     namespace archive = s3::archive;
+    using Index = db::query::sync::RemoteObjectIndex;
     if (!vault) return std::nullopt;
+
+    std::vector<std::pair<std::string, const File*>> remote;   // by object key: held only in the bucket
     for (const auto& file : files) {
         std::error_code ec;
-        if (!file || file->size_bytes == 0 || fs::exists(file->backing_path, ec)) continue;
-        const auto row = db::query::sync::RemoteObjectIndex::getFile(vault->id, objectKeyOf(*file));
+        if (file && file->size_bytes > 0 && !fs::exists(file->backing_path, ec))
+            remote.emplace_back(objectKeyOf(*file), file.get());
+    }
+    // One query for many files, instead of one each.
+    constexpr std::size_t kLookedUpOneByOne = 64;
+    std::unordered_map<std::string, std::shared_ptr<File>> index;
+    const bool whole = remote.size() > kLookedUpOneByOne;
+    if (whole)
+        for (auto& row : Index::listFilesForVault(vault->id))
+            if (row) index.emplace(stripLeadingSlash(row->path).string(), row);
+
+    const bool mayAsk = remote_access::allowsReads(remote_access::mode(vault->id));
+    for (const auto& [key, file] : remote) {
+        const auto found = whole ? index.find(key) : index.end();
+        const auto row = whole ? (found == index.end() ? nullptr : found->second) : Index::getFile(vault->id, key);
         if (!row) continue;
-        const auto status = archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
-        if (status.state == archive::State::Archived) return archive::blocked(status, file->path.string());
-        if (status.state != archive::State::Restoring) continue;
-        if (auto blocked = selectedDownloadBlocked(row)) return archive::blocked(status, file->path.string());
+        auto status = archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
+        if (status.state == archive::State::Readable) continue;
+        if (mayAsk)
+            if (const auto head = headObjectKey(key)) {
+                status = head->archive;
+                noteArchiveState(key, status);
+            }
+        if (status.blocksRead()) return archive::blocked(status, file->path.string());
     }
     return std::nullopt;
 }

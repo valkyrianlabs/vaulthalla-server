@@ -197,8 +197,9 @@ namespace vh::storage {
         [[nodiscard]] std::optional<ContentArchived> selectedDownloadBlocked(
             const std::shared_ptr<vh::fs::model::File>& remoteFile) const;
         // The first of these files that is held only in the bucket and archived there, or nullopt: asked before a
-        // download of many files starts, which could only break off at it. From the index, plus one HEAD for each file
-        // whose restore is under way.
+        // download of many files starts, which could only break off at it, and for a HEAD, which reads nothing. Files the
+        // index has in an immediate class cost nothing; each other one costs a HEAD, as its restore may have finished
+        // or expired since.
         [[nodiscard]] std::optional<ContentArchived> firstArchived(
             const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
         // Records what the provider said about an object's restore on its index row (a failure is only logged).

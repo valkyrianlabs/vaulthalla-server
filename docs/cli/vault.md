@@ -129,7 +129,7 @@ While this server has no [pricing source](/reference/configuration#pricing-sourc
 | `--on-sync-conflict` (S3 vaults) | `--conflict` | `keep_local\|keep_remote\|keep_newest\|ask` |  | no | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml). | `--on-sync-conflict (S3 Vault Options)` |
 | `--api-key` |  | `name\|id` |  | no | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | no | S3 Vault Options | Name of the S3 bucket. |  |
-| `--storage-tier` | `--storage-class` | `tier` |  | no | S3 Vault Options | Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear. |  |
+| `--storage-tier` | `--storage-class` | `tier` |  | no | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
 | `--sync-strategy` | `--strategy` | `cache\|sync\|mirror` |  | no | S3 Vault Options | Sync strategy for S3 vaults (new vaults default to vaults.s3.default_remote_sync_strategy in config.yaml). |  |
 | `--encrypt` |  | `flag` | yes | no | S3 Vault Options | Enable upstream encryption for S3 vaults. This is the default. |  |
 | `--no-encrypt` |  | `flag` |  | no | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |
@@ -322,7 +322,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 | `--on-sync-conflict` (S3 vaults) | `--conflict` | `keep_local\|keep_remote\|keep_newest\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml). | `--on-sync-conflict (S3 Vault Options)` |
 | `--api-key` |  | `name\|id` |  | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | S3 Vault Options | Name of the S3 bucket. |  |
-| `--storage-tier` | `--storage-class` | `tier` |  | S3 Vault Options | Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear. |  |
+| `--storage-tier` | `--storage-class` | `tier` |  | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
 | `--sync-strategy` | `--strategy` | `cache\|sync\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults (new vaults default to vaults.s3.default_remote_sync_strategy in config.yaml). |  |
 | `--encrypt` |  | `flag` |  | S3 Vault Options | Enable upstream encryption for the S3 vault. |  |
 | `--no-encrypt` |  | `flag` |  | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |
@@ -669,7 +669,7 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--api-key` |  | `name\|id` |  | yes | Name or ID of the API key that reaches the bucket. |
 | `--bucket` |  | `name` |  | yes | The empty bucket the vault's content goes to. |
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
-| `--storage-tier` | `--storage-class` | `tier` |  | no | Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear. |
+| `--storage-tier` | `--storage-class` | `tier` |  | no | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |
 | `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 | `--pricing-source` |  | `policy` |  | no | Where this server may get storage prices from, while not chosen yet: sovereign (Full Sovereignty, the default answer when asked) or cloud-fallback (Sovereignty with Cloud Fallback). Super admins. |
 | `--accept-unpriced` |  | `flag` |  | no | Start even when the cost can't be priced. |
