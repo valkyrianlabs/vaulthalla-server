@@ -28,6 +28,7 @@
 #include "vault/APIKeyManager.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "vault/model/APIKey.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>

@@ -22,6 +22,7 @@
 #include "crypto/ScratchFile.hpp"
 #include "crypto/util/digest.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "protocols/s3/RequestBody.hpp"
 #include "protocols/s3/GatewayService.hpp"
 #include "protocols/s3/Router.hpp"

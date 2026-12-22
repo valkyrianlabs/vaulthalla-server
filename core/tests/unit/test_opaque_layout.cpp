@@ -39,6 +39,7 @@
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <functional>
 #include <set>

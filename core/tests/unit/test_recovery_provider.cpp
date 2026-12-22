@@ -17,6 +17,7 @@
 #include "sync/events/Ingest.hpp"
 #include "sync/events/Subscriptions.hpp"
 #include "vault/Content.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <gtest/gtest.h>
 

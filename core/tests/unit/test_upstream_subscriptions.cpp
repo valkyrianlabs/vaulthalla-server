@@ -9,6 +9,7 @@
 
 #include "../helpers/sync_conflict_harness.hpp"
 #include "../helpers/upstream_event_fakes.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include "db/query/upstream/Channel.hpp"
 #include "db/query/upstream/Subscription.hpp"
