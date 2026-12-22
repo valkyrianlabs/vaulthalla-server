@@ -1,6 +1,7 @@
 # One vault, several buckets (AWS S3 and Backblaze B2), tiers beside it, and keep on disk
 
-Status: slice 1a (section 2, migration 203) is implemented; everything else is design. Section 1 describes v1.40.0
+Status: slices 1a (section 2, migration 203) and 1b (sections 2 "Engine" and 3 "Sync pass and jobs") are
+implemented; everything else is design. Section 1 describes v1.40.0
 (688cca76, 2026-12-22) before slice 1a, with that commit's line numbers. Claims not verified by running are marked
 **(unchecked)**. The rules for equal remotes are in `design/storage/remotes.md`.
 Words: a **remote** is one bucket of a vault (key, bucket, tier, all state about that bucket). The CLI already says
@@ -164,8 +165,26 @@ retirement errs on the side of keeping a key. Changing a remote's key or bucket 
 ### Engine
 
 `CloudEngine` keeps what belongs to the vault: keys, one hydrate per file, the read order. A new `storage::Remote` holds
-what belongs to one bucket. `CloudEngine` offers `remotes()` and `remote(id)`, and no "default remote". The existing
-manifest service, controller, provider profile and hydrate move or take a `Remote`; none is copied.
+what belongs to one bucket: key, controller, provider profile, tier, directory tiers, probe, request budget, access gate,
+manifest service and "publish pending". `CloudEngine` offers `remotes()` and `remote(id)`, and no "default remote".
+Whatever needs both the vault and a bucket (an upload seals with the vault's key; a download writes the vault's file)
+stays on the engine and takes a `Remote`.
+
+`onlyRemote()` throws unless there is exactly one. Its callers are the list of what a second remote still needs, and
+each is one of these:
+
+- Refused with a second remote (group D): the local version backlog, provider versions and restore, recovery cost,
+  bucket events, attach and detach, layout migration, managed storage, several writers, open conflicts, read grants.
+- Left to a later slice: key rotation (4), retention and deleting a vault (3).
+- Can't name a remote yet (2): the recovery envelopes, changing a vault's key or bucket, the storage probe, access and tier commands,
+  `vault sync` reconcile, inventory, info and dry run, the cost estimate, the gateway's price check and summary,
+  recovering a vault from its bucket.
+
+`S3Vault::remotes` holds the rows in the order they were added; what shows one bucket (`api_key_id`, `bucket`,
+`storage_tier`) shows the first.
+
+Reads go through one function, `readFrom`: the remotes whose access gate allows reading, in the order added, the next
+one when one fails, the first failure when all do. A failed hydrate is remembered per file and remote.
 
 ## 3. Behaviour
 
@@ -204,6 +223,20 @@ trash. A deleted object in AWS may still bill its minimum storage time; that is 
 One pass per remote, with its own lease, timing, request budget and event row, so a B2 outage never stops AWS. The
 existing vault lease (`Controller.cpp:213`) becomes the exclusive one: it waits for all remote passes and is used by
 rotation, at-rest repair, detach, restore and tier apply. These run once per vault, not once per pass.
+
+Nobody waits for a lease on a pool thread: every request for one is answered at once, and a refused caller tries again.
+Two rules keep that fair:
+
+- An exclusive caller that was refused leaves a mark. For 30 seconds no further remote pass starts beside a running
+  one, so the vault runs out of passes. Without it, overlapping passes could keep a detach out for ever.
+- The local maintenance (at-rest repair, trash, rotation) is part of a regular pass today, not a job with a timer. It
+  stays there: the pass that finds it due while nothing else runs takes the exclusive lease, does it, and turns the
+  lease into its remote's. Beside a running pass it stays due and the pass runs without it. It is due once per round
+  of the remotes' passes; with one remote that is every pass, as before.
+
+Maintenance speaks to every bucket: the trash is deleted and published in each. The pass's own remote pays from the
+pass's request budget and the others from one of their own. An event-scoped pass and the event applier hold the
+exclusive lease (events are refused with a second remote).
 
 ### Changes in a bucket, and conflicts
 
@@ -422,7 +455,7 @@ File counts are estimates from section 1, tests not included.
 | # | Slice | Result | Files |
 | --- | --- | --- | --- |
 | 1a (done) | Migration 203 and queries take a remote. One remote enforced | No visible change | ~45 |
-| 1b | `storage::Remote`; accessors removed; pass per remote; exclusive vault lease | No visible change | ~60 |
+| 1b (done) | `storage::Remote`; accessors removed; pass per remote; exclusive vault lease | No visible change | ~60 |
 | **2** | **`remote add`, `list`, `set`; fill and relay; read order; the rule in section 4; trash, access, budgets and tiers per remote; upload proof; every v1 refusal** | **A working AWS + B2 vault from the CLI** | ~45 |
 | 3 | `remote remove`; recovery drill from each bucket; deleting a vault with named buckets | Can be undone | ~20 |
 | 4 | Rotation through disk and across remotes | Until then, rotation is refused with two remotes | ~12 |

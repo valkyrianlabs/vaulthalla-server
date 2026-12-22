@@ -80,13 +80,29 @@ Cloud::EventHooks eventHooks() {
     return eventHooksSlot();
 }
 
-// Releases the vault's pass lease (sync::Controller) when a pass ends, however it ends.
+// The pass's lease (sync::Controller): the vault's exclusive one or its remote's. Released when the pass ends, however
+// it ends.
 struct PassLease {
-    unsigned int vaultId;
+    vh::vault::model::RemoteRef remote;
     bool held;
+    bool exclusive;
+
+    PassLease(const vh::vault::model::RemoteRef r, const bool isHeld, const bool isExclusive)
+        : remote(r), held(isHeld), exclusive(isExclusive) {}
+    PassLease(const PassLease&) = delete;
+    PassLease& operator=(const PassLease&) = delete;
+
+    void share() {
+        const auto& controller = vh::runtime::Deps::get().syncController;
+        if (!held || !exclusive || !controller) return;
+        controller->sharePass(remote);
+        exclusive = false;
+    }
     ~PassLease() {
-        if (!held) return;
-        if (const auto& controller = vh::runtime::Deps::get().syncController) controller->releasePass(vaultId);
+        const auto& controller = vh::runtime::Deps::get().syncController;
+        if (!held || !controller) return;
+        if (exclusive) controller->releasePass(remote.vault_id);
+        else controller->releasePass(remote);
     }
 };
 
@@ -128,19 +144,22 @@ void Cloud::operator()() {
     // scoped pass is never interrupted; one dropped unrun reports through ~Cloud.)
     if (!scope && isInterrupted()) return;
 
-    // One pass per vault at a time (#96): a regular pass waits while an event-scoped pass runs, and the reverse.
-    // runScoped() takes the lease before it submits a scoped pass; a regular pass takes it here. A regular pass that
-    // has to wait says so, and the event applier yields to it.
+    // One pass per remote at a time, and none beside the vault's exclusive lease (sync::Controller, "Pass leases"): a
+    // regular pass waits while an event-scoped pass runs, and the reverse (#96). runScoped() takes the exclusive lease
+    // before it submits a scoped pass; a regular pass takes its lease here. A regular pass that has to wait says so,
+    // and the event applier yields to it.
     ran_ = true;
     const auto& controller = runtime::Deps::get().syncController;
-    if (!scope && controller && !controller->tryAcquirePass(vaultId())) {
+    using PassStart = Controller::PassStart;
+    const auto start = !scope && controller ? controller->startPass(remoteRef()) : PassStart::Maintenance;
+    if (start == PassStart::Busy) {
         controller->markRegularWaiting(vaultId());
         next_run = system_clock::now() + seconds(2);
         requeue(true);
         return;
     }
     if (!scope && controller) controller->clearRegularWaiting(vaultId());
-    const PassLease lease{vaultId(), controller != nullptr};
+    PassLease lease{remoteRef(), controller != nullptr, start == PassStart::Maintenance};
 
     // However the pass ends (an exception anywhere, startTask and the event save included): not running any more,
     // the event saved, a regular task rescheduled (finishRun), then a scoped pass's completion reported. Declared
@@ -173,9 +192,14 @@ void Cloud::operator()() {
         loadRemovedKeys();
 
         // A scoped pass reconciles the named keys only: the vault-wide maintenance (at-rest repair, trash purge,
-        // key rotation) stays with the regular pass. The bins are cleared below however the stages end.
-        const Stage regularStages[] = {
+        // key rotation) stays with the regular pass that holds the exclusive lease, which it gives up for its remote's
+        // afterwards. The bins are cleared below however the stages end.
+        const Stage maintainingStages[] = {
             {"shared",   [this]{ processSharedOps(); }},
+            {"initBins", [this, &lease]{ lease.share(); initBins(); }},
+            {"sync",     [this]{ sync(); }},
+        };
+        const Stage regularStages[] = {
             {"initBins", [this]{ initBins(); }},
             {"sync",     [this]{ sync(); }},
         };
@@ -185,6 +209,7 @@ void Cloud::operator()() {
         };
 
         if (scope) runStages(scopedStages);
+        else if (start == PassStart::Maintenance) runStages(maintainingStages);
         else runStages(regularStages);
 
         const auto s3Metrics = s3Budget.metrics();

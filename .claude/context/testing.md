@@ -163,6 +163,7 @@ Design and invariants: `recovery.md`.
 | `RecoveryKeysTest`, `RecoveryKeysDbTest` (`test_recovery_keys.cpp`) | historical key snapshots, streaming re-seal, retired-key guard, export `historical_keys`, mid-rotation key load |
 | `RecoveryModel`, `RecoveryJson`, `RecoveryDbTest` (`test_recovery_db.cpp`) | model text/JSON forms; every `db::query::recovery` query on migration 111 |
 | `RecoveryStoreNames`, `RecoveryStoreTest` (`test_recovery_store.cpp`) | blob layout, link capture, dedupe, abort/commit, orphan sweep, quota in `freeSpace`, purge |
+| `PassLeases`, `SyncRemotesDb`, `ReadFrom` (`test_sync_remotes.cpp`) | several remotes in one vault, before anything can add a second: the exclusive lease against running remote passes, its waiting mark and the maintenance round (injected clock); two remotes in one engine (the test drops `vault_remote_one_per_vault`): each pass touches only its index, manifest chain and event, the trash is done when both published, a read takes the next remote and backs off per remote |
 | `RecoveryVersionsTest` (`test_recovery_versions.cpp`) | local versioning capture/no-capture, off path, retention, upstream backlog replay order |
 | `RecoverySnapshotsTest` (`test_recovery_snapshots.cpp`) | snapshot capture/skips, mode gate, dedupe, quotas, RBAC, crash cleanup, deletion |
 | `RecoveryLocalRestoreTest` (`test_recovery_local_restore.cpp`) | local plans/restores: original and alternate destinations, conflicts, re-seal across rotations |

@@ -64,11 +64,12 @@ plain storage, but protection locks still apply.
   compare left-padded (= numeric), as AWS documents.
 - The index is fresh from events only while the stream is contiguous: a DLQ backlog, a poll gap over retention or an
   ingest failure on a last delivery sets `continuity_broken_at` and the baseline back to pending (full LIST).
-- One pass per vault (pass lease). The applier holds the lease while it changes `remote_object_index` and republishes
+- One pass per remote, none beside the vault's exclusive lease (`sync/Controller.hpp`, "Pass leases"). The applier holds
+  the exclusive lease while it changes `remote_object_index` and republishes
   the manifest: a regular pass reloads the index from the manifest when it is empty or the manifest ETag moved, and a
   stale manifest resurrects deleted objects.
 - A pass publishes the manifest at most once (#248): a full LIST in `Cloud::initBins` only marks the index rebuilt
-  (`CloudEngine::markRemoteIndexRebuilt`); the pass's `applyRemoteIndexMutation` then publishes it with the plan's
+  (`Remote::markRemoteIndexRebuilt`); the pass's `applyRemoteIndexMutation` then publishes it with the plan's
   changes (even with none), resolving a conflict by refreshing the ETag and overwriting, never by reloading the
   manifest over the listed index. A pass that stops first (failed ops, error, stall) publishes it in
   `Cloud::operator()` under the lease (`publishPendingRemoteIndexManifest`). A manifest reload or any publish clears
@@ -118,14 +119,14 @@ plain storage, but protection locks still apply.
   `sendsPreconditions`), `storage::s3::ManifestStore(controller, mode)`; segments, snapshots, the layout hint and KEV1 envelopes go through
   `putOnce`; the `path_v0` index-v1 is PUT plainly on a non-conditional bucket. On VersionLog the manifest root is
   published as provider versions (spec 06 §5; architecture.md "version_log publish"). `manifest::publish` throws
-  `PublishUnsupported` **before any request** on Insufficient only, which `CloudEngine::publishManifestV2` turns into
+  `PublishUnsupported` **before any request** on Insufficient only, which `Remote::publishManifestV2` turns into
   `SyncStalled("manifest_publish_unsupported: …")`; health lists those opaque_v1 vaults and any with a changed
   conditional bucket (`vaults_manifest_unpublishable`, reasons `bucket_capability_insufficient` /
   `bucket_capability_changed`, degraded; `vh status`).
 - **Never silently downgraded:** a 501/400 NotImplemented on a conditional PUT is `s3::PreconditionsUnsupported`
   (`buffer.cpp`; manifest-level `ConditionsUnsupported`), never retried without the condition. Stored Conditional:
   `noteChanged` marks `changed_at`, alerts once (`bucket_capability_changed`, operator notification), and
-  `CloudEngine::writeCapability()` stalls every later use until a re-probe. Unknown: logged, the next use probes.
+  `Remote::writeCapability()` stalls every later use until a re-probe. Unknown: logged, the next use probes.
 
 ## Backblaze B2 (bucket administration; lifecycle for file history)
 

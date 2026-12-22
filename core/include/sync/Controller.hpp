@@ -3,11 +3,13 @@
 #include "concurrency/AsyncService.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -50,11 +52,33 @@ public:
     enum class ScopedResult { Started, Busy, Disabled, NoEngine };
     ScopedResult runScoped(unsigned int vaultId, std::shared_ptr<model::PassScope> scope);
 
-    // One pass per vault at a time, regular or scoped. Regular Cloud passes take it when they start; runScoped takes
-    // it before submitting. Released by the pass when it ends.
+    // Pass leases. A vault has one exclusive lease and one lease per remote:
+    //   - exclusive (by vault id): nothing else of the vault runs. For what runs once per vault: a local vault's pass,
+    //     event batches and scoped passes, provider restore, detach, attach, layout migration, tier apply, and the
+    //     maintenance part of a cloud pass (at-rest repair, trash, key rotation).
+    //   - of one remote (by RemoteRef): that remote's regular pass, beside the other remotes' passes.
+    // Lease order: exclusive first, then a remote's. The exclusive lease becomes a remote's lease (sharePass), never the
+    // reverse, and nobody waits for a lease while holding one: every acquisition answers at once, and a refused caller
+    // gives its thread back and tries again. So no two holders can wait for each other. An exclusive caller refused by
+    // running remote passes leaves a mark: for kExclusiveWaitBound no further remote pass starts beside a running one,
+    // so the vault runs out of passes and the caller's next attempt succeeds. scheduleMutex_ and passMutex_ are never
+    // held together, and neither is held while a task runs or the database is asked.
     [[nodiscard]] bool tryAcquirePass(unsigned int vaultId);
     void releasePass(unsigned int vaultId);
+    [[nodiscard]] bool tryAcquirePass(vault::model::RemoteRef remote);
+    void releasePass(vault::model::RemoteRef remote);
+    // The exclusive lease becomes this remote's, in one step: other remotes' passes may start.
+    void sharePass(vault::model::RemoteRef remote);
+    // Whether any pass of the vault holds a lease.
     [[nodiscard]] bool passRunning(unsigned int vaultId) const;
+    static constexpr std::chrono::seconds kExclusiveWaitBound{30};
+
+    // How a remote's regular pass starts. The vault's maintenance runs once for every round of its remotes' passes: it
+    // is due until one pass did it, and again when a remote that had its pass since then comes for the next one. The
+    // pass that finds it due while nothing else runs gets the exclusive lease, does the maintenance, then calls
+    // sharePass. Beside a running pass it is left due and the pass runs without it. With one remote every pass does it.
+    enum class PassStart { Busy, Remote, Maintenance };
+    [[nodiscard]] PassStart startPass(vault::model::RemoteRef remote);
 
     // A regular pass found the lease taken and is waiting for it (retrying every 2 s). The event applier yields to it,
     // so sustained event traffic cannot starve uploads, trash purge and rotation. Bounded: a mark older than
@@ -94,24 +118,31 @@ private:
     std::function<Clock::time_point()> now_;
     mutable std::mutex scheduleMutex_;
     std::condition_variable scheduleCv_;
-    std::unordered_map<unsigned int, Scheduled> tasks_;
+    // One task per remote of a cloud vault; id 0 for a local vault's.
+    std::map<vault::model::RemoteRef, Scheduled> tasks_;
+    // The vault's entries of tasks_. Caller holds scheduleMutex_.
+    [[nodiscard]] std::vector<Scheduled*> tasksOf(unsigned int vaultId);
     std::mutex refreshMutex_;
 
     mutable std::mutex passMutex_;
-    std::unordered_set<unsigned int> activePasses_;
+    struct Passes {
+        bool exclusive{};
+        std::unordered_set<unsigned int> remotes;               // whose passes run
+        std::unordered_set<unsigned int> round;                 // that had a pass since the last maintenance, its own too
+        std::optional<Clock::time_point> exclusiveWaiting;      // when an exclusive caller was last refused
+
+        [[nodiscard]] bool idle() const { return !exclusive && remotes.empty(); }
+    };
+    std::unordered_map<unsigned int, Passes> passes_;
+    [[nodiscard]] bool startRemoteLocked(Passes& passes, unsigned int remoteId) const;   // caller holds passMutex_
     std::unordered_map<unsigned int, std::chrono::steady_clock::time_point> regularWaiting_;
 
     // Caller holds scheduleMutex_. Returns the earliest eligible task and marks it dispatched when it is due.
     std::shared_ptr<Local> takeDue(Clock::time_point now, Clock::time_point& wakeAt);
     [[nodiscard]] Clock::time_point scheduledTime(const Local& task) const;
 
-    std::shared_ptr<Local> createTask(const std::shared_ptr<storage::Engine>& engine);
-
-    template <typename T>
-    std::shared_ptr<T> createTask(const std::shared_ptr<storage::Engine>& engine) {
-        auto task = std::make_shared<T>(engine);
-        return task;
-    }
+    // The regular tasks an engine needs: one for a local vault, one per remote of a cloud vault.
+    static std::vector<std::shared_ptr<Local>> createTasks(const std::shared_ptr<storage::Engine>& engine);
 };
 
 }
