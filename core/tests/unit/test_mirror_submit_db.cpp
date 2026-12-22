@@ -676,8 +676,10 @@ TEST_F(MirrorSubmitDbTest, TheCoreStagesOnlyVerifiedBytes) {
         std::filesystem::copy_file(file->backing_path, received);
         if (tamper) {
             std::fstream f(received, std::ios::in | std::ios::out | std::ios::binary);
+            f.seekg(-1, std::ios::end);
+            const auto last = static_cast<char>(f.get() ^ 0x01);  // always another byte, whatever the ciphertext ends in
             f.seekp(-1, std::ios::end);
-            f.put('\x5a');
+            f.put(last);
         }
         return received;
     };
