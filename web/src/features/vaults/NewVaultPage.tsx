@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useId } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
@@ -18,7 +19,6 @@ import { cn } from '@/util/cn'
 import { useCredentials, useUserNames, VAULT_CREATE } from '@/features/vaults/hooks'
 import type { VaultType } from '@/features/vaults/model'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
-import { RequestGuardrailFields, SyncPolicyFields } from '@/features/vaults/sync/SyncPolicyFields'
 import { QuotaInput, quotaBytes, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
 import { UPSTREAM_ENCRYPTION_NEW, UPSTREAM_ENCRYPTION_OFF } from '@/features/vaults/encryptionCopy'
@@ -37,8 +37,21 @@ import {
   provisionPayload,
 } from '@/features/vaults/BucketProvisionFields'
 import { UPSTREAM_CODES, type BucketMode } from '@/models/upstream'
-import { PricingSourceChoice } from '@/features/pricing/PricingSourceChoice'
 import { usePricingSource, type PricingChoice } from '@/features/pricing/source'
+
+// Only an S3 vault shows these. Their values are the form's (syncFormDefaults), so submitting before they load is safe.
+const SyncPolicyFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.SyncPolicyFields), {
+  ssr: false,
+})
+const RequestGuardrailFields = dynamic(
+  () => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.RequestGuardrailFields),
+  { ssr: false },
+)
+// Asked once per server, and only for an S3 vault.
+const PricingSourceChoice = dynamic(
+  () => import('@/features/pricing/PricingSourceChoice').then(m => m.PricingSourceChoice),
+  { ssr: false },
+)
 
 interface NewVaultValues {
   type: VaultType

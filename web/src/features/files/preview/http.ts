@@ -1,6 +1,8 @@
 // HTTP helpers shared by the preview renderers. Every request is same-origin with the session cookie (console
 // `refresh`, or `share_refresh` on the `share=1` lane); no tokens in URLs.
 
+import { ARCHIVED_TEXT } from '@/features/files/archivedText'
+
 export class PreviewHttpError extends Error {
   constructor(
     public status: number,
@@ -10,9 +12,6 @@ export class PreviewHttpError extends Error {
     super(message)
   }
 }
-
-export const ARCHIVED_TEXT =
-  'This file is archived in cloud storage. It can be read once it is restored (vh fs restore), which takes hours.'
 
 export const describeStatus = (status: number, what = 'this file') => {
   if (status === 401) return 'Your session has ended. Sign in again to view this file.'
