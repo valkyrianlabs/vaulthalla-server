@@ -18,7 +18,7 @@ import { TrashIcon } from '@/components/ui/icons'
 import { useCurrentVault } from '@/features/vaults/VaultShell'
 import { useCredentials, useUserNames, VAULT_EDIT, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { vaultTypeLabel, type VaultDetail } from '@/features/vaults/model'
-import { QuotaInput, quotaBytes, quotaDefaults, SLUG_PATTERN, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
+import { QuotaInput, quotaBytes, quotaDefaults, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
 import { UPSTREAM_ENCRYPTION_OFF, UPSTREAM_ENCRYPTION_ON } from '@/features/vaults/encryptionCopy'
 
@@ -219,6 +219,7 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
   const encrypt = useWatch({ control, name: 'encrypt_upstream' })
   const credential = credentials.data?.find(c => String(c.api_key_id) === apiKeyId)
   const tiers = storageTierOptions(credential?.provider)
+  const storageTier = useWatch({ control, name: 'storage_tier_id' })
   const [error, setError] = React.useState<unknown>(null)
 
   useEffect(() => {
@@ -267,7 +268,7 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
           <Field label="Bucket" htmlFor={`${ids}-bucket`} required error={errors.bucket?.message}>
             <Input id={`${ids}-bucket`} className="font-mono" spellCheck={false} {...register('bucket', { validate: v => Boolean(v.trim()) || 'Enter the bucket name' })} />
           </Field>
-          <Field label="Storage tier" htmlFor={`${ids}-tier`}>
+          <Field label="Storage tier" htmlFor={`${ids}-tier`} hint={`Applies to files uploaded from now on; files already in the bucket keep their storage class. ${storageTierHint(credential?.provider, storageTier) ?? ''}`.trim()}>
             {tiers ? (
               <Select id={`${ids}-tier`} {...register('storage_tier_id')}>
                 {tiers.map(t => (

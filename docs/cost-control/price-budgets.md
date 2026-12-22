@@ -101,6 +101,9 @@ Choosing a pricing source turns on no budget, and a missing catalog never turns 
 
 Work no budget applies to is never blocked for want of prices.
 
+A storage tier the catalog has no price for (AWS `onezone_ia`, `intelligent_tiering`, `glacier_ir`, `glacier` and
+`deep_archive`) counts as unavailable, with the tier named in the reason: `report` and `warn` go on, `enforce` blocks.
+
 ## Status And Ledger
 
 List policies:

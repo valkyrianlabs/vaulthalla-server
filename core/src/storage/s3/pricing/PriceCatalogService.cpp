@@ -11,10 +11,12 @@
 #include "storage/s3/pricing/PriceBotService.hpp"
 #include "storage/s3/pricing/PriceCatalogRefresher.hpp"
 #include "storage/s3/pricing/PriceCatalogStore.hpp"
+#include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/pricing/PriceProfileResolver.hpp"
 
 #include <mutex>
 #include <set>
+#include <utility>
 
 namespace vh::storage::s3::pricing {
 namespace {
@@ -44,7 +46,10 @@ std::vector<PriceSubject> nodePriceSubjects() {
     for (const auto& engine : manager->getEngines()) {
         const auto cloud = std::dynamic_pointer_cast<CloudEngine>(engine);
         if (!cloud || !cloud->s3ProviderProfile()) continue;
-        subjects.push_back({.profile = cloud->s3ProviderProfile(), .key = cloud->s3ApiKey(), .tier = cloud->resolvedStorageTier()});
+        auto subject = priceSubjectOf(*cloud);
+        for (auto& tier : std::exchange(subject.write_tiers, {}))
+            subjects.push_back({.profile = subject.profile, .key = subject.key, .tier = std::move(tier)});
+        subjects.push_back(std::move(subject));
     }
     return subjects;
 }

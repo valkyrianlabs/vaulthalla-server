@@ -31,6 +31,8 @@ struct RetentionInfo {
 
 // Storage classes whose bodies need a provider restore (archive retrieval) before they can be read or copied.
 [[nodiscard]] bool isArchiveClass(const std::optional<std::string>& storageClass);
+// Why such a version is not restorable, in one sentence naming the class.
+[[nodiscard]] std::string archivedReason(const std::string& storageClass);
 
 // One index row as a recovery point. `keys` decides key availability (nullptr: unknown → not available).
 [[nodiscard]] RecoveryPoint fromRow(const db::query::recovery::ObjectVersionRow& row,

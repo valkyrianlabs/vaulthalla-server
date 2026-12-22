@@ -9,6 +9,7 @@
 #include "crypto/util/Gcm.hpp"
 #include "fs/model/File.hpp"
 #include "fs/ops/file.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "sync/rotation/Rotation.hpp"
 
 #include <gtest/gtest.h>
@@ -329,6 +330,27 @@ TEST_F(KeyRotationSafetyTest, AFailedFileKeepsTheRotationInProgressAndARetryFini
         expectLocalDecryptable(path);
     }
     EXPECT_EQ(sidecarsUnder(dir / "vault"), 0u);
+}
+
+// A file whose only copy is archived in the bucket waits for its restore: counted on its own, not a failure, and the
+// previous key stays because that object still needs it.
+TEST_F(KeyRotationSafetyTest, AnArchivedOnlyCopyWaitsAndKeepsTheOldKey) {
+    cloud = true;
+    addFile("/here", 64, true, true);
+    addFile("/archived", 64, false, true);
+    keys.prepare();
+    auto d = deps();
+    d.remote->download = [](const FileSP& f) -> Bytes {
+        throw storage::ContentArchived("DEEP_ARCHIVE", false, "archived in DEEP_ARCHIVE: " + f->path.string());
+    };
+    const auto pass = runPass(d);
+    EXPECT_NE(pass.status, PassStatus::Finished);
+    EXPECT_EQ(pass.batch.archived, 1u);
+    EXPECT_TRUE(pass.batch.failures.empty());
+    EXPECT_EQ(pass.batch.rotated, 1u);
+    EXPECT_TRUE(keys.inProgress);
+    EXPECT_EQ(keys.keys.size(), 2u);
+    EXPECT_EQ(rows["/archived"].key_version, 1u);
 }
 
 TEST_F(KeyRotationSafetyTest, EmptyAndUnencryptedFilesDoNotBreakRotation) {

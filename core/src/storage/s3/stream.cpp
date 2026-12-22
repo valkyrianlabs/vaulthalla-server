@@ -1,5 +1,7 @@
 #include "storage/s3/Controller.hpp"
+#include "aws/RolesAnywhere.hpp"
 #include "recovery/usage/Ledger.hpp"
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/curl/wrappers.hpp"
 
@@ -93,6 +95,15 @@ Controller::TransportResponse Controller::transportGet(
     return response;
 }
 
+void Controller::throwGetFailed(const std::string& key, const long status, const std::string& errorBody) {
+    if (status == 412) throw ConditionalRequestFailed(fmt::format("S3 object {} changed (If-Match failed)", key));
+    if (status == 404) throw ObjectNotFound(fmt::format("S3 object not found: {}", key));
+    if (const auto archived = archive::archivedClassOf(status, errorBody)) throw archive::refused(*archived, key);
+    // A signature error echoes the signed request, a Roles Anywhere key's session token included.
+    throw std::runtime_error(fmt::format("S3 GET failed for {} (HTTP {}): {}", key, status,
+                                         aws::redactSignedEcho(errorBody)));
+}
+
 GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOptions& options,
                                          const BodySink& sink) const {
     enforceRequestPolicy(RequestOp::Get, key.string());
@@ -142,17 +153,12 @@ GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOpt
     if (failure) std::rethrow_exception(failure);
 
     result.http_status = response.http_status;
-    if (response.http_status == 412)
-        throw ConditionalRequestFailed(fmt::format("S3 object {} changed (If-Match failed)", key.string()));
-    if (response.http_status == 404)
-        throw ObjectNotFound(fmt::format("S3 object not found: {}", key.string()));
     // GET ?versionId= of a delete marker: 405 MethodNotAllowed (x-amz-delete-marker: true). There are no bytes.
     if (options.version_id && response.http_status == 405)
         throw ObjectNotFound(fmt::format("S3 version {} of {} is a delete marker", *options.version_id, key.string()));
-    if (!response.transport_ok)
+    if (!response.transport_ok && response.http_status != 412 && response.http_status != 404)
         throw std::runtime_error(fmt::format("S3 GET failed for {}: {}", key.string(), response.transport_error));
-    if (response.http_status / 100 != 2)
-        throw std::runtime_error(fmt::format("S3 GET failed for {} (HTTP {}): {}", key.string(), response.http_status, errorBody));
+    if (response.http_status / 100 != 2) throwGetFailed(key.string(), response.http_status, errorBody);
     if (options.range && response.http_status != 206)
         throw std::runtime_error(fmt::format("S3 ignored the Range request for {} (HTTP {})", key.string(), response.http_status));
 

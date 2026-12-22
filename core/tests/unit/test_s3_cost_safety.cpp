@@ -40,6 +40,7 @@
 #include "storage/Manager.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
@@ -4372,6 +4373,40 @@ TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {
     EXPECT_EQ(1u, notes.archive_tier_downloads_skipped);
 }
 
+// Once a restore was requested the provider is asked, once per pass: an object that isn't back yet stays remote, a
+// restored one is downloaded like any other.
+TEST(S3CostSafetyTest, PlannerDownloadsAnArchivedObjectOnceItsRestoreHasFinished) {
+    // A planned download is checked against the vault's free space, so the engine needs real roots.
+    ScopedPathRoots paths(vh::test::uniqueTempRoot("vh_planner_restored"));
+    for (const bool finished : {false, true}) {
+        SCOPED_TRACE(finished);
+        auto engine = makePlanningEngine();
+        engine->paths = std::make_shared<vh::fs::model::Path>("planner-restored", "planner-restored");
+        std::filesystem::create_directories(engine->paths->backingVaultRoot);
+        std::filesystem::create_directories(engine->paths->cacheRoot);
+        auto fake = std::make_shared<CountingS3Controller>();
+        fake->head_response = std::unordered_map<std::string, std::string>{
+            {"x-amz-storage-class", "DEEP_ARCHIVE"},
+            {"x-amz-restore", finished ? "ongoing-request=\"false\", expiry-date=\"Fri, 21 Dec 2027 00:00:00 GMT\""
+                                       : "ongoing-request=\"true\""}};
+        engine->setS3ControllerForTesting(fake);
+        auto cloud = std::make_shared<vh::sync::Cloud>(engine);
+        auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
+        policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+        const auto remote = remoteFile("cold/tape.mkv", "DEEP_ARCHIVE");
+        remote->remote_restore_status = "ongoing-request=\"true\"";
+        cloud->s3Map.emplace(remote->path.u8string(), remote);
+
+        vh::sync::model::S3CostEstimate notes;
+        const auto plan = vh::sync::Planner::build(cloud, policy, &notes);
+        const auto downloads = std::ranges::count_if(plan, [](const auto& action) {
+            return action.type == vh::sync::model::ActionType::Download;
+        });
+        EXPECT_EQ(finished ? 1 : 0, downloads);
+        EXPECT_EQ(finished ? 0u : 1u, notes.archive_tier_downloads_skipped);
+    }
+}
+
 TEST(S3CostSafetyTest, EventStoresS3PlanEstimateForDashboard) {
     vh::sync::model::Event event;
     vh::sync::model::S3CostEstimate estimate;
@@ -4456,7 +4491,10 @@ TEST(S3CostSafetyTest, FilesFromS3XmlParsesStorageClassETagAndRestoreStatus) {
     EXPECT_EQ("\"abc123\"", *files[0]->remote_etag);
     ASSERT_TRUE(files[0]->remote_restore_status);
     EXPECT_NE(std::string::npos, files[0]->remote_restore_status->find("IsRestoreInProgress"));
-    EXPECT_TRUE(files[0]->requiresArchiveRestoreForBodyGet());
+    // Its restore is under way: not "needs one", and not readable without asking the provider.
+    EXPECT_FALSE(files[0]->requiresArchiveRestoreForBodyGet());
+    EXPECT_EQ(vh::storage::s3::archive::State::Restoring,
+              vh::storage::s3::archive::fromIndex(files[0]->remote_storage_class, files[0]->remote_restore_status).state);
 }
 
 TEST(S3CostSafetyTest, FilesFromS3XmlSkipsVaulthallaManifestObjects) {
@@ -4568,7 +4606,10 @@ TEST(S3CostSafetyTest, SelectedDownloadBlocksIntelligentTieringArchiveStatus) {
     engine.setS3ControllerForTesting(fake);
 
     const auto file = remoteFile("archive-tier/object.bin", "INTELLIGENT_TIERING");
-    EXPECT_TRUE(engine.selectedDownloadRequiresRestore(file));
+    const auto blocked = engine.selectedDownloadBlocked(file);
+    ASSERT_TRUE(blocked);
+    EXPECT_EQ("INTELLIGENT_TIERING", blocked->storageClass());
+    EXPECT_FALSE(blocked->restoring());
 }
 
 TEST(S3CostSafetyTest, EncryptedUploadDoesNotDownloadAfterPut) {

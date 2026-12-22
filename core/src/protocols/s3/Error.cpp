@@ -22,6 +22,15 @@ S3Error noSuchKey(std::string key) {
     return {"NoSuchKey", "The specified key does not exist", http::status::not_found, std::move(key)};
 }
 
+S3Error archivedObject(const storage::ContentArchived& archived, std::string key) {
+    return {"InvalidObjectState",
+            "The object is archived upstream" +
+                (archived.storageClass().empty() ? std::string{} : " in " + archived.storageClass()) +
+                (archived.restoring() ? ": its restore has not finished yet"
+                                      : ": it must be restored in Vaulthalla (vh fs restore) before it can be read"),
+            http::status::forbidden, std::move(key)};
+}
+
 S3Error noSuchUpload(std::string uploadId) {
     return {"NoSuchUpload", "The specified multipart upload does not exist", http::status::not_found, std::move(uploadId)};
 }

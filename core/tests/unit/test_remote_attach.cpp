@@ -415,6 +415,36 @@ TEST_F(RemoteAttachTest, RemoteAttachEveryPreconditionRefusesWithNothingWritten)
     EXPECT_FALSE(Q::get(plain.id()));
 }
 
+// Straight to an archive tier: content is archived the moment it lands, so nothing is read back to prove it (the ETags
+// do), and everything the vault is opened from stays readable at once.
+TEST_F(RemoteAttachTest, RemoteAttachToAnArchiveTierArchivesOnlyContent) {
+    const auto v = localVault();
+    v.engine->mkdir("/tapes", superUser);
+    write(v, "/tapes/one.mkv", "one");
+    write(v, "/two.mkv", "two");
+    (void)vr::attach(superUser, {.vault_id = v.id(), .api_key_id = v.keyId, .bucket = v.bucketName,
+                                 .storage_tier = "deep_archive", .accept_unpriced = true});
+    const auto result = ra::run(v.id(), deps(v));
+    EXPECT_EQ(typeOf(v), "s3") << rowOf(v).last_error.value_or("");
+    (void)result;
+    unsigned content = 0, own = 0;
+    for (const auto& k : v.bucket->keys())
+        for (const auto& version : v.bucket->history(k)) {
+            if (version.delete_marker) continue;
+            if (keys::classify(k) == keys::KeyClass::Content) {
+                EXPECT_EQ(version.storage_class, "DEEP_ARCHIVE") << k;
+                ++content;
+            } else {
+                EXPECT_EQ(version.storage_class, std::nullopt) << k;
+                ++own;
+            }
+        }
+    EXPECT_GE(content, 2u);
+    EXPECT_GE(own, 3u) << "layout, root and segments at least";
+    expectObjectIsLocalBytes(v, "/tapes/one.mkv");
+    EXPECT_EQ(readLocal(v, "/two.mkv"), "two");
+}
+
 // A crash after each named step leaves a state the next run continues from; the outcome is the same vault either way.
 TEST_F(RemoteAttachTest, RemoteAttachResumesAfterACrashAtEveryStep) {
     for (const std::string step : {"prepared", "item:", "uploaded", "listed", "sampled", "published", "verified",

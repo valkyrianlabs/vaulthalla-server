@@ -28,6 +28,9 @@ namespace vh::fs::model {
 
         [[nodiscard]] bool operator==(const File &other) const;
 
+        // An index row's object that is archived with no restore known to have been requested: its body can't be
+        // read. False once a restore was requested; a HEAD (CloudEngine::selectedDownloadBlocked) then says
+        // whether it has finished.
         [[nodiscard]] bool requiresArchiveRestoreForBodyGet() const;
     };
 

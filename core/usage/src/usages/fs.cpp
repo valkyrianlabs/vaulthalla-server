@@ -135,13 +135,117 @@ static std::shared_ptr<CommandUsage> mvCmd(const std::weak_ptr<CommandUsage>& pa
     return cmd;
 }
 
+static const auto restoreDays = Optional::ManyToOne(
+    "days", "How many days the readable copy stays, 1 to 365 (default: 7)", {"days"}, "n");
+static const auto restoreTier = Optional::ManyToOne(
+    "tier", "Retrieval speed: standard (default) or bulk (slower and cheaper)", {"tier"}, "standard|bulk");
+static const auto restoreYes = Flag::Alias("yes", "Request the restore; without it the command only reports", "yes");
+
+static std::shared_ptr<CommandUsage> restoreCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"restore"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Make archived files readable again: files whose only copy is in the bucket in an archive storage "
+                       "class (AWS GLACIER or DEEP_ARCHIVE). Without --yes nothing is requested: it lists how many files "
+                       "at the path are archived, their size and how long the provider takes, and how earlier requests are "
+                       "doing. With --yes it requests up to 1,000 files per run (run it again for the rest); the provider "
+                       "bills the requests, the retrieval and the temporary copy. Restored files are read like any other "
+                       "until the copy expires. Needs the Read permission on each file and, with --yes, the vault's sync "
+                       "trigger permission. Exit status: 66 not found, 77 permission denied, 1 a request failed.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner, restoreDays, restoreTier};
+    cmd->optional_flags = {restoreYes};
+    cmd->examples = {
+        {"vh fs restore 42 /tapes", "Show what is archived in /tapes and what restoring it would request."},
+        {"vh fs restore 42 /tapes --tier bulk --days 14 --yes",
+         "Request everything archived in /tapes with bulk retrieval, readable for 14 days."},
+        {"vh fs restore 42 /tapes/1987.mkv --yes", "Request one file."}
+    };
+    return cmd;
+}
+
+static const auto tierName = Positional::Alias(
+    "tier", "A storage tier of the vault's provider (vh fs tier set names them when it doesn't know one)", "tier");
+static const auto applyYes = Flag::Alias("yes", "Rewrite the objects; without it the command only reports", "yes");
+
+static std::shared_ptr<CommandUsage> tierSetCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"set"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Store new files under a directory in this storage tier, and print what the tier costs. It holds "
+                       "for everything below, except under a directory with a tier of its own, and stays with the "
+                       "directory when that is renamed or moved. Files already stored keep their storage class. Needs "
+                       "the permission to edit the vault.";
+    cmd->positionals = {vaultPos, pathPos, tierName};
+    cmd->optional = {owner};
+    cmd->examples = {{"vh fs tier set 42 /tapes deep_archive", "Store what is added to /tapes in S3 Glacier Deep Archive."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> tierClearCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"clear"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Remove a directory's own storage tier: new files under it take the tier of the next directory up "
+                       "that has one, else the vault's. Needs the permission to edit the vault.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->examples = {{"vh fs tier clear 42 /tapes", "Let /tapes take the vault's storage tier again."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> tierShowCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"show"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "Show the storage tier new content at a path gets and where it is set (the directory itself, a "
+                       "directory above it, or the vault). For a directory it lists those below with their own tier; for "
+                       "a file it shows the storage class its object has now and whether that differs. It sends no "
+                       "request to the bucket.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->examples = {{"vh fs tier show 42 /tapes", "Show the storage tier of /tapes."},
+                     {"vh fs tier show 42 /tapes/1987.mkv", "Show the storage class that file has now."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> tierApplyCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"apply"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Rewrite the files already stored under a path to the storage tier each has now, with one copy "
+                       "inside the bucket per file. Without --yes nothing is rewritten: it shows how many files and "
+                       "bytes that is and what the provider bills for replacing them early. With --yes it rewrites up to "
+                       "1,000 files per run (run it again for the rest). Archived files that aren't restored are skipped "
+                       "and counted. Needs the permission to edit the vault and, with --yes, the vault's sync trigger "
+                       "permission. Exit status: 66 not found, 77 permission denied, 1 stopped or a file failed.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {applyYes};
+    cmd->examples = {{"vh fs tier apply 42 /tapes", "Show what rewriting /tapes to its storage tier would send."},
+                     {"vh fs tier apply 42 /tapes --yes", "Do it."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> tierCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"tier"};
+    cmd->description = "Storage tiers by directory: keep part of an S3 vault in another storage class than the rest.";
+    cmd->subcommands = {tierSetCmd(cmd->weak_from_this()), tierClearCmd(cmd->weak_from_this()),
+                        tierShowCmd(cmd->weak_from_this()), tierApplyCmd(cmd->weak_from_this())};
+    cmd->examples = {{"vh fs tier set 42 /tapes deep_archive", "Store what is added to /tapes in S3 Glacier Deep Archive."},
+                     {"vh fs tier show 42 /", "Show the vault's storage tier and the directories with their own."}};
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"fs", "files"};
     cmd->description = "Read and write vault files without a mount (bytes travel over the vh socket): the CLI file "
                        "path on macOS, where the server never mounts vaults.";
     cmd->subcommands = {lsCmd(cmd->weak_from_this()), getCmd(cmd->weak_from_this()), putCmd(cmd->weak_from_this()),
-                        mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this())};
+                        mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this()),
+                        restoreCmd(cmd->weak_from_this()), tierCmd(cmd->weak_from_this())};
     cmd->examples = {
         {"vh fs ls 42 /", "List the top of vault 42."},
         {"vh fs get 42 /a.txt -o a.txt", "Download a file."},

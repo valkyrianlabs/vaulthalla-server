@@ -11,6 +11,7 @@
 #include "sync/model/Action.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <sstream>
 
@@ -88,8 +89,13 @@ PriceEstimateReport estimatePlannedS3Sync(
     const PriceEstimateOptions options,
     IPriceCatalogStore* catalogStore) {
     return estimatePlannedS3Sync(
-        PriceSubject{engine.s3ProviderProfile(), engine.s3ApiKey(), engine.resolvedStorageTier()},
+        priceSubjectOf(engine),
         s3Estimate, options, catalogStore);
+}
+
+PriceSubject priceSubjectOf(const CloudEngine& engine) {
+    return {.profile = engine.s3ProviderProfile(), .key = engine.s3ApiKey(), .tier = engine.resolvedStorageTier(),
+            .write_tiers = engine.directoryTierChoices()};
 }
 
 PriceEstimateReport estimatePlannedS3Sync(
@@ -103,6 +109,23 @@ PriceEstimateReport estimatePlannedS3Sync(
     if (!pricing.enabled) return PriceEstimateReport::unsupported(std::string(kPricingDisabledReason));
     if (options.disabled) return PriceEstimateReport::unsupported("pricing skipped for this run (--no-pricing)");
 
+    if (!options.storage_tier_override && !subject.write_tiers.empty() &&
+        (s3Estimate.put_requests || s3Estimate.copy_requests || s3Estimate.planned_upload_bytes)) {
+        auto single = subject;
+        single.write_tiers.clear();
+        const auto priced = [](const PriceEstimateReport& r) { return r.supported && r.available; };
+        auto dearest = estimatePlannedS3Sync(single, s3Estimate, options, catalogStore);
+        for (const auto& tier : subject.write_tiers) {
+            if (!priced(dearest)) break;
+            single.tier = tier;
+            auto report = estimatePlannedS3Sync(single, s3Estimate, options, catalogStore);
+            if (!priced(report) || std::strtod(report.estimated_cost.c_str(), nullptr) >
+                                       std::strtod(dearest.estimated_cost.c_str(), nullptr))
+                dearest = std::move(report);
+        }
+        return dearest;
+    }
+
     const auto tier = options.storage_tier_override
         ? options.storage_tier_override
         : subject.tier;
@@ -111,7 +134,7 @@ PriceEstimateReport estimatePlannedS3Sync(
         subject.key,
         tier);
     if (!target)
-        return PriceEstimateReport::unsupported("S3 provider has no price-bot profile");
+        return PriceEstimateReport::unsupported(unpricedReason(subject.profile, subject.key, tier));
 
     auto ratedEstimate = s3Estimate;
     if (options.mode == PriceEstimateMode::BudgetConservative)

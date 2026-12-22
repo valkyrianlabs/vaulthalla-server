@@ -115,6 +115,9 @@ int errnoFrom(const std::exception& e) {
     if (dynamic_cast<const vh::vault::opaque::Refused*>(&e)) return vh::vault::opaque::kFuseErrno;
     if (const auto* sys = dynamic_cast<const std::system_error*>(&e); sys && sys->code().value() > 0)
         return sys->code().value();
+    // Archived in the bucket until a restore: no data, not a broken file (the log says which class). Not EAGAIN or
+    // EIO, which programs retry or take for a failing disk.
+    if (dynamic_cast<const vh::storage::ContentArchived*>(&e)) return ENODATA;
     return EIO;
 }
 

@@ -88,7 +88,10 @@ Sync Interval:
 
 namespace vh::protocols::shell::commands::vault {
     static std::string createdVaultMessage(const ops::vaults::VaultPtr& v) {
-        return "\nSuccessfully created new vault!\n" + to_string(v);
+        std::string notes;
+        if (const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(v))
+            notes = storageTierNotes(s3->api_key_id, s3->storage_tier_id);
+        return "\nSuccessfully created new vault!\n" + to_string(v) + notes;
     }
 
     static std::string stripLeadingDashes(const std::string& s) {
@@ -179,7 +182,16 @@ namespace vh::protocols::shell::commands::vault {
 
             s3.bucket = io->prompt("Enter S3 bucket name (required):");
             if (s3.bucket.empty()) return invalid("vault create: S3 bucket name is required");
-            if (const auto tier = io->prompt("Storage tier [provider default]:", ""); !tier.empty()) s3.storage_tier = tier;
+            const auto tiers = storage::s3::provider::describeTiers(
+                storage::s3::provider::resolve(key->provider)->storageTiers());
+            const std::string ask = "Storage tier [provider default]" + std::string(tiers.empty() ? ":" : " --help for the "
+                                                                                    "list:");
+            auto tier = io->prompt(ask, "");
+            while (!tiers.empty() && isHelp(tier)) {
+                io->print(tiers);
+                tier = io->prompt(ask, "");
+            }
+            if (!tier.empty()) s3.storage_tier = tier;
 
             // Offered defaults are the operator's vaults.s3.* settings (the same ones a non-interactive create gets).
             const auto& remoteDefaults = config::Registry::get().vaults.s3;

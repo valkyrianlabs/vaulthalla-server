@@ -79,4 +79,13 @@ std::optional<PriceProfileTarget> resolvePriceProfileTarget(
     return target;
 }
 
+std::string unpricedReason(const provider::ProfilePtr& profile, const std::shared_ptr<vault::model::APIKey>& apiKey,
+                           const std::optional<provider::StorageTier>& tier) {
+    if (profile && tier)
+        if (const auto provider = catalogProviderId(*profile, apiKey.get());
+            provider && !catalogStorageClass(*provider, tier))
+            return "the price catalog has no price for storage tier " + tier->id + ": its cost is unknown";
+    return "S3 provider has no price-bot profile";
+}
+
 } // namespace vh::storage::s3::pricing

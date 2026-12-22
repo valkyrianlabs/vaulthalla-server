@@ -160,6 +160,8 @@ void Controller::downloadObject(const std::filesystem::path& key,
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeCtx);
 
     const CURLcode res = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
     file.close();
 
@@ -167,4 +169,16 @@ void Controller::downloadObject(const std::filesystem::path& key,
 
     if (res != CURLE_OK) throw std::runtime_error(
         fmt::format("Failed to download file from S3: CURL error {}", res));
+
+    // An error answer's body is never the object's content.
+    if (status / 100 != 2) {
+        std::string body(4096, '\0');
+        std::ifstream in(outputPath, std::ios::binary);
+        in.read(body.data(), static_cast<std::streamsize>(body.size()));
+        body.resize(static_cast<std::size_t>(in.gcount()));
+        in.close();
+        std::error_code ec;
+        std::filesystem::remove(outputPath, ec);
+        throwGetFailed(key.string(), status, body);
+    }
 }

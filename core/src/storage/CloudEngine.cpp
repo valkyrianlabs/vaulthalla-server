@@ -16,6 +16,7 @@
 #include "fs/model/Path.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/ops/file.hpp"
@@ -90,16 +91,6 @@ namespace {
         }
 
         return std::nullopt;
-    }
-
-    bool contains_case_insensitive(std::string haystack, std::string needle) {
-        std::ranges::transform(haystack, haystack.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        std::ranges::transform(needle, needle.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        return haystack.find(needle) != std::string::npos;
     }
 
     std::optional<bool> parse_encrypted_flag(std::string value) {
@@ -255,7 +246,7 @@ void CloudEngine::upload(const std::shared_ptr<File>& f, const std::vector<uint8
 
 s3::RequestOptions CloudEngine::uploadOptionsFor(const s3::provider::RequestOperation operation,
                                                  const std::shared_ptr<File>& f) const {
-    auto options = requestOptionsFor(operation);
+    auto options = requestOptionsFor(operation, objectKeyOf(*f), f->path);
     if (!opaqueLayout()) options.metadata = getMetaMapFromFile(f);
     else if (f->encryption_iv.empty() || f->encrypted_with_key_version == 0)
         // Nothing of it goes on the object (its header carries the generation), but nothing unsealed goes up either.
@@ -340,7 +331,7 @@ std::shared_ptr<File> CloudEngine::uploadBufferObject(
     file->size_bytes = plaintext.size();
     file->content_hash = std::move(contentHash);
     file->created_at = file->updated_at = std::time(nullptr);
-    file->remote_storage_class = configuredStorageClass();
+    file->remote_storage_class = writeStorageClass(file->path);
     if (opaqueLayout()) file->object_uid = crypto::id::newObjectUid();   // a new file: its own object
 
     std::vector<uint8_t> payload;
@@ -688,7 +679,7 @@ void CloudEngine::publishRemoteIndexManifest(const std::optional<std::string>& e
         ? std::optional<std::string>{}
         : std::make_optional<std::string>("*");
 
-    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject);
+    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, remote_manifest::INDEX_V1_KEY, {});
     options.metadata = {{"vh-manifest-version", std::to_string(remote_manifest::INDEX_V1_VERSION)}};
 
     try {
@@ -802,7 +793,7 @@ void CloudEngine::recordOwnUpload(const std::shared_ptr<File>& f) const {
         indexed->encryption_iv.clear();
         indexed->encrypted_with_key_version = 0;
     }
-    indexed->remote_storage_class = configuredStorageClass();
+    indexed->remote_storage_class = writeStorageClass(f->path);
     db::query::sync::RemoteObjectIndex::upsertFile(vault->id, indexed);
 }
 
@@ -895,32 +886,77 @@ void CloudEngine::applyRemoteIndexMutation(const std::vector<Action>& plan) cons
         (lastConflict.empty() ? std::string{} : ": " + lastConflict));
 }
 
-bool CloudEngine::selectedDownloadRequiresRestore(const std::shared_ptr<File>& remoteFile) const {
-    if (!remoteFile) return false;
-    if (remoteFile->requiresArchiveRestoreForBodyGet()) return true;
+std::optional<ContentArchived> CloudEngine::selectedDownloadBlocked(const std::shared_ptr<File>& remoteFile) const {
+    namespace archive = s3::archive;
+    if (!remoteFile) return std::nullopt;
+    auto status = archive::fromIndex(remoteFile->remote_storage_class, remoteFile->remote_restore_status);
+    if (status.state == archive::State::Archived) return archive::blocked(status, remoteFile->path.string());
+    // Every other class is read as it is. An object whose restore was requested, and an Intelligent-Tiering one (which
+    // AWS may have archived since the index saw it), is asked about.
+    if (status.state == archive::State::Readable && status.storage_class != "INTELLIGENT_TIERING") return std::nullopt;
 
-    if (!remoteFile->remote_storage_class) return false;
-    auto storageClass = *remoteFile->remote_storage_class;
-    std::ranges::transform(storageClass, storageClass.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
-    if (storageClass != "INTELLIGENT_TIERING")
-        return false;
+    const auto key = opaqueLayout() && remoteFile->object_uid ? vl::vaultfmt::keys::contentKey(*remoteFile->object_uid)
+                                                              : objectKeyForPath(remoteFile->path);
+    const auto head = headObjectKey(key);
+    if (!head) return ContentArchived(status.storage_class, false, "whether the object can be read is unknown (its HEAD "
+                                                                   "failed): " + remoteFile->path.string());
+    noteArchiveState(key, head->archive);
+    if (!head->archive.blocksRead()) return std::nullopt;
+    return archive::blocked(head->archive, remoteFile->path.string());
+}
 
-    const auto head = s3Provider_->getHeadObject(
-        opaqueLayout() && remoteFile->object_uid ? vl::vaultfmt::keys::contentKey(*remoteFile->object_uid)
-                                                 : objectKeyForPath(remoteFile->path));
-    if (!head) return true;
+std::optional<ContentArchived> CloudEngine::firstArchived(const std::vector<std::shared_ptr<File>>& files) const {
+    namespace archive = s3::archive;
+    using Index = db::query::sync::RemoteObjectIndex;
+    if (!vault) return std::nullopt;
 
-    if (const auto archiveStatus = header_value(*head, "x-amz-archive-status");
-        archiveStatus && !archiveStatus->empty())
-        return true;
+    std::vector<std::pair<std::string, const File*>> remote;   // by object key: held only in the bucket
+    for (const auto& file : files) {
+        std::error_code ec;
+        if (file && file->size_bytes > 0 && !fs::exists(file->backing_path, ec))
+            remote.emplace_back(objectKeyOf(*file), file.get());
+    }
+    // One query for many files, instead of one each.
+    constexpr std::size_t kLookedUpOneByOne = 64;
+    std::unordered_map<std::string, std::shared_ptr<File>> index;
+    const bool whole = remote.size() > kLookedUpOneByOne;
+    if (whole)
+        for (auto& row : Index::listFilesForVault(vault->id))
+            if (row) index.emplace(stripLeadingSlash(row->path).string(), row);
 
-    if (const auto restore = header_value(*head, "x-amz-restore");
-        restore && contains_case_insensitive(*restore, "ongoing-request=\"true\""))
-        return true;
+    const bool mayAsk = remote_access::allowsReads(remote_access::mode(vault->id));
+    for (const auto& [key, file] : remote) {
+        const auto found = whole ? index.find(key) : index.end();
+        const auto row = whole ? (found == index.end() ? nullptr : found->second) : Index::getFile(vault->id, key);
+        if (!row) continue;
+        auto status = archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
+        if (status.state == archive::State::Readable) continue;
+        if (mayAsk)
+            if (const auto head = headObjectKey(key)) {
+                status = head->archive;
+                noteArchiveState(key, status);
+            }
+        if (status.blocksRead()) return archive::blocked(status, file->path.string());
+    }
+    return std::nullopt;
+}
 
-    return false;
+void CloudEngine::noteArchiveState(const std::string& objectKey, const s3::archive::Status& status) const {
+    if (!vault) return;
+    {
+        // A read refused a moment ago is remembered for a while (hydrate): not past news about the object.
+        const auto key = stripLeadingSlash(objectKey);
+        std::scoped_lock lock(hydrateMutex_);
+        std::erase_if(hydrateFailures_, [&](const auto& item) { return stripLeadingSlash(item.second.object_key) == key; });
+    }
+    try {
+        db::query::sync::RemoteObjectIndex::setRestoreStatus(vault->id, stripLeadingSlash(objectKey).string(),
+                                                             s3::archive::indexValue(status));
+    } catch (const std::exception& e) {
+        // Only what the index says about it: the next request for the object asks the provider again.
+        log::Registry::cloud()->warn("[CloudStorageEngine] Could not record the restore state of {} in vault {}: {}",
+                                     log::path(objectKey), vault->id, e.what());
+    }
 }
 
 std::string CloudEngine::getRemoteContentHash(const fs::path& rel_path) const {
@@ -1136,17 +1172,10 @@ std::optional<CloudEngine::RemoteObjectHead> CloudEngine::headObjectKey(const st
     }
     if (const auto hash = header_value(*head, META_CONTENT_HASH); hash && !hash->empty()) out.content_hash = *hash;
 
-    if (auto storageClass = header_value(*head, "x-amz-storage-class")) {
-        std::ranges::transform(*storageClass, storageClass->begin(), [](unsigned char c) {
-            return static_cast<char>(std::toupper(c));
-        });
-        if (*storageClass == "GLACIER" || *storageClass == "DEEP_ARCHIVE") {
-            const auto restore = header_value(*head, "x-amz-restore");
-            out.requires_restore = !restore || !contains_case_insensitive(*restore, "ongoing-request=\"false\"");
-        }
-    }
-    if (const auto archiveStatus = header_value(*head, "x-amz-archive-status"); archiveStatus && !archiveStatus->empty())
-        out.requires_restore = true;
+    out.archive = s3::archive::fromHeaders(header_value(*head, "x-amz-storage-class"),
+                                           header_value(*head, "x-amz-restore"),
+                                           header_value(*head, "x-amz-archive-status"));
+    out.requires_restore = out.archive.blocksRead();
 
     return out;
 }
@@ -1328,18 +1357,67 @@ void CloudEngine::resolveS3ProviderConfiguration() {
     else if (s3->storage_tier_id && s3::provider::isProviderDefaultTierValue(*s3->storage_tier_id)) s3->storage_tier_id.reset();
 }
 
-s3::RequestOptions CloudEngine::requestOptionsFor(const s3::provider::RequestOperation operation) const {
-    if (!s3Profile_) return {};
+s3::RequestOptions CloudEngine::requestOptionsFor(const s3::provider::RequestOperation operation,
+                                                  const std::string& objectKey,
+                                                  const std::filesystem::path& vaultPath) const {
+    if (!s3Profile_ || remote_manifest::isVaulthallaManifestKey(objectKey)) return {};
 
-    const auto mutation = s3Profile_->requestMutation(operation, storageTier_);
+    const auto mutation = s3Profile_->requestMutation(operation, contentTierFor(vaultPath));
     s3::RequestOptions options;
     options.system_headers = mutation.system_headers;
     return options;
 }
 
-std::optional<std::string> CloudEngine::configuredStorageClass() const {
-    if (!storageTier_ || !storageTier_->wire_class) return std::nullopt;
-    return storageTier_->wire_class;
+std::shared_ptr<const CloudEngine::DirectoryTiers> CloudEngine::directoryTiers() const {
+    using Setting = db::query::fs::DirectoryTier;
+    const auto epoch = Setting::epoch();   // before the query: a change meanwhile makes this answer stale, not kept
+    {
+        std::scoped_lock lock(directoryTiersMutex_);
+        if (directoryTiers_ && directoryTiers_->epoch == epoch) return directoryTiers_;
+    }
+    auto loaded = std::make_shared<DirectoryTiers>();
+    loaded->epoch = epoch;
+    if (vault && s3Profile_ && db::Transactions::dbPool_ && !s3Profile_->storageTiers().empty())
+        for (const auto& row : Setting::list(vault->id)) {
+            auto resolution = s3Profile_->normalizeStorageTier(row.tier_id);
+            loaded->entries.push_back({.directory = row.path.string(), .tier = std::move(resolution.resolved),
+                                       .error = std::move(resolution.error)});
+        }
+    std::ranges::sort(loaded->entries, std::ranges::greater{}, [](const auto& e) { return e.directory.size(); });
+    std::scoped_lock lock(directoryTiersMutex_);
+    directoryTiers_ = loaded;
+    return loaded;
+}
+
+CloudEngine::ContentTier CloudEngine::contentTierAt(const std::filesystem::path& vaultPath) const {
+    auto path = vaultPath.string();
+    if (!path.starts_with('/')) path.insert(path.begin(), '/');
+    const auto settings = directoryTiers();
+    for (const auto& [directory, tier, error] : settings->entries) {
+        if (directory != "/" && path != directory && !path.starts_with(directory + "/")) continue;
+        if (!tier)
+            throw std::runtime_error("the storage tier set for " + directory + " can't be used (vh fs tier): " + error);
+        return {.tier = tier, .directory = directory};
+    }
+    return {.tier = storageTier_, .directory = std::nullopt};
+}
+
+std::optional<s3::provider::StorageTier> CloudEngine::contentTierFor(const std::filesystem::path& vaultPath) const {
+    return contentTierAt(vaultPath).tier;
+}
+
+std::vector<s3::provider::StorageTier> CloudEngine::directoryTierChoices() const {
+    std::vector<s3::provider::StorageTier> out;
+    for (const auto& entry : directoryTiers()->entries) {
+        if (!entry.tier || (storageTier_ && storageTier_->id == entry.tier->id)) continue;
+        if (std::ranges::none_of(out, [&](const auto& t) { return t.id == entry.tier->id; })) out.push_back(*entry.tier);
+    }
+    return out;
+}
+
+std::optional<std::string> CloudEngine::writeStorageClass(const std::filesystem::path& vaultPath) const {
+    const auto tier = contentTierFor(vaultPath);
+    return tier ? tier->wire_class : std::nullopt;
 }
 
 std::shared_ptr<RemotePolicy> CloudEngine::remote_policy() const {
@@ -1374,6 +1452,10 @@ void CloudEngine::setS3ControllerForTesting(std::shared_ptr<s3::Controller> s3Pr
 void CloudEngine::setS3ProviderProfileForTesting(s3::provider::ProfilePtr profile) {
     s3Profile_ = std::move(profile);
     storageTier_.reset();
+    {
+        std::scoped_lock lock(directoryTiersMutex_);
+        directoryTiers_.reset();   // resolved by the previous profile
+    }
 
     const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(vault);
     if (!s3 || !s3Profile_) return;

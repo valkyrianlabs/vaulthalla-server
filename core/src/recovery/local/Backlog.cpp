@@ -134,7 +134,7 @@ void recordReplayed(const storage::CloudEngine& engine, const rq::GenerationRow&
         f->updated_at = g.source_updated_at.value_or(g.created_at);
         if (!etag.empty()) f->remote_etag = etag;
         if (versionId && !versionId->empty() && *versionId != "null") f->remote_version_id = versionId;
-        f->remote_storage_class = engine.writeStorageClass();
+        f->remote_storage_class = engine.writeStorageClass(g.path);
         const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine.vault);
         if (s3 && s3->encrypt_upstream && g.encryption_iv && g.key_version) {
             f->remote_encrypted = true;

@@ -99,6 +99,15 @@ model::preview::Response errorFor(const request& req, const std::exception& e) {
         res.keep_alive(req.keep_alive());
         return res;
     }
+    // An archived object stays unreadable until its restore has finished (hours): no Retry-After, and a status a client
+    // doesn't retry by itself.
+    // The answer names no path: a share's visitor doesn't know the vault's folders.
+    if (const auto* archived = dynamic_cast<const storage::ContentArchived*>(&e))
+        return jsonError(req, status::conflict, "content_archived",
+                         "This file is archived in the cloud" +
+                             (archived->storageClass().empty() ? std::string{} : " (" + archived->storageClass() + ")") +
+                             (archived->restoring() ? ": its restore has not finished yet, try again later"
+                                                    : ": it must be restored before it can be read"));
     if (dynamic_cast<const storage::ContentUnavailable*>(&e)) {
         // A mirror's file that has not arrived from its core (design/peers/mirror.md "Contents") says why.
         const auto mirrorCode = ::vh::mirror::contents::reasonCodeIn(e.what());

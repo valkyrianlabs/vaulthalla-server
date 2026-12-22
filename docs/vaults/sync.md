@@ -196,7 +196,10 @@ When a prior index exists, reconcile prints a rough estimate of one LIST request
 
 ## Archive-Tier Objects
 
-Archive-tier objects can be indexed without body download. If the provider requires restore before download, Vaulthalla skips planned body downloads and reports the skip in sync or dry-run output. Restore the object with the provider first, then run sync again.
+Files whose only copy is in an archive storage class (AWS `GLACIER` or `DEEP_ARCHIVE`) are listed but not downloaded.
+Sync and dry-run output count them as skipped, and the rest of the pass goes on. Request a restore with
+[`vh fs restore`](/cli/fs#vh-fs-restore). Once the provider has finished, a file is fetched when someone reads it; one
+that this server has never downloaded also comes with the next pass if the vault's strategy wants it here. See [Archive tiers](/vaults/s3-r2-vaults#archive-tiers).
 
 ## Budget Stalls
 
@@ -207,5 +210,5 @@ When a request or downloaded-byte budget is exceeded, the sync event is marked `
 | --- | --- | --- |
 | Sync event is `stalled` with a budget-related reason | A request or downloaded-byte budget was exceeded. | Run `vh vault sync info <vault>` and `vh vault sync dry-run <vault>`, then raise the narrow exhausted budget field rather than switching to unlimited. See [Request Budgets](/cost-control/request-budgets). |
 | Sync stalls on a stale remote index | The local index is older than `max_remote_index_age` and the manifest can't be refreshed. | Check `vh vault sync info <vault>` and fix why the manifest can't be refreshed (bucket reachable, credential valid), or raise `--max-remote-index-age`. |
-| Planned body downloads are skipped | The objects are in an archive storage class. | Restore the objects with the provider, then sync again ([Archive-Tier Objects](#archive-tier-objects)). |
+| Planned body downloads are skipped | The objects are in an archive storage class. | Request a restore with `vh fs restore`, then sync again once it has finished ([Archive-Tier Objects](#archive-tier-objects)). |
 

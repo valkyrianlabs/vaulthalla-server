@@ -155,8 +155,8 @@ public:
     static bool isRemoteBacked(const ResolvedBucket& bucket);
     // Reads a vault file's body through Engine::openPlaintextReader: its local ciphertext copy when there is one
     // (a cloud vault's local copy costs no upstream GET), a remote-only file per preview.media.remote (hydrate by
-    // default). A range reads only its own bytes; the whole object is read authenticated. ContentUnavailable maps
-    // to 503 ServiceUnavailable.
+    // default). A range reads only its own bytes; the whole object is read authenticated. ContentArchived maps to
+    // 403 InvalidObjectState, any other ContentUnavailable to 503 ServiceUnavailable.
     static FileObjectBody readFileObject(const std::shared_ptr<storage::Engine>& engine,
                                          const std::shared_ptr<fs::model::File>& file,
                                          const std::string& key,

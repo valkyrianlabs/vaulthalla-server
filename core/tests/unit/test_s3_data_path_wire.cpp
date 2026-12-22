@@ -482,6 +482,34 @@ TEST_F(S3DataPathWire, ARolesAnywhereKeyWithoutASessionSendsNothing) {
     EXPECT_TRUE(server.take().empty());
 }
 
+// S3 answers a bad signature with the request it computed, session token included. No download error may carry it on.
+TEST(S3DownloadErrors, NeverCarryTheSessionTokenS3Echoes) {
+    using namespace s3wire;
+    using vh::test::aws_sessions::Fake;
+    const Fake aws;
+    CaptureServer refusing([](const Captured& r) {
+        const auto body = "<Error><Code>SignatureDoesNotMatch</Code><CanonicalRequest>GET\nx-amz-security-token:" +
+                          r.header("x-amz-security-token").value_or("") + "\n</CanonicalRequest></Error>";
+        return httpResponse(403, "Forbidden", body);
+    });
+    const s3::Controller roles{
+        vh::test::aws_sessions::rolesAnywhereKey("http://127.0.0.1:" + std::to_string(refusing.port())), "vh-wire-bucket"};
+    const auto errorOf = [](const auto& download) {
+        try {
+            download();
+        } catch (const std::exception& e) {
+            return std::string(e.what());
+        }
+        return std::string("no error");
+    };
+    std::vector<uint8_t> out;
+    for (const auto& what : {errorOf([&] { roles.downloadToBuffer("a.txt", out); }),
+                             errorOf([&] { (void)roles.streamObject("a.txt", {}, [](auto) {}); })}) {
+        EXPECT_NE(what.find("SignatureDoesNotMatch"), std::string::npos) << what;
+        EXPECT_EQ(what.find(Fake::token(1)), std::string::npos) << what;
+    }
+}
+
 // Header values are signed the way S3 reads them: trimmed, inner whitespace collapsed (SigV4). The old signer signed
 // them verbatim, so a value like this one never verified; no data-path caller sends one (test_sigv4_goldens.cpp,
 // legacySignerDeviations), and the request still goes out with the value as the caller wrote it.

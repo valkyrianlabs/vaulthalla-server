@@ -3,6 +3,7 @@
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "storage/s3/Archive.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "db/encoding/has.hpp"
 
@@ -41,19 +42,8 @@ bool File::operator==(const File& other) const {
 }
 
 bool File::requiresArchiveRestoreForBodyGet() const {
-    if (!remote_storage_class) return false;
-
-    std::string storageClass = *remote_storage_class;
-    std::ranges::transform(storageClass, storageClass.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
-
-    if (storageClass == "GLACIER" || storageClass == "DEEP_ARCHIVE") return true;
-
-    if (storageClass == "INTELLIGENT_TIERING" && remote_restore_status && !remote_restore_status->empty())
-        return true;
-
-    return false;
+    return storage::s3::archive::fromIndex(remote_storage_class, remote_restore_status).state ==
+           storage::s3::archive::State::Archived;
 }
 
 void vh::fs::model::to_json(nlohmann::json& j, const File& f) {

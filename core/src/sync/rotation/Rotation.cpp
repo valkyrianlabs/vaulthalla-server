@@ -6,6 +6,7 @@
 #include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
 #include "vault/Content.hpp"
 
@@ -361,6 +362,7 @@ void BatchResult::merge(const BatchResult& other) {
     skipped += other.skipped;
     deferred += other.deferred;
     conflicts += other.conflicts;
+    archived += other.archived;
     failures.insert(failures.end(), other.failures.begin(), other.failures.end());
     aborted = aborted || other.aborted;
 }
@@ -399,6 +401,11 @@ BatchResult rotateRange(const std::vector<FileSP>& files, const std::size_t begi
             log::Registry::sync()->warn("[KeyRotation] S3 request budget exhausted at {}: {}", log::file(file->id, file->path),
                                         e.what());
             break;
+        } catch (const storage::ContentArchived& e) {
+            // Its only copy can't be read until someone restores it: not a failure, and one summary line per pass
+            // (Local::handleVaultKeyRotation) instead of an error per file.
+            ++result.archived;
+            log::Registry::sync()->debug("[KeyRotation] {} waits: {}", log::file(file->id, file->path), e.what());
         } catch (const std::exception& e) {
             result.failures.push_back({file->path, e.what()});
             log::Registry::sync()->error("[KeyRotation] Failed to rotate {}: {}", log::file(file->id, file->path), e.what());

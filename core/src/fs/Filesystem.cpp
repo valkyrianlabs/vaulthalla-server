@@ -9,6 +9,7 @@
 #include "fs/model/Symlink.hpp"
 #include "fs/model/Path.hpp"
 #include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Symlink.hpp"
 #include "config/Registry.hpp"
@@ -1661,6 +1662,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
         });
 
         // Committed: nothing below may undo it.
+        if (entry->isDirectory()) db::query::fs::DirectoryTier::changed();   // (a replaced folder is one, too)
         journal.moved.clear();
         journal.created.clear();
         if (keptReplaced) keptReplaced->committed();

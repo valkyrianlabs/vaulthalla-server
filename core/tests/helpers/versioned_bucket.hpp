@@ -42,6 +42,9 @@
 //   md5Etags                       ETags are real S3 MD5s (single PUT: MD5 of the body; multipart: MD5 of the parts'
 //                                  binary MD5s + "-<parts>"), as AWS without SSE-KMS and R2 send them. Off: FNV ETags
 //                                  that are not MD5s (like SSE-KMS), so a reader must not take them for proof.
+//   archive classes (GLACIER, DEEP_ARCHIVE)   a GET answers 403 InvalidObjectState and a copy of the version 403
+//                                  ObjectNotInActiveTierError until restoreObject was asked and finishRestore(key) ran;
+//                                  a HEAD reports it in x-amz-restore. A write makes a new version, archived again.
 //   lockVersion / setLegalHold     Object Lock on one version: HEAD ?versionId= reports it, DELETE ?versionId= (and an
 //                                  unversioned DELETE of the key) is refused with 403 AccessDenied until the retain-until
 //                                  date (bucket clock) passes or the hold is released. Governance bypass doesn't exist.
@@ -63,6 +66,7 @@
 // lastPutOutcome(): every PUT path (incl. copy and multipart complete) records {etag, version_id} like the real one
 // (version_id absent while Unversioned, "null" while Suspended).
 
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/curl/Http.hpp"
 #include "vault/model/APIKey.hpp"
@@ -103,6 +107,7 @@ inline std::shared_ptr<vault::model::APIKey> versionedBucketKey() {
 class VersionedBucket : public storage::s3::Controller {
 public:
     using RequestOptions = storage::s3::RequestOptions;
+    using RestoreOptions = storage::s3::RestoreOptions;
     // The metadata-map overloads stay the base's: they funnel into the RequestOptions overrides below.
     using Controller::initiateMultipartUpload;
     using Controller::uploadBufferWithMetadataConditional;
@@ -120,9 +125,13 @@ public:
         std::optional<std::string> lock_mode;                  // GOVERNANCE | COMPLIANCE (Object Lock)
         std::optional<std::time_t> retain_until;
         bool legal_hold{};
+        enum class Restore { None, Ongoing, Done } restore{Restore::None};   // of a version in an archive class
         uint64_t started{};   // when its upload started (the bucket's request sequence); Order::Start sorts by it
 
         [[nodiscard]] uint64_t size() const { return reported_size.value_or(body.size()); }
+        [[nodiscard]] bool archived() const {
+            return storage::s3::archive::isArchiveClass(storage_class) && restore != Restore::Done;
+        }
     };
 
     enum class Op { Any, List, Head, Get, Put, Copy, Delete };
@@ -406,6 +415,44 @@ public:
         counters_ = {};
     }
 
+    // The restore requested of a key's current version is done: it can be read.
+    void finishRestore(const std::string& key) {
+        std::scoped_lock lock(mutex_);
+        const auto* v = latestLocked(key);
+        auto* mine = v ? findMutableLocked(key, v->version_id) : nullptr;
+        if (!mine || mine->restore != Version::Restore::Ongoing) throw std::logic_error("no restore of " + key);
+        mine->restore = Version::Restore::Done;
+    }
+
+    struct Restore {
+        std::string key;
+        RestoreOptions options;
+    };
+    // Every restoreObject call that reached the bucket.
+    [[nodiscard]] std::vector<Restore> restores() const {
+        std::scoped_lock lock(mutex_);
+        return restores_;
+    }
+
+    storage::s3::RestoreAnswer restoreObject(const std::string& key, const RestoreOptions& options) const override {
+        audit(Op::Put, storage::s3::RequestOp::Restore, key);
+        recordRequest(RequestKind::Put);
+        std::scoped_lock lock(mutex_);
+        failIfInjectedLocked(Op::Put);
+        restores_.push_back({key, options});
+        const auto* latest = latestLocked(key);
+        if (!latest || latest->delete_marker) throw storage::s3::ObjectNotFound("no such key: " + key);
+        auto* v = findMutableLocked(key, latest->version_id);
+        if (!storage::s3::archive::isArchiveClass(v->storage_class)) return storage::s3::RestoreAnswer::NotArchived;
+        switch (v->restore) {
+        case Version::Restore::Done: return storage::s3::RestoreAnswer::Extended;
+        case Version::Restore::Ongoing: return storage::s3::RestoreAnswer::InProgress;
+        case Version::Restore::None: break;
+        }
+        v->restore = Version::Restore::Ongoing;
+        return storage::s3::RestoreAnswer::Requested;
+    }
+
     [[nodiscard]] unsigned puts() const { return static_cast<unsigned>(counters().put); }
 
     // ---- request audit (spec 01 §8, OpaqueRequestAudit) -------------------------------------------------------------
@@ -528,6 +575,7 @@ public:
             ++counters_.get;
             const auto* v = latestLocked(key.string());
             if (!v || v->delete_marker) throw storage::s3::ObjectNotFound("no such key: " + key.string());
+            if (v->archived()) throw storage::s3::archive::refused(*v->storage_class, key.string());
             body = v->body;
         }
         recordRequest(RequestKind::DownloadBytes, body.size());
@@ -580,6 +628,9 @@ public:
         };
         if (mode_ != Versioning::Unversioned) headers["x-amz-version-id"] = v->version_id;
         if (v->storage_class) headers["x-amz-storage-class"] = *v->storage_class;
+        if (v->restore == Version::Restore::Ongoing) headers["x-amz-restore"] = "ongoing-request=\"true\"";
+        if (v->restore == Version::Restore::Done)
+            headers["x-amz-restore"] = "ongoing-request=\"false\", expiry-date=\"Fri, 02 Jan 2027 00:00:00 GMT\"";
         for (const auto& [name, value] : v->meta) headers["x-amz-meta-" + name] = value;
         return headers;
     }
@@ -786,21 +837,37 @@ public:
             throw std::runtime_error("S3 copy failed (HTTP 400 InvalidRequest): the source is a delete marker");
         if (ifSourceMatchEtag && *ifSourceMatchEtag != src->etag)
             throw storage::s3::ConditionalRequestFailed("S3 copy source no longer matches " + *ifSourceMatchEtag);
+        if (src->archived()) throw storage::s3::archive::refused(*src->storage_class, sourceKey);
         const auto storageClass = storageClassOf(options);
+        const bool named = std::ranges::any_of(options.system_headers, [](const auto& h) {
+            return h.first == "x-amz-storage-class";   // STANDARD too, which storageClassOf gives as none
+        });
         const auto* latest = latestLocked(destKey);
-        if (sourceKey == destKey && latest == src && (!storageClass || storageClass == src->storage_class))
+        if (sourceKey == destKey && latest == src && (!named || storageClass == src->storage_class))
             throw std::runtime_error("S3 copy failed (HTTP 400 InvalidRequest): copying an object to itself without "
                                      "changing its metadata, storage class or encryption");
         Version v;
         v.body = src->body;
         v.etag = src->etag;
         v.meta = src->meta;
-        v.storage_class = storageClass ? storageClass : src->storage_class;
+        v.storage_class = named ? storageClass : src->storage_class;
         v.reported_size = src->reported_size;
         const auto& written = writeLocked(destKey, std::move(v));
         storage::s3::CopyResult result{.etag = written.etag, .version_id = outcomeIdLocked(written)};
         recordPutOutcomeForTesting({.etag = result.etag, .version_id = result.version_id});
         return result;
+    }
+
+    storage::s3::CopyResult rewriteObject(const std::string& key, const uint64_t size, const RequestOptions& options,
+                                          const std::string& ifMatchEtag) const override {
+        std::string current;
+        {
+            std::scoped_lock lock(mutex_);
+            const auto* latest = latestLocked(key);
+            if (!latest || latest->delete_marker) throw storage::s3::ObjectNotFound("NoSuchKey " + key);
+            current = latest->version_id;
+        }
+        return copyObjectVersion(key, current, key, size, options, ifMatchEtag);
     }
 
     void setObjectContentHash(const std::filesystem::path& key, const std::string& hash,
@@ -862,6 +929,9 @@ protected:
             if (const auto it = extraHeaders.find("if-match");
                 it != extraHeaders.end() && it->second != v->etag && !ignoreGetIfMatch.load())
                 return deliver(412, "<Error><Code>PreconditionFailed</Code></Error>", onBody);
+            if (v->archived())
+                return deliver(403, "<Error><Code>InvalidObjectState</Code><StorageClass>" + *v->storage_class +
+                                    "</StorageClass></Error>", onBody);
             etag = v->etag;
             bytes = v->body;
             if (const auto it = extraHeaders.find("range"); it != extraHeaders.end()) {
@@ -1171,7 +1241,9 @@ private:
         ++counters_.copy;
         const auto* latest = latestLocked(key);
         if (!latest || latest->delete_marker) throw storage::s3::ObjectNotFound("no such key: " + key);
+        if (latest->archived()) throw storage::s3::archive::refused(*latest->storage_class, key);
         Version v = *latest;
+        v.restore = Version::Restore::None;
         for (const auto& [name, value] : meta) v.meta[name] = value;
         if (const auto storageClass = storageClassOf(options)) v.storage_class = storageClass;
         writeLocked(key, std::move(v));
@@ -1227,6 +1299,7 @@ private:
     mutable uint64_t versionSeq_{0};
     mutable uint64_t uploadSeq_{0};
     mutable std::vector<Request> requests_;
+    mutable std::vector<Restore> restores_;
 };
 
 }

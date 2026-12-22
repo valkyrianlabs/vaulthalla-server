@@ -258,6 +258,9 @@ void Cloud::reportScopedFinish() noexcept {
 std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
     const auto self = std::static_pointer_cast<Cloud>(shared_from_this());
     auto plan = Planner::build(self, cloudEngine()->remote_policy(), planningNotes);
+    if (planningNotes && planningNotes->archive_tier_downloads_skipped)
+        log::Registry::sync()->info("[CloudSync] Vault {}: {} archived object(s) not downloaded: each needs a restore "
+                                    "first (vh fs restore)", vaultId(), planningNotes->archive_tier_downloads_skipped);
     flushConflictState();
     return plan;
 }

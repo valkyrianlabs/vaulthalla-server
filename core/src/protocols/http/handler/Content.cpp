@@ -6,12 +6,14 @@
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace vh::protocols::http::handler {
 
@@ -32,6 +34,13 @@ namespace {
     // The walk authorizes every entry and fixes names and sizes; no file byte is read until the body is pulled.
     // HEAD stops here, with the exact length (STORE + known plaintext sizes) and the same refusals as GET.
     auto members = archive::plan(caller, target);
+    // An archived file would break the ZIP off in the middle: refuse before the first byte.
+    if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(target.engine)) {
+        std::vector<std::shared_ptr<fs::model::File>> files;
+        for (const auto& member : members)
+            if (member.file) files.push_back(member.file);
+        if (const auto archived = cloud->firstArchived(files)) throw *archived;
+    }
 
     model::preview::StreamResponse res;
     res.version(req.version());
@@ -78,6 +87,10 @@ namespace {
     addOriginalBytesHardening(spec);
 
     const auto engine = resolved.engine;
+    // A HEAD opens no reader, and the console asks with one before it starts a download: same refusal as the GET.
+    if (req.method() == verb::head)
+        if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine))
+            if (const auto archived = cloud->firstArchived({file})) throw *archived;
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
@@ -105,6 +118,9 @@ namespace {
 
 constexpr std::string_view kLinkUnavailable =
     "This download link isn't available. It may have expired or been revoked; ask the person who sent it for a new one.\n";
+constexpr std::string_view kLinkArchived =
+    "This file is archived in cloud storage and can't be downloaded right now. Ask the person who sent it to restore it; "
+    "the same link works once that has finished, which can take up to two days.\n";
 
 }
 
@@ -151,6 +167,9 @@ model::preview::Response directLink(request&& req) {
         return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const access::NotFound&) {
         return plainText(req, status::not_found, kLinkUnavailable);
+    } catch (const storage::ContentArchived& e) {
+        log::Registry::http()->info("[DirectLink] {}", e.what());
+        return plainText(req, status::conflict, kLinkArchived);
     } catch (const std::exception& e) {
         return errorFor(req, e);
     }

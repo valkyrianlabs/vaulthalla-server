@@ -36,4 +36,37 @@ bool isProviderDefaultTierValue(const std::string& value) {
            normalized == "default" || normalized == "provider_default";
 }
 
+std::vector<std::string> tierConditions(const StorageTier& tier) {
+    const auto kib = [](const std::uint64_t bytes) { return std::to_string(bytes / 1024) + " KB"; };
+    std::vector<std::string> out;
+    if (!tier.immediate_read) {
+        out.push_back("Files stored only in the bucket can't be read until you request a restore (vh fs restore), which "
+                      "takes " + tier.standard_retrieval + " (standard) or " + tier.bulk_retrieval +
+                      " (bulk) and is billed by the provider.");
+    } else if (tier.retrieval_fee_possible) {
+        out.push_back("Files are read at once; the provider bills a retrieval fee for every GB read.");
+    }
+    if (tier.minimum_storage_duration_days)
+        out.push_back("Minimum storage duration: " + std::to_string(*tier.minimum_storage_duration_days) +
+                      " days. A file deleted or replaced sooner is billed for the rest.");
+    if (tier.minimum_billable_object_size_bytes)
+        out.push_back("Files smaller than " + kib(*tier.minimum_billable_object_size_bytes) + " are billed as " +
+                      kib(*tier.minimum_billable_object_size_bytes) + ".");
+    if (tier.billed_overhead_bytes)
+        out.push_back("Every file is billed for " + kib(*tier.billed_overhead_bytes) +
+                      " more than its size: best for large files.");
+    if (!tier.note.empty()) out.push_back(tier.note);
+    return out;
+}
+
+std::string describeTiers(const std::vector<StorageTier>& tiers) {
+    std::string out;
+    for (const auto& tier : tiers) {
+        if (!tier.selectable) continue;
+        out += tier.id + ": " + tier.display_name + "\n";
+        for (const auto& line : tierConditions(tier)) out += "  " + line + "\n";
+    }
+    return out;
+}
+
 } // namespace vh::storage::s3::provider

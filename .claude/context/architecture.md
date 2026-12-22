@@ -2613,6 +2613,36 @@ stage "Copy And Delete")
   `roles` permissions are deliberately still globals-only: group role assignment has no guardrails yet, so a
   group-held role must not let its members hand out roles. Lists/summary include only vaults the actor can resolve in; deleted vaults are excluded.
 
+**Storage tiers and archived objects** (`storage/s3/provider/StorageTier.*`, `provider/Aws.cpp`, `storage/s3/Archive.*`,
+`storage/s3/restore.cpp`, `ops/FsRestore.*`; `S3Archive*` DB-free, `ArchiveTiersTest`)
+- **One seam decides a file's tier:** `CloudEngine::contentTierFor(vaultPath)` (the nearest directory at or above
+  the path with a row in `directory_storage_tier`, migration 202, else the vault's `storage_tier_id`). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
+  write passes the file's vault path: sync and backlog uploads (single and multipart), buffer uploads, provider-copy
+  restores, layout migration. Attach has no cloud engine yet and uses the tier it was asked for. A new write site must
+  do the same; never read `storageTier_` for a write. Price estimates: `pricing::priceSubjectOf` (the vault's tier, plus the directories'
+  as `write_tiers`: a plan that writes is priced at the dearest, and has no price when one of them has none).
+- **Tiers by directory** (`ops/FsTier.*`, `vh fs tier`; `DirectoryTiersTest`): rows are by directory id, so rename and move
+  keep them and deletion cascades. Each cloud engine caches its vault's rows until `DirectoryTier::epoch()` moves: whatever
+  commits a directory's rename, move or deletion (`Filesystem::rename`, `Directory::delete*`, the mirror's Applier) or a
+  setting calls `DirectoryTier::changed()` after the commit; a new such path must too. set and clear need what the vault's
+  own tier needs (admin vault Edit); audited `fs.tier.*`. `apply` is `CloudEngine::rewriteForTier` (`CopyObject` onto itself,
+  If-Match, no version id, always naming a class) under the pass lease, the request budget and a price reservation. Not
+  carried by attach, recover, join or mirror; detach deletes the rows.
+- **The vault's own objects never carry a class.** `requestOptionsFor` returns none for `.vaulthalla/` keys, and
+  `Controller::enforceRequestPolicy` throws `BookkeepingClassRefused` for any write of one that names a class, under every
+  layout: a manifest in DEEP_ARCHIVE is a vault nobody can open.
+- **Archived reads are one typed error:** `ContentArchived` (a `ContentUnavailable`), thrown by the controller for 403
+  `InvalidObjectState`/`ObjectNotInActiveTierError` and by readers after a HEAD (path_v0). Readers believe the provider,
+  not the index: only the planner, folder ZIPs (`firstArchived`) and rotation use the index row (`archive::fromIndex` over
+  `storage_class` + `restore_status`) to avoid a request, and ask with one HEAD once a restore is known to be under way.
+  Surfaces: HTTP 409 `content_archived` (no path, no Retry-After), gateway 403 `InvalidObjectState`, FUSE ENODATA.
+- **Nothing requests a restore but `ops::fs::restore`** (`vh fs restore --yes`): Read and Lookup per file, sync Trigger to
+  send, at most 1,000 per call, audited `fs.restore`. Without `send` it reports only.
+- An archive tier can't be sampled by reading back: attach and layout migration prove their uploads by the MD5 ETag
+  (`canReadBack`).
+- The price catalog knows `standard` and `standard_ia` for AWS; other tiers are unpriced (`pricing::unpricedReason`), which
+  an Enforce budget refuses like any missing price.
+
 **Operator email** (`email/`, `notifications/`, `085_operator_notifications.sql`, `vh email …`)
 - Provider secrets are encrypted in `internal_secrets` and entered by hidden prompt. They never go in `.env` or files, and are never logged or rendered.
   Secret reveal was deliberately removed (`a7cc2f4b`).

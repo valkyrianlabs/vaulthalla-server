@@ -404,6 +404,9 @@ struct Ctx {
         options.system_headers = profile->requestMutation(op, tier).system_headers;
         return options;
     }
+
+    // An archive tier's objects can't be read back until a paid restore.
+    [[nodiscard]] bool canReadBack() const { return !tier || tier->immediate_read; }
 };
 
 std::filesystem::path backingOf(const storage::Engine& engine, const fs::model::File& file) {
@@ -790,12 +793,13 @@ Estimate estimateOf(const Ctx& ctx, const std::vector<Item>& items, const unsign
         e.put_requests += putRequestsFor(it.size.value_or(0));
         e.upload_bytes += it.size.value_or(0);
     }
-    e.sample = sampleSize(total, sampleMin);
+    e.sample = ctx.canReadBack() ? sampleSize(total, sampleMin) : 0;
     std::ranges::sort(sizes, std::greater<>());
     for (uint64_t i = 0; i < e.sample && i < sizes.size(); ++i) e.download_bytes += sizes[i];
     e.get_requests = e.sample + e.envelopes + 4;   // the sample, each envelope's inspection, the manifest's load
-    e.readback_worst_case_gets = total;
-    for (const auto s : sizes) e.readback_worst_case_bytes += s;
+    if (ctx.canReadBack()) e.readback_worst_case_gets = total;
+    for (const auto s : sizes)
+        if (ctx.canReadBack()) e.readback_worst_case_bytes += s;
     e.metadata_puts = e.envelopes + 3 + total / 8192;   // envelopes, layout hint, root, segments
     return e;
 }
@@ -813,6 +817,11 @@ uint64_t bytesDone(const std::vector<Item>& items) {
 void readBack(Ctx& ctx, const Item& it) {
     const auto uid = keys::uidOfContentKey(it.object_key);
     if (!uid || !it.generation || !it.key_version) throw std::logic_error("nothing to read back");
+    if (!ctx.canReadBack())
+        throw RunFailed(fmt::format("the bucket's ETags are not MD5s (SSE-KMS?), so every upload has to be read back, and "
+                                    "objects in storage tier {} can't be read without a restore. Abort this attach, "
+                                    "attach with a tier that is read immediately and then change the vault's tier "
+                                    "(vh vault update --storage-tier)", ctx.tier->id));
     TempPath tmp(ctx.tmpDir);
     {
         const FdGuard fd(::open(tmp.path().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
@@ -912,7 +921,9 @@ void sendContent(Ctx& ctx, Item& it) {
 void uploadPending(Ctx& ctx) {
     auto items = Q::items(ctx.vaultId);
     for (auto& it : items) {
-        if (it.kind != ItemKind::Content || it.state != ItemState::Pending) continue;
+        // Sent but never proven (an interrupted run) in a tier that can't be read back: sent again, not read.
+        const bool resend = it.state == ItemState::Sent && !ctx.canReadBack();
+        if (it.kind != ItemKind::Content || (it.state != ItemState::Pending && !resend)) continue;
         ctx.checkpoint();
         try {
             sendContent(ctx, it);
@@ -951,6 +962,8 @@ void verifySample(Ctx& ctx, const unsigned int minimum) {
             readBack(ctx, it);
         } catch (const Interrupted&) {
             throw;
+        } catch (const RunFailed&) {
+            throw;   // nothing was read: the item is as it was
         } catch (const std::exception& e) {
             it.state = ItemState::Failed;
             it.error = std::string("read-back: ") + e.what();
@@ -964,7 +977,12 @@ void verifySample(Ctx& ctx, const unsigned int minimum) {
     };
     for (auto& it : unproven) check(it);   // sent, never proven (an interrupted run)
     // Without MD5 ETags no PUT was proven by its ETag: every object was read back when it was sent. The sample is
-    // read on top of that, always.
+    // read on top of that, unless the tier is an archive one: those objects stand on their MD5s.
+    if (!ctx.canReadBack()) {
+        log::Registry::cloud()->info("[RemoteAttach] Vault {}: {} object(s) verified by checksum only; storage tier {} "
+                                     "can't be read back", ctx.vaultId, proven.size(), ctx.tier->id);
+        return;
+    }
     const auto n = sampleSize(proven.size(), minimum);
     std::vector<std::size_t> order(proven.size());
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;

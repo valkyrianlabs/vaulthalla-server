@@ -39,6 +39,8 @@ public:
     static std::vector<FilePtr> listFilesForVault(uint32_t vaultId);
     // One indexed object by vault path or key (leading slashes ignored), or nullptr.
     static FilePtr getFile(uint32_t vaultId, const std::filesystem::path& key);
+    // An archived object's restore state (s3::archive::indexValue), on the row as it is; no row is not an error.
+    static void setRestoreStatus(uint32_t vaultId, const std::string& objectKey, const std::optional<std::string>& status);
     static void replaceFromListObjects(uint32_t vaultId, const std::vector<FilePtr>& files);
     static void replaceFromManifest(uint32_t vaultId, const std::vector<FilePtr>& files);
     static void replace(uint32_t vaultId, const std::vector<FilePtr>& files, const std::string& source);

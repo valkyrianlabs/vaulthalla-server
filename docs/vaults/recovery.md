@@ -301,7 +301,8 @@ the plan warns that it may miss versions. Local vaults restore a snapshot or a l
   someone reads it.
 - A provider version over 5 GiB, or sealed under an older key, is restored by transfer: downloaded, verified,
   re-encrypted under the current key and uploaded once, under the vault's price and request budgets.
-- Versions in GLACIER or DEEP_ARCHIVE storage classes are unavailable: they need a provider-side restore first.
+- Versions in the GLACIER or DEEP_ARCHIVE storage classes are unavailable. `vh fs restore` restores a file's current
+  version only: restore and copy an earlier one with the provider's own tools.
 - A provider restore waits for the vault's sync pass. If one is running, the item fails with "a sync pass is running";
   run the restore again shortly.
 

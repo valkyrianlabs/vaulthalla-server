@@ -150,7 +150,10 @@ static const auto s3BucketOpt = Optional::Single("s3_bucket", "Name of the S3 bu
                                    .withGen("name", contract::gen::pattern("vh-test-{a}{a}{a}{9}{9}"));
 static const auto s3StorageTierOpt = Optional::ManyToOne(
     "s3_storage_tier",
-    "Provider-local S3 storage tier for new uploads; use 'none' or 'default' to clear.",
+    "Storage tier for files uploaded from now on ('none' or 'default' clears it). AWS S3: standard, standard_ia, "
+    "onezone_ia, intelligent_tiering, glacier_ir, glacier, deep_archive. Files in glacier and deep_archive can't be read "
+    "from the bucket until a paid restore (vh fs restore) that takes hours, and are billed for at least 90 and 180 days. "
+    "Cloudflare R2: standard, infrequent_access.",
     {"storage-tier", "storage-class"},
     "tier");
 
@@ -262,7 +265,9 @@ static std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& p
         {"vh vault create archive --s3 --api-key aws-admin --bucket legacy-photos --bucket-mode adopt",
          "Adopt an existing bucket (shows the admission report and asks)."},
         {"vh vault create archive-ready --s3 --api-key aws-prod --bucket vaulthalla --storage-tier standard_ia",
-         "Create an AWS S3 vault using the provider-local Standard-IA tier for new uploads."}
+         "Create an AWS S3 vault using the provider-local Standard-IA tier for new uploads."},
+        {"vh vault create tapes --s3 --api-key aws-prod --bucket vh-tapes --storage-tier deep_archive",
+         "Create a vault for large files that are rarely read: they need a paid restore before they can be read."}
     };
     return cmd;
 }

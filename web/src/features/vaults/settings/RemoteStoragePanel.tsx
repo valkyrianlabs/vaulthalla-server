@@ -17,7 +17,7 @@ import { InlineError } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
 import { notify } from '@/components/ui/Toast'
 import { useCredentials, VAULT_EDIT } from '@/features/vaults/hooks'
-import { storageTierOptions } from '@/features/vaults/fields'
+import { storageTierHint, storageTierOptions } from '@/features/vaults/fields'
 import type { VaultDetail } from '@/features/vaults/model'
 import {
   accessNotice,
@@ -345,7 +345,7 @@ const AttachForm = ({ vault }: { vault: VaultDetail }) => {
         <Field label="Bucket" htmlFor={`${ids}-bucket`} required hint="An empty bucket.">
           <Input id={`${ids}-bucket`} className="font-mono" spellCheck={false} value={bucket} onChange={e => setBucket(e.target.value)} />
         </Field>
-        <Field label="Storage tier" htmlFor={`${ids}-tier`}>
+        <Field label="Storage tier" htmlFor={`${ids}-tier`} hint={storageTierHint(credential?.provider, tier)}>
           {tiers ?
             <Select id={`${ids}-tier`} value={tier} onChange={e => setTier(e.target.value)}>
               {tiers.map(t => (

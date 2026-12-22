@@ -9,6 +9,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vh::storage {
@@ -49,6 +50,22 @@ public:
 class ContentUnavailable : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
+};
+
+// The object is in an archive storage class and can't be read until the provider has restored it (vh fs restore).
+// Trying again changes nothing before then, unlike other ContentUnavailable reasons. Built by s3::archive
+// (storage/s3/Archive.hpp).
+class ContentArchived final : public ContentUnavailable {
+public:
+    ContentArchived(std::string storageClass, const bool restoring, const std::string& message)
+        : ContentUnavailable(message), storageClass_(std::move(storageClass)), restoring_(restoring) {}
+
+    [[nodiscard]] const std::string& storageClass() const noexcept { return storageClass_; }   // "" = not named
+    [[nodiscard]] bool restoring() const noexcept { return restoring_; }   // a restore is known to be under way
+
+private:
+    std::string storageClass_;
+    bool restoring_{false};
 };
 
 enum class IntegrityPolicy {

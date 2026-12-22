@@ -407,6 +407,32 @@ TEST_F(S3VersionedOpsTest, CopyObjectVersionSendsCopySourceWithDirectiveCopy) {
     EXPECT_EQ(0u, metrics.uploaded_bytes);
 }
 
+// The current object onto itself in another class: no version id, so a bucket without versions takes it too.
+TEST_F(S3VersionedOpsTest, RewriteObjectCopiesTheCurrentObjectOntoItself) {
+    handler = [](const http::Request&) {
+        return answer(200, "<CopyObjectResult><ETag>\"new\"</ETag></CopyObjectResult>");
+    };
+    s3::RequestOptions options;
+    options.system_headers["x-amz-storage-class"] = "GLACIER_IR";
+    EXPECT_THROW((void)controller.rewriteObject("dir/a b.txt", 10, options, ""), std::invalid_argument);
+    EXPECT_TRUE(sent.empty());
+    const auto result = controller.rewriteObject("dir/a b.txt", 10, options, "\"seen\"");
+    ASSERT_EQ(1u, sent.size());
+    const auto& r = sent[0];
+    EXPECT_EQ("PUT", r.method);
+    EXPECT_EQ("/vh-recovery-bucket/dir/a%20b.txt", pathOf(r.url));
+    EXPECT_EQ("/vh-recovery-bucket/dir/a%20b.txt", headerOf(r, "x-amz-copy-source"));
+    EXPECT_EQ("COPY", headerOf(r, "x-amz-metadata-directive"));
+    EXPECT_EQ("\"seen\"", headerOf(r, "x-amz-copy-source-if-match"));
+    EXPECT_EQ("GLACIER_IR", headerOf(r, "x-amz-storage-class"));
+    EXPECT_EQ("\"new\"", result.etag);
+    EXPECT_FALSE(result.version_id);
+    EXPECT_EQ(1u, controller.requestMetrics().copy_requests);
+
+    handler = [](const http::Request&) { return answer(412, "<Error><Code>PreconditionFailed</Code></Error>"); };
+    EXPECT_THROW((void)controller.rewriteObject("k", 10, options, "\"seen\""), s3::ConditionalRequestFailed);
+}
+
 TEST_F(S3VersionedOpsTest, CopyObjectVersionFailuresIncludingErrorAfter200) {
     handler = [](const http::Request&) {
         return answer(200, "<?xml version=\"1.0\"?>\n<Error><Code>InternalError</Code><Message>We encountered an internal "

@@ -40,6 +40,10 @@ namespace vh::protocols::shell::commands::vault {
     // create.cpp
     CommandResult handle_vault_create(const CommandCall &call);
 
+    // storage.cpp: what a storage tier means for the vault (retrieval delay, minimum duration, fees), as lines to print
+    // after a command that chose it; "" for a tier without conditions, the provider's default or an unknown key.
+    std::string storageTierNotes(unsigned int apiKeyId, const std::optional<std::string> &tierId);
+
     // lifecycle.cpp
     CommandResult handle_vault_update(const CommandCall &call);
 

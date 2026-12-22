@@ -112,6 +112,7 @@ Grant only the upstream bucket operations your sync policy needs. Typical S3/R2 
 - Put object for uploads and manifest publishes.
 - Delete object when deletes are part of the sync policy.
 - Copy object for provider-side copy paths where used.
+- Restore object (`s3:RestoreObject` on AWS) when the vault uses an [archive tier](#archive-tiers).
 
 Use request budgets and dry-runs before enabling broad remote operations on large upstream buckets.
 
@@ -132,7 +133,7 @@ vh vault create archive \
 | --- | --- | --- | --- |
 | `--api-key` | `name\|id` | | Upstream provider credential. |
 | `--bucket` | `name` | | Upstream S3/R2 bucket name. |
-| `--storage-tier`, `--storage-class` | `class` | | Provider storage class such as `standard`, `standard_ia`, or `infrequent_access`. |
+| `--storage-tier`, `--storage-class` | `class` | | The storage class new files are uploaded with, such as `standard`, `glacier_ir`, `deep_archive` or `infrequent_access`. See [Storage tiers](#storage-tiers). |
 | `--sync-strategy` | `cache\|sync\|mirror` | `vaults.s3.default_remote_sync_strategy` (`cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
 | `--on-sync-conflict` | `keep_local\|keep_remote\|keep_newest\|ask` | `vaults.s3.default_remote_conflict_policy` (`ask`) | Under `ask`, a file changed on both sides waits for `vh sync resolve` or the console; see [Sync](/vaults/sync#resolving-conflicts). |
 | `--encrypt` | `flag` | | Encrypt upstream object bodies before upload. |
@@ -362,9 +363,138 @@ These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync
 
 ## Storage Tiers
 
-Use storage tier options to request a provider storage class for uploaded objects. Examples include AWS `standard` or `standard_ia`, and Cloudflare R2 `standard` or `infrequent_access`.
+A vault's storage tier is the provider storage class its files are uploaded with. Set it with `--storage-tier` on
+`vh vault create`, `vh vault update` or `vh vault remote attach`, or in the web console. Without one, the provider's
+default applies.
 
-Archive-tier objects may be indexed but skipped for body download until restored by the provider. Sync dry-run output reports archive-tier download skips when they are detected.
+::docs-table[AWS S3 storage tiers]{kind="generic"}
+| Tier | AWS storage class | Reading a file | Billed for at least | Also billed |
+| --- | --- | --- | --- | --- |
+| `standard` | S3 Standard | At once | | |
+| `standard_ia` | S3 Standard-IA | At once | 30 days, 128 KB per file | Retrieval per GB |
+| `onezone_ia` | S3 One Zone-IA: one Availability Zone, lost if that zone is | At once | 30 days, 128 KB per file | Retrieval per GB |
+| `intelligent_tiering` | S3 Intelligent-Tiering | At once, unless the bucket has its optional archive access tiers turned on | | Monitoring for each file of 128 KB or more |
+| `glacier_ir` | S3 Glacier Instant Retrieval | At once | 90 days, 128 KB per file | Retrieval per GB |
+| `glacier` | S3 Glacier Flexible Retrieval | After a restore: 3 to 5 hours, or 5 to 12 with bulk retrieval | 90 days | The restore, and 40 KB of metadata per file |
+| `deep_archive` | S3 Glacier Deep Archive | After a restore: up to 12 hours, or up to 48 with bulk retrieval | 180 days | The restore, and 40 KB of metadata per file |
+
+Cloudflare R2 has `standard` and `infrequent_access`; both are read at once. Other providers have one tier, so there is
+nothing to choose. The numbers are AWS's published ones; check
+[its storage class page](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html) for changes.
+
+- **A change applies to files uploaded from then on.** Files already in the bucket keep the class they were uploaded
+  with, until [`vh fs tier apply`](/cli/fs#vh-fs-tier-apply) rewrites them.
+- **Replacing, deleting or re-encrypting a file early costs money.** A file removed before its minimum duration is billed
+  for the rest of it, and every new version starts a new one. The cold tiers suit files that are written once.
+- **Only file contents take the tier.** Everything Vaulthalla needs to open and sync the vault (its index or encrypted
+  manifest and its key envelopes, all under `.vaulthalla/`) is always written in the bucket's default class, so the
+  vault opens at once whatever its tier.
+- **Don't add your own lifecycle rules that move the whole bucket to an archive class,** and don't turn on
+  Intelligent-Tiering's archive access tiers for `.vaulthalla/`: they would archive those objects too, and the vault
+  couldn't be opened until you restored them.
+
+### Storage Tiers By Directory
+
+A directory can have a storage tier of its own, for one vault that holds both an archive and files in daily use:
+
+```bash
+vh fs tier set media /tapes deep_archive   # what is added to /tapes from now on
+vh fs tier show media /tapes/1987.mkv      # the tier there, who sets it, and the class the file has now
+vh fs tier clear media /tapes              # take the vault's tier again
+```
+
+A file takes the tier of the nearest directory above it that has one, else the vault's. This works for every S3 vault
+whose provider has storage tiers, with either storage layout. What to know:
+
+- **Only new content takes it.** To bring files that are already stored to their directory's tier, run
+  [`vh fs tier apply`](/cli/fs#vh-fs-tier-apply). It shows the count, the size and any early-deletion charge first.
+- **The tier belongs to the directory, not to its name.** It stays when the directory is renamed or moved, and is gone
+  when the directory is deleted. A copy of the directory, or a new one of the same name, starts without a tier.
+- **Moving a file doesn't change its storage class** in a vault with opaque storage (the default for encrypted vaults):
+  its object stays as it is, and `vh fs tier show` says when that differs from the new directory's tier. In a vault whose
+  objects are named by path, moving a file writes a new object under the new name, which takes the tier there; the old
+  one is deleted, with the early-deletion charge its class has.
+- **One archive directory counts for the whole vault** where Vaulthalla proves its uploads by reading them back. Moving
+  the vault to opaque storage then proves them by checksum only, and stops on a bucket without MD5 ETags until the
+  directory's tier is changed.
+- **Price estimates assume the dearest tier in use** for every upload, since a plan doesn't say which directory each file
+  is in. If one of those tiers has [no price](#prices-of-the-colder-tiers), the cost of any upload in the vault is
+  unknown, and a price budget in `enforce` mode refuses it.
+- **An API key of another provider** is refused for the vault while a directory uses a tier that provider doesn't have.
+
+::docs-table[Where a directory's tier goes with the vault]{kind="generic"}
+| What you do | The directories' tiers |
+| --- | --- |
+| [Attach a bucket](#attaching-a-bucket-to-a-local-vault) | A local vault has none. Everything is uploaded in the tier chosen for the attach; set the directories' afterwards. |
+| [Detach the bucket](#detaching-a-bucket-from-a-vault) | Removed. They are named by the provider and mean nothing to the next one. |
+| Restore a file from a recovery point | The restored file is new content: it takes the tier its directory has now. A deleted directory that comes back has none. |
+| Recover the vault from its bucket on another server | Not carried: the bucket doesn't hold them. Set them again. Files keep the storage class they have. |
+| Mirror the vault to another server | Not carried. They are set on the server that holds the bucket, and can't be changed on a mirrored copy. |
+| Several servers on one bucket (`vh vault join`) | Each server has its own. Set the same ones on each. |
+
+### Archive Tiers
+
+`glacier` and `deep_archive` are for large files you keep and hardly ever read, such as video captures or old backups:
+
+```bash
+vh vault create tapes --s3 --api-key aws-main --bucket vh-tapes --storage-tier deep_archive
+```
+
+A file stays readable as long as this server still holds its local copy. Once the bucket has the only copy, it is
+archived: you can see and list it, but not read it until the provider has restored it, which takes hours and costs
+money. Vaulthalla never requests a restore by itself. Until then:
+
+::docs-table[What an archived file does]{kind="generic"}
+| Where | What happens |
+| --- | --- |
+| Web console, share links | The download or preview is refused: the file is archived and must be restored first (`409 content_archived`). A folder download that holds an archived file is refused before it starts. |
+| Direct download links | A plain page says the file is archived and that the link works again after a restore. |
+| `vh fs get` | Fails and names the storage class. |
+| Mounted vault | Opening or copying the file fails with "No data available" (`ENODATA`). |
+| S3 gateway | `403 InvalidObjectState`, as AWS answers. |
+| AI agents | `fs_read` and the other file tools answer that the content is unavailable, without naming the storage class. |
+| Sync | The download is skipped and counted; the rest of the pass goes on. Uploads and deletes work as usual. |
+| Sync conflicts | Keeping the local version works. Keeping or comparing the remote one needs a restore. |
+| Key rotation | The file keeps its old key version, and the vault keeps that key, until the file is restored. |
+| Snapshots, copies to another server | The file is skipped or reported as unavailable; nothing is stored for it. |
+| Moving a vault off its bucket (`vh vault remote detach`) | It stops at the first archived file: restore everything first. |
+
+### Restoring Archived Files
+
+[`vh fs restore`](/cli/fs#vh-fs-restore) asks the provider to make files readable again. Without `--yes` it only shows
+what it would request:
+
+```bash
+vh fs restore tapes /1987
+```
+
+```text
+/1987:
+  archived in DEEP_ARCHIVE: 12 files (48.2 GiB)
+A restore would send 12 requests now and retrieve 48.2 GiB in total with the standard retrieval tier.
+  DEEP_ARCHIVE files are readable after up to 12 hours, for 7 days.
+The provider bills each request, the data retrieved and, until it expires, the readable copy at the S3 Standard rate.
+The cost is unknown: Vaulthalla has no prices for restores.
+Nothing was requested. Add --yes to request it.
+```
+
+```bash
+vh fs restore tapes /1987 --tier bulk --days 14 --yes   # request it, slower and cheaper, readable for 14 days
+vh fs restore tapes /1987                               # later: how far the provider is
+```
+
+Restored files are read like any other until the copy expires; reading one also caches it on this server. The bucket's
+credential needs `s3:RestoreObject`. The web console shows archived files but can't request a restore yet.
+
+An earlier version of an archived file can't be restored from Vaulthalla's [recovery points](/vaults/recovery): bring it
+back with the provider's own tools.
+
+### Prices Of The Colder Tiers
+
+The price catalog has AWS prices for `standard` and `standard_ia` only. For every other AWS tier the cost is reported as
+unknown, never as zero. Uploads go on, except where a [price budget](/cost-control/price-budgets) in `enforce` mode
+applies: it refuses what it can't price. Use `report` or `warn` for such a vault, and
+[request budgets](/cost-control/request-budgets) for a hard limit.
 
 ## Vault Web Console Settings
 
