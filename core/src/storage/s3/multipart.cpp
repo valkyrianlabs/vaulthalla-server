@@ -1,4 +1,5 @@
 #include "storage/s3/Controller.hpp"
+#include "aws/RolesAnywhere.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "log/Registry.hpp"
 
@@ -130,6 +131,7 @@ std::string Controller::initiateMultipartUpload(
     curl_easy_cleanup(curl);
 
     if (res != CURLE_OK || httpCode != 200) {
+        response = aws::redactSignedEcho(std::move(response));
         log::Registry::cloud()->error("[S3Provider] initiateMultipartUpload failed: CURL={} HTTP={} Response:\n{}",
                                     res, httpCode, response);
         return "";
@@ -235,6 +237,7 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
     curl_easy_cleanup(curl);
 
     if (res != CURLE_OK || httpCode != 200) {
+        response = aws::redactSignedEcho(std::move(response));
         log::Registry::cloud()->error("[S3Provider] completeMultipartUpload failed: CURL={} HTTP={} Response:\n{}",
                                     res, httpCode, response);
         throw std::runtime_error(
@@ -245,7 +248,8 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
     pugi::xml_document doc;
     const auto parsed = doc.load_string(response.c_str());
     if (parsed && doc.child("Error")) {
-        log::Registry::cloud()->error("[S3Provider] completeMultipartUpload failed after HTTP 200: {}", response);
+        log::Registry::cloud()->error("[S3Provider] completeMultipartUpload failed after HTTP 200: {}",
+                                      aws::redactSignedEcho(response));
         throw std::runtime_error(fmt::format("Failed to complete multipart upload to S3 ({}): {}",
                                              doc.child("Error").child_value("Code"),
                                              doc.child("Error").child_value("Message")));

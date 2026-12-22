@@ -14,7 +14,10 @@
 #include "notifications/OperatorNotificationState.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/helpers.hpp"
+#include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/rolesAnywhere.hpp"
+#include "aws/Sessions.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
@@ -213,8 +216,31 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
     const auto usage = resolveUsage({"email", "provider", "ses", "set"});
     validatePositionals(call, usage);
 
-    if (!call.io)
-        return invalid("email provider ses set: hidden prompts require an interactive CLI session");
+    auto cfg = config::Registry::get();
+    const auto region = optVal(call, std::string("region"));
+    if (region) cfg.email.ses.region = *region;
+    std::optional<aws::RolesAnywhere> rolesAnywhere;
+    try {
+        rolesAnywhere = rolesAnywhereFromOptions(call, cfg.email.ses.roles_anywhere);
+    } catch (const ops::Error& e) {
+        return invalid("email provider ses set: " + std::string(e.what()));
+    }
+    const bool accessKeyFlags = hasKey(call, "access") || hasKey(call, "secret");
+    if (rolesAnywhere && accessKeyFlags)
+        return invalid("email provider ses set: SES uses either IAM Roles Anywhere or an access key, not both");
+    if (!rolesAnywhere && !call.io)
+        return invalid("email provider ses set: pass --trust-anchor, --profile and --role (`vh aws setup --email` prints "
+                       "the AWS commands that create them); an access key needs an interactive CLI session");
+    if (!rolesAnywhere && !accessKeyFlags) {
+        if (call.io->confirm("Sign in with IAM Roles Anywhere? Recommended: no long-lived access key. [yes]", false))
+            rolesAnywhere = promptRolesAnywhere(*call.io, "vh aws setup --email");
+    }
+    if (rolesAnywhere) {
+        cfg.email.ses.auth = aws::AuthMode::RolesAnywhere;
+        cfg.email.ses.roles_anywhere = std::move(*rolesAnywhere);
+        return saveEmailConfig(call, cfg, "SES email signs in with IAM Roles Anywhere.\n");
+    }
+    call.io->print(std::string(kAccessKeyWarning) + "\n");
 
     auto& deps = runtime::Deps::get();
     if (!deps.secretsManager)
@@ -250,6 +276,11 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
         deps.secretsManager->setSecret(::vh::email::providers::SesProvider::kAccessKeySecret, *accessKey);
     if (secretKey)
         deps.secretsManager->setSecret(::vh::email::providers::SesProvider::kSecretKeySecret, *secretKey);
+    if (cfg.email.ses.auth != aws::AuthMode::AccessKey || region) {
+        cfg.email.ses.auth = aws::AuthMode::AccessKey;
+        cfg.email.ses.roles_anywhere.reset();
+        if (auto saved = saveEmailConfig(call, cfg, ""); saved.exit_code != 0) return saved;
+    }
 
     if (accessKey && secretKey) return ok("Stored SES credential secrets for operator email delivery.");
     if (accessKey) return ok("Stored SES access key ID secret for operator email delivery.");
@@ -555,6 +586,16 @@ CommandResult handleDoctor(const CommandCall& call) {
     out << "  resend endpoint: " << emailCfg.resend.endpoint << "\n";
     out << "  ses region: " << emailCfg.ses.region << "\n";
     out << "  ses endpoint: " << ::vh::email::providers::SesProvider::endpointForConfig(emailCfg.ses) << "\n";
+    const bool sesRolesAnywhere = emailCfg.ses.auth == aws::AuthMode::RolesAnywhere && emailCfg.ses.roles_anywhere;
+    out << "  ses sign-in: " << (sesRolesAnywhere ? "IAM Roles Anywhere" : "access key") << "\n";
+    std::optional<aws::SessionStatus> sesSession;
+    if (sesRolesAnywhere) {
+        const auto& ra = *emailCfg.ses.roles_anywhere;
+        out << "  ses role: " << ra.role_arn << "\n";
+        out << "  ses certificate: "
+            << (ra.source == aws::CertificateSource::Files ? ra.certificate_path : "issued by Vaulthalla") << "\n";
+        sesSession = aws::sessions().statusOf(aws::emailRolesAnywhere(ra));
+    }
     out << "secrets:\n";
     out << "  resend api key: ";
     if (!deps.secretsManager) out << "unavailable";
@@ -581,7 +622,11 @@ CommandResult handleDoctor(const CommandCall& call) {
     if (emailCfg.enabled && emailCfg.provider == config::EmailProviderKind::Resend && deps.secretsManager
         && !deps.secretsManager->hasSecret(::vh::email::providers::ResendProvider::kApiKeySecret))
         out << "warning: Resend is selected but the API key secret is missing\n";
-    if (emailCfg.enabled && emailCfg.provider == config::EmailProviderKind::Ses && deps.secretsManager
+    if (sesSession && !sesSession->error.empty()) out << "warning: " << sesSession->error << "\n";
+    if (emailCfg.provider == config::EmailProviderKind::Ses && !sesRolesAnywhere)
+        out << "warning: SES signs in with a long-lived access key; IAM Roles Anywhere is recommended "
+               "(vh aws setup --email)\n";
+    if (emailCfg.enabled && emailCfg.provider == config::EmailProviderKind::Ses && !sesRolesAnywhere && deps.secretsManager
         && (!deps.secretsManager->hasSecret(::vh::email::providers::SesProvider::kAccessKeySecret)
             || !deps.secretsManager->hasSecret(::vh::email::providers::SesProvider::kSecretKeySecret)))
         out << "warning: SES is selected but one or more credential secrets are missing\n";

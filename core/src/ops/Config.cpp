@@ -4,6 +4,9 @@
 #include "auth/session/Assurance.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "auth/identity/Gate.hpp"
+#include "aws/Sessions.hpp"
+#include "crypto/secrets/Manager.hpp"
+#include "email/providers/SesProvider.hpp"
 #include "notifications/AccountSecurity.hpp"
 
 #include "config/Registry.hpp"
@@ -15,8 +18,11 @@
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
+#include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
+
+#include <paths.h>
 
 #include <algorithm>
 #include <array>
@@ -66,7 +72,44 @@ void requireAddress(const std::string& value, const std::string& name) {
     }
 }
 
+void validateSes(const vh::config::SesEmailConfig& ses) {
+    if (ses.auth != aws::AuthMode::RolesAnywhere) return;
+    if (!ses.roles_anywhere)
+        throw Invalid("email.ses.roles_anywhere needs the trust anchor, profile and role when email.ses.auth is "
+                      "roles_anywhere");
+    if (const auto problem = aws::problemWith(*ses.roles_anywhere)) throw Invalid("email.ses.roles_anywhere: " + *problem);
+}
+
+bool sesUsesRolesAnywhere(const vh::config::SesEmailConfig& ses) {
+    return ses.auth == aws::AuthMode::RolesAnywhere && ses.roles_anywhere;
+}
+
+// A new or changed Roles Anywhere configuration of SES email has to get a session before it is saved.
+void requireSesSession(const vh::config::SesEmailConfig& from, const vh::config::SesEmailConfig& to) {
+    if ((paths::testMode && !aws::sessionsReplacedForTesting()) || !sesUsesRolesAnywhere(to)) return;
+    if (sesUsesRolesAnywhere(from) && from.roles_anywhere == to.roles_anywhere) return;
+    try {
+        aws::sessions().establish(aws::emailRolesAnywhere(*to.roles_anywhere), aws::kEmailLabel);
+    } catch (const aws::SessionError& e) {
+        throw Invalid(e.what());
+    }
+}
+
+// SES email changed how it signs in: the old session is dropped, and so is an access key Roles Anywhere has replaced.
+void sesSignInChanged(const Actor& actor, const vh::config::SesEmailConfig& from, const vh::config::SesEmailConfig& to) {
+    if (sesUsesRolesAnywhere(from) && (!sesUsesRolesAnywhere(to) || from.roles_anywhere != to.roles_anywhere))
+        aws::sessions().forget(aws::emailRolesAnywhere(*from.roles_anywhere));
+    if (from.auth == to.auth) return;
+    if (const auto& secrets = runtime::Deps::get().secretsManager; secrets && sesUsesRolesAnywhere(to)) {
+        secrets->removeSecret(email::providers::SesProvider::kAccessKeySecret);
+        secrets->removeSecret(email::providers::SesProvider::kSecretKeySecret);
+    }
+    log::Registry::audit()->info("[ops::config] {} changed SES email from {} to {}", actor->name(),
+                                 aws::to_string(from.auth), aws::to_string(to.auth));
+}
+
 void validateEmail(const Config& cfg) {
+    validateSes(cfg.email.ses);
     requireAddress(cfg.email.from, "email.from");
     if (cfg.email.reply_to) requireAddress(*cfg.email.reply_to, "email.reply_to");
     for (const auto* group : {&cfg.operator_emails.recipients.alerts, &cfg.operator_emails.recipients.weekly,
@@ -208,11 +251,14 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     validateSettings(settings);
     auth::stepup::require(auth::stepup::Family::Settings);
     const auto before = vh::config::Registry::get().auth;
+    const auto sesBefore = vh::config::Registry::get().email.ses;
     Config next(settings);
     // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);
+    requireSesSession(sesBefore, next.email.ses);
     auto out = commit(std::move(next));
+    sesSignInChanged(actor, sesBefore, out.email.ses);
     recordMfaPolicyChange(actor, before, out.auth);
     return out;
 }

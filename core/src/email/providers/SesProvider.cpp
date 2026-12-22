@@ -1,6 +1,7 @@
 #include "email/providers/SesProvider.hpp"
 #include "email/providers/SesSigning.hpp"
 
+#include "aws/Sessions.hpp"
 #include "crypto/secrets/Manager.hpp"
 
 #include <nlohmann/json.hpp>
@@ -37,7 +38,9 @@ std::string sesSafeSummary(const std::string& value) {
 }
 
 std::string sesResponseErrorSummary(const HttpResponse& response) {
-    const auto parsed = nlohmann::json::parse(response.body, nullptr, false);
+    // A signature error echoes the canonical request, session token included.
+    const auto body = aws::redactSignedEcho(response.body);
+    const auto parsed = nlohmann::json::parse(body, nullptr, false);
     if (!parsed.is_discarded()) {
         if (parsed.contains("message") && parsed["message"].is_string())
             return sesSafeSummary(parsed["message"].get<std::string>());
@@ -47,7 +50,7 @@ std::string sesResponseErrorSummary(const HttpResponse& response) {
             return sesSafeSummary(parsed["error"].get<std::string>());
     }
 
-    if (!response.body.empty()) return sesSafeSummary(response.body);
+    if (!body.empty()) return sesSafeSummary(body);
     return "HTTP " + std::to_string(response.status);
 }
 
@@ -173,6 +176,22 @@ detail::SigningResult detail::signAwsV4(
     };
 }
 
+namespace {
+
+aws::SigningCredentials sesCredentials(const config::SesEmailConfig& config, crypto::secrets::Manager& secrets) {
+    if (config.auth == aws::AuthMode::RolesAnywhere) {
+        if (!config.roles_anywhere) throw std::runtime_error("SES is set to IAM Roles Anywhere without its configuration");
+        return aws::sessions().credentials(aws::emailRolesAnywhere(*config.roles_anywhere), aws::kEmailLabel);
+    }
+    const auto accessKey = secrets.getSecret(SesProvider::kAccessKeySecret);
+    if (!accessKey || accessKey->empty()) throw std::runtime_error("missing SES access key secret");
+    const auto secretKey = secrets.getSecret(SesProvider::kSecretKeySecret);
+    if (!secretKey || secretKey->empty()) throw std::runtime_error("missing SES secret access key secret");
+    return aws::SigningCredentials({.access_key = *accessKey, .secret_key = *secretKey, .session_token = {}});
+}
+
+}
+
 SesProvider::SesProvider(
     config::SesEmailConfig config,
     std::shared_ptr<crypto::secrets::Manager> secretsManager,
@@ -212,16 +231,12 @@ SendResult SesProvider::send(const Message& message) {
         return result;
     }
 
-    const auto accessKey = secretsManager_->getSecret(kAccessKeySecret);
-    const auto secretKey = secretsManager_->getSecret(kSecretKeySecret);
-    if (!accessKey || accessKey->empty()) {
+    std::optional<aws::SigningCredentials> credentials;
+    try {
+        credentials.emplace(sesCredentials(config_, *secretsManager_));
+    } catch (const std::exception& e) {
         SendResult result;
-        result.errorSummary = "missing SES access key secret";
-        return result;
-    }
-    if (!secretKey || secretKey->empty()) {
-        SendResult result;
-        result.errorSummary = "missing SES secret access key secret";
+        result.errorSummary = e.what();
         return result;
     }
 
@@ -270,8 +285,7 @@ SendResult SesProvider::send(const Message& message) {
             .headers = {{"content-type", "application/json"}, {"x-amz-content-sha256", payloadHash}},
             .payload_hash = payloadHash,
         };
-        const vl::sigv4::Credentials credentials{.access_key = *accessKey, .secret_key = *secretKey, .session_token = {}};
-        signedRequest = vl::sigv4::sign(toSign, credentials, config_.region, kAwsService, vl::sigv4::Clock::now());
+        signedRequest = vl::sigv4::sign(toSign, credentials->get(), config_.region, kAwsService, vl::sigv4::Clock::now());
     } catch (const std::exception& e) {
         SendResult result;
         result.errorSummary = std::string("SES request signing failed: ") + e.what();
@@ -288,6 +302,8 @@ SendResult SesProvider::send(const Message& message) {
         "X-Amz-Content-Sha256: " + payloadHash,
         "Authorization: " + signedRequest.authorization
     };
+    if (const auto token = signedRequest.headers.find("x-amz-security-token"); token != signedRequest.headers.end())
+        request.headers.push_back("X-Amz-Security-Token: " + token->second);
     request.body = payload;
 
     const auto response = transport_->send(request);

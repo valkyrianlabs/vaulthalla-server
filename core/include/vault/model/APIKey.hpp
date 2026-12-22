@@ -6,6 +6,7 @@
 #include <ctime>
 #include <optional>
 #include <memory>
+#include "aws/RolesAnywhere.hpp"
 #include "vault/Fwd.hpp"
 #include "db/Fwd.hpp"
 
@@ -30,6 +31,13 @@ struct APIKey {
     std::string access_key;
     std::string region;
     std::string endpoint;
+
+    // How requests are signed (migration 201): with access_key and its secret, or (AWS only) with temporary
+    // credentials from IAM Roles Anywhere. A Roles Anywhere key has no access key and no secret. aws::credentialsFor
+    // is what signers use for both.
+    aws::AuthMode auth{aws::AuthMode::AccessKey};
+    std::optional<aws::RolesAnywhere> roles_anywhere;
+    [[nodiscard]] bool rolesAnywhere() const { return auth == aws::AuthMode::RolesAnywhere; }
 
     // Encrypted parts (stored in DB), wrapped under API key master `master_version` (migration 124): the secret and
     // the provider token below always share it.
@@ -73,6 +81,10 @@ void to_json(nlohmann::json& j, const APIKey& k);
 void to_json(nlohmann::json& j, const std::shared_ptr<APIKey>& k);
 void to_json(nlohmann::json& j, const std::vector<std::shared_ptr<APIKey>>& k);
 void from_json(const nlohmann::json& j, APIKey& key);
+
+// One line for a key that signs with a long-lived AWS access key, naming the command that replaces it with IAM Roles
+// Anywhere; empty for every other key.
+std::string accessKeyNotice(const APIKey& key);
 
 std::string to_string(const std::shared_ptr<APIKey>& key);
 std::string to_string(const std::vector<std::shared_ptr<APIKey>>& keys);

@@ -1,4 +1,6 @@
 #include "storage/s3/Controller.hpp"
+#include "aws/RolesAnywhere.hpp"
+#include "aws/Credentials.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
@@ -127,6 +129,8 @@ namespace vh::storage::s3 {
             else remote_access::requireRead(vaultId, kind == RequestKind::List ? "LIST"
                                                      : kind == RequestKind::Head ? "HEAD" : "GET");
         }
+        // A Roles Anywhere key without a usable session refuses here, before anything is counted or opened.
+        if (kind != RequestKind::DownloadBytes && apiKey_) aws::requireCredentials(*apiKey_);
         // Every capture active on this thread sees the request: a nested capture (a preview hydrate's own cap
         // inside an S3 gateway request) must not hide it from the outer one. All captures and the engine-wide
         // budget are checked before anything is recorded.
@@ -321,7 +325,7 @@ namespace vh::storage::s3 {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
         if (res != CURLE_OK || http != 200)
             throw std::runtime_error(fmt::format("ListObjectsV2 failed (CURL {}, HTTP {}): {}", static_cast<int>(res), http,
-                                                 response.substr(0, 512)));
+                                                 aws::redactSignedEcho(response).substr(0, 512)));
 
         pugi::xml_document doc;
         if (!doc.load_string(response.c_str()))

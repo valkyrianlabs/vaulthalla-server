@@ -651,7 +651,8 @@ Operator email sections configure provider and recipients:
 | `operator_emails.enabled` | `true` | Send the alert, weekly and security emails once email is set up. |
 
 Recipients, the weekly recap, security alerts and alerting are under `operator_emails` too, and are easiest to change
-with `vh email`. See [Operator Emails](/admin/operator-emails).
+with `vh email`. How SES signs in to AWS is under `email.ses` (`auth`, and `roles_anywhere` with the three ARNs); set it with
+`vh email provider ses set`, which tests it first. See [Operator Emails](/admin/operator-emails).
 
 ## Filesystem Mount
 

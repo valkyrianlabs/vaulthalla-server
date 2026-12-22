@@ -8,16 +8,16 @@
 using namespace vh::storage::s3;
 
 ValidateResult Controller::validateAPICredentials() const {
-    if (apiKey_->secret_access_key.empty())
+    if (!apiKey_->rolesAnywhere() && apiKey_->secret_access_key.empty())
         throw std::runtime_error("S3Provider: API key secret is empty, cannot validate credentials");
 
     const std::regex re_key("^[A-Za-z0-9/+=]{20,128}$");
     const std::regex re_endpoint(R"(^https?://([A-Za-z0-9.-]+|\d{1,3}(?:\.\d{1,3}){3})(:\d{1,5})?/?$)");
 
     std::string errors;
-    if (!std::regex_match(apiKey_->access_key, re_key))
+    if (!apiKey_->rolesAnywhere() && !std::regex_match(apiKey_->access_key, re_key))
         errors += "Access key format looks wrong (expect 20-128 alphanumeric chars, slashes, pluses, or equals).\n";
-    if (!std::regex_match(apiKey_->secret_access_key, re_key))
+    if (!apiKey_->rolesAnywhere() && !std::regex_match(apiKey_->secret_access_key, re_key))
         errors += "Secret access key format looks wrong (expect 20-128 alphanumeric chars, slashes, pluses, or equals).\n";
     if (!std::regex_match(apiKey_->endpoint, re_endpoint))
         errors += "Endpoint format looks wrong (expect https://<host>[:port]/).\n";

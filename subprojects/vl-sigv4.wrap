@@ -1,8 +1,11 @@
 [wrap-file]
-directory = vl-sigv4-0.2.1
-source_url = https://github.com/valkyrianlabs/vl-sigv4/releases/download/v0.2.1/vl-sigv4-0.2.1.tar.xz
-source_filename = vl-sigv4-0.2.1.tar.xz
-source_hash = 8a35ef44cf84337cf370d111d33d2f309345a9819c690d5dfd33242c4fdeaf99
+directory = vl-sigv4-0.3.0
+# Unreleased vl-sigv4 commit 0e44287 (version 0.3.0): X.509 request signing and the certificate authority for AWS IAM
+# Roles Anywhere. Reproduce the offline archive with
+#   git -C vl-sigv4 archive --format=tar --prefix=vl-sigv4-0.3.0/ 0e44287 | xz -9 -T1 > vl-sigv4-0.3.0.tar.xz
+source_url = https://github.com/valkyrianlabs/vl-sigv4/releases/download/v0.3.0/vl-sigv4-0.3.0.tar.xz
+source_filename = vl-sigv4-0.3.0.tar.xz
+source_hash = 2e758fdee743204140406a8cdebe35dc083b6e4008bc9dc10bc9760ceddbc4a3
 
 [provide]
 vl-sigv4 = vl_sigv4_dep

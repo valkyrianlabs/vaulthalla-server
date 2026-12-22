@@ -11,8 +11,23 @@ tags:
 
 # vh api-key
 
-`vh api-key` stores the provider credentials that S3-compatible vaults use: an access key, its secret, the provider and
-its endpoint. Aliases include `vh aku` and `vh ak`. Secrets are encrypted at rest and never printed back.
+`vh api-key` stores the provider credentials that S3-compatible vaults use. Aliases include `vh aku` and `vh ak`.
+Secrets are encrypted at rest and never printed back.
+
+For AWS, sign in with IAM Roles Anywhere: Vaulthalla trades a certificate for credentials that expire within hours, and
+no access key is stored. `vh aws setup` prints the AWS commands that create the three ARNs. See
+[AWS With IAM Roles Anywhere](/vaults/aws-roles-anywhere).
+
+```bash
+vh aws setup archive --region us-east-1 --bucket my-bucket
+vh api-key create archive \
+  --provider aws \
+  --trust-anchor <arn> \
+  --profile <arn> \
+  --role <arn>
+```
+
+Every other provider uses an access key and its secret. Cloudflare R2:
 
 ```bash
 vh api-key create r2-main \
@@ -45,6 +60,7 @@ A credential can also administer its account's buckets: see [vh upstream](/cli/u
 | --- | --- | --- | --- | --- |
 | `list` |  | `ls` | read | List all API keys in the system. |
 | `create` | `<api_key_name>` | `new, add, mk` | write | Create a new API key for accessing S3 storage. |
+| `update` | `<api_key>` | `set, edit` | write | Change an API key in place: its vaults stay bound to it. |
 | `delete` | `<api_key>` | `remove, del, rm` | destructive | Delete an existing API key by ID. |
 | `info` | `<api_key>` | `show, get` | read | Display detailed information about an API key. |
 
@@ -64,20 +80,59 @@ A credential can also administer its account's buckets: see [vh upstream](/cli/u
 
 ## `vh api-key create`
 
-::usage[vh api-key create <api_key_name> --access <accessKey> --secret <secret> --provider <provider> --endpoint <endpoint> [--region <region>]]
+::usage[vh api-key create <api_key_name> --provider <provider> [options]]
 
 Supported provider values include `aws`, `cloudflare-r2`, `wasabi`, `backblaze-b2`, `digitalocean`, `minio`, `ceph`,
-`storj`, and `other`. The endpoint is required. A credential whose provider contradicts its endpoint (an AWS,
-Cloudflare R2 or Backblaze B2 endpoint saved under another provider) is refused.
+`storj`, and `other`. A credential whose provider contradicts its endpoint (an AWS, Cloudflare R2 or Backblaze B2
+endpoint saved under another provider) is refused.
+
+An AWS key needs `--trust-anchor`, `--profile` and `--role`; the endpoint and region follow the trust anchor. Before the
+key is saved, Vaulthalla gets a session from AWS with it. Every other provider needs `--access`, `--secret` and
+`--endpoint`. AWS accepts those too, but an access key does not expire, and a key created that way shows a warning.
 
 ::docs-table[vh api-key create]{kind="options" from="cli:api-key create" complete}
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
-| `--access` |  | `accessKey` |  | yes | Access key for the S3 provider. |
-| `--secret` |  | `secret` |  | yes | Secret key for the S3 provider. |
 | `--provider` |  | `provider` |  | yes | S3 provider (provider options: [aws \| cloudflare-r2 \| wasabi \| backblaze-b2 \| digitalocean \| minio \| ceph \| storj \| other ]). |
-| `--endpoint` | `--url` | `endpoint` |  | yes | Custom endpoint URL for the S3 provider (currently required for all providers). |
+| `--trust-anchor` |  | `arn` |  | no | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
+| `--profile` |  | `arn` |  | no | IAM Roles Anywhere profile ARN. |
+| `--role` |  | `arn` |  | no | ARN of the IAM role to use. |
+| `--duration` |  | `seconds` |  | no | Session length in seconds, 900 to 43200 (default: the profile's own). |
+| `--certificate` |  | `file` |  | no | PEM certificate file of your own PKI, instead of the certificates Vaulthalla issues. |
+| `--private-key` |  | `file` |  | no | PEM private key file for `--certificate` (mode 0600). |
+| `--chain` |  | `file` |  | no | PEM file with the intermediate certificates of `--certificate`. |
+| `--access` |  | `accessKey` |  | no | Access key for the S3 provider (AWS: prefer IAM Roles Anywhere). |
+| `--secret` |  | `secret` |  | no | Secret key for the S3 provider. |
+| `--endpoint` | `--url` | `endpoint` |  | no | Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's). |
 | `--region` |  | `region` | `auto` | no | Region for the S3 provider. |
+
+## `vh api-key update`
+
+::usage[vh api-key update <api_key> [options]]
+
+Changes a key in place: vaults that use it stay bound to it. The new credentials are checked first, including that they
+can list every bucket a vault uses with the key. If a check fails, nothing changes.
+
+The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and delete its stored secret. `--access` with
+`--secret` turns it back. `--managed` returns from certificate files to the certificates Vaulthalla issues.
+
+::docs-table[vh api-key update]{kind="options" from="cli:api-key update" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--trust-anchor` |  | `arn` |  | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
+| `--profile` |  | `arn` |  | IAM Roles Anywhere profile ARN. |
+| `--role` |  | `arn` |  | ARN of the IAM role to use. |
+| `--duration` |  | `seconds` |  | Session length in seconds, 900 to 43200 (default: the profile's own). |
+| `--certificate` |  | `file` |  | PEM certificate file of your own PKI, instead of the certificates Vaulthalla issues. |
+| `--private-key` |  | `file` |  | PEM private key file for `--certificate` (mode 0600). |
+| `--chain` |  | `file` |  | PEM file with the intermediate certificates of `--certificate`. |
+| `--managed` |  | `flag` |  | Go back from certificate files to the certificates Vaulthalla issues. |
+| `--access` |  | `accessKey` |  | Access key for the S3 provider (AWS: prefer IAM Roles Anywhere). |
+| `--secret` |  | `secret` |  | Secret key for the S3 provider. |
+| `--name` |  | `name` |  | New name. |
+| `--provider` |  | `provider` |  | S3 provider. |
+| `--endpoint` | `--url` | `endpoint` |  | Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's). |
+| `--region` |  | `region` |  | Region for the S3 provider. |
 
 ## `vh api-key delete`
 

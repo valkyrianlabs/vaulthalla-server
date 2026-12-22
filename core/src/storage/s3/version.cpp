@@ -7,6 +7,7 @@
 // the test transport).
 // Every request is metered by recordRequest before it is sent, which also enforces the protection lock (#237).
 
+#include "aws/Credentials.hpp"
 #include "storage/s3/Controller.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "storage/s3/curl/Http.hpp"
@@ -174,12 +175,8 @@ Controller::SignedObjectRequest Controller::signObjectRequest(
         .headers = vl::sigv4::HeaderList(headers.begin(), headers.end()),
         .payload_hash = payloadHash,
     };
-    const vl::sigv4::Credentials credentials{
-        .access_key = apiKey_->access_key,
-        .secret_key = apiKey_->secret_access_key,
-        .session_token = {},
-    };
-    const auto signedRequest = vl::sigv4::sign(request, credentials, apiKey_->region, "s3", vl::sigv4::Clock::now());
+    const auto signedRequest = vl::sigv4::sign(request, aws::credentialsFor(*apiKey_).get(), apiKey_->region, "s3",
+                                               vl::sigv4::Clock::now());
 
     SignedObjectRequest out;
     out.method = method;

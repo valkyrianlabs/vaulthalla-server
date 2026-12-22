@@ -1,3 +1,5 @@
+import type { AuthMode, RolesAnywhere } from '@/features/aws/rolesAnywhere'
+
 export type EmailProvider = 'none' | 'resend' | 'ses'
 export type RecipientGroup = 'alerts' | 'weekly' | 'security'
 
@@ -8,6 +10,8 @@ export interface ResendEmailConfig {
 export interface SesEmailConfig {
   region: string
   endpoint: string | null
+  auth?: AuthMode
+  roles_anywhere?: RolesAnywhere | null
 }
 
 export interface EmailConfig {

@@ -25,22 +25,36 @@ import {
   type VaultRef,
 } from '@/features/credentials/useCredentials'
 import { deleteCredential } from '@/features/credentials/deleteCredential'
+import { rolesAnywhereProblems, rolesAnywhereValues, withArns, type AuthMode } from '@/features/aws/rolesAnywhere'
 
 // Provider administration (#237): its own chunk, loaded with the credential.
 const AdminPanel = dynamic(() => import('@/features/credentials/upstream/AdminPanel'), { ssr: false })
+// Only an AWS credential shows these.
+const AuthModePicker = dynamic(() => import('@/features/aws/RolesAnywhereFields').then(m => m.AuthModePicker), {
+  ssr: false,
+})
+const RolesAnywhereFields = dynamic(
+  () => import('@/features/aws/RolesAnywhereFields').then(m => m.RolesAnywhereFields),
+  { ssr: false },
+)
 
-const schema = (editing: boolean) =>
+// `roles`: signs in with IAM Roles Anywhere, which has no access key and derives a missing endpoint from its region.
+// `secret`: a secret is needed, because none is stored for this kind of sign-in.
+const schema = (roles: boolean, secret: boolean) =>
   z.object({
     name: z.string().trim().min(1, 'Give the credential a name'),
     provider: z.string().min(1, 'Pick a provider'),
     endpoint: z
       .string()
       .trim()
-      .min(1, 'The endpoint URL is required')
-      .refine(value => /^https?:\/\/\S+$/i.test(value), 'Use a full URL, e.g. https://s3.us-east-1.amazonaws.com'),
+      .min(roles ? 0 : 1, 'The endpoint URL is required')
+      .refine(
+        value => (roles && !value) || /^https?:\/\/\S+$/i.test(value),
+        'Use a full URL, e.g. https://s3.us-east-1.amazonaws.com',
+      ),
     region: z.string().trim(),
-    access_key: z.string().trim().min(1, 'The access key ID is required'),
-    secret_access_key: editing ? z.string() : z.string().min(1, 'The secret access key is required'),
+    access_key: roles ? z.string() : z.string().trim().min(1, 'The access key ID is required'),
+    secret_access_key: secret ? z.string().min(1, 'The secret access key is required') : z.string(),
   })
 
 type FormValues = z.infer<ReturnType<typeof schema>>
@@ -68,13 +82,19 @@ const CredentialFields = ({
   const readOnly = editing && !can.edit
   const [error, setError] = useState<unknown>(null)
   const [showSecret, setShowSecret] = useState(false)
+  // AWS: Roles Anywhere for a new credential; an existing one opens on what it uses.
+  const [auth, setAuth] = useState<AuthMode>(initial?.auth ?? 'roles_anywhere')
+  const [arns, setArns] = useState(rolesAnywhereValues(initial?.roles_anywhere ?? null))
+  const [aws, setAws] = useState(initial?.provider === 'AWS')
+  const roles = aws && auth === 'roles_anywhere'
+  const needsSecret = !roles && initial?.auth !== 'access_key'
   const {
     register,
     handleSubmit,
     control,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<FormValues>({
-    resolver: zodResolver(schema(editing)),
+    resolver: zodResolver(schema(roles, needsSecret)),
     defaultValues: {
       name: initial?.name ?? '',
       provider: initial?.provider ?? '',
@@ -85,7 +105,17 @@ const CredentialFields = ({
     },
   })
   const provider = useWatch({ control, name: 'provider' })
+  const name = useWatch({ control, name: 'name' })
+  const region = useWatch({ control, name: 'region' })
   const hint = PROVIDER_HINTS[provider]
+  const arnProblems = rolesAnywhereProblems(arns)
+  const storedArns = rolesAnywhereValues(initial?.roles_anywhere ?? null)
+  const arnsChanged =
+    initial?.auth !== 'roles_anywhere'
+    || arns.trust_anchor_arn.trim() !== storedArns.trust_anchor_arn
+    || arns.profile_arn.trim() !== storedArns.profile_arn
+    || arns.role_arn.trim() !== storedArns.role_arn
+  const signInChanged = roles ? arnsChanged : initial?.auth === 'roles_anywhere'
 
   const submit = async (values: FormValues) => {
     setError(null)
@@ -97,8 +127,10 @@ const CredentialFields = ({
         if (values.provider !== initial.provider) payload.provider = values.provider as ProviderName
         if (values.endpoint.trim() !== initial.endpoint) payload.endpoint = values.endpoint.trim()
         if (values.region.trim() !== initial.region) payload.region = values.region.trim()
-        if (values.access_key.trim() !== initial.access_key) payload.access_key = values.access_key.trim()
-        if (values.secret_access_key) payload.secret_access_key = values.secret_access_key
+        if (roles) {
+          if (arnsChanged) payload.roles_anywhere = withArns(initial.roles_anywhere, arns)
+        } else if (values.access_key.trim() !== initial.access_key) payload.access_key = values.access_key.trim()
+        if (!roles && values.secret_access_key) payload.secret_access_key = values.secret_access_key
         if (Object.keys(payload).length === 1) {
           notify.info('Nothing to save', 'No field changed.')
           return
@@ -112,8 +144,9 @@ const CredentialFields = ({
           provider: values.provider as ProviderName,
           endpoint: values.endpoint.trim(),
           region: values.region.trim() || 'auto',
-          access_key: values.access_key.trim(),
-          secret_access_key: values.secret_access_key,
+          ...(roles ?
+            { roles_anywhere: withArns(null, arns) }
+          : { access_key: values.access_key.trim(), secret_access_key: values.secret_access_key }),
         })
         await invalidate('storage.apiKey.list')
         notify.success('Credential added', values.name.trim())
@@ -135,7 +168,10 @@ const CredentialFields = ({
               <Input id="cred-name" autoComplete="off" aria-invalid={Boolean(errors.name)} {...register('name')} />
             </Field>
             <Field label="Provider" htmlFor="cred-provider" error={errors.provider?.message} required>
-              <Select id="cred-provider" aria-invalid={Boolean(errors.provider)} {...register('provider')}>
+              <Select
+                id="cred-provider"
+                aria-invalid={Boolean(errors.provider)}
+                {...register('provider', { onChange: event => setAws(event.target.value === 'AWS') })}>
                 <option value="" disabled>
                   Choose a provider…
                 </option>
@@ -150,8 +186,12 @@ const CredentialFields = ({
               label="Endpoint URL"
               htmlFor="cred-endpoint"
               error={errors.endpoint?.message}
-              hint="The provider's S3 API endpoint, including https://"
-              required
+              hint={
+                roles ?
+                  'Leave empty for the S3 endpoint of the region.'
+                : "The provider's S3 API endpoint, including https://"
+              }
+              required={!roles}
               className="sm:col-span-2">
               <Input
                 id="cred-endpoint"
@@ -167,7 +207,12 @@ const CredentialFields = ({
             <Field
               label="Region"
               htmlFor="cred-region"
-              hint={editing ? undefined : 'Leave empty for “auto” (Cloudflare R2).'}>
+              hint={
+                editing ? undefined
+                : roles ?
+                  'Leave empty for the trust anchor’s region.'
+                : 'Leave empty for “auto” (Cloudflare R2).'
+              }>
               <Input
                 id="cred-region"
                 autoComplete="off"
@@ -180,54 +225,75 @@ const CredentialFields = ({
           </div>
         </Panel>
 
-        <Panel
-          title="Access key"
-          description={
-            editing ?
-              'The secret is never shown again after it is saved. Leave it empty to keep the stored secret.'
-            : 'The server checks the key against the provider before saving it.'
-          }>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Access key ID" htmlFor="cred-access" error={errors.access_key?.message} required>
-              <Input
-                id="cred-access"
-                autoComplete="off"
-                spellCheck={false}
-                className="font-mono"
-                aria-invalid={Boolean(errors.access_key)}
-                {...register('access_key')}
-              />
-            </Field>
-            <Field
-              label={editing ? 'New secret access key' : 'Secret access key'}
-              htmlFor="cred-secret"
-              error={errors.secret_access_key?.message}
-              hint={editing ? 'Only to rotate the secret.' : undefined}
-              required={!editing}>
-              <div className="relative">
-                <Input
-                  id="cred-secret"
-                  type={showSecret ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  placeholder={editing ? 'Unchanged' : undefined}
-                  className="pr-10 font-mono"
-                  aria-invalid={Boolean(errors.secret_access_key)}
-                  {...register('secret_access_key')}
+        {aws ?
+          <Panel title="Sign in to AWS">
+            <div className="space-y-4">
+              <AuthModePicker value={auth} onChange={setAuth} />
+              {roles ?
+                <RolesAnywhereFields
+                  idPrefix="cred"
+                  stored={initial?.roles_anywhere ?? null}
+                  values={arns}
+                  problems={arnProblems}
+                  onChange={setArns}
+                  target={initial ? { id: initial.api_key_id } : { name }}
+                  region={region}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowSecret(v => !v)}
-                  aria-label={showSecret ? 'Hide secret' : 'Show secret'}
-                  className="text-fg-subtle hover:text-fg absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 [&_svg]:size-4">
-                  {showSecret ?
-                    <EyeSlashIcon aria-hidden />
-                  : <EyeIcon aria-hidden />}
-                </button>
-              </div>
-            </Field>
-          </div>
-        </Panel>
+              : null}
+            </div>
+          </Panel>
+        : null}
+
+        {roles ? null : (
+          <Panel
+            title="Access key"
+            description={
+              editing && !needsSecret ?
+                'The secret is never shown again after it is saved. Leave it empty to keep the stored secret.'
+              : 'The server checks the key against the provider before saving it.'
+            }>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Access key ID" htmlFor="cred-access" error={errors.access_key?.message} required>
+                <Input
+                  id="cred-access"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  aria-invalid={Boolean(errors.access_key)}
+                  {...register('access_key')}
+                />
+              </Field>
+              <Field
+                label={needsSecret ? 'Secret access key' : 'New secret access key'}
+                htmlFor="cred-secret"
+                error={errors.secret_access_key?.message}
+                hint={needsSecret ? undefined : 'Only to rotate the secret.'}
+                required={needsSecret}>
+                <div className="relative">
+                  <Input
+                    id="cred-secret"
+                    type={showSecret ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    placeholder={needsSecret ? undefined : 'Unchanged'}
+                    className="pr-10 font-mono"
+                    aria-invalid={Boolean(errors.secret_access_key)}
+                    {...register('secret_access_key')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSecret(v => !v)}
+                    aria-label={showSecret ? 'Hide secret' : 'Show secret'}
+                    className="text-fg-subtle hover:text-fg absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 [&_svg]:size-4">
+                    {showSecret ?
+                      <EyeSlashIcon aria-hidden />
+                    : <EyeIcon aria-hidden />}
+                  </button>
+                </div>
+              </Field>
+            </div>
+          </Panel>
+        )}
       </fieldset>
 
       {error ?
@@ -240,7 +306,11 @@ const CredentialFields = ({
           <Button asChild variant="ghost">
             <Link href="/credentials">Cancel</Link>
           </Button>
-          <Button type="submit" variant="primary" loading={isSubmitting} disabled={editing && !isDirty}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={isSubmitting}
+            disabled={(editing && !isDirty && !signInChanged) || (roles && Object.keys(arnProblems).length > 0)}>
             {isSubmitting ?
               editing ?
                 'Saving…'
@@ -326,7 +396,7 @@ export const NewCredentialPage = () => {
       <BackLink />
       <PageHeader
         title="Add provider credential"
-        description="An access key for your upstream S3-compatible storage account."
+        description="How Vaulthalla signs in to your upstream S3-compatible storage account."
       />
       {can.create ?
         <CredentialFields initial={null} usedBy={null} onDone={() => router.push('/credentials')} />

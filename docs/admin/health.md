@@ -93,6 +93,9 @@ to.
 | `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
 | `system.storage.opaque_copy_behind` | An opaque copy of one of this server's vaults has failed and waits on a person (an error, at once), or has not been current for more than a day while publishing is retried (a warning) | error | Linked servers › Mirrored vaults |
 | `system.storage.opaque_copy_removed` | The server that held an opaque copy of one of this server's vaults removed it; nothing is published there any more. Cleared once the vault is offered to that server again and accepted | error | Linked servers › Mirrored vaults |
+| `system.storage.aws_credentials_failing` | AWS refuses the [IAM Roles Anywhere](/vaults/aws-roles-anywhere#when-aws-refuses) sign-in of an API key or SES email: a warning while the last session still works, then an error | error | Health › Storage |
+| `system.storage.aws_certificate_expiring` | A certificate file expires within 14 days, or this server's AWS certificate authority within 90; an error once expired | error | Health › Storage |
+| `system.storage.aws_access_keys` | Long-lived AWS access keys are in use; the message names the command that converts each one | warning | Provider credentials |
 | `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
 | `system.db.disconnected` | The database is unreachable | error | Health › Storage |
 | `system.db.critical` | The database is in a critical state | error | Health › Storage |

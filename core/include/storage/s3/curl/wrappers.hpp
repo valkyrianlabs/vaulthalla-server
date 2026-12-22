@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aws/RolesAnywhere.hpp"
 #include "helpers.hpp"
 #include "storage/s3/curl/Http.hpp"
 
@@ -77,6 +78,7 @@ static HttpResponse performCurl(SetupFn&& setup) {
     curl_easy_getinfo(static_cast<CURL*>(h), CURLINFO_RESPONSE_CODE, &r.http);
     r.body.swap(bodyBuf);
     r.hdr.swap(hdrBuf);
+    if (r.http / 100 != 2) r.body = vh::aws::redactSignedEcho(std::move(r.body));   // callers log and throw it
     return r;
 }
 

@@ -37,7 +37,7 @@ vh api-key create r2-main \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
 
-Vaulthalla validates the credential when it is created. For AWS, use `--provider aws --endpoint https://s3.amazonaws.com --region us-east-1`; more in [Upstream Provider Credentials](#upstream-provider-credentials).
+Vaulthalla validates the credential when it is created. For AWS, use [IAM Roles Anywhere](/vaults/aws-roles-anywhere) instead of an access key; more in [Upstream Provider Credentials](#upstream-provider-credentials).
 
 ### Create the vault
 
@@ -83,18 +83,23 @@ vh api-key create r2-main \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
 
-AWS:
+AWS signs in with IAM Roles Anywhere: a certificate Vaulthalla manages is traded for temporary credentials, and no access
+key is stored. `vh aws setup` prints the AWS commands that create the three ARNs:
 
 ```bash
+vh aws setup aws-main --region us-east-1 --bucket <bucket>
 vh api-key create aws-main \
-  --access <access-key> \
-  --secret <secret-key> \
   --provider aws \
-  --endpoint https://s3.amazonaws.com \
-  --region us-east-1
+  --trust-anchor <arn> \
+  --profile <arn> \
+  --role <arn>
 ```
 
-The endpoint is required. The default region is `auto`, which is suitable for Cloudflare R2 and some compatible providers.
+See [AWS With IAM Roles Anywhere](/vaults/aws-roles-anywhere) for the whole procedure and for converting an existing
+access key. An IAM user's access key still works (`--access`, `--secret`, `--endpoint https://s3.us-east-1.amazonaws.com
+--region us-east-1`), but it never expires and is not recommended.
+
+With an access key, the endpoint is required. The default region is `auto`, which is suitable for Cloudflare R2 and some compatible providers.
 
 Vaulthalla validates credentials during API key creation. Some providers return `AccessDenied` for broad bucket-list checks even when the credentials are valid for the intended bucket, so bucket-specific permissions should still be tested with a vault dry-run.
 

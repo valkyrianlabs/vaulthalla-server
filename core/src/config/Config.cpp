@@ -1154,11 +1154,21 @@ Config& Config::operator=(Config&&) noexcept = default;
     void to_json(nlohmann::json &j, const SesEmailConfig &c) {
         j = {
             {"region", c.region},
-            {"endpoint", c.endpoint ? nlohmann::json(*c.endpoint) : nlohmann::json(nullptr)}
+            {"endpoint", c.endpoint ? nlohmann::json(*c.endpoint) : nlohmann::json(nullptr)},
+            {"auth", std::string(aws::to_string(c.auth))},
+            {"roles_anywhere", nullptr}
         };
+        if (c.roles_anywhere) {
+            j["roles_anywhere"] = *c.roles_anywhere;
+            j["roles_anywhere"].erase("subject");   // the server derives it (aws::emailRolesAnywhere)
+        }
     }
 
     void from_json(const nlohmann::json &j, SesEmailConfig &c) {
+        c.auth = aws::authModeFromString(j.value("auth", "access_key"));
+        c.roles_anywhere.reset();
+        if (j.contains("roles_anywhere") && !j.at("roles_anywhere").is_null())
+            c.roles_anywhere = j.at("roles_anywhere").get<aws::RolesAnywhere>();
         c.region = j.value("region", "us-east-1");
         if (j.contains("endpoint") && !j.at("endpoint").is_null())
             c.endpoint = j.at("endpoint").get<std::string>();

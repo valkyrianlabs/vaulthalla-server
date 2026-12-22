@@ -18,6 +18,8 @@ import { DASH, formatDateTime, formatRelative, titleCase } from '@/lib/format'
 import { UnitInput, EMAIL_RE } from '@/features/settings/controls'
 import { EmptyRows, Section } from '@/features/cost/bits'
 import { useIsSuperAdmin } from '@/features/cost/queries'
+import { AuthModePicker, RolesAnywhereFields } from '@/features/aws/RolesAnywhereFields'
+import { rolesAnywhereProblems, rolesAnywhereValues, withArns, type AuthMode } from '@/features/aws/rolesAnywhere'
 import {
   GROUPS,
   SEVERITIES,
@@ -86,6 +88,11 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
   const [region, setRegion] = useState(email.ses.region)
   const [sesEndpoint, setSesEndpoint] = useState(email.ses.endpoint ?? '')
   const [resendKey, setResendKey] = useState('')
+  // Roles Anywhere unless SES already signs in with a stored access key.
+  const sesStoredKey = email.ses.auth === 'access_key' && Boolean(secrets.ses_access_key_id)
+  const initialSesAuth: AuthMode = sesStoredKey ? 'access_key' : 'roles_anywhere'
+  const [sesAuth, setSesAuth] = useState<AuthMode>(initialSesAuth)
+  const [sesArns, setSesArns] = useState(rolesAnywhereValues(email.ses.roles_anywhere))
   const [sesAccess, setSesAccess] = useState('')
   const [sesSecret, setSesSecret] = useState('')
   const { busy, error, run } = useSaver()
@@ -98,7 +105,19 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
         'Use a full URL, e.g. https://vault.example.com'
       : null,
   }
-  const invalid = Object.values(problems).some(Boolean)
+  const sesRoles = provider === 'ses' && sesAuth === 'roles_anywhere'
+  const arnProblems = rolesAnywhereProblems(sesArns)
+  const storedArns = rolesAnywhereValues(email.ses.roles_anywhere)
+  const arnsChanged =
+    email.ses.auth !== 'roles_anywhere'
+    || sesArns.trust_anchor_arn.trim() !== storedArns.trust_anchor_arn
+    || sesArns.profile_arn.trim() !== storedArns.profile_arn
+    || sesArns.role_arn.trim() !== storedArns.role_arn
+  const sesToAccessKey = provider === 'ses' && sesAuth === 'access_key' && email.ses.auth === 'roles_anywhere'
+  const invalid =
+    Object.values(problems).some(Boolean)
+    || (sesRoles && Object.keys(arnProblems).length > 0)
+    || (sesToAccessKey && !(sesAccess.trim() && sesSecret.trim()))
   const dirty =
     provider !== email.provider
     || enabled !== email.enabled
@@ -108,6 +127,8 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
     || (baseUrl.trim() || null) !== email.base_url
     || region.trim() !== email.ses.region
     || (sesEndpoint.trim() || null) !== email.ses.endpoint
+    || (sesRoles && arnsChanged)
+    || sesToAccessKey
     || Boolean(resendKey.trim() || sesAccess.trim() || sesSecret.trim())
 
   const save = () =>
@@ -131,6 +152,14 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
         && (region.trim() !== email.ses.region || (sesEndpoint.trim() || null) !== email.ses.endpoint)
       )
         patch.ses = { region: region.trim(), endpoint: sesEndpoint.trim() || null }
+      // The server asks AWS for a session before it saves these.
+      if (sesRoles && arnsChanged)
+        patch.ses = {
+          ...patch.ses,
+          auth: 'roles_anywhere',
+          roles_anywhere: withArns(email.ses.roles_anywhere, sesArns),
+        }
+      if (sesToAccessKey) patch.ses = { ...patch.ses, auth: 'access_key', roles_anywhere: null }
       const operatorChanged = operatorEnabled !== settings.operator.enabled
       if (Object.keys(patch).length || operatorChanged)
         await api.send('email.config.update', {
@@ -140,7 +169,7 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
       // Secrets are write-only: the server only ever says whether one is stored.
       if (provider === 'resend' && resendKey.trim())
         await api.send('email.provider.secret.set', { provider: 'resend', api_key: resendKey.trim() })
-      if (provider === 'ses' && (sesAccess.trim() || sesSecret.trim()))
+      if (provider === 'ses' && sesAuth === 'access_key' && (sesAccess.trim() || sesSecret.trim()))
         await api.send('email.provider.secret.set', {
           provider: 'ses',
           ...(sesAccess.trim() ? { access_key_id: sesAccess.trim() } : {}),
@@ -254,11 +283,14 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
             : <div className="rounded-card border-line bg-surface-1 space-y-3 border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-fg text-sm font-medium">Amazon SES</span>
-                  <span className="flex flex-wrap gap-2">
-                    <Stored value={secrets.ses_access_key_id} label="Access key" />
-                    <Stored value={secrets.ses_secret_access_key} label="Secret" />
-                  </span>
+                  {sesAuth === 'access_key' ?
+                    <span className="flex flex-wrap gap-2">
+                      <Stored value={secrets.ses_access_key_id} label="Access key" />
+                      <Stored value={secrets.ses_secret_access_key} label="Secret" />
+                    </span>
+                  : null}
                 </div>
+                <AuthModePicker value={sesAuth} onChange={setSesAuth} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Region" htmlFor="ses-region">
                     <Input
@@ -277,31 +309,44 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
                       className="font-mono"
                     />
                   </Field>
-                  <Field
-                    label={secrets.ses_access_key_id ? 'Replace access key ID' : 'Access key ID'}
-                    htmlFor="ses-access">
-                    <Input
-                      id="ses-access"
-                      autoComplete="off"
-                      value={sesAccess}
-                      onChange={e => setSesAccess(e.target.value)}
-                      className="font-mono"
-                      placeholder={secrets.ses_access_key_id ? 'Unchanged' : undefined}
-                    />
-                  </Field>
-                  <Field
-                    label={secrets.ses_secret_access_key ? 'Replace secret access key' : 'Secret access key'}
-                    htmlFor="ses-secret">
-                    <Input
-                      id="ses-secret"
-                      type="password"
-                      autoComplete="new-password"
-                      value={sesSecret}
-                      onChange={e => setSesSecret(e.target.value)}
-                      placeholder={secrets.ses_secret_access_key ? 'Unchanged' : undefined}
-                    />
-                  </Field>
                 </div>
+                {sesAuth === 'roles_anywhere' ?
+                  <RolesAnywhereFields
+                    idPrefix="ses"
+                    stored={email.ses.roles_anywhere}
+                    values={sesArns}
+                    problems={arnProblems}
+                    onChange={setSesArns}
+                    target={{ email: true }}
+                    region={region}
+                  />
+                : <div className="grid gap-4 sm:grid-cols-2">
+                    <Field
+                      label={secrets.ses_access_key_id ? 'Replace access key ID' : 'Access key ID'}
+                      htmlFor="ses-access">
+                      <Input
+                        id="ses-access"
+                        autoComplete="off"
+                        value={sesAccess}
+                        onChange={e => setSesAccess(e.target.value)}
+                        className="font-mono"
+                        placeholder={secrets.ses_access_key_id ? 'Unchanged' : undefined}
+                      />
+                    </Field>
+                    <Field
+                      label={secrets.ses_secret_access_key ? 'Replace secret access key' : 'Secret access key'}
+                      htmlFor="ses-secret">
+                      <Input
+                        id="ses-secret"
+                        type="password"
+                        autoComplete="new-password"
+                        value={sesSecret}
+                        onChange={e => setSesSecret(e.target.value)}
+                        placeholder={secrets.ses_secret_access_key ? 'Unchanged' : undefined}
+                      />
+                    </Field>
+                  </div>
+                }
               </div>
             }
           </>

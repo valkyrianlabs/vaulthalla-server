@@ -56,6 +56,7 @@ std::vector<WsEffect> effectTable() {
         {"auth.user.get.byName", "read"},
         {"auth.user.update", "write"},
         {"auth.users.list", "read"},
+        {"aws.setup", "write"},
         {"cloud.key.confirm", "write"},
         {"cloud.key.policy.confirm", "write"},
         {"cloud.key.refresh", "write"},

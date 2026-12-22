@@ -50,8 +50,13 @@ unsigned int APIKeyManager::addAPIKey(std::shared_ptr<APIKey>& key) {
     if (!owner) throw std::runtime_error("API key owner not found");
     if (owner->systemOnly()) throw std::runtime_error("system-only users cannot receive normal API keys");
 
-    // --- Encrypt secret_access_key before storage, and store it under the master that wrapped it ---
-    {
+    if (key->rolesAnywhere()) {
+        // No secret to seal; the row still names the master current when it was written (the guard of migration 124).
+        const secrets::versioned::Writer writer(kApiKeyMasterSlot);
+        key->master_version = writer.version();
+        key->id = db::query::vault::APIKey::upsertAPIKey(key);
+    } else {
+        // --- Encrypt secret_access_key before storage, and store it under the master that wrapped it ---
         const secrets::versioned::Writer writer(kApiKeyMasterSlot);
         auto wrapped = writer.wrap(viewBytes(key->secret_access_key));
         key->encrypted_secret_access_key = std::move(wrapped.ciphertext);
@@ -80,7 +85,13 @@ void APIKeyManager::updateAPIKey(const std::shared_ptr<APIKey>& key) {
     const auto stored = db::query::vault::APIKey::getAPIKey(key->id);
     if (!stored) throw std::runtime_error("API key not found");
 
-    if (key->secret_access_key.empty()) {
+    if (key->rolesAnywhere()) {
+        // Converting a key drops its stored secret. The row carries the provider token too, which only R2 keys have.
+        key->encrypted_secret_access_key.clear();
+        key->iv.clear();
+        key->master_version = writer.version();
+    } else if (key->secret_access_key.empty()) {
+        if (stored->encrypted_secret_access_key.empty()) throw std::runtime_error("an access key needs its secret key");
         key->encrypted_secret_access_key = stored->encrypted_secret_access_key;
         key->iv = stored->iv;
         key->master_version = stored->master_version;
@@ -121,7 +132,7 @@ std::shared_ptr<APIKey> APIKeyManager::getAPIKey(const unsigned int keyId) const
     if (!key) throw std::runtime_error("API key not found");
 
     // --- Decrypt secret_access_key (and the provider token) under the master the row names ---
-    {
+    if (!key->encrypted_secret_access_key.empty()) {
         const WipedKeyCopy decrypted(unwrapStoredApiKeyBytes(*key, key->encrypted_secret_access_key, key->iv));
         key->secret_access_key.assign(decrypted.bytes.begin(), decrypted.bytes.end());
     }

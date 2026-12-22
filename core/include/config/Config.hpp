@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aws/RolesAnywhere.hpp"
 #include "log/Rotator.hpp"
 #include "preview/contract/Thumbnails.hpp"
 
@@ -444,6 +445,9 @@ struct ResendEmailConfig {
 struct SesEmailConfig {
     std::string region = "us-east-1";
     std::optional<std::string> endpoint;
+    // How sends are signed: the two stored secrets, or temporary credentials from IAM Roles Anywhere.
+    aws::AuthMode auth = aws::AuthMode::AccessKey;
+    std::optional<aws::RolesAnywhere> roles_anywhere{};   // required when auth is RolesAnywhere
 };
 
 struct EmailConfig {
