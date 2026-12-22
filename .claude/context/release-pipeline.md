@@ -112,7 +112,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   - `github-release` (`contents: write`): `vlr github-release` creates/updates the release with the assets.
   - `sign` (signed `SHA256SUMS`, vl-release >= 0.8.0, `vlr help signing`): runs only when `release.toml` has
     `[signing]` (`release-check` output `signing`, from `vlr status --json` `channels.signing`), after
-    `release-artifacts`, on the VPS runner in the CI container (since 2026-12-22; before, a GitHub-hosted runner, which
+    `release-artifacts`, on the home server's runners in the CI container (label `ci-heavy` named outright, so `CI_HEAVY_LABEL` never fails it over to the VPS; since 2026-12-22; before, a GitHub-hosted runner, which
     GitHub's billing lock stopped) in the environment `release` (deployable from `v*` tags only;
     secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). The container is
     gone after the step, but the runner's host is shared with the organization's other CI jobs. It runs
