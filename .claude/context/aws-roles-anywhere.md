@@ -20,7 +20,8 @@ How this node signs in to AWS without a long-lived access key (user docs: `docs/
 - **The authority** (`aws_authorities`): at most one `active` and one `next` row; the private key is wrapped under
   `ak_master` with the `_next`/`_prev` columns, so `Rewrap.cpp` and `Dependents.cpp` cover the table. It is not the device
   CA and signs nothing else. Rotation: `rotate` stages `next`; the trust anchor takes both certificates (AWS allows two,
-  no ARN changes); `confirm` needs a session with `next` for every managed configuration that `active` still works for.
+  no ARN changes); `confirm` needs a session with `next` for every managed configuration, except one that AWS definitively
+  refuses with `active` too (an outage, throttling or 5xx never promotes).
 - **Common names** are the server's (`subjectForKey`: node id, owner, key name; kept across renames), never a client's:
   the AWS role pins `aws:PrincipalTag/x509Subject/CN`, so whoever could choose a name could use another key's role.
 - **`api_keys.auth`**: a `roles_anywhere` key has no secret columns (CHECK), belongs to provider AWS with

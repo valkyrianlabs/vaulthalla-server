@@ -51,6 +51,14 @@ Paste the commands into one shell that is signed in to AWS as an administrator, 
 
 Without `--bucket`, replace `YOUR-BUCKET` in the printed policy with the bucket's name.
 
+The printed policy covers S3 only: the bucket, its versioning and its lifecycle rules. A vault with event-driven sync also
+needs these permissions, which you add to the role's `vaulthalla` policy in AWS IAM:
+
+- on the bucket: `s3:GetBucketNotification` and `s3:PutBucketNotification`
+- on `arn:aws:sqs:*:<account>:vaulthalla-*`: `sqs:CreateQueue`, `sqs:GetQueueUrl`, `sqs:GetQueueAttributes`,
+  `sqs:SetQueueAttributes`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility` and
+  `sqs:DeleteQueue`
+
 ### Create the key
 
 The last command prints the `vh` command to run, with the three ARNs filled in:

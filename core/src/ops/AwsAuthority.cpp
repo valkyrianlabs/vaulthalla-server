@@ -22,6 +22,13 @@ namespace vh::ops::aws_authority {
 
 namespace {
 
+// AWS's own answer that the certificate, role or profile is not acceptable, as opposed to no answer or a busy one.
+bool definitelyRefused(const aws::SessionError& e) {
+    return e.kind() == aws::SessionError::Kind::Refused &&
+           (e.code() == "AccessDeniedException" || e.code() == "ResourceNotFoundException" ||
+            e.code() == "ValidationException");
+}
+
 namespace authority = aws::authority;
 using KeyPerm = rbac::permission::admin::keys::APIPermissions;
 
@@ -127,18 +134,21 @@ Status confirm(const Actor& actor) {
         try {
             (void)aws::sessions().create(use.config, use.label, from(authority::State::Next));
         } catch (const aws::SessionError& e) {
-            // One that the old certificate can't sign in with either is broken for another reason: it holds nothing up.
+            // One that AWS refuses with the certificate in use too is broken for another reason: it holds nothing up.
+            // No answer, a busy AWS or anything unclear is not that: the working authority must not be dropped for it.
+            std::string why = e.what();
             try {
                 (void)aws::sessions().create(use.config, use.label, from(authority::State::Active));
-            } catch (const aws::SessionError&) {
-                continue;
+            } catch (const aws::SessionError& active) {
+                if (definitelyRefused(active)) continue;
+                why += std::string("\n    and with the certificate in use: ") + active.what();
             }
-            refused += std::string("\n  ") + e.what();
+            refused += "\n  " + why;
         }
     }
     if (!refused.empty())
-        throw Conflict("AWS does not accept the new certificate yet, so the old one stays in use. Update the trust "
-                       "anchor (vh aws authority show prints the command) and confirm again:" + refused);
+        throw Conflict("AWS has not accepted the new certificate for everything that uses it, so the old one stays "
+                       "in use. Update the trust anchor (vh aws authority show prints the command) and confirm again:" + refused);
     if (!authority::promote()) throw Conflict("no new AWS certificate authority is waiting");
     aws::sessions().forgetAll();
     auditAuthority(actor, "confirm", "switched to the new AWS certificate authority", {{"fingerprint", next->fingerprint}});

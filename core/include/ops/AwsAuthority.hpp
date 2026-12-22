@@ -29,7 +29,8 @@ void to_json(nlohmann::json& j, const Status& s);
 // Stages the next authority (or returns the one already staged): the trust anchor needs both certificates now.
 [[nodiscard]] Status rotate(const Actor& actor);
 // Makes the staged authority the active one after AWS accepted a session with it for everything that uses managed
-// certificates. Conflict, naming them, when AWS refused one that still works with the old certificate.
+// certificates. Conflict, naming them and why, when one got no session: only one that AWS definitively refuses with the
+// certificate in use as well is passed over (never one that failed for want of an answer).
 [[nodiscard]] Status confirm(const Actor& actor);
 // Drops the staged authority.
 [[nodiscard]] Status cancel(const Actor& actor);

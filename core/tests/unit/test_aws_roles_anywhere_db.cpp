@@ -264,6 +264,40 @@ TEST_F(AwsRolesAnywhereDb, RotationKeepsTheOldCertificateUntilAwsAcceptsTheNewOn
     EXPECT_FALSE(authority::find(authority::State::Active));
 }
 
+TEST_F(AwsRolesAnywhereDb, AnOutageNeverPromotesTheNewCertificateAndABrokenKeyDoesNotBlockIt) {
+    const auto key = ops::api_keys::create(alice, {.name = "ra_out_" + tag(), .provider = S3Provider::AWS,
+                                                   .roles_anywhere = arns()});
+    const auto staged = ops::aws_authority::rotate(superUser);
+    ASSERT_TRUE(staged.active && staged.next);
+    http::Response down;
+    down.transport_ok = false;
+    down.transport_error = "Could not resolve host";
+    const std::vector<std::pair<http::Response, std::string>> unclear{
+        {down, "could not be reached"},
+        {Fake::refuse(503, "ServiceUnavailableException", "busy"), "HTTP 503"},
+        {Fake::refuse(429, "ThrottlingException", "Rate exceeded"), "Rate exceeded"},
+        {Fake::refuse(403, "SomethingNewException", "hm"), "SomethingNewException"}};
+    for (const auto& [answer, why] : unclear) {
+        SCOPED_TRACE(why);
+        cloud->handler = [&answer](const http::Request&) { return answer; };
+        const auto refused = refusedWith<ops::Conflict>([&] { (void)ops::aws_authority::confirm(superUser); });
+        EXPECT_NE(refused.find(key->name), std::string::npos) << refused;
+        EXPECT_NE(refused.find(why), std::string::npos) << refused;
+        const auto kept = ops::aws_authority::get(superUser);
+        ASSERT_TRUE(kept.active && kept.next);
+        EXPECT_EQ(kept.active->fingerprint, staged.active->fingerprint);
+        EXPECT_EQ(kept.next->fingerprint, staged.next->fingerprint);
+    }
+
+    for (const auto* code : {"AccessDeniedException", "ResourceNotFoundException", "ValidationException"}) {
+        SCOPED_TRACE(code);
+        const auto next = ops::aws_authority::rotate(superUser).next;
+        ASSERT_TRUE(next);
+        cloud->handler = [code](const http::Request&) { return Fake::refuse(403, code, "no such role"); };
+        EXPECT_EQ(ops::aws_authority::confirm(superUser).active->fingerprint, next->fingerprint);
+    }
+}
+
 // ---- API keys -------------------------------------------------------------------------------------------------------
 
 TEST_F(AwsRolesAnywhereDb, AKeyIsCheckedWithARealSessionAndStoresNoSecret) {
