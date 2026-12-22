@@ -39,8 +39,9 @@ inline constexpr auto kCodePlaceholder = "<SetupCode>";
 // CloudFormation only reads templates from S3, so stackTemplate() is published there, where everyone can read it. The
 // version id names those exact bytes: a link never runs a template this build doesn't know. After a change to
 // stackTemplate(), publish it again (.claude/context/aws-roles-anywhere.md) and update both values.
-inline constexpr auto kTemplateUrl = "https://vaulthalla-setup.s3.us-east-1.amazonaws.com/aws/roles-anywhere.json";
-inline constexpr auto kTemplateSha256 = "";
+inline constexpr auto kTemplateUrl = "https://vaulthalla-setup.s3.us-east-1.amazonaws.com/aws/roles-anywhere.json"
+                                     "?versionId=AvfjWkMe_SZp2qOHcc5pt1O4FHr4vc0N";
+inline constexpr auto kTemplateSha256 = "de46e021a8bcc3adb3fd26559f71272a56860aa0dcf80f0e4f126ea68e70cc39";
 // Replaces the certificates of a registered trust anchor with `bundle` (one or two PEM certificates).
 [[nodiscard]] std::string updateTrustAnchorCommands(const std::string& trustAnchorArn, const std::string& bundle);
 
