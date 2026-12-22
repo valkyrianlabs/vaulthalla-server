@@ -959,8 +959,8 @@ CommandResult handleBucketBackfill(const CommandCall& call) {
     const bool calculateEtags = hasFlag(call, "calculate-etags");
     std::uint64_t calculated = 0;
     if (binding.mode == "remote_cache" || binding.mode == "remote_proxy") {
-        if (const auto remote = db::query::vault::Remote::find(binding.vault_id))
-            db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(*remote);
+        for (const auto& remote : db::query::vault::Remote::list(binding.vault_id))
+            db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(remote);
     } else {
         db::query::s3::Gateway::backfillObjectStateFromFs(binding.vault_id);
     }

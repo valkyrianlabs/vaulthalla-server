@@ -156,19 +156,19 @@ void Cloud::operator()() {
         }
     } const finish(*this);
 
-    std::shared_ptr<CloudEngine> cloud;
+    const vh::storage::Remote* bucket = nullptr;
     try {
         startTask();
-        cloud = cloudEngine();
-        // The remote access gate (storage/RemoteAccess.hpp): a restricted vault's pass is skipped before any request,
+        bucket = &remote();
+        // The access gate (storage/RemoteAccess.hpp): a restricted remote's pass is skipped before any request,
         // so it prevents failures instead of retrying them. Local writes and deletes stay pending and go up on the
         // first pass after access is full again.
         namespace rac = vh::storage::remote_access;
-        if (const auto access = rac::state(vaultId()); access.mode != rac::Mode::Full)
+        if (const auto access = bucket->access(); access.mode != rac::Mode::Full)
             throw SyncStalled(fmt::format("skipped: remote {}{}",
                                           access.mode == rac::Mode::ReadOnly ? "read-only" : "unavailable",
                                           access.reason ? " (" + *access.reason + ")" : std::string{}));
-        const ScopedS3RequestBudget s3Budget(cloud, cloud->remote_policy()->s3_request_budget);
+        const ScopedS3RequestBudget s3Budget(*bucket, cloudEngine()->remote_policy()->s3_request_budget);
 
         loadRemovedKeys();
 
@@ -204,21 +204,21 @@ void Cloud::operator()() {
             event->s3_delete_requests,
             event->s3_downloaded_bytes);
     } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
-        if (cloud) event->applyS3RequestMetrics(cloud->s3RequestMetrics());
+        if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         event->status = Event::Status::STALLED;
         event->stall_reason = e.what();
     } catch (const SyncStalled& e) {
-        if (cloud) event->applyS3RequestMetrics(cloud->s3RequestMetrics());
+        if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         event->status = Event::Status::STALLED;
         event->stall_reason = e.what();
         event->error_code.clear();
         event->error_message.clear();
     } catch (const std::exception& e) {
-        if (cloud) event->applyS3RequestMetrics(cloud->s3RequestMetrics());
+        if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an exception: {}", vaultId(), e.what());
         handleError(fmt::format("[CloudSync] {}", e.what()));
     } catch (...) {
-        if (cloud) event->applyS3RequestMetrics(cloud->s3RequestMetrics());
+        if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an unknown exception", vaultId());
         handleError("[CloudSync] Unknown exception");
     }
@@ -226,7 +226,7 @@ void Cloud::operator()() {
     // A full LIST rebuilt the index but the pass stopped before publishing it (failed operations, an error or a stall
     // after initBins): publish it now, as the post-LIST publish did. No-op otherwise.
     try {
-        if (cloud) cloud->publishPendingRemoteIndexManifest();
+        if (bucket) bucket->publishPendingRemoteIndexManifest();
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[CloudSync] Vault {}: the rebuilt remote index was not published: {}", vaultId(),
                                      e.what());
@@ -274,9 +274,9 @@ void Cloud::sync() {
     auto estimate = Planner::estimateS3Cost(plan, opaque, cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
     event->applyS3CostEstimate(estimate);
-    const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(*cloudEngine(), estimate);
+    const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(remote(), estimate);
     const auto budgetPriceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
-        *cloudEngine(),
+        remote(),
         estimate,
         {.mode = vh::storage::s3::pricing::PriceEstimateMode::BudgetConservative});
     if (priceEstimate.available) {
@@ -309,7 +309,7 @@ void Cloud::sync() {
             vh::storage::s3::pricing::formatPriceEstimateForLog(budgetPriceEstimate));
     }
 
-    const auto profile = cloud->s3ProviderProfile();
+    const auto profile = remote().providerProfile();
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     const auto providerKey = costProfileId
         ? *costProfileId
@@ -390,13 +390,13 @@ void Cloud::sync() {
         if (recorded) return;
         recorded = true;
         if (everyOperationSucceeded) {
-            cloud->applyRemoteIndexMutation(plan);
+            remote().applyRemoteIndexMutation(plan);
             return;
         }
         if (completedActions.empty()) return;
         log::Registry::sync()->info("[CloudSync] Vault {}: recording the {} remote change(s) that completed",
                                     engine->vault->id, completedActions.size());
-        cloud->applyRemoteIndexMutation(completedActions);
+        remote().applyRemoteIndexMutation(completedActions);
     };
     try {
         remoteExecutionStarted = true;
@@ -432,21 +432,21 @@ void Cloud::sync() {
 void Cloud::initBins() {
     const auto cloud = cloudEngine();
     opaque = cloud->opaqueLayout();
-    askTwoSided = opaque && cloud->manifestNamesOtherWriters() && !cloud->bucketKeepsVersions();
+    askTwoSided = opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions();
     opaqueTally = {};
     const auto policy = cloud->remote_policy();
     const auto hooks = eventHooks();
     const auto vaultId = engine->vault->id;
     // Adoption with events (#96): one full listing after the subscription exists, whatever the index holds.
     const bool baseline = hooks.baselineNeeded && hooks.baselineNeeded(vaultId);
-    const bool manifestRefreshed = !baseline && cloud->refreshRemoteIndexFromManifestIfChanged();
+    const bool manifestRefreshed = !baseline && remote().refreshRemoteIndexFromManifestIfChanged();
     // Recovery recipients (#370): envelopes an enrollment or a rotation couldn't write (the bucket was unreachable).
     try {
-        (void)cloud->ensureRecoveryEnvelopes();
+        (void)cloud->ensureRecoveryEnvelopes(remote());
     } catch (const std::exception& e) {
         log::Registry::sync()->warn("[CloudSync] Vault {}: recovery envelopes not written this pass: {}", vaultId, e.what());
     }
-    const auto indexSummary = db::query::sync::RemoteObjectIndex::summary(cloud->remote());
+    const auto indexSummary = db::query::sync::RemoteObjectIndex::summary(remote().ref());
     const auto keptFresh = [&] {
         return hooks.indexFresh && policy->max_remote_index_age && hooks.indexFresh(vaultId, *policy->max_remote_index_age);
     };
@@ -460,21 +460,21 @@ void Cloud::initBins() {
                 "remote index is stale and manifest refresh failed; index is " + age +
                 ". Run vault sync reconcile, import S3 Inventory, or ingest S3 events before retrying.");
         }
-        s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(cloud->remote()));
+        s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
     } else {
         const auto listStartedAt = std::time(nullptr);
         if (opaque) {
-            auto listing = cloud->listOpaqueBucket();
+            auto listing = remote().listOpaqueBucket();
             s3Map = groupEntriesByPath(listing.objects);
             handleForeignObjects(listing.foreign);
         } else {
-            s3Map = cloud->getGroupedFilesFromS3();
+            s3Map = remote().getGroupedFilesFromS3();
         }
-        db::query::sync::RemoteObjectIndex::replaceFromListObjects(cloud->remote(), uMap2Vector(s3Map));
+        db::query::sync::RemoteObjectIndex::replaceFromListObjects(remote().ref(), uMap2Vector(s3Map));
         // Published once, by this pass's applyRemoteIndexMutation together with what the pass changes (#248: the
         // first pass of a vault used to publish here and again after its uploads); if the pass never gets there,
         // operator() publishes it on the way out.
-        cloud->markRemoteIndexRebuilt();
+        remote().markRemoteIndexRebuilt();
         // Every full listing is the event subscription's new baseline (adoption, lost continuity, or an empty index).
         if (hooks.baselineListed) hooks.baselineListed(vaultId, listStartedAt);
     }
@@ -505,8 +505,8 @@ void Cloud::initScopedBins() {
                     foreign.emplace_back(bare);
                 continue;
             }
-            if (auto remote = db::query::sync::RemoteObjectIndex::getFile(cloudEngine()->remote(), std::filesystem::path(key)))
-                s3Map[key] = remote;
+            if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(remote().ref(), std::filesystem::path(key)))
+                s3Map[key] = indexed;
             if (auto local = db::query::sync::ObjectIdentity::fileByUid(engine->vault->id, *uid))
                 localFiles.push_back(local);
         }
@@ -525,7 +525,7 @@ void Cloud::initScopedBins() {
     // refresh, no staleness gate (the scope is exactly what the provider just told us changed).
     for (const auto& key : scope->keys) {
         const std::filesystem::path path(key);
-        if (auto remote = db::query::sync::RemoteObjectIndex::getFile(cloudEngine()->remote(), path)) s3Map[key] = remote;
+        if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(remote().ref(), path)) s3Map[key] = indexed;
         if (auto local = db::query::fs::File::getFileByPath(engine->vault->id, path)) localMap[key] = local;
     }
     s3Files = uMap2Vector(s3Map);
@@ -593,7 +593,7 @@ void Cloud::handleForeignObjects(const std::vector<std::string>& keys) {
     const auto cloud = cloudEngine();
     for (const auto& key : keys) {
         try {
-            if (cloud->importForeignObject(key)) ++opaqueTally.foreign_imported;
+            if (cloud->importForeignObject(remote(), key)) ++opaqueTally.foreign_imported;
         } catch (const std::exception& e) {
             log::Registry::sync()->warn("[CloudSync] Vault {}: a foreign object was not imported: {}", vaultId, e.what());
         }
@@ -624,12 +624,13 @@ void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemot
             previousETag = baseline->remote_etag;
     }
     push(std::make_shared<tasks::Upload>(
-        cloudEngine(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag)));
+        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag)));
 }
 
 void Cloud::download(const std::shared_ptr<File>& file, const bool freeAfterDownload) {
     push(std::make_shared<tasks::Download>(
         cloudEngine(),
+        remote(),
         file,
         event->getOrCreateThroughput(Throughput::Metric::DOWNLOAD).newOp(),
         freeAfterDownload));
@@ -638,6 +639,7 @@ void Cloud::download(const std::shared_ptr<File>& file, const bool freeAfterDown
 void Cloud::indexRemoteOnly(const std::shared_ptr<File>& file) {
     push(std::make_shared<tasks::Download>(
         cloudEngine(),
+        remote(),
         file,
         event->getOrCreateThroughput(Throughput::Metric::INDEX).newOp(),
         true));
@@ -645,7 +647,7 @@ void Cloud::indexRemoteOnly(const std::shared_ptr<File>& file) {
 
 void Cloud::remove(const std::shared_ptr<File>& file, const tasks::Delete::Type& type) {
     push(std::make_shared<tasks::Delete>(
-        cloudEngine(), file, op(Throughput::Metric::DELETE), type));
+        cloudEngine(), file, op(Throughput::Metric::DELETE), type, &remote()));
 }
 
 // ##########################################
@@ -655,6 +657,8 @@ void Cloud::remove(const std::shared_ptr<File>& file, const tasks::Delete::Type&
 std::shared_ptr<CloudEngine> Cloud::cloudEngine() const {
     return std::static_pointer_cast<CloudEngine>(engine);
 }
+
+const vh::storage::Remote& Cloud::remote() const { return remote_ ? *remote_ : cloudEngine()->onlyRemote(); }
 
 std::vector<EntryKey> Cloud::allKeysSorted() const {
     std::vector<EntryKey> keys;
@@ -767,7 +771,7 @@ bool Cloud::handleConflict(const std::shared_ptr<Conflict>& c) {
 }
 
 void Cloud::loadConflictState() {
-    baselines = db::query::sync::Conflict::baselines(cloudEngine()->remote());
+    baselines = db::query::sync::Conflict::baselines(remote().ref());
     openConflicts = db::query::sync::Conflict::openForVault(engine->vault->id);
     conflictWrites = {};
 }
@@ -775,7 +779,7 @@ void Cloud::loadConflictState() {
 void Cloud::flushConflictState() {
     if (conflictWrites.empty()) return;
     const std::optional<uint32_t> eventId = event && event->id ? std::make_optional(event->id) : std::nullopt;
-    db::query::sync::Conflict::applyPass(cloudEngine()->remote(), eventId, conflictWrites);
+    db::query::sync::Conflict::applyPass(remote().ref(), eventId, conflictWrites);
     if (!conflictWrites.open.empty() || !conflictWrites.close.empty())
         log::Registry::sync()->info(
             "[CloudSync] Vault {}: {} conflict(s) recorded or refreshed, {} closed",

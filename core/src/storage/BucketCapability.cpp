@@ -115,11 +115,12 @@ std::optional<s3::ProbeResult> probeBinding(const uint32_t apiKeyId, const std::
 std::optional<s3::ProbeResult> probeVault(const uint32_t vaultId) {
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
     if (!s3) throw s3::ProbeFailed("vault " + std::to_string(vaultId) + " has no bucket");
-    const auto controller = bucket_capability_detail::controllerFor(s3->api_key_id, s3->bucket);
+    const auto controller =
+        bucket_capability_detail::controllerFor(s3->onlyRemote().api_key_id, s3->onlyRemote().bucket);
     if (!controller) return std::nullopt;
-    controller->setUsageRemote(s3->remote());
+    controller->setUsageRemote(s3->refOf(s3->onlyRemote()));
     controller->setOpaqueLayout(s3->storage_layout == vault::model::StorageLayout::OpaqueV1);
-    return probeAndRecord(s3->remote(), *controller);
+    return probeAndRecord(s3->refOf(s3->onlyRemote()), *controller);
 }
 
 std::string noteChanged(const vault::model::RemoteRef remote, const std::string& detail) {

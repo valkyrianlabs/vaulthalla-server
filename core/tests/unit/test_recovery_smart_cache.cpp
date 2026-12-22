@@ -172,7 +172,7 @@ TEST_F(RecoverySmartCacheTest, AVaultsFirstPassPublishesTheIndexManifestOnce) {
     const auto c = f.bucket->counters();
     EXPECT_EQ(c.put, 2u) << "the object and one manifest";
     EXPECT_EQ(c.list, 1u);
-    EXPECT_FALSE(f.engine->remoteIndexPublishPending());
+    EXPECT_FALSE(f.engine->onlyRemote().remoteIndexPublishPending());
     // The one manifest carries both the LIST and the pass's upload, and its ETag is the one Vaulthalla recorded (the
     // next pass must not reload it).
     EXPECT_EQ(manifestKeys(*f.bucket, f.vault->id),
@@ -211,12 +211,12 @@ TEST_F(RecoverySmartCacheTest, AListedIndexIsPublishedOnceEvenWhenThePassStopsEa
         db::query::sync::Event::create(cloud->event);
         cloud->initBins();
         EXPECT_EQ(manifestVersions(f), 0u) << "the LIST no longer publishes on its own";
-        EXPECT_TRUE(f.engine->remoteIndexPublishPending());
+        EXPECT_TRUE(f.engine->onlyRemote().remoteIndexPublishPending());
         // Cloud::operator() after a pass that never reached applyRemoteIndexMutation:
-        f.engine->publishPendingRemoteIndexManifest();
+        f.engine->onlyRemote().publishPendingRemoteIndexManifest();
         EXPECT_EQ(manifestVersions(f), 1u);
-        EXPECT_FALSE(f.engine->remoteIndexPublishPending());
-        f.engine->publishPendingRemoteIndexManifest();
+        EXPECT_FALSE(f.engine->onlyRemote().remoteIndexPublishPending());
+        f.engine->onlyRemote().publishPendingRemoteIndexManifest();
         EXPECT_EQ(manifestVersions(f), 1u) << "nothing pending: no second publish";
         cloud->clearBins();
     }
@@ -240,7 +240,7 @@ TEST_F(RecoverySmartCacheTest, AManifestWrittenAfterTheListNeverReplacesTheListe
     const auto stale = manifest::buildIndexV1(f.vault->id, {ghost});
     (void)f.bucket->seed(manifest::INDEX_V1_KEY, std::vector<uint8_t>(stale.begin(), stale.end()));
 
-    f.engine->applyRemoteIndexMutation(cloud->planPass());
+    f.engine->onlyRemote().applyRemoteIndexMutation(cloud->planPass());
     cloud->clearBins();
     EXPECT_EQ(manifestKeys(*f.bucket, f.vault->id), (std::vector<std::string>{"/live/a.txt"}));
     EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/ghost/deleted.txt"));

@@ -389,7 +389,6 @@ TEST(S3PricingTest, GatewayEstimateUsesRequestStorageClassOverride) {
     auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = 7;
     vault->owner_id = 9;
-    vault->storage_tier_id.reset();
 
     vh::storage::CloudEngine engine;
     engine.vault = vault;
@@ -398,7 +397,7 @@ TEST(S3PricingTest, GatewayEstimateUsesRequestStorageClassOverride) {
 
     RecordingCatalogStore catalog;
     const auto report = estimateGatewayS3Request(
-        engine,
+        engine.onlyRemote(),
         {
             .vault_id = vault->id,
             .provider_key = "cloudflare-r2",

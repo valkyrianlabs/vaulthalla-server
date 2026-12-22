@@ -4,6 +4,7 @@
 #include "mirror/access/Access.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "db/query/cloud/Storage.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
@@ -19,10 +20,10 @@
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/s3/Controller.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "storage/upstream/Names.hpp"
 #include "vault/model/APIKey.hpp"
-#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -98,7 +99,7 @@ Status statusOf(const vault::model::Vault& v) {
              .detach = DQ::get(v.id), .progress = std::nullopt, .items = {}, .detach_items = {},
              .access = std::nullopt};
     s.remote = summaryOf(s3, s.attach, s.detach);
-    if (s3) s.access = storage::remote_access::state(v.id);
+    if (s3) s.access = storage::remote_access::state(db::query::vault::Remote::only(v.id));
     if (s.detach) {
         const auto detachItems = DQ::items(v.id);
         for (const auto& it : detachItems) {
@@ -365,16 +366,17 @@ Status detach(const Actor& actor, const DetachRequest& request) {
     }
     auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.detach:" + std::to_string(vault->id));
 
-    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+    const auto& remote = std::static_pointer_cast<vault::model::S3Vault>(vault)->onlyRemote();
     const auto started = d::DQ::start({.vault_id = vault->id,
-                                       .api_key_id = s3 && s3->api_key_id ? std::make_optional(s3->api_key_id) : std::nullopt,
-                                       .bucket = s3 ? s3->bucket : std::string{}, .started_by = actor->id});
+                                       .api_key_id = remote.api_key_id ? std::make_optional(remote.api_key_id)
+                                           : std::nullopt,
+                                       .bucket = remote.bucket, .started_by = actor->id});
     if (started.outcome == d::DQ::StartOutcome::Busy)
         throw Conflict("vault '" + vault->name + "' already has a remote detach");
     const bool resumed = started.outcome == d::DQ::StartOutcome::Resumed;
     vh::audit::record({.action = "vault.remote.detach", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                        .actor = actor->name(), .vault_id = vault->id,
-                       .details = {{"bucket", s3 ? s3->bucket : std::string{}}, {"resumed", resumed}}},
+                       .details = {{"bucket", remote.bucket}, {"resumed", resumed}}},
                       fmt::format("[ops::vault_remote] {} {} detaching the remote of vault {}; the vault stays an S3 "
                                   "vault until every file is held and verified locally, and its bucket is left in place",
                                   actor->name(), resumed ? "resumed" : "started", vault->id));
@@ -390,7 +392,8 @@ Status setAccess(const Actor& actor, const AccessRequest& request) {
     if (vault->type != vault::model::VaultType::S3)
         throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote storage whose access to set");
     if (request.reason && request.reason->size() > 500) throw Invalid("the reason is longer than 500 characters");
-    (void)storage::remote_access::set(vault->id, request.mode, request.reason, "user:" + actor->name());
+    (void)storage::remote_access::set(db::query::vault::Remote::only(vault->id), request.mode, request.reason,
+                                      "user:" + actor->name());
     return d::statusOf(*vault);
 }
 
@@ -484,15 +487,16 @@ void detachForCloud(const unsigned int vaultId, const bool inPlace) {
     const auto engine = manager ? manager->getEngine(vault->id) : nullptr;
     if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
     d::rd::requireVaultReady(*engine);
-    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+    const auto& remote = std::static_pointer_cast<vault::model::S3Vault>(vault)->onlyRemote();
     const auto started = d::DQ::start({.vault_id = vault->id,
-                                       .api_key_id = s3 && s3->api_key_id ? std::make_optional(s3->api_key_id) : std::nullopt,
-                                       .bucket = s3 ? s3->bucket : std::string{}, .started_by = std::nullopt,
+                                       .api_key_id = remote.api_key_id ? std::make_optional(remote.api_key_id)
+                                           : std::nullopt,
+                                       .bucket = remote.bucket, .started_by = std::nullopt,
                                        .mode = inPlace ? d::rd::Mode::InPlace : d::rd::Mode::Hydrate});
     if (started.outcome == d::DQ::StartOutcome::Busy) throw Conflict("vault '" + vault->name + "' already has a remote detach");
     vh::audit::record({.action = "vault.remote.detach", .outcome = vh::audit::Outcome::Success, .actor_id = std::nullopt,
                        .actor = "system:cloud", .vault_id = vault->id,
-                       .details = {{"bucket", s3 ? s3->bucket : std::string{}}, {"in_place", inPlace}, {"origin", "cloud"}}},
+                       .details = {{"bucket", remote.bucket}, {"in_place", inPlace}, {"origin", "cloud"}}},
                       fmt::format("[ops::vault_remote] system:cloud started detaching vault {} from its managed bucket{}",
                                   vault->id, inPlace ? " in place (no request to the bucket)" : ""));
 }

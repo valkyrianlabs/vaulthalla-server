@@ -252,7 +252,7 @@ TEST_F(BucketCapabilityDbTest, TheVerdictIsStoredPerVaultAndABucketChangeForgets
 
     // Another bucket: the verdict goes with the old one.
     auto moved = std::make_shared<vault::model::S3Vault>(*v);
-    moved->bucket = v->bucket + "-moved";
+    moved->onlyRemote().bucket += "-moved";
     (void)db::query::vault::Vault::upsertVault(moved, nullptr);
     EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v->id)).capability, WriteCapability::Unknown);
     EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).probe);
@@ -265,16 +265,16 @@ TEST_F(BucketCapabilityDbTest, APathV0IndexPublishesPlainlyOnABucketWithoutCondi
     const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Reject501);
     const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
 
-    EXPECT_THROW(cloud->publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled)
+    EXPECT_THROW(cloud->onlyRemote().publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled)
         << "never probed: conditions are still sent, and the refusal stalls (nothing written without them)";
     EXPECT_FALSE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
     EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).changed_at)
         << "a bucket never probed is not 'changed': it is probed on its next use";
 
     record(v->id, *bucket);
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     EXPECT_TRUE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     EXPECT_EQ(bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size(), 2u) << "plain PUTs, one per publish";
 }
 
@@ -287,7 +287,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
     {
         const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
         cloud->encryptionManager->load_key();
-        cloud->publishRemoteIndexManifestWithRetry();
+        cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
         const auto state = db::query::sync::Manifest::state(remoteOf(v->id));
         ASSERT_EQ(state.epoch, 1u);
         ASSERT_TRUE(state.root_version_id);
@@ -297,7 +297,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
 
         // Every later publish: the changed segments (none here), one root PUT and one ListObjectVersions.
         bucket->resetCounters();
-        cloud->publishRemoteIndexManifestWithRetry();
+        cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
         auto c = bucket->counters();
         EXPECT_EQ(c.put, 1u);
         EXPECT_EQ(c.list, 1u);
@@ -309,8 +309,8 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
 
         // A pass that changed nothing: one HEAD.
         bucket->resetCounters();
-        cloud->applyRemoteIndexMutation({});
-        EXPECT_FALSE(cloud->refreshRemoteIndexFromManifestIfChanged());
+        cloud->onlyRemote().applyRemoteIndexMutation({});
+        EXPECT_FALSE(cloud->onlyRemote().refreshRemoteIndexFromManifestIfChanged());
         c = bucket->counters();
         EXPECT_EQ(c.head, 1u);
         EXPECT_EQ(c.put + c.get + c.list + c.del, 0u);
@@ -321,11 +321,11 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
     const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
     cloud->encryptionManager->load_key();
     bucket->resetCounters();
-    EXPECT_FALSE(cloud->refreshRemoteIndexFromManifestIfChanged());
+    EXPECT_FALSE(cloud->onlyRemote().refreshRemoteIndexFromManifestIfChanged());
     EXPECT_EQ(bucket->counters().head, 1u);
     EXPECT_EQ(bucket->counters().list, 0u);
     bucket->resetCounters();
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     const auto c = bucket->counters();
     const auto third = db::query::sync::Manifest::state(remoteOf(v->id));
     EXPECT_EQ(third.epoch, 3u);
@@ -352,7 +352,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABucketWithNeitherStallsWithOneRea
     bucket->resetCounters();
 
     try {
-        cloud->publishRemoteIndexManifestWithRetry();
+        cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
         FAIL() << "the publish must stall";
     } catch (const sync::model::SyncStalled& e) {
         EXPECT_TRUE(std::string(e.what()).starts_with("manifest_publish_unsupported: ")) << e.what();
@@ -375,7 +375,7 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
     const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Supported);
     record(v->id, *bucket);
     const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     ASSERT_TRUE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
 
     // The endpoint changes under the vault: conditions are refused now. No silent downgrade.
@@ -383,7 +383,7 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
     bucket->conditionalPuts = Puts::Reject501;
     const auto before = bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size();
     for (int pass = 0; pass < 2; ++pass)
-        EXPECT_THROW(cloud->publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled);
+        EXPECT_THROW(cloud->onlyRemote().publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled);
     EXPECT_EQ(bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size(), before)
         << "nothing is written without the condition";
     const auto stored = db::query::vault::BucketCapability::get(remoteOf(v->id));
@@ -393,7 +393,7 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
     for (const auto& a : notifications::OperatorNotificationBus::instance().drain(512))
         if (a.eventKey == "bucket_capability_changed") ++alerts;
     EXPECT_EQ(alerts, 1u) << "two stalled publishes, one alert";
-    EXPECT_THROW((void)cloud->writeCapability(), sync::model::SyncStalled) << "stalled until probed again";
+    EXPECT_THROW((void)cloud->onlyRemote().writeCapability(), sync::model::SyncStalled) << "stalled until probed again";
     EXPECT_TRUE(std::ranges::any_of(db::query::vault::BucketCapability::unpublishable(),
                                     [&](const auto& u) { return u.vault_id == v->id; }) == false)
         << "health lists opaque_v1 vaults only; this one stalls through its sync state";
@@ -401,8 +401,8 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
     // The probe records what the bucket does now and clears the mark.
     record(v->id, *bucket);
     EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).changed_at);
-    EXPECT_EQ(cloud->writeCapability(), WriteCapability::VersionLog);
-    cloud->publishRemoteIndexManifestWithRetry();
+    EXPECT_EQ(cloud->onlyRemote().writeCapability(), WriteCapability::VersionLog);
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     EXPECT_GT(bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size(), before);
 }
 
@@ -410,11 +410,11 @@ TEST_F(BucketCapabilityDbTest, LazyProbingRecordsAnOlderBindingOnFirstUse) {
     const auto v = s3Vault(vault::model::StorageLayout::Transparent);
     const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Reject501);
     const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
-    EXPECT_EQ(cloud->writeCapability(), WriteCapability::Unknown) << "test mode never probes on its own";
+    EXPECT_EQ(cloud->onlyRemote().writeCapability(), WriteCapability::Unknown) << "test mode never probes on its own";
     storage::bucket_capability::setLazyProbingForTesting(true);
-    EXPECT_EQ(cloud->writeCapability(), WriteCapability::VersionLog);
+    EXPECT_EQ(cloud->onlyRemote().writeCapability(), WriteCapability::VersionLog);
     EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v->id)).capability, WriteCapability::VersionLog);
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     EXPECT_TRUE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
 }
 

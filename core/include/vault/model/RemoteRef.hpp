@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <cstdint>
 
 namespace vh::vault::model {
@@ -10,7 +11,7 @@ struct RemoteRef {
     uint32_t vault_id{};
     uint32_t id{};
 
-    bool operator==(const RemoteRef&) const = default;
+    auto operator<=>(const RemoteRef&) const = default;
 };
 
 }

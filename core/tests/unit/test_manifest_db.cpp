@@ -571,24 +571,24 @@ TEST_F(ManifestDbTest, OpaqueVaultsPublishManifestV2InsteadOfIndexV1) {
     const auto cloud = std::make_shared<storage::CloudEngine>(stored, bucket);
     cloud->encryptionManager->load_key();
 
-    cloud->publishRemoteIndexManifestWithRetry();
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     EXPECT_TRUE(bucket->current(std::string(mf::kRootKey)));
     EXPECT_TRUE(bucket->current(std::string(mf::kLayoutKey)));
     EXPECT_FALSE(bucket->current(".vaulthalla/index-v1.json")) << "no plaintext index for an opaque_v1 vault";
     EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(s3->id)).epoch, 1u);
 
     // Nothing changed: no publish. The pass doesn't load the v2 manifest into the path-keyed index.
-    cloud->applyRemoteIndexMutation({});
+    cloud->onlyRemote().applyRemoteIndexMutation({});
     EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(s3->id)).epoch, 1u);
-    EXPECT_FALSE(cloud->refreshRemoteIndexFromManifestIfChanged());
-    cloud->publishRemoteIndexManifestWithRetry();
+    EXPECT_FALSE(cloud->onlyRemote().refreshRemoteIndexFromManifestIfChanged());
+    cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
     const auto epoch2 = db::query::sync::Manifest::state(remoteOf(s3->id));
     EXPECT_EQ(epoch2.epoch, 2u);
 
     // A replayed epoch-1 root: refused, the pass stalls, the database keeps epoch 2.
     bucket->seed(std::string(mf::kRootKey), bucket->history(std::string(mf::kRootKey)).back().body);
-    EXPECT_THROW((void)cloud->refreshRemoteIndexFromManifestIfChanged(), sync::model::SyncStalled);
-    EXPECT_THROW(cloud->publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled);
+    EXPECT_THROW((void)cloud->onlyRemote().refreshRemoteIndexFromManifestIfChanged(), sync::model::SyncStalled);
+    EXPECT_THROW(cloud->onlyRemote().publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled);
     const auto after = db::query::sync::Manifest::state(remoteOf(s3->id));
     EXPECT_EQ(after.epoch, 2u);
     EXPECT_EQ(after.root_sha256, epoch2.root_sha256);

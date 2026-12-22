@@ -1,6 +1,6 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
-// Storage tiers by directory (migration 202, CloudEngine::contentTierAt, ops::fs::tier, `vh fs tier`) on the in-memory
+// Storage tiers by directory (migration 202, Remote::contentTierAt, ops::fs::tier, `vh fs tier`) on the in-memory
 // bucket: which tier a path gets, that every way of writing content takes it, and what applying it rewrites.
 
 #include "../helpers/parity.hpp"
@@ -57,7 +57,7 @@ protected:
     }
 
     static void setVaultTier(const std::shared_ptr<storage::CloudEngine>& engine, const std::string& id) {
-        std::static_pointer_cast<vault::model::S3Vault>(engine->vault)->storage_tier_id =
+        std::static_pointer_cast<vault::model::S3Vault>(engine->vault)->onlyRemote().storage_tier_id =
             id.empty() ? std::nullopt : std::make_optional(id);
         engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::AWS));
     }
@@ -71,12 +71,12 @@ protected:
     }
 
     static std::string tierAt(const VFixture& f, const std::string& path) {
-        const auto t = f.engine->contentTierFor(path);
+        const auto t = f.engine->onlyRemote().contentTierFor(path);
         return t ? t->id : "default";
     }
 
     static std::string sourceOf(const VFixture& f, const std::string& path) {
-        const auto t = f.engine->contentTierAt(path);
+        const auto t = f.engine->onlyRemote().contentTierAt(path);
         return t.directory ? t.directory->string() : "vault";
     }
 
@@ -292,7 +292,7 @@ TEST_F(DirectoryTiersTest, AStoredTierTheProviderDoesNotOfferStopsWritesBelowIt)
     const auto view = set(f, "/tapes", "glacier");
     ASSERT_TRUE(view.tier);
     f.engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::CloudflareR2));
-    EXPECT_THROW((void)f.engine->contentTierFor("/tapes/a"), std::runtime_error);
+    EXPECT_THROW((void)f.engine->onlyRemote().contentTierFor("/tapes/a"), std::runtime_error);
     EXPECT_EQ(tierAt(f, "/a"), "default");
     const auto shown = tier::show(superUser, f.vault->id, "/tapes");
     ASSERT_TRUE(shown.problem);

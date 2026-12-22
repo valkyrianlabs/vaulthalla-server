@@ -320,8 +320,8 @@ TEST_F(GatewayUpstreamTest, AProfileCreatesTheUpstreamBucketAndBindsAVaultWithIt
     ASSERT_TRUE(vault);
     EXPECT_EQ(vault->name, name);
     EXPECT_EQ(vault->owner_id, superUser->id);
-    EXPECT_EQ(vault->api_key_id, keyId);
-    EXPECT_EQ(vault->bucket, "vlp-" + name);
+    EXPECT_EQ(vault->onlyRemote().api_key_id, keyId);
+    EXPECT_EQ(vault->onlyRemote().bucket, "vlp-" + name);
     EXPECT_FALSE(vault->encrypt_upstream);
     EXPECT_EQ(row->vault_id.value_or(0), vault->id);
     const auto policy = policyOf(name);
@@ -356,7 +356,7 @@ TEST_F(GatewayUpstreamTest, ThisAccountsOwnEmptyBucketIsAdopted) {
     EXPECT_FALSE(row->created_by_vaulthalla) << "an adopted bucket is never recorded as created by Vaulthalla";
     const auto vault = std::dynamic_pointer_cast<vault::model::S3Vault>(vaultOf(name));
     ASSERT_TRUE(vault);
-    EXPECT_EQ(vault->bucket, name);
+    EXPECT_EQ(vault->onlyRemote().bucket, name);
     std::scoped_lock lock(cloud->mutex);
     EXPECT_EQ(cloud->deleteBucketCalls, 0u);
 }
@@ -848,7 +848,7 @@ TEST_F(GatewayUpstreamTest, ChangedSyncSettingsFollowToTheBucketsCreatedFromTheP
     const auto vault = std::dynamic_pointer_cast<vault::model::S3Vault>(vaultOf(followed));
     ASSERT_TRUE(vault);
     EXPECT_FALSE(vault->encrypt_upstream);
-    EXPECT_EQ(vault->bucket, followed);
+    EXPECT_EQ(vault->onlyRemote().bucket, followed);
 }
 
 // ---- the two surfaces ------------------------------------------------------------------------------------------------

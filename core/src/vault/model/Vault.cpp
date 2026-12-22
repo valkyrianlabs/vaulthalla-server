@@ -228,9 +228,9 @@ std::string vh::vault::model::to_string(const Vault& v) {
     out += "Type: " + to_string(v.type) + "\n";
     if (v.uid) out += "Vault UID: " + vl::keykit::toBase32(*v.uid) + "\n";
     if (const auto* s3 = dynamic_cast<const S3Vault*>(&v)) {
-        out += "API Key ID: " + std::to_string(s3->api_key_id) + "\n";
-        out += "Bucket: " + s3->bucket + "\n";
-        out += "Storage Tier: " + s3->storage_tier_id.value_or("provider default") + "\n";
+        out += "API Key ID: " + std::to_string(s3->firstRemote().api_key_id) + "\n";
+        out += "Bucket: " + s3->firstRemote().bucket + "\n";
+        out += "Storage Tier: " + s3->firstRemote().storage_tier_id.value_or("provider default") + "\n";
         out += "Storage Layout: " + std::string(describe(s3->storage_layout)) + "\n";
     }
     out += "Description: " + v.description + "\n";

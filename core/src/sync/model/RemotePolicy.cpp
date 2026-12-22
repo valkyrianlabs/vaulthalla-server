@@ -387,7 +387,7 @@ void RemotePolicy::preflightSpaceForPlan(const std::weak_ptr<Cloud>& ctx, const 
     }
 
     if (s3_request_budget.max_downloaded_bytes) {
-        const auto metrics = task->cloudEngine()->s3RequestMetrics();
+        const auto metrics = task->remote().s3RequestMetrics();
         const auto used = metrics.downloaded_bytes;
         const auto limit = *s3_request_budget.max_downloaded_bytes;
         const auto remaining = used >= limit ? uint64_t{0} : limit - used;

@@ -495,12 +495,12 @@ TEST_F(CloudRemoteReadTest, RequestBudgetRefusalFetchesNoBody) {
     const auto file = remoteEncrypted("/media/budget.bin", randomBytes(10'000, 5));
     s3::S3RequestBudget budget;
     budget.max_get_requests = 0;
-    engine_->configureS3RequestBudget(budget);
+    engine_->onlyRemote().configureS3RequestBudget(budget);
 
     EXPECT_THROW((void)engine_->openPlaintextReader(file, kHydrateStrict), ContentUnavailable);
     EXPECT_TRUE(bucket_->gets().empty()) << "the GET was refused before it was sent";
     EXPECT_FALSE(std::filesystem::exists(file->backing_path));
-    engine_->clearS3RequestBudget();
+    engine_->onlyRemote().clearS3RequestBudget();
 }
 
 TEST_F(CloudRemoteReadTest, HydrateIsVisibleToAnOuterUsageCapture) {

@@ -109,7 +109,7 @@ protected:
     static void evict(const VFixture& f, const std::string& path) {
         const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), path);
         if (!indexed) throw std::runtime_error("no remote index row for " + path);
-        (void)f.engine->indexAndDeleteFile(indexed);
+        (void)f.engine->indexAndDeleteFile(f.engine->onlyRemote(), indexed);
     }
 
     static std::filesystem::path backingOf(const VFixture& f, const std::string& path) {

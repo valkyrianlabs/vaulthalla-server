@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <cstdint>
 #include <ctime>
 #include <optional>
@@ -7,8 +9,8 @@
 #include <string>
 #include <string_view>
 
-// The per-vault remote access gate (design/cloud/managed-remotes.md, "Entitlement states and the access gate"): what an
-// S3 vault may still do with its bucket.
+// The access gate of one remote (design/cloud/managed-remotes.md, "Entitlement states and the access gate"): what an S3
+// vault may still do with that bucket.
 //
 //   full       everything (no row: full)
 //   read_only  reads and hydrates work; no PUT, COPY, DELETE or manifest publish. Local writes and deletes are kept
@@ -20,7 +22,7 @@
 // stored in vault_remote_access (migration 140) and held in memory, so the checks below never touch the database:
 // they are safe on FUSE, HTTP and ws threads. The gate prevents failures instead of retrying them: a sync pass of a
 // restricted vault is skipped and records why (sync_event stalled, "skipped: remote read-only"), hydrate refuses
-// before any request, and every metered request of a controller tagged with the vault (s3::Controller::recordRequest,
+// before any request, and every metered request of a controller tagged with the remote (s3::Controller::recordRequest,
 // beside the protection guard) is refused as a last line, so no path can write by accident.
 namespace vh::storage::remote_access {
 
@@ -36,22 +38,23 @@ struct State {
     std::optional<std::time_t> set_at;
 };
 
-// What is held in memory for the vault (Full when nothing is): never blocks on the database.
-[[nodiscard]] Mode mode(uint32_t vaultId) noexcept;
-[[nodiscard]] State state(uint32_t vaultId);
+// What is held in memory for the remote (Full when nothing is): never blocks on the database.
+[[nodiscard]] Mode mode(vault::model::RemoteRef remote) noexcept;
+[[nodiscard]] State state(vault::model::RemoteRef remote);
 
-// Reads the vault's row into memory (a CloudEngine does this when it is built: at start, on reload and after an
+// Reads the remote's row into memory (a CloudEngine does this when it is built: at start, on reload and after an
 // attach's cutover). A database failure keeps what memory held.
-void refresh(uint32_t vaultId);
-// Forgets the vault (its row is gone: the vault was detached or deleted).
-void forget(uint32_t vaultId) noexcept;
+void refresh(vault::model::RemoteRef remote);
+// Forgets the remotes of a vault that has none any more (it was detached or deleted).
+void forgetVault(uint32_t vaultId) noexcept;
 
 // The internal setter: writes the row, then memory, and records the audit event `vault.remote.access` (with the
-// cause). Only an S3 vault has remote access to gate (std::invalid_argument otherwise). Back to full from a restriction,
-// it starts the vault's sync pass, which uploads what waited. Returns the new state.
-State set(uint32_t vaultId, Mode mode, const std::optional<std::string>& reason, const std::string& setBy);
+// cause). Only a live S3 vault's remote can be gated (std::invalid_argument otherwise). Back to full from a restriction,
+// it starts the vault's sync, which uploads what waited. Returns the new state.
+State set(vault::model::RemoteRef remote, Mode mode, const std::optional<std::string>& reason,
+          const std::string& setBy);
 
-// The gate refused a request: the vault's access does not allow it. Not a provider error, never retried.
+// The gate refused a request: the remote's access does not allow it. Not a provider error, never retried.
 class Restricted final : public std::runtime_error {
 public:
     Restricted(uint32_t vaultId, Mode mode, std::string_view operation);
@@ -68,9 +71,9 @@ private:
 // Writes (PUT, COPY, DELETE, manifest publish) need full access; reads (LIST, HEAD, GET) need anything but none.
 [[nodiscard]] constexpr bool allowsWrites(const Mode m) noexcept { return m == Mode::Full; }
 [[nodiscard]] constexpr bool allowsReads(const Mode m) noexcept { return m != Mode::None; }
-// Throws Restricted when the vault's access doesn't allow the operation (named in the message).
-void requireWrite(uint32_t vaultId, std::string_view operation);
-void requireRead(uint32_t vaultId, std::string_view operation);
+// Throws Restricted when the remote's access doesn't allow the operation (named in the message).
+void requireWrite(vault::model::RemoteRef remote, std::string_view operation);
+void requireRead(vault::model::RemoteRef remote, std::string_view operation);
 
 // Drops everything held in memory: storage::Manager::initStorageEngines starts over with it, and the engines it builds
 // read their rows again (a test's schema reset reuses vault ids).

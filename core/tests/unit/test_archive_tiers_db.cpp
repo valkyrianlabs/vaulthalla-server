@@ -36,7 +36,7 @@ using storage::ContentArchived;
 class ArchiveTiersTest : public ProviderHarness {
 protected:
     static void setTier(const std::shared_ptr<storage::CloudEngine>& engine, const std::string& tier) {
-        std::static_pointer_cast<vault::model::S3Vault>(engine->vault)->storage_tier_id = tier;
+        std::static_pointer_cast<vault::model::S3Vault>(engine->vault)->onlyRemote().storage_tier_id = tier;
         engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::AWS));
     }
 

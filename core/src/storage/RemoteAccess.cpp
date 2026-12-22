@@ -1,7 +1,6 @@
 #include "storage/RemoteAccess.hpp"
 
 #include "audit/Trail.hpp"
-#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAccess.hpp"
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
@@ -20,7 +19,7 @@ namespace remote_access_detail {
 
 struct Held {
     std::shared_mutex mutex;
-    std::map<uint32_t, State> states;   // only vaults whose row says something: no entry = full
+    std::map<uint32_t, State> states;   // by remote; only those whose row says something: no entry = full
 };
 
 Held& held() {
@@ -28,10 +27,10 @@ Held& held() {
     return h;
 }
 
-void remember(const State& s) {
+void remember(const vault::model::RemoteRef remote, const State& s) {
     auto& h = held();
     std::unique_lock lock(h.mutex);
-    h.states[s.vault_id] = s;
+    h.states[remote.id] = s;
 }
 
 }
@@ -51,38 +50,42 @@ std::optional<Mode> modeFromString(const std::string_view text) {
     return std::nullopt;
 }
 
-Mode mode(const uint32_t vaultId) noexcept {
+Mode mode(const vault::model::RemoteRef remote) noexcept {
     auto& h = remote_access_detail::held();
     std::shared_lock lock(h.mutex);
-    const auto it = h.states.find(vaultId);
+    const auto it = h.states.find(remote.id);
     return it == h.states.end() ? Mode::Full : it->second.mode;
 }
 
-State state(const uint32_t vaultId) {
+State state(const vault::model::RemoteRef remote) {
     auto& h = remote_access_detail::held();
     std::shared_lock lock(h.mutex);
-    const auto it = h.states.find(vaultId);
-    if (it == h.states.end()) return State{.vault_id = vaultId, .mode = Mode::Full, .reason = {}, .set_by = {}, .set_at = {}};
+    const auto it = h.states.find(remote.id);
+    if (it == h.states.end())
+        return State{.vault_id = remote.vault_id, .mode = Mode::Full, .reason = {}, .set_by = {}, .set_at = {}};
     return it->second;
 }
 
-void refresh(const uint32_t vaultId) {
+void refresh(const vault::model::RemoteRef remote) {
     try {
-        const auto remote = db::query::vault::Remote::find(vaultId);
-        if (const auto row = remote ? db::query::vault::RemoteAccess::get(*remote) : std::nullopt)
-            remote_access_detail::remember(*row);
-        else forget(vaultId);
+        if (const auto row = db::query::vault::RemoteAccess::get(remote)) {
+            remote_access_detail::remember(remote, *row);
+            return;
+        }
+        auto& h = remote_access_detail::held();
+        std::unique_lock lock(h.mutex);
+        h.states.erase(remote.id);
     } catch (const std::exception& e) {
         // What memory held stays: an unreadable database never turns a restricted vault into a writable one.
-        log::Registry::storage()->warn("[RemoteAccess] Vault {}: access not read ({}); keeping {}", vaultId, e.what(),
-                                       to_string(mode(vaultId)));
+        log::Registry::storage()->warn("[RemoteAccess] Vault {}: access not read ({}); keeping {}", remote.vault_id,
+                                       e.what(), to_string(mode(remote)));
     }
 }
 
-void forget(const uint32_t vaultId) noexcept {
+void forgetVault(const uint32_t vaultId) noexcept {
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
-    h.states.erase(vaultId);
+    std::erase_if(h.states, [vaultId](const auto& entry) { return entry.second.vault_id == vaultId; });
 }
 
 void clear() noexcept {
@@ -91,12 +94,14 @@ void clear() noexcept {
     h.states.clear();
 }
 
-State set(const uint32_t vaultId, const Mode newMode, const std::optional<std::string>& reason, const std::string& setBy) {
-    const auto before = mode(vaultId);
-    const auto remote = db::query::vault::Remote::find(vaultId);
-    const auto stored = remote ? db::query::vault::RemoteAccess::set(*remote, newMode, reason, setBy) : std::nullopt;
+State set(const vault::model::RemoteRef remote, const Mode newMode, const std::optional<std::string>& reason,
+          const std::string& setBy) {
+    const auto vaultId = remote.vault_id;
+    const auto before = mode(remote);
+    const auto stored = remote.id != 0 ? db::query::vault::RemoteAccess::set(remote, newMode, reason, setBy)
+        : std::nullopt;
     if (!stored) throw std::invalid_argument("vault " + std::to_string(vaultId) + " is not a live S3 vault");
-    remote_access_detail::remember(*stored);
+    remote_access_detail::remember(remote, *stored);
     vh::audit::record({.action = "vault.remote.access", .outcome = vh::audit::Outcome::Success, .actor_id = std::nullopt,
                        .actor = setBy, .vault_id = vaultId, .entry_id = std::nullopt,
                        .details = {{"from", std::string(to_string(before))},
@@ -126,12 +131,12 @@ std::string_view Restricted::code() const noexcept {
     return mode_ == Mode::None ? "remote_unavailable" : "remote_read_only";
 }
 
-void requireWrite(const uint32_t vaultId, const std::string_view operation) {
-    if (const auto m = mode(vaultId); !allowsWrites(m)) throw Restricted(vaultId, m, operation);
+void requireWrite(const vault::model::RemoteRef remote, const std::string_view operation) {
+    if (const auto m = mode(remote); !allowsWrites(m)) throw Restricted(remote.vault_id, m, operation);
 }
 
-void requireRead(const uint32_t vaultId, const std::string_view operation) {
-    if (const auto m = mode(vaultId); !allowsReads(m)) throw Restricted(vaultId, m, operation);
+void requireRead(const vault::model::RemoteRef remote, const std::string_view operation) {
+    if (const auto m = mode(remote); !allowsReads(m)) throw Restricted(remote.vault_id, m, operation);
 }
 
 }

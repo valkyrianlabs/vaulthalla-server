@@ -69,7 +69,7 @@ namespace restore_detail {
 bool providerCopiesVersions(const storage::CloudEngine& engine) {
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine.vault);
     if (!s3) return false;
-    const auto key = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
+    const auto key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
     if (!key) return true;   // as before: the copy decides by key, size and layout alone
     return capabilitiesOf(storage::s3::provider::admin::providerIdentity(*key)).restore_copy;
 }
@@ -337,7 +337,7 @@ FilePtr adoptIndexOnly(const std::shared_ptr<storage::CloudEngine>& engine, cons
         ensureParentDirectories(engine, vaultPath, user);
         auto remote = std::make_shared<fs::model::File>(gen);
         remote->path = vaultPath;
-        return engine->indexAndDeleteFile(remote);
+        return engine->indexAndDeleteFile(engine->onlyRemote(), remote);
     }
     if (!expected) throw fs::ContentConflict("a file appeared at the destination since the plan");
 
@@ -408,13 +408,13 @@ void publishRestored(const std::shared_ptr<storage::CloudEngine>& engine, const 
                      const std::optional<sync::model::Baseline>& baseline, RestoreOutcome& out) {
     const sync::model::Action action{sync::model::ActionType::Upload, {indexRow->path.u8string()}, indexRow, nullptr};
     try {
-        engine->applyRemoteIndexMutation({action});
+        engine->onlyRemote().applyRemoteIndexMutation({action});
     } catch (const std::exception& e) {
         // The index rows are written before the manifest is published: only the manifest lags (the next pass keeps
         // using the index while the manifest ETag is unchanged).
         out.notes.push_back(std::string("the remote index manifest was not republished: ") + e.what());
     }
-    if (baseline) sync::tasks::recordBaseline(engine, *baseline);
+    if (baseline) sync::tasks::recordBaseline(engine->onlyRemote().ref(), *baseline);
 }
 
 struct PassLease {
@@ -473,7 +473,7 @@ struct PlanContext {
         if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine->vault)) encryptUpstream = s3->encrypt_upstream;
         copiesVersions = providerCopiesVersions(*engine);
         openConflicts = db::query::sync::Conflict::openForVault(engine->vault->id);
-        baselines = db::query::sync::Conflict::baselines(engine->remote());
+        baselines = db::query::sync::Conflict::baselines(engine->onlyRemote().ref());
     }
 };
 
@@ -540,7 +540,8 @@ PlanItem itemFor(const PlanContext& ctx, const VersionRow& v, const std::filesys
     }
     if (sameKey) {
         // The key's current version already holds these bytes (a copy of it): nothing to do.
-        const auto latest = db::query::recovery::ObjectVersion::listForKey(engine->remote(), destKey, false, 1);
+        const auto latest = db::query::recovery::ObjectVersion::listForKey(engine->onlyRemote().ref(), destKey, false,
+                                                                           1);
         if (!latest.empty() && latest.front().is_latest && !latest.front().is_delete_marker &&
             (sameEtag(latest.front().etag, v.etag) ||
              (encrypted && latest.front().encryption_iv && latest.front().encryption_iv == v.encryption_iv &&
@@ -614,7 +615,7 @@ void tally(Plan& plan, const storage::CloudEngine& engine) {
     est.planned_body_download_bytes = e.download_bytes;
     est.planned_upload_bytes = e.upload_bytes;
     try {
-        const auto report = storage::s3::pricing::estimatePlannedS3Sync(engine, est);
+        const auto report = storage::s3::pricing::estimatePlannedS3Sync(engine.onlyRemote(), est);
         if (report.available) e.cost = Money{.amount = report.estimated_cost, .currency = report.currency};
         else e.unpriced_reason = report.unavailable_reason.empty() ? "no price profile for this provider"
                                                                    : report.unavailable_reason;
@@ -654,7 +655,7 @@ Plan planOne(const std::shared_ptr<storage::CloudEngine>& engine, const uint64_t
              const std::optional<std::filesystem::path>& destination) {
     if (!engine || !engine->vault) throw std::invalid_argument("a restore plan needs a cloud vault engine");
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(versionRowId));
-    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key))
+    if (!row || row->remote_id != engine->onlyRemote().ref().id || versions::isInternalKey(row->object_key))
         throw std::invalid_argument("no such provider version in this vault");
     Plan plan;
     plan.vault_id = engine->vault->id;
@@ -678,13 +679,14 @@ Plan planAt(const std::shared_ptr<storage::CloudEngine>& engine, const std::file
     const bool opaque = engine->opaqueLayout();
 
     // A file when the index knows its exact key (or the vault has a file there); otherwise a directory prefix.
-    auto rows = db::query::recovery::ObjectVersion::listAsOf(engine->remote(), fileKey, at, limit);
+    auto rows = db::query::recovery::ObjectVersion::listAsOf(engine->onlyRemote().ref(), fileKey, at, limit);
     const bool rootIsFile = !fileKey.empty() &&
                             (std::ranges::any_of(rows, [&](const auto& r) { return r.object_key == fileKey; }) ||
                              db::query::fs::File::getFileByPath(vaultId, root) != nullptr);
     if (rootIsFile) std::erase_if(rows, [&](const auto& r) { return r.object_key != fileKey; });
     else {
-        rows = db::query::recovery::ObjectVersion::listAsOf(engine->remote(), versions::directoryPrefixOf(*engine, root), at, limit);
+        rows = db::query::recovery::ObjectVersion::listAsOf(engine->onlyRemote().ref(),
+                                                            versions::directoryPrefixOf(*engine, root), at, limit);
         // opaque_v1: the objects of the files the database places under the directory (at their current paths).
         if (opaque) std::erase_if(rows, [&](const auto& r) { return !versions::keyUnder(*engine, r.object_key, root); });
     }
@@ -798,7 +800,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
     const auto id = RecoveryId::parse(item.source_id);
     if (id.type != RecoveryId::Type::ProviderVersion) throw std::invalid_argument("not a provider version: " + item.source_id);
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(id.id));
-    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key))
+    if (!row || row->remote_id != engine->onlyRemote().ref().id || versions::isInternalKey(row->object_key))
         throw std::invalid_argument("no such provider version in this vault: " + item.source_id);
     const auto destPath = item.destination_path.empty() ? versions::vaultPathOf(*engine, row->object_key)
                                                         : std::filesystem::path(item.destination_path).lexically_normal();
@@ -838,7 +840,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
         planned.planned_body_download_bytes = objectBytes;
         planned.planned_upload_bytes = objectBytes;
         planned.remote_index_objects = 1;
-        price.emplace(*engine, planned, d::kRestoreOperation, destKey);
+        price.emplace(engine->onlyRemote(), planned, d::kRestoreOperation, destKey);
     } catch (const storage::ContentUnavailable& e) {
         out.retryable = true;
         return result("failed", e.what());
@@ -855,7 +857,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             cap.max_head_requests = 1;
             cap.max_get_requests = 0;
             const storage::ScopedS3RequestUsageCapture headCap(*engine, cap);
-            head = engine->headObjectVersion(srcKey, row->version_id);
+            head = engine->onlyRemote().headObjectVersion(srcKey, row->version_id);
         }
         if (!head) return result("unavailable", "the provider no longer holds this version");
         if (head->delete_marker) return result("unavailable", "a delete marker is not content");
@@ -911,12 +913,12 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             gen->encrypted_with_key_version = meta.encrypted ? meta.key_version : 0u;
             gen->content_hash = meta.content_hash;
             gen->remote_encrypted = meta.encrypted;
-            gen->remote_storage_class = engine->writeStorageClass(destPath);
+            gen->remote_storage_class = engine->onlyRemote().writeStorageClass(destPath);
             gen->updated_at = std::time(nullptr);
 
             std::string newEtag;
             std::optional<std::string> newVersionId;
-            if (const auto already = d::copiedCurrent(engine->remote(), destKey, *row, meta)) {
+            if (const auto already = d::copiedCurrent(engine->onlyRemote().ref(), destKey, *row, meta)) {
                 newEtag = already->etag.value_or(meta.etag);
                 newVersionId = already->version_id;
                 out.notes.emplace_back("the provider already holds this content as the current version (an earlier "
@@ -926,7 +928,8 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
                 cap.max_copy_requests = 1;
                 cap.max_get_requests = 0;
                 const storage::ScopedS3RequestUsageCapture copyCap(*engine, cap);
-                const auto copied = engine->copyObjectVersionAsOwnWrite(srcKey, row->version_id, destKey, meta.object_size,
+                const auto copied = engine->copyObjectVersionAsOwnWrite(engine->onlyRemote(), srcKey, row->version_id,
+                                                                        destKey, meta.object_size,
                                                                         meta.etag, gen);
                 newEtag = copied.etag;
                 newVersionId = copied.version_id;
@@ -991,7 +994,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
                 cap.max_head_requests = 0;
                 cap.max_downloaded_bytes = meta.object_size + d::kRestoreErrorSlack;
                 const storage::ScopedS3RequestUsageCapture getCap(*engine, cap);
-                const auto got = engine->streamObjectVersion(
+                const auto got = engine->onlyRemote().streamObjectVersion(
                     srcKey, row->version_id, meta.etag.empty() ? std::nullopt : std::make_optional(meta.etag),
                     meta.object_size, [&](const std::span<const uint8_t> bytes) { fetched.write(bytes); });
                 if (got.body_bytes != meta.object_size)
@@ -1077,7 +1080,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
                 if (const auto replay = local::backlog::replayBeforeUpload(*engine, *committed); replay.blocked)
                     throw std::runtime_error("earlier versions could not be replayed upstream first: " +
                                              replay.error.value_or("unknown"));
-                engine->upload(committed);
+                engine->upload(engine->onlyRemote(), committed);
                 const auto put = s3::Controller::lastPutOutcome();
                 if (!put.etag.empty()) out.new_etag = put.etag;
                 out.new_version_id = put.version_id;
@@ -1124,7 +1127,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             cap.max_downloaded_bytes = meta.object_size + d::kRestoreErrorSlack;
             const storage::ScopedS3RequestUsageCapture getCap(*engine, cap);
             std::vector<uint8_t> buf;
-            const auto got = engine->streamObjectVersion(
+            const auto got = engine->onlyRemote().streamObjectVersion(
                 srcKey, row->version_id, meta.etag.empty() ? std::nullopt : std::make_optional(meta.etag),
                 meta.object_size, [&](const std::span<const uint8_t> bytes) {
                     if (sealer) sealer->write(bytes);
@@ -1214,7 +1217,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             if (const auto replay = local::backlog::replayBeforeUpload(*engine, *committed); replay.blocked)
                 throw std::runtime_error("earlier versions could not be replayed upstream first: " +
                                          replay.error.value_or("unknown"));
-            engine->upload(committed);
+            engine->upload(engine->onlyRemote(), committed);
             const auto put = s3::Controller::lastPutOutcome();
             if (!put.etag.empty()) out.new_etag = put.etag;
             out.new_version_id = put.version_id;

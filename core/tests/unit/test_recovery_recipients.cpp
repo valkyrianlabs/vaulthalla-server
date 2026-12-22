@@ -576,7 +576,7 @@ TEST_F(RecoveryRequirement, ARecipientCoversEveryNeededVersionOnlyWithItsEnvelop
     EXPECT_EQ(s.recovery.uncovered_versions, (std::vector<unsigned int>{1}));
     const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine);
     ASSERT_TRUE(cloud);
-    EXPECT_EQ(cloud->ensureRecoveryEnvelopes(), 1u);  // what each sync pass runs first
+    EXPECT_EQ(cloud->ensureRecoveryEnvelopes(cloud->onlyRemote()), 1u);  // what each sync pass runs first
     EXPECT_EQ(statusOf(engine->vault->id).recovery.state, "recipient");
 }
 

@@ -509,7 +509,8 @@ TEST_F(RecoveryProviderTest, APlaintextVersionInAnEncryptingVaultIsRefusedUnless
     storage::upstream::guard::clearForTesting();
     sync::events::subscriptions::invalidateCache();
     const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(f.vault);
-    runtime::Deps::get().apiKeyManager->setAdmin(s3->api_key_id, true, providerState()->account, "{}", std::time(nullptr));
+    runtime::Deps::get().apiKeyManager->setAdmin(s3->onlyRemote().api_key_id, true, providerState()->account, "{}",
+                                                 std::time(nullptr));
     const auto status = sync::events::subscriptions::enable(
         {.vault_id = f.vault->id, .prefix = "", .foreign_objects = "import", .baseline_required = false});
     ASSERT_EQ(status.state, "active");
@@ -649,7 +650,8 @@ TEST_F(RecoveryProviderTest, TheCopysNotificationSettlesAsOurOwnWrite) {
     sync::events::subscriptions::invalidateCache();
     auto f = versionedVault();
     const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(f.vault);
-    runtime::Deps::get().apiKeyManager->setAdmin(s3->api_key_id, true, providerState()->account, "{}", std::time(nullptr));
+    runtime::Deps::get().apiKeyManager->setAdmin(s3->onlyRemote().api_key_id, true, providerState()->account, "{}",
+                                                 std::time(nullptr));
     const auto status = sync::events::subscriptions::enable(
         {.vault_id = f.vault->id, .prefix = "", .foreign_objects = "ignore", .baseline_required = false});
     ASSERT_EQ(status.state, "active");
@@ -671,12 +673,12 @@ TEST_F(RecoveryProviderTest, TheCopysNotificationSettlesAsOurOwnWrite) {
 
     // S3 tells us about the CopyObject: it is ours (the intent carries the object's ETag and size).
     auto decoded = sync::events::decodeAwsMessage(
-        awsBody(s3->bucket, "ObjectCreated:Copy", "ev/a.txt", "00000000000000FF", size,
+        awsBody(s3->onlyRemote().bucket, "ObjectCreated:Copy", "ev/a.txt", "00000000000000FF", size,
                 unquotedEtag, nowIso()),
         "copy-msg");
     ASSERT_TRUE(decoded.error.empty()) << decoded.error;
     for (auto& e : decoded.events) e.version_id = out.new_version_id;
-    (void)sync::events::ingest(decoded.events, std::nullopt, f.vault->id, s3->bucket);
+    (void)sync::events::ingest(decoded.events, std::nullopt, f.vault->id, s3->onlyRemote().bucket);
     sync::events::Applier applier({
         .tryAcquirePass = [](const uint32_t v) { return leases().tryAcquirePass(v); },
         .releasePass = [](const uint32_t v) { leases().releasePass(v); },

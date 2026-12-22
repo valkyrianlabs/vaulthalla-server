@@ -58,13 +58,13 @@ std::shared_ptr<vault::model::S3Vault> authorizeVault(const Actor& actor, const 
     auto vault = requireS3Vault(vaultId);
     if (!rbac::resolver::Admin::has<EvVaultPerm>({.user = actor, .permission = vaultPerm, .vault_id = vaultId}))
         throw Denied("you do not have permission to manage vault '" + vault->name + "'");
-    if (!rbac::resolver::Admin::has<EvKeyPerm>({.user = actor, .permission = keyPerm, .api_key_id = vault->api_key_id}))
+    if (!rbac::resolver::Admin::has<EvKeyPerm>({.user = actor, .permission = keyPerm, .api_key_id = vault->onlyRemote().api_key_id}))
         throw Denied("you do not have permission to use the API key of vault '" + vault->name + "'");
     return vault;
 }
 
 std::string supportGap(const vault::model::S3Vault& vault) {
-    const auto key = db::query::vault::APIKey::getAPIKey(vault.api_key_id);
+    const auto key = db::query::vault::APIKey::getAPIKey(vault.onlyRemote().api_key_id);
     if (!key) return "the vault's API key no longer exists";
     if (key->provider == vault::model::S3Provider::BackblazeB2) return padmin::kB2EventsUnsupported;
     if (!padmin::supportsEvents(*key)) return "event-driven sync supports AWS S3 and Cloudflare R2 vaults only";
@@ -80,7 +80,7 @@ EventStatus toStatus(const vault::model::S3Vault& vault, const subs::Status& s) 
     EventStatus out;
     out.vault_id = vault.id;
     out.vault_name = vault.name;
-    out.bucket = s.bucket.empty() ? vault.bucket : s.bucket;
+    out.bucket = s.bucket.empty() ? vault.onlyRemote().bucket : s.bucket;
     out.unsupported_reason = supportGap(vault);
     out.supported = out.unsupported_reason.empty();
     out.state = s.state;
@@ -146,13 +146,13 @@ void auditEvents(const Actor& actor, const std::string& action, const vault::mod
         r.user_name = actor->name();
     }
     r.action = action;
-    if (const auto key = db::query::vault::APIKey::getAPIKey(vault.api_key_id)) {
-        const auto id = storage::upstream::identityFor(*key, vault.bucket);
+    if (const auto key = db::query::vault::APIKey::getAPIKey(vault.onlyRemote().api_key_id)) {
+        const auto id = storage::upstream::identityFor(*key, vault.onlyRemote().bucket);
         r.provider = id.provider;
         r.account_ref = id.account_ref.value_or("");
     }
-    r.bucket = vault.bucket;
-    r.api_key_id = vault.api_key_id;
+    r.bucket = vault.onlyRemote().bucket;
+    r.api_key_id = vault.onlyRemote().api_key_id;
     r.vault_id = vault.id;
     r.outcome = outcome;
     r.detail_json = detail.is_object() ? detail.dump() : std::string("{}");
@@ -250,12 +250,12 @@ ManualIngest ingestEventRecords(const Actor& actor, const unsigned int vaultId, 
 
     const auto engine = std::dynamic_pointer_cast<storage::CloudEngine>(runtime::Deps::get().storageManager->getEngine(vaultId));
     if (!engine) throw Invalid("vault '" + vault->name + "' has no active S3 storage engine");
-    const auto key = engine->s3ApiKey();
+    const auto key = engine->onlyRemote().apiKey();
     if (!key) throw Invalid("vault '" + vault->name + "' has no API key");
 
     ManualIngest out;
     out.records = recordsJson.size();
-    const auto id = storage::upstream::identityFor(*key, vault->bucket);
+    const auto id = storage::upstream::identityFor(*key, vault->onlyRemote().bucket);
     std::vector<sync::events::UpstreamEvent> events;
     for (const auto& record : recordsJson) {
         const auto decoded = sync::events::decodeAwsMessage("{\"Records\":[" + record + "]}", "file");
@@ -264,7 +264,7 @@ ManualIngest ingestEventRecords(const Actor& actor, const unsigned int vaultId, 
             continue;
         }
         for (auto e : decoded.events) {
-            if (e.key.empty() || e.bucket != vault->bucket) {
+            if (e.key.empty() || e.bucket != vault->onlyRemote().bucket) {
                 ++out.skipped;
                 continue;
             }
@@ -276,7 +276,7 @@ ManualIngest ingestEventRecords(const Actor& actor, const unsigned int vaultId, 
     out.events = events.size();
     eventsMapped([&] {
         if (!events.empty())
-            out.inserted = sync::events::ingest(events, std::nullopt, vaultId, vault->bucket).inserted;
+            out.inserted = sync::events::ingest(events, std::nullopt, vaultId, vault->onlyRemote().bucket).inserted;
         const auto applied = sync::events::Applier().applyVault(vaultId);
         out.applied = applied.applied;
         out.self = applied.self;

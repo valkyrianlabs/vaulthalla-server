@@ -134,7 +134,7 @@ void recordReplayed(const storage::CloudEngine& engine, const rq::GenerationRow&
         f->updated_at = g.source_updated_at.value_or(g.created_at);
         if (!etag.empty()) f->remote_etag = etag;
         if (versionId && !versionId->empty() && *versionId != "null") f->remote_version_id = versionId;
-        f->remote_storage_class = engine.writeStorageClass(g.path);
+        f->remote_storage_class = engine.onlyRemote().writeStorageClass(g.path);
         const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine.vault);
         if (s3 && s3->encrypt_upstream && g.encryption_iv && g.key_version) {
             f->remote_encrypted = true;
@@ -145,10 +145,10 @@ void recordReplayed(const storage::CloudEngine& engine, const rq::GenerationRow&
             f->encryption_iv.clear();
             f->encrypted_with_key_version = 0;
         }
-        db::query::sync::RemoteObjectIndex::upsertFile(engine.remote(), f);
+        db::query::sync::RemoteObjectIndex::upsertFile(engine.onlyRemote().ref(), f);
         if (liveFileId)
             db::query::sync::Conflict::upsertBaseline(
-                engine.remote(),
+                engine.onlyRemote().ref(),
                 sync::model::Baseline::afterReplay(*liveFileId, g.content_hash, g.size_bytes,
                                                    etag.empty() ? std::nullopt : std::make_optional(etag)));
     } catch (const std::exception& e) {
@@ -182,7 +182,7 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
     const bool release = smartCache(engine);
     std::vector<rq::ObjectVersionRow> known;
     try {
-        known = rq::ObjectVersion::listForKey(engine.remote(), key, false, 1000);
+        known = rq::ObjectVersion::listForKey(engine.onlyRemote().ref(), key, false, 1000);
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[LocalVersions] Vault {}: version index of '{}' unavailable: {}", vaultId, key,
                                        e.what());
@@ -209,7 +209,7 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
 
         std::optional<std::string> versionId;
         try {
-            versionId = engine.uploadGeneration(key, store::blobPath(ref, *g.storage_name), g);
+            versionId = engine.uploadGeneration(engine.onlyRemote(), key, store::blobPath(ref, *g.storage_name), g);
             recordReplayed(engine, g, storage::s3::Controller::lastPutOutcome().etag, versionId, liveFileId);
         } catch (const storage::ContentUnavailable& e) {
             skipOne(g, e.what(), report);
@@ -284,7 +284,8 @@ ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::mo
             if (!seen.contains(g.id)) rows.push_back(std::move(g));
         if (!otherKey.empty()) renamedAway.skipped = rq::Generation::markSkipped(otherKey);
 
-        auto report = replay(engine, key, std::move(rows), agreedContentHash(engine.remote(), file.id), file.id);
+        auto report = replay(engine, key, std::move(rows), agreedContentHash(engine.onlyRemote().ref(), file.id),
+                             file.id);
         report.skipped += renamedAway.skipped;
         return report;
     });
@@ -444,7 +445,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
     }
 
     std::size_t rowsLeft = maxRows;
-    for (const auto& key : orphanedKeys(engine.remote(), maxRows)) {
+    for (const auto& key : orphanedKeys(engine.onlyRemote().ref(), maxRows)) {
         const auto vaultPath = "/" + key;
         auto rows = pendingUnderKey(vaultId, vaultPath, key);
         if (rows.empty()) continue;
@@ -453,7 +454,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
         ++report.keys;
 
         try {
-            if (!keepsHistory || !bucketHadKey(engine.remote(), key)) {
+            if (!keepsHistory || !bucketHadKey(engine.onlyRemote().ref(), key)) {
                 report.orphaned += rq::Generation::markSkipped(idsOf(rows), "orphaned");
                 continue;
             }
@@ -463,11 +464,11 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
             planned.put_requests = rows.size();
             planned.delete_requests = 1;
             for (const auto& g : rows) planned.planned_upload_bytes += g.cipher_bytes.value_or(g.size_bytes);
-            provider::metering::PriceReservation price(engine, planned, "backlog_settle", key);
+            provider::metering::PriceReservation price(engine.onlyRemote(), planned, "backlog_settle", key);
 
             // The index says the object is gone; the provider decides. Present after all (another writer, an index
             // behind the bucket): a pass reconciles the key, these rows stay as they are.
-            if (engine.headObjectKeyStrict(key)) {
+            if (engine.onlyRemote().headObjectKeyStrict(key)) {
                 price.release();
                 continue;
             }
@@ -480,8 +481,8 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
             report.failed += replayed.failed;
             if (replayed.sent > 0) {
                 // The last replay made an old generation the key's current object: the file stays deleted.
-                engine.removeRemoteKey(key, vaultPath);
-                db::query::sync::RemoteObjectIndex::deleteKey(engine.remote(), vaultPath);
+                engine.removeRemoteKey(engine.onlyRemote(), key, vaultPath);
+                db::query::sync::RemoteObjectIndex::deleteKey(engine.onlyRemote().ref(), vaultPath);
             }
             price.commit();
             if (replayed.blocked) {

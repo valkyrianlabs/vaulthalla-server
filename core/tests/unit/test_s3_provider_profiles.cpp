@@ -183,25 +183,23 @@ TEST(S3ProviderProfilesTest, VaultJsonRoundTripsStorageTier) {
     vault.owner_id = 7;
     vault.mount_point = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     vault.created_at = 1700000000;
-    vault.api_key_id = 9;
-    vault.bucket = "bucket";
-    vault.storage_tier_id = "standard_ia";
+    vault.remotes = {{.api_key_id = 9, .bucket = "bucket", .storage_tier_id = "standard_ia"}};
 
     nlohmann::json encoded = vault;
     ASSERT_TRUE(encoded.contains("storage_tier_id"));
     EXPECT_EQ("standard_ia", encoded.at("storage_tier_id"));
 
     const auto decoded = encoded.get<vh::vault::model::S3Vault>();
-    ASSERT_TRUE(decoded.storage_tier_id);
-    EXPECT_EQ("standard_ia", *decoded.storage_tier_id);
+    ASSERT_TRUE(decoded.onlyRemote().storage_tier_id);
+    EXPECT_EQ("standard_ia", *decoded.onlyRemote().storage_tier_id);
 
     encoded.erase("storage_tier_id");
     const auto missing = encoded.get<vh::vault::model::S3Vault>();
-    EXPECT_FALSE(missing.storage_tier_id);
+    EXPECT_FALSE(missing.onlyRemote().storage_tier_id);
 
     encoded["storage_tier_id"] = nullptr;
     const auto cleared = encoded.get<vh::vault::model::S3Vault>();
-    EXPECT_FALSE(cleared.storage_tier_id);
+    EXPECT_FALSE(cleared.onlyRemote().storage_tier_id);
 }
 
 TEST(S3ProviderProfilesTest, RequestMutationUsesSignedSystemHeaderNotMetadata) {

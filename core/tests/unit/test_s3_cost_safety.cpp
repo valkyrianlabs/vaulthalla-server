@@ -853,7 +853,7 @@ std::shared_ptr<vh::storage::CloudEngine> makeDbBackedCloudEngine(
     const std::shared_ptr<vh::storage::s3::Controller>& controller) {
     auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = vaultId;
-    vault->remote_id = vh::giveRemote(vaultId).id;
+    vault->remotes = {{.id = vh::giveRemote(vaultId).id}};
     vault->owner_id = 1;
     vault->type = vh::vault::model::VaultType::S3;
     vault->name = "s3-cost-safety-db";
@@ -1072,6 +1072,7 @@ std::shared_ptr<vh::storage::CloudEngine> makePlanningEngine() {
     auto engine = std::make_shared<vh::storage::CloudEngine>();
     engine->vault = vault;
     engine->sync = policy;
+    engine->setS3ControllerForTesting(nullptr);   // one remote, never asked
     return engine;
 }
 
@@ -1526,7 +1527,7 @@ TEST(S3CostSafetyTest, WsVaultUpdateRequiresConsumeToChangeApiKey) {
     const auto vaultId = seedDryRunS3VaultForDbTest(suffix, fake);
     const auto keyIdBefore = [&] {
         return std::static_pointer_cast<vh::vault::model::S3Vault>(
-            vh::db::query::vault::Vault::getVault(vaultId))->api_key_id;
+            vh::db::query::vault::Vault::getVault(vaultId))->onlyRemote().api_key_id;
     };
     const auto originalKeyId = keyIdBefore();
 
@@ -1803,7 +1804,7 @@ TEST(S3CostSafetyTest, RemoteEncryptedPayloadUsesCaseInsensitiveHeadMetadata) {
 
     auto remote = remoteFile("mixed-case-head.bin");
     remote->remote_encrypted = true;
-    const auto decrypted = engine->decryptRemotePayload(remote->path, ciphertext, remote);
+    const auto decrypted = engine->decryptRemotePayload(engine->onlyRemote(), remote->path, ciphertext, remote);
 
     EXPECT_EQ(plaintext, decrypted);
     EXPECT_EQ(1, fake->head_object_calls);
@@ -1846,7 +1847,7 @@ TEST(S3CostSafetyTest, ExplicitRemotePlaintextMetadataIsHonouredOnlyWhenTheVault
     const bool encrypting = s3->encrypt_upstream;
 
     s3->encrypt_upstream = false;
-    const auto decrypted = engine->decryptRemotePayload(
+    const auto decrypted = engine->decryptRemotePayload(engine->onlyRemote(),
         path,
         plaintext,
         local,
@@ -1854,7 +1855,7 @@ TEST(S3CostSafetyTest, ExplicitRemotePlaintextMetadataIsHonouredOnlyWhenTheVault
     EXPECT_EQ(plaintext, decrypted) << "a vault that doesn't encrypt upstream takes the label";
 
     s3->encrypt_upstream = true;
-    EXPECT_ANY_THROW((void)engine->decryptRemotePayload(
+    EXPECT_ANY_THROW((void)engine->decryptRemotePayload(engine->onlyRemote(),
         path,
         plaintext,
         local,
@@ -1881,7 +1882,7 @@ TEST(S3CostSafetyTest, ShareStyleRemotePayloadDoesNotTrustLocalFileIv) {
     fake->head_response = std::nullopt;
 
     const std::vector<uint8_t> remotePlaintext{'r', 'e', 'm', 'o', 't', 'e'};
-    const auto decrypted = engine->decryptRemotePayload(local->path, remotePlaintext, local, {});
+    const auto decrypted = engine->decryptRemotePayload(engine->onlyRemote(), local->path, remotePlaintext, local, {});
 
     EXPECT_EQ(remotePlaintext, decrypted);
 }
@@ -1901,7 +1902,7 @@ TEST(S3CostSafetyTest, TrustedRemoteFileMetadataDecryptsWhenHeadMetadataMissing)
     const auto ciphertext = engine->encryptionManager->encrypt(plaintext, remote);
     fake->head_response = std::nullopt;
 
-    const auto decrypted = engine->decryptRemotePayload(
+    const auto decrypted = engine->decryptRemotePayload(engine->onlyRemote(),
         remote->path,
         ciphertext,
         remote,
@@ -2003,7 +2004,7 @@ TEST(S3CostSafetyTest, PlaintextUpstreamUploadMutationDoesNotPoisonRemoteIndexWi
         {vh::sync::model::ActionType::Upload, {.rel = u8"uploads/plain.txt"}, local, nullptr}
     };
 
-    ASSERT_NO_THROW(engine->applyRemoteIndexMutation(plan));
+    ASSERT_NO_THROW(engine->onlyRemote().applyRemoteIndexMutation(plan));
 
     EXPECT_EQ(originalIv, local->encryption_iv);
     EXPECT_EQ(originalKeyVersion, local->encrypted_with_key_version);
@@ -2036,7 +2037,7 @@ TEST(S3CostSafetyTest, EncryptedUpstreamUploadMutationStoresRemoteEncryptionMeta
         {vh::sync::model::ActionType::Upload, {.rel = u8"uploads/encrypted.txt"}, local, nullptr}
     };
 
-    ASSERT_NO_THROW(engine->applyRemoteIndexMutation(plan));
+    ASSERT_NO_THROW(engine->onlyRemote().applyRemoteIndexMutation(plan));
 
     const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, indexed.size());
@@ -2057,7 +2058,7 @@ TEST(S3CostSafetyTest, UploadMutationStoresConfiguredAwsStorageClass) {
     engine->setS3ControllerForTesting(fake);
 
     const auto s3Vault = std::static_pointer_cast<vh::vault::model::S3Vault>(engine->vault);
-    s3Vault->storage_tier_id = "standard_ia";
+    s3Vault->onlyRemote().storage_tier_id = "standard_ia";
     engine->setS3ProviderProfileForTesting(
         vh::storage::s3::provider::resolve(vh::vault::model::S3Provider::AWS));
 
@@ -2070,7 +2071,7 @@ TEST(S3CostSafetyTest, UploadMutationStoresConfiguredAwsStorageClass) {
         {vh::sync::model::ActionType::Upload, {.rel = u8"uploads/aws-tier.txt"}, local, nullptr}
     };
 
-    ASSERT_NO_THROW(engine->applyRemoteIndexMutation(plan));
+    ASSERT_NO_THROW(engine->onlyRemote().applyRemoteIndexMutation(plan));
 
     const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, indexed.size());
@@ -2087,24 +2088,24 @@ TEST(S3CostSafetyTest, S3VaultDbRoundTripsStorageTierId) {
     auto vault = std::static_pointer_cast<vh::vault::model::S3Vault>(
         vh::db::query::vault::Vault::getVault(vaultId));
     ASSERT_TRUE(vault);
-    EXPECT_FALSE(vault->storage_tier_id);
+    EXPECT_FALSE(vault->onlyRemote().storage_tier_id);
 
-    vault->storage_tier_id = "standard_ia";
+    vault->onlyRemote().storage_tier_id = "standard_ia";
     vh::db::query::vault::Vault::upsertVault(vault);
 
     auto reloaded = std::static_pointer_cast<vh::vault::model::S3Vault>(
         vh::db::query::vault::Vault::getVault(vaultId));
     ASSERT_TRUE(reloaded);
-    ASSERT_TRUE(reloaded->storage_tier_id);
-    EXPECT_EQ("standard_ia", *reloaded->storage_tier_id);
+    ASSERT_TRUE(reloaded->onlyRemote().storage_tier_id);
+    EXPECT_EQ("standard_ia", *reloaded->onlyRemote().storage_tier_id);
 
-    reloaded->storage_tier_id = std::nullopt;
+    reloaded->onlyRemote().storage_tier_id = std::nullopt;
     vh::db::query::vault::Vault::upsertVault(reloaded);
 
     auto cleared = std::static_pointer_cast<vh::vault::model::S3Vault>(
         vh::db::query::vault::Vault::getVault(vaultId));
     ASSERT_TRUE(cleared);
-    EXPECT_FALSE(cleared->storage_tier_id);
+    EXPECT_FALSE(cleared->onlyRemote().storage_tier_id);
 }
 
 TEST(S3CostSafetyTest, StorageManagerUpdateRemovesOldEnginePathEntry) {
@@ -2232,7 +2233,7 @@ TEST(S3CostSafetyTest, IndexRemoteOnlyPreservesEncryptionMetadataInLocalRow) {
     remote->encryption_iv = "remote-iv";
     remote->encrypted_with_key_version = 5;
 
-    engine->indexAndDeleteFile(remote);
+    engine->indexAndDeleteFile(engine->onlyRemote(), remote);
 
     const auto indexed = vh::db::query::fs::File::getFileByPath(vaultId, "/index-only-encrypted.txt");
     ASSERT_TRUE(indexed);
@@ -2260,7 +2261,7 @@ TEST(S3CostSafetyTest, RemoteEncryptedDownloadCreatesBackingParentsAndDecrypts) 
     task->s3Map.emplace(remote->path.u8string(), remote);
     task->ensureDirectoriesFromRemote();
 
-    const auto created = engine->downloadFile(remote);
+    const auto created = engine->downloadFile(engine->onlyRemote(), remote);
     ASSERT_TRUE(created);
     EXPECT_TRUE(std::filesystem::exists(created->backing_path.parent_path()));
     EXPECT_TRUE(std::filesystem::exists(created->backing_path));
@@ -2283,7 +2284,7 @@ TEST(S3CostSafetyTest, KnownEncryptedRemoteWithoutIvFailsBeforeLocalCreate) {
     auto remote = remoteFile("missing-iv.txt");
     remote->remote_encrypted = true;
 
-    EXPECT_THROW((void)engine->downloadFile(remote), std::runtime_error);
+    EXPECT_THROW((void)engine->downloadFile(engine->onlyRemote(), remote), std::runtime_error);
     EXPECT_FALSE(vh::db::query::fs::File::getFileByPath(vaultId, "/missing-iv.txt"));
 }
 
@@ -4152,7 +4153,7 @@ TEST(S3CostSafetyTest, FirstManifestPublishUsesIfNoneMatchAndReportsConflict) {
     auto engine = makeDbBackedCloudEngine(vaultId, fake);
 
     EXPECT_THROW(
-        engine->publishRemoteIndexManifest(std::nullopt),
+        engine->onlyRemote().publishRemoteIndexManifest(std::nullopt),
         vh::storage::s3::ConditionalRequestFailed);
 
     ASSERT_EQ(1u, fake->if_match_values.size());
@@ -4175,7 +4176,7 @@ TEST(S3CostSafetyTest, DirectManifestPublishRetriesFirstPublishConflictWithFresh
         };
         auto engine = makeDbBackedCloudEngine(vaultId, fake);
 
-        EXPECT_NO_THROW(engine->publishRemoteIndexManifestWithRetry());
+        EXPECT_NO_THROW(engine->onlyRemote().publishRemoteIndexManifestWithRetry());
 
         ASSERT_EQ(2u, fake->if_match_values.size());
         EXPECT_FALSE(fake->if_match_values[0].has_value());
@@ -4212,7 +4213,7 @@ TEST(S3CostSafetyTest, ManifestPublishConflictRetriesAfterRefreshingKnownETag) {
             {vh::sync::model::ActionType::Upload, {.rel = u8"docs/report.txt"}, file, nullptr}
         };
 
-        EXPECT_NO_THROW(engine->applyRemoteIndexMutation(plan));
+        EXPECT_NO_THROW(engine->onlyRemote().applyRemoteIndexMutation(plan));
 
         ASSERT_EQ(2u, fake->if_match_values.size());
         ASSERT_TRUE(fake->if_match_values[0].has_value());
@@ -4288,7 +4289,7 @@ TEST(S3CostSafetyTest, ScopedBudgetClearsAfterThrownException) {
 
     EXPECT_THROW({
         const vh::storage::ScopedS3RequestBudget guard(
-            engine,
+            engine.onlyRemote(),
             vh::sync::model::s3RequestBudgetForPreset(vh::sync::model::S3BudgetPreset::Conservative));
         throw std::runtime_error("synthetic failure");
     }, std::runtime_error);
@@ -4314,7 +4315,7 @@ TEST(S3CostSafetyTest, ScopedBudgetClearsAfterBudgetException) {
     budget.max_get_requests = 0;
 
     EXPECT_THROW({
-        const vh::storage::ScopedS3RequestBudget guard(engine, budget);
+        const vh::storage::ScopedS3RequestBudget guard(engine.onlyRemote(), budget);
         fake->count(BudgetProbeS3Controller::RequestKind::Get);
     }, vh::storage::s3::RequestBudgetExceeded);
 
@@ -4613,7 +4614,7 @@ TEST(S3CostSafetyTest, SelectedDownloadBlocksIntelligentTieringArchiveStatus) {
     engine.setS3ControllerForTesting(fake);
 
     const auto file = remoteFile("archive-tier/object.bin", "INTELLIGENT_TIERING");
-    const auto blocked = engine.selectedDownloadBlocked(file);
+    const auto blocked = engine.selectedDownloadBlocked(engine.onlyRemote(), file);
     ASSERT_TRUE(blocked);
     EXPECT_EQ("INTELLIGENT_TIERING", blocked->storageClass());
     EXPECT_FALSE(blocked->restoring());
@@ -4644,7 +4645,7 @@ TEST(S3CostSafetyTest, EncryptedUploadDoesNotDownloadAfterPut) {
     file->encryption_iv = "iv";
     file->encrypted_with_key_version = 3;
 
-    engine.upload(file);
+    engine.upload(engine.onlyRemote(), file);
 
     EXPECT_EQ(1, fake->upload_object_with_metadata_calls);
     EXPECT_EQ(0, fake->download_to_buffer_calls);
@@ -4678,7 +4679,7 @@ TEST(S3CostSafetyTest, PlaintextUpstreamEmptyUploadWritesZeroByteRemoteObject) {
     file->size_bytes = 0;
     file->content_hash = "empty-content-hash";
 
-    engine.upload(file);
+    engine.upload(engine.onlyRemote(), file);
 
     EXPECT_EQ(1, fake->upload_buffer_with_metadata_calls);
     EXPECT_EQ("empty.txt", fake->last_uploaded_key.generic_string());
@@ -4700,7 +4701,7 @@ TEST(S3CostSafetyTest, PlaintextUploadBufferObjectWritesDirectoryMarkerKey) {
     engine.vault = vault;
     engine.setS3ControllerForTesting(fake);
 
-    const auto file = engine.uploadBufferObject("/folder/", {}, "marker-content-hash");
+    const auto file = engine.uploadBufferObject(engine.onlyRemote(), "/folder/", {}, "marker-content-hash");
 
     EXPECT_EQ(1, fake->upload_buffer_with_metadata_calls);
     EXPECT_EQ("folder/", fake->last_uploaded_key.generic_string());
@@ -4738,7 +4739,7 @@ TEST(S3CostSafetyTest, EncryptedUpstreamEmptyUploadStoresEncryptedPayloadMetadat
     file->size_bytes = 0;
     file->content_hash = "empty-content-hash";
 
-    engine->upload(file);
+    engine->upload(engine->onlyRemote(), file);
 
     EXPECT_EQ(1, fake->upload_buffer_with_metadata_calls);
     EXPECT_EQ("empty.txt", fake->last_uploaded_key.generic_string());
@@ -4763,7 +4764,7 @@ TEST(S3CostSafetyTest, EncryptedUploadPassesConfiguredStorageClassAsSystemHeader
     vault->id = 99;
     vault->owner_id = 100;
     vault->encrypt_upstream = true;
-    vault->storage_tier_id = "standard_ia";
+    vault->remotes = {{.storage_tier_id = "standard_ia"}};
 
     auto fake = std::make_shared<CountingS3Controller>();
     vh::storage::CloudEngine engine;
@@ -4780,7 +4781,7 @@ TEST(S3CostSafetyTest, EncryptedUploadPassesConfiguredStorageClassAsSystemHeader
     file->encryption_iv = "iv";
     file->encrypted_with_key_version = 3;
 
-    engine.upload(file);
+    engine.upload(engine.onlyRemote(), file);
 
     EXPECT_EQ(1, fake->upload_object_with_metadata_calls);
     ASSERT_TRUE(fake->last_system_headers.contains("x-amz-storage-class"));
@@ -4835,7 +4836,7 @@ TEST(S3CostSafetyTest, EncryptedUploadResolvesRelativeBackingPath) {
     file->encryption_iv = "iv";
     file->encrypted_with_key_version = 3;
 
-    engine.upload(file);
+    engine.upload(engine.onlyRemote(), file);
 
     EXPECT_EQ(1, fake->upload_object_with_metadata_calls);
     EXPECT_EQ(0, fake->download_to_buffer_calls);

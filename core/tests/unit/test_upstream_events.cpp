@@ -76,8 +76,9 @@ protected:
         EventVault v;
         v.f = remoteVault(superUser);
         const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(v.f.vault);
-        v.bucket = s3->bucket;
-        runtime::Deps::get().apiKeyManager->setAdmin(s3->api_key_id, true, providerState()->account, "{}", std::time(nullptr));
+        v.bucket = s3->onlyRemote().bucket;
+        runtime::Deps::get().apiKeyManager->setAdmin(s3->onlyRemote().api_key_id, true, providerState()->account, "{}",
+                                                     std::time(nullptr));
         const auto status = sync::events::subscriptions::enable(
             {.vault_id = v.f.vault->id, .prefix = "", .foreign_objects = foreign, .baseline_required = baseline});
         EXPECT_EQ(status.state, "active");
@@ -108,13 +109,15 @@ protected:
                     if (a.type == ActionType::EnsureDirectories)
                         cloud->ensureDirectoriesFromRemote();
                     else if (a.type == ActionType::Upload)
-                        sync::tasks::Upload(f.engine, a.local, cloud->op(sync::model::Throughput::Metric::UPLOAD))();
+                        sync::tasks::Upload(f.engine, f.engine->onlyRemote(), a.local,
+                                            cloud->op(sync::model::Throughput::Metric::UPLOAD))();
                     else if (a.type == ActionType::Download)
-                        sync::tasks::Download(f.engine, a.remote, cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
+                        sync::tasks::Download(f.engine, f.engine->onlyRemote(), a.remote,
+                                              cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
                     else if (a.type == ActionType::DeleteLocal)
                         f.engine->removeLocally(a.local->path);
                 }
-                f.engine->applyRemoteIndexMutation(plan);
+                f.engine->onlyRemote().applyRemoteIndexMutation(plan);
                 cloud->clearBins();
                 scope->on_finish(true, "");
                 return sync::Controller::ScopedResult::Started;
@@ -202,7 +205,7 @@ TEST_F(UpstreamEventsTest, ExternalUploadIsDownloadedByAScopedPass) {
     EXPECT_EQ(passes, 1u);
     EXPECT_EQ(readLocal(v.f, "/inbox/report.txt"), "uploaded straight to the bucket");
     EXPECT_EQ(countState(v.f.vault->id, umodel::InboxState::Done), 1u);
-    const auto metrics = v.f.engine->s3RequestMetrics();
+    const auto metrics = v.f.engine->onlyRemote().s3RequestMetrics();
     EXPECT_EQ(metrics.list_requests, 0u) << "an event pass never lists the bucket";
 }
 
@@ -362,7 +365,7 @@ TEST_F(UpstreamEventsTest, ProtectedBucketIsNeverTouchedAndLosesNothing) {
     externalPut(v, "p.txt", "x");
     providerState()->push(awsBody(v.bucket, "ObjectCreated:Put", "p.txt", "0A", 1, std::string("e")));
     (void)poll(v);
-    const auto before = v.f.engine->s3RequestMetrics();
+    const auto before = v.f.engine->onlyRemote().s3RequestMetrics();
     storage::upstream::guard::setForTesting({{.provider = "aws-s3", .account_ref = providerState()->account, .bucket = v.bucket}});
 
     unsigned passes = 0;
@@ -370,7 +373,7 @@ TEST_F(UpstreamEventsTest, ProtectedBucketIsNeverTouchedAndLosesNothing) {
     const auto out = applier.applyVault(v.f.vault->id);
     EXPECT_EQ(out.applied, 0u);
     EXPECT_EQ(passes, 0u);
-    const auto after = v.f.engine->s3RequestMetrics();
+    const auto after = v.f.engine->onlyRemote().s3RequestMetrics();
     EXPECT_EQ(after.get_requests + after.head_requests + after.put_requests,
               before.get_requests + before.head_requests + before.put_requests);
     const auto rows = inbox(v.f.vault->id);
@@ -384,13 +387,14 @@ TEST_F(UpstreamEventsTest, ForeignObjectsCanBeIgnoredAndTheHeadIsMetered) {
     externalPut(v, "foreign.bin", "not written by Vaulthalla");
     providerState()->push(awsBody(v.bucket, "ObjectCreated:Put", "foreign.bin", "0A", 25, std::string("e")));
     (void)poll(v);
-    const auto heads = v.f.engine->s3RequestMetrics().head_requests;
+    const auto heads = v.f.engine->onlyRemote().s3RequestMetrics().head_requests;
 
     auto applier = inlineApplier(v.f);
     const auto out = applier.applyVault(v.f.vault->id);
     EXPECT_EQ(out.applied, 0u);
     EXPECT_EQ(out.skipped, 1u);
-    EXPECT_EQ(v.f.engine->s3RequestMetrics().head_requests, heads + 1) << "one HEAD, counted like any request";
+    EXPECT_EQ(v.f.engine->onlyRemote().s3RequestMetrics().head_requests,
+              heads + 1) << "one HEAD, counted like any request";
     EXPECT_EQ(db::query::fs::File::getFileByPath(v.f.vault->id, "/foreign.bin"), nullptr);
 }
 
@@ -418,7 +422,7 @@ TEST_F(UpstreamEventsTest, R2NotificationFromAnotherAccountIsRefused) {
 
 TEST_F(UpstreamEventsTest, ManualIngestGoesThroughTheSameDurableInbox) {
     const auto f = remoteVault(superUser);
-    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->bucket;
+    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->onlyRemote().bucket;
     const auto file = std::filesystem::temp_directory_path() / ("vh_events_" + tag() + ".json");
     {
         std::ofstream out(file);
@@ -668,11 +672,11 @@ TEST_F(UpstreamEventsHardeningTest, AFailedUploadLeavesNoWriteIntentAndASuccessf
     sync::events::subscriptions::invalidateCache();
     const auto file = write(v.f, "/intent.txt", "payload");
     v.f.bucket->failPuts = true;
-    EXPECT_ANY_THROW(v.f.engine->upload(file));
+    EXPECT_ANY_THROW(v.f.engine->upload(v.f.engine->onlyRemote(), file));
     EXPECT_EQ(intents(v.f.vault->id), 0u) << "a failed request can never claim someone else's notification";
 
     v.f.bucket->failPuts = false;
-    v.f.engine->upload(file);
+    v.f.engine->upload(v.f.engine->onlyRemote(), file);
     ASSERT_EQ(intents(v.f.vault->id), 1u);
     const auto completed = db::Transactions::exec("t", [&](pqxx::work& txn) {
         return !txn.exec("SELECT completed_at FROM upstream_write_intent WHERE vault_id = $1", pqxx::params{v.f.vault->id})
@@ -725,7 +729,7 @@ TEST_F(UpstreamEventsHardeningTest, ManualIngestNeedsTheEventConfigurationRights
     const auto f = remoteVault(owner);
     EXPECT_THROW((void)ops::upstream::ingestEventRecords(owner, f.vault->id, {"{}"}), ops::Denied)
         << "owning the vault is not enough: a removal could delete files";
-    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->bucket;
+    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->onlyRemote().bucket;
     const auto body = nlohmann::json::parse(awsBody(bucket, "ObjectCreated:Put", "m.txt", "0A", 1, std::string("e")));
     const auto r = ops::upstream::ingestEventRecords(superUser, f.vault->id, {body["Records"][0].dump()});
     EXPECT_EQ(r.inserted, 1u);
@@ -735,7 +739,8 @@ TEST_F(UpstreamEventsHardeningTest, EncryptingVaultsIgnoreForeignObjectsByDefaul
     auto f = remoteVault(superUser);
     const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(f.vault);
     ASSERT_TRUE(s3->encrypt_upstream);
-    runtime::Deps::get().apiKeyManager->setAdmin(s3->api_key_id, true, providerState()->account, "{}", std::time(nullptr));
+    runtime::Deps::get().apiKeyManager->setAdmin(s3->onlyRemote().api_key_id, true, providerState()->account, "{}",
+                                                 std::time(nullptr));
     const auto status = ops::upstream::enableEvents(superUser, f.vault->id, {});
     EXPECT_EQ(status.foreign_objects, "ignore");
 }

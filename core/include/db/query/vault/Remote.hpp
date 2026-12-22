@@ -1,29 +1,34 @@
 #pragma once
 
+#include "vault/Fwd.hpp"
 #include "vault/model/RemoteRef.hpp"
 
 #include <pqxx/transaction>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // vault_remote (migration 203): the buckets of a vault, one row each. A vault has at most one for now (the unique index
 // vault_remote_one_per_vault).
 namespace vh::db::query::vault {
 
-// A vault row with its s3 row and its remote, as Vault and S3Vault read them. `v`, `s` and `r` name the three tables.
+// A vault row with its s3 row, as Vault and S3Vault read them; Remote::load adds an S3 vault's remotes. `v` and `s` name
+// the two tables.
 inline constexpr const char* kSelectVault =
-    "SELECT v.*, s.encrypt_upstream, s.storage_layout, r.id AS remote_id, r.api_key_id, r.bucket, r.storage_tier_id "
-    "FROM vault v LEFT JOIN s3 s ON s.vault_id = v.id LEFT JOIN vault_remote r ON r.vault_id = v.id ";
+    "SELECT v.*, s.encrypt_upstream, s.storage_layout FROM vault v LEFT JOIN s3 s ON s.vault_id = v.id ";
 
 class Remote {
 public:
-    // The vault's remote; nullopt for a vault without one (local, or detached).
-    [[nodiscard]] static std::optional<RemoteRef> find(uint32_t vaultId);
-    [[nodiscard]] static std::optional<RemoteRef> find(pqxx::work& txn, uint32_t vaultId);
-    // The one remote of a vault that must have one; throws std::runtime_error without. Its callers are the places that
-    // have to say which remote they mean before a vault may have several.
+    // The vault's remotes in the order they were added; empty for a vault without any (local, or detached).
+    [[nodiscard]] static std::vector<RemoteRef> list(uint32_t vaultId);
+    [[nodiscard]] static std::vector<RemoteRef> list(pqxx::work& txn, uint32_t vaultId);
+    // Reads the remotes of every S3 vault among these into its model.
+    static void load(pqxx::work& txn, const std::vector<std::shared_ptr<::vh::vault::model::Vault>>& vaults);
+    // For what works with one bucket only (design/storage/several-buckets.md, group D): throws std::runtime_error
+    // unless the vault has exactly one remote.
     [[nodiscard]] static RemoteRef only(uint32_t vaultId);
     [[nodiscard]] static RemoteRef only(pqxx::work& txn, uint32_t vaultId);
 

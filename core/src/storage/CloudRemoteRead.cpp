@@ -4,6 +4,7 @@
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "sync/events/Subscriptions.hpp"
 #include "platform/Durable.hpp"
@@ -191,7 +192,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openMissingReader(const std::share
         throw ContentUnavailable("File content is not stored locally and remote reads are off "
                                  "(preview.media.remote): " + f->path.string());
     case RemoteFetchPolicy::Ranged:
-        return openRangedReader(f);
+        return readFrom(requireReadable("HEAD"), [&](const Remote& remote) { return openRangedReader(remote, f); });
     case RemoteFetchPolicy::Hydrate:
     case RemoteFetchPolicy::FromConfig:
         break;
@@ -216,27 +217,39 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     if (!f) throw std::invalid_argument("Cannot hydrate a null file");
     if (f->backing_path.empty()) throw std::runtime_error("File has no backing path: " + f->path.string());
     // The access gate (storage/RemoteAccess.hpp): a vault without remote access fetches nothing. A local copy still
-    // serves (hydrateNow returns it before any request); only a remote-only file fails, before any request is made.
-    if (vault && !remote_access::allowsReads(remote_access::mode(vault->id))) {
+    // serves; only a remote-only file fails, before any request is made.
+    const auto readable = readableRemotes();
+    if (readable.empty()) {
         std::error_code present;
-        if (!std::filesystem::exists(f->backing_path, present))
+        if (std::filesystem::exists(f->backing_path, present))
+            return cloud_remote_read_detail::currentRowOf(std::make_shared<vh::fs::model::File>(*f));
+        if (!remotes_.empty())
             throw ContentUnavailable("remote_unavailable: the vault's remote storage is unavailable, and this file has "
                                      "no local copy: " + f->path.string());
     }
 
     constexpr auto kHydrateFailureBackoff = std::chrono::minutes(2);
     const auto key = f->backing_path.lexically_normal().string();
-    const auto failureKey = key + "|" + f->encryption_iv + "|" + std::to_string(f->encrypted_with_key_version);
+    const auto failureKey = [&](const Remote& remote) {
+        return key + "|" + f->encryption_iv + "|" + std::to_string(f->encrypted_with_key_version) + "|" +
+               std::to_string(remote.ref().id);
+    };
     std::promise<std::shared_ptr<vh::fs::model::File>> promise;
     std::shared_future<std::shared_ptr<vh::fs::model::File>> outcome;
+    std::vector<const Remote*> candidates;   // the readable remotes that did not just fail for this file
     bool leader = false;
     {
         std::scoped_lock lock(hydrateMutex_);
         const auto now = std::chrono::steady_clock::now();
-        std::erase_if(hydrateFailures_, [now](const auto& item) { return now - item.second.at > std::chrono::minutes(2); });
-        if (const auto it = hydrateFailures_.find(failureKey); it != hydrateFailures_.end() &&
-                                                              now - it->second.at < kHydrateFailureBackoff)
-            std::rethrow_exception(it->second.error);
+        std::erase_if(hydrateFailures_,
+                      [&](const auto& item) { return now - item.second.at > kHydrateFailureBackoff; });
+        std::exception_ptr failed;
+        for (const auto* remote : readable) {
+            const auto it = hydrateFailures_.find(failureKey(*remote));
+            if (it == hydrateFailures_.end()) candidates.push_back(remote);
+            else if (!failed) failed = it->second.error;
+        }
+        if (candidates.empty() && failed) std::rethrow_exception(failed);
         if (const auto it = hydrating_.find(key); it != hydrating_.end()) {
             outcome = it->second;
         } else {
@@ -248,12 +261,19 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     if (!leader) return outcome.get();  // one fetch per file: share the leader's result or failure
 
     try {
-        promise.set_value(hydrateNow(f));
+        promise.set_value(readFrom(candidates, [&](const Remote& remote) {
+            try {
+                return hydrateNow(remote, f);
+            } catch (...) {
+                std::scoped_lock lock(hydrateMutex_);
+                hydrateFailures_[failureKey(remote)] = HydrateFailure{
+                    .at = std::chrono::steady_clock::now(), .error = std::current_exception(),
+                    .remote = remote.ref(), .object_key = objectKeyOf(*f)};
+                throw;
+            }
+        }));
     } catch (...) {
         promise.set_exception(std::current_exception());
-        std::scoped_lock lock(hydrateMutex_);
-        hydrateFailures_[failureKey] = HydrateFailure{std::chrono::steady_clock::now(), std::current_exception(),
-                                                       objectKeyOf(*f)};
     }
     {
         std::scoped_lock lock(hydrateMutex_);
@@ -262,7 +282,8 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     return outcome.get();
 }
 
-std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_ptr<vh::fs::model::File>& live) const {
+std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remote,
+                                                             const std::shared_ptr<vh::fs::model::File>& live) const {
     namespace detail = cloud_remote_read_detail;
     using FileModel = detail::FileModel;
     // One immutable snapshot of the row: every decision below (expected size, IV, the final compare-and-set) is
@@ -271,7 +292,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
 
     std::error_code ec;
     if (std::filesystem::exists(f->backing_path, ec)) return detail::currentRowOf(f);  // stored meanwhile
-    if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
 
     const auto objectKey = objectKeyOf(*f);
@@ -283,7 +304,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
 
     // 1. Price preflight before anything upstream (HEAD + one GET of the whole object).
     auto reservation = reserveRemoteFetch({
-        .path = f->path, .operation = detail::kHydrateOperation,
+        .remote = remote.ref(), .path = f->path, .operation = detail::kHydrateOperation,
         .head_requests = opaque ? 0u : 1u, .get_requests = 1, .download_bytes = maxStored});
 
     // 2. Request cap for this hydrate alone, on top of the engine-wide budget and any outer capture.
@@ -303,11 +324,11 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
 
     try {
         // 3. HEAD: version (ETag), stored length and encryption context of the object as it is now.
-        const auto head = opaque ? std::make_optional(RemoteObjectHead{.etag = {}, .content_length = std::nullopt,
-                                                                       .encrypted = true, .iv_b64 = {},
-                                                                       .key_version = 0, .requires_restore = false,
-                                                                       .content_hash = std::nullopt, .archive = {}})
-                                 : headRemoteObject(f->path);
+        const auto head = opaque ? std::make_optional(Remote::ObjectHead{.etag = {}, .content_length = std::nullopt,
+                                                                         .encrypted = true, .iv_b64 = {},
+                                                                         .key_version = 0, .requires_restore = false,
+                                                                         .content_hash = std::nullopt, .archive = {}})
+                                 : headRemoteObject(remote, f->path);
         if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string());
         if (head->requires_restore)
             throw s3::archive::blocked(head->archive, f->path.string());
@@ -367,7 +388,8 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
         s3::GetObjectOptions options;
         if (!head->etag.empty()) options.if_match = head->etag;
         options.max_body_bytes = expected;
-        const auto result = s3Provider_->streamObject(objectKey, options, [&](const std::span<const uint8_t> bytes) {
+        const auto result = remote.controller()->streamObject(objectKey, options,
+                                                              [&](const std::span<const uint8_t> bytes) {
             if (sealer) sealer->write(bytes);
             else detail::writeAllTo(staged.fd(), bytes, f->backing_path);
         });
@@ -429,18 +451,19 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
     }
 }
 
-std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey, const uint64_t storedBytes,
-                                                    const std::string& ivB64, const unsigned int keyVersion,
-                                                    const std::string& operation) const {
+std::vector<uint8_t> CloudEngine::fetchSealedObject(const Remote& remote, const std::string& objectKey,
+                                                    const uint64_t storedBytes, const std::string& ivB64,
+                                                    const unsigned int keyVersion, const std::string& operation) const {
     namespace detail = cloud_remote_read_detail;
     const std::string& kOperation = operation;
-    if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
     const std::filesystem::path path = "/" + objectKey;
     // A malformed generation id is refused before anything is fetched.
     const auto format = detail::formatOf(ivB64, path);
     if (format == vh::vault::content::Format::Plain) throw std::runtime_error("Invalid remote IV for " + path.string());
 
-    auto reservation = reserveRemoteFetch({.path = path, .operation = kOperation, .head_requests = 1,
+    auto reservation = reserveRemoteFetch({.remote = remote.ref(), .path = path, .operation = kOperation,
+                                           .head_requests = 1,
                                            .get_requests = 1, .download_bytes = storedBytes});
     s3::S3RequestBudget cap;
     cap.max_head_requests = 1;
@@ -456,7 +479,7 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey
     };
 
     try {
-        const auto head = headObjectKey(objectKey);
+        const auto head = remote.headObjectKey(objectKey);
         if (!head) throw ContentUnavailable("Remote object not found: " + objectKey);
         if (head->requires_restore)
             throw s3::archive::blocked(head->archive, objectKey);
@@ -475,7 +498,7 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey
         s3::GetObjectOptions options;
         if (!head->etag.empty()) options.if_match = head->etag;
         options.max_body_bytes = length;
-        const auto result = s3Provider_->streamObject(objectKey, options, [&](std::span<const uint8_t> bytes) {
+        const auto result = remote.controller()->streamObject(objectKey, options, [&](std::span<const uint8_t> bytes) {
             if (sealed.size() + bytes.size() > length)
                 throw ContentUnavailable("Remote object " + objectKey + " is larger than its HEAD said");
             sealed.insert(sealed.end(), bytes.begin(), bytes.end());
@@ -500,10 +523,11 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey
     }
 }
 
-std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared_ptr<vh::fs::model::File>& f) const {
+std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const Remote& remote,
+                                                               const std::shared_ptr<vh::fs::model::File>& f) const {
     namespace detail = cloud_remote_read_detail;
 
-    if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
 
     const auto self = std::static_pointer_cast<const CloudEngine>(shared_from_this());
     const auto maxGets = RemoteRangedReader::defaultMaxGetRequests(f->size_bytes, rangedLimits_);
@@ -511,7 +535,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared
 
     // Reserve the reader's worst case up front; the actual usage is committed when the reader is destroyed.
     auto reservation = reserveRemoteFetch({
-        .path = f->path, .operation = detail::kRangedOperation,
+        .remote = remote.ref(), .path = f->path, .operation = detail::kRangedOperation,
         .head_requests = 1, .get_requests = maxGets, .download_bytes = maxBytes});
 
     s3::S3RequestBudget headCap;
@@ -526,9 +550,9 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared
         if (reservation) reservation->commit(used);
     };
 
-    std::optional<RemoteObjectHead> head;
+    std::optional<Remote::ObjectHead> head;
     try {
-        head = headObjectKey(objectKeyOf(*f));
+        head = remote.headObjectKey(objectKeyOf(*f));
     } catch (const s3::RequestBudgetExceeded& e) {
         settleHead();
         throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()));
@@ -554,7 +578,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared
 
         RemoteRangedReader::Params params;
         params.engine = self;
-        params.controller = s3Provider_;
+        params.controller = remote.controller();
         params.objectKey = objectKeyOf(*f);
         params.etag = head->etag;
         params.plaintextSize = f->size_bytes;

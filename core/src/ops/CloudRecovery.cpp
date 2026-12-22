@@ -168,7 +168,7 @@ Enrolled enroll(const Actor& actor, const unsigned int vaultId, const Channel ch
     // (vault_key_envelope.envelope, design/cloud/key-manager.md "Local vaults"), checked the same way.
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     const bool local = vault->type == vault::model::VaultType::Local;
-    if (!local && (!s3 || s3->bucket.empty()))
+    if (!local && (!s3 || s3->firstRemote().bucket.empty()))
         throw Conflict("vault '" + vault->name + "' has no bucket to hold its recovery envelopes");
     auto link = linked();
     // --account-key: the pinned account key becomes a recipient first (the recipient add's own rules and step-up),
@@ -234,7 +234,7 @@ Enrolled enrollAutomatic(const unsigned int vaultId, const std::string& reason) 
         throw Conflict("vault '" + vault->name + "' isn't in managed storage: its enrollment is a person's (vh cloud "
                        "recovery enroll)");
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
-    if (!s3 || s3->bucket.empty()) throw Conflict("vault '" + vault->name + "' has no bucket yet");
+    if (!s3 || s3->firstRemote().bucket.empty()) throw Conflict("vault '" + vault->name + "' has no bucket yet");
     auto link = linked();
     const auto pinned = ops::cloud_keys::pinnedKey();
     if (!pinned) throw Refused("account_key_unconfirmed", "this server has no confirmed account recovery key");

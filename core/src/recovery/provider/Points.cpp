@@ -117,7 +117,7 @@ std::vector<RecoveryPoint> forPath(const std::shared_ptr<storage::CloudEngine>& 
                                    const std::filesystem::path& vaultPath, const bool directory,
                                    const RetentionInfo& retention, const unsigned int limit, const bool includeGone) {
     if (!engine || !engine->vault) throw std::invalid_argument("provider recovery points need a cloud vault engine");
-    const auto remote = engine->remote();
+    const auto remote = engine->onlyRemote().ref();
     const auto* keys = engine->encryptionManager.get();
     std::vector<db::query::recovery::ObjectVersionRow> rows;
     if (directory) rows = db::query::recovery::ObjectVersion::listUnderPrefix(
@@ -143,7 +143,8 @@ std::optional<RecoveryPoint> byId(const std::shared_ptr<storage::CloudEngine>& e
                                   const RetentionInfo& retention) {
     if (!engine || !engine->vault) throw std::invalid_argument("provider recovery points need a cloud vault engine");
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(id));
-    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key)) return std::nullopt;
+    if (!row || row->remote_id != engine->onlyRemote().ref().id || versions::isInternalKey(row->object_key))
+        return std::nullopt;
     auto p = fromRow(*row, engine->encryptionManager.get(), retention);
     if (engine->opaqueLayout()) p.path = versions::vaultPathOf(*engine, row->object_key).string();
     return p;

@@ -538,7 +538,7 @@ std::optional<VaultBudgetContext> vaultBudgetContext(pqxx::work& txn, const std:
         "FROM vault v "
         "LEFT JOIN vault_remote r ON r.vault_id = v.id "
         "LEFT JOIN api_keys ak ON ak.id = r.api_key_id "
-        "WHERE v.id = " + std::to_string(vaultId) + " LIMIT 1");
+        "WHERE v.id = " + std::to_string(vaultId) + " ORDER BY r.id LIMIT 1");
     if (rows.empty()) return std::nullopt;
 
     VaultBudgetContext context;

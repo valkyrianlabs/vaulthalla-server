@@ -81,12 +81,12 @@ void add(RestoreGroup& group, const Candidate& c) {
 }
 
 // Asks the provider about one object and keeps the answer in the index. False: no usable answer.
-bool ask(const vh::storage::CloudEngine& engine, Candidate& c) {
+bool ask(const vh::storage::CloudEngine& engine, const vh::storage::Remote& remote, Candidate& c) {
     try {
-        const auto head = engine.headObjectKeyStrict(c.key);
+        const auto head = remote.headObjectKeyStrict(c.key);
         if (!head) return false;
         c.status = head->archive;
-        engine.noteArchiveState(c.key, c.status);
+        engine.noteArchiveState(remote, c.key, c.status);
         return true;
     } catch (const vh::storage::s3::RequestBudgetExceeded&) {
         throw;
@@ -128,9 +128,10 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
                      "sync trigger permission");
 
     const auto engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(any);
-    if (!engine || !engine->s3Controller())
+    if (!engine || engine->remotes().empty() || !engine->onlyRemote().controller())
         throw Invalid("this vault has no S3 bucket on this server: nothing in it is archived");
-    if (!vh::storage::remote_access::allowsReads(vh::storage::remote_access::mode(request.vault_id)))
+    const auto& bucket = engine->onlyRemote();
+    if (!bucket.allowsReads())
         throw Conflict("the vault's remote storage is unavailable: nothing can be restored now");
 
     const auto entry = access == Access::Missing ? nullptr
@@ -138,7 +139,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
     const bool isFile = entry && !entry->isDirectory();
 
     std::unordered_map<std::string, std::shared_ptr<d::File>> index;
-    for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFiles(engine->remote()))
+    for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFiles(bucket.ref()))
         if (row) index.emplace(d::keyOf(row->path), row);
 
     RestoreReport report;
@@ -201,7 +202,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         const bool pending = c.status.state == Restoring || c.status.state == Restored;
         if (!report.folder || (pending && asked < kMaxRestoresPerCall)) {
             ++asked;
-            if (!d::ask(*engine, c)) {
+            if (!d::ask(*engine, bucket, c)) {
                 ++report.unknown;
                 continue;
             }
@@ -229,7 +230,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
     planned.put_requests = batch;
     std::optional<vh::recovery::provider::metering::PriceReservation> reservation;
     try {
-        reservation.emplace(*engine, planned, "fs.restore", request.path.string());
+        reservation.emplace(bucket, planned, "fs.restore", request.path.string());
     } catch (const vh::storage::ContentUnavailable& e) {
         throw Refused("price_budget", e.what());
     }
@@ -244,7 +245,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         };
         try {
             const bool tiering = c.status.storage_class == "INTELLIGENT_TIERING";
-            const auto answer = engine->s3Controller()->restoreObject(
+            const auto answer = bucket.controller()->restoreObject(
                 c.key, {.days = tiering ? std::nullopt : std::make_optional(request.days), .bulk = request.bulk});
             if (answer == vh::storage::s3::RestoreAnswer::NotArchived) {
                 ++report.readable;
@@ -256,7 +257,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
                                                                                     : d::archive::State::Restoring;
             }
             --report.left;
-            engine->noteArchiveState(c.key, c.status);
+            engine->noteArchiveState(bucket, c.key, c.status);
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             report.stopped = e.what();
         } catch (const vh::storage::s3::RestoreRefused& e) {

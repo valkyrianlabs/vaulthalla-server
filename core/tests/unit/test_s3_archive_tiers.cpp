@@ -127,16 +127,16 @@ TEST(S3ArchiveTiers, TheTierOfAPathIsTheVaultsTier) {
     storage::CloudEngine engine;
     engine.vault = vault;
     engine.setS3ProviderProfileForTesting(provider::resolve(vault::model::S3Provider::AWS));
-    EXPECT_FALSE(engine.contentTierFor("/tapes/1.mkv"));
-    EXPECT_FALSE(engine.writeStorageClass("/tapes/1.mkv"));
+    EXPECT_FALSE(engine.onlyRemote().contentTierFor("/tapes/1.mkv"));
+    EXPECT_FALSE(engine.onlyRemote().writeStorageClass("/tapes/1.mkv"));
 
-    vault->storage_tier_id = "deep_archive";
+    vault->remotes = {{.storage_tier_id = "deep_archive"}};
     engine.setS3ProviderProfileForTesting(provider::resolve(vault::model::S3Provider::AWS));
     for (const char* path : {"/", "/a.txt", "/tapes/1.mkv"}) {
-        const auto tier = engine.contentTierFor(path);
+        const auto tier = engine.onlyRemote().contentTierFor(path);
         ASSERT_TRUE(tier) << path;
         EXPECT_EQ(tier->id, "deep_archive");
-        EXPECT_EQ(engine.writeStorageClass(path), "DEEP_ARCHIVE");
+        EXPECT_EQ(engine.onlyRemote().writeStorageClass(path), "DEEP_ARCHIVE");
     }
 }
 

@@ -4,9 +4,11 @@
 #include <functional>
 #include <vector>
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include "fs/Fwd.hpp"
 #include "rbac/identities/Fwd.hpp"
 #include "sync/Fwd.hpp"
@@ -52,8 +54,10 @@ namespace vh::storage {
 
         virtual ~Engine() = default;
 
-        void newSyncEvent(uint8_t trigger = 0); // trigger 0: Scheduled
-        void saveSyncEvent();
+        // A new, saved event for a pass (with the remote it works with; 0: none), also kept as latestSyncEvent, the last
+        // one any pass of the vault made. trigger 0: Scheduled.
+        std::shared_ptr<sync::model::Event> newSyncEvent(uint8_t trigger = 0, uint32_t remoteId = 0);
+        void saveSyncEvent(const std::shared_ptr<sync::model::Event> &event);
 
         [[nodiscard]] bool isDirectory(const fs::path &rel_path) const;
 
@@ -129,6 +133,8 @@ namespace vh::storage {
             const std::shared_ptr<vh::fs::model::File> &f, const ReaderOptions &options) const;
 
     private:
-        bool syncEventSavePending_{false}; // used only by passes, which hold the per-vault lease
+        // By remote: the event whose final save failed; that remote's next pass tries once more.
+        std::mutex syncEventMutex_;
+        std::unordered_map<uint32_t, std::shared_ptr<sync::model::Event>> unsavedSyncEvents_;
     };
 } // namespace vh::storage

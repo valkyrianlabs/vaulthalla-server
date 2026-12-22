@@ -322,8 +322,8 @@ TEST_F(RemoteAttachTest, RemoteAttachTurnsALocalVaultIntoAnS3VaultInPlace) {
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     ASSERT_TRUE(s3);
     EXPECT_EQ(*s3->uid, uid);
-    EXPECT_EQ(s3->bucket, v.bucketName);
-    EXPECT_EQ(s3->api_key_id, v.keyId);
+    EXPECT_EQ(s3->onlyRemote().bucket, v.bucketName);
+    EXPECT_EQ(s3->onlyRemote().api_key_id, v.keyId);
     EXPECT_TRUE(s3->encrypt_upstream);
     EXPECT_EQ(s3->storage_layout, vault::model::StorageLayout::OpaqueV1);
     const auto cloud = cloudOf(v);
@@ -343,7 +343,7 @@ TEST_F(RemoteAttachTest, RemoteAttachTurnsALocalVaultIntoAnS3VaultInPlace) {
     EXPECT_TRUE(v.bucket->opaqueLayout());
 
     // The bucket alone names every file.
-    const auto manifest = cloud->loadManifestFromBucket();
+    const auto manifest = cloud->onlyRemote().loadManifestFromBucket();
     std::set<std::string> named;
     for (const auto& e : manifest.entries) named.insert(e.uid);
     for (const auto* path : {"/docs/a.txt", "/docs/b.txt", "/c.txt", "/empty.txt"})
@@ -390,8 +390,8 @@ TEST_F(RemoteAttachTest, RemoteAttachEveryPreconditionRefusesWithNothingWritten)
     // A bucket another vault holds.
     auto taken = localVault();
     const auto other = test_support::versioned::makeCloudVault(superUser, "raother", Versioning::Enabled, true);
-    taken.bucketName = std::static_pointer_cast<vault::model::S3Vault>(other.engine->vault)->bucket;
-    taken.keyId = std::static_pointer_cast<vault::model::S3Vault>(other.engine->vault)->api_key_id;
+    taken.bucketName = std::static_pointer_cast<vault::model::S3Vault>(other.engine->vault)->onlyRemote().bucket;
+    taken.keyId = std::static_pointer_cast<vault::model::S3Vault>(other.engine->vault)->onlyRemote().api_key_id;
     buckets[taken.bucketName] = other.bucket;
     EXPECT_EQ(code([&] { return start(taken); }), "conflict");
     EXPECT_FALSE(Q::get(taken.id()));

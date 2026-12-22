@@ -650,8 +650,8 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
 
     if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine)) {
         try {
-            cloud->publishRemoteIndexManifest();
-            result.published_epoch = db::query::sync::Manifest::state(cloud->remote()).epoch;
+            cloud->onlyRemote().publishRemoteIndexManifest();
+            result.published_epoch = db::query::sync::Manifest::state(cloud->onlyRemote().ref()).epoch;
         } catch (const std::exception& e) {
             if (!result.note)
                 result.note = std::string("the vault was restored; its first manifest publish failed (") + e.what() +

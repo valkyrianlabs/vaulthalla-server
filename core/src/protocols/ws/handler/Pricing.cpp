@@ -156,20 +156,21 @@ std::shared_ptr<vh::storage::CloudEngine> requireCloudEngine(const std::uint32_t
 json buildPreflight(const json& payload) {
     const auto vaultId = payload.at("vault_id").get<std::uint32_t>();
     const auto cloud = requireCloudEngine(vaultId);
+    const auto& remote = cloud->onlyRemote();
     const auto policy = cloud->remote_policy();
-    const auto summary = vh::db::query::sync::RemoteObjectIndex::summary(cloud->remote());
+    const auto summary = vh::db::query::sync::RemoteObjectIndex::summary(remote.ref());
     if (summary.object_count == 0)
         throw ::vh::ops::Conflict("No remote index is available for S3 price budget preflight.");
     if (summary.isStale(policy->max_remote_index_age))
         throw ::vh::ops::Conflict("Remote index is stale; refresh it before S3 price budget preflight.");
 
-    auto ctx = std::make_shared<vh::sync::Cloud>(cloud);
+    auto ctx = std::make_shared<vh::sync::Cloud>(cloud, remote);
     ctx->event = std::make_shared<vh::sync::model::Event>();
     ctx->event->vault_id = vaultId;
     ctx->event->run_uuid = payload.value("run_uuid", "web-preflight");
     ctx->localFiles = vh::db::query::fs::File::listFilesInDir(vaultId);
     ctx->localMap = vh::fs::model::groupEntriesByPath(ctx->localFiles);
-    ctx->s3Files = vh::db::query::sync::RemoteObjectIndex::listFiles(cloud->remote());
+    ctx->s3Files = vh::db::query::sync::RemoteObjectIndex::listFiles(remote.ref());
     ctx->s3Map = vh::fs::model::groupEntriesByPath(ctx->s3Files);
 
     vh::sync::model::S3CostEstimate planningNotes;
@@ -177,11 +178,11 @@ json buildPreflight(const json& payload) {
     auto estimate = vh::sync::Planner::estimateS3Cost(plan, cloud->opaqueLayout(), cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
     const auto budgetPriceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
-        *cloud,
+        remote,
         estimate,
         {.mode = vh::storage::s3::pricing::PriceEstimateMode::BudgetConservative});
 
-    const auto profile = cloud->s3ProviderProfile();
+    const auto profile = remote.providerProfile();
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     const auto providerKey = costProfileId ? *costProfileId : (profile ? profile->id() : std::string{"unknown"});
     const bool providerSupported = costProfileId &&

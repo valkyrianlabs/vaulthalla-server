@@ -124,13 +124,14 @@ std::optional<VaultBucket> bucketForVault(const uint32_t vaultId) {
     if (!s3) return std::nullopt;
     VaultBucket out;
     out.vault_id = vaultId;
-    out.bucket = s3->bucket;
-    out.api_key_id = s3->api_key_id;
-    out.key = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
+    out.bucket = s3->onlyRemote().bucket;
+    out.api_key_id = s3->onlyRemote().api_key_id;
+    out.key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
     if (!out.key) return out;
-    out.identity = storage::upstream::identityFor(*out.key, s3->bucket);
+    out.identity = storage::upstream::identityFor(*out.key, s3->onlyRemote().bucket);
     if (out.identity.account_ref)
-        out.row = db::query::upstream::Bucket::getByIdentity(out.identity.provider, *out.identity.account_ref, s3->bucket);
+        out.row = db::query::upstream::Bucket::getByIdentity(out.identity.provider, *out.identity.account_ref,
+                                                             s3->onlyRemote().bucket);
     if (out.row) out.versioning = db::query::upstream::Bucket::getVersioning(out.row->id);
     return out;
 }

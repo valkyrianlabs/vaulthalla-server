@@ -13,9 +13,11 @@ using namespace vh::sync::tasks;
 using namespace vh::storage;
 using namespace vh::fs::model;
 
-Upload::Upload(std::shared_ptr<CloudEngine> eng, std::shared_ptr<File> f, std::shared_ptr<model::ScopedOp> op,
+Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
+               std::shared_ptr<model::ScopedOp> op,
                std::optional<std::string> previousETag)
-    : engine(std::move(eng)), file(std::move(f)), op(std::move(op)), previousETag(std::move(previousETag)) {}
+    : engine(std::move(eng)), remote(to), file(std::move(f)), op(std::move(op)),
+        previousETag(std::move(previousETag)) {}
 
 void Upload::operator()() {
     try {
@@ -25,10 +27,10 @@ void Upload::operator()() {
         // replay holds this upload back; the next pass retries both.
         if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file); replay.blocked)
             throw std::runtime_error("earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
-        if (previousETag && engine->matchesPublishedUpload(file, *previousETag)) op->size_bytes = 0;
-        else engine->upload(file);
+        if (previousETag && engine->matchesPublishedUpload(remote, file, *previousETag)) op->size_bytes = 0;
+        else engine->upload(remote, file);
         op->success = true;
-        recordBaseline(engine, vh::sync::model::Baseline::afterUpload(*file));
+        recordBaseline(remote.ref(), vh::sync::model::Baseline::afterUpload(*file));
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         // Not done, not an error of its own: the pass stops as STALLED with the budget's reason (Local::processFutures).
         log::Registry::sync()->debug("[UploadTask] Not uploaded (request budget): {} - {}", log::file(file->id, file->path),

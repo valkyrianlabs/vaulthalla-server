@@ -18,7 +18,7 @@ inline vault::model::RemoteRef remoteOf(const uint32_t vaultId) { return db::que
 
 // The bucket of a test vault that was made without one: an API key and a bucket of its own, whatever its type.
 inline vault::model::RemoteRef giveRemote(const uint32_t vaultId) {
-    if (const auto remote = db::query::vault::Remote::find(vaultId)) return *remote;
+    if (const auto remotes = db::query::vault::Remote::list(vaultId); !remotes.empty()) return remotes.front();
     const auto owner = db::Transactions::exec("test::giveRemote::owner", [&](pqxx::work& txn) {
         return txn.exec("SELECT owner_id FROM vault WHERE id = $1", pqxx::params{vaultId}).one_field_ref().as<uint32_t>();
     });

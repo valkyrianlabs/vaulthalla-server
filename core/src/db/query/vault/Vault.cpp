@@ -103,6 +103,22 @@ namespace {
                                         "change until it has finished");
         return vh::vault::model::layoutFor(s3.encrypt_upstream);
     }
+
+    std::shared_ptr<vh::vault::model::Vault> vaultFromRow(const pqxx::row_ref row) {
+        const auto typeStr = row["type"].as<std::string>();
+        switch (vh::vault::model::from_string(typeStr)) {
+        case vh::vault::model::VaultType::Local: return std::make_shared<vh::vault::model::Vault>(row);
+        case vh::vault::model::VaultType::S3: return std::make_shared<vh::vault::model::S3Vault>(row);
+        default: throw std::runtime_error("Unsupported VaultType: " + typeStr);
+        }
+    }
+
+    // The row's vault with the remotes that belong to it.
+    std::shared_ptr<vh::vault::model::Vault> loadVault(pqxx::work& txn, const pqxx::row_ref row) {
+        auto vault = vaultFromRow(row);
+        Remote::load(txn, {vault});
+        return vault;
+    }
 }
 
 unsigned int Vault::upsertVault(const VaultPtr& vault,
@@ -219,8 +235,9 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
             txn.exec(pqxx::prepped{"upsert_s3_vault"},
                      pqxx::params{vaultId, s3Vault->encrypt_upstream,
                                   std::string(vh::vault::model::to_string(s3Vault->storage_layout))});
-            s3Vault->remote_id =
-                Remote::bind(txn, vaultId, s3Vault->api_key_id, s3Vault->bucket, s3Vault->storage_tier_id).id;
+            if (s3Vault->remotes.empty()) throw std::invalid_argument("an S3 vault needs an API key and a bucket");
+            for (auto& remote : s3Vault->remotes)
+                remote.id = Remote::bind(txn, vaultId, remote.api_key_id, remote.bucket, remote.storage_tier_id).id;
         }
 
         txn.commit();
@@ -255,11 +272,7 @@ Vault::VaultPtr Vault::getVault(unsigned int vaultID) {
                                   // Never a vault::model::Vault: every surface that loads one refuses it here.
                                   if (typeStr == kOpaqueType) vh::vault::opaque::raise(vaultID, "serve it as a vault");
 
-                                  switch (vh::vault::model::from_string(typeStr)) {
-                                  case vh::vault::model::VaultType::Local: return std::make_shared<V>(row);
-                                  case vh::vault::model::VaultType::S3: return std::make_shared<vh::vault::model::S3Vault>(row);
-                                  default: throw std::runtime_error("Unsupported ns::VaultType: " + typeStr);
-                                  }
+                                  return loadVault(txn, row);
                               });
 }
 
@@ -272,36 +285,22 @@ Vault::VaultPtr Vault::getVault(const std::string& name, unsigned int ownerId) {
         const auto typeStr = row["type"].as<std::string>();
         if (typeStr == kOpaqueType) vh::vault::opaque::raise(row["id"].as<unsigned int>(), "serve it as a vault");
 
-        switch (vh::vault::model::from_string(typeStr)) {
-        case vh::vault::model::VaultType::Local: return std::make_shared<V>(row);
-        case vh::vault::model::VaultType::S3: return std::make_shared<vh::vault::model::S3Vault>(row);
-        default: throw std::runtime_error("Unsupported VaultType in getVaultByName(): " + typeStr);
-        }
+        return loadVault(txn, row);
     });
 }
 
 namespace {
 
-// Rows of kSelectVault as their dynamic type, optionally of one type.
-std::vector<std::shared_ptr<vh::vault::model::Vault>> vaultsFromRows(const pqxx::result& res,
+// Rows of kSelectVault as their dynamic type, optionally of one type, with their remotes.
+std::vector<std::shared_ptr<vh::vault::model::Vault>> vaultsFromRows(pqxx::work& txn, const pqxx::result& res,
                                                                       const std::optional<vh::vault::model::VaultType>& type) {
     std::vector<std::shared_ptr<vh::vault::model::Vault>> vaults;
     for (const auto& row : res) {
         if (row["type"].as<std::string>() == kOpaqueType) continue;   // the queries leave them out already
-        switch (vh::vault::model::from_string(row["type"].as<std::string>())) {
-        case vh::vault::model::VaultType::Local: {
-            if (type && *type != vh::vault::model::VaultType::Local) continue;
-            vaults.push_back(std::make_shared<vh::vault::model::Vault>(row));
-            break;
-        }
-        case vh::vault::model::VaultType::S3: {
-            if (type && *type != vh::vault::model::VaultType::S3) continue;
-            vaults.push_back(std::make_shared<vh::vault::model::S3Vault>(row));
-            break;
-        }
-        default: throw std::runtime_error("Unsupported VaultType in listVaults()");
-        }
+        auto vault = vaultFromRow(row);
+        if (!type || vault->type == *type) vaults.push_back(std::move(vault));
     }
+    Remote::load(txn, vaults);
     return vaults;
 }
 
@@ -314,13 +313,13 @@ std::vector<Vault::VaultPtr> Vault::listVaults(const std::optional<vh::vault::mo
             "WHERE v.deleted_at IS NULL AND v.type <> 'opaque'",
             params, "v.id", "v.name"
         );
-        return vaultsFromRows(txn.exec(sql), type);
+        return vaultsFromRows(txn, txn.exec(sql), type);
     });
 }
 
 std::vector<Vault::VaultPtr> Vault::listLiveVaults() {
     return Transactions::exec("Vault::listLiveVaults", [&](pqxx::work& txn) {
-        return vaultsFromRows(txn.exec(std::string(kSelectVault) +
+        return vaultsFromRows(txn, txn.exec(std::string(kSelectVault) +
                                        "WHERE v.deleted_at IS NULL AND v.type <> 'opaque' "
                                        "ORDER BY v.id"),
                               std::nullopt);
@@ -352,22 +351,7 @@ std::vector<Vault::VaultPtr> Vault::listUserVaults(const unsigned int userId, co
             );
         } else throw std::runtime_error("Unsupported VaultType in listUserVaults(): " + to_string(*type));
 
-        const auto res = txn.exec(sql);
-
-        std::vector<VaultPtr> vaults;
-        for (const auto& row : res) {
-            const auto typeStr = row["type"].as<std::string>();
-            switch (vh::vault::model::from_string(typeStr)) {
-            case vh::vault::model::VaultType::Local:
-                vaults.push_back(std::make_shared<V>(row));
-                break;
-            case vh::vault::model::VaultType::S3:
-                vaults.push_back(std::make_shared<vh::vault::model::S3Vault>(row));
-                break;
-            default: throw std::runtime_error("Unsupported VaultType in listUserVaults(): " + typeStr);
-            }
-        }
-        return vaults;
+        return vaultsFromRows(txn, txn.exec(sql), std::nullopt);
     });
 }
 

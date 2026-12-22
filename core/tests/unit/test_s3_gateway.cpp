@@ -3009,7 +3009,7 @@ TEST_F(S3GatewayDbTest, RemoteBackedListDetectsStaleRemoteIndex) {
 
     auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = vaultId;
-    vault->remote_id = remoteId;
+    vault->remotes = {{.id = remoteId}};
     vault->name = "S3 Gateway Test Vault";
     vault->mount_point = "s3_gateway_test";
 
@@ -3019,6 +3019,7 @@ TEST_F(S3GatewayDbTest, RemoteBackedListDetectsStaleRemoteIndex) {
     auto engine = std::make_shared<vh::storage::CloudEngine>();
     engine->vault = vault;
     engine->sync = policy;
+    engine->setS3ControllerForTesting(nullptr);   // one remote, never asked
 
     const vh::protocols::s3::ResolvedBucket bucket{
         .bucket_name = "remote-cache",

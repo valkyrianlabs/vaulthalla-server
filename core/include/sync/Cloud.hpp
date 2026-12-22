@@ -83,6 +83,11 @@ namespace vh::sync {
         explicit Cloud(const std::shared_ptr<storage::Engine> &engine) : Local(engine) {
         }
 
+        // The pass of one of the vault's remotes; without one, of its only remote.
+        Cloud(const std::shared_ptr<storage::Engine> &engine, const storage::Remote &remote) : Local(engine) {
+            remote_ = &remote;
+        }
+
         Cloud(const std::shared_ptr<storage::Engine> &engine, std::shared_ptr<const model::PassScope> passScope)
             : Local(engine), scope(std::move(passScope)) {
         }
@@ -138,6 +143,8 @@ namespace vh::sync {
         // ##########################################
 
         std::shared_ptr<storage::CloudEngine> cloudEngine() const;
+        // The bucket this pass works with.
+        [[nodiscard]] const storage::Remote &remote() const;
 
         std::vector<model::EntryKey> allKeysSorted() const;
 

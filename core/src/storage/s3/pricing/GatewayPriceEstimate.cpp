@@ -100,7 +100,7 @@ std::string toString(const S3GatewayOperation operation) {
 }
 
 S3GatewayPriceEstimate estimateGatewayS3Request(
-    const vh::storage::CloudEngine& engine,
+    const vh::storage::Remote& remote,
     const S3GatewayPriceEstimateRequest& request,
     PriceEstimateOptions options,
     IPriceCatalogStore* catalogStore) {
@@ -108,7 +108,7 @@ S3GatewayPriceEstimate estimateGatewayS3Request(
         options.mode = PriceEstimateMode::BudgetConservative;
 
     if (request.storage_class) {
-        const auto profile = engine.s3ProviderProfile();
+        const auto profile = remote.providerProfile();
         if (!profile)
             return fromReport(PriceEstimateReport::unsupported("S3 provider has no price-bot profile"));
         const auto resolution = profile->normalizeStorageTier(*request.storage_class);
@@ -117,7 +117,7 @@ S3GatewayPriceEstimate estimateGatewayS3Request(
         options.storage_tier_override = resolution.resolved;
     }
 
-    return fromReport(estimatePlannedS3Sync(engine, usageFor(request), options, catalogStore));
+    return fromReport(estimatePlannedS3Sync(remote, usageFor(request), options, catalogStore));
 }
 
 } // namespace vh::storage::s3::pricing

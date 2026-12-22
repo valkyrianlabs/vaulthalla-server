@@ -13,6 +13,7 @@
 #include "ops/VaultKeys.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "vault/Retention.hpp"
 #include "vault/model/Deletion.hpp"
@@ -371,8 +372,11 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
         // filling: the rotation waits for the attach (vault/RemoteAttach.hpp) and starts when it ends.
         // A vault whose remote is read-only or unavailable can't put the new version's envelopes or re-sealed objects
         // in its bucket (storage/RemoteAccess.hpp): the rotation waits until access is full again.
-        if (const auto access = ::vh::storage::remote_access::mode(engine->vault->id);
-            !alreadyPending && access != ::vh::storage::remote_access::Mode::Full)
+        auto access = ::vh::storage::remote_access::Mode::Full;
+        if (const auto cloud = std::dynamic_pointer_cast<::vh::storage::CloudEngine>(engine))
+            for (const auto& remote : cloud->remotes())
+                if (access == ::vh::storage::remote_access::Mode::Full) access = remote->access().mode;
+        if (!alreadyPending && access != ::vh::storage::remote_access::Mode::Full)
             return "Key rotation for " + label + " waits: the vault's remote storage is " +
                    std::string(access == ::vh::storage::remote_access::Mode::ReadOnly ? "read-only" : "unavailable") +
                    " (vh vault remote status " + std::to_string(engine->vault->id) + "); rotate once it is full again.\n";

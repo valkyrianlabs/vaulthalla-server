@@ -47,7 +47,7 @@ CommandResult handle_vault_update(const CommandCall& call) {
         if (hasFlag(call, "interactive") && vault->type == ::vh::vault::model::VaultType::S3) {
             if (!call.io) return invalid("vault update --interactive: requires an interactive terminal");
             const auto s3 = std::static_pointer_cast<::vh::vault::model::S3Vault>(vault);
-            const auto current = s3->storage_tier_id.value_or("provider default");
+            const auto current = s3->onlyRemote().storage_tier_id.value_or("provider default");
             req.storage_tier = std::optional<std::string>{call.io->prompt("Storage tier [provider default]:", current)};
         }
     } catch (const ops::Error& e) {
@@ -61,7 +61,7 @@ CommandResult handle_vault_update(const CommandCall& call) {
     }, [chosen = req.storage_tier.has_value()](const auto& v) {
         std::string notes;
         if (const auto s3 = std::dynamic_pointer_cast<::vh::vault::model::S3Vault>(v); chosen && s3)
-            notes = storageTierNotes(s3->api_key_id, s3->storage_tier_id) +
+            notes = storageTierNotes(s3->onlyRemote().api_key_id, s3->onlyRemote().storage_tier_id) +
                     "The tier applies to files uploaded from now on. Files already in the bucket keep the storage class "
                     "they have.\n";
         return "Successfully updated vault!\n" + to_string(v) + notes;

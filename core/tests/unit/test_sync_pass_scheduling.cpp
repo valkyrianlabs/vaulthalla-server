@@ -604,7 +604,7 @@ TEST_F(SyncPassSchedulingDb, AMirroredVaultIndexedBy125ConvergesWithoutUploads) 
     ASSERT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
     EXPECT_TRUE(plannedTransfers(v).empty());
 
-    const auto listed = v.engine->getGroupedFilesFromS3();
+    const auto listed = v.engine->onlyRemote().getGroupedFilesFromS3();
     ASSERT_EQ(listed.size(), 3u);
     std::vector<std::shared_ptr<fs::model::File>> rows;
     for (const auto& [_, f] : listed) {
@@ -671,10 +671,12 @@ TEST_F(SyncPassSchedulingDb, StallsAreRescheduledAtTheInterval) {
     EXPECT_EQ(task->consecutiveFailures, 0u);
     expectRescheduled(task, before, interval);
 
-    (void)storage::remote_access::set(v.id(), storage::remote_access::Mode::ReadOnly, std::string("test"), "system:test");
+    (void)storage::remote_access::set(remoteOf(v.id()), storage::remote_access::Mode::ReadOnly, std::string("test"),
+                                      "system:test");
     before = system_clock::now();
     (*task)();
-    (void)storage::remote_access::set(v.id(), storage::remote_access::Mode::Full, std::nullopt, "system:test");
+    (void)storage::remote_access::set(remoteOf(v.id()), storage::remote_access::Mode::Full, std::nullopt,
+                                      "system:test");
     EXPECT_EQ(task->event->status, Status::STALLED);
     EXPECT_EQ(task->consecutiveFailures, 0u);
     expectRescheduled(task, before, interval);

@@ -38,13 +38,15 @@ protected:
         const auto plan = cloud->planPass();
         for (const auto& a : plan) {
             if (a.type == ActionType::Upload)
-                sync::tasks::Upload(f.engine, a.local, cloud->op(sync::model::Throughput::Metric::UPLOAD))();
+                sync::tasks::Upload(f.engine, f.engine->onlyRemote(), a.local,
+                                    cloud->op(sync::model::Throughput::Metric::UPLOAD))();
             else if (a.type == ActionType::Download)
-                sync::tasks::Download(f.engine, a.remote, cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
+                sync::tasks::Download(f.engine, f.engine->onlyRemote(), a.remote,
+                                      cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
             else if (a.type == ActionType::DeleteLocal)
                 f.engine->removeLocally(a.local->path);
         }
-        f.engine->applyRemoteIndexMutation(plan);
+        f.engine->onlyRemote().applyRemoteIndexMutation(plan);
         cloud->clearBins();
         return plan;
     }

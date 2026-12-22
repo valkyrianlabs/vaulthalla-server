@@ -499,7 +499,7 @@ bool ObjectStore::remoteIndexStale(const ResolvedBucket& bucket) const {
         const auto cloud = cloudEngine(bucket);
         if (!cloud) return false;
         const auto policy = cloud->remote_policy();
-        const auto summary = db::query::sync::RemoteObjectIndex::summary(cloud->remote());
+        const auto summary = db::query::sync::RemoteObjectIndex::summary(cloud->onlyRemote().ref());
         return summary.isStale(policy ? policy->max_remote_index_age : std::nullopt);
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn(
@@ -550,15 +550,19 @@ ObjectBody ObjectStore::getObject(
         };
     } else if (const auto cloud = cloudEngine(bucket); cloud && !cloud->opaqueLayout()) {
         // (opaque_v1: an object exists only as a file's, and every file has a row; nothing to read past the database.)
+        const storage::Remote* from = nullptr;
         std::vector<uint8_t> remotePayload;
         try {
-            remotePayload = cloud->downloadToBuffer(vaultPath);
+            remotePayload = storage::readFrom(cloud->requireReadable("GET"), [&](const storage::Remote& remote) {
+                from = &remote;
+                return cloud->downloadToBuffer(remote, vaultPath);
+            });
         } catch (const storage::ContentArchived& e) {
             throw archivedObject(e, key);
         } catch (const storage::s3::ObjectNotFound&) {
             throw noSuchKey(key);
         }
-        bytes = cloud->decryptRemotePayload(vaultPath, remotePayload);
+        bytes = cloud->decryptRemotePayload(*from, vaultPath, remotePayload);
         if (shouldMaterializeRemoteObject(bucket, cloud)) {
             try {
                 ensureParentDirectories(bucket, vaultPath);
@@ -1090,8 +1094,8 @@ void ObjectStore::backfillLocalObjectState(const ResolvedBucket& bucket) const {
 }
 
 void ObjectStore::backfillRemoteObjectState(const ResolvedBucket& bucket) const {
-    if (const auto remote = db::query::vault::Remote::find(bucket.vault_id))
-        db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(*remote);
+    for (const auto& remote : db::query::vault::Remote::list(bucket.vault_id))
+        db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(remote);
 }
 
 std::optional<db::query::s3::ObjectState> ObjectStore::stateFromLocalFile(

@@ -4,6 +4,7 @@
 #include "sync/model/Throughput.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <memory>
 #include <chrono>
@@ -61,6 +62,11 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
 
     [[nodiscard]] unsigned int vaultId() const;
 
+    // The bucket this pass works with; null for a local vault's pass.
+    [[nodiscard]] const storage::Remote* passRemote() const;
+    // The vault and that bucket (id 0 without one): what the pass is scheduled and leased by.
+    [[nodiscard]] vault::model::RemoteRef remoteRef() const;
+
     [[nodiscard]] bool isRunning() const;
 
     void interrupt();
@@ -101,6 +107,10 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     void runStages(std::span<const Stage> stages) const;
     [[nodiscard]] bool passEnded() const;
 
+protected:
+    const storage::Remote* remote_{};   // of `engine`; unset: its only one
+
+public:
     // Calls finishRun() when a run's scope ends, on every path.
     struct RunGuard {
         Local& task;

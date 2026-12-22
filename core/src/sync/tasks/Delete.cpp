@@ -18,11 +18,13 @@ using namespace vh::fs::model;
 Delete::Delete(std::shared_ptr<Engine> eng,
                        Target tgt,
                        std::shared_ptr<model::ScopedOp> op,
-                       Type type)
+                       Type type,
+                       const Remote* from)
     : engine(std::move(eng)),
       target(std::move(tgt)),
       op(std::move(op)),
-      type(type) {}
+      type(type),
+      remote(from) {}
 
 namespace {
 
@@ -83,6 +85,8 @@ void Delete::operator()() {
             if (!cloud)
                 throw std::runtime_error("DeleteTask: failed to cast to CloudStorageEngine");
 
+            const auto source = [&]() -> const Remote& { return remote ? *remote : cloud->onlyRemote(); };
+
             // Local versioning's backlog for the key goes upstream before the delete marker does (recovery.md).
             const auto replayBeforeRemoteDelete = [&](const std::filesystem::path& path, const std::string& key) {
                 if (type != Type::PURGE && type != Type::REMOTE) return;
@@ -99,7 +103,7 @@ void Delete::operator()() {
 
                     if (type == Type::PURGE)      cloud->purge(f->path);
                     else if (type == Type::LOCAL) cloud->removeLocally(f->path);
-                    else if (type == Type::REMOTE) cloud->removeRemotely(f->path);
+                    else if (type == Type::REMOTE) cloud->removeRemotely(source(), f->path);
                     else throw std::runtime_error("DeleteTask: unknown delete type");
                 },
                 [&](const std::shared_ptr<file::Trashed>& f) {
@@ -109,7 +113,7 @@ void Delete::operator()() {
                     // Mirrors your existing DeleteTask behavior for trashed files.
                     if (type == Type::PURGE)      cloud->purge(f);
                     else if (type == Type::LOCAL) cloud->removeLocally(f);
-                    else if (type == Type::REMOTE) cloud->removeRemotely(f);
+                    else if (type == Type::REMOTE) cloud->removeRemotely(source(), f);
                     else throw std::runtime_error("DeleteTask: unknown delete type");
                 }
             }, target);

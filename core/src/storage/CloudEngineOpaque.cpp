@@ -20,6 +20,7 @@
 #include "runtime/Deps.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
+#include "storage/Remote.hpp"
 #include "storage/s3/Controller.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
@@ -57,10 +58,6 @@ bool CloudEngine::opaqueLayout() const {
     return s3 && s3->storage_layout == vault::model::StorageLayout::OpaqueV1;
 }
 
-void CloudEngine::applyLayoutPolicy() const {
-    if (s3Provider_) s3Provider_->setOpaqueLayout(opaqueLayout());
-}
-
 std::string CloudEngine::objectKeyOf(const vh::fs::model::File& f) const {
     if (!opaqueLayout()) return vh::fs::model::stripLeadingSlash(f.path).string();
     if (!f.object_uid)
@@ -83,29 +80,6 @@ std::string CloudEngine::objectKeyForPath(const std::filesystem::path& rel_path)
         throw std::runtime_error(fmt::format("[CloudStorageEngine] vault {}: no file (entry) has an object at this path",
                                              vault->id));
     return vl::vaultfmt::keys::contentKey(*uid);
-}
-
-CloudEngine::OpaqueListing CloudEngine::listOpaqueBucket() const {
-    if (!opaqueLayout()) throw std::logic_error("listOpaqueBucket is for opaque_v1 vaults");
-    OpaqueListing out;
-    // The whole bucket in one listing: the query carries no prefix, so no name (spec 01 §4.3 rule 5); content and
-    // foreign objects are told apart here. .vaulthalla/ objects are the manifest's (filesFromS3XML drops them).
-    for (auto& f : vh::fs::model::filesFromS3XML(s3Provider_->listObjects({}))) {
-        const auto key = vh::fs::model::stripLeadingSlash(f->path).string();
-        switch (vl::vaultfmt::keys::classify(key)) {
-        case vl::vaultfmt::keys::KeyClass::Content:
-            f->object_uid = vl::vaultfmt::keys::uidOfContentKey(key);
-            f->remote_encrypted = true;
-            out.objects.push_back(std::move(f));
-            break;
-        case vl::vaultfmt::keys::KeyClass::Metadata:
-            break;
-        case vl::vaultfmt::keys::KeyClass::Foreign:
-            out.foreign.push_back(key);
-            break;
-        }
-    }
-    return out;
 }
 
 std::vector<uint8_t> CloudEngine::openOpaqueObject(const std::vector<uint8_t>& sealed,
@@ -133,13 +107,15 @@ std::vector<uint8_t> CloudEngine::openOpaqueObject(const std::vector<uint8_t>& s
     return vault::content::openBuffer(sealed, binding, *key);
 }
 
-std::pair<std::string, unsigned int> CloudEngine::opaqueObjectGeneration(const crypto::id::ObjectUid& uid) const {
+std::pair<std::string, unsigned int>
+CloudEngine::opaqueObjectGeneration(const Remote& remote, const crypto::id::ObjectUid& uid) const {
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
     std::vector<uint8_t> header;
     s3::GetObjectOptions options;
     options.range = std::make_pair(uint64_t{0}, uint64_t{vl::vaultfmt::vhf1::kHeaderSize - 1});
     options.max_body_bytes = vl::vaultfmt::vhf1::kHeaderSize;
-    (void)s3Provider_->streamObject(vl::vaultfmt::keys::contentKey(uid), options, [&](const std::span<const uint8_t> bytes) {
+    (void)remote.controller()->streamObject(vl::vaultfmt::keys::contentKey(uid), options,
+                                            [&](const std::span<const uint8_t> bytes) {
         header.insert(header.end(), bytes.begin(), bytes.end());
     });
     try {
@@ -164,7 +140,7 @@ void CloudEngine::requireOpaqueHeader(const std::span<const uint8_t> sealed, con
                                      encryptionManager->keySnapshot(f.encrypted_with_key_version));
 }
 
-std::shared_ptr<vh::fs::model::File> CloudEngine::importForeignObject(const std::string& key) {
+std::shared_ptr<vh::fs::model::File> CloudEngine::importForeignObject(const Remote& remote, const std::string& key) {
     if (!opaqueLayout()) throw std::logic_error("importForeignObject is for opaque_v1 vaults");
     if (vl::vaultfmt::keys::classify(key) != vl::vaultfmt::keys::KeyClass::Foreign)
         throw std::invalid_argument("only a foreign object is imported");
@@ -179,7 +155,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::importForeignObject(const std:
     {
         // The one request of an opaque_v1 vault that names a foreign key: it reads what someone else put there.
         const s3::ScopedForeignObjectRead foreign;
-        s3Provider_->downloadToBuffer(key, plaintext);
+        remote.controller()->downloadToBuffer(key, plaintext);
     }
 
     // /Imported and the key's own folders, created as the vault owner.
