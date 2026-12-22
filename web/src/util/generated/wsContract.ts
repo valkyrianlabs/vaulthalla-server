@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0'
+export const WS_CONTRACT_HASH = '8d54c50519693ea02f4fb47d176f96715ed4baba1cb27fcaea6cd631fb3fe4bd'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'fa73f8a878c4c1ca120f007a7ad0f0431b02984808a912ca256f8ddb6edd526d'
+export const WS_MODELS_HASH = '3452e742c2aaabf946cb953a2dca571bfb13587d7e49411f1eb3267170a2a3e4'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -60,6 +60,8 @@ export interface WsModels {
     name: string
     created_at: string
     provider: 'AWS' | 'Cloudflare R2' | 'Wasabi' | 'Backblaze B2' | 'DigitalOcean' | 'MinIO' | 'Ceph' | 'Storj' | 'Other'
+    auth: 'access_key' | 'roles_anywhere'
+    roles_anywhere: WsModels['RolesAnywhere'] | null
     access_key: string
     region: string
     endpoint: string
@@ -2181,6 +2183,21 @@ export interface WsModels {
     assignment?: WsModels['VaultRoleAssignment']
   }
   /**
+   * How an AWS API key or SES email signs in with IAM Roles Anywhere (aws::to_json(RolesAnywhere),
+   * core/src/aws/RolesAnywhere.cpp). No secrets.
+   */
+  'RolesAnywhere': {
+    trust_anchor_arn: string
+    profile_arn: string
+    role_arn: string
+    duration_seconds?: number | null
+    certificate_source?: 'managed' | 'files'
+    certificate_path?: string | null
+    private_key_path?: string | null
+    chain_path?: string | null
+    subject?: string | null
+  }
+  /**
    * A gateway bucket bound to a vault. S3GatewayJson::bucket (ws/handler/S3Gateway.cpp).
    */
   'S3GatewayBucket': {
@@ -2391,9 +2408,15 @@ export interface WsModels {
     connection_lifecycle_manager: WsModels['ConnectionLifecycleManagerConfig']
   }
   /**
-   * email.ses.* (Config.cpp to_json(SesEmailConfig)); the credentials live in the secrets manager.
+   * email.ses.* (Config.cpp to_json(SesEmailConfig)); an access key lives in the secrets manager. A changed
+   * roles_anywhere is saved after AWS has issued a session for it, and replaces a stored access key.
    */
-  'SesEmailConfig': { region: string; endpoint: string | null }
+  'SesEmailConfig': {
+    region: string
+    endpoint: string | null
+    auth?: 'access_key' | 'roles_anywhere'
+    roles_anywhere?: WsModels['RolesAnywhere'] | null
+  }
   /**
    * AdminRole as the session user carries it: permissions reduced to {qualified, value}
    * (protocols::ws::handler::Auth::sessionUser).
@@ -4921,6 +4944,21 @@ export interface WsContract {
   'auth.users.list': {
     payload: null
     response: { users: WsModels['UserSummary'][] }
+  }
+  /**
+   * The AWS CLI commands that prepare IAM Roles Anywhere for an API key (existing or still to be created) or,
+   * for a super admin, for SES email. The server runs none of them, and creates its certificate authority
+   * when it has none.
+   */
+  'aws.setup': {
+    payload: {
+      name?: string | null
+      id?: number | null
+      email?: boolean
+      region?: string | null
+      bucket?: string | null
+    }
+    response: { subject: string; region: string; commands: string; existing: boolean }
   }
   /**
    * Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The
@@ -11474,10 +11512,11 @@ export interface WsContract {
     payload: {
       name: string
       provider: 'AWS' | 'Cloudflare R2' | 'Wasabi' | 'Backblaze B2' | 'DigitalOcean' | 'MinIO' | 'Ceph' | 'Storj' | 'Other'
-      access_key: string
-      secret_access_key: string
-      endpoint: string
+      access_key?: string | null
+      secret_access_key?: string | null
+      endpoint?: string | null
       region?: string
+      roles_anywhere?: WsModels['RolesAnywhere'] | null
       owner_id?: number | null
     }
     response: { api_key: WsModels['APIKey'] }
@@ -11507,7 +11546,8 @@ export interface WsContract {
   /**
    * Edit a key in place (same id, so bound vaults keep their binding; their engines are rebuilt). Absent or
    * null members keep their value; an empty secret_access_key keeps the sealed secret. The resulting
-   * credentials are re-checked like add.
+   * credentials are re-checked like add. roles_anywhere turns an AWS access key into a Roles Anywhere key and
+   * deletes its stored secret; access_key with secret_access_key turns it back.
    */
   'storage.apiKey.update': {
     payload: {
@@ -11518,6 +11558,7 @@ export interface WsContract {
       secret_access_key?: string | null
       endpoint?: string | null
       region?: string | null
+      roles_anywhere?: WsModels['RolesAnywhere'] | null
     }
     response: { api_key: WsModels['APIKey'] }
   }
@@ -12537,6 +12578,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'auth.user.get.byName',
   'auth.user.update',
   'auth.users.list',
+  'aws.setup',
   'cloud.key.confirm',
   'cloud.key.policy.confirm',
   'cloud.key.refresh',

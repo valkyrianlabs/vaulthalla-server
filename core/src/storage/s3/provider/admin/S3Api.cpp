@@ -1,4 +1,5 @@
 #include "storage/s3/provider/admin/Adapters.hpp"
+#include "aws/Credentials.hpp"
 #include "storage/upstream/Names.hpp"
 
 #include <pugixml.hpp>
@@ -20,7 +21,6 @@ constexpr const char* kXmlContentType = "application/xml";
 
 S3ApiAdmin::S3ApiAdmin(std::shared_ptr<vault::model::APIKey> key) : key_(std::move(key)) {
     if (!key_) throw std::invalid_argument("provider admin needs an API key");
-    credentials_ = {.access_key = key_->access_key, .secret_key = key_->secret_access_key, .session_token = {}};
 }
 
 std::vector<std::string> S3ApiAdmin::secrets() const {
@@ -46,7 +46,7 @@ Metrics S3ApiAdmin::metrics() const {
 curl::http::Response S3ApiAdmin::call(const detail::Endpoint& endpoint, const detail::SignedCall& signedCall,
                                       const char* kind) {
     count(kind);
-    return detail::send(endpoint, signedCall, credentials_);
+    return detail::send(endpoint, signedCall, aws::credentialsFor(*key_).get());
 }
 
 storage::upstream::BucketIdentity S3ApiAdmin::bucketIdentity(const std::string& bucket) {

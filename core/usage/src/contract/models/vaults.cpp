@@ -244,6 +244,18 @@ std::vector<WsModel> vaultModels() {
          integer("key_retention_window_seconds"),
          str("export_command").desc("The CLI command that exports the vault key.")}));
 
+    out.push_back(model("RolesAnywhere",
+        "How an AWS API key or SES email signs in with IAM Roles Anywhere (aws::to_json(RolesAnywhere), "
+        "core/src/aws/RolesAnywhere.cpp). No secrets.",
+        {str("trust_anchor_arn"), str("profile_arn"), str("role_arn"),
+         uinteger("duration_seconds").opt().nullable().min(900).max(43200)
+             .desc("Session length; null: the profile's own."),
+         str("certificate_source").opt().oneOf({"managed", "files"})
+             .desc("managed: this node issues the certificates; files: PEM files on the server."),
+         str("certificate_path").opt().nullable(), str("private_key_path").opt().nullable(),
+         str("chain_path").opt().nullable(),
+         str("subject").opt().nullable()
+             .desc("managed: the certificates' common name, which the role's trust policy pins. Set by the server.")}));
     out.push_back(model("APIKey",
         "An upstream S3 API key's metadata; the secret is never sent (vault::model::to_json(APIKey), "
         "core/src/vault/model/APIKey.cpp).",
@@ -253,7 +265,9 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("created_at"),
          str("provider").oneOf({"AWS", "Cloudflare R2", "Wasabi", "Backblaze B2", "DigitalOcean", "MinIO", "Ceph",
                                 "Storj", "Other"}),
-         str("access_key"),
+         str("auth").oneOf({"access_key", "roles_anywhere"}),
+         object("roles_anywhere", "RolesAnywhere").nullable(),
+         str("access_key").desc("Empty for a Roles Anywhere key."),
          str("region"),
          str("endpoint"),
          boolean("admin_enabled").desc("Provider administration (#237) is on."),

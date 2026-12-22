@@ -1,5 +1,6 @@
 // Operator email (email.* commands). Mirrors core's EmailConfig / OperatorEmailsConfig JSON.
 import { bool, num, rec, str } from '@/features/cost/model'
+import { toAuthMode, toRolesAnywhere, type AuthMode, type RolesAnywhere } from '@/features/aws/rolesAnywhere'
 
 export type Provider = 'none' | 'resend' | 'ses'
 export type Group = 'alerts' | 'weekly' | 'security'
@@ -20,7 +21,7 @@ export interface EmailSettings {
     reply_to: string | null
     base_url: string | null
     resend: { endpoint: string }
-    ses: { region: string; endpoint: string | null }
+    ses: { region: string; endpoint: string | null; auth: AuthMode; roles_anywhere: RolesAnywhere | null }
   }
   operator: {
     enabled: boolean
@@ -64,7 +65,12 @@ export const toSettings = (input: unknown): EmailSettings => {
       reply_to: str(e.reply_to),
       base_url: str(e.base_url),
       resend: { endpoint: str(rec(e.resend).endpoint) ?? '' },
-      ses: { region: str(rec(e.ses).region) ?? '', endpoint: str(rec(e.ses).endpoint) },
+      ses: {
+        region: str(rec(e.ses).region) ?? '',
+        endpoint: str(rec(e.ses).endpoint),
+        auth: toAuthMode(rec(e.ses).auth),
+        roles_anywhere: toRolesAnywhere(rec(e.ses).roles_anywhere),
+      },
     },
     operator: {
       enabled: bool(o.enabled) ?? true,

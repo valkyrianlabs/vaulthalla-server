@@ -31,8 +31,10 @@ DependentsCheck vaultMaster() {
 
 DependentsCheck apiKeyMaster() {
     return [] {
-        return describe("secrets::dependents::apiKeyMaster", "SELECT COUNT(*) FROM api_keys",
-                        "provider API key secret(s)");
+        return describe("secrets::dependents::apiKeyMaster",
+                        "SELECT (SELECT COUNT(*) FROM api_keys WHERE encrypted_secret_access_key IS NOT NULL OR "
+                        "encrypted_provider_token IS NOT NULL) + (SELECT COUNT(*) FROM aws_authorities)",
+                        "provider API key secret(s) or AWS authorities");
     };
 }
 

@@ -18,7 +18,8 @@
 //
 //   slot            wraps                                                      version 1 / version N > 1
 //   vault_master    vault_keys, vault_keys_trashed, vault_deletion_key         "vault_master" / "vault_master.vN"
-//   ak_master       api_keys (the S3 secret and the provider token)            "ak_master"    / "ak_master.vN"
+//   ak_master       api_keys (the S3 secret and the provider token),           "ak_master"    / "ak_master.vN"
+//                   aws_authorities (the AWS certificate authority's key)
 //   s3gw_master     s3_gateway_credentials (the credential secret)             "s3gw_master"  / "s3gw_master.vN"
 //
 // (In test mode every name has the "test_" prefix.) Unwrap a row with provider(slot, row.master_version). Wrap new rows

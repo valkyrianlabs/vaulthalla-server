@@ -26,12 +26,42 @@ std::string usage_provider() {
 
 static const auto keyNamePos = Positional::Alias("api_key_name", "Name for the new API key", "name");
 static const auto keyNameOpt = Optional::Mirrored("api_key_name", "Name for the new API key", "name");
-static const auto accessKey = Option::Single("access_key", "Access key for the S3 provider", "access", "accessKey");
-static const auto secretKey = Option::Single("secret_key", "Secret key for the S3 provider", "secret", "secret");
+static const auto accessKey = Optional::Single(
+    "access_key", "Access key for the S3 provider (AWS: prefer IAM Roles Anywhere)", "access", "accessKey");
+static const auto secretKey = Optional::Single("secret_key", "Secret key for the S3 provider", "secret", "secret");
 static const auto provider = Option::Mirrored("s3_provider", "S3 provider (" + usage_provider() + ")", "provider");
-static const auto endpoint = Option::Multi("endpoint", "Custom endpoint URL for the S3 provider (currently required for all providers)", {"endpoint", "url"}, {"endpoint"});
+static const auto endpoint = Optional::Multi(
+    "endpoint", "Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's)",
+    {"endpoint", "url"}, {"endpoint"});
+static const auto newProvider = Optional::Mirrored("s3_provider", "S3 provider (" + usage_provider() + ")", "provider");
+static const auto newName = Optional::Same("name", "New name");
+static const auto newRegion = Optional::Same("region", "Region for the S3 provider");
+static const auto editPos = Positional::WithAliases("api_key", "ID or name of the API key", {"id", "api_key_id"});
 static const auto region = Optional::Same("region", "Region for the S3 provider", "auto");
 static const auto apiKeyPos = Positional::WithAliases("api_key", "ID of the API key to delete", {"id", "api_key_id"});
+
+std::vector<Optional> rolesAnywhereOptions() {
+    return {Optional::Single("trust_anchor", "IAM Roles Anywhere trust anchor ARN (vh aws setup prints how to make one)",
+                             "trust-anchor", "arn"),
+            Optional::Single("profile", "IAM Roles Anywhere profile ARN", "profile", "arn"),
+            Optional::Single("role", "ARN of the IAM role to use", "role", "arn"),
+            Optional::Single("duration", "Session length in seconds, 900 to 43200 (default: the profile's own)",
+                             "duration", "seconds"),
+            Optional::Single("certificate", "PEM certificate file of your own PKI, instead of the certificates Vaulthalla "
+                                            "issues", "certificate", "file"),
+            Optional::Single("private_key", "PEM private key file for --certificate (mode 0600)", "private-key", "file"),
+            Optional::Single("chain", "PEM file with the intermediate certificates of --certificate", "chain", "file")};
+}
+
+Flag managedCertificatesFlag() {
+    return Flag::Alias("managed", "Go back from certificate files to the certificates Vaulthalla issues", "managed");
+}
+
+static std::vector<Optional> withRolesAnywhere(const std::vector<Optional>& others) {
+    auto out = rolesAnywhereOptions();
+    out.insert(out.end(), others.begin(), others.end());
+    return out;
+}
 
 static std::shared_ptr<CommandUsage> list(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
@@ -53,15 +83,39 @@ std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& parent) 
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"create", "new", "add", "mk"};
     cmd->effect = CommandEffect::Write;
-    cmd->description = "Create a new API key for accessing S3 storage.";
+    cmd->description = "Create a new API key for accessing S3 storage. For AWS use IAM Roles Anywhere: temporary "
+                       "credentials instead of an access key that never expires (vh aws setup prints the AWS side).";
     cmd->positionals = { keyNamePos };
-    cmd->required = { accessKey, secretKey, provider, endpoint };
-    cmd->optional = { region };
+    cmd->required = { provider };
+    cmd->optional = withRolesAnywhere({accessKey, secretKey, endpoint, region});
     cmd->examples = {
-        {"vh api-key create mykey --access AKIA... --secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYzEXAMPLEKEY --provider aws --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1",
-         "Create a new API key named 'mykey' for AWS S3 in the us-east-1 region."},
+        {"vh aws setup archive --region us-east-1 --bucket my-bucket",
+         "Print the AWS commands that prepare IAM Roles Anywhere for a key named 'archive'."},
+        {"vh api-key create archive --provider aws --trust-anchor <arn> --profile <arn> --role <arn>",
+         "Create the AWS key 'archive' with the ARNs those commands print."},
+        {"vh api-key create mykey --access <accessKey> --secret <secret> --provider aws --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1",
+         "Create an AWS key from an IAM user's access key (not recommended)."},
         {"vh api-key mk r2key --access <accessKey> --secret <secret> --provider cloudflare-r2 --endpoint https://<account_id>.r2.cloudflarestorage.com",
          "Create a new API key named 'r2key' for Cloudflare R2 (using alias)."}
+    };
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"update", "set", "edit"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Change an API key in place: its vaults stay bound to it. The new credentials are checked before "
+                       "anything is saved. The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and "
+                       "delete its stored secret; --access with --secret turns it back.";
+    cmd->positionals = { editPos };
+    cmd->optional = withRolesAnywhere({accessKey, secretKey, newName, newProvider, endpoint, newRegion});
+    cmd->optional_flags = { managedCertificatesFlag() };
+    cmd->examples = {
+        {"vh api-key update 42 --trust-anchor <arn> --profile <arn> --role <arn>",
+         "Convert the AWS key with ID 42 to IAM Roles Anywhere."},
+        {"vh api-key update archive --duration 3600", "Change the session length of a Roles Anywhere key."},
+        {"vh api-key update b2-main --access <accessKey> --secret <secret>", "Replace a key's credentials."}
     };
     return cmd;
 }
@@ -100,6 +154,7 @@ std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
 
     const auto listCmd = list(cmd->weak_from_this());
     const auto createCmd = create(cmd->weak_from_this());
+    const auto updateCmd = update(cmd->weak_from_this());
     const auto removeCmd = remove(cmd->weak_from_this());
     const auto infoCmd = info(cmd->weak_from_this());
 
@@ -120,7 +175,7 @@ std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     infoCmd->test_usage.setup = { createMultiple };
     infoCmd->test_usage.teardown = { removeMultiple };
 
-    cmd->subcommands = { listCmd, createCmd, removeCmd, infoCmd };
+    cmd->subcommands = { listCmd, createCmd, updateCmd, removeCmd, infoCmd };
     return cmd;
 }
 

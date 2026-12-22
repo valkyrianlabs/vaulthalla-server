@@ -30,6 +30,8 @@ public:
 
     // (vault id, vault name) of every vault whose s3 binding uses the key.
     static std::vector<std::pair<unsigned int, std::string>> listVaultsUsingKey(unsigned int keyId);
+    // The buckets those vaults have on it, deleted vaults waiting for their purge excluded.
+    static std::vector<std::string> listBucketsUsingKey(unsigned int keyId);
 
     static std::vector<APIKeyPtr> listAPIKeys(unsigned int userId, const model::ListQueryParams& params = {});
 

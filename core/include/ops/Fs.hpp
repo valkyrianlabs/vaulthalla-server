@@ -25,9 +25,10 @@
 //
 // Hidden equals missing: an entry the caller may not Lookup is answered, code and text, like nothing at its path
 // (check()). Path rules hold for what a folder carries: deleting, moving or renaming a folder needs that action, and
-// Lookup, on every entry below it, and a move or rename may not make readable at the new path what the caller may not
-// read where it is (rbac/fs/Subtree.hpp). Such a refusal says the folder holds something the account may not change,
-// never which entry.
+// Lookup, on every entry below it, a move or rename may not make readable at the new path what the caller may not
+// read where it is, a rename within a folder needs Rename at the new path of each entry, and a copy may not make
+// listable or readable what isn't where it is (vl-rbac's rbac/fs/tree/Rules.hpp, over rbac/fs/CacheTree.hpp). Such a
+// refusal says the folder holds something the account may not change, never which entry.
 //
 // Every operation that changes the vault refuses first, after its permission check, for a vault held here as another
 // server's copy that is not Live (vh::mirror::access::requireWritable: MirrorReadOnly, ws code "read_only" with its
@@ -47,7 +48,7 @@ namespace vh::ops::fs {
 // (a remote account, which never authorizes on its own) and are authorized for vault `vault_id` by that linked server's
 // vault role, the ceiling (rbac::resolver::PeerVault: the role's base permissions, no path overrides), and, for an
 // account the core approved or revoked, that account's grant, not by the person's own RBAC. Both are asked for every
-// entry a change touches (a folder's contents included, rbac/fs/Subtree.hpp), each read once per change. The audit
+// entry a change touches (a folder's contents included, rbac/fs/tree/Rules.hpp), each read once per change. The audit
 // event names the peer and the request. Other vaults resolve as always.
 class PeerSubmission {
 public:
@@ -95,8 +96,9 @@ enum class Access { Allowed, Denied, Missing };
 void mkdir(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
 // fs.entry.move / fs.entry.rename: Move (or Rename), and Lookup, on the source and everything a folder carries; nothing
-// the caller may not list, preview or read becomes so at the new path; into another folder, what creating the entry
-// (and everything a folder carries) there needs (#256). NotFound for a missing source or destination folder,
+// the caller may not list, preview or read becomes so at the new path; within its folder, a rename needs Rename at the
+// new path of each entry too (tree::mayRename); into another folder, what creating the entry (and everything a folder
+// carries) there needs (#256). NotFound for a missing source or destination folder,
 // Conflict for a taken destination (never replaced), Invalid for a folder into itself. Recorded in `operations`,
 // audited fs.move / fs.rename.
 void move(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to,
@@ -104,8 +106,9 @@ void move(const Actor& actor, uint32_t vaultId, const std::filesystem::path& fro
 void rename(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to,
             bool replaceSubmitted = false);
 
-// fs.entry.copy: every copied entry passes Copy (and Read for a file) on its source and Touch or Write at its new
-// path before anything is written (#167); the vault's quota is checked by vh::fs::Filesystem::copy. Recorded in
+// fs.entry.copy: every copied entry passes Copy, Lookup (and Read for a file) on its source and Touch or Write at its
+// new path, and the copy makes nothing listable or readable that isn't where it is (tree::mayCopy), all before anything
+// is written (#167); the vault's quota is checked by vh::fs::Filesystem::copy. Recorded in
 // `operations`, audited fs.copy.
 void copy(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from, const std::filesystem::path& to);
 
@@ -113,10 +116,21 @@ void copy(const Actor& actor, uint32_t vaultId, const std::filesystem::path& fro
 void checkDuplicate(const Actor& actor, uint32_t vaultId, const std::filesystem::path& from,
                     const std::filesystem::path& to);
 
+// A folder found not empty by a removal that asked for an empty one (RemoveFolder::OnlyIfEmpty): nothing was removed.
+// Only when the caller sees something in it; a folder holding only what it may not see is Denied.
+struct NotEmpty final : Conflict {
+    using Conflict::Conflict;
+};
+
+// What remove does with a folder that holds something: removes it with everything in it, or refuses (NotEmpty),
+// decided under the lock the removal holds, against the folder as it finds it.
+enum class RemoveFolder { WithContents, OnlyIfEmpty };
+
 // fs.entry.delete: Delete at `path`, and Delete and Lookup on everything a folder holds. Files go to the trash (local
 // versioning keeps their last generation), folders and symlinks are deleted (vh::fs::Filesystem::remove). Audited
 // fs.delete.
-void remove(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
+void remove(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
+            RemoveFolder folder = RemoveFolder::WithContents);
 
 // The ws upload lane (fs.upload.*), whose bytes the session writes through the mount to a staged entry beside the
 // target (`.upload-<id>.part`, sealed by FUSE). authorizeUpload is the check fs.upload.start and .finish make (Write at

@@ -45,6 +45,9 @@ constexpr std::string_view kRecipientReason =
     "a recovery recipient is a decryption path for the vault: a human enrolls or revokes it at the terminal, never an "
     "agent";
 
+constexpr std::string_view kAwsAuthorityReason =
+    "which certificate this server signs in to AWS with is changed by a human at the terminal, never by an agent";
+
 constexpr std::string_view kKeysReason =
     "key and secret material is never handled by agents (D4); the human runs this in a terminal themselves";
 
@@ -83,6 +86,10 @@ const std::vector<Exclusion>& exclusions() {
         {{"secrets", "jwt", "rotate"}, kSignOutReason},
         {{"secrets", "device-identity", "rotate"}, kRepairReason},
         {{"secrets", "reseal"}, kResealReason},
+        {{"aws", "authority", "rotate"}, kAwsAuthorityReason},
+        {{"aws", "authority", "confirm"}, kAwsAuthorityReason},
+        {{"aws", "authority", "cancel"}, kAwsAuthorityReason},
+        {{"aws", "authority", "remove"}, kAwsAuthorityReason},
         {{"setup"}, "installation and lifecycle commands need root and a human at the terminal (this includes "
                     "setup set-super-admin-password)"},
         {{"setup", "set-super-admin-password"}, "the super-admin password is set by a human at the terminal"},

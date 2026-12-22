@@ -1,3 +1,4 @@
+#include "../helpers/aws_sessions.hpp"
 #include "config/Config.hpp"
 #include "config/config_yaml.hpp"
 #include "crypto/secrets/Manager.hpp"
@@ -322,6 +323,51 @@ TEST(SesProviderTest, EndpointPathPrefixIsSentAndSigned) {
                                                 {.service = "ses", .region = "eu-west-1"});
         EXPECT_TRUE(verified.ok()) << verified.message << "\n" << verified.canonical_request;
     }
+}
+
+TEST(SesProviderTest, RolesAnywhereSignsWithTheSessionAndSendsItsToken) {
+    using vh::test::aws_sessions::Fake;
+    Fake aws;
+    auto fake = std::make_unique<vh::email::FakeTransport>();
+    fake->response = {.status = 200, .body = R"json({"MessageId":"m"})json", .headers = ""};
+    auto* fakePtr = fake.get();
+    vh::config::SesEmailConfig config{.region = "us-east-2", .endpoint = {}, .auth = vh::aws::AuthMode::RolesAnywhere,
+                                      .roles_anywhere = vh::test::aws_sessions::config("mail")};
+    // Certificate files: the common name of a managed certificate follows the node id, which needs a database.
+    config.roles_anywhere->source = vh::aws::CertificateSource::Files;
+    config.roles_anywhere->certificate_path = "/etc/pki/vh.pem";
+    config.roles_anywhere->private_key_path = "/etc/pki/vh.key";
+    config.roles_anywhere->subject.clear();
+    vh::email::providers::SesProvider provider(
+        config,
+        // A stored access key is not a fallback.
+        vh::crypto::secrets::Manager::createForTesting({
+            {vh::email::providers::SesProvider::kAccessKeySecret, "AKIA_UNIT_TEST"},
+            {vh::email::providers::SesProvider::kSecretKeySecret, "ses_unit_test_secret"}
+        }),
+        std::move(fake));
+
+    ASSERT_TRUE(provider.send(testMessage()).ok);
+    ASSERT_EQ(fakePtr->requests.size(), 1u);
+    const auto& request = fakePtr->requests.front();
+    EXPECT_TRUE(hasHeader(request, "X-Amz-Security-Token: " + Fake::token(1)));
+    vl::sigv4::VerificationInput input{.method = request.method, .target = "/v2/email/outbound-emails",
+                                       .host = "email.us-east-2.amazonaws.com", .body = request.body};
+    for (const auto& header : request.headers) {
+        const auto colon = header.find(": ");
+        input.headers.emplace_back(header.substr(0, colon), header.substr(colon + 2));
+    }
+    const auto verified = vl::sigv4::verify(input, Fake::secretKey(1), vl::sigv4::Clock::now(),
+                                            {.service = "ses", .region = "us-east-2"});
+    EXPECT_TRUE(verified.ok()) << verified.message;
+    EXPECT_NE(verified.canonical_request.find("x-amz-security-token:"), std::string::npos) << "the token is not signed";
+
+    aws.now = aws.now.load() + std::chrono::hours(2);
+    aws.handler = [](const auto&) { return Fake::refuse(403, "AccessDeniedException", "Untrusted certificate"); };
+    const auto refused = provider.send(testMessage());
+    EXPECT_FALSE(refused.ok);
+    EXPECT_NE(refused.errorSummary.value_or("").find("Untrusted certificate"), std::string::npos);
+    EXPECT_EQ(fakePtr->requests.size(), 1u) << "nothing is sent without a session";
 }
 
 TEST(SesProviderTest, SendsExpectedRequestThroughFakeTransport) {

@@ -1,4 +1,5 @@
 #include "storage/s3/Controller.hpp"
+#include "aws/RolesAnywhere.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/curl/helpers.hpp"
@@ -98,7 +99,9 @@ void Controller::throwGetFailed(const std::string& key, const long status, const
     if (status == 412) throw ConditionalRequestFailed(fmt::format("S3 object {} changed (If-Match failed)", key));
     if (status == 404) throw ObjectNotFound(fmt::format("S3 object not found: {}", key));
     if (const auto archived = archive::archivedClassOf(status, errorBody)) throw archive::refused(*archived, key);
-    throw std::runtime_error(fmt::format("S3 GET failed for {} (HTTP {}): {}", key, status, errorBody));
+    // A signature error echoes the signed request, a Roles Anywhere key's session token included.
+    throw std::runtime_error(fmt::format("S3 GET failed for {} (HTTP {}): {}", key, status,
+                                         aws::redactSignedEcho(errorBody)));
 }
 
 GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOptions& options,

@@ -5,10 +5,18 @@
 #include "db/encoding/bytea.hpp"
 #include "rbac/identities/User.hpp"
 
+#include <nlohmann/json.hpp>
+
 namespace vh::db::query::vault {
 
     using vh::db::encoding::to_hex_bytea;
     using vh::db::model::ListQueryParams;
+
+    // A Roles Anywhere key stores no secret (migration 201).
+    static std::optional<std::string> bytesOrNull(const std::vector<uint8_t>& bytes) {
+        if (bytes.empty()) return std::nullopt;
+        return to_hex_bytea(bytes);
+    }
 
     unsigned int APIKey::upsertAPIKey(const std::shared_ptr<vh::vault::model::APIKey>& key) {
         return Transactions::exec("APIKey::addAPIKey", [&](pqxx::work& txn) {
@@ -17,11 +25,13 @@ namespace vh::db::query::vault {
                 key->name,
                 to_string(key->provider),
                 key->access_key,
-                to_hex_bytea(key->encrypted_secret_access_key),
-                to_hex_bytea(key->iv),
+                bytesOrNull(key->encrypted_secret_access_key),
+                bytesOrNull(key->iv),
                 key->region,
                 key->endpoint,
-                key->master_version
+                key->master_version,
+                std::string(vh::aws::to_string(key->auth)),
+                key->roles_anywhere ? std::make_optional(nlohmann::json(*key->roles_anywhere).dump()) : std::nullopt
             };
             return txn.exec(pqxx::prepped{"upsert_api_key"}, p).one_field_ref().as<unsigned int>();
         });
@@ -34,11 +44,13 @@ namespace vh::db::query::vault {
                 key->name,
                 to_string(key->provider),
                 key->access_key,
-                to_hex_bytea(key->encrypted_secret_access_key),
-                to_hex_bytea(key->iv),
+                bytesOrNull(key->encrypted_secret_access_key),
+                bytesOrNull(key->iv),
                 key->region,
                 key->endpoint,
-                key->master_version
+                key->master_version,
+                std::string(vh::aws::to_string(key->auth)),
+                key->roles_anywhere ? std::make_optional(nlohmann::json(*key->roles_anywhere).dump()) : std::nullopt
             };
             txn.exec(pqxx::prepped{"update_api_key"}, p);
         });
@@ -49,6 +61,17 @@ namespace vh::db::query::vault {
             std::vector<std::pair<unsigned int, std::string>> out;
             for (const auto& row : txn.exec(pqxx::prepped{"list_api_key_vaults"}, keyId))
                 out.emplace_back(row["id"].as<unsigned int>(), row["name"].as<std::string>());
+            return out;
+        });
+    }
+
+    std::vector<std::string> APIKey::listBucketsUsingKey(const unsigned int keyId) {
+        return Transactions::exec("APIKey::listBucketsUsingKey", [&](pqxx::work& txn) {
+            std::vector<std::string> out;
+            for (const auto& row : txn.exec("SELECT DISTINCT s3.bucket FROM s3 JOIN vault v ON v.id = s3.vault_id "
+                                            "WHERE s3.api_key_id = $1 AND v.deleted_at IS NULL ORDER BY s3.bucket",
+                                            pqxx::params{keyId}))
+                out.push_back(row[0].as<std::string>());
             return out;
         });
     }

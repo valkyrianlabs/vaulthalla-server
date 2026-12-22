@@ -30,6 +30,7 @@ public:
     std::size_t rotateJWTSecret() const;
     [[nodiscard]] std::optional<std::string> getSecret(const std::string& key) const;
     void setSecret(const std::string& key, const std::string& value) const;
+    void removeSecret(const std::string& key) const;
     [[nodiscard]] bool hasSecret(const std::string& key) const;
 
     // A data-wrapping key of exactly `size` bytes kept in internal_secrets under `key`, sealed under the host master

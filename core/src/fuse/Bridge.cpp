@@ -22,8 +22,8 @@
 #include "fuse/Resolver.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "fuse/task/Request.hpp"
-#include "rbac/fs/Placement.hpp"
-#include "rbac/fs/Subtree.hpp"
+#include "rbac/fs/CacheTree.hpp"
+#include "rbac/fs/tree/Rules.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "fs/model/Symlink.hpp"
 #include "fs/model/File.hpp"
@@ -780,7 +780,7 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
                 .fuseReq = req,
                 .parentIno = newparent,
                 .childName = newname,
-                .action = rbac::fs::placement::createAction(*resolved.entry),
+                .action = rbac::fs::tree::createAction(resolved.entry->isDirectory()),
                 .target = resolver::Target::Path
             });
 
@@ -791,10 +791,11 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
         }
     }
 
-    // Path rules hold for what a folder carries (rbac/fs/Subtree.hpp, as ops::fs move and rename): Rename, and Lookup,
-    // on every entry below it; nothing the caller may not list or read where it is becomes readable at the new path
-    // (a file too); into another folder, everything in it may be created there. EACCES: the caller sees the source.
-    // Checked under the lock the rename holds, against the tree as the rename moves it (vh::fs::ChangeAuthorizer).
+    // Path rules hold for what a folder carries (vl-rbac's rbac/fs/tree/Rules.hpp, as ops::fs move and rename): Rename,
+    // and Lookup, on every entry below it; nothing the caller may not list or read where it is becomes readable at the
+    // new path (a file too); within its folder, Rename at the new path of each (tree::mayRename); into another folder,
+    // everything in it may be created there. EACCES: the caller sees the source. Checked under the lock the rename
+    // holds, against the tree as the rename moves it (vh::fs::ChangeAuthorizer).
     struct SubtreeRefused {};
     ChangeAuthorizer authorize;
     if (sameVault && resolved.entry && resolved.entry->vault_id) {
@@ -804,17 +805,21 @@ void rename(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
             replyError(req, timer, EIO);
             return;
         }
-        const auto judge = rbac::fs::subtree::forAccount(resolved.user, vaultId);
-        const auto to = engine->fusePathToVaultPath(toPath);
+        const auto judge = rbac::fs::cache_tree::forAccount(resolved.user, vaultId);
+        const auto tree = rbac::fs::cache_tree::over(engine);
+        const auto to = rbac::fs::cache_tree::pathOf(engine->fusePathToVaultPath(toPath));
         const bool intoAnotherFolder = newparent != parent;
-        authorize = [&cache, &resolved, judge, to, intoAnotherFolder] {
-            namespace subtree = rbac::fs::subtree;
+        authorize = [&cache, &resolved, judge, tree, to, intoAnotherFolder] {
+            namespace rules = rbac::fs::tree;
             const auto entry = cache->getEntry(*resolved.path);
             if (!entry) return;  // gone meanwhile: the rename answers ENOENT
-            if (!subtree::allBelowAllow(judge, entry, permission::vault::FilesystemAction::Rename) ||
-                !subtree::opensNothing(judge, entry, to) ||
-                (intoAnotherFolder && !subtree::allBelowPlaceable(judge, entry, to)))
-                throw SubtreeRefused{};
+            const auto node = rbac::fs::cache_tree::nodeOf(*entry);
+            const bool allowed =
+                intoAnotherFolder
+                    ? rules::allBelowAllow(tree, judge, node, permission::vault::FilesystemAction::Rename) &&
+                          rules::opensNothing(tree, judge, node, to) && rules::allBelowPlaceable(tree, judge, node, to)
+                    : rules::mayRename(tree, judge, node, to);
+            if (!allowed) throw SubtreeRefused{};
         };
     }
 

@@ -33,6 +33,7 @@ data (`destructive`); agents and paired devices are limited by it. A namespace h
 | `role` | `roles, r` |  | [vh role](/cli/role): Manage admin and vault roles. |
 | `permission` | `perm` | read | [vh permission](/cli/role#permission-flags): Display available permission flags for user and vault roles. |
 | `api-key` | `aku, ak` |  | [vh api-key](/cli/api-key): Manage the provider credentials S3, R2 and B2 vaults use. |
+| `aws` |  |  | [vh aws](/cli/aws): Sign in to AWS with IAM Roles Anywhere: temporary credentials instead of long-lived access keys. |
 | `upstream` |  |  | [vh upstream](/cli/upstream): Administer upstream AWS S3, Cloudflare R2 and Backblaze B2 accounts: bucket inventory, protection locks, lifecycle, adoption checks, cleanup and event-driven sync. |
 | `vault` | `v` |  | [vh vault](/cli/vault): Manage vaults: roles, keys, sync, recovery settings, remotes, format and read grants. |
 | `sync` |  |  | [vh sync](/cli/sync): Resolve sync conflicts. |

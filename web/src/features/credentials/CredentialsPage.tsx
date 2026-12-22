@@ -49,7 +49,9 @@ export const CredentialsPage = () => {
             <Badge>{row.provider}</Badge>
           : <span className="text-fg-faint">{DASH}</span>}
           {row.admin_enabled ?
-            <Badge tone="accent" title="Provider administration is enabled: Vaulthalla can create, adopt and watch buckets">
+            <Badge
+              tone="accent"
+              title="Provider administration is enabled: Vaulthalla can create, adopt and watch buckets">
               Admin
             </Badge>
           : null}
@@ -74,11 +76,21 @@ export const CredentialsPage = () => {
     },
     {
       key: 'access_key',
-      header: 'Access key',
+      header: 'Signs in with',
       hideBelow: 'md',
-      cell: row => (
-        <span className="tabular text-fg-subtle font-mono text-xs">{maskAccessKey(row.access_key) || DASH}</span>
-      ),
+      cell: row =>
+        row.auth === 'roles_anywhere' ?
+          <span className="text-fg-subtle text-xs">IAM Roles Anywhere</span>
+        : <span className="flex flex-wrap items-center gap-1.5">
+            <span className="tabular text-fg-subtle font-mono text-xs">{maskAccessKey(row.access_key) || DASH}</span>
+            {row.provider === 'AWS' ?
+              <Badge
+                tone="warn"
+                title="A long-lived AWS access key. IAM Roles Anywhere is recommended: open the credential to convert it.">
+                Long-lived key
+              </Badge>
+            : null}
+          </span>,
     },
     {
       key: 'usage',
@@ -114,7 +126,7 @@ export const CredentialsPage = () => {
     <>
       <PageHeader
         title="Provider credentials"
-        description="Access keys for upstream S3-compatible storage (AWS, Cloudflare R2, …). S3 vaults and remote-cache buckets use them to reach their bucket. These are not the keys clients use to talk to the Vaulthalla S3 gateway."
+        description="Sign-ins for upstream S3-compatible storage (AWS, Cloudflare R2, …). S3 vaults and remote-cache buckets use them to reach their bucket. These are not the keys clients use to talk to the Vaulthalla S3 gateway."
         actions={
           can.create ?
             <Button asChild variant="primary">
@@ -139,7 +151,7 @@ export const CredentialsPage = () => {
                 className="panel"
                 icon={KeySkeletonIcon}
                 title="No provider credentials yet"
-                description="Add an access key for your S3 or R2 account, then create an S3 vault that uses it."
+                description="Add a sign-in for your S3 or R2 account, then create an S3 vault that uses it."
                 action={
                   can.create ?
                     <Button asChild variant="primary">

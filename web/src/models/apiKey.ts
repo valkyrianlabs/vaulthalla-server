@@ -1,3 +1,5 @@
+import type { AuthMode, RolesAnywhere } from '@/features/aws/rolesAnywhere'
+
 export interface APIKeyType {
   api_key_id: number
   user_id: number
@@ -5,6 +7,8 @@ export interface APIKeyType {
   name: string
   created_at: string
   provider?: string // Optional for S3APIKey
+  auth?: AuthMode
+  roles_anywhere?: RolesAnywhere | null
   // Provider administration (#237); absent on older daemons.
   admin_enabled?: boolean
   provider_account_id?: string | null

@@ -249,7 +249,7 @@ void checkVaultModels(Checker& c) {
                                      .export_command = vault::model::keyExportCommand(3)}),
             "VaultRemovalPlan", "local vault");
 
-    // APIKey: administration enabled (every optional set) and a plain key.
+    // APIKey: administration enabled (every optional set), a plain key and an IAM Roles Anywhere key.
     vault::model::APIKey key;
     key.id = 5;
     key.user_id = 7;
@@ -270,6 +270,21 @@ void checkVaultModels(Checker& c) {
     plain.name = "r2";
     plain.provider = vault::model::S3Provider::CloudflareR2;
     c.check(json(plain), "APIKey", "plain key");
+    vault::model::APIKey roles = key;
+    roles.auth = aws::AuthMode::RolesAnywhere;
+    roles.access_key.clear();
+    // Every optional member at once; a real one has a common name (managed) or paths (files).
+    roles.roles_anywhere = aws::RolesAnywhere{
+        .trust_anchor_arn = "arn:aws:rolesanywhere:us-east-2:123456789012:trust-anchor/a",
+        .profile_arn = "arn:aws:rolesanywhere:us-east-2:123456789012:profile/p",
+        .role_arn = "arn:aws:iam::123456789012:role/vh",
+        .duration_seconds = 3600,
+        .source = aws::CertificateSource::Files,
+        .certificate_path = "/etc/vaulthalla/aws/vh.pem",
+        .private_key_path = "/etc/vaulthalla/aws/vh.key",
+        .chain_path = "/etc/vaulthalla/aws/chain.pem",
+        .subject = "vaulthalla-0123456789abcdef0123456789abcdef"};
+    c.check(json(roles), "APIKey", "Roles Anywhere key");
 
     // A mirrored vault beside its row (ops::mirrors::toJson(Status)): a mirror partway through its first copy that
     // keeps versions, a core whose mirror acknowledged it, a row with no mirror row and no linked server.

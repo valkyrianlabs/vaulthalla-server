@@ -26,7 +26,7 @@ public:
     // key their owner may consume but does not own could not build their engine).
     unsigned int addAPIKey(std::shared_ptr<model::APIKey>& key);
     // In place, keeping the id. A non-empty key->secret_access_key is sealed as the new secret (and wiped from
-    // `key`); an empty one keeps the stored ciphertext.
+    // `key`); an empty one keeps the stored ciphertext. A Roles Anywhere key keeps none: converting one deletes it.
     void updateAPIKey(const std::shared_ptr<model::APIKey>& key);
     void removeAPIKey(unsigned int keyId);
 

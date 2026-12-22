@@ -30,6 +30,7 @@
 #include "protocols/ws/handler/rbac/roles/Vault.hpp"
 #include "protocols/ws/handler/vault/Vaults.hpp"
 #include "protocols/ws/handler/vault/APIKeys.hpp"
+#include "protocols/ws/handler/Aws.hpp"
 #include "protocols/ws/handler/vault/Keys.hpp"
 #include "protocols/ws/handler/vault/Opaque.hpp"
 #include "protocols/ws/handler/OpaqueMirrors.hpp"
@@ -413,6 +414,7 @@ void Handler::registerAPIKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("storage.apiKey.remove", &handler::APIKeys::remove);
     r->registerSessionOnlyHandler("storage.apiKey.list", &handler::APIKeys::list);
     r->registerPayload("storage.apiKey.get", &handler::APIKeys::get);
+    r->registerPayload("aws.setup", &handler::Aws::setup);
 }
 
 // File recovery (ops::recovery): recovery points, restore plans, snapshots, costs and the vault policy.

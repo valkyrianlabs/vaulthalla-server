@@ -278,12 +278,22 @@ usage book and the operation catalog and no daemon types, so the client links it
   client (no ceiling), then a control-socket request `{"cmd":"mcp-fs", "mcp_fs":{v,tool,arguments}}` (no `line`;
   fs_write's data re-encoded as base64 so the largest write fits the 1 MiB frame), which `shell::Server` hands to
   `files::callLocal` (prepare again, run as the peer-UID account); the reply's `mcp` is the CallToolResult.
-  Execution (`protocols/mcp/FileTools.cpp`) goes through `ops::fs` (`commitPlaintext` for fs_write: a create never
-  replaces, a replace compares the etag then commits as a compare-and-swap on the generation's sourceId) and
-  `rbac::fs::visibility` (hidden answered as missing; a taken hidden name on create is denied). Vault: an id or name
-  among `ops::vaults::listAccessible`; unreached = `vault_not_found`. Cursors: `n`+kind+hex(name) for a listing
-  (folders first, then name), `s`+hex(id)+hex(name) for a search (name, then id). Tests: `test_mcp_file_tools.cpp`
-  (DB-free: ceilings, frame bound, the daemon's own check), `test_mcp_file_tools_db.cpp`, `cli_mcp_client`.
+  The flow between a request and its outcome (which vault, which refusal first, hidden equals missing, taken names,
+  not empty, the version compare, listing order, cursors, search) is vl-mcp's too (`vh::mcp::fs::run`, the same on
+  Desktop); `protocols/mcp/FileTools.cpp` is its host (`ServerHost : vh::mcp::fs::Host`) for the account, and decides
+  nothing: vaults from `ops::vaults::listAccessible` (no uid; no engine = unavailable; an opaque vault the account may
+  see the read-outs of, by id only, = unsupported), `rbac::fs::visibility` for what it sees (vl-rbac's
+  `Seeing::EntryAlone`), `ops::fs::check` for each permission the flow asks (quiet for a search's folder probes), and
+  every change through `ops::fs` (`commitPlaintext` for fs_write: a create never replaces, a replace commits as a
+  compare-and-swap on the sourceId of the generation the flow compared; `remove` with `RemoveFolder::OnlyIfEmpty`
+  without `recursive`, checked again under the removal's lock). The host keeps Strict reads and their audit line,
+  too_large and no_space, and the typed exception mapping; a question that throws ends the flow as failed and is then
+  answered with its exception's refusal. Cursors: `n`+kind+hex(name) for a listing (folders first, then name),
+  `p`+hex(path) for a search (name, then path). Tests: `test_mcp_conformance_db.cpp` (vl-mcp's
+  `conformance/fs_flow.json`, every case on the daemon but those for Desktop's seeing, a vault uid or a vault list of
+  their own; `inject` through `files::refuseNextForTesting`), `test_mcp_file_tools.cpp` (DB-free: ceilings, frame bound,
+  the daemon's own check), `test_mcp_file_tools_db.cpp` (effects, the compare-and-swap race, the lock check, mirror
+  states), `cli_mcp_client`.
 
 ### Remote connectors (`connector/`, migration 151; `design/core/mcp-remote-signin.md`)
 
@@ -2052,8 +2062,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 - **Move and rename into another folder need what a create there needs (#256).** FUSE rename and ws `fs.entry.move` /
   `fs.entry.rename` used to check only Move/Rename on the source (plus Delete on a replaced target). Now, when the
   destination folder differs from the source's, the new path needs Touch (a folder) or Write (a file or symlink), the
-  rule of mkdir/create/upload and of `fs.entry.copy`'s per-entry authorizer (`rbac::fs::placement::createAction`), and a
-  folder's contents are each checked at their new path (`rbac::fs::subtree::allBelowPlaceable`). FUSE answers a refusal
+  rule of mkdir/create/upload and of `fs.entry.copy`'s authorizer (vl-rbac's `tree::createAction`), and a
+  folder's contents are each checked at their new path (`tree::allBelowPlaceable`). FUSE answers a refusal
   like a create in that folder (`resolver::deniedErrno`: ENOENT when the caller can't see it, EACCES when it can; EACCES
   for a refused descendant); ws answers `denied` (the check is `ops::fs::move/rename`'s), checked before the endpoint
   lookups, so a refused caller gets no not_found/conflict about the destination. Across vaults FUSE still answers
@@ -2062,22 +2072,29 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   the change (below). Their callers are FUSE, `ops::fs` and the ws upload commit (`ops::fs::commitStaged`: a
   same-folder rename of the staged part after Write on the target). `FsMoveAuthzDbTest`, Tier A "Move Into
   Unwritable Folder".
-- **Path rules hold for what a folder carries; hidden equals missing (`rbac/fs/Subtree.hpp`, `ops::fs`).** Deleting a
-  folder needs Delete, and Lookup, on every entry below it; moving or renaming one needs Move or Rename, and Lookup, on
-  every entry below; a move or rename (a file too) may not make List, Preview, Read or Lookup allowed at the new path
-  where it is refused now (`subtree::opensNothing`). Before, `ops::fs::remove` checked the folder alone and
-  `Filesystem::remove` trashed the subtree, and a rename took `/a/secret/**` out from under the rule that closed it.
-  The decision per entry is the evaluator's, through a `subtree::Judge`: `forAccount` (resolver::Vault::has with a
-  path-and-kind probe entry, quiet denials) or, for a `PeerSubmission`, its ceiling and account grant read once
-  (`PeerRoles` in Fs.cpp; `PeerVault::allows`), so a linked server's change is judged per entry too and no query runs per
-  entry. Cost: `Judge::rulesMayReach` (`visibility::overridesMayReach`: no override of the account's own, group or
-  scoped global role may match the subtree; mirrored vaults and super admins have none) lets one probe per kind answer
-  for the whole folder; a walk is one `fsCache->listDir(id, true)` (`subtree::walksForTesting`). Races: the check runs
+- **Path rules hold for what a folder carries; hidden equals missing (vl-rbac's `rbac/fs/tree/Rules.hpp` over
+  `rbac/fs/CacheTree.hpp`, `ops::fs`).** The rules are the library's, shared with Desktop; the daemon gives them its
+  tree (`cache_tree::over`: the cache's `getEntry`, `listDir(id, false)`, `listDir(id, true)`) and its judges. Deleting
+  a folder needs Delete, and Lookup, on every entry below it (`tree::mayDelete`); moving or renaming one needs Move or
+  Rename, and Lookup, on every entry below; a move or rename (a file too) may not make List, Preview, Read or Lookup
+  allowed at the new path where it is refused now (`tree::opensNothing`); a rename within its folder also needs Rename
+  at each new path (`tree::mayRename`, FUSE rename too); a copy needs Copy, Lookup and (a file) Read on everything,
+  each creatable at its new path, and may not open what is refused where it is (`tree::mayCopy`, judged once over the
+  entries the copy found: `vh::fs::CopyAuthorizer` takes them all at once). Before, `ops::fs::remove` checked the
+  folder alone and `Filesystem::remove` trashed the subtree, and a rename took `/a/secret/**` out from under the rule
+  that closed it. The decision per entry is the evaluator's, through a `tree::Judge`: `cache_tree::forAccount`
+  (resolver::Vault::has with a path-and-kind probe entry, quiet denials) or, for a `PeerSubmission`, its ceiling and
+  account grant read once (`PeerRoles` in Fs.cpp; `PeerVault::allows`), so a linked server's change is judged per entry
+  too and no query runs per entry. Cost: `Judge::rulesMayReach` (`visibility::overridesMayReach`: no override of the
+  account's own, group or scoped global role may match the subtree; mirrored vaults and super admins have none) lets
+  one probe per kind answer for the whole folder; a walk is one `fsCache->listDir(id, true)`
+  (`cache_tree::walksForTesting`). Races: the check runs
   again inside the change under `Filesystem::mutex_` (the lock every create, mkdir, copy's rows and rename take);
   `removeImpl` takes it only when handed an authorizer, which `ops::fs::remove` does only when the probes don't settle
   the folder (`settledByKind`), so daemon-internal removals and rule-free vaults lock nothing new. Refusals never name
   the entry below. `require` answers an entry the caller cannot Lookup exactly like a missing one, with one ancestor
-  rule shared with the HTTP lanes (`visibility::visibleEntry` / `mayKnowAbsent`: NotFound only when the caller may
+  rule shared with the HTTP lanes (`visibility::visibleEntry` / `mayKnowAbsent`, which is vl-rbac's `tree::mayKnowAbsent`
+  over the cache with `Seeing::EntryAlone`: NotFound only when the caller may
   List the nearest ancestor it can see, else the same Denied text); `http::access::resolveUserPath` and lookups by id
   use it too (a hidden id answers like an unknown one), and human folder archives leave hidden children out instead of
   refusing. Checked and unaffected: trash/recovery restore (per item), share links and sessions (no delete, move or
@@ -2187,7 +2204,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 
 ## Subsystem directory map (`core/src`, mirrored in `core/include`)
 
-`auth` sessions/tokens · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
+`auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
@@ -2778,7 +2795,8 @@ stage "Copy And Delete")
   maps (`buildHeaderMap`: host + payload hash) and signs with `curl::buildAuthorizationHeader` →
   `curl::signDataPathRequest` (vl-sigv4's primitives: the encoded path as sent, the encoded query sorted without
   re-encoding, every map entry signed with trimmed values). The signer sets `x-amz-date` in the map from the instant it
-  signs at and takes the scope date from the same instant, so headers are sent after signing. Payload hashes stay per
+  signs at and takes the scope date from the same instant, so headers are sent after signing. Every AWS signer takes its
+  credentials from `aws::credentialsFor` per request and signs the session token of a Roles Anywhere key. Payload hashes stay per
   operation: `UNSIGNED-PAYLOAD` for GET/HEAD/copy/initiate/list/probe, the body's SHA-256 for PUT/part/complete, the
   empty body's for DELETE/abort. `curl::buildAuthorizationTrace` (the old signer) is only the goldens' reference.
   Wire guard: `S3DataPathWire.*` (real curl against a capture server; every request verifies and matches the old

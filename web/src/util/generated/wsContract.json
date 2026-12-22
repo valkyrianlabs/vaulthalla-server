@@ -412,6 +412,27 @@
           ]
         },
         {
+          "enum": [
+            "access_key",
+            "roles_anywhere"
+          ],
+          "name": "auth",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "model": "RolesAnywhere",
+          "name": "roles_anywhere",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "Empty for a Roles Anywhere key.",
           "name": "access_key",
           "required": true,
           "types": [
@@ -14215,6 +14236,89 @@
       "name": "RoleSummary"
     },
     {
+      "description": "How an AWS API key or SES email signs in with IAM Roles Anywhere (aws::to_json(RolesAnywhere), core/src/aws/RolesAnywhere.cpp). No secrets.",
+      "fields": [
+        {
+          "name": "trust_anchor_arn",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "profile_arn",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "role_arn",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Session length; null: the profile's own.",
+          "maximum": 43200,
+          "minimum": 900,
+          "name": "duration_seconds",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "managed: this node issues the certificates; files: PEM files on the server.",
+          "enum": [
+            "managed",
+            "files"
+          ],
+          "name": "certificate_source",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "certificate_path",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "private_key_path",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "chain_path",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "managed: the certificates' common name, which the role's trust policy pins. Set by the server.",
+          "name": "subject",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "RolesAnywhere"
+    },
+    {
       "description": "A gateway bucket bound to a vault. S3GatewayJson::bucket (ws/handler/S3Gateway.cpp).",
       "fields": [
         {
@@ -15475,7 +15579,7 @@
       "name": "ServicesConfig"
     },
     {
-      "description": "email.ses.* (Config.cpp to_json(SesEmailConfig)); the credentials live in the secrets manager.",
+      "description": "email.ses.* (Config.cpp to_json(SesEmailConfig)); an access key lives in the secrets manager. A changed roles_anywhere is saved after AWS has issued a session for it, and replaces a stored access key.",
       "fields": [
         {
           "name": "region",
@@ -15489,6 +15593,26 @@
           "required": true,
           "types": [
             "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "access_key",
+            "roles_anywhere"
+          ],
+          "name": "auth",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "model": "RolesAnywhere",
+          "name": "roles_anywhere",
+          "required": false,
+          "types": [
+            "object",
             "null"
           ]
         }
@@ -28545,7 +28669,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "fa73f8a878c4c1ca120f007a7ad0f0431b02984808a912ca256f8ddb6edd526d",
+  "models_hash": "3452e742c2aaabf946cb953a2dca571bfb13587d7e49411f1eb3267170a2a3e4",
   "protocol": {
     "min": 1,
     "version": 1
@@ -33043,6 +33167,117 @@
           "required": true,
           "types": [
             "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "aws.setup",
+      "confirmations": [],
+      "description": "The AWS CLI commands that prepare IAM Roles Anywhere for an API key (existing or still to be created) or, for a super admin, for SES email. The server runs none of them, and creates its certificate authority when it has none.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The API key's name. Exactly one of name, id and email.",
+          "generator": {
+            "fresh": true,
+            "kind": "pattern",
+            "pattern": "key_{a}{a}{a}{9}{9}{a}{9}"
+          },
+          "name": "name",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "An existing API key's id.",
+          "minimum": 0,
+          "name": "id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "SES email instead of a key.",
+          "name": "email",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "region",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Limits the S3 permissions; otherwise a placeholder.",
+          "name": "bucket",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "The certificate common name the AWS role's trust policy pins.",
+          "name": "subject",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "region",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Shell text.",
+          "name": "commands",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The key exists already: the setup converts it.",
+          "name": "existing",
+          "required": true,
+          "types": [
+            "boolean"
           ]
         }
       ],
@@ -88482,29 +88717,34 @@
           ]
         },
         {
+          "description": "Required without roles_anywhere.",
           "generator": {
             "kind": "pattern",
             "pattern": "AKIA{A}{A}{A}{A}{9}{9}{9}{9}"
           },
           "name": "access_key",
-          "required": true,
+          "required": false,
           "types": [
-            "string"
+            "string",
+            "null"
           ]
         },
         {
+          "description": "Required without roles_anywhere.",
           "generator": {
             "kind": "bytes",
             "max": 40,
             "min": 32
           },
           "name": "secret_access_key",
-          "required": true,
+          "required": false,
           "types": [
-            "string"
+            "string",
+            "null"
           ]
         },
         {
+          "description": "Required without roles_anywhere, which defaults to the region's S3 endpoint.",
           "generator": {
             "kind": "const",
             "values": [
@@ -88512,17 +88752,28 @@
             ]
           },
           "name": "endpoint",
-          "required": true,
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Defaults to \"auto\"; with roles_anywhere to the trust anchor's region.",
+          "name": "region",
+          "required": false,
           "types": [
             "string"
           ]
         },
         {
-          "description": "Defaults to \"auto\".",
-          "name": "region",
+          "description": "AWS only: sign in with IAM Roles Anywhere instead of access_key and secret_access_key. subject is the server's to set and is ignored here; certificate files need a super admin.",
+          "model": "RolesAnywhere",
+          "name": "roles_anywhere",
           "required": false,
           "types": [
-            "string"
+            "object",
+            "null"
           ]
         },
         {
@@ -88730,7 +88981,7 @@
       "client_timeout_ms": 60000,
       "command": "storage.apiKey.update",
       "confirmations": [],
-      "description": "Edit a key in place (same id, so bound vaults keep their binding; their engines are rebuilt). Absent or null members keep their value; an empty secret_access_key keeps the sealed secret. The resulting credentials are re-checked like add.",
+      "description": "Edit a key in place (same id, so bound vaults keep their binding; their engines are rebuilt). Absent or null members keep their value; an empty secret_access_key keeps the sealed secret. The resulting credentials are re-checked like add. roles_anywhere turns an AWS access key into a Roles Anywhere key and deletes its stored secret; access_key with secret_access_key turns it back.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -88808,6 +89059,16 @@
           "required": false,
           "types": [
             "string",
+            "null"
+          ]
+        },
+        {
+          "description": "AWS only: sign in with IAM Roles Anywhere instead of access_key and secret_access_key. subject is the server's to set and is ignored here; certificate files need a super admin.",
+          "model": "RolesAnywhere",
+          "name": "roles_anywhere",
+          "required": false,
+          "types": [
+            "object",
             "null"
           ]
         }
@@ -96300,5 +96561,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "60333b3b1a04a6a2156b38fa8309bd6dbadd15193fd6814141256cb7e5428ad0"
+  "ws_hash": "8d54c50519693ea02f4fb47d176f96715ed4baba1cb27fcaea6cd631fb3fe4bd"
 }

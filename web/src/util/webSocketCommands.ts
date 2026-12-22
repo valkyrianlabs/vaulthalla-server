@@ -58,6 +58,7 @@ import { ConnectionStats } from '@/models/stats/connectionStats'
 import { DashboardOverview, DashboardOverviewRequest, type DashboardSeverity } from '@/models/stats/dashboardOverview'
 import { DbStats } from '@/models/stats/dbStats'
 import { FuseStats } from '@/models/stats/fuseStats'
+import type { RolesAnywhere } from '@/features/aws/rolesAnywhere'
 import { OperationStats } from '@/models/stats/operationStats'
 import { RetentionStats } from '@/models/stats/retentionStats'
 import { StatsTrends } from '@/models/stats/statsTrends'
@@ -361,16 +362,18 @@ export interface WebSocketCommandMap {
   // (features/credentials/types.ts).
   'storage.apiKey.list': { payload: null; response: { keys: string | APIKey[] } }
 
-  // owner_id defaults to the caller; region to "auto". The credentials are checked against the provider first.
+  // owner_id defaults to the caller; region to "auto". The credentials are checked against the provider first. Either
+  // access_key, secret_access_key and endpoint, or (AWS) roles_anywhere.
   'storage.apiKey.add': {
     payload: {
       name: string
       provider: ProviderName
-      access_key: string
-      secret_access_key: string
-      endpoint: string
+      access_key?: string
+      secret_access_key?: string
+      endpoint?: string
       region?: string
       owner_id?: number | null
+      roles_anywhere?: RolesAnywhere | null
     }
     response: { api_key: APIKey }
   }
@@ -386,12 +389,21 @@ export interface WebSocketCommandMap {
       endpoint?: string
       access_key?: string
       secret_access_key?: string
+      // Turns an AWS access key into a Roles Anywhere key and deletes its stored secret; access_key with
+      // secret_access_key turns it back.
+      roles_anywhere?: RolesAnywhere | null
     }
     response: { api_key: APIKey }
   }
 
   // Refused (data.code 'invalid') while any vault still uses the key.
   'storage.apiKey.remove': { payload: { id: number }; response: Record<string, never> | null }
+
+  // The AWS CLI commands that prepare IAM Roles Anywhere for a key (by id, or by name before it exists) or SES email.
+  'aws.setup': {
+    payload: { name?: string; id?: number; email?: boolean; region?: string; bucket?: string }
+    response: { subject: string; region: string; commands: string; existing: boolean }
+  }
 
   'storage.apiKey.get': { payload: { id: number }; response: { api_key: APIKey } }
 

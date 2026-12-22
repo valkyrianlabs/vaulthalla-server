@@ -105,7 +105,8 @@ A `put` stores nothing unless the whole file arrives, and a replacement fails if
 (Touch for a new folder; Rename within a folder, Move into another; Delete) and the same audit events. `mkdir` creates
 one folder in an existing one. A folder's path overrides count for everything in it: `rm` of a folder needs Delete on
 everything it holds, and `mv` needs Move or Rename on everything it holds, or nothing changes. `mv` also refuses a move
-or rename that would let you list or read something at its new path that you may not list or read where it is now.
+or rename that would let you list or read something at its new path that you may not list or read where it is now,
+and a rename within a folder needs Rename at the new name of everything it holds too.
 
 ::docs-table[vh fs mkdir]{kind="options" from="cli:fs mkdir" complete}
 | Option | Aliases | Type | Default | Summary |

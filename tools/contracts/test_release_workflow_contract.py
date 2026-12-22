@@ -16,6 +16,8 @@ DISPATCH_REF = "${{ github.event.inputs.ref || github.ref }}"
 # Every CI step runs in the disposable CI container (ci/run-ci, ci/Containerfile) on the VPS runner, never on the host.
 CONTAINER_SHELL = "bash ./ci/run-ci bash -euo pipefail {0}"
 VPS_RUNNER = "[self-hosted, Linux, X64, vps-ci]"
+# The home server's runners, by their own label: CI_HEAVY_LABEL can fail heavy jobs over to the VPS, never signing.
+HOME_RUNNER = "[self-hosted, Linux, X64, ci-heavy]"
 
 
 def _read(relative: str) -> str:
@@ -42,16 +44,21 @@ def _needs(job: str) -> set[str]:
     return {line.strip()[2:] for line in match.group(2).splitlines()}
 
 
-# GitHub-hosted macOS jobs (tools/macos/pkg): outside the VPS container by necessity, and off the APT critical path.
-MACOS_JOBS = {"macos-package", "macos-publish"}
-# The macOS package's publication to Apthalla runs on the VPS runner (in the CI container, with the host's network to
-# reach Apthalla on its loopback); like the hosted macOS jobs it is off the APT critical path.
-MACOS_PATH = MACOS_JOBS | {"macos-publish-pkg"}
-# The signing job runs on an ephemeral GitHub-hosted runner in the environment `release`, the only holder of the
+# The macOS package (tools/macos/pkg) builds on a Mac, outside the VPS container by necessity; its publication runs on
+# the VPS runner in the CI container (to Apthalla with the host's network, to reach it on its loopback). All three
+# jobs are off the APT critical path.
+MACOS_BUILD_JOB = "macos-package"
+MACOS_PATH = {MACOS_BUILD_JOB, "macos-publish", "macos-publish-pkg"}
+# The signing job runs on the home server's runners in the CI container, in the environment `release`: the only holder of the
 # release-signing key (vlr help signing).
 SIGN_JOB = "sign"
 # vl-release v0.8.0 (vlr sign), the version release.toml requires at least.
 VL_RELEASE_COMMIT = "d0cff148c21df3733263f1be3e655cc79b08905c"
+# Files pass between jobs as Actions cache entries of the run, never as workflow artifacts (which GitHub refuses
+# while the organization's account is locked for billing): saved under the run and its attempt, found by the run.
+RUN_ID = "${{ github.run_id }}"
+RUN_KEY = RUN_ID + "-${{ github.run_attempt }}"
+CACHE_ACTION = "0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0"
 
 
 class ReleaseWorkflowContractTests(unittest.TestCase):
@@ -122,12 +129,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for package in ("gh", "vl-release", "pmdocs", "shellcheck"):
             self.assertRegex(image, rf"(?m)^\s+.*\b{re.escape(package)}\b", package)
 
-    def test_every_release_job_runs_on_the_vps_runner_in_the_ci_container(self) -> None:
+    def test_every_release_job_runs_on_our_runners_in_the_ci_container(self) -> None:
         for name, job in self.jobs.items():
-            if name in MACOS_JOBS or name in {"release-artifacts", SIGN_JOB}:
+            if name in {MACOS_BUILD_JOB, "release-artifacts"}:
                 continue
+            runner = HOME_RUNNER if name == SIGN_JOB else VPS_RUNNER
             with self.subTest(job=name):
-                self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
+                self.assertIn(f"runs-on: {runner}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
                 self.assertNotRegex(job, r"(?m)^\s+shell: (?!bash \./ci/run-ci )")
                 self.assertNotIn("sudo", _code(job))
 
@@ -155,7 +163,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         ci = _read(".github/workflows/build_and_test.yml")
         # build, web and tooling (the fuzz-target build lives in tooling: the vps-ci pool has three runners)
         self.assertEqual(ci.count(f"shell: {CONTAINER_SHELL}"), 3)
-        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 2)
+        # The gate takes the container too, except for a fork's pull request (its shell is an expression).
+        self.assertEqual(ci.count(f"|| '{CONTAINER_SHELL}' }}}}"), 1)
+        # gate, build (the required check: no checkout, no repository code), web and tooling
+        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 4)
         # The compile-heavy build job runs on the ci-heavy VM runners; CI_HEAVY_LABEL=vps-ci fails it over to the VPS.
         self.assertEqual(ci.count("vars.CI_HEAVY_LABEL || 'ci-heavy'"), 1)
         self.assertNotIn("sudo", _code(ci))
@@ -239,9 +250,11 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertTrue(all(ref == DISPATCH_REF for ref in checkouts))
         self.assertEqual(self.workflow.count("repository: valkyrianlabs/vl-release"), 1)
 
-    def test_sign_job_alone_holds_the_signing_key_on_an_ephemeral_runner(self) -> None:
+    def test_sign_job_alone_holds_the_signing_key_in_one_step_in_the_ci_container(self) -> None:
         sign = self.jobs[SIGN_JOB]
-        self.assertIn("runs-on: ubuntu-24.04\n", sign)
+        self.assertIn(f"runs-on: {HOME_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", sign)
+        # No job of the release needs a GitHub-hosted Linux runner.
+        self.assertNotRegex(self.workflow, r"runs-on: ubuntu-")
         self.assertIn("environment: release\n", sign)
         self.assertRegex(sign, r"(?m)^    permissions:\n      contents: read\n")
         self.assertEqual(_needs(sign), {"release-check", "release-artifacts"})
@@ -255,17 +268,50 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         step = re.search(r"(?ms)^      - name: Sign SHA256SUMS\n(.*?)(?=^      - |\Z)", sign).group(1)
         self.assertIn("RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}", step)
         self.assertIn("RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}", step)
-        self.assertIn("run: /usr/bin/python3 ../vl-release/bin/vlr sign\n", step)
+        # Inside the work tree: the container sees nothing beside it.
+        self.assertIn("run: /usr/bin/python3 .vl-release/bin/vlr sign\n", step)
+        self.assertIn("          path: .vl-release\n", sign)
+        self.assertNotIn("working-directory", sign)
         self.assertEqual(sign.count("secrets."), 2)
         self.assertIn(f"repository: valkyrianlabs/vl-release\n          ref: {VL_RELEASE_COMMIT} # v0.8.0\n", sign)
-        self.assertIn("apt-get -o DPkg::Lock::Timeout=300 install -y python3-cryptography", sign)
-        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}\n", sign)
-        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature\n", sign)
-        self.assertIn("path: src/release/SHA256SUMS.minisig\n          if-no-files-found: error", sign)
+        # The CI image carries the system Python's cryptography; nothing is installed in the signing job.
+        self.assertNotIn("apt-get", sign)
+        self.assertRegex(_read("ci/Containerfile"), r"(?m)^\s+.*\bpython3-cryptography\b")
+        # It takes the release artifacts of its own run, and passes on the signature alone.
+        self.assertIn(f"path: release/\n          key: release-assets-{RUN_KEY}\n"
+                      f"          restore-keys: release-assets-{RUN_ID}-\n          fail-on-cache-miss: true\n", sign)
+        self.assertIn("run: test -s release/SHA256SUMS.minisig\n", sign)
+        self.assertIn(f"path: release/SHA256SUMS.minisig\n          key: release-signature-{RUN_KEY}\n", sign)
         # Every action the signing job uses is pinned by commit.
         for use in re.findall(r"uses: (\S+)", sign):
             with self.subTest(uses=use):
                 self.assertRegex(use, r"@[0-9a-f]{40}$")
+
+    def test_files_pass_between_jobs_as_cache_entries_of_the_run(self) -> None:
+        for workflow in (self.workflow, _read(".github/workflows/macos.yml")):
+            self.assertNotIn("download-artifact", workflow)
+        self.assertNotIn("upload-artifact", self.workflow)
+        # What each job passes on, and who must find it. One path string per entry: an entry is found by key and paths.
+        handoffs = {
+            "release-assets": ("release/", "release-artifacts",
+                               {SIGN_JOB, "publish-debian", "github-release", MACOS_BUILD_JOB, "finalize"}),
+            "release-signature": ("release/SHA256SUMS.minisig", SIGN_JOB, {"github-release"}),
+            "release-macos": ("pkg/", MACOS_BUILD_JOB, {"macos-publish", "macos-publish-pkg"}),
+        }
+        for what, (path, saver, readers) in handoffs.items():
+            save = (f"uses: actions/cache/save@{CACHE_ACTION}\n        with:\n          path: {path}\n"
+                    f"          key: {what}-{RUN_KEY}\n")
+            restore = (f"uses: actions/cache/restore@{CACHE_ACTION}\n        with:\n          path: {path}\n"
+                       f"          key: {what}-{RUN_KEY}\n          restore-keys: {what}-{RUN_ID}-\n"
+                       "          fail-on-cache-miss: true\n")
+            for name, job in self.jobs.items():
+                with self.subTest(handoff=what, job=name):
+                    self.assertEqual(save in job, name == saver)
+                    self.assertEqual(restore in job, name in readers)
+                    self.assertEqual(f"key: {what}-" in job, name == saver or name in readers)
+        # A job that built nothing fails itself, not the job that would miss the entry.
+        self.assertIn("run: test -s release/SHA256SUMS\n", self.jobs["release-artifacts"])
+        self.assertIn('cp "$VH_CANDIDATE_DIR"/pkg/* pkg/', self.jobs[MACOS_BUILD_JOB])
 
     def test_github_release_publishes_only_a_verified_signature(self) -> None:
         state = self.jobs["release-check"]
@@ -275,7 +321,9 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         # Runs when sign succeeded or was skipped (no [signing]); vlr github-release refuses an unsigned release.
         self.assertIn("(needs.sign.result == 'success' || needs.sign.result == 'skipped')", release)
         self.assertIn("needs.publish-debian.result == 'success'", release)
-        download = release.index("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature")
+        download = release.index(f"path: release/SHA256SUMS.minisig\n          key: release-signature-{RUN_KEY}\n"
+                                 f"          restore-keys: release-signature-{RUN_ID}-\n"
+                                 "          fail-on-cache-miss: true\n")
         self.assertLess(download, release.index("run: vlr github-release"))
         self.assertIn("if: needs.release-check.outputs.signing == 'true'", release)
         # vlr verifies Ed25519 through python3-cryptography, which the CI image installs for the system Python.

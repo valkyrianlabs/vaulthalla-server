@@ -20,8 +20,8 @@ retained `*_prev` columns; design/sealing/master-secrets.md §6). Import seals u
 (`Writer(true)`: it may create it on a new host). Since #353 (migration 124) the registry and the engine are shared by
 every data-wrapping master: `crypto/secrets/Versioned.hpp` (slots vault_master, ak_master, s3gw_master; state in
 `master_secret_state`, one row per slot, which replaced `vault_master_state`) and `crypto/secrets/Rewrap.hpp` (the
-engine, by slot; `vault/Master.hpp` and `vault/MasterRewrap.hpp` are its vault_master wrappers). `api_keys` and
-`s3_gateway_credentials` carry `master_version` and their own staged/retained columns; `--slot api-keys|s3-gateway`
+engine, by slot; `vault/Master.hpp` and `vault/MasterRewrap.hpp` are its vault_master wrappers). `api_keys`,
+`aws_authorities` (migration 201, also under ak_master) and `s3_gateway_credentials` carry `master_version` and their own staged/retained columns; `--slot api-keys|s3-gateway`
 rotates them. The JWT secret (`vh secret jwt rotate`) and the device identity (`vh secret device-identity rotate`,
 versioned `device_tls` in the same state table) rotate by regeneration (`ops/MasterSecrets.hpp`).
 
