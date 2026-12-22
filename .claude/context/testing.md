@@ -44,9 +44,9 @@
   migration set by `vh_migrate` = the daemon's SqlDeployer; `ITEST_DB_TEMPLATE=0` starts empty to cover migrations).
   No role is rotated or dropped, no repo env file gets credentials, nothing is installed into `/usr`.
 - Guards in code: test mode takes all five `VH_TEST_DB_*` from the environment or throws (no fallback to the configured
-  database or `/run/vaulthalla/db_password`; no repo env file is read); `wipe_all_data_restart_identity` /
-  `nuke_and_recreate_schema_public` refuse outside test mode or on a database that isn't `vh_harness_*`/`*test*`;
-  test instances refuse to start on `vh-storage*` or inside `vaulthalla.service`.
+  database or `/run/vaulthalla/db_password`; no repo env file is read); `nuke_and_recreate_schema_public`
+  refuses outside test mode or on a database that isn't `vh_harness_*`/`*test*`; test instances refuse to start on
+  `vh-storage*` or inside `vaulthalla.service`.
 - `bin/tests/prove_isolation.sh`: fingerprints `/usr` binaries, env files, the dev service, role password hashes,
   databases and dev DB content, runs `make itest`, `make test` (subset) and a launched Tier B run, and requires no
   change (passed 2026-10-12, ~45 s). `make clean-test` drops leftovers of interrupted runs only.

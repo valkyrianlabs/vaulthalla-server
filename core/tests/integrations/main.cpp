@@ -71,8 +71,7 @@ void initBase() {
 
 void initDB() {
     vh::db::Transactions::init();
-    vh::db::seed::wipe_all_data_restart_identity();
-    vh::db::seed::init_tables_if_not_exists();
+    vh::db::seed::nuke_and_recreate_schema_public();
     vh::db::Transactions::dbPool_->initPreparedStatements();
     vh::seed::seed_database();
     // As the daemon does at startup (core/main/main.cpp): the protected principals own their uids (root = 0, system =
