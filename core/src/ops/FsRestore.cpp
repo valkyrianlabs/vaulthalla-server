@@ -10,7 +10,7 @@
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
-#include "rbac/fs/Subtree.hpp"
+#include "rbac/fs/CacheTree.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/permission/vault/sync/Action.hpp"
@@ -142,8 +142,9 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         if (row) index.emplace(d::keyOf(row->path), row);
 
     RestoreReport report;
-    const auto judge = vh::rbac::fs::subtree::forAccount(actor, request.vault_id);
-    const auto mayRead = [&](const std::filesystem::path& path) {
+    const auto judge = vh::rbac::fs::cache_tree::forAccount(actor, request.vault_id);
+    const auto mayRead = [&](const std::filesystem::path& vaultPath) {
+        const auto path = vh::rbac::fs::cache_tree::pathOf(vaultPath);
         return judge.allows(d::Action::Lookup, path, true, false) && judge.allows(d::Action::Read, path, true, false);
     };
 
