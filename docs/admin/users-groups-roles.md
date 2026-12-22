@@ -257,7 +257,11 @@ How overrides behave:
   not delete or move; it never names the entry.
 - **A move can't escape a rule.** Overrides follow paths, so a move or rename that would let the user list, preview or
   download something at its new path that they may not where it is now is refused. Moving into another folder also
-  needs what creating each entry there needs.
+  needs what creating each entry there needs, and renaming within a folder needs Rename at the new name of each entry
+  too, so nothing lands where it couldn't be renamed back.
+- **A copy can't escape a rule either.** A copy needs Copy and Download on everything it copies and what creating it
+  there needs, and it is refused if the user could list, preview or download something at the copy that they may not
+  where it is now.
 - Vault owners, admins and super admins get what their own roles and the global policy give them; overrides on other
   people's roles don't restrict them.
 

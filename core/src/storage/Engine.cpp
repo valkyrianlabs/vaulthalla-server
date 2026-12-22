@@ -304,7 +304,8 @@ namespace vh::storage {
     }
 
     void Engine::copy(const fs::path &from, const fs::path &to, const unsigned int userId,
-                      const std::function<void(const vh::fs::model::Entry &, const fs::path &)> &authorize,
+                      const std::function<void(const std::vector<std::shared_ptr<vh::fs::model::Entry>> &,
+                                               const fs::path &)> &authorize,
                       const bool checkOnly) {
         const auto err = Filesystem::copy({
             .from = vaultPathToFusePath(from),

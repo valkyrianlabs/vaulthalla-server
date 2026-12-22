@@ -1,12 +1,13 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
-// The file tools AI apps get over MCP (vl-mcp's fs_*), executed by the daemon (protocols/mcp/FileTools) as the account,
-// through ops::fs: each tool doing its job and refused where the account may not; what the account may not see
-// answered byte for byte like what isn't there, in every tool, listing, search and count; a replace only of the version
-// read (a stale one, or a change between the compare and the commit, writes nothing); a delete only with the human's
-// confirmation, and never of a folder holding what a rule protects; a vault held here as another server's copy
-// answering read-only. The local `vh mcp` path (files::callLocal) is driven here; the transports' checks without a
-// database are test_mcp_file_tools.
+// The file tools AI apps get over MCP (vl-mcp's fs_* and its flow), served by the daemon (protocols/mcp/FileTools) as
+// the account, through ops::fs: what is about the daemon itself. Each tool's effect on the vault (the bytes written and
+// read back, a version that replaces again, the trash); a vault the account doesn't reach answered byte for byte like
+// one that doesn't exist; listings and searches leaving out what the account may not see, and folder sizes; a replace
+// only of the version read when another write lands between the compare and the commit; a delete without `recursive`
+// checked again under the removal's lock; a vault held here as another server's copy answering read-only. Every tool in
+// every situation of vl-mcp's conformance table is test_mcp_conformance_db; the transports' checks without a database
+// are test_mcp_file_tools.
 
 #include "../helpers/db_suite.hpp"
 
@@ -228,83 +229,14 @@ TEST_F(McpFileToolsDbTest, EachToolDoesItsJobAsTheAccount) {
     ASSERT_TRUE(ok(r = call(user, "fs_delete", {{"path", "/pub/moved.txt"}, {"confirm", kConfirm}}))) << r.dump();
     EXPECT_FALSE(exists("/pub/moved.txt"));
     EXPECT_TRUE(r.at("structuredContent").at("trashed").get<bool>());
-    r = call(user, "fs_delete", {{"path", "/open/plain"}, {"confirm", kConfirm}});
-    EXPECT_EQ(code(r), "not_empty") << r.dump();
-    EXPECT_TRUE(exists("/open/plain/p.txt"));
     ASSERT_TRUE(ok(r = call(user, "fs_delete", {{"path", "/open/plain"}, {"recursive", true}, {"confirm", kConfirm}})))
         << r.dump();
     EXPECT_FALSE(exists("/open/plain"));
-
-    // The vault by name too, regardless of ASCII case.
-    auto upper = engine->vault->name;
-    for (auto& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
-    r = call(user, "fs_list", {{"vault", upper}, {"path", "/box"}});
-    EXPECT_TRUE(ok(r)) << r.dump();
 }
 
-TEST_F(McpFileToolsDbTest, ListingPagesByKeysetAndSearchFindsBelow) {
-    for (int i = 0; i < 5; ++i) put("/pub/f" + std::to_string(i) + ".txt", "x");
-    engine->mkdir("/pub/zdir", superUser);
-    put("/pub/zdir/f9.txt", "y");
-    const auto user = withRole("power_user");
+// ---- a vault the account doesn't reach --------------------------------------------------------------------------------
 
-    std::vector<std::string> seen;
-    std::string cursor;
-    for (int pages = 0; pages < 10; ++pages) {
-        json args{{"path", "/pub"}, {"limit", 2}};
-        if (!cursor.empty()) args["cursor"] = cursor;
-        const auto r = call(user, "fs_list", args);
-        ASSERT_TRUE(ok(r)) << r.dump();
-        for (const auto& e : r.at("structuredContent").at("entries")) seen.push_back(e.at("name").get<std::string>());
-        if (!r.at("structuredContent").at("more").get<bool>()) break;
-        cursor = r.at("structuredContent").at("next_cursor").get<std::string>();
-        // A file created before the cursor meanwhile shifts nothing: the next page starts after the last one shown.
-        if (pages == 0) put("/pub/a-before.txt", "z");
-    }
-    EXPECT_EQ(seen, (std::vector<std::string>{"zdir", "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt"}))
-        << "folders first, then by name; nothing repeated, nothing skipped";
-
-    auto r = call(user, "fs_list", {{"path", "/pub"}, {"cursor", "nonsense"}});
-    EXPECT_EQ(code(r), "bad_cursor") << r.dump();
-    r = call(user, "fs_list", {{"path", "/pub"}, {"search", "f"}, {"cursor", "n1" + std::string("6631")}});
-    EXPECT_EQ(code(r), "bad_cursor") << "a listing's cursor is not a search's";
-
-    std::vector<std::string> found;
-    cursor.clear();
-    for (int pages = 0; pages < 10; ++pages) {
-        json args{{"path", "/"}, {"search", "F9"}, {"limit", 1}};
-        if (!cursor.empty()) args["cursor"] = cursor;
-        r = call(user, "fs_list", args);
-        ASSERT_TRUE(ok(r)) << r.dump();
-        for (const auto& e : r.at("structuredContent").at("entries")) found.push_back(e.at("path").get<std::string>());
-        if (!r.at("structuredContent").at("more").get<bool>()) break;
-        cursor = r.at("structuredContent").at("next_cursor").get<std::string>();
-    }
-    EXPECT_EQ(found, std::vector<std::string>{"/pub/zdir/f9.txt"}) << "ASCII letters in either case, below the path";
-}
-
-// ---- each tool, refused --------------------------------------------------------------------------------------------------
-
-TEST_F(McpFileToolsDbTest, EachToolIsRefusedWhereTheAccountMayNot) {
-    const auto reader = withRole("reader");
-    auto r = call(reader, "fs_read", {{"path", "/box/a.txt"}});
-    ASSERT_TRUE(ok(r)) << "a reader reads: " << r.dump();
-    const auto version = r.at("structuredContent").at("version").get<std::string>();
-
-    EXPECT_EQ(code(call(reader, "fs_write", {{"path", "/box/n.txt"}, {"data", "x"}})), "denied");
-    EXPECT_EQ(code(call(reader, "fs_write", {{"path", "/box/a.txt"}, {"data", "x"}, {"replace_version", version}})),
-              "denied");
-    EXPECT_EQ(code(call(reader, "fs_mkdir", {{"path", "/box/m"}})), "denied");
-    EXPECT_EQ(code(call(reader, "fs_copy", {{"path", "/box/a.txt"}, {"to", "/pub/a.txt"}})), "denied");
-    EXPECT_EQ(code(call(reader, "fs_rename", {{"path", "/box/a.txt"}, {"to", "/box/b.txt"}})), "denied");
-    EXPECT_EQ(code(call(reader, "fs_delete", {{"path", "/box/a.txt"}, {"confirm", kConfirm}})), "denied");
-    EXPECT_EQ(contentOf("/box/a.txt"), "content of /box/a.txt\n");
-    expectTreeIntact();
-    EXPECT_FALSE(exists("/box/n.txt"));
-    EXPECT_FALSE(exists("/box/m"));
-    EXPECT_FALSE(exists("/pub/a.txt"));
-
-    // A vault the account doesn't reach answers exactly as one that doesn't exist.
+TEST_F(McpFileToolsDbTest, AVaultTheAccountDoesntReachAnswersAsOneThatDoesntExist) {
     const auto stranger = newUser();
     const auto unreachable = call(stranger, "fs_list", {{"path", "/"}}).dump();
     auto unknown = call(stranger, "fs_list", {{"vault", 4000000000u}, {"path", "/"}}).dump();
@@ -312,52 +244,9 @@ TEST_F(McpFileToolsDbTest, EachToolIsRefusedWhereTheAccountMayNot) {
     for (auto at = unknown.find("4000000000"); at != std::string::npos; at = unknown.find("4000000000"))
         unknown.replace(at, 10, std::to_string(vaultId()));
     EXPECT_EQ(unreachable, unknown);
-
-    // Taken names and kinds.
-    const auto power = withRole("power_user");
-    EXPECT_EQ(code(call(power, "fs_write", {{"path", "/box/a.txt"}, {"data", "x"}})), "exists");
-    EXPECT_EQ(code(call(power, "fs_write", {{"path", "/box/plain"}, {"data", "x"}})), "is_folder");
-    EXPECT_EQ(code(call(power, "fs_mkdir", {{"path", "/box/plain"}})), "exists");
-    EXPECT_EQ(code(call(power, "fs_mkdir", {{"path", "/box/no/such"}})), "not_found");
-    EXPECT_EQ(code(call(power, "fs_mkdir", {{"path", "/box/a.txt/x"}})), "not_folder");
-    EXPECT_EQ(code(call(power, "fs_write", {{"path", "/box/a.txt/x"}, {"data", "x"}})), "not_folder");
-    EXPECT_EQ(code(call(power, "fs_write", {{"path", "/nowhere/x"}, {"data", "x"}})), "not_found")
-        << "never a missing folder made on the way";
-    EXPECT_FALSE(exists("/nowhere"));
-    EXPECT_EQ(code(call(power, "fs_read", {{"path", "/box"}})), "is_folder");
-    EXPECT_EQ(code(call(power, "fs_copy", {{"path", "/box/a.txt"}, {"to", "/box/plain/p.txt"}})), "exists");
-    EXPECT_EQ(code(call(power, "fs_rename", {{"path", "/box/a.txt"}, {"to", "/box/plain/p.txt"}})), "exists");
-    EXPECT_EQ(code(call(power, "fs_rename", {{"path", "/box/a.txt"}, {"to", "/none/a.txt"}})), "not_found");
-    expectTreeIntact();
 }
 
 // ---- hidden is missing ---------------------------------------------------------------------------------------------------
-
-// Each tool on an entry the account may not see, then on the same path once nothing is there: the same bytes.
-TEST_F(McpFileToolsDbTest, HiddenAndMissingAnswerTheSameBytesInEveryTool) {
-    const auto user = secretHidden();
-    const std::vector<std::pair<std::string, json>> calls{
-        {"fs_list", {{"path", "/box/secret/s.txt"}}},
-        {"fs_read", {{"path", "/box/secret/s.txt"}}},
-        {"fs_write", {{"path", "/box/secret/s.txt"}, {"data", "x"}, {"replace_version", "v"}}},
-        {"fs_copy", {{"path", "/box/secret/s.txt"}, {"to", "/pub/s.txt"}}},
-        {"fs_rename", {{"path", "/box/secret/s.txt"}, {"to", "/pub/s.txt"}}},
-        {"fs_delete", {{"path", "/box/secret/s.txt"}, {"confirm", kConfirm}}},
-        {"fs_list", {{"path", "/box/secret"}}},
-        {"fs_delete", {{"path", "/box/secret"}, {"recursive", true}, {"confirm", kConfirm}}},
-    };
-    std::vector<std::string> hidden;
-    for (const auto& [tool, args] : calls) hidden.push_back(call(user, tool, args).dump());
-    expectTreeIntact();
-
-    ops::fs::remove(superUser, vaultId(), "/box/secret");
-    ASSERT_FALSE(exists("/box/secret"));
-    for (std::size_t i = 0; i < calls.size(); ++i) {
-        const auto missing = call(user, calls[i].first, calls[i].second).dump();
-        EXPECT_EQ(hidden[i], missing) << calls[i].first << " " << calls[i].second.dump();
-        EXPECT_FALSE(ok(json::parse(missing)));
-    }
-}
 
 TEST_F(McpFileToolsDbTest, ListingsSearchesAndCountsLeaveOutWhatTheAccountMayNotSee) {
     const auto user = secretHidden();
@@ -374,24 +263,10 @@ TEST_F(McpFileToolsDbTest, ListingsSearchesAndCountsLeaveOutWhatTheAccountMayNot
     EXPECT_EQ(code(call(user, "fs_list", {{"path", "/"}, {"search", "d.txt"}})), "");
     EXPECT_TRUE(call(user, "fs_list", {{"path", "/"}, {"search", "d.txt"}}).at("structuredContent").at("entries").empty());
 
-    // A folder holding only what the account can't see is not "not empty": refused as any refusal.
-    engine->mkdir("/pub/only", superUser);
-    engine->mkdir("/pub/only/secret", superUser);
-    const auto onlyHidden = hiding("/pub/only/secret");
-    EXPECT_TRUE(call(onlyHidden, "fs_list", {{"path", "/pub/only"}}).at("structuredContent").at("entries").empty());
-    r = call(onlyHidden, "fs_delete", {{"path", "/pub/only"}, {"confirm", kConfirm}});
-    EXPECT_EQ(code(r), "denied") << r.dump();
-    r = call(onlyHidden, "fs_delete", {{"path", "/pub/only"}, {"recursive", true}, {"confirm", kConfirm}});
-    EXPECT_EQ(code(r), "denied") << r.dump();
-    EXPECT_TRUE(exists("/pub/only/secret"));
-
-    // The accepted exception: creating onto a hidden name fails, as denied (never "exists").
-    EXPECT_EQ(code(call(user, "fs_mkdir", {{"path", "/box/secret"}})), "denied");
-    EXPECT_EQ(code(call(user, "fs_write", {{"path", "/box/secret"}, {"data", "x"}})), "denied");
-    EXPECT_EQ(code(call(user, "fs_copy", {{"path", "/box/a.txt"}, {"to", "/box/secret"}})), "denied");
-    // A folder copy holding what the account can't see: denied, never "not found".
-    EXPECT_EQ(code(call(user, "fs_copy", {{"path", "/box"}, {"to", "/pub/box"}})), "denied");
-    EXPECT_FALSE(exists("/pub/box"));
+    // An entry seen inside a folder the account may not list is still seen (the server's way: the entry alone).
+    const auto inHidden = withRole("power_user", {{"vault.fs.directories.list", false}}, {"/box/secret"});
+    EXPECT_TRUE(ok(call(inHidden, "fs_read", {{"path", "/box/secret/s.txt"}})));
+    EXPECT_EQ(code(call(inHidden, "fs_list", {{"path", "/box/secret"}})), "not_found");
     expectTreeIntact();
 }
 
@@ -425,19 +300,23 @@ TEST_F(McpFileToolsDbTest, AStaleVersionOrAChangeBeforeTheCommitWritesNothing) {
 
 // ---- delete -------------------------------------------------------------------------------------------------------------
 
-TEST_F(McpFileToolsDbTest, DeleteRunsNothingWithoutConfirmationAndNeverAboveAProtectedEntry) {
+// A delete without `recursive` is checked again under the lock the removal holds: something the account sees that
+// arrived after the flow found the folder empty is not_empty, something only it may not see refused as any refusal.
+TEST_F(McpFileToolsDbTest, ADeleteWithoutRecursiveIsCheckedAgainUnderTheRemovalsLock) {
     const auto power = withRole("power_user");
-    auto r = call(power, "fs_delete", {{"path", "/box"}, {"recursive", true}});
-    EXPECT_EQ(r.at("structuredContent").at("needs_confirmation"), "destructive") << r.dump();
-    expectTreeIntact();
+    engine->mkdir("/pub/late", superUser);
+    put("/pub/late/arrived.txt", "x");
+    EXPECT_THROW(ops::fs::remove(power, vaultId(), "/pub/late", ops::fs::RemoveFolder::OnlyIfEmpty),
+                 ops::fs::NotEmpty);
+    EXPECT_TRUE(exists("/pub/late/arrived.txt"));
 
-    const auto keeper = withRole("power_user", {{"vault.fs.files.delete", false}, {"vault.fs.directories.delete", false}},
-                                 {"/box/secret/**"});
-    r = call(keeper, "fs_delete", {{"path", "/box"}, {"recursive", true}, {"confirm", kConfirm}});
-    EXPECT_EQ(code(r), "denied") << r.dump();
-    EXPECT_EQ(r.dump().find("secret"), std::string::npos) << "never names the entry below";
-    expectTreeIntact();
-    EXPECT_TRUE(exists("/box"));
+    const auto onlyHidden = hiding("/pub/late/arrived.txt");
+    EXPECT_THROW(ops::fs::remove(onlyHidden, vaultId(), "/pub/late", ops::fs::RemoveFolder::OnlyIfEmpty), ops::Denied);
+    EXPECT_TRUE(exists("/pub/late/arrived.txt"));
+
+    ops::fs::remove(power, vaultId(), "/pub/late/arrived.txt");
+    ops::fs::remove(power, vaultId(), "/pub/late", ops::fs::RemoveFolder::OnlyIfEmpty);
+    EXPECT_FALSE(exists("/pub/late"));
 }
 
 // ---- a vault held here as another server's copy ------------------------------------------------------------------------
