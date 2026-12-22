@@ -77,7 +77,8 @@ In the web console: **Credentials** › the credential › **Provider administra
 
 ### AWS S3
 
-The credential's IAM identity needs, on the buckets Vaulthalla manages:
+The credential's IAM identity (with [IAM Roles Anywhere](/vaults/aws-roles-anywhere), its role) needs, on the buckets
+Vaulthalla manages:
 
 - `s3:ListAllMyBuckets`, `s3:CreateBucket`, `s3:DeleteBucket`, `s3:GetBucketLocation`, `s3:ListBucket`,
   `s3:ListBucketVersions`, `s3:GetBucketVersioning`, `s3:GetBucketObjectLockConfiguration`,
@@ -93,6 +94,9 @@ The credential's IAM identity needs, on the buckets Vaulthalla manages:
   metadata, copy it back or download it during a restore), on top of `s3:GetBucketVersioning`,
   `s3:ListBucketVersions` and the lifecycle permissions above. They are checked when provider versioning is used, so
   `status --probe` lists them without testing them. `s3:GetObjectVersionAttributes` isn't used.
+
+The policy that `vh aws setup` prints covers one vault's bucket, its versioning and its lifecycle rules. To list, create or
+adopt other buckets, or for event-driven sync, add the permissions above to the role's `vaulthalla` policy in AWS IAM.
 
 The same credential sets the queue's resource policy that lets Amazon S3 publish to it; no second IAM principal is
 involved. Vaulthalla reads the account ID with STS `GetCallerIdentity`, which needs no permission.

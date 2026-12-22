@@ -42,6 +42,8 @@ Filesystem change journal (migration 115 `fs_change_log`, `fs.changes.list`, ws 
 `.claude/context/change-journal.md`.
 Health findings (classes, acknowledged and silenced state, `health.*`, `vh health`, migration 172):
 `.claude/context/health-findings.md`.
+AWS IAM Roles Anywhere (temporary AWS credentials for S3 keys and SES email, the node's AWS certificate authority, migration
+201; every AWS signer goes through `aws::credentialsFor`): `.claude/context/aws-roles-anywhere.md`.
 Lockbox (one-time sealed credential requests; envelope held in memory only, migration 175; #511):
 `.claude/context/lockbox.md`.
 Opaque vaults (a vault hosted as ciphertext only for a key owner elsewhere; the one typed refusal `opaque_vault`,

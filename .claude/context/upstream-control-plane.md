@@ -164,6 +164,8 @@ plain storage, but protection locks still apply.
 - **Ops** (`ops/Upstream.cpp`): `lifecycleGap(key)` refuses `setLifecycle` and a provisioning `lifecycle` before any
   request and empties `supported_lifecycle_fields` (`detach` follows `supportsLifecycle()` and removes our B2 rules); `requireValidRegion` /
   `defaultRegion` allow only the key's own region (an account lives in one); `identityOf` applies B2's name rules.
+- **Sign-in:** `S3ApiAdmin::call` and `AwsEvents::sqs` take their credentials per request from `aws::credentialsFor(*key_)`,
+  so an IAM Roles Anywhere key administers buckets and polls queues with its session (`aws-roles-anywhere.md`).
 - **Names** (`storage/upstream/Names`): `validB2BucketName` = the S3 rules + at least 6 characters + no `b2-`
   prefix; `validBucketNameFor(providerIdentity, …)` picks the rules, used by `S3ApiAdmin::requireBucket`,
   `provision::createManaged` and `identityOf`. B2 names are unique across every B2 account.

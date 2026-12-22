@@ -49,7 +49,8 @@ vh email provider resend set
 vh email provider ses set
 ```
 
-Run the one for your provider. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
+Run the one for your provider. For SES, run `vh aws setup --email` first: SES email then signs in with
+[IAM Roles Anywhere](/vaults/aws-roles-anywhere#ses-email), and no AWS access key is stored. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
 
 ### Check and send a test
 
@@ -70,6 +71,7 @@ If a step fails, see [Troubleshooting](#troubleshooting).
 | Notification | Recipients | Behavior |
 | --- | --- | --- |
 | Watchdog alerts | `operator_emails.recipients.alerts` | Deduplicated and rate-limited by runtime health fingerprint. |
+| AWS sign-in alerts | `operator_emails.recipients.alerts` | A Roles Anywhere session can't be renewed or has ended, or a certificate file expires within 14 days. |
 | Weekly digests | `operator_emails.recipients.weekly` | Deduplicated by week start. |
 | Security alerts | `operator_emails.recipients.security` | Admin role create, update and delete events, sent from both the shell command path and the websocket handler path after the database mutation succeeds. |
 | Account security notices (multi-factor sign-in) | `operator_emails.recipients.security`, plus a copy to the account's own address when it has one | A recovery-code sign-in, an MFA reset, ten failed second factors in a row, a passkey suspended as a possible clone, and the MFA policy weakened (security recipients only). |
@@ -97,6 +99,7 @@ Admin role security alerts include only the action, role id/name/description, a 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | No email is sent | Email disabled, provider `none`, missing recipients, missing secrets manager, or a provider failure. These are recorded as suppressed or failed delivery attempts. | Run `vh email doctor`, then inspect `vh email history --limit 100`. |
+| SES sends fail with `no AWS session for SES email` | AWS refused the certificate, or could not be reached. The message ends with AWS's own reason. | See [When AWS refuses](/vaults/aws-roles-anywhere#when-aws-refuses). |
 | Security alerts are missing | A switch or recipient is not set. | Confirm `operator_emails.enabled`, `operator_emails.security_alerts.enabled`, `operator_emails.security_alerts.admin_role_changes`, and at least one `operator_emails.recipients.security` recipient. |
 | Creating an email-validated share fails with `share_email_unavailable` | Email is not enabled. | Finish the setup above, then retry. |
 

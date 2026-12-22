@@ -12,7 +12,8 @@ tags:
 # vh email
 
 `vh email` configures the emails the server sends its operators: alerts, the weekly recap and security notices.
-Provider credentials are entered at a hidden prompt and stored encrypted. See [Operator Emails](/admin/operator-emails).
+AWS SES signs in with [IAM Roles Anywhere](/vaults/aws-roles-anywhere#ses-email), without a stored access key. Other
+provider credentials are entered at a hidden prompt and stored encrypted. See [Operator Emails](/admin/operator-emails).
 
 ```bash
 vh email provider resend set
@@ -72,15 +73,29 @@ vh email history --limit 100
 ::docs-table[vh email provider ses]{#vh-email-provider-ses-commands kind="commands" from="cli:email provider ses" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
-| `set` |  |  | write | Set encrypted SES credentials using hidden prompts. |
+| `set` |  |  | write | Set how SES email signs in to AWS: IAM Roles Anywhere (recommended) or an encrypted access key. |
 
 ### `vh email provider ses set`
 
-::usage[vh email provider ses set [--access] [--secret] [--yes]]
+::usage[vh email provider ses set [options]]
+
+With `--trust-anchor`, `--profile` and `--role`, SES email signs in with IAM Roles Anywhere; `vh aws setup --email` prints
+the AWS commands that create them. Vaulthalla gets a session from AWS before it saves anything, and deletes a stored SES
+access key afterwards. Without options the command asks which way to sign in. Access keys are only read from hidden
+prompts.
 
 ::docs-table[vh email provider ses set]{kind="options" from="cli:email provider ses set" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
+| `--trust-anchor` |  | `arn` |  | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
+| `--profile` |  | `arn` |  | IAM Roles Anywhere profile ARN. |
+| `--role` |  | `arn` |  | ARN of the IAM role to use. |
+| `--duration` |  | `seconds` |  | Session length in seconds, 900 to 43200 (default: the profile's own). |
+| `--certificate` |  | `file` |  | PEM certificate file of your own PKI, instead of the certificates Vaulthalla issues. |
+| `--private-key` |  | `file` |  | PEM private key file for `--certificate` (mode 0600). |
+| `--chain` |  | `file` |  | PEM file with the intermediate certificates of `--certificate`. |
+| `--region` |  | `region` |  | AWS region SES sends from. |
+| `--managed` |  | `flag` |  | Go back from certificate files to the certificates Vaulthalla issues. |
 | `--access` |  | `flag` |  | Prompt only for the SES access key ID. |
 | `--secret` |  | `flag` |  | Prompt only for the SES secret access key. |
 | `--yes` |  | `flag` |  | Replace already stored credentials without asking. |

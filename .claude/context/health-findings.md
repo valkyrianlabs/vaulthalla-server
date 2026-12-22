@@ -37,6 +37,11 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   raised at once. Cleared when the row is swept (30 days after it ended) or a newer copy of that vault is linked with
   that server. Copies of a vault pending deletion are not in `opaque_copy_behind` (nothing is published to them then).
   Tests: `OpaqueTeardownDbTest.TheHostsOperatorRemovesALinkedCopyTheOwnerIsToldAndWarnedAndANewCopyClearsIt`.
+- **`system.storage.aws_credentials_failing` / `.aws_certificate_expiring` / `.aws_access_keys`** (card `system.storage`,
+  `addAwsFindings` over `aws::overview()`, `.claude/context/aws-roles-anywhere.md`): one each per node. Failing: a Roles
+  Anywhere session whose last attempt failed, a warning while the session in hand works, else an error. Expiring: a
+  certificate file under 14 days or the node's AWS authority under 90, an error once expired. Access keys: advice
+  (warning, does not notify, leaves the card's severity alone), cleared by converting them. Tests: `AwsHealth.*`.
 - **State** is `health_finding_state` (migration 172), one row per (class, subject): `acknowledged` (this occurrence;
   removed when it clears or gets worse) or `silenced` (the class; optional expiry; does not cover a higher severity).
   The rules are `health::resolve` (pure); `health::snapshot()` applies them and deletes stale rows.

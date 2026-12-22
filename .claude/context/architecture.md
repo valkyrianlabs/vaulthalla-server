@@ -2187,7 +2187,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 
 ## Subsystem directory map (`core/src`, mirrored in `core/include`)
 
-`auth` sessions/tokens · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
+`auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
@@ -2756,7 +2756,8 @@ stage "Copy And Delete")
   maps (`buildHeaderMap`: host + payload hash) and signs with `curl::buildAuthorizationHeader` →
   `curl::signDataPathRequest` (vl-sigv4's primitives: the encoded path as sent, the encoded query sorted without
   re-encoding, every map entry signed with trimmed values). The signer sets `x-amz-date` in the map from the instant it
-  signs at and takes the scope date from the same instant, so headers are sent after signing. Payload hashes stay per
+  signs at and takes the scope date from the same instant, so headers are sent after signing. Every AWS signer takes its
+  credentials from `aws::credentialsFor` per request and signs the session token of a Roles Anywhere key. Payload hashes stay per
   operation: `UNSIGNED-PAYLOAD` for GET/HEAD/copy/initiate/list/probe, the body's SHA-256 for PUT/part/complete, the
   empty body's for DELETE/abort. `curl::buildAuthorizationTrace` (the old signer) is only the goldens' reference.
   Wire guard: `S3DataPathWire.*` (real curl against a capture server; every request verifies and matches the old
