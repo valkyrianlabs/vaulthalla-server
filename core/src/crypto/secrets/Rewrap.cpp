@@ -36,7 +36,8 @@ namespace vs = versioned;
 // ---- what each slot wraps -------------------------------------------------------------------------------------------
 
 // One wrapped secret of a row: its ciphertext and IV columns. The staged and retained wraps are the same names with
-// "_next" and "_prev". A field may be NULL (an API key without a provider token); it is then NULL in every form.
+// "_next" and "_prev". A field may be NULL (an API key without a provider token, or without a secret because it uses IAM Roles
+// Anywhere); it is then NULL in every form.
 struct Field {
     const char* ct;
     const char* iv;
@@ -67,12 +68,14 @@ const Spec& specOf(const Slot slot) {
                         {"vault_deletion_key", {"vault_id", "version"}, {{"encrypted_key", "iv"}}, true}},
              .plainSize = util::AES_KEY_SIZE},
         Spec{.slot = Slot::ApiKeyMaster,
-             .rows = "API key(s)",
-             .restore = "Enter those API keys' secrets again in the console, or remove them (vh api-key delete).",
+             .rows = "API key(s) or AWS authorities",
+             .restore = "Enter those API keys' secrets again in the console, or remove them (vh api-key delete); replace "
+                        "an AWS authority with vh aws authority remove and register the new one with AWS.",
              .tables = {{"api_keys",
                          {"id"},
                          {{"encrypted_secret_access_key", "iv"}, {"encrypted_provider_token", "provider_token_iv"}},
-                         false}}},
+                         false},
+                        {"aws_authorities", {"id"}, {{"encrypted_private_key", "private_key_iv"}}, false}}},
         Spec{.slot = Slot::GatewayMaster,
              .rows = "S3 gateway credential(s)",
              .restore = "Revoke those credentials and issue new ones (vh s3-gateway credential revoke, then create).",

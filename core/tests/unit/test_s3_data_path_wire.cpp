@@ -14,6 +14,7 @@
 // time-dependent parts masked (x-amz-date, the scope date, the signature, the capture port), so two builds can be
 // compared byte for byte (the vl-sigv4 data-path migration was checked that way against the code before it).
 
+#include "../helpers/aws_sessions.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ManifestStore.hpp"
 #include "storage/s3/curl/helpers.hpp"
@@ -255,6 +256,74 @@ protected:
         if (got.empty()) return {};
         return got.front();
     }
+
+    // Every data-path operation once, with the requests each one sent.
+    std::vector<std::pair<std::string, std::vector<Captured>>> everyOperation(const s3::Controller& controller) {
+        std::vector<std::pair<std::string, std::vector<Captured>>> sent;
+        const auto record = [&](const std::string& op, const std::function<void()>& call) {
+            call();
+            sent.emplace_back(op, server.take());
+        };
+
+        s3::RequestOptions options;
+        options.metadata = {{"vh-encrypted", "true"}, {"vh-iv", "aXYtYmFzZTY0Kz0="}, {"vh-key-version", "3"},
+                            {"content-hash", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}};
+        options.system_headers = {{"X-Amz-Storage-Class", "STANDARD_IA"}};
+        const std::string object = "dir/a b+c=d.txt";
+
+        record("PutObject (buffer, conditional)", [&] {
+            controller.uploadBufferWithMetadataConditional(object, bytesOf("ciphertext"), options,
+                                                           std::string("\"put-etag\""), std::nullopt);
+        });
+        record("PutObject (buffer, if-none-match)", [&] {
+            controller.uploadBufferWithMetadataConditional(".vaulthalla/index-v1.json", bytesOf("{}"), s3::RequestOptions{},
+                                                           std::nullopt, std::string("*"));
+        });
+        const auto file = scratch / "upload.bin";
+        std::ofstream(file, std::ios::binary) << "file body";
+        record("PutObject (file)", [&] { controller.uploadObjectWithMetadata(object, file, options); });
+        record("GetObject (buffer)", [&] {
+            std::vector<uint8_t> out;
+            controller.downloadToBuffer(object, out);
+            EXPECT_EQ(out, bytesOf("abcde"));
+        });
+        record("GetObject (file)", [&] { controller.downloadObject(object, scratch / "download.bin"); });
+        record("GetObject (stream, range, if-match)", [&] {
+            s3::GetObjectOptions get;
+            get.range = std::make_pair<uint64_t, uint64_t>(1, 3);
+            get.if_match = "\"put-etag\"";
+            std::string body;
+            (void)controller.streamObject(object, get,
+                                          [&](const std::span<const uint8_t> b) { body.append(b.begin(), b.end()); });
+            EXPECT_EQ(body, "bcd");
+        });
+        record("HeadObject", [&] { EXPECT_TRUE(controller.getHeadObject(object)); });
+        record("CopyObject (content hash)", [&] { controller.setObjectContentHash(object, "abc123", options); });
+        record("CopyObject (encryption metadata)", [&] {
+            controller.setObjectEncryptionMetadata(object, "aXY=", 4, options);
+        });
+        record("DeleteObject", [&] { controller.deleteObject(object); });
+        record("ListObjectsV2 page", [&] {
+            (void)controller.listObjectKeysPage("1ueGcxLPRx1Tr/XYExHnhbYLgveDs2J+wm36Hy4vbOwM=", 1000);
+        });
+        record("CreateMultipartUpload",
+               [&] { EXPECT_EQ(controller.initiateMultipartUpload(object, options), "up%2Bload"); });
+        record("UploadPart", [&] {
+            std::string etag;
+            controller.uploadPart(object, "up%2Bload", 2, "part two", etag);
+            EXPECT_EQ(etag, "\"put-etag\"");
+        });
+        record("CompleteMultipartUpload", [&] {
+            controller.completeMultipartUpload(object, "up%2Bload", {"\"e1\"", "\"e2\""});
+        });
+        record("AbortMultipartUpload", [&] { controller.abortMultipartUpload(object, "up%2Bload"); });
+        record("Multipart driver (buffer)", [&] {
+            controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options);
+        });
+        record("ListBuckets probe", [&] { EXPECT_TRUE(controller.validateAPICredentials().ok); });
+        record("Bucket empty check", [&] { EXPECT_TRUE(controller.isBucketEmpty()); });
+        return sent;
+    }
 };
 
 std::string maskPort(std::string text, const std::string& port) {
@@ -332,69 +401,7 @@ using s3wire::S3DataPathWire;
 
 TEST_F(S3DataPathWire, EveryDataPathRequestIsSignedAsBeforeAndVerifies) {
     using namespace s3wire;
-    std::vector<std::pair<std::string, std::vector<Captured>>> sent;
-    const auto record = [&](const std::string& op, const std::function<void()>& call) {
-        call();
-        sent.emplace_back(op, server.take());
-    };
-
-    s3::RequestOptions options;
-    options.metadata = {{"vh-encrypted", "true"}, {"vh-iv", "aXYtYmFzZTY0Kz0="}, {"vh-key-version", "3"},
-                        {"content-hash", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}};
-    options.system_headers = {{"X-Amz-Storage-Class", "STANDARD_IA"}};
-    const std::string object = "dir/a b+c=d.txt";
-
-    record("PutObject (buffer, conditional)", [&] {
-        controller.uploadBufferWithMetadataConditional(object, bytesOf("ciphertext"), options,
-                                                       std::string("\"put-etag\""), std::nullopt);
-    });
-    record("PutObject (buffer, if-none-match)", [&] {
-        controller.uploadBufferWithMetadataConditional(".vaulthalla/index-v1.json", bytesOf("{}"), s3::RequestOptions{},
-                                                       std::nullopt, std::string("*"));
-    });
-    const auto file = scratch / "upload.bin";
-    std::ofstream(file, std::ios::binary) << "file body";
-    record("PutObject (file)", [&] { controller.uploadObjectWithMetadata(object, file, options); });
-    record("GetObject (buffer)", [&] {
-        std::vector<uint8_t> out;
-        controller.downloadToBuffer(object, out);
-        EXPECT_EQ(out, bytesOf("abcde"));
-    });
-    record("GetObject (file)", [&] { controller.downloadObject(object, scratch / "download.bin"); });
-    record("GetObject (stream, range, if-match)", [&] {
-        s3::GetObjectOptions get;
-        get.range = std::make_pair<uint64_t, uint64_t>(1, 3);
-        get.if_match = "\"put-etag\"";
-        std::string body;
-        (void)controller.streamObject(object, get,
-                                      [&](const std::span<const uint8_t> b) { body.append(b.begin(), b.end()); });
-        EXPECT_EQ(body, "bcd");
-    });
-    record("HeadObject", [&] { EXPECT_TRUE(controller.getHeadObject(object)); });
-    record("CopyObject (content hash)", [&] { controller.setObjectContentHash(object, "abc123", options); });
-    record("CopyObject (encryption metadata)", [&] {
-        controller.setObjectEncryptionMetadata(object, "aXY=", 4, options);
-    });
-    record("DeleteObject", [&] { controller.deleteObject(object); });
-    record("ListObjectsV2 page", [&] {
-        (void)controller.listObjectKeysPage("1ueGcxLPRx1Tr/XYExHnhbYLgveDs2J+wm36Hy4vbOwM=", 1000);
-    });
-    record("CreateMultipartUpload",
-           [&] { EXPECT_EQ(controller.initiateMultipartUpload(object, options), "up%2Bload"); });
-    record("UploadPart", [&] {
-        std::string etag;
-        controller.uploadPart(object, "up%2Bload", 2, "part two", etag);
-        EXPECT_EQ(etag, "\"put-etag\"");
-    });
-    record("CompleteMultipartUpload", [&] {
-        controller.completeMultipartUpload(object, "up%2Bload", {"\"e1\"", "\"e2\""});
-    });
-    record("AbortMultipartUpload", [&] { controller.abortMultipartUpload(object, "up%2Bload"); });
-    record("Multipart driver (buffer)", [&] {
-        controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options);
-    });
-    record("ListBuckets probe", [&] { EXPECT_TRUE(controller.validateAPICredentials().ok); });
-    record("Bucket empty check", [&] { EXPECT_TRUE(controller.isBucketEmpty()); });
+    const auto sent = everyOperation(controller);
 
     std::size_t requests = 0;
     for (const auto& [op, captured] : sent) {
@@ -406,6 +413,73 @@ TEST_F(S3DataPathWire, EveryDataPathRequestIsSignedAsBeforeAndVerifies) {
         }
     }
     EXPECT_EQ(requests, 22u);   // 17 single requests + the driver's initiate, 3 parts and complete
+}
+
+// A Roles Anywhere key signs every one of the same requests with the session's own key and sends the session token as a
+// signed header.
+TEST_F(S3DataPathWire, EveryDataPathRequestOfARolesAnywhereKeyCarriesItsSignedSessionToken) {
+    using namespace s3wire;
+    using vh::test::aws_sessions::Fake;
+    const Fake aws;
+    const s3::Controller roles{vh::test::aws_sessions::rolesAnywhereKey("http://127.0.0.1:" + port()), "vh-wire-bucket"};
+    std::size_t requests = 0;
+    for (const auto& [op, captured] : everyOperation(roles)) {
+        for (const auto& r : captured) {
+            SCOPED_TRACE(op + ": " + r.method + " " + r.target);
+            ++requests;
+            EXPECT_EQ(r.header("x-amz-security-token").value_or(""), Fake::token(1));
+            const auto authorization = r.header("authorization").value_or("");
+            EXPECT_NE(authorization.find("Credential=" + Fake::accessKey(1) + "/"), std::string::npos) << authorization;
+            EXPECT_NE(authorization.find("x-amz-security-token"), std::string::npos) << "the token is not signed";
+            const auto signedAt = vlsig::parseAmzDate(r.header("x-amz-date").value_or(""));
+            ASSERT_TRUE(signedAt);
+            const auto verified = vlsig::verify({.method = r.method, .target = r.target, .host = {},
+                                                 .headers = vlsig::HeaderList(r.headers.begin(), r.headers.end()),
+                                                 .body = r.body},
+                                                Fake::secretKey(1), *signedAt);
+            EXPECT_TRUE(verified.ok()) << verified.message;
+        }
+    }
+    EXPECT_EQ(requests, 22u);
+    EXPECT_EQ(aws.issued.load(), 1) << "one session serves them all";
+}
+
+// A multipart upload that outlives a session: the parts after the renewal, and the completion, are signed with the new
+// session's key and carry its token.
+TEST_F(S3DataPathWire, AMultipartUploadGoesOnAcrossASessionRenewal) {
+    using namespace s3wire;
+    using vh::test::aws_sessions::Fake;
+    Fake aws;
+    const s3::Controller roles{vh::test::aws_sessions::rolesAnywhereKey("http://127.0.0.1:" + port()), "vh-wire-bucket"};
+    const auto id = roles.initiateMultipartUpload("tape.mov", s3::RequestOptions{});
+    std::string first, second;
+    roles.uploadPart("tape.mov", id, 1, "part one", first);
+    aws.now = aws.now.load() + std::chrono::minutes(50);   // less than a fifth of the hour is left
+    roles.uploadPart("tape.mov", id, 2, "part two", second);
+    roles.completeMultipartUpload("tape.mov", id, {first, second});
+    std::vector<std::string> tokens;
+    for (const auto& r : server.take()) tokens.push_back(r.header("x-amz-security-token").value_or(""));
+    EXPECT_EQ(tokens, (std::vector{Fake::token(1), Fake::token(1), Fake::token(2), Fake::token(2)}));
+}
+
+// Without a session nothing is sent: no unsigned request, no request with an empty key.
+TEST_F(S3DataPathWire, ARolesAnywhereKeyWithoutASessionSendsNothing) {
+    using namespace s3wire;
+    vh::test::aws_sessions::Fake aws;
+    aws.handler = [](const auto&) {
+        return vh::test::aws_sessions::Fake::refuse(403, "AccessDeniedException", "Untrusted certificate. Insufficient "
+                                                                                  "certificate");
+    };
+    const s3::Controller roles{vh::test::aws_sessions::rolesAnywhereKey("http://127.0.0.1:" + port()), "vh-wire-bucket"};
+    std::vector<uint8_t> out;
+    try {
+        roles.downloadToBuffer("a.txt", out);
+        ADD_FAILURE() << "the download went ahead";
+    } catch (const vh::storage::ContentUnavailable& e) {
+        EXPECT_NE(std::string(e.what()).find("Untrusted certificate"), std::string::npos) << e.what();
+    }
+    EXPECT_THROW(roles.uploadBufferWithMetadata("a.txt", bytesOf("x"), s3::RequestOptions{}), vh::storage::ContentUnavailable);
+    EXPECT_TRUE(server.take().empty());
 }
 
 // Header values are signed the way S3 reads them: trimmed, inner whitespace collapsed (SigV4). The old signer signed

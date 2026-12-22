@@ -74,9 +74,18 @@ APIKey::APIKey(pqxx::row_ref row)
       provider(s3_provider_from_string(row["provider"].as<std::string>())),
       access_key(row["access_key"].as<std::string>()),
       region(row["region"].as<std::string>()),
-      endpoint(row["endpoint"].as<std::string>()),
-      encrypted_secret_access_key(from_hex_bytea(row["encrypted_secret_access_key"].as<std::string>())),
-      iv(from_hex_bytea(row["iv"].as<std::string>())) {
+      endpoint(row["endpoint"].as<std::string>()) {
+    // NULL for a Roles Anywhere key (migration 201), which has no secret.
+    if (const auto secret = try_get<std::string>(row, "encrypted_secret_access_key"))
+        encrypted_secret_access_key = from_hex_bytea(*secret);
+    if (const auto secretIv = try_get<std::string>(row, "iv")) iv = from_hex_bytea(*secretIv);
+    if (const auto mode = try_get<std::string>(row, "auth")) auth = vh::aws::authModeFromString(*mode);
+    if (const auto config = try_get<std::string>(row, "roles_anywhere")) {
+        const auto j = nlohmann::json::parse(*config);
+        roles_anywhere = j.get<vh::aws::RolesAnywhere>();
+        // from_json leaves it alone: a caller never sets it, the stored one is the server's.
+        if (j.contains("subject") && j.at("subject").is_string()) roles_anywhere->subject = j.at("subject").get<std::string>();
+    }
     // Admin columns (migration 110); absent in projections that don't select them.
     admin_enabled = try_get<bool>(row, "admin_enabled").value_or(false);
     provider_account_id = try_get<std::string>(row, "provider_account_id");
@@ -109,6 +118,8 @@ void vh::vault::model::to_json(nlohmann::json& j, const APIKey& k) {
             {"created_at", timestampToString(k.created_at)},
             {"provider", to_string(k.provider)},
             {"access_key", k.access_key},
+            {"auth", std::string(vh::aws::to_string(k.auth))},
+            {"roles_anywhere", k.roles_anywhere ? nlohmann::json(*k.roles_anywhere) : nlohmann::json(nullptr)},
             {"region", k.region},
             {"endpoint", k.endpoint},
             {"admin_enabled", k.admin_enabled},
@@ -139,17 +150,42 @@ std::string ownerName(const uint32_t userId) {
 }
 }
 
+std::string vh::vault::model::accessKeyNotice(const APIKey& key) {
+    if (key.provider != S3Provider::AWS || key.rolesAnywhere() || key.cloudIssued()) return {};
+    return "Long-lived AWS access key. IAM Roles Anywhere is recommended; convert it with: vh aws setup " +
+           std::to_string(key.id);
+}
+
 std::string vh::vault::model::to_string(const std::shared_ptr<APIKey>& key) {
     std::string out = key->name + " (ID: " + std::to_string(key->id) + ")\n";
     out += "  User: " + ownerName(key->user_id) + "\n";
     out += "  Created: " + timestampToString(key->created_at) + "\n";
     out += "  Provider: " + to_string(key->provider) + "\n";
-    out += "  Access Key: " + key->access_key + "\n";
+    if (key->rolesAnywhere() && key->roles_anywhere) {
+        const auto& ra = *key->roles_anywhere;
+        out += "  Authentication: IAM Roles Anywhere\n";
+        out += "  Trust anchor: " + ra.trust_anchor_arn + "\n";
+        out += "  Profile: " + ra.profile_arn + "\n";
+        out += "  Role: " + ra.role_arn + "\n";
+        out += "  Session duration: " +
+               (ra.duration_seconds ? std::to_string(*ra.duration_seconds) + " seconds" : "the profile's") + "\n";
+        if (ra.source == vh::aws::CertificateSource::Files) {
+            out += "  Certificate: file " + ra.certificate_path + "\n";
+            out += "  Private key: file " + ra.private_key_path + "\n";
+            if (!ra.chain_path.empty()) out += "  Certificate chain: file " + ra.chain_path + "\n";
+        } else {
+            out += "  Certificate: managed by Vaulthalla (common name " + ra.subject + ")\n";
+        }
+    } else {
+        out += "  Authentication: access key\n";
+        out += "  Access Key: " + key->access_key + "\n";
+    }
     out += "  Region: " + key->region + "\n";
     out += "  Endpoint: " + key->endpoint + "\n";
     out += std::string("  Provider admin: ") + (key->admin_enabled ? "enabled" : "disabled") + "\n";
     if (key->provider_account_id) out += "  Account: " + *key->provider_account_id + "\n";
     if (key->admin_enabled) out += std::string("  Provider token: ") + (key->hasProviderToken() ? "stored" : "none") + "\n";
+    if (const auto notice = accessKeyNotice(*key); !notice.empty()) out += "  Notice: " + notice + "\n";
     return out;
 }
 
@@ -161,6 +197,7 @@ std::string vh::vault::model::to_string(const std::vector<std::shared_ptr<APIKey
         {"Name", Align::Left, 4, 32, false, false},
         {"User", Align::Left, 4, 20, false, false},
         {"Provider", Align::Left, 4, 20, false, false},
+        {"Authentication", Align::Left, 4, 20, false, false},
         {"Created At", Align::Left, 4, 20, false, false}
     }, term_width());
 
@@ -171,11 +208,19 @@ std::string vh::vault::model::to_string(const std::vector<std::shared_ptr<APIKey
             key->name,
             ownerName(key->user_id),
             to_string(key->provider),
+            key->rolesAnywhere() ? "Roles Anywhere" : "access key",
             timestampToString(key->created_at)
         });
     }
 
-    return "API Keys:\n" + tbl.render();
+    std::string out = "API Keys:\n" + tbl.render();
+    std::string longLived;
+    for (const auto& key : keys)
+        if (key && !accessKeyNotice(*key).empty()) longLived += (longLived.empty() ? "" : ", ") + key->name;
+    if (!longLived.empty())
+        out += "\nLong-lived AWS access keys: " + longLived +
+               ". IAM Roles Anywhere is recommended; convert one with: vh aws setup <name|id>\n";
+    return out;
 }
 
 nlohmann::json vh::vault::model::generate_json_key_object(const std::shared_ptr<Vault>& v,

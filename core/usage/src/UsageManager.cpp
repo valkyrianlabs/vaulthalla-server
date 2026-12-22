@@ -34,6 +34,7 @@ UsageManager::UsageManager() {
     registerBook(resolve_book::get(root_->weak_from_this()));
     registerBook(s3gateway::get(root_->weak_from_this()));
     registerBook(aku::get(root_->weak_from_this()));
+    registerBook(aws_book::get(root_->weak_from_this()));
     registerBook(upstream_book::get(root_->weak_from_this()));
     registerBook(device_book::get(root_->weak_from_this()));
     registerBook(cloud_book::get(root_->weak_from_this()));

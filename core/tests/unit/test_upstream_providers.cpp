@@ -2,6 +2,8 @@
 // admin adapter, DB-free: every request goes through curl::http's test transport, which answers like the provider
 // would and records what was sent.
 
+#include "../helpers/aws_sessions.hpp"
+#include "storage/s3/Controller.hpp"
 #include "storage/s3/provider/admin/Adapters.hpp"
 #include "storage/s3/curl/Http.hpp"
 #include "storage/upstream/Guard.hpp"
@@ -11,6 +13,8 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <vl/sigv4/canonical.hpp>
+#include <vl/sigv4/verifier.hpp>
 
 #include <functional>
 #include <map>
@@ -561,6 +565,56 @@ TEST_F(UpstreamProviderTest, StsIdentity) {
     EXPECT_EQ(id.account_ref, "111122223333");
     EXPECT_EQ(id.principal, "arn:aws:iam::111122223333:user/vh");
     EXPECT_EQ(id.provider, "aws-s3");
+}
+
+// A Roles Anywhere key's session token is a signed header of the S3 administration, STS, SQS and versioned-object requests,
+// each verified with the session's own secret.
+TEST_F(UpstreamProviderTest, RolesAnywhereRequestsCarryTheSignedSessionToken) {
+    using vh::test::aws_sessions::Fake;
+    const Fake session;
+    handler = [&](const http::Request& r) {
+        if (r.url.find("GetCallerIdentity") != std::string::npos)
+            return upRespond(200, "<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:sts::111122223333:"
+                                  "assumed-role/archive/x</Arn><Account>111122223333</Account></GetCallerIdentityResult>"
+                                  "</GetCallerIdentityResponse>");
+        if (r.url.find("sqs.") != std::string::npos) return upRespond(200, "{}");
+        if (r.url.find("versions") != std::string::npos)
+            return upRespond(200, "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>");
+        if (r.method == "GET") return upRespond(200, "<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>");
+        return upRespond(200, "", {{"etag", "\"e\""}, {"x-amz-version-id", "v1"}});
+    };
+    const auto key = vh::test::aws_sessions::rolesAnywhereKey("https://s3.us-east-2.amazonaws.com");
+    admin::AwsAdmin aws(key);
+    EXPECT_EQ(aws.identity().account_ref, "111122223333");
+    (void)aws.listBuckets({}, 100);
+    admin::AwsEvents events(key);
+    (void)events.poll(upAwsChannel(), 1, std::chrono::seconds{0}, std::chrono::seconds{30});
+    const vh::storage::s3::Controller data(key, "vh-tape");
+    (void)data.listObjectVersionsPage("", "", "", 10);
+    (void)data.headObjectVersion("a.txt", "v1");
+    data.deleteObjectVersion("a.txt", "v1");
+
+    ASSERT_GE(sent.size(), 6u);
+    for (const auto& r : sent) {
+        SCOPED_TRACE(r.method + " " + r.url);
+        EXPECT_EQ(upHeader(r, "x-amz-security-token"), Fake::token(1));
+        const auto authorization = upHeader(r, "authorization");
+        EXPECT_NE(authorization.find("Credential=" + Fake::accessKey(1) + "/"), std::string::npos) << authorization;
+        const auto hostStart = r.url.find("://") + 3;
+        const auto pathStart = r.url.find('/', hostStart);
+        vl::sigv4::VerificationInput input{.method = r.method, .target = r.url.substr(pathStart),
+                                           .host = r.url.substr(hostStart, pathStart - hostStart), .body = r.body};
+        for (const auto& [name, value] : r.headers) input.headers.emplace_back(name, value);
+        const auto signedAt = vl::sigv4::parseAmzDate(upHeader(r, "x-amz-date"));
+        ASSERT_TRUE(signedAt);
+        vl::sigv4::VerifyOptions options;
+        options.service = r.url.starts_with("https://sts.")   ? "sts"
+                          : r.url.starts_with("https://sqs.") ? "sqs"
+                                                              : "s3";
+        const auto verified = vl::sigv4::verify(input, Fake::secretKey(1), *signedAt, options);
+        EXPECT_TRUE(verified.ok()) << verified.message;
+        EXPECT_NE(verified.canonical_request.find("x-amz-security-token:"), std::string::npos) << "the token is not signed";
+    }
 }
 
 // ---- lifecycle ----------------------------------------------------------------------------------------------------

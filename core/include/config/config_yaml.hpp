@@ -953,11 +953,40 @@ struct convert<SesEmailConfig> {
         Node node;
         node["region"] = rhs.region;
         node["endpoint"] = rhs.endpoint ? Node(*rhs.endpoint) : Node(NodeType::Null);
+        node["auth"] = std::string(vh::aws::to_string(rhs.auth));
+        if (rhs.roles_anywhere) {
+            const auto& ra = *rhs.roles_anywhere;
+            Node r;
+            r["trust_anchor_arn"] = ra.trust_anchor_arn;
+            r["profile_arn"] = ra.profile_arn;
+            r["role_arn"] = ra.role_arn;
+            if (ra.duration_seconds) r["duration_seconds"] = *ra.duration_seconds;
+            r["certificate_source"] = std::string(vh::aws::to_string(ra.source));
+            if (!ra.certificate_path.empty()) r["certificate_path"] = ra.certificate_path;
+            if (!ra.private_key_path.empty()) r["private_key_path"] = ra.private_key_path;
+            if (!ra.chain_path.empty()) r["chain_path"] = ra.chain_path;
+            node["roles_anywhere"] = r;
+        }
         return node;
     }
 
     static bool decode(const Node& node, SesEmailConfig& rhs) {
         if (!node.IsMap()) return false;
+        rhs.auth = vh::aws::authModeFromString(node["auth"].as<std::string>("access_key"));
+        rhs.roles_anywhere.reset();
+        if (const auto r = node["roles_anywhere"]; r && r.IsMap()) {
+            vh::aws::RolesAnywhere ra;
+            ra.trust_anchor_arn = r["trust_anchor_arn"].as<std::string>("");
+            ra.profile_arn = r["profile_arn"].as<std::string>("");
+            ra.role_arn = r["role_arn"].as<std::string>("");
+            if (r["duration_seconds"] && !r["duration_seconds"].IsNull())
+                ra.duration_seconds = r["duration_seconds"].as<uint32_t>();
+            ra.source = vh::aws::certificateSourceFromString(r["certificate_source"].as<std::string>("managed"));
+            ra.certificate_path = r["certificate_path"].as<std::string>("");
+            ra.private_key_path = r["private_key_path"].as<std::string>("");
+            ra.chain_path = r["chain_path"].as<std::string>("");
+            rhs.roles_anywhere = std::move(ra);
+        }
         rhs.region = node["region"].as<std::string>("us-east-1");
         if (node["endpoint"] && !node["endpoint"].IsNull())
             rhs.endpoint = node["endpoint"].as<std::string>();

@@ -600,6 +600,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
                                          static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
                                                                       kOpaqueCopyBehindAfter).count())));
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
+    addAwsFindings(card, vh::aws::overview());
 
     return card;
 }
@@ -1394,6 +1395,59 @@ void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<v
                          "Offer the vault again for a new copy (vh mirror opaque offer).";
     dashboardOverviewAddIssue(card, "system.storage.opaque_copy_removed", "error", message, "vaults");
     card.severity = "error";
+}
+
+void addAwsFindings(DashboardCardSummary& card, const vh::aws::Overview& aws) {
+    const auto raise = [&card](const bool error) {
+        if (error) card.severity = "error";
+        else if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown")
+            card.severity = "warning";
+    };
+    const auto join = [](std::string& list, const std::string& one, const char* separator) {
+        list += (list.empty() ? "" : separator) + one;
+    };
+    if (!aws.failing.empty()) {
+        std::string message;
+        bool unusable = false;
+        for (const auto& status : aws.failing) {
+            join(message, status.error, " ");
+            unusable = unusable || !status.usable;
+        }
+        dashboardOverviewAddIssue(card, "system.storage.aws_credentials_failing", unusable ? "error" : "warning", message,
+                                  "vaults");
+        raise(unusable);
+    }
+
+    std::string expiring;
+    bool expired = false;
+    const auto daysLeft = [&aws](const vl::sigv4::TimePoint at) {
+        return std::chrono::duration_cast<std::chrono::days>(at - aws.now).count();
+    };
+    const auto when = [&](const vl::sigv4::TimePoint at) {
+        expired = expired || at <= aws.now;
+        return at <= aws.now ? std::string("has expired") : "expires in " + std::to_string(daysLeft(at)) + " day(s)";
+    };
+    for (const auto& file : aws.files)
+        if (file.expires - aws.now < vh::aws::kCertificateWarning)
+            join(expiring, "The certificate file " + file.path + " (" + file.label + ") " + when(file.expires) +
+                               "; put a renewed one in its place.", " ");
+    if (aws.authority && aws.authority->not_after - aws.now < vh::aws::kAuthorityWarning)
+        join(expiring, "This server's AWS certificate authority " + when(aws.authority->not_after) +
+                           "; replace it with vh aws authority rotate.", " ");
+    if (!expiring.empty()) {
+        dashboardOverviewAddIssue(card, "system.storage.aws_certificate_expiring", expired ? "error" : "warning", expiring,
+                                  "vaults");
+        raise(expired);
+    }
+
+    if (!aws.access_keys.empty()) {
+        std::string list;
+        for (const auto& key : aws.access_keys) join(list, key.label + " (" + key.convert + ")", ", ");
+        // Advice, not a fault: it leaves the card's own severity alone.
+        dashboardOverviewAddIssue(card, "system.storage.aws_access_keys", "warning",
+                                  "Long-lived AWS access keys are in use. IAM Roles Anywhere is recommended; convert them: " +
+                                      list + ".", "vaults");
+    }
 }
 
 void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s3::pricing::ManagedPriceBotStatus& bot) {

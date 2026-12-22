@@ -3,7 +3,9 @@
 #include "protocols/shell/Router.hpp"
 #include "vault/model/APIKey.hpp"
 #include "rbac/identities/User.hpp"
+#include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/rolesAnywhere.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/APIKeys.hpp"
 #include "runtime/Deps.hpp"
@@ -59,15 +61,57 @@ static CommandResult handleCreateAPIKey(const CommandCall &call) {
 
     return runOp("api-key create", [&] {
         const auto provider = optVal(call, usage->resolveRequired("provider")->option_tokens);
-        return ops::api_keys::create(call.user, {
+        ops::api_keys::Create req{
             .name = call.positionals[0],
             .provider = s3_provider_from_shell_input(provider.value_or("")),
-            .access_key = optVal(call, usage->resolveRequired("access")->option_tokens).value_or(""),
-            .secret_access_key = optVal(call, usage->resolveRequired("secret")->option_tokens).value_or(""),
-            .endpoint = optVal(call, usage->resolveRequired("endpoint")->option_tokens).value_or(""),
-            .region = optVal(call, usage->resolveOptional("region")->option_tokens).value_or("auto")
-        });
-    }, [](const auto &key) { return "Successfully created API key!\n" + to_string(key); });
+            .access_key = optVal(call, usage->resolveOptional("access")->option_tokens).value_or(""),
+            .secret_access_key = optVal(call, usage->resolveOptional("secret")->option_tokens).value_or(""),
+            .endpoint = optVal(call, usage->resolveOptional("endpoint")->option_tokens).value_or(""),
+            .region = optVal(call, usage->resolveOptional("region")->option_tokens).value_or("auto"),
+            .roles_anywhere = rolesAnywhereFromOptions(call)
+        };
+        // AWS without credentials on the command line: Roles Anywhere is what to use.
+        if (req.provider == S3Provider::AWS && !req.roles_anywhere && req.access_key.empty() &&
+            req.secret_access_key.empty()) {
+            const auto setup = "vh aws setup " + req.name;
+            if (!call.io)
+                throw ops::Invalid("an AWS key needs --trust-anchor, --profile and --role (`" + setup +
+                                   "` prints the AWS commands that create them), or --access and --secret");
+            req.roles_anywhere = promptRolesAnywhere(*call.io, setup);
+        }
+        return ops::api_keys::create(call.user, req);
+    }, [](const auto &key) {
+        std::string out = "Successfully created API key!\n" + to_string(key);
+        if (key->provider == S3Provider::AWS && !key->rolesAnywhere()) out += std::string(kAccessKeyWarning) + "\n";
+        return out;
+    });
+}
+
+static CommandResult handleUpdateAPIKey(const CommandCall &call) {
+    const auto usage = resolveUsage({"api-key", "update"});
+    validatePositionals(call, usage);
+
+    return runOp("api-key update", [&] {
+        const auto ref = apiKeyCliRef(call.positionals[0]);
+        const auto option = [&](const char* name) { return optVal(call, usage->resolveOptional(name)->option_tokens); };
+        ops::api_keys::Update req{
+            .name = option("name"),
+            .access_key = option("access"),
+            .secret_access_key = option("secret"),
+            .endpoint = option("endpoint"),
+            .region = option("region"),
+            .roles_anywhere = rolesAnywhereFromOptions(call, ops::api_keys::get(call.user, ref)->roles_anywhere)
+        };
+        if (const auto provider = option("provider")) req.provider = s3_provider_from_shell_input(*provider);
+        if (!req.name && !req.provider && !req.access_key && !req.secret_access_key && !req.endpoint && !req.region &&
+            !req.roles_anywhere)
+            throw ops::Invalid("nothing to change; see vh api-key update --help");
+        return ops::api_keys::update(call.user, ref, req);
+    }, [](const auto &key) {
+        std::string out = "API key updated.\n" + to_string(key);
+        if (key->provider == S3Provider::AWS && !key->rolesAnywhere()) out += std::string(kAccessKeyWarning) + "\n";
+        return out;
+    });
 }
 
 static CommandResult handleDeleteAPIKey(const CommandCall &call) {
@@ -95,6 +139,7 @@ static CommandResult handle_key(const CommandCall &call) {
 
     if (isAPIKeyMatch("list", sub)) return handleListAPIKeys(subcall);
     if (isAPIKeyMatch("create", sub)) return handleCreateAPIKey(subcall);
+    if (isAPIKeyMatch("update", sub)) return handleUpdateAPIKey(subcall);
     if (isAPIKeyMatch("delete", sub)) return handleDeleteAPIKey(subcall);
     if (isAPIKeyMatch("info", sub)) return handleAPIKeyInfo(subcall);
 

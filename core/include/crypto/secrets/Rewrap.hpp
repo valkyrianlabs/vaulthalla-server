@@ -20,6 +20,7 @@
 //   slot           rows rewrapped                                           verified against
 //   vault_master   vault_keys, vault_keys_trashed, vault_deletion_key       the old unwrap and the key check (113)
 //   ak_master      api_keys: the S3 secret and the provider token (if any)  the old unwrap
+//                  aws_authorities: the private key (AWS)                 the old unwrap
 //   s3gw_master    s3_gateway_credentials: the credential secret            the old unwrap
 //
 //   rotate     stage: seal <slot>.v<N+1> beside the current master, then write the new wrap of every row into its

@@ -1,5 +1,6 @@
 #include "storage/s3/provider/admin/Internal.hpp"
 
+#include "aws/RolesAnywhere.hpp"
 #include "crypto/util/encrypt.hpp"
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,7 @@
 namespace vh::storage::s3::provider::admin::detail {
 
 std::string redact(std::string text, const std::vector<std::string>& secrets, const std::size_t max) {
+    text = aws::redactSignedEcho(std::move(text));   // a session token is not in `secrets`: it changes by the hour
     for (const auto& secret : secrets) {
         if (secret.size() < 6) continue;   // too short to be a credential; replacing it would shred the text
         for (auto pos = text.find(secret); pos != std::string::npos; pos = text.find(secret, pos))

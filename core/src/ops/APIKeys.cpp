@@ -1,6 +1,8 @@
 #include "ops/APIKeys.hpp"
 #include "db/query/vault/ReadGrants.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "aws/Sessions.hpp"
+#include "db/query/device/Device.hpp"
 
 #include "db/query/identities/User.hpp"
 #include "db/query/s3/Gateway.hpp"
@@ -15,6 +17,7 @@
 #include "storage/Manager.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/provider/admin/Admin.hpp"
+#include "storage/upstream/Names.hpp"
 #include "vault/APIKeyManager.hpp"
 
 #include <paths.h>
@@ -59,6 +62,86 @@ std::shared_ptr<rbac::identities::User> requireOwner(const Actor& actor, const s
     return user;
 }
 
+void refuseMissing(const std::vector<std::string>& missing) {
+    if (missing.empty()) return;
+    std::string msg = "missing required";
+    for (const auto& m : missing) msg += " " + m + (m == missing.back() ? "" : ",");
+    throw Invalid(msg);
+}
+
+std::string sessionLabel(const vault::model::APIKey& key) { return "API key '" + key.name + "'"; }
+
+// Makes `key` a Roles Anywhere key with `config`: the parts the server decides (the common name, the region and
+// endpoint left out) and every rule that needs no request.
+void applyRolesAnywhere(const Actor& actor, vault::model::APIKey& key, aws::RolesAnywhere config) {
+    const auto previous = key.roles_anywhere;
+    if (key.provider != vault::model::S3Provider::AWS)
+        throw Invalid("IAM Roles Anywhere is an AWS feature: a " + vault::model::to_string(key.provider) +
+                      " key signs with an access key and secret");
+    if (const auto problem = aws::problemWith(config)) throw Invalid(*problem);
+    if (config.source == aws::CertificateSource::Files) {
+        config.subject.clear();
+        if (previous != config && !actor->isSuperAdmin())
+            throw Denied("only super admins may use certificate files: they are read by the server's own account");
+    } else {
+        // The common name an existing managed configuration has stays (its role's trust policy pins it), renames included.
+        config.subject = previous && !previous->subject.empty()
+                             ? previous->subject
+                             : aws::subjectForKey(db::query::device::Devices::nodeId(), key.user_id, key.name);
+    }
+    key.auth = aws::AuthMode::RolesAnywhere;
+    key.access_key.clear();
+    key.secret_access_key.clear();
+    if (key.region.empty() || key.region == "auto") key.region = config.sessionRegion();
+    if (!storage::upstream::validAwsRegion(key.region)) throw Invalid("invalid AWS region '" + key.region + "'");
+    if (key.endpoint.empty())
+        key.endpoint = "https://s3." + key.region +
+                       (config.trust_anchor_arn.starts_with("arn:aws-cn:") ? ".amazonaws.com.cn" : ".amazonaws.com");
+    // Its requests carry a session token: they go to AWS and nowhere else.
+    if (!aws::isS3Endpoint(key.endpoint))
+        throw Invalid("a Roles Anywhere key needs an AWS S3 endpoint such as https://s3." + key.region +
+                      ".amazonaws.com");
+    key.roles_anywhere = std::move(config);
+}
+
+// The checks every key gets, plus, for a Roles Anywhere key, a real session. An AWS key that is new to Roles Anywhere or
+// signs in another way is asked who it is (STS); `buckets` must answer. The account AWS named, when it was asked.
+std::optional<std::string> requireWorkingKey(const APIKeyPtr& key, const bool signInChanged,
+                                             const std::vector<std::string>& buckets) {
+    // Test mode sends nothing, unless the test brought its own sessions (and the provider it asks).
+    if (paths::testMode && !(key->rolesAnywhere() && aws::sessionsReplacedForTesting())) return std::nullopt;
+    std::optional<std::string> account;
+    if (key->rolesAnywhere()) {
+        try {
+            aws::sessions().establish(*key->roles_anywhere, sessionLabel(*key));
+        } catch (const aws::SessionError& e) {
+            throw Invalid(e.what());
+        }
+    }
+    try {
+        if (key->provider == vault::model::S3Provider::AWS && (key->rolesAnywhere() || signInChanged)) {
+            const auto admin = storage::s3::provider::admin::adminFor(key);
+            if (!admin) throw Invalid("provider administration is not available for this key");
+            account = admin->identity().account_ref;
+        }
+        if (paths::testMode) return account;
+        const auto [valid, errors] = storage::s3::Controller(key, "").validateAPICredentials();
+        if (!valid) throw Invalid("API key validation failed:\n" + errors);
+        for (const auto& bucket : buckets) {
+            try {
+                (void)storage::s3::Controller(key, bucket).isBucketEmpty();
+            } catch (const std::exception& e) {
+                throw Invalid("the new credentials can't list bucket '" + bucket + "', which a vault uses: " + e.what());
+            }
+        }
+    } catch (const std::exception& e) {
+        if (key->rolesAnywhere()) aws::sessions().forget(*key->roles_anywhere);
+        if (dynamic_cast<const Error*>(&e)) throw;
+        throw Invalid(std::string("API key validation failed: ") + e.what());
+    }
+    return account;
+}
+
 }
 
 APIKeyPtr create(const Actor& actor, const Create& req) {
@@ -69,28 +152,36 @@ APIKeyPtr create(const Actor& actor, const Create& req) {
 
     std::vector<std::string> missing;
     if (req.name.empty()) missing.emplace_back("name");
-    if (req.access_key.empty()) missing.emplace_back("access key");
-    if (req.secret_access_key.empty()) missing.emplace_back("secret key");
-    if (req.endpoint.empty()) missing.emplace_back("endpoint");
-    if (!missing.empty()) {
-        std::string msg = "missing required";
-        for (const auto& m : missing) msg += " " + m + (m == missing.back() ? "" : ",");
-        throw Invalid(msg);
+    if (req.roles_anywhere) {
+        if (!req.access_key.empty() || !req.secret_access_key.empty())
+            throw Invalid("a key uses either IAM Roles Anywhere or an access key, not both");
+    } else {
+        if (req.access_key.empty()) missing.emplace_back("access key");
+        if (req.secret_access_key.empty()) missing.emplace_back("secret key");
+        if (req.endpoint.empty()) missing.emplace_back("endpoint");
     }
+    refuseMissing(missing);
 
     auto key = std::make_shared<vault::model::APIKey>(owner->id, req.name, req.provider, req.access_key,
                                                       req.secret_access_key, req.region.empty() ? "auto" : req.region,
                                                       req.endpoint);
+    if (req.roles_anywhere) {
+        applyRolesAnywhere(actor, *key, *req.roles_anywhere);
+        // An access key with the same name and id is replaced (the same credential again); a Roles Anywhere key has no
+        // id to tell a repeat from another configuration.
+        for (const auto& other : db::query::vault::APIKey::listAPIKeys(owner->id))
+            if (other && other->rolesAnywhere() && other->name == key->name)
+                throw Conflict("this owner already has a Roles Anywhere key named '" + key->name +
+                               "'; change it instead (vh api-key update)");
+    }
     // The identity (and protection locks) of the buckets a key reaches follows its endpoint; a label that contradicts
     // it would split one bucket into two identities.
     if (const auto mismatch = storage::s3::provider::admin::providerEndpointMismatch(*key)) throw Invalid(*mismatch);
-    if (!paths::testMode) {
-        const auto [valid, errors] = storage::s3::Controller(key, "").validateAPICredentials();
-        if (!valid) throw Invalid("API key validation failed:\n" + errors);
-    }
+    const auto account = requireWorkingKey(key, false, {});
 
     auth::stepup::require(auth::stepup::Family::Secrets);
     key->id = runtime::Deps::get().apiKeyManager->addAPIKey(key);
+    if (account && !account->empty()) runtime::Deps::get().apiKeyManager->setAccountRef(key->id, *account);
     return requireKey(key->id);
 }
 
@@ -106,43 +197,63 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
     const auto previousProvider = key->provider;
     const auto previousEndpoint = key->endpoint;
     const auto previousAccessKey = key->access_key;
+    const auto previousAuth = key->auth;
+    const auto previousConfig = key->roles_anywhere;
 
     if (req.name) key->name = *req.name;
     if (req.provider) key->provider = *req.provider;
-    if (req.access_key) key->access_key = *req.access_key;
     if (req.endpoint) key->endpoint = *req.endpoint;
     if (req.region) key->region = req.region->empty() ? "auto" : *req.region;
+    const bool newSecret = req.secret_access_key && !req.secret_access_key->empty();
+    const bool newAccessKey = req.access_key && !req.access_key->empty();
+    if (req.roles_anywhere) {
+        if (newAccessKey || newSecret) throw Invalid("a key uses either IAM Roles Anywhere or an access key, not both");
+        applyRolesAnywhere(actor, *key, *req.roles_anywhere);
+    } else if (key->rolesAnywhere() && (newAccessKey || newSecret)) {
+        if (!newAccessKey || !newSecret)
+            throw Invalid("turning this key into an access key needs both the access key and its secret key");
+        key->auth = aws::AuthMode::AccessKey;
+        key->roles_anywhere.reset();
+        key->access_key = *req.access_key;
+    } else if (key->rolesAnywhere()) {
+        applyRolesAnywhere(actor, *key, aws::RolesAnywhere(*key->roles_anywhere));   // provider, endpoint, region rules
+    } else if (req.access_key) {
+        key->access_key = *req.access_key;
+    }
     if (const auto mismatch = storage::s3::provider::admin::providerEndpointMismatch(*key)) throw Invalid(*mismatch);
 
     std::vector<std::string> missing;
     if (key->name.empty()) missing.emplace_back("name");
-    if (key->access_key.empty()) missing.emplace_back("access key");
+    if (!key->rolesAnywhere() && key->access_key.empty()) missing.emplace_back("access key");
     if (key->endpoint.empty()) missing.emplace_back("endpoint");
-    if (!missing.empty()) {
-        std::string msg = "missing required";
-        for (const auto& m : missing) msg += " " + m + (m == missing.back() ? "" : ",");
-        throw Invalid(msg);
-    }
+    refuseMissing(missing);
+
+    // Checked before anything is judged or written: which account the new credentials reach decides what a changed way
+    // of signing in means. A change of credentials must also still reach every bucket a vault has on this key.
+    const bool signInChanged = key->auth != previousAuth || key->roles_anywhere != previousConfig;
+    auto probe = std::make_shared<vault::model::APIKey>(*key);
+    if (newSecret) probe->secret_access_key = *req.secret_access_key;
+    else if (!paths::testMode && !key->rolesAnywhere())
+        probe->secret_access_key = runtime::Deps::get().apiKeyManager->getAPIKey(key->id)->secret_access_key;
+    const auto probedAccount =
+        requireWorkingKey(probe, signInChanged,
+                          signInChanged ? db::query::vault::APIKey::listBucketsUsingKey(key->id)
+                                        : std::vector<std::string>{});
+    const auto account = probedAccount ? probedAccount
+                         : key->rolesAnywhere() ? std::make_optional(key->roles_anywhere->accountId()) : std::nullopt;
 
     // An administrative key repointed at another account (#237) must not stay "administrative" there on authority
     // nobody with admin.upstream.configure granted for it; while event channels run on it, it can't move at all.
+    // Another way to sign in to the same AWS account moves nothing.
+    const bool sameAccount = signInChanged && account && key->provider_account_id == account;
     const bool repointed = key->provider != previousProvider || key->endpoint != previousEndpoint ||
-                           key->access_key != previousAccessKey;
+                           (!sameAccount && (signInChanged || key->access_key != previousAccessKey));
     if (repointed && key->admin_enabled)
         if (const auto n = db::query::upstream::Subscription::countActiveUsingKey(key->id); n > 0)
             throw Conflict("API key '" + key->name + "' operates " + std::to_string(n) + " active event subscription" +
                            (n == 1 ? "" : "s") + "; turn them off (vh upstream events disable) before changing its "
-                           "provider, endpoint or access key");
+                           "provider, endpoint or credentials");
 
-    const bool newSecret = req.secret_access_key && !req.secret_access_key->empty();
-    if (!paths::testMode) {
-        auto probe = std::make_shared<vault::model::APIKey>(*key);
-        probe->secret_access_key = newSecret
-            ? *req.secret_access_key
-            : runtime::Deps::get().apiKeyManager->getAPIKey(key->id)->secret_access_key;
-        const auto [valid, errors] = storage::s3::Controller(probe, "").validateAPICredentials();
-        if (!valid) throw Invalid("API key validation failed:\n" + errors);
-    }
     auth::stepup::require(auth::stepup::Family::Secrets);
     if (newSecret) key->secret_access_key = *req.secret_access_key;
 
@@ -164,6 +275,10 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
             runtime::Deps::get().apiKeyManager->setAccountRef(key->id, std::nullopt);
         }
     }
+    if (previousConfig && previousConfig != key->roles_anywhere) aws::sessions().forget(*previousConfig);
+    if (key->auth != previousAuth)
+        log::Registry::audit()->info("[ops::api_keys] {} changed API key {} ('{}') from {} to {}", actor->name(), key->id,
+                                     key->name, aws::to_string(previousAuth), aws::to_string(key->auth));
 
     // Another provider or endpoint is another service: what its buckets can do is probed again on first use
     // (design/encryption/06-publish-without-preconditions.md §7).
@@ -229,6 +344,7 @@ APIKeyPtr remove(const Actor& actor, const Ref& ref) {
         refuseInUse(db::query::vault::APIKey::listVaultsUsingKey(key->id));
         throw;
     }
+    if (key->roles_anywhere) aws::sessions().forget(*key->roles_anywhere);
     return key;
 }
 

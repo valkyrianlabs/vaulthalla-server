@@ -1,4 +1,5 @@
 #include "storage/s3/curl/helpers.hpp"
+#include "aws/Credentials.hpp"
 #include "db/encoding/u8.hpp"
 #include "vault/model/APIKey.hpp"
 
@@ -168,6 +169,10 @@ namespace vh::storage::s3::curl {
         namespace sig = vl::sigv4;
         static constexpr std::string_view kService = "s3";
 
+        // Per request: a transfer that outlives a Roles Anywhere session signs its next request with the renewed one.
+        const auto credentials = aws::credentialsFor(api_key);
+        if (!credentials.get().session_token.empty()) headers["x-amz-security-token"] = credentials.get().session_token;
+
         // One instant for the x-amz-date header and the credential scope.
         const auto amzDate = sig::amzDate(now);
         const auto date = sig::dateStamp(now);
@@ -189,11 +194,11 @@ namespace vh::storage::s3::curl {
         const auto scope = sig::credentialScope(date, api_key.region, kService);
         auto stringToSign = sig::stringToSign(amzDate, scope, canonicalRequest);
         const auto signature = sig::signatureHex(
-            sig::deriveSigningKey(api_key.secret_access_key, date, api_key.region, kService), stringToSign);
+            sig::deriveSigningKey(credentials.get().secret_key, date, api_key.region, kService), stringToSign);
         return {.canonical_request = std::move(canonicalRequest),
                 .string_to_sign = std::move(stringToSign),
                 .authorization =
-                    sig::authorizationHeader(api_key.access_key, scope, canonical.signed_headers, signature)};
+                    sig::authorizationHeader(credentials.get().access_key, scope, canonical.signed_headers, signature)};
     }
 
     std::string buildAuthorizationHeader(const std::shared_ptr<vault::model::APIKey> &api_key,
