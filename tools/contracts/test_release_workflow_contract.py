@@ -155,7 +155,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         ci = _read(".github/workflows/build_and_test.yml")
         # build, web and tooling (the fuzz-target build lives in tooling: the vps-ci pool has three runners)
         self.assertEqual(ci.count(f"shell: {CONTAINER_SHELL}"), 3)
-        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 2)
+        # The gate takes the container too, except for a fork's pull request (its shell is an expression).
+        self.assertEqual(ci.count(f"|| '{CONTAINER_SHELL}' }}}}"), 1)
+        # gate, build (the required check: no checkout, no repository code), web and tooling
+        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 4)
         # The compile-heavy build job runs on the ci-heavy VM runners; CI_HEAVY_LABEL=vps-ci fails it over to the VPS.
         self.assertEqual(ci.count("vars.CI_HEAVY_LABEL || 'ci-heavy'"), 1)
         self.assertNotIn("sudo", _code(ci))
