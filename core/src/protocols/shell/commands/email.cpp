@@ -229,11 +229,16 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
     if (rolesAnywhere && accessKeyFlags)
         return invalid("email provider ses set: SES uses either IAM Roles Anywhere or an access key, not both");
     if (!rolesAnywhere && !call.io)
-        return invalid("email provider ses set: pass --trust-anchor, --profile and --role (`vh aws setup --email` prints "
-                       "the AWS commands that create them); an access key needs an interactive CLI session");
+        return invalid("email provider ses set: pass --setup-code (`vh aws setup --email` prints the link that makes one); "
+                       "an access key needs an interactive CLI session");
     if (!rolesAnywhere && !accessKeyFlags) {
-        if (call.io->confirm("Sign in with IAM Roles Anywhere? Recommended: no long-lived access key. [yes]", false))
-            rolesAnywhere = promptRolesAnywhere(*call.io, "vh aws setup --email");
+        if (call.io->confirm("Sign in with IAM Roles Anywhere? Recommended: no long-lived access key. [yes]", false)) {
+            try {
+                rolesAnywhere = setUpRolesAnywhere(call, {.email = true, .region = cfg.email.ses.region});
+            } catch (const ops::Error& e) {
+                return invalid("email provider ses set: " + std::string(e.what()));
+            }
+        }
     }
     if (rolesAnywhere) {
         cfg.email.ses.auth = aws::AuthMode::RolesAnywhere;

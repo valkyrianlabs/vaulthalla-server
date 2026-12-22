@@ -41,7 +41,9 @@ static const auto region = Optional::Same("region", "Region for the S3 provider"
 static const auto apiKeyPos = Positional::WithAliases("api_key", "ID of the API key to delete", {"id", "api_key_id"});
 
 std::vector<Optional> rolesAnywhereOptions() {
-    return {Optional::Single("trust_anchor", "IAM Roles Anywhere trust anchor ARN (vh aws setup prints how to make one)",
+    return {Optional::Single("setup_code", "SetupCode AWS shows after vh aws setup, instead of the three ARNs",
+                             "setup-code", "code"),
+            Optional::Single("trust_anchor", "IAM Roles Anywhere trust anchor ARN (vh aws setup prints how to make one)",
                              "trust-anchor", "arn"),
             Optional::Single("profile", "IAM Roles Anywhere profile ARN", "profile", "arn"),
             Optional::Single("role", "ARN of the IAM role to use", "role", "arn"),
@@ -84,15 +86,16 @@ std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& parent) 
     cmd->aliases = {"create", "new", "add", "mk"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Create a new API key for accessing S3 storage. For AWS use IAM Roles Anywhere: temporary "
-                       "credentials instead of an access key that never expires (vh aws setup prints the AWS side).";
+                       "credentials instead of an access key that never expires. In a terminal, --provider aws alone asks for "
+                       "what it needs and prints a link that does the AWS side.";
     cmd->positionals = { keyNamePos };
     cmd->required = { provider };
     cmd->optional = withRolesAnywhere({accessKey, secretKey, endpoint, region});
     cmd->examples = {
-        {"vh aws setup archive --region us-east-1 --bucket my-bucket",
-         "Print the AWS commands that prepare IAM Roles Anywhere for a key named 'archive'."},
-        {"vh api-key create archive --provider aws --trust-anchor <arn> --profile <arn> --role <arn>",
-         "Create the AWS key 'archive' with the ARNs those commands print."},
+        {"vh api-key create archive --provider aws",
+         "Create the AWS key 'archive': opens with a link that sets up AWS, then asks for the code it shows."},
+        {"vh api-key create archive --provider aws --setup-code <code>",
+         "The same in two steps, with the code from vh aws setup archive."},
         {"vh api-key create mykey --access <accessKey> --secret <secret> --provider aws --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1",
          "Create an AWS key from an IAM user's access key (not recommended)."},
         {"vh api-key mk r2key --access <accessKey> --secret <secret> --provider cloudflare-r2 --endpoint https://<account_id>.r2.cloudflarestorage.com",
@@ -112,8 +115,8 @@ std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& parent) 
     cmd->optional = withRolesAnywhere({accessKey, secretKey, newName, newProvider, endpoint, newRegion});
     cmd->optional_flags = { managedCertificatesFlag() };
     cmd->examples = {
-        {"vh api-key update 42 --trust-anchor <arn> --profile <arn> --role <arn>",
-         "Convert the AWS key with ID 42 to IAM Roles Anywhere."},
+        {"vh api-key update 42 --setup-code <code>",
+         "Convert the AWS key with ID 42 to IAM Roles Anywhere, with the code from vh aws setup 42."},
         {"vh api-key update archive --duration 3600", "Change the session length of a Roles Anywhere key."},
         {"vh api-key update b2-main --access <accessKey> --secret <secret>", "Replace a key's credentials."}
     };

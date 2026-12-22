@@ -475,7 +475,9 @@ TEST_F(AwsRolesAnywhereDb, SesEmailSignsInWithTheSameAuthority) {
     secrets.setSecret(email::providers::SesProvider::kSecretKeySecret, "ses-secret");
     const auto setup = cli("aws setup --email --region us-east-2", superUser);
     ASSERT_EQ(setup.first, 0) << setup.second;
-    EXPECT_NE(setup.second.find("ses:SendEmail"), std::string::npos);
+    EXPECT_NE(setup.second.find("&param_Purpose=SES&"), std::string::npos) << setup.second;
+    EXPECT_NE(cli("aws setup --email --region us-east-2 --commands", superUser).second.find("ses:SendEmail"),
+              std::string::npos);
     EXPECT_NE(cli("aws setup --email", alice).first, 0);
 
     cloud->handler = [](const auto&) { return Fake::refuse(403, "AccessDeniedException", "Untrusted certificate"); };

@@ -84,15 +84,11 @@ vh api-key create r2-main \
 ```
 
 AWS signs in with IAM Roles Anywhere: a certificate Vaulthalla manages is traded for temporary credentials, and no access
-key is stored. `vh aws setup` prints the AWS commands that create the three ARNs:
+key is stored. This command asks for the region and bucket, prints a link that sets up AWS with everything filled in, and
+waits for the code AWS shows:
 
 ```bash
-vh aws setup aws-main --region us-east-1 --bucket <bucket>
-vh api-key create aws-main \
-  --provider aws \
-  --trust-anchor <arn> \
-  --profile <arn> \
-  --role <arn>
+vh api-key create aws-main --provider aws
 ```
 
 See [AWS With IAM Roles Anywhere](/vaults/aws-roles-anywhere) for the whole procedure and for converting an existing

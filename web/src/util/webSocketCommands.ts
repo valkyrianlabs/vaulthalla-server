@@ -399,10 +399,18 @@ export interface WebSocketCommandMap {
   // Refused (data.code 'invalid') while any vault still uses the key.
   'storage.apiKey.remove': { payload: { id: number }; response: Record<string, never> | null }
 
-  // The AWS CLI commands that prepare IAM Roles Anywhere for a key (by id, or by name before it exists) or SES email.
+  // What prepares IAM Roles Anywhere in AWS for a key (by id, or by name before it exists) or SES email: a link that opens
+  // the AWS console filled in (null where AWS has none), and the same as AWS CLI commands.
   'aws.setup': {
-    payload: { name?: string; id?: number; email?: boolean; region?: string; bucket?: string }
-    response: { subject: string; region: string; commands: string; existing: boolean }
+    payload: {
+      name?: string
+      id?: number
+      email?: boolean
+      region?: string
+      bucket?: string
+      create_bucket?: boolean
+    }
+    response: { subject: string; region: string; console_url: string | null; commands: string; existing: boolean }
   }
 
   'storage.apiKey.get': { payload: { id: number }; response: { api_key: APIKey } }

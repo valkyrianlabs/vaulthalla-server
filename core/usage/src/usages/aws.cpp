@@ -19,17 +19,23 @@ std::shared_ptr<CommandUsage> awsNode(const std::weak_ptr<CommandUsage>& parent,
 
 std::shared_ptr<CommandUsage> setup(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = awsNode(parent, {"setup"}, CommandEffect::Write,
-                             "Print the AWS CLI commands that let an API key, or SES email, sign in with IAM Roles "
-                             "Anywhere. Run them in a shell signed in to AWS as an administrator; the last one prints the "
-                             "vh command to finish with. Vaulthalla never sees that sign-in. Creates this server's "
-                             "certificate when it has none.");
+                             "Print a link that sets up AWS for an API key, or SES email, to sign in with IAM Roles "
+                             "Anywhere. It opens the AWS console with everything filled in; AWS then shows the code to "
+                             "finish with. Vaulthalla never sees your AWS sign-in. Creates this server's certificate when "
+                             "it has none.");
     cmd->positionals = {Positional::Same("api_key", "ID or name of an API key to convert, or the name of one to create; "
                                                     "leave it out with --email")};
     cmd->optional = {Optional::Same("region", "AWS region (default: the key's, or SES email's)"),
                      Optional::Same("bucket", "Bucket the key may use")};
-    cmd->optional_flags = {Flag::Alias("email", "Set up SES email instead of an API key", "email"), jsonFlag};
+    cmd->optional_flags = {
+        Flag::Alias("create_bucket", "Let AWS create the bucket too (private)", "create-bucket"),
+        Flag::Alias("email", "Set up SES email instead of an API key", "email"),
+        Flag::Alias("commands", "Print AWS CLI commands instead of the link", "commands"),
+        Flag::Alias("template", "Print the CloudFormation template behind the link, and nothing else", "template"),
+        jsonFlag};
     cmd->examples = {
         {"vh aws setup archive --region us-east-1 --bucket my-bucket", "Prepare a new key named 'archive'."},
+        {"vh aws setup archive --region us-east-1 --bucket new-bucket --create-bucket", "The same, with a new bucket."},
         {"vh aws setup 42", "Prepare the conversion of the access key with ID 42."},
         {"vh aws setup --email --region us-east-1", "Prepare SES email."}};
     return cmd;

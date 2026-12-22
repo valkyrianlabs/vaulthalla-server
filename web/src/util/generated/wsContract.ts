@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '8d54c50519693ea02f4fb47d176f96715ed4baba1cb27fcaea6cd631fb3fe4bd'
+export const WS_CONTRACT_HASH = 'cebe6570cba354e502d7342ad433d475341c51660dd96881afbd674f11bcb5d0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '3452e742c2aaabf946cb953a2dca571bfb13587d7e49411f1eb3267170a2a3e4'
@@ -4946,9 +4946,9 @@ export interface WsContract {
     response: { users: WsModels['UserSummary'][] }
   }
   /**
-   * The AWS CLI commands that prepare IAM Roles Anywhere for an API key (existing or still to be created) or,
-   * for a super admin, for SES email. The server runs none of them, and creates its certificate authority
-   * when it has none.
+   * How to prepare IAM Roles Anywhere in AWS for an API key (existing or still to be created) or, for a super
+   * admin, for SES email: a link that opens the AWS console with everything filled in, and the same as AWS
+   * CLI commands. The server runs neither, and creates its certificate authority when it has none.
    */
   'aws.setup': {
     payload: {
@@ -4957,8 +4957,9 @@ export interface WsContract {
       email?: boolean
       region?: string | null
       bucket?: string | null
+      create_bucket?: boolean
     }
-    response: { subject: string; region: string; commands: string; existing: boolean }
+    response: { subject: string; region: string; console_url: string | null; commands: string; existing: boolean }
   }
   /**
    * Pin the waiting account recovery key: the first one after linking, a rotation or a replacement. The

@@ -47,11 +47,16 @@ struct SetupRequest {
     bool email{false};                    // SES email instead of a key
     std::optional<std::string> region{};  // defaults to the key's, or SES email's
     std::optional<std::string> bucket{};
+    bool create_bucket{false};            // the setup in AWS creates the bucket too
 };
 struct Setup {
     std::string subject, region, commands;
+    std::string console_url;   // opens the AWS console on the filled-in setup; empty where AWS can't (aws/Setup.hpp)
+    std::string finish;        // the vh command to run with the SetupCode that shows
     bool existing{false};   // the key exists: the last command converts or changes it
 };
+// {"subject", "region", "console_url"|null, "commands", "existing"}.
+void to_json(nlohmann::json& j, const Setup& s);
 [[nodiscard]] Setup setup(const Actor& actor, const SetupRequest& req);
 
 }

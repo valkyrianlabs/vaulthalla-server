@@ -28,22 +28,31 @@ vh aws authority show
 ::docs-table[vh aws]{#vh-aws-commands kind="commands" from="cli:aws" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
-| `setup` | `<api_key>` |  | write | Print the AWS CLI commands that let an API key, or SES email, sign in with IAM Roles Anywhere. |
+| `setup` | `<api_key>` |  | write | Print a link that sets up AWS for an API key, or SES email, to sign in with IAM Roles Anywhere. |
 | `authority` |  | `ca` |  | This server's certificate authority for AWS: the certificate your trust anchor holds. |
 
 ## `vh aws setup`
 
-::usage[vh aws setup [<api_key>] [--email] [--region <region>] [--bucket <bucket>] [--json]]
+::usage[vh aws setup [<api_key>] [--email] [--region <region>] [--bucket <bucket>] [--create-bucket] [--commands] [--template] [--json]]
 
-Name an existing AWS key to convert it, or the key you are about to create. Nothing in AWS changes until you run the
-printed commands yourself. A trust anchor another key of this server already uses in that region is reused.
+Name an existing AWS key to convert it, or the key you are about to create. The link opens the AWS console on a
+CloudFormation stack with everything filled in. Nothing in AWS changes until you create the stack there. AWS then shows a
+SetupCode for `vh api-key create --setup-code`; the command prints that line too.
+
+The link names one exact version of the template, kept where AWS can read it. `--template` prints the same bytes from this
+server, so you can read or compare it first. `--commands` prints AWS CLI commands that need no template; they reuse a trust
+anchor another key of this server already has in that region. In China and GovCloud regions there is no link, and the
+commands are printed instead.
 
 ::docs-table[vh aws setup]{kind="options" from="cli:aws setup" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--region` |  | `region` |  | AWS region (default: the key's, or SES email's). |
 | `--bucket` |  | `bucket` |  | Bucket the key may use. |
+| `--create-bucket` |  | `flag` |  | Let AWS create the bucket too (private). |
 | `--email` |  | `flag` |  | Set up SES email instead of an API key. |
+| `--commands` |  | `flag` |  | Print AWS CLI commands instead of the link. |
+| `--template` |  | `flag` |  | Print the CloudFormation template behind the link, and nothing else. |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh aws authority`

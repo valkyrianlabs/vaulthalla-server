@@ -67,6 +67,25 @@ const shapes: { key: keyof RolesAnywhereValues; shape: RegExp; problem: string }
   },
 ]
 
+// The three ARNs in `text`: the SetupCode AWS shows, or any text that names each of them once. Null when one is missing
+// or there twice. Mirrors aws::withSetupCode (core/src/aws/RolesAnywhere.cpp).
+export const fromSetupCode = (text: string): RolesAnywhereValues | null => {
+  const found: Partial<RolesAnywhereValues> = {}
+  // A role's name may hold a comma, which also separates the ARNs: it ends where the next ARN starts.
+  const arns =
+    /arn:aws[a-z-]*:(?:rolesanywhere:[a-z0-9-]+:\d{12}:(trust-anchor|profile)\/[A-Za-z0-9-]+|iam::\d{12}:role\/(?:(?!,arn:)[\w+=,.@/-])+)/g
+  for (const [arn, kind] of text.matchAll(arns)) {
+    const key =
+      kind === 'trust-anchor' ? 'trust_anchor_arn'
+      : kind === 'profile' ? 'profile_arn'
+      : 'role_arn'
+    if (found[key] && found[key] !== arn) return null
+    found[key] = arn
+  }
+  const { trust_anchor_arn, profile_arn, role_arn } = found
+  return trust_anchor_arn && profile_arn && role_arn ? { trust_anchor_arn, profile_arn, role_arn } : null
+}
+
 // The server checks more (one account, one region); this catches an ARN pasted into the wrong field.
 export const rolesAnywhereProblems = (values: RolesAnywhereValues): Partial<RolesAnywhereValues> => {
   const out: Partial<RolesAnywhereValues> = {}

@@ -19,12 +19,7 @@ no access key is stored. `vh aws setup` prints the AWS commands that create the 
 [AWS With IAM Roles Anywhere](/vaults/aws-roles-anywhere).
 
 ```bash
-vh aws setup archive --region us-east-1 --bucket my-bucket
-vh api-key create archive \
-  --provider aws \
-  --trust-anchor <arn> \
-  --profile <arn> \
-  --role <arn>
+vh api-key create archive --provider aws
 ```
 
 Every other provider uses an access key and its secret. Cloudflare R2:
@@ -86,14 +81,17 @@ Supported provider values include `aws`, `cloudflare-r2`, `wasabi`, `backblaze-b
 `storj`, and `other`. A credential whose provider contradicts its endpoint (an AWS, Cloudflare R2 or Backblaze B2
 endpoint saved under another provider) is refused.
 
-An AWS key needs `--trust-anchor`, `--profile` and `--role`; the endpoint and region follow the trust anchor. Before the
-key is saved, Vaulthalla gets a session from AWS with it. Every other provider needs `--access`, `--secret` and
+In a terminal, an AWS key needs only `--provider aws`: the command asks for the region and bucket, prints a link that does
+the AWS side, and waits for the code AWS shows. Anywhere else, get the code from [`vh aws setup`](/cli/aws#vh-aws-setup)
+first and pass it as `--setup-code`, or pass `--trust-anchor`, `--profile` and `--role`. The endpoint and region follow the
+trust anchor. Before the key is saved, Vaulthalla gets a session from AWS with it. Every other provider needs `--access`, `--secret` and
 `--endpoint`. AWS accepts those too, but an access key does not expire, and a key created that way shows a warning.
 
 ::docs-table[vh api-key create]{kind="options" from="cli:api-key create" complete}
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--provider` |  | `provider` |  | yes | S3 provider (provider options: [aws \| cloudflare-r2 \| wasabi \| backblaze-b2 \| digitalocean \| minio \| ceph \| storj \| other ]). |
+| `--setup-code` |  | `code` |  | no | SetupCode AWS shows after `vh aws setup`, instead of the three ARNs. |
 | `--trust-anchor` |  | `arn` |  | no | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
 | `--profile` |  | `arn` |  | no | IAM Roles Anywhere profile ARN. |
 | `--role` |  | `arn` |  | no | ARN of the IAM role to use. |
@@ -119,6 +117,7 @@ The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and 
 ::docs-table[vh api-key update]{kind="options" from="cli:api-key update" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
+| `--setup-code` |  | `code` |  | SetupCode AWS shows after `vh aws setup`, instead of the three ARNs. |
 | `--trust-anchor` |  | `arn` |  | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
 | `--profile` |  | `arn` |  | IAM Roles Anywhere profile ARN. |
 | `--role` |  | `arn` |  | ARN of the IAM role to use. |

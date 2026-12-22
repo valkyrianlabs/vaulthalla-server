@@ -205,8 +205,9 @@
     scrollbar-width: thin;
 }
 
-/* Native checkbox styling (components/ui/Choice.tsx): the check glyphs are data URLs, which can't live in class names. */
-@layer components {
+/* Native checkbox styling (components/ui/Choice.tsx): the check glyphs are data URLs, which can't live in class names.
+   In the utilities layer: from an earlier one, the unticked box's own bg-black/30 would win. */
+@layer utilities {
     .check-control:checked,
     .check-control:indeterminate {
         border-color: var(--accent);

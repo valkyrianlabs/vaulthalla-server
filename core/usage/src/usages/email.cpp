@@ -56,8 +56,8 @@ std::shared_ptr<CommandUsage> providerSesSet(const std::weak_ptr<CommandUsage>& 
         Flag::Alias("yes", "Replace already stored credentials without asking", "yes")
     };
     cmd->examples = {
-        {"vh email provider ses set --trust-anchor <arn> --profile <arn> --role <arn> --region us-east-1",
-         "Sign in with IAM Roles Anywhere, with the ARNs from vh aws setup --email."},
+        {"vh email provider ses set --setup-code <code> --region us-east-1",
+         "Sign in with IAM Roles Anywhere, with the code from vh aws setup --email."},
         {"vh email provider ses set", "Ask which way SES signs in, then for its values."},
         {"vh email provider ses set --access", "Prompt for and store only the SES access key ID."},
         {"vh email provider ses set --secret", "Prompt for and store only the SES secret access key."}

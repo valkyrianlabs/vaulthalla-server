@@ -188,6 +188,14 @@ std::string trustAnchorCommands(const Status& status) {
     return out;
 }
 
+void to_json(nlohmann::json& j, const Setup& s) {
+    j = {{"subject", s.subject},
+         {"region", s.region},
+         {"console_url", s.console_url.empty() ? nlohmann::json(nullptr) : nlohmann::json(s.console_url)},
+         {"commands", s.commands},
+         {"existing", s.existing}};
+}
+
 Setup setup(const Actor& actor, const SetupRequest& req) {
     requireSetup(actor);
     Setup out;
@@ -230,6 +238,7 @@ Setup setup(const Actor& actor, const SetupRequest& req) {
         if (out.region.empty()) out.region = "us-east-1";
     }
     if (req.bucket) in.bucket = req.bucket;
+    in.create_bucket = req.create_bucket;
     in.certificate_pem = authority::ensure(clockNow()).certificate_pem;
     in.subject = out.subject;
     in.region = out.region;
@@ -237,6 +246,8 @@ Setup setup(const Actor& actor, const SetupRequest& req) {
         if (use.config.sessionRegion() == out.region) in.trust_anchor_arn = use.config.trust_anchor_arn;
     try {
         out.commands = aws::setup::commands(in);
+        out.console_url = aws::setup::consoleUrl(in);
+        out.finish = aws::setup::finishCommand(in);
     } catch (const std::invalid_argument& e) {
         throw Invalid(e.what());
     }

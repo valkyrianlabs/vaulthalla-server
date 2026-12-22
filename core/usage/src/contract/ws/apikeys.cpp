@@ -98,17 +98,22 @@ std::vector<WsCommandUsage> apiKeyCommands() {
 
     out.push_back({
         .command = "aws.setup",
-        .description = "The AWS CLI commands that prepare IAM Roles Anywhere for an API key (existing or still to be "
-                       "created) or, for a super admin, for SES email. The server runs none of them, and creates its "
-                       "certificate authority when it has none.",
+        .description = "How to prepare IAM Roles Anywhere in AWS for an API key (existing or still to be created) or, for a "
+                       "super admin, for SES email: a link that opens the AWS console with everything filled in, and the "
+                       "same as AWS CLI commands. The server runs neither, and creates its certificate authority when it "
+                       "has none.",
         .payload = {str("name").opt().nullable().gen(gen::freshName("key_"))
                         .desc("The API key's name. Exactly one of name, id and email."),
                     uinteger("id").opt().nullable().desc("An existing API key's id."),
                     boolean("email").opt().desc("SES email instead of a key."),
                     str("region").opt().nullable(),
-                    str("bucket").opt().nullable().desc("Limits the S3 permissions; otherwise a placeholder.")},
+                    str("bucket").opt().nullable().desc("Limits the S3 permissions; otherwise a placeholder."),
+                    boolean("create_bucket").opt().desc("The setup creates the bucket too.")},
         .response = {str("subject").desc("The certificate common name the AWS role's trust policy pins."),
                      str("region"),
+                     str("console_url").nullable().desc("Opens the AWS console on the filled-in setup. When it is done, "
+                                                        "AWS shows a SetupCode holding the three ARNs. Null in a "
+                                                        "partition without it."),
                      str("commands").desc("Shell text."),
                      boolean("existing").desc("The key exists already: the setup converts it.")},
         .refusal_codes = opsRefusals(),
