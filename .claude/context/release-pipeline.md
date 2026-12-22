@@ -84,10 +84,17 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 - `release.yml` (tag `v*`, or `workflow_dispatch` with `ref` + `publish: dry-run|publish`):
   `release-check` (`vlr check --release --tag`, `vlr version check`) → `contracts-verify`, `web-verify` (typecheck/lint/colors
   only, no build), `docs-validate` → `release-artifacts` (`vlr prepare --record release/meta/prepare.json`, `build-deb`
-  (its pre_build is the release's only web build), `pnpm --dir web budgets`, `check_build_flags.py release/build-deb.log`, `checksums`, `validate-artifacts`; uploads `release/`) → `sign` → `publish-debian` → `github-release` →
+  (its pre_build is the release's only web build), `pnpm --dir web budgets`, `check_build_flags.py release/build-deb.log`, `checksums`, `validate-artifacts`; passes on `release/`) → `sign` → `publish-debian` → `github-release` →
   `finalize`; `docs-publish` needs only `docs-validate` + `publish-debian`.
-  - Every downstream job re-runs `vlr prepare` (deterministic: dates come from the release commit) and downloads the
+  - Every downstream job re-runs `vlr prepare` (deterministic: dates come from the release commit) and fetches the
     artifact; `finalize` passes `--record` so it persists exactly what was built and published.
+  - Files pass between jobs as Actions cache entries of the run (`actions/cache/save` / `restore`, pinned by commit;
+    since 2026-12-22), never as workflow artifacts: GitHub refuses artifact uploads while the organization's account is
+    locked for billing. Keys: `release-assets-`, `release-signature-`, `release-macos-` + `<run id>-<attempt>`; a job
+    restores by its own attempt, then by the run (so "Re-run failed jobs" finds the earlier attempt's files), and fails
+    on a miss. The path string must be identical in the saving and the restoring job (`release/`,
+    `release/SHA256SUMS.minisig`, `pkg/`). Entries are evicted after 7 days without use. An entry lives in the scope of
+    the run's ref (the tag), which only this workflow runs on. `macos.yml` passes its rehearsal package the same way.
   - `publish-debian`: environment `Production`, concurrency `valkyrianlabs-apt-publish` (shared with every Valkyrian Labs publisher; queued, never cancelled),
     `vlr publish-deb --require-enabled` (idempotent: identical bytes skipped, different bytes refused, the APT index
     is verified by sha256). Credentials are step-scoped: `RELEASE_PUBLISH_MODE`, `NEXUS_APT_REPO` (falls back to the
@@ -111,7 +118,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
     gone after the step, but the runner's host is shared with the organization's other CI jobs. It runs
     vl-release from a checkout pinned to the v0.8.0 commit (`.vl-release`, inside the work tree) with the image's
     `/usr/bin/python3` + `python3-cryptography`, and uploads
-    `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). Every publishing job needs `sign`:
+    `SHA256SUMS.minisig` as the run's `release-signature-` cache entry. Every publishing job needs `sign`:
     `publish-debian` and `macos-publish-pkg` run only after it succeeded (a skipped `sign` is accepted only when
     `release-check` reports no `[signing]`), and `github-release` (success or skipped) downloads the signature into
     `release/` when signing is on, where `vlr github-release` refuses to publish unless it verifies with a key pinned
@@ -148,7 +155,8 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 
 ### Re-run rules
 
-- A failed `publish-debian`/`github-release`/`finalize`/`docs-publish`: **Re-run failed jobs**. The artifact is
+- A failed `publish-debian`/`github-release`/`finalize`/`docs-publish`: **Re-run failed jobs**, within 7 days (the
+  run's cache entries are evicted after that). The artifact is
   reused, `publish-deb` and `github-release` skip what is already live with identical bytes.
 - Never "Re-run all jobs" after `publish-debian` uploaded: a rebuild may produce different bytes, which publication
   refuses by design (exit 3). Cut a new patch version instead.
