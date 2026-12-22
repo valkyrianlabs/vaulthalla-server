@@ -105,9 +105,12 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   - `github-release` (`contents: write`): `vlr github-release` creates/updates the release with the assets.
   - `sign` (signed `SHA256SUMS`, vl-release >= 0.8.0, `vlr help signing`): runs only when `release.toml` has
     `[signing]` (`release-check` output `signing`, from `vlr status --json` `channels.signing`), after
-    `release-artifacts`, on GitHub-hosted `ubuntu-24.04` in the environment `release` (deployable from `v*` tags only;
-    secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). It runs
-    vl-release from a checkout pinned to the v0.8.0 commit with `/usr/bin/python3` + `python3-cryptography`, and uploads
+    `release-artifacts`, on the VPS runner in the CI container (since 2026-12-22; before, a GitHub-hosted runner, which
+    GitHub's billing lock stopped) in the environment `release` (deployable from `v*` tags only;
+    secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). The container is
+    gone after the step, but the runner's host is shared with the organization's other CI jobs. It runs
+    vl-release from a checkout pinned to the v0.8.0 commit (`.vl-release`, inside the work tree) with the image's
+    `/usr/bin/python3` + `python3-cryptography`, and uploads
     `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). Every publishing job needs `sign`:
     `publish-debian` and `macos-publish-pkg` run only after it succeeded (a skipped `sign` is accepted only when
     `release-check` reports no `[signing]`), and `github-release` (success or skipped) downloads the signature into
