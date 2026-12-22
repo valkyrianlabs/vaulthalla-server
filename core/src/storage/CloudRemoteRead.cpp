@@ -252,7 +252,8 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     } catch (...) {
         promise.set_exception(std::current_exception());
         std::scoped_lock lock(hydrateMutex_);
-        hydrateFailures_[failureKey] = HydrateFailure{std::chrono::steady_clock::now(), std::current_exception()};
+        hydrateFailures_[failureKey] = HydrateFailure{std::chrono::steady_clock::now(), std::current_exception(),
+                                                       objectKeyOf(*f)};
     }
     {
         std::scoped_lock lock(hydrateMutex_);

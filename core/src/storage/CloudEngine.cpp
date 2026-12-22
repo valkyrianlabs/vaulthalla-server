@@ -942,6 +942,12 @@ std::optional<ContentArchived> CloudEngine::firstArchived(const std::vector<std:
 
 void CloudEngine::noteArchiveState(const std::string& objectKey, const s3::archive::Status& status) const {
     if (!vault) return;
+    {
+        // A read refused a moment ago is remembered for a while (hydrate): not past news about the object.
+        const auto key = stripLeadingSlash(objectKey);
+        std::scoped_lock lock(hydrateMutex_);
+        std::erase_if(hydrateFailures_, [&](const auto& item) { return stripLeadingSlash(item.second.object_key) == key; });
+    }
     try {
         db::query::sync::RemoteObjectIndex::setRestoreStatus(vault->id, stripLeadingSlash(objectKey).string(),
                                                              s3::archive::indexValue(status));

@@ -369,6 +369,7 @@ namespace vh::storage {
         struct HydrateFailure {
             std::chrono::steady_clock::time_point at;
             std::exception_ptr error;
+            std::string object_key;   // noteArchiveState forgets it when the object's restore state is learned
         };
         mutable std::unordered_map<std::string, HydrateFailure> hydrateFailures_;
         // markRemoteIndexRebuilt: the index holds a full LIST the manifest doesn't have yet.

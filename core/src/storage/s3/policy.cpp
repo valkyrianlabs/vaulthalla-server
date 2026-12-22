@@ -71,11 +71,14 @@ void Controller::enforceRequestPolicy(const RequestOp op, std::string_view key, 
     while (key.starts_with('/')) key.remove_prefix(1);
     // Vaulthalla's own objects (manifests, segments, key envelopes, probes) are read back to open the vault: in an
     // archive class it could not be opened. They never carry a storage class, whatever the vault's layout and tier.
-    if (options && key.starts_with(".vaulthalla/"))
+    // A copy writes its second key.
+    auto written = op == RequestOp::Copy ? secondKey : key;
+    while (written.starts_with('/')) written.remove_prefix(1);
+    if (options && written.starts_with(".vaulthalla/"))
         for (const auto& [name, value] : options->system_headers)
             if (policy_detail::lowered(name) == "x-amz-storage-class")
                 throw BookkeepingClassRefused(fmt::format("{} is one of the vault's own objects and never takes a "
-                                                          "storage class ({})", key, value));
+                                                          "storage class ({})", written, value));
     if (!opaqueLayout()) return;
     namespace keys = vl::vaultfmt::keys;
 

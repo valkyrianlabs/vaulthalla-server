@@ -408,11 +408,12 @@ money. Vaulthalla never requests a restore by itself. Until then:
 | `vh fs get` | Fails and names the storage class. |
 | Mounted vault | Opening or copying the file fails with "No data available" (`ENODATA`). |
 | S3 gateway | `403 InvalidObjectState`, as AWS answers. |
-| AI agents | The file is reported as unavailable, with the reason. |
+| AI agents | `fs_read` and the other file tools answer that the content is unavailable, without naming the storage class. |
 | Sync | The download is skipped and counted; the rest of the pass goes on. Uploads and deletes work as usual. |
 | Sync conflicts | Keeping the local version works. Keeping or comparing the remote one needs a restore. |
 | Key rotation | The file keeps its old key version, and the vault keeps that key, until the file is restored. |
 | Snapshots, copies to another server | The file is skipped or reported as unavailable; nothing is stored for it. |
+| Moving a vault off its bucket (`vh vault remote detach`) | It stops at the first archived file: restore everything first. |
 
 ### Restoring Archived Files
 

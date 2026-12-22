@@ -198,8 +198,8 @@ When a prior index exists, reconcile prints a rough estimate of one LIST request
 
 Files whose only copy is in an archive storage class (AWS `GLACIER` or `DEEP_ARCHIVE`) are listed but not downloaded.
 Sync and dry-run output count them as skipped, and the rest of the pass goes on. Request a restore with
-[`vh fs restore`](/cli/fs#vh-fs-restore); the first pass after the provider has finished downloads the file if the
-vault's strategy wants it here. See [Archive tiers](/vaults/s3-r2-vaults#archive-tiers).
+[`vh fs restore`](/cli/fs#vh-fs-restore). Once the provider has finished, a file is fetched when someone reads it; one
+that this server has never downloaded also comes with the next pass if the vault's strategy wants it here. See [Archive tiers](/vaults/s3-r2-vaults#archive-tiers).
 
 ## Budget Stalls
 

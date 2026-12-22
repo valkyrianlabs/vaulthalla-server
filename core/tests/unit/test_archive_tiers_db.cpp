@@ -84,7 +84,10 @@ TEST_F(ArchiveTiersTest, OnlyFileContentTakesTheTierOnAPathVault) {
         unsigned content = 0;
         for (const auto& key : f.bucket->keys()) {
             if (key.starts_with(".vaulthalla/")) EXPECT_EQ(classOf(f.bucket, key), std::nullopt) << key;
-            else EXPECT_EQ(classOf(f.bucket, key), wire) << key, ++content;
+            else {
+                EXPECT_EQ(classOf(f.bucket, key), wire) << key;
+                ++content;
+            }
         }
         EXPECT_EQ(content, 2u);
         EXPECT_TRUE(f.bucket->current(".vaulthalla/index-v1.json"));
@@ -140,8 +143,12 @@ TEST_F(ArchiveTiersTest, OnlyFileContentTakesTheTierOnAnOpaqueVault) {
     for (const auto& key : v.bucket->keys())
         for (const auto& version : v.bucket->history(key)) {
             if (version.delete_marker) continue;
-            if (key.starts_with("o/")) EXPECT_EQ(version.storage_class, "DEEP_ARCHIVE") << key, ++content;
-            else EXPECT_EQ(version.storage_class, std::nullopt) << key;
+            if (key.starts_with("o/")) {
+                EXPECT_EQ(version.storage_class, "DEEP_ARCHIVE") << key;
+                ++content;
+            } else {
+                EXPECT_EQ(version.storage_class, std::nullopt) << key;
+            }
             if (key.starts_with(".vaulthalla/seg/")) ++segments;
         }
     EXPECT_GE(content, 2u);
@@ -168,10 +175,9 @@ TEST_F(ArchiveTiersTest, AnArchivedFileIsRefusedUntilItsRestoreHasFinished) {
     const auto sent = restore(f, "/tapes/one.mkv", true);
     EXPECT_EQ(sent.requested, 1u);
     EXPECT_NE(readError(f, "/tapes/one.mkv").find("its restore has not finished yet"), std::string::npos);
-    EXPECT_EQ(transfers(runPass(f)), 0u) << "still not readable";
 
     f.bucket->finishRestore("tapes/one.mkv");
-    EXPECT_EQ(transfers(runPass(f)), 1u) << "the pass after the restore downloads it";
+    EXPECT_EQ(restore(f, "/tapes/one.mkv", false).restored.files, 1u);
     EXPECT_EQ(readVia(f, "/tapes/one.mkv"), "content of /tapes/one.mkv");
 }
 
