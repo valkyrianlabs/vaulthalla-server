@@ -341,56 +341,67 @@ CopyResult Controller::copyObjectVersion(const std::string& sourceKey, const std
     resetLastPutOutcome();
     enforceRequestPolicy(RequestOp::Copy, sourceKey, &options, destKey);
     version_detail::requireVersionId(sourceVersionId, sourceKey);
+    // Copying a version onto its key is how a provider version is restored.
+    const vh::recovery::usage::ScopedRequestTag tag(vh::recovery::usage::RequestTag::VersionRestore);
+    return copyObject(sourceKey, sourceVersionId, destKey, sourceSize, options, ifSourceMatchEtag);
+}
+
+CopyResult Controller::rewriteObject(const std::string& key, const uint64_t size, const RequestOptions& options,
+                                     const std::string& ifMatchEtag) const {
+    resetLastPutOutcome();
+    enforceRequestPolicy(RequestOp::Copy, key, &options, key);
+    if (ifMatchEtag.empty()) throw std::invalid_argument("rewriting an object needs its ETag: " + key);
+    return copyObject(key, std::nullopt, key, size, options, ifMatchEtag);
+}
+
+CopyResult Controller::copyObject(const std::string& sourceKey, const std::optional<std::string>& sourceVersionId,
+                                  const std::string& destKey, const uint64_t sourceSize, const RequestOptions& options,
+                                  const std::optional<std::string>& ifSourceMatchEtag) const {
     if (sourceKey.empty() || destKey.empty()) throw std::invalid_argument("S3 copy needs a source and a destination key");
+    const auto source = sourceVersionId ? sourceKey + "@" + *sourceVersionId : sourceKey;
     if (sourceSize > MAX_SINGLE_COPY_BYTES)
-        throw ObjectTooLargeForCopy(fmt::format(
-            "S3 version {}@{} is {} bytes; a single CopyObject copies at most {} bytes", sourceKey, sourceVersionId,
-            sourceSize, MAX_SINGLE_COPY_BYTES));
+        throw ObjectTooLargeForCopy(fmt::format("S3 object {} is {} bytes; a single CopyObject copies at most {} bytes",
+                                                source, sourceSize, MAX_SINGLE_COPY_BYTES));
 
     std::map<std::string, std::string> headers;
     applyRequestOptions(headers, options, false);   // storage class etc.; never replacement metadata (COPY keeps it)
     headers["x-amz-copy-source"] = "/" + bucket_ + "/" + vl::sigv4::uriEncode(sourceKey, false) +
-                                   "?versionId=" + vl::sigv4::uriEncode(sourceVersionId, true);
+                                   (sourceVersionId ? "?versionId=" + vl::sigv4::uriEncode(*sourceVersionId, true)
+                                                    : std::string{});
     headers["x-amz-metadata-directive"] = "COPY";
     if (ifSourceMatchEtag) headers["x-amz-copy-source-if-match"] = *ifSourceMatchEtag;
 
-    {
-        // Copying a version onto its key is how a provider version is restored.
-        const vh::recovery::usage::ScopedRequestTag tag(vh::recovery::usage::RequestTag::VersionRestore);
-        recordRequest(RequestKind::Copy);
-    }
+    recordRequest(RequestKind::Copy);
     const auto response = version_detail::send(signObjectRequest("PUT", destKey, {}, headers, vl::sigv4::sha256Hex("")),
                                                 version_detail::kCopyTimeout);
 
     const auto error = version_detail::parseErrorBody(response.body);
     if (response.transport_ok && response.status == 404)
-        throw ObjectNotFound(fmt::format("S3 copy source {}@{} not found ({})", sourceKey, sourceVersionId,
+        throw ObjectNotFound(fmt::format("S3 copy source {} not found ({})", source,
                                          error.code.empty() ? "404" : error.code));
     if (response.transport_ok && response.status == 412)
-        throw ConditionalRequestFailed(fmt::format("S3 copy source {}@{} no longer matches {}", sourceKey,
-                                                   sourceVersionId, ifSourceMatchEtag.value_or("")));
+        throw ConditionalRequestFailed(fmt::format("S3 copy source {} no longer matches {}", source,
+                                                   ifSourceMatchEtag.value_or("")));
     if (response.transport_ok)
         if (const auto archived = archive::archivedClassOf(response.status, response.body))
-            throw archive::refused(*archived, sourceKey + "@" + sourceVersionId);
+            throw archive::refused(*archived, source);
     if (!response.ok() || response.truncated)
-        throw std::runtime_error(fmt::format("S3 copy {}@{} → {} failed ({})", sourceKey, sourceVersionId, destKey,
+        throw std::runtime_error(fmt::format("S3 copy {} → {} failed ({})", source, destKey,
                                              version_detail::describe(response)));
     // A copy can fail after S3 has answered 200: the error is then the body.
     if (!error.code.empty())
-        throw std::runtime_error(fmt::format("S3 copy {}@{} → {} failed after HTTP 200 ({}): {}", sourceKey,
-                                             sourceVersionId, destKey, error.code, error.message));
+        throw std::runtime_error(fmt::format("S3 copy {} → {} failed after HTTP 200 ({}): {}", source, destKey,
+                                             error.code, error.message));
 
     pugi::xml_document doc;
     const auto result = doc.load_string(response.body.c_str()) ? doc.child("CopyObjectResult") : pugi::xml_node{};
-    if (!result)
-        throw std::runtime_error(fmt::format("S3 copy {}@{} → {} returned no CopyObjectResult", sourceKey,
-                                             sourceVersionId, destKey));
+    if (!result) throw std::runtime_error(fmt::format("S3 copy {} → {} returned no CopyObjectResult", source, destKey));
 
     CopyResult out;
     out.etag = result.child_value("ETag");
     out.version_id = response.header("x-amz-version-id");
     version_detail::lastPut = {.etag = out.etag, .version_id = out.version_id};
-    log::Registry::cloud()->debug("[S3Provider] copied {}@{} → {} (version {})", sourceKey, sourceVersionId, destKey,
+    log::Registry::cloud()->debug("[S3Provider] copied {} → {} (version {})", source, destKey,
                                   out.version_id.value_or("-"));
     return out;
 }

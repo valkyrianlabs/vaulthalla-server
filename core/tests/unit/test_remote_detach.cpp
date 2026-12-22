@@ -18,6 +18,8 @@
 #include "audit/Trail.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "db/Transactions.hpp"
+#include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
@@ -252,6 +254,8 @@ TEST_F(RemoteDetachTest, RemoteDetachTurnsAnS3VaultIntoALocalVaultInPlace) {
         write(lv, "/empty.txt", "");
     });
     const auto uid = *engineOf(v)->vault->uid;
+    const auto docs = db::query::fs::Directory::getDirectoryIdByPath(v.id, "/docs");
+    ASSERT_TRUE(docs && db::query::fs::DirectoryTier::set(*docs, "standard_ia"));
     db::Transactions::exec("RemoteDetachTest::gateway", [&](pqxx::work& txn) {
         txn.exec("INSERT INTO s3_gateway_bucket (vault_id, bucket_name, mode) VALUES ($1, $2, 'remote_cache') "
                  "ON CONFLICT (vault_id) DO UPDATE SET mode = 'remote_cache'",
@@ -288,6 +292,7 @@ TEST_F(RemoteDetachTest, RemoteDetachTurnsAnS3VaultIntoALocalVaultInPlace) {
     EXPECT_TRUE(std::filesystem::exists(backingOf(v, "/docs/b.txt")));
 
     EXPECT_EQ(count("SELECT count(*) FROM s3 WHERE vault_id = $1", v.id), 0u);
+    EXPECT_TRUE(db::query::fs::DirectoryTier::list(v.id).empty()) << "a bucket attached later starts without tiers";
     EXPECT_EQ(count("SELECT count(*) FROM rsync r JOIN sync s ON s.id = r.sync_id WHERE s.vault_id = $1", v.id), 0u);
     EXPECT_EQ(count("SELECT count(*) FROM fsync f JOIN sync s ON s.id = f.sync_id WHERE s.vault_id = $1", v.id), 1u);
     EXPECT_EQ(count("SELECT count(*) FROM remote_object_index WHERE vault_id = $1", v.id), 0u);

@@ -839,20 +839,35 @@ public:
             throw storage::s3::ConditionalRequestFailed("S3 copy source no longer matches " + *ifSourceMatchEtag);
         if (src->archived()) throw storage::s3::archive::refused(*src->storage_class, sourceKey);
         const auto storageClass = storageClassOf(options);
+        const bool named = std::ranges::any_of(options.system_headers, [](const auto& h) {
+            return h.first == "x-amz-storage-class";   // STANDARD too, which storageClassOf gives as none
+        });
         const auto* latest = latestLocked(destKey);
-        if (sourceKey == destKey && latest == src && (!storageClass || storageClass == src->storage_class))
+        if (sourceKey == destKey && latest == src && (!named || storageClass == src->storage_class))
             throw std::runtime_error("S3 copy failed (HTTP 400 InvalidRequest): copying an object to itself without "
                                      "changing its metadata, storage class or encryption");
         Version v;
         v.body = src->body;
         v.etag = src->etag;
         v.meta = src->meta;
-        v.storage_class = storageClass ? storageClass : src->storage_class;
+        v.storage_class = named ? storageClass : src->storage_class;
         v.reported_size = src->reported_size;
         const auto& written = writeLocked(destKey, std::move(v));
         storage::s3::CopyResult result{.etag = written.etag, .version_id = outcomeIdLocked(written)};
         recordPutOutcomeForTesting({.etag = result.etag, .version_id = result.version_id});
         return result;
+    }
+
+    storage::s3::CopyResult rewriteObject(const std::string& key, const uint64_t size, const RequestOptions& options,
+                                          const std::string& ifMatchEtag) const override {
+        std::string current;
+        {
+            std::scoped_lock lock(mutex_);
+            const auto* latest = latestLocked(key);
+            if (!latest || latest->delete_marker) throw storage::s3::ObjectNotFound("NoSuchKey " + key);
+            current = latest->version_id;
+        }
+        return copyObjectVersion(key, current, key, size, options, ifMatchEtag);
     }
 
     void setObjectContentHash(const std::filesystem::path& key, const std::string& hash,

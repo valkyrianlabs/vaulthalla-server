@@ -24,6 +24,7 @@
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "ops/FsRestore.hpp"
+#include "ops/FsTier.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "runtime/Deps.hpp"
@@ -671,6 +672,121 @@ CommandResult handleRestore(const CommandCall& call) {
     }
 }
 
+namespace tier_ops = ::vh::ops::fs::tier;
+
+std::string tierLabel(const std::optional<storage::s3::provider::StorageTier>& tier) {
+    return tier ? tier->id + " (" + tier->display_name + ")" : std::string("the provider's default");
+}
+
+std::string tierText(const tier_ops::View& v) {
+    const auto path = v.path.string();
+    std::string out = path + ":\n";
+    if (v.problem) out += "  " + *v.problem + "\n";
+    else
+        out += "  storage tier:  " + tierLabel(v.tier) + "\n  set on:        " +
+               (!v.from ? std::string("the vault") : *v.from == v.path ? std::string("this directory") : v.from->string()) +
+               "\n";
+    if (!v.folder) {
+        out += "  stored in:     " + v.object_class.value_or("nothing uploaded yet") + "\n";
+        if (v.differs)
+            out += "The file was stored before that tier applied to it, and keeps its storage class until its contents "
+                   "are written again or vh fs tier apply rewrites it.\n";
+    }
+    if (!v.below.empty()) {
+        out += "  directories below with their own tier:\n";
+        for (const auto& b : v.below) out += "    " + b.path.string() + ": " + b.tier + "\n";
+    }
+    if (v.tier)
+        if (const auto lines = storage::s3::provider::tierConditions(*v.tier); !lines.empty()) {
+            out += "About " + v.tier->id + ":\n";
+            for (const auto& line : lines) out += "  " + line + "\n";
+        }
+    return out;
+}
+
+std::string applyText(const tier_ops::ApplyReport& r, const std::string& path, const bool sent,
+                      const std::vector<storage::s3::provider::StorageTier>& tiers) {
+    std::string out = path + ":\n";
+    if (!r.files) return out + "  no files\nNothing to rewrite.\n";
+    if (r.matching) out += "  already in their tier:         " + files(r.matching) + "\n";
+    if (r.not_uploaded) out += "  not uploaded yet:              " + files(r.not_uploaded) + "\n";
+    if (r.archived.files)
+        out += "  archived, skipped:             " + groupText(r.archived) + ", restore them first (vh fs restore)\n";
+    if (r.too_large.files)
+        out += "  too large to copy, skipped:    " + groupText(r.too_large) + "; upload them again instead\n";
+
+    const auto wanted = r.toRewrite();
+    if (!sent) {
+        for (const auto& [cls, group] : r.rewrite) out += "  to rewrite as " + cls + ": " + groupText(group) + "\n";
+        if (!wanted.files) return out + "Nothing to rewrite.\n";
+        const auto batch = std::min<uint64_t>(wanted.files, tier_ops::kMaxRewritesPerCall);
+        out += "This would send " + std::to_string(batch) + " copy request" + (batch == 1 ? "" : "s") + " now" +
+               (batch < wanted.files ? " (run it again for the rest)" : "") + "; the provider bills them.\n";
+        for (const auto& [cls, early] : r.early)
+            out += "Early deletion: " + groupText(early.group) + " are in " + cls + ", which is billed for at least " +
+                   std::to_string(early.days) + " days. Rewriting one sooner than that is billed for the rest.\n";
+        if (r.keeps_versions)
+            out += "The bucket keeps object versions: the replaced objects stay in it, and are billed, until they are "
+                   "deleted.\n";
+        for (const auto& tier : tiers)
+            if (tier.wire_class && r.rewrite.contains(*tier.wire_class))
+                if (const auto lines = storage::s3::provider::tierConditions(tier); !lines.empty()) {
+                    out += "About " + tier.id + ":\n";
+                    for (const auto& line : lines) out += "  " + line + "\n";
+                }
+        return out + "Nothing was rewritten. Add --yes to do it.\n";
+    }
+
+    if (r.rewritten.files) out += "  rewritten now:                 " + groupText(r.rewritten) + "\n";
+    if (r.failed) out += "  failed:                        " + files(r.failed) + "\n";
+    for (const auto& line : r.failures) out += "    " + line + "\n";
+    if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
+    if (r.left) out += files(r.left) + " still to rewrite: run the same command again.\n";
+    if (!wanted.files) out += "Nothing to rewrite.\n";
+    return out;
+}
+
+CommandResult handleTier(const CommandCall& call) {
+    if (call.positionals.empty()) return usage(call.constructFullArgs());
+    const auto [sub, subcall] = descend(call);
+    std::string verb;
+    for (const auto* v : {"set", "clear", "show", "apply"})
+        if (isCommandMatch({"fs", "tier", v}, sub)) verb = v;
+    if (verb.empty()) return invalid(call.constructFullArgs(), "Unknown fs tier subcommand: '" + std::string(sub) + "'");
+
+    const auto prefix = "fs tier " + verb;
+    const auto usage = resolveUsage({"fs", "tier", verb});
+    if (subcall.positionals.size() != usage->positionals.size())
+        return fail(tx::exitcode::kUsage, prefix, "usage: vh " + prefix + " <vault> <path>" +
+                                                      (verb == "set" ? " <tier>" : verb == "apply" ? " [--yes]" : ""));
+    std::string error;
+    const auto ref = vaultFor(subcall, usage, prefix, error);
+    if (!ref) return {tx::exitcode::kNoInput, "", error};
+    if (!share::Scope::contains("/", subcall.positionals.at(1)))
+        return fail(tx::exitcode::kUsage, prefix, "the path escapes the vault");
+    const auto path = share::Scope::normalizeVaultPath(subcall.positionals.at(1));
+    const auto vaultId = ref->vault->id;
+    try {
+        if (verb == "show") return {0, tierText(tier_ops::show(subcall.user, vaultId, path)), ""};
+        const std::string scope = "New files take it; files already stored keep their storage class (vh fs tier apply "
+                                  "rewrites them).\n";
+        if (verb == "set")
+            return {0, tierText(tier_ops::set(subcall.user, vaultId, path, subcall.positionals.at(2))) + scope, ""};
+        if (verb == "clear") return {0, tierText(tier_ops::clear(subcall.user, vaultId, path)) + scope, ""};
+
+        const bool send = hasFlag(subcall, "yes");
+        const auto report = tier_ops::apply(subcall.user, vaultId, path, send);
+        const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ref->engine);
+        const auto text = applyText(report, path, send, cloud ? cloud->s3ProviderProfile()->storageTiers()
+                                                              : std::vector<storage::s3::provider::StorageTier>{});
+        return report.stopped || report.failed ? CommandResult{1, "", text} : CommandResult{0, text, ""};
+    } catch (const ::vh::ops::Conflict& e) {
+        return fail(1, prefix, e.what());   // the bucket is out of reach or a pass is running, not "already exists"
+    } catch (...) {
+        return opsFailure(prefix);
+    }
+}
+
 CommandResult handleFs(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
@@ -681,6 +797,7 @@ CommandResult handleFs(const CommandCall& call) {
     if (isCommandMatch({"fs", "mkdir"}, sub)) return handleMkdir(subcall);
     if (isCommandMatch({"fs", "mv"}, sub)) return handleMv(subcall);
     if (isCommandMatch({"fs", "restore"}, sub)) return handleRestore(subcall);
+    if (isCommandMatch({"fs", "tier"}, sub)) return handleTier(subcall);
     return invalid(call.constructFullArgs(), "Unknown fs subcommand: '" + std::string(sub) + "'");
 }
 

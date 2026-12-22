@@ -5,6 +5,7 @@
 #include "storage/CloudEngine.hpp"
 
 #include "fs/model/File.hpp"
+#include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -50,6 +51,20 @@ s3::CopyResult CloudEngine::copyObjectVersionAsOwnWrite(const std::string& sourc
     auto own = noteOwnWrite(destKey, false, objectSize, generation);
     auto result = s3Provider_->copyObjectVersion(sourceKey, versionId, destKey, objectSize, options,
                                                  sourceEtag.empty() ? std::nullopt : std::make_optional(sourceEtag));
+    own.done();
+    return result;
+}
+
+s3::CopyResult CloudEngine::rewriteForTier(const std::shared_ptr<vh::fs::model::File>& generation,
+                                           const uint64_t objectSize, const std::string& ifMatchEtag) const {
+    if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
+    remote_access::requireWrite(vault->id, "storage tier rewrite");
+    const auto key = objectKeyOf(*generation);
+    auto options = requestOptionsFor(s3::provider::RequestOperation::CopyObjectRewrite, key, generation->path);
+    // The provider's default has to be named here: a copy onto itself that asks for nothing new is refused.
+    options.system_headers.try_emplace("x-amz-storage-class", "STANDARD");
+    auto own = noteOwnWrite(key, false, objectSize, generation);
+    auto result = s3Provider_->rewriteObject(key, objectSize, options, ifMatchEtag);
     own.done();
     return result;
 }

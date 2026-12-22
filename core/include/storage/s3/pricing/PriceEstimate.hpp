@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vh::storage::s3::pricing {
 
@@ -29,7 +30,12 @@ struct PriceSubject {
     provider::ProfilePtr profile;
     std::shared_ptr<vh::vault::model::APIKey> key;
     std::optional<provider::StorageTier> tier;
+    // Other tiers its writes may go to (the vault's directories', CloudEngine::directoryTierChoices). A run that writes is
+    // priced as if all of it went to the dearest, and has no price when one of them has none: never too low.
+    std::vector<provider::StorageTier> write_tiers{};
 };
+
+[[nodiscard]] PriceSubject priceSubjectOf(const vh::storage::CloudEngine& engine);
 
 [[nodiscard]] PriceEstimateReport estimatePlannedS3Sync(
     const PriceSubject& subject,

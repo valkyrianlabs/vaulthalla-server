@@ -5,6 +5,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/mirror/Apply.hpp"
@@ -1192,6 +1193,7 @@ Result run(const uint32_t vaultId, const TreePage* page, const LogGroup* group, 
         return out;
     }
     for (auto& k : kept) k.committed();
+    vh::db::query::fs::DirectoryTier::changed();   // folders may have moved or gone
     afterCommit(r, done.effects);
     // The first copy is complete: the write gate's reason changes (mirror_first_copy no more) before this returns.
     if (page && done.result.copy_finished) vh::mirror::access::reload();

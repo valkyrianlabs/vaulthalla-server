@@ -201,11 +201,16 @@ bool archived(const std::optional<std::string>& storageClass) {
     return storage::s3::archive::isArchiveClass(storageClass);
 }
 
-// An archive tier's objects can't be read back until a paid restore.
-bool canReadBack(const storage::CloudEngine& engine) {
-    const auto tier = engine.resolvedStorageTier();
-    return !tier || tier->immediate_read;
+// The archive tier the vault, or one of its directories, writes in ("" for none): its objects can't be read back until a
+// paid restore.
+std::string archiveTierOf(const storage::CloudEngine& engine) {
+    if (const auto tier = engine.resolvedStorageTier(); tier && !tier->immediate_read) return tier->id;
+    for (const auto& tier : engine.directoryTierChoices())
+        if (!tier.immediate_read) return tier.id;
+    return {};
 }
+
+bool canReadBack(const storage::CloudEngine& engine) { return archiveTierOf(engine).empty(); }
 
 bool isR2(const storage::CloudEngine& engine) {
     const auto profile = engine.s3ProviderProfile();
@@ -913,8 +918,8 @@ void readBack(const Ctx& ctx, const Item& it) {
     if (!canReadBack(*ctx.engine))
         throw RunFailed(fmt::format("the bucket's ETags are not MD5s (SSE-KMS?), so every upload has to be read back, and "
                                     "objects in storage tier {} can't be read without a restore. Set a tier that is read "
-                                    "immediately (vh vault update --storage-tier), run the migration, then set the "
-                                    "archive tier again", ctx.engine->resolvedStorageTier()->id));
+                                    "immediately (vh vault update --storage-tier; vh fs tier for a directory), run the "
+                                    "migration, then set the archive tier again", archiveTierOf(*ctx.engine)));
     TempFile tmp(ctx.tmpDir);
     {
         ExclusiveWriter out(tmp.path());
@@ -1205,8 +1210,8 @@ void verifySample(const Ctx& ctx, const unsigned int minimum) {
         put.push_back(it);
     }
     if (!canReadBack(*ctx.engine)) {
-        log::Registry::cloud()->info("[LayoutMigration] Vault {}: {} object(s) verified by checksum only; the vault's "
-                                     "storage tier can't be read back", ctx.vaultId, put.size());
+        log::Registry::cloud()->info("[LayoutMigration] Vault {}: {} object(s) verified by checksum only; storage tier "
+                                     "{} can't be read back", ctx.vaultId, put.size(), archiveTierOf(*ctx.engine));
         return;
     }
     const auto n = sampleSize(put.size(), minimum);

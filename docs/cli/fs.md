@@ -23,6 +23,9 @@ vh fs mkdir <vault> <path> [--owner <user>]
 vh fs mv <vault> <from> <to> [--owner <user>]
 vh fs rm <vault> <path> [--recursive] [--owner <user>]
 vh fs restore <vault> <path> [--days <n>] [--tier standard|bulk] [--yes] [--owner <user>]
+vh fs tier set <vault> <path> <tier> [--owner <user>]
+vh fs tier clear|show <vault> <path> [--owner <user>]
+vh fs tier apply <vault> <path> [--yes] [--owner <user>]
 ```
 
 `vh` itself reads the local file (or standard input) for `put` and writes the local file for `get`; the daemon only
@@ -36,7 +39,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | Code | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`: a request failed or was refused. |
+| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`, `tier apply`: a request failed or was refused. |
 | `64` | Invalid arguments. |
 | `65` | A damaged or incomplete transfer. |
 | `66` | No such file (local or, where you can read, in the vault). |
@@ -61,6 +64,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `mv` | `<vault> <from> <to>` | `move, rename` | write | Move or rename a file, link or folder in a vault. |
 | `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (restorable from there), folders and links are removed. |
 | `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
+| `tier` |  |  |  | Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. |
 
 ## `vh fs ls`
 
@@ -158,3 +162,70 @@ permission; the bucket's credential needs `s3:RestoreObject`. See
 | `--days` |  | `n` |  | How many days the readable copy stays, 1 to 365 (default: 7). |
 | `--tier` |  | `standard\|bulk` |  | Retrieval speed: standard (default) or bulk (slower and cheaper). |
 | `--yes` |  | `flag` |  | Request the restore; without it the command only reports. |
+
+## `vh fs tier`
+
+::docs-table[vh fs tier]{#vh-fs-tier-commands kind="commands" from="cli:fs tier" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `set` | `<vault> <path> <tier>` |  | write | Store new files under a directory in this storage tier, and print what the tier costs. |
+| `clear` | `<vault> <path>` |  | write | Remove a directory's own storage tier: new files under it take the tier of the next directory up that has one, else the vault's. |
+| `show` | `<vault> <path>` |  | read | Show the storage tier new content at a path gets and where it is set (the directory itself, a directory above it, or the vault). |
+| `apply` | `<vault> <path>` |  | write | Rewrite the files already stored under a path to the storage tier each has now, with one copy inside the bucket per file. |
+
+What a directory's tier does, and what moving a file or attaching another bucket means for it, is in
+[Storage tiers by directory](/vaults/s3-r2-vaults#storage-tiers-by-directory).
+
+### `vh fs tier set`
+
+::usage[vh fs tier set <vault> <path> <tier> [--owner id|name]]
+
+Only a tier the vault's provider offers is accepted; the command prints its conditions, such as the minimum billing
+period. The path must be a directory; `/` stands for the whole vault. Needs the permission to edit the vault, like the
+vault's own tier.
+
+::docs-table[vh fs tier set]{kind="options" from="cli:fs tier set" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+### `vh fs tier clear`
+
+::usage[vh fs tier clear <vault> <path> [--owner id|name]]
+
+::docs-table[vh fs tier clear]{kind="options" from="cli:fs tier clear" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+### `vh fs tier show`
+
+::usage[vh fs tier show <vault> <path> [--owner id|name]]
+
+For a directory it also lists those below with a tier of their own. For a file it shows the storage class its object has
+now, and says when that isn't the one its tier asks for. It reads this server's records and sends no request.
+
+::docs-table[vh fs tier show]{kind="options" from="cli:fs tier show" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+### `vh fs tier apply`
+
+::usage[vh fs tier apply <vault> <path> [--owner id|name] [--yes]]
+
+Without `--yes` nothing is rewritten: the command shows how many files and bytes would be, and which of them are in a
+storage class with a minimum billing period, which the provider charges for in full when a file is replaced early. With
+`--yes` it needs the vault's sync trigger permission too, and sends one HEAD and one copy request for each file, within
+the vault's [request budgets](/cost-control/request-budgets) and [price budgets](/cost-control/price-budgets). The files
+aren't downloaded.
+
+One run rewrites up to 1,000 files, or as many as it gets to in five minutes, while the vault's sync waits. Run it again
+for the rest: a file that is done isn't copied twice, also after a run that was stopped. Skipped and counted are archived
+files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the provider can't copy in one request.
+
+::docs-table[vh fs tier apply]{kind="options" from="cli:fs tier apply" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--yes` |  | `flag` |  | Rewrite the objects; without it the command only reports. |

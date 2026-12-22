@@ -16,6 +16,8 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/encrypt.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
+#include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/recovery/Generation.hpp"
 #include "db/query/recovery/ObjectVersion.hpp"
@@ -344,6 +346,39 @@ TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {
         << "small vault: the sample reads back every object";
     EXPECT_EQ(seen->versions, 2u) << "x.bin's first version (its second is the local copy's) and y.txt's (its only copy)";
     EXPECT_EQ(seen->current_files, 1u);
+}
+
+// A directory on an archive tier: its objects are written in it and, unreadable until a restore, proven by checksum
+// only. Without MD5 ETags there is no such proof, and the migration says what to change.
+TEST_F(LayoutMigrationTest, LayoutMigrationWritesEachDirectorysTierAndNeverReadsAnArchiveBack) {
+    const auto archived = [] {
+        auto v = legacyVault();
+        v.engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::AWS));
+        v.engine->mkdir("/tapes", superUser);
+        write(v, "/tapes/a.mkv", "tape");
+        write(v, "/b.txt", "bravo");
+        (void)pass(v);
+        const auto tapes = db::query::fs::Directory::getDirectoryIdByPath(v.id(), "/tapes");
+        EXPECT_TRUE(tapes && db::query::fs::DirectoryTier::set(*tapes, "deep_archive"));
+        return v;
+    };
+    auto v = archived();
+    v.bucket->md5Etags = true;
+    const auto result = migrate(v);
+    ASSERT_EQ(result.state, lm::State::CutOver) << result.error.value_or("");
+    const auto classOf = [&](const std::string& path) {
+        return v.bucket->current(keys::contentKey(*row(v, path)->object_uid))->storage_class;
+    };
+    EXPECT_EQ(classOf("/tapes/a.mkv"), "DEEP_ARCHIVE");
+    EXPECT_EQ(classOf("/b.txt"), std::nullopt);
+
+    auto w = archived();
+    w.bucket->md5Etags = false;
+    const auto refused = migrate(w);
+    EXPECT_NE(refused.state, lm::State::CutOver);
+    ASSERT_TRUE(refused.error);
+    EXPECT_NE(refused.error->find("deep_archive"), std::string::npos) << *refused.error;
+    EXPECT_NE(refused.error->find("vh fs tier"), std::string::npos) << *refused.error;
 }
 
 // Non-MD5 ETags (SSE-KMS-like) are no proof: every PUT is read back and authenticated.

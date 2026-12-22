@@ -378,6 +378,9 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         // The vault becomes a local vault: its S3 binding, remote index, baselines and manifest position go.
         txn.exec("UPDATE vault SET type = 'local', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
         txn.exec("DELETE FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
+        // Tiers are the bucket's provider's: like the vault's own (s3.storage_tier_id), they go with it.
+        txn.exec("DELETE FROM directory_storage_tier t USING fs_entry e WHERE e.id = t.directory_id AND e.vault_id = $1",
+                 pqxx::params{vaultId});
 
         // rsync -> fsync, keeping the vault's interval and enabled flag (they live on the sync row).
         const auto sync = txn.exec("SELECT id FROM sync WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});

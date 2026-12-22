@@ -215,8 +215,7 @@ PriceReservation::PriceReservation(const storage::CloudEngine& engine, const syn
                                    const std::string& operation, const std::string& objectKey)
     : what_(operation + " " + objectKey) {
     if (!engine.vault) throw std::invalid_argument("price preflight needs a vault");
-    reserve(engine.vault->id, {engine.s3ProviderProfile(), engine.s3ApiKey(), engine.resolvedStorageTier()}, planned,
-            operation, objectKey);
+    reserve(engine.vault->id, storage::s3::pricing::priceSubjectOf(engine), planned, operation, objectKey);
 }
 
 PriceReservation::PriceReservation(const uint32_t vaultId, const storage::s3::pricing::PriceSubject& subject,

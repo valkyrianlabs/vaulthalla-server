@@ -378,7 +378,7 @@ nothing to choose. The numbers are AWS's published ones; check
 [its storage class page](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html) for changes.
 
 - **A change applies to files uploaded from then on.** Files already in the bucket keep the class they were uploaded
-  with.
+  with, until [`vh fs tier apply`](/cli/fs#vh-fs-tier-apply) rewrites them.
 - **Replacing, deleting or re-encrypting a file early costs money.** A file removed before its minimum duration is billed
   for the rest of it, and every new version starts a new one. The cold tiers suit files that are written once.
 - **Only file contents take the tier.** Everything Vaulthalla needs to open and sync the vault (its index or encrypted
@@ -387,6 +387,45 @@ nothing to choose. The numbers are AWS's published ones; check
 - **Don't add your own lifecycle rules that move the whole bucket to an archive class,** and don't turn on
   Intelligent-Tiering's archive access tiers for `.vaulthalla/`: they would archive those objects too, and the vault
   couldn't be opened until you restored them.
+
+### Storage Tiers By Directory
+
+A directory can have a storage tier of its own, for one vault that holds both an archive and files in daily use:
+
+```bash
+vh fs tier set media /tapes deep_archive   # what is added to /tapes from now on
+vh fs tier show media /tapes/1987.mkv      # the tier there, who sets it, and the class the file has now
+vh fs tier clear media /tapes              # take the vault's tier again
+```
+
+A file takes the tier of the nearest directory above it that has one, else the vault's. This works for every S3 vault
+whose provider has storage tiers, with either storage layout. What to know:
+
+- **Only new content takes it.** To bring files that are already stored to their directory's tier, run
+  [`vh fs tier apply`](/cli/fs#vh-fs-tier-apply). It shows the count, the size and any early-deletion charge first.
+- **The tier belongs to the directory, not to its name.** It stays when the directory is renamed or moved, and is gone
+  when the directory is deleted. A copy of the directory, or a new one of the same name, starts without a tier.
+- **Moving a file doesn't change its storage class** in a vault with opaque storage (the default for encrypted vaults):
+  its object stays as it is, and `vh fs tier show` says when that differs from the new directory's tier. In a vault whose
+  objects are named by path, moving a file writes a new object under the new name, which takes the tier there; the old
+  one is deleted, with the early-deletion charge its class has.
+- **One archive directory counts for the whole vault** where Vaulthalla proves its uploads by reading them back. Moving
+  the vault to opaque storage then proves them by checksum only, and stops on a bucket without MD5 ETags until the
+  directory's tier is changed.
+- **Price estimates assume the dearest tier in use** for every upload, since a plan doesn't say which directory each file
+  is in. If one of those tiers has [no price](#prices-of-the-colder-tiers), the cost of any upload in the vault is
+  unknown, and a price budget in `enforce` mode refuses it.
+- **An API key of another provider** is refused for the vault while a directory uses a tier that provider doesn't have.
+
+::docs-table[Where a directory's tier goes with the vault]{kind="generic"}
+| What you do | The directories' tiers |
+| --- | --- |
+| [Attach a bucket](#attaching-a-bucket-to-a-local-vault) | A local vault has none. Everything is uploaded in the tier chosen for the attach; set the directories' afterwards. |
+| [Detach the bucket](#detaching-a-bucket-from-a-vault) | Removed. They are named by the provider and mean nothing to the next one. |
+| Restore a file from a recovery point | The restored file is new content: it takes the tier its directory has now. A deleted directory that comes back has none. |
+| Recover the vault from its bucket on another server | Not carried: the bucket doesn't hold them. Set them again. Files keep the storage class they have. |
+| Mirror the vault to another server | Not carried. They are set on the server that holds the bucket, and can't be changed on a mirrored copy. |
+| Several servers on one bucket (`vh vault join`) | Each server has its own. Set the same ones on each. |
 
 ### Archive Tiers
 

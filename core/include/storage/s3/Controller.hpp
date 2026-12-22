@@ -504,6 +504,13 @@ namespace vh::storage::s3 {
                                              const RequestOptions &options,
                                              const std::optional<std::string> &ifSourceMatchEtag = std::nullopt) const;
 
+        // One metered CopyObject of the current object at `key` onto itself (directive COPY, no version id, so it works on a
+        // bucket without versions too), to give it another storage class: options.system_headers. ifMatchEtag is
+        // required, so an object replaced meanwhile is left alone. Size limit, errors and outcome as above; an archived
+        // object throws storage::ContentArchived. On a bucket that keeps versions the replaced one stays there.
+        virtual CopyResult rewriteObject(const std::string &key, uint64_t size, const RequestOptions &options,
+                                         const std::string &ifMatchEtag) const;
+
         // One metered RestoreObject (POST ?restore, counted as a PUT): asks the provider to make an archived object
         // readable for a while. AWS bills the request, the retrieval and the copy, so only a person's explicit request
         // may call it (ops::fs::restore). Throws ObjectNotFound (404), RestoreRefused, or std::runtime_error (transport
@@ -571,6 +578,11 @@ namespace vh::storage::s3 {
             const std::vector<std::pair<std::string, std::string>> &query,
             const std::map<std::string, std::string> &headers,
             const std::string &payloadHash = "UNSIGNED-PAYLOAD") const;
+        // The CopyObject behind copyObjectVersion and rewriteObject (no version: the current object).
+        [[nodiscard]] CopyResult copyObject(const std::string &sourceKey, const std::optional<std::string> &sourceVersionId,
+                                            const std::string &destKey, uint64_t sourceSize,
+                                            const RequestOptions &options,
+                                            const std::optional<std::string> &ifSourceMatchEtag) const;
 
         enum class RequestKind { List, Head, Get, Put, MultipartPut, Copy, Delete, DownloadBytes };
         class RetryableUploadPartError : public std::runtime_error {

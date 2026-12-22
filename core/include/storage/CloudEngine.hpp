@@ -225,7 +225,8 @@ namespace vh::storage {
         // conditional and has refused a condition since (it stays stalled until `vh vault storage probe`).
         [[nodiscard]] vl::vaultfmt::manifest::WriteCapability writeCapability() const;
         [[nodiscard]] s3::provider::ProfilePtr s3ProviderProfile() const { return s3Profile_; }
-        // The vault's own tier. What a write uses is contentTierFor(path).
+        // The vault's own tier. What a write uses is contentTierFor(path); the tiers it may be besides this one are
+        // directoryTierChoices().
         [[nodiscard]] std::optional<s3::provider::StorageTier> resolvedStorageTier() const { return storageTier_; }
 
         void setS3ControllerForTesting(std::shared_ptr<s3::Controller> s3Provider);
@@ -329,11 +330,25 @@ namespace vh::storage {
                                                    const std::string &destKey, uint64_t objectSize,
                                                    const std::string &sourceEtag,
                                                    const std::shared_ptr<vh::fs::model::File> &generation) const;
-        // The storage tier new content at vaultPath is written with (nullopt: the provider's default). The one place that
-        // decides it: every content write asks here, by the file's path in the vault. Today it is the vault's tier
-        // everywhere.
+        // CopyObject of the file's current object onto itself with the storage class of contentTierFor(generation->path),
+        // as Vaulthalla's own write (ops::fs::tier::apply): `generation` is what the object holds, `ifMatchEtag` the ETag
+        // it must still have. Throws what s3::Controller::rewriteObject throws, and remote_access::Restricted.
+        s3::CopyResult rewriteForTier(const std::shared_ptr<vh::fs::model::File> &generation, uint64_t objectSize,
+                                      const std::string &ifMatchEtag) const;
+        // The storage tier new content at vaultPath is written with, and whose setting it is: the nearest directory at or
+        // above vaultPath that has one (migration 202), else the vault's (nullopt tier: the provider's default). The one
+        // place that decides it: every content write asks here, by the file's path in the vault. The directories'
+        // settings are cached until db::query::fs::DirectoryTier::epoch() moves. Throws std::runtime_error when the
+        // directory's tier is one the vault's provider doesn't offer (nothing is written in another tier instead).
+        struct ContentTier {
+            std::optional<s3::provider::StorageTier> tier;
+            std::optional<std::filesystem::path> directory;   // nullopt: the vault's setting
+        };
+        [[nodiscard]] ContentTier contentTierAt(const std::filesystem::path &vaultPath) const;
         [[nodiscard]] std::optional<s3::provider::StorageTier> contentTierFor(
             const std::filesystem::path &vaultPath) const;
+        // The distinct tiers of the vault's directories other than the vault's own.
+        [[nodiscard]] std::vector<s3::provider::StorageTier> directoryTierChoices() const;
         // Its storage class, as the provider names it: what the index records for a write at vaultPath.
         [[nodiscard]] std::optional<std::string> writeStorageClass(const std::filesystem::path &vaultPath) const;
 
@@ -357,6 +372,18 @@ namespace vh::storage {
         std::shared_ptr<s3::Controller> s3Provider_;
         s3::provider::ProfilePtr s3Profile_;
         std::optional<s3::provider::StorageTier> storageTier_;
+        struct DirectoryTiers {
+            struct Entry {
+                std::string directory;
+                std::optional<s3::provider::StorageTier> tier;
+                std::string error;   // without a tier: why the provider doesn't offer it
+            };
+            uint64_t epoch{};
+            std::vector<Entry> entries;   // deepest first
+        };
+        mutable std::mutex directoryTiersMutex_;
+        mutable std::shared_ptr<const DirectoryTiers> directoryTiers_;
+        [[nodiscard]] std::shared_ptr<const DirectoryTiers> directoryTiers() const;
 
         RemoteFetchGate fetchGate_;
         HydrateCatalogCommit catalogCommit_;

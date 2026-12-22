@@ -2615,11 +2615,19 @@ stage "Copy And Delete")
 
 **Storage tiers and archived objects** (`storage/s3/provider/StorageTier.*`, `provider/Aws.cpp`, `storage/s3/Archive.*`,
 `storage/s3/restore.cpp`, `ops/FsRestore.*`; `S3Archive*` DB-free, `ArchiveTiersTest`)
-- **One seam decides a file's tier:** `CloudEngine::contentTierFor(vaultPath)` (today the vault's `storage_tier_id` for
-  every path). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
+- **One seam decides a file's tier:** `CloudEngine::contentTierFor(vaultPath)` (the nearest directory at or above
+  the path with a row in `directory_storage_tier`, migration 202, else the vault's `storage_tier_id`). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
   write passes the file's vault path: sync and backlog uploads (single and multipart), buffer uploads, provider-copy
   restores, layout migration. Attach has no cloud engine yet and uses the tier it was asked for. A new write site must
-  do the same; never read `storageTier_` for a write. Price estimates still use `resolvedStorageTier()` (the vault's).
+  do the same; never read `storageTier_` for a write. Price estimates: `pricing::priceSubjectOf` (the vault's tier, plus the directories'
+  as `write_tiers`: a plan that writes is priced at the dearest, and has no price when one of them has none).
+- **Tiers by directory** (`ops/FsTier.*`, `vh fs tier`; `DirectoryTiersTest`): rows are by directory id, so rename and move
+  keep them and deletion cascades. Each cloud engine caches its vault's rows until `DirectoryTier::epoch()` moves: whatever
+  commits a directory's rename, move or deletion (`Filesystem::rename`, `Directory::delete*`, the mirror's Applier) or a
+  setting calls `DirectoryTier::changed()` after the commit; a new such path must too. set and clear need what the vault's
+  own tier needs (admin vault Edit); audited `fs.tier.*`. `apply` is `CloudEngine::rewriteForTier` (`CopyObject` onto itself,
+  If-Match, no version id, always naming a class) under the pass lease, the request budget and a price reservation. Not
+  carried by attach, recover, join or mirror; detach deletes the rows.
 - **The vault's own objects never carry a class.** `requestOptionsFor` returns none for `.vaulthalla/` keys, and
   `Controller::enforceRequestPolicy` throws `BookkeepingClassRefused` for any write of one that names a class, under every
   layout: a manifest in DEEP_ARCHIVE is a vault nobody can open.

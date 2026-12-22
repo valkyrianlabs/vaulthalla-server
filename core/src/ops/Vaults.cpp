@@ -19,6 +19,7 @@
 
 #include "config/Registry.hpp"
 #include "config/util.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "db/query/sync/Policy.hpp"
@@ -513,6 +514,15 @@ VaultPtr update(const Actor& actor, const Update& req) {
         // The tier is provider-specific: re-normalize whenever it or the key (provider) changes.
         if (req.storage_tier || s3->api_key_id != before->api_key_id)
             s3->storage_tier_id = normalizedTier(s3->api_key_id, req.storage_tier ? *req.storage_tier : s3->storage_tier_id);
+        if (s3->api_key_id != before->api_key_id)
+            for (const auto& row : db::query::fs::DirectoryTier::list(existing->id)) {
+                try {
+                    (void)normalizedTier(s3->api_key_id, row.tier_id);
+                } catch (const Invalid& e) {
+                    throw Invalid("the storage tier set for " + row.path.string() + " doesn't exist with this API key's "
+                                  "provider (change it with vh fs tier): " + e.what());
+                }
+            }
         if (req.encrypt_upstream && *req.encrypt_upstream != before->encrypt_upstream) {
             // An opaque_v1 bucket holds no readable names: turning encryption off is a conversion of every object,
             // which only the layout migration (WS1-c) will do.

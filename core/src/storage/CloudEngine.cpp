@@ -16,6 +16,7 @@
 #include "fs/model/Path.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Directory.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/ops/file.hpp"
@@ -1367,9 +1368,51 @@ s3::RequestOptions CloudEngine::requestOptionsFor(const s3::provider::RequestOpe
     return options;
 }
 
-std::optional<s3::provider::StorageTier> CloudEngine::contentTierFor(
-    [[maybe_unused]] const std::filesystem::path& vaultPath) const {
-    return storageTier_;
+std::shared_ptr<const CloudEngine::DirectoryTiers> CloudEngine::directoryTiers() const {
+    using Setting = db::query::fs::DirectoryTier;
+    const auto epoch = Setting::epoch();   // before the query: a change meanwhile makes this answer stale, not kept
+    {
+        std::scoped_lock lock(directoryTiersMutex_);
+        if (directoryTiers_ && directoryTiers_->epoch == epoch) return directoryTiers_;
+    }
+    auto loaded = std::make_shared<DirectoryTiers>();
+    loaded->epoch = epoch;
+    if (vault && s3Profile_ && db::Transactions::dbPool_ && !s3Profile_->storageTiers().empty())
+        for (const auto& row : Setting::list(vault->id)) {
+            auto resolution = s3Profile_->normalizeStorageTier(row.tier_id);
+            loaded->entries.push_back({.directory = row.path.string(), .tier = std::move(resolution.resolved),
+                                       .error = std::move(resolution.error)});
+        }
+    std::ranges::sort(loaded->entries, std::ranges::greater{}, [](const auto& e) { return e.directory.size(); });
+    std::scoped_lock lock(directoryTiersMutex_);
+    directoryTiers_ = loaded;
+    return loaded;
+}
+
+CloudEngine::ContentTier CloudEngine::contentTierAt(const std::filesystem::path& vaultPath) const {
+    auto path = vaultPath.string();
+    if (!path.starts_with('/')) path.insert(path.begin(), '/');
+    const auto settings = directoryTiers();
+    for (const auto& [directory, tier, error] : settings->entries) {
+        if (directory != "/" && path != directory && !path.starts_with(directory + "/")) continue;
+        if (!tier)
+            throw std::runtime_error("the storage tier set for " + directory + " can't be used (vh fs tier): " + error);
+        return {.tier = tier, .directory = directory};
+    }
+    return {.tier = storageTier_, .directory = std::nullopt};
+}
+
+std::optional<s3::provider::StorageTier> CloudEngine::contentTierFor(const std::filesystem::path& vaultPath) const {
+    return contentTierAt(vaultPath).tier;
+}
+
+std::vector<s3::provider::StorageTier> CloudEngine::directoryTierChoices() const {
+    std::vector<s3::provider::StorageTier> out;
+    for (const auto& entry : directoryTiers()->entries) {
+        if (!entry.tier || (storageTier_ && storageTier_->id == entry.tier->id)) continue;
+        if (std::ranges::none_of(out, [&](const auto& t) { return t.id == entry.tier->id; })) out.push_back(*entry.tier);
+    }
+    return out;
 }
 
 std::optional<std::string> CloudEngine::writeStorageClass(const std::filesystem::path& vaultPath) const {
@@ -1409,6 +1452,10 @@ void CloudEngine::setS3ControllerForTesting(std::shared_ptr<s3::Controller> s3Pr
 void CloudEngine::setS3ProviderProfileForTesting(s3::provider::ProfilePtr profile) {
     s3Profile_ = std::move(profile);
     storageTier_.reset();
+    {
+        std::scoped_lock lock(directoryTiersMutex_);
+        directoryTiers_.reset();   // resolved by the previous profile
+    }
 
     const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(vault);
     if (!s3 || !s3Profile_) return;

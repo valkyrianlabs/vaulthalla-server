@@ -1,5 +1,6 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/AssignedUid.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/Transactions.hpp"
 #include "fs/model/Directory.hpp"
 #include "crypto/id/ObjectUid.hpp"
@@ -139,11 +140,14 @@ void Directory::deleteDirectoryTree(const unsigned int id) {
         addToAncestorStats(txn, parentIdOf(txn, id), -totals->size_bytes, -totals->files, -totals->subdirs);
         txn.exec(pqxx::prepped{"delete_fs_entry"}, pqxx::params{id}); // children cascade
     });
+    DirectoryTier::changed();
 }
 
 bool Directory::deleteEmptyDirectory(const unsigned int id) {
-    return Transactions::exec("Directory::deleteEmptyDirectory",
-                              [&](pqxx::work& txn) { return deleteEmptyDirectory(txn, id); });
+    const bool deleted = Transactions::exec("Directory::deleteEmptyDirectory",
+                                            [&](pqxx::work& txn) { return deleteEmptyDirectory(txn, id); });
+    if (deleted) DirectoryTier::changed();
+    return deleted;
 }
 
 bool Directory::deleteEmptyDirectory(pqxx::work& txn, const unsigned int id) {
