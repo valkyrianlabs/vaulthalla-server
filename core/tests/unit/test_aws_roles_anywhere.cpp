@@ -514,7 +514,7 @@ TEST(AwsSetup, TheRoleTrustsOnlyThisServersCertificateForThisKey) {
     existing.trust_anchor_arn = config().trust_anchor_arn;
     const auto again = aws::setup::commands(existing);
     EXPECT_EQ(again.find("create-trust-anchor"), std::string::npos) << "one trust anchor serves every key";
-    EXPECT_NE(again.find("vh api-key update 7 "), std::string::npos) << again;
+    EXPECT_NE(again.find("echo 'vh api-key update 7'\" --trust-anchor "), std::string::npos) << again;
     EXPECT_NE(again.find(aws::setup::kBucketPlaceholder), std::string::npos) << again;
 
     for (auto change : std::vector<std::function<void(aws::setup::Input&)>>{
