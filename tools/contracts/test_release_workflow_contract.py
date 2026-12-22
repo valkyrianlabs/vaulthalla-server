@@ -42,12 +42,12 @@ def _needs(job: str) -> set[str]:
     return {line.strip()[2:] for line in match.group(2).splitlines()}
 
 
-# GitHub-hosted macOS jobs (tools/macos/pkg): outside the VPS container by necessity, and off the APT critical path.
-MACOS_JOBS = {"macos-package", "macos-publish"}
-# The macOS package's publication to Apthalla runs on the VPS runner (in the CI container, with the host's network to
-# reach Apthalla on its loopback); like the hosted macOS jobs it is off the APT critical path.
-MACOS_PATH = MACOS_JOBS | {"macos-publish-pkg"}
-# The signing job runs on an ephemeral GitHub-hosted runner in the environment `release`, the only holder of the
+# The macOS package (tools/macos/pkg) builds on a Mac, outside the VPS container by necessity; its publication runs on
+# the VPS runner in the CI container (to Apthalla with the host's network, to reach it on its loopback). All three
+# jobs are off the APT critical path.
+MACOS_BUILD_JOB = "macos-package"
+MACOS_PATH = {MACOS_BUILD_JOB, "macos-publish", "macos-publish-pkg"}
+# The signing job runs on the VPS runner in the CI container, in the environment `release`: the only holder of the
 # release-signing key (vlr help signing).
 SIGN_JOB = "sign"
 # vl-release v0.8.0 (vlr sign), the version release.toml requires at least.
@@ -124,7 +124,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_every_release_job_runs_on_the_vps_runner_in_the_ci_container(self) -> None:
         for name, job in self.jobs.items():
-            if name in MACOS_JOBS or name in {"release-artifacts", SIGN_JOB}:
+            if name in {MACOS_BUILD_JOB, "release-artifacts"}:
                 continue
             with self.subTest(job=name):
                 self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
@@ -155,7 +155,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         ci = _read(".github/workflows/build_and_test.yml")
         # build, web and tooling (the fuzz-target build lives in tooling: the vps-ci pool has three runners)
         self.assertEqual(ci.count(f"shell: {CONTAINER_SHELL}"), 3)
-        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 2)
+        # The gate takes the container too, except for a fork's pull request (its shell is an expression).
+        self.assertEqual(ci.count(f"|| '{CONTAINER_SHELL}' }}}}"), 1)
+        # gate, build (the required check: no checkout, no repository code), web and tooling
+        self.assertEqual(ci.count('"self-hosted","Linux","X64","vps-ci"'), 4)
         # The compile-heavy build job runs on the ci-heavy VM runners; CI_HEAVY_LABEL=vps-ci fails it over to the VPS.
         self.assertEqual(ci.count("vars.CI_HEAVY_LABEL || 'ci-heavy'"), 1)
         self.assertNotIn("sudo", _code(ci))
@@ -239,9 +242,11 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertTrue(all(ref == DISPATCH_REF for ref in checkouts))
         self.assertEqual(self.workflow.count("repository: valkyrianlabs/vl-release"), 1)
 
-    def test_sign_job_alone_holds_the_signing_key_on_an_ephemeral_runner(self) -> None:
+    def test_sign_job_alone_holds_the_signing_key_in_one_step_in_the_ci_container(self) -> None:
         sign = self.jobs[SIGN_JOB]
-        self.assertIn("runs-on: ubuntu-24.04\n", sign)
+        self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", sign)
+        # No job of the release needs a GitHub-hosted Linux runner.
+        self.assertNotRegex(self.workflow, r"runs-on: ubuntu-")
         self.assertIn("environment: release\n", sign)
         self.assertRegex(sign, r"(?m)^    permissions:\n      contents: read\n")
         self.assertEqual(_needs(sign), {"release-check", "release-artifacts"})
@@ -255,13 +260,18 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         step = re.search(r"(?ms)^      - name: Sign SHA256SUMS\n(.*?)(?=^      - |\Z)", sign).group(1)
         self.assertIn("RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}", step)
         self.assertIn("RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}", step)
-        self.assertIn("run: /usr/bin/python3 ../vl-release/bin/vlr sign\n", step)
+        # Inside the work tree: the container sees nothing beside it.
+        self.assertIn("run: /usr/bin/python3 .vl-release/bin/vlr sign\n", step)
+        self.assertIn("          path: .vl-release\n", sign)
+        self.assertNotIn("working-directory", sign)
         self.assertEqual(sign.count("secrets."), 2)
         self.assertIn(f"repository: valkyrianlabs/vl-release\n          ref: {VL_RELEASE_COMMIT} # v0.8.0\n", sign)
-        self.assertIn("apt-get -o DPkg::Lock::Timeout=300 install -y python3-cryptography", sign)
+        # The CI image carries the system Python's cryptography; nothing is installed in the signing job.
+        self.assertNotIn("apt-get", sign)
+        self.assertRegex(_read("ci/Containerfile"), r"(?m)^\s+.*\bpython3-cryptography\b")
         self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}\n", sign)
         self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature\n", sign)
-        self.assertIn("path: src/release/SHA256SUMS.minisig\n          if-no-files-found: error", sign)
+        self.assertIn("path: release/SHA256SUMS.minisig\n          if-no-files-found: error", sign)
         # Every action the signing job uses is pinned by commit.
         for use in re.findall(r"uses: (\S+)", sign):
             with self.subTest(uses=use):

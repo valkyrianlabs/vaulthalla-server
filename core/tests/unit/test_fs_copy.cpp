@@ -327,21 +327,27 @@ TEST_F(FsCopyDbTest, SubtreeListingsReachEveryDepth) {
         EXPECT_EQ(e->fuse_path, engine->vaultPathToFusePath(e->path)) << e->path;
 }
 
-TEST_F(FsCopyDbTest, AuthorizerSeesEveryEntryAndItsDestinationBeforeAnythingIsWritten) {
+TEST_F(FsCopyDbTest, AuthorizerSeesEveryEntryAndTheDestinationBeforeAnythingIsWritten) {
     buildTree();
-    std::map<std::string, std::string> seen;  // source vault path -> destination vault path
+    std::vector<std::string> seen;  // source vault paths, as the authorizer got them
+    std::string destination;
+    int calls = 0;
     bool destinationExistedDuringAuthorization = false;
-    engine->copy("/proj", "/seen", superUser->id, [&](const fs::model::Entry& source, const std::filesystem::path& dest) {
-        seen[source.path.string()] = engine->fusePathToVaultPath(dest).string();
-        destinationExistedDuringAuthorization |= exists("/seen");
-    });
+    engine->copy("/proj", "/seen", superUser->id,
+                 [&](const std::vector<std::shared_ptr<fs::model::Entry>>& sources, const std::filesystem::path& dest) {
+                     ++calls;
+                     for (const auto& source : sources) seen.push_back(source->path.string());
+                     destination = engine->fusePathToVaultPath(dest).string();
+                     destinationExistedDuringAuthorization |= exists("/seen");
+                 });
 
     EXPECT_FALSE(destinationExistedDuringAuthorization);
-    EXPECT_EQ(seen.size(), 10u);  // the folder, 3 subfolders, 5 files, 1 symlink
-    EXPECT_EQ(seen["/proj"], "/seen");
-    EXPECT_EQ(seen["/proj/sub/deep/c.txt"], "/seen/sub/deep/c.txt");
-    EXPECT_EQ(seen["/proj/empty"], "/seen/empty");
-    EXPECT_EQ(seen["/proj/link"], "/seen/link");
+    EXPECT_EQ(calls, 1) << "once, with the whole copy";
+    EXPECT_EQ(destination, "/seen");
+    ASSERT_EQ(seen.size(), 10u);  // the folder, 3 subfolders, 5 files, 1 symlink
+    EXPECT_EQ(seen.front(), "/proj") << "the copied entry first";
+    for (const auto* path : {"/proj/sub/deep/c.txt", "/proj/empty", "/proj/link"})
+        EXPECT_NE(std::ranges::find(seen, path), seen.end()) << path;
 }
 
 TEST_F(FsCopyDbTest, RefusalsLeaveNothingBehind) {
@@ -360,9 +366,13 @@ TEST_F(FsCopyDbTest, RefusalsLeaveNothingBehind) {
 
     // One entry deep inside refused: the whole copy is refused, before anything is written.
     struct Refused : std::runtime_error { using std::runtime_error::runtime_error; };
-    EXPECT_THROW(engine->copy("/proj", "/denied", superUser->id, [](const fs::model::Entry& source, const std::filesystem::path&) {
-        if (source.path == "/proj/sub/deep/c.txt") throw Refused("no");
-    }), Refused);
+    EXPECT_THROW(engine->copy("/proj", "/denied", superUser->id,
+                              [](const std::vector<std::shared_ptr<fs::model::Entry>>& sources,
+                                 const std::filesystem::path&) {
+                                  for (const auto& source : sources)
+                                      if (source->path == "/proj/sub/deep/c.txt") throw Refused("no");
+                              }),
+                 Refused);
     EXPECT_FALSE(exists("/denied"));
 
     // Over the vault's quota: refused up front, with the reason.

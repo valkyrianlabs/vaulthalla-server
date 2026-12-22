@@ -71,7 +71,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   build; the 60 s run happens on pushes to main and on PRs touching the parsers or build inputs). ccache works with the -O0 PCH only because
   `ci/Containerfile` sets `CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime`; without
   it every PCH compile is "uncacheable" and each run is a cold build (check `ccache -s` in the build log).
-  - **Push gate (#185, 2026-10-10):** on pushes, a `gate` job (`ubuntu-latest`, seconds, `.github/scripts/ci_gate.py`)
+  - **Push gate (#185, 2026-10-10):** on pushes, a `gate` job (`vps-ci`, in the CI container, seconds, `.github/scripts/ci_gate.py`)
     skips `build`/`tooling` when CI already tested the exact tree: a merged PR whose head has the pushed commit's tree
     and a `pull_request` run whose `build` job succeeded (i.e. the branch was up to date), or a `vlr cut` commit
     (`chore(release): vX.Y.Z`, the push's only commit, tagged `vX.Y.Z`) whose parent is covered and whose diff is
@@ -105,9 +105,12 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   - `github-release` (`contents: write`): `vlr github-release` creates/updates the release with the assets.
   - `sign` (signed `SHA256SUMS`, vl-release >= 0.8.0, `vlr help signing`): runs only when `release.toml` has
     `[signing]` (`release-check` output `signing`, from `vlr status --json` `channels.signing`), after
-    `release-artifacts`, on GitHub-hosted `ubuntu-24.04` in the environment `release` (deployable from `v*` tags only;
-    secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). It runs
-    vl-release from a checkout pinned to the v0.8.0 commit with `/usr/bin/python3` + `python3-cryptography`, and uploads
+    `release-artifacts`, on the VPS runner in the CI container (since 2026-12-22; before, a GitHub-hosted runner, which
+    GitHub's billing lock stopped) in the environment `release` (deployable from `v*` tags only;
+    secrets `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD`, set on the `vlr sign` step alone). The container is
+    gone after the step, but the runner's host is shared with the organization's other CI jobs. It runs
+    vl-release from a checkout pinned to the v0.8.0 commit (`.vl-release`, inside the work tree) with the image's
+    `/usr/bin/python3` + `python3-cryptography`, and uploads
     `vaulthalla-release-<version>-signature` (`SHA256SUMS.minisig`). Every publishing job needs `sign`:
     `publish-debian` and `macos-publish-pkg` run only after it succeeded (a skipped `sign` is accepted only when
     `release-check` reports no `[signing]`), and `github-release` (success or skipped) downloads the signature into
@@ -137,7 +140,8 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   (fork PRs: `ubuntu-latest`, which has no icon store); release jobs target the same labels. Every step runs in the
   disposable CI container (`ci/run-ci`, rootless Podman, `ci/Containerfile` with the Build-Depends, g++ 14, ccache,
   Node/pnpm, vl-release, pmdocs, gh, shellcheck) as the job's default shell, composite actions included: no host
-  sudo/apt/Docker, `sudo meson install` only touches the container. Caches persist on the runner in
+  sudo/apt/Docker, `sudo meson install` only touches the container. The one exception is the required `build` job: no
+  checkout, it only compares the other jobs' results in the runner's own shell. Caches persist on the runner in
   `~/.cache/vaulthalla-ci/{ccache,pnpm-store,npm}` of the runner user; the licensed icon store
   (`/opt/ci/vaulthalla-web-icons`) is mounted read-only (`CI_RO_MOUNTS`, `VAULTHALLA_WEB_ICON_SRC`).
   `setup_valkyrianlabs_tools` is no longer used by the workflows.
