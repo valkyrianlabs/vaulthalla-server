@@ -1,5 +1,6 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/s3_gateway.hpp"
+#include "../helpers/remote_of.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/s3/Gateway.hpp"
@@ -21,6 +22,7 @@
 #include "crypto/ScratchFile.hpp"
 #include "crypto/util/digest.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "protocols/s3/RequestBody.hpp"
 #include "protocols/s3/GatewayService.hpp"
 #include "protocols/s3/Router.hpp"
@@ -717,6 +719,7 @@ class S3GatewayDbTest : public vh::test::db::Suite {
 protected:
     inline static uint32_t userId = 0;
     inline static uint32_t vaultId = 0;
+    inline static uint32_t remoteId = 0;
 
     static void SetUpTestSuite() {
         if (!setUpDbSuite("test_s3_gateway")) return;
@@ -724,6 +727,7 @@ protected:
             return s3gw::insertUser(txn, "s3_gateway_user", "s3-gateway@vaulthalla.test");
         });
         vaultId = createLocalVault("Test Vault", userId, "s3_gateway_test");
+        remoteId = vh::giveRemote(vaultId).id;
     }
 
     static void TearDownTestSuite() { tearDownDbSuite(); }
@@ -2964,13 +2968,14 @@ TEST_F(S3GatewayDbTest, DeleteObjectStateAndRemoteIndexRemovesGatewayAndRemoteRo
     vh::db::Transactions::exec("S3GatewayDbTest::insertRemoteObjectIndex", [](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source, remote_id)
+                VALUES ($1, $2, $3, $4, $5, $6)
             )SQL",
-            pqxx::params{S3GatewayDbTest::vaultId, "delete-me.txt", 1, "\"remote-etag\"", "event"});
+            pqxx::params{S3GatewayDbTest::vaultId, "delete-me.txt", 1, "\"remote-etag\"", "event",
+                         S3GatewayDbTest::remoteId});
     });
 
-    vh::db::query::s3::Gateway::deleteObjectStateAndRemoteIndex(vaultId, "/delete-me.txt");
+    vh::db::query::s3::Gateway::deleteObjectStateAndRemoteIndex(vh::remoteOf(vaultId), "/delete-me.txt");
 
     EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, "delete-me.txt"));
     EXPECT_TRUE(vh::db::query::s3::Gateway::listObjectMetadata(vaultId, "delete-me.txt").empty());
@@ -2989,8 +2994,8 @@ TEST_F(S3GatewayDbTest, RemoteBackedListDetectsStaleRemoteIndex) {
     vh::db::Transactions::exec("S3GatewayDbTest::insertStaleRemoteObjectIndex", [](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source, indexed_at)
-                VALUES ($1, $2, $3, $4, $5, TO_TIMESTAMP($6::double precision))
+                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source, indexed_at, remote_id)
+                VALUES ($1, $2, $3, $4, $5, TO_TIMESTAMP($6::double precision), $7)
             )SQL",
             pqxx::params{
                 S3GatewayDbTest::vaultId,
@@ -2998,11 +3003,13 @@ TEST_F(S3GatewayDbTest, RemoteBackedListDetectsStaleRemoteIndex) {
                 1,
                 "\"remote-etag\"",
                 "manifest",
-                std::time(nullptr) - 2 * 24 * 60 * 60});
+                std::time(nullptr) - 2 * 24 * 60 * 60,
+                S3GatewayDbTest::remoteId});
     });
 
-    auto vault = std::make_shared<vh::vault::model::Vault>();
+    auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = vaultId;
+    vault->remote_id = remoteId;
     vault->name = "S3 Gateway Test Vault";
     vault->mount_point = "s3_gateway_test";
 
@@ -3148,13 +3155,15 @@ TEST_F(S3GatewayDbTest, ObjectStoreRemoteListUsesRemoteIndexWithoutGatewayRows) 
         .mode = "remote_cache",
         .created_by = admin->id
     });
+    const auto indexedRemote = vh::giveRemote(remoteVaultId).id;
     vh::db::Transactions::exec("S3GatewayDbTest::insertRemoteIndexListObject", [&](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, storage_class, source)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, storage_class, source, remote_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
             )SQL",
-            pqxx::params{remoteVaultId, "indexed/only.txt", 12, "\"remote-index-etag\"", "STANDARD", "manifest"});
+            pqxx::params{remoteVaultId, "indexed/only.txt", 12, "\"remote-index-etag\"", "STANDARD", "manifest",
+                         indexedRemote});
     });
 
     const vh::protocols::s3::ObjectStore store;
@@ -3220,13 +3229,14 @@ TEST_F(S3GatewayDbTest, DeleteBucketRejectsRemoteIndexLiveObjects) {
         .mode = "remote_cache",
         .created_by = admin->id
     });
+    const auto indexedRemote = vh::giveRemote(remoteVaultId).id;
     vh::db::Transactions::exec("S3GatewayDbTest::insertRemoteIndexBucketDeleteObject", [&](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source, remote_id)
+                VALUES ($1, $2, $3, $4, $5, $6)
             )SQL",
-            pqxx::params{remoteVaultId, "live-remote.txt", 7, "\"live-remote\"", "manifest"});
+            pqxx::params{remoteVaultId, "live-remote.txt", 7, "\"live-remote\"", "manifest", indexedRemote});
     });
 
     const vh::protocols::s3::ObjectStore store;

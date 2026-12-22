@@ -1275,18 +1275,18 @@ void Gateway::deleteObjectState(const uint32_t vaultId, const std::string& objec
     });
 }
 
-void Gateway::deleteObjectStateAndRemoteIndex(const uint32_t vaultId, const std::string& objectKey) {
+void Gateway::deleteObjectStateAndRemoteIndex(const RemoteRef remote, const std::string& objectKey) {
     Transactions::exec("S3Gateway::deleteObjectStateAndRemoteIndex", [&](pqxx::work& txn) {
         const auto key = normalizeKey(objectKey);
         txn.exec(
             "DELETE FROM s3_gateway_object_metadata WHERE vault_id = $1 AND object_key = $2",
-            pqxx::params{vaultId, key});
+            pqxx::params{remote.vault_id, key});
         txn.exec(
             "DELETE FROM s3_gateway_object WHERE vault_id = $1 AND object_key = $2",
-            pqxx::params{vaultId, key});
+            pqxx::params{remote.vault_id, key});
         txn.exec(
-            "DELETE FROM remote_object_index WHERE vault_id = $1 AND object_key = $2",
-            pqxx::params{vaultId, key});
+            "DELETE FROM remote_object_index WHERE remote_id = $1 AND object_key = $2",
+            pqxx::params{remote.id, key});
     });
 }
 
@@ -1637,7 +1637,7 @@ void Gateway::backfillObjectStateFromFs(const uint32_t vaultId) {
     });
 }
 
-void Gateway::backfillObjectStateFromRemoteIndex(const uint32_t vaultId) {
+void Gateway::backfillObjectStateFromRemoteIndex(const RemoteRef remote) {
     Transactions::exec("S3Gateway::backfillObjectStateFromRemoteIndex", [&](pqxx::work& txn) {
         txn.exec(
             R"SQL(
@@ -1649,11 +1649,11 @@ void Gateway::backfillObjectStateFromRemoteIndex(const uint32_t vaultId) {
                        storage_class,
                        COALESCE(last_modified, indexed_at, CURRENT_TIMESTAMP)
                 FROM remote_object_index
-                WHERE vault_id = $1
+                WHERE remote_id = $1
                   AND )SQL" + notHiddenByActiveTrashSql("remote_object_index.vault_id", "object_key") + R"SQL(
                 ON CONFLICT (vault_id, object_key) DO NOTHING
             )SQL",
-            pqxx::params{vaultId});
+            pqxx::params{remote.id});
     });
 }
 

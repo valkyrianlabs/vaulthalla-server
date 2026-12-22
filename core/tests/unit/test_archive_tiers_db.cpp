@@ -5,6 +5,7 @@
 
 #include "../helpers/parity.hpp"
 #include "../helpers/recovery_provider_harness.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/Transactions.hpp"
 #include "fs/Filesystem.hpp"
@@ -91,7 +92,7 @@ TEST_F(ArchiveTiersTest, OnlyFileContentTakesTheTierOnAPathVault) {
         }
         EXPECT_EQ(content, 2u);
         EXPECT_TRUE(f.bucket->current(".vaulthalla/index-v1.json"));
-        const auto row = db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "tapes/one.mkv");
+        const auto row = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "tapes/one.mkv");
         ASSERT_TRUE(row);
         EXPECT_EQ(row->remote_storage_class, wire);
         // The next pass opens the vault from its manifest and finds nothing to do.

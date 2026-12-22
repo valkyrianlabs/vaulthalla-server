@@ -42,6 +42,7 @@
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
+#include "remote_of.hpp"
 #include <gtest/gtest.h>
 #include <paths.h>
 #include <atomic>
@@ -329,7 +330,7 @@ protected:
                        {"vh-key-version", std::to_string(file->encrypted_with_key_version)},
                        {"content-hash", *file->content_hash}});
         file->remote_etag = f.bucket->get(path.substr(1))->etag;
-        db::query::sync::RemoteObjectIndex::upsertFile(f.vault->id, file, "manifest");
+        db::query::sync::RemoteObjectIndex::upsertFile(remoteOf(f.vault->id), file, "manifest");
     }
 
     // One sync pass: the real planning and conflict bookkeeping, the real upload/download tasks run inline.

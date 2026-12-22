@@ -14,6 +14,7 @@
 // cancel at each step on both sides; rotation refused on mirrored vaults; the background contents worker.
 
 #include "../helpers/db_suite.hpp"
+#include "../helpers/remote_of.hpp"
 #include "audit/Trail.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/Router.hpp"
@@ -421,8 +422,8 @@ TEST_F(MirrorStartDbTest, EveryPreconditionRefusesWithItsOwnCode) {
     }
     {   // bucket-replicated
         const auto v = coreVault();
-        sql("INSERT INTO remote_manifest_state (vault_id, manifest_key, writers) VALUES (" + std::to_string(v) +
-            ", '.vaulthalla/root', ARRAY['another-node'])");
+        sql("INSERT INTO remote_manifest_state (vault_id, remote_id, manifest_key, writers) VALUES (" + std::to_string(v) +
+            ", " + std::to_string(giveRemote(v).id) + ", '.vaulthalla/root', ARRAY['another-node'])");
         EXPECT_EQ(check(v), "vault_replicated");
     }
     {   // a key rotation in progress

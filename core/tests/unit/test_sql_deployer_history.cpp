@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -64,6 +65,15 @@ bool columnExists(pqxx::work& txn, const std::string& table, const std::string& 
         "WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2",
         pqxx::params{table, column}
     ).empty();
+}
+
+// The bucket of `vault` with a key of `owner`, as migration 203 has it.
+int remoteRow(pqxx::work& txn, const int owner, const int vault) {
+    const auto key = txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, iv, "
+                              "region) VALUES ($1, $2, 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') RETURNING id",
+                              pqxx::params{owner, "claude_test_key_" + std::to_string(vault)}).one_field_ref().as<int>();
+    return txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket) VALUES ($1, $2, $3) RETURNING id",
+                    pqxx::params{vault, key, "claude-test-" + std::to_string(vault)}).one_field_ref().as<int>();
 }
 
 std::string recordedHash(pqxx::work& txn, const std::string& filename) {
@@ -118,6 +128,121 @@ TEST(SqlDeployerHistory, EveryEntryNamesAnExistingFileAndForwardMigration) {
         EXPECT_TRUE(mfs::exists(repoPsqlDir() / forward)) << forward;
         EXPECT_GT(forward, filename) << "forward migration must sort after the edited file";
     }
+}
+
+// ---- 203 (remotes)
+
+// The schema before 203, without any vault that has a bucket (all in the test's rolled-back transaction).
+void undoVaultRemotes(pqxx::work& txn) {
+    txn.exec("DELETE FROM s3");
+    txn.exec("TRUNCATE vault_remote CASCADE");
+    for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",
+                          "remote_manifest_base", "remote_manifest_pending", "sync_file_baseline", "vault_remote_access",
+                          "directory_storage_tier", "upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
+        txn.exec(std::string("ALTER TABLE ") + t + " DROP COLUMN remote_id");
+    txn.exec("DROP TABLE vault_remote");
+    txn.exec(R"SQL(
+        ALTER TABLE remote_object_index ADD UNIQUE (vault_id, object_key);
+        ALTER TABLE remote_manifest_state ADD PRIMARY KEY (vault_id, manifest_key);
+        ALTER TABLE remote_manifest_root ADD PRIMARY KEY (vault_id, epoch);
+        ALTER TABLE remote_manifest_gc ADD PRIMARY KEY (vault_id, sid);
+        ALTER TABLE remote_manifest_base ADD PRIMARY KEY (vault_id, sid);
+        ALTER TABLE remote_manifest_pending ADD PRIMARY KEY (vault_id, root_sha256);
+        ALTER TABLE sync_file_baseline ADD PRIMARY KEY (file_id);
+        ALTER TABLE vault_remote_access ADD PRIMARY KEY (vault_id);
+        ALTER TABLE directory_storage_tier ADD PRIMARY KEY (directory_id);
+        ALTER TABLE upstream_object_version ADD UNIQUE (vault_id, object_key, version_id);
+        ALTER TABLE vault_upstream_usage_daily ADD PRIMARY KEY (vault_id, day);
+        CREATE INDEX idx_upstream_object_version_key
+            ON upstream_object_version (vault_id, object_key text_pattern_ops, last_modified DESC);
+        CREATE INDEX idx_upstream_object_version_noncurrent
+            ON upstream_object_version (vault_id, became_noncurrent_at) WHERE gone_at IS NULL AND NOT is_latest;
+        ALTER TABLE s3 ADD COLUMN api_key_id INTEGER, ADD COLUMN bucket TEXT NOT NULL,
+            ADD COLUMN storage_tier_id TEXT DEFAULT NULL, ADD COLUMN manifest_publish TEXT DEFAULT NULL,
+            ADD COLUMN bucket_probe JSONB DEFAULT NULL, ADD UNIQUE (api_key_id, bucket),
+            ADD CONSTRAINT s3_api_key_id_fkey FOREIGN KEY (api_key_id) REFERENCES api_keys (id) ON DELETE RESTRICT,
+            ADD CONSTRAINT s3_manifest_publish_check CHECK (manifest_publish IS NULL
+                OR (manifest_publish IN ('conditional', 'version_log') AND bucket_probe IS NOT NULL))
+    )SQL");
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '203_vault_remotes.sql'");
+}
+
+// Vaults in every state a node can be upgraded in, as rows of the schema before 203.
+struct VaultsBefore203 {
+    int bound{}, deleted{}, attaching{}, detached{};
+};
+
+VaultsBefore203 vaultsBefore203(pqxx::work& txn) {
+    const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_203_owner', 'x') "
+                                "RETURNING id").one_field_ref().as<int>();
+    const auto key = [&](const std::string& name) {
+        return txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, iv, "
+                        "region) VALUES ($1, $2, 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') RETURNING id",
+                        pqxx::params{owner, name}).one_field_ref().as<int>();
+    };
+    const auto shared = key("claude_test_203_shared"), other = key("claude_test_203_other");
+    const auto vault = [&](const std::string& name, const std::string& type) {
+        return txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ($1, $2, $3, $4, "
+                        "gen_random_uuid()) RETURNING id", pqxx::params{name, owner, type, name}).one_field_ref().as<int>();
+    };
+    VaultsBefore203 v{.bound = vault("claude_test_203_bound", "s3"), .deleted = vault("claude_test_203_deleted", "s3"),
+                      .attaching = vault("claude_test_203_attaching", "local"),
+                      .detached = vault("claude_test_203_detached", "local")};
+    txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, storage_tier_id, encrypt_upstream, storage_layout, "
+             "manifest_publish, bucket_probe) VALUES "
+             "($1, $3, 'bucket-one', 'standard_ia', TRUE, 'opaque_v1', 'version_log', '{\"verdict\": \"rejected\"}'), "
+             "($2, $4, 'bucket-one', NULL, FALSE, 'transparent', NULL, NULL)",
+             pqxx::params{v.bound, v.deleted, shared, other});
+
+    // Soft-deleted, with its upstream still to be emptied.
+    txn.exec("UPDATE vault SET deleted_at = now() WHERE id = $1", pqxx::params{v.deleted});
+    txn.exec("INSERT INTO vault_deletion (vault_id, vault_name, vault_type, backing_alias, bucket, delete_upstream, "
+             "purge_after, key_retain_until) VALUES ($1, 'claude_test_203_deleted', 's3', 'alias', 'bucket-one', TRUE, "
+             "now() + interval '1 day', now() + interval '30 days')", pqxx::params{v.deleted});
+    // Mid-attach: a local vault that has already sent requests to the bucket it is about to have.
+    txn.exec("INSERT INTO vault_remote_attach (vault_id, api_key_id, bucket, state) VALUES ($1, $2, 'bucket-two', "
+             "'uploading')", pqxx::params{v.attaching, shared});
+
+    for (const int id : {v.bound, v.deleted}) {
+        const auto entry = [&](const std::string& name) {
+            return txn.exec("INSERT INTO fs_entry (vault_id, name, path) VALUES ($1, $2, $3) RETURNING id",
+                            pqxx::params{id, name, "/" + name}).one_field_ref().as<int>();
+        };
+        const auto dir = entry("dir"), file = entry("file");
+        txn.exec("INSERT INTO directories (fs_entry_id, uid) VALUES ($1, gen_random_uuid())", pqxx::params{dir});
+        txn.exec("INSERT INTO files (fs_entry_id, size_bytes, object_uid) VALUES ($1, 1, gen_random_uuid())",
+                 pqxx::params{file});
+        txn.exec("INSERT INTO directory_storage_tier (directory_id, tier_id) VALUES ($1, 'glacier')", pqxx::params{dir});
+        txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag) "
+                 "VALUES ($1, $2, 'h', 1, 'e')", pqxx::params{file, id});
+        txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source) VALUES "
+                 "($1, 'o/a', 1, 'e', 'manifest'), ($1, 'o/b', 2, 'f', 'list_objects_v2')", pqxx::params{id});
+        // A manifest chain at epoch 4 with a publish that is not known to have landed.
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, own_epoch, "
+                 "publishing_roots, writers, base_root) VALUES ($1, '.vaulthalla/root', 'e4', 4, repeat('b', 64), 4, "
+                 "ARRAY[repeat('c', 64)], ARRAY['node-1'], '\\x0102')", pqxx::params{id});
+        txn.exec("INSERT INTO remote_manifest_root (vault_id, epoch, root_sha256, sids) VALUES "
+                 "($1, 3, repeat('a', 64), '{s1}'), ($1, 4, repeat('b', 64), '{s1,s2}')", pqxx::params{id});
+        txn.exec("INSERT INTO remote_manifest_gc (vault_id, sid) VALUES ($1, 's0')", pqxx::params{id});
+        txn.exec("INSERT INTO remote_manifest_base (vault_id, sid, object_sha256, bytes) VALUES "
+                 "($1, 's1', repeat('d', 64), '\\x01')", pqxx::params{id});
+        txn.exec("INSERT INTO vault_remote_access (vault_id, access, reason, set_by) VALUES "
+                 "($1, 'read_only', 'maintenance', 'root')", pqxx::params{id});
+        // Trash whose object is still in the bucket.
+        txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, object_uid) "
+                 "VALUES ($1, '/gone', '', rpad('g', 33, 'x'), gen_random_uuid())", pqxx::params{id});
+    }
+    for (const int id : {v.bound, v.deleted, v.detached})   // a detach left this row behind
+        txn.exec("INSERT INTO remote_manifest_pending (vault_id, root_sha256, bytes) VALUES ($1, repeat('c', 64), "
+                 "'\\x05')", pqxx::params{id});
+    for (const int id : {v.bound, v.deleted, v.attaching, v.detached}) {
+        txn.exec("INSERT INTO upstream_object_version (vault_id, object_key, version_id, is_latest, origin, key_version) "
+                 "VALUES ($1, 'o/a', 'v1', TRUE, 'vaulthalla', 7)", pqxx::params{id});
+        txn.exec("INSERT INTO vault_upstream_usage_daily (vault_id, day, put_requests) VALUES ($1, '2026-12-01', 3)",
+                 pqxx::params{id});
+        txn.exec("INSERT INTO sync_event (vault_id, status) VALUES ($1, 'success')", pqxx::params{id});
+    }
+    return v;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -558,8 +683,8 @@ TEST_F(SqlDeployerHistoryDb, EveryHistoricalChecksumReconcilesToCurrent) {
 
         inRolledBackTxn([&](pqxx::work& txn) {
             if (filename == "020_vaults.sql") {
-                // <= 1.5.0 shape: no s3.storage_tier_id, 090 not yet applied.
-                txn.exec("ALTER TABLE s3 DROP COLUMN storage_tier_id");
+                // <= 1.5.0 shape: no s3.storage_tier_id (203 moved it to vault_remote), 090 not yet applied.
+                ASSERT_FALSE(columnExists(txn, "s3", "storage_tier_id"));
                 txn.exec("DELETE FROM schema_migrations WHERE filename = '090_s3_storage_tier_id.sql'");
             }
             txn.exec("UPDATE schema_migrations SET sha256 = $2 WHERE filename = $1", pqxx::params{filename, oldHash});
@@ -943,8 +1068,7 @@ TEST_F(SqlDeployerHistoryDb, StorageLayoutMigrationBackfillsUidsAndLayoutsAndIsI
         const auto encrypting = vault("claude_test_122_enc", "s3");
         const auto plain = vault("claude_test_122_plain", "s3");
         const auto unset = vault("claude_test_122_null", "s3");
-        txn.exec("INSERT INTO s3 (vault_id, bucket, encrypt_upstream) VALUES ($1, 'b122-enc', TRUE), "
-                 "($2, 'b122-plain', FALSE), ($3, 'b122-null', NULL)", pqxx::params{encrypting, plain, unset});
+        txn.exec("INSERT INTO s3 (vault_id, encrypt_upstream) VALUES ($1, TRUE), ($2, FALSE), ($3, NULL)", pqxx::params{encrypting, plain, unset});
         std::vector<int> files;
         for (int i = 0; i < 3; ++i) {
             const auto name = "f" + std::to_string(i);
@@ -1017,8 +1141,7 @@ TEST_F(SqlDeployerHistoryDb, LayoutCheckConstraintRefusesMismatchedPairsAndUidsA
         const auto refused = [&](const std::string& encrypt, const std::string& layout) {
             pqxx::subtransaction sub(txn, "check");
             try {
-                sub.exec("INSERT INTO s3 (vault_id, bucket, encrypt_upstream, storage_layout) VALUES ($1, 'b122c', " +
-                         encrypt + ", $2)", pqxx::params{vault, layout});
+                sub.exec("INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, " + encrypt + ", $2)", pqxx::params{vault, layout});
             } catch (const pqxx::check_violation&) {
                 return true;
             }
@@ -1033,8 +1156,7 @@ TEST_F(SqlDeployerHistoryDb, LayoutCheckConstraintRefusesMismatchedPairsAndUidsA
         EXPECT_FALSE(refused("TRUE", "opaque_v1"));
         EXPECT_FALSE(refused("FALSE", "transparent"));
 
-        txn.exec("INSERT INTO s3 (vault_id, bucket, encrypt_upstream, storage_layout) VALUES ($1, 'b122c', TRUE, "
-                 "'path_v0')", pqxx::params{vault});
+        txn.exec("INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, TRUE, 'path_v0')", pqxx::params{vault});
         {
             pqxx::subtransaction flip(txn, "flip");
             EXPECT_THROW(flip.exec("UPDATE s3 SET encrypt_upstream = FALSE WHERE vault_id = $1", pqxx::params{vault}),
@@ -1087,8 +1209,8 @@ TEST_F(SqlDeployerHistoryDb, ManifestV2MigrationIsAdditiveAndIdempotent) {
         const auto vault = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES "
                                     "('claude_test_125', $1, 's3', 'claude_test_125', gen_random_uuid()) RETURNING id",
                                     pqxx::params{owner}).one_field_ref().as<int>();
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag) VALUES ($1, '.vaulthalla/index-v1.json', "
-                 "'\"e1\"')", pqxx::params{vault});
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, remote_id) VALUES "
+                 "($1, '.vaulthalla/index-v1.json', '\"e1\"', $2)", pqxx::params{vault, remoteRow(txn, owner, vault)});
         const auto dir = txn.exec("INSERT INTO fs_entry (vault_id, name, path) VALUES ($1, 'd', '/d') RETURNING id",
                                   pqxx::params{vault}).one_field_ref().as<int>();
         txn.exec("INSERT INTO directories (fs_entry_id) VALUES ($1)", pqxx::params{dir});
@@ -1151,8 +1273,9 @@ TEST_F(SqlDeployerHistoryDb, ManifestApplierBaseMigrationIsAdditiveAndIdempotent
         const auto vault = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES "
                                     "('claude_test_145', $1, 's3', 'claude_test_145', gen_random_uuid()) RETURNING id",
                                     pqxx::params{owner}).one_field_ref().as<int>();
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256) VALUES "
-                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64))", pqxx::params{vault});
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, remote_id) VALUES "
+                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64), $2)",
+                 pqxx::params{vault, remoteRow(txn, owner, vault)});
         const auto snap = txn.exec("INSERT INTO recovery_snapshot (vault_id, name, root_path, root_type, state) "
                                    "VALUES ($1, 'kept', '/', 'directory', 'ready') RETURNING id",
                                    pqxx::params{vault}).one_field_ref().as<int64_t>();
@@ -1220,8 +1343,9 @@ TEST_F(SqlDeployerHistoryDb, ManifestApplierMigrations146To148AreAdditiveAndIdem
         const auto vault = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES "
                                     "('claude_test_146', $1, 's3', 'claude_test_146', gen_random_uuid()) RETURNING id",
                                     pqxx::params{owner}).one_field_ref().as<int>();
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256) VALUES "
-                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64))", pqxx::params{vault});
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, remote_id) VALUES "
+                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64), $2)",
+                 pqxx::params{vault, remoteRow(txn, owner, vault)});
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
@@ -1314,8 +1438,9 @@ TEST_F(SqlDeployerHistoryDb, ReplicaJoinMigration150IsAdditiveAndIdempotent) {
         const auto vault = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES "
                                     "('claude_test_150', $1, 's3', 'claude_test_150', gen_random_uuid()) RETURNING id",
                                     pqxx::params{owner}).one_field_ref().as<int>();
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256) VALUES "
-                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64))", pqxx::params{vault});
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, remote_id) VALUES "
+                 "($1, '.vaulthalla/root', '\"e1\"', 4, repeat('b', 64), $2)",
+                 pqxx::params{vault, remoteRow(txn, owner, vault)});
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
@@ -2458,8 +2583,7 @@ TEST_F(SqlDeployerHistoryDb, PermanentIdsMigration158BackfillsEveryRowKeepsEvery
         };
         const auto local = vault("claude_test_158_local", "local");
         const auto opaque = vault("claude_test_158_opaque", "s3");
-        txn.exec("INSERT INTO s3 (vault_id, bucket, encrypt_upstream, storage_layout) VALUES ($1, 'b158', TRUE, "
-                 "'opaque_v1')", pqxx::params{opaque});
+        txn.exec("INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, TRUE, 'opaque_v1')", pqxx::params{opaque});
         const auto entry = [&](const int vaultId, const std::optional<int> parent, const std::string& name,
                                const std::string& path) {
             return txn.exec("INSERT INTO fs_entry (vault_id, parent_id, name, path) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -3846,6 +3970,85 @@ TEST_F(SqlDeployerHistoryDb, PriceBudgetMigration191DropsTheDeadOptionAndKeepsEv
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());
         ASSERT_NO_THROW(txn.exec(migseed::readFileToString(repoPsqlDir() / file)));
+    });
+}
+
+// 203 (remotes): the bucket columns of s3 become one vault_remote row, and everything recorded about a bucket names it.
+// For a vault in any state (in use with a manifest publish pending and trash waiting, soft-deleted, mid-attach, once
+// detached) every row and every value stays, so the next publish goes on from the same epoch, root and pending root.
+TEST_F(SqlDeployerHistoryDb, VaultRemotes203KeepsEveryRowOfAVaultInAnyState) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        undoVaultRemotes(txn);
+        const auto v = vaultsBefore203(txn);
+        // Every value of every row, remote_id aside: the tables whose keys change, and those that must not change.
+        const auto contents = [&] {
+            std::map<std::string, std::string> out;
+            for (const std::string t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root",
+                                        "remote_manifest_gc", "remote_manifest_base", "remote_manifest_pending",
+                                        "sync_file_baseline", "vault_remote_access", "directory_storage_tier",
+                                        "upstream_object_version", "vault_upstream_usage_daily", "sync_event",
+                                        "files_trashed", "vault_remote_attach", "vault_deletion", "vault"})
+                out[t] = txn.exec("SELECT COALESCE(string_agg((to_jsonb(t) - 'remote_id')::text, E'\n' ORDER BY "
+                                  "(to_jsonb(t) - 'remote_id')::text), '') FROM " + t + " t" +
+                                  (t == "remote_manifest_pending" ? " WHERE vault_id <> " + std::to_string(v.detached) : ""))
+                             .one_field_ref().as<std::string>();
+            return out;
+        };
+        const auto before = contents();
+        const auto bindings = [&](const std::string& table) {
+            return txn.exec("SELECT string_agg(concat_ws('/', vault_id, api_key_id, bucket, storage_tier_id, "
+                            "manifest_publish, bucket_probe), ' ' ORDER BY vault_id) FROM " + table)
+                .one_field_ref().as<std::string>();
+        };
+        const auto buckets = bindings("s3");
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_EQ(report.applied, std::vector<std::string>{"203_vault_remotes.sql"});
+        EXPECT_EQ(contents(), before);
+        EXPECT_EQ(bindings("vault_remote"), buckets);
+        EXPECT_FALSE(columnExists(txn, "s3", "bucket"));
+
+        const auto count = [&](const std::string& query) { return txn.exec(query).one_field_ref().as<int>(); };
+        EXPECT_EQ(count("SELECT count(*) FROM vault_remote"), 2) << "no remote before an attach's cutover";
+        for (const std::string t : {"upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
+            EXPECT_EQ(count("SELECT count(*) FROM " + t + " t LEFT JOIN vault_remote r ON r.vault_id = t.vault_id "
+                            "WHERE t.remote_id IS DISTINCT FROM r.id"), 0) << t;
+        EXPECT_EQ(count("SELECT count(*) FROM remote_manifest_pending WHERE vault_id = " + std::to_string(v.detached)), 0)
+            << "a pending publish to a bucket the vault no longer has";
+
+        const auto violates = [&]<typename Error>(const std::string& sql, Error*) {
+            pqxx::subtransaction sub(txn, "refused");
+            EXPECT_THROW(sub.exec(sql, pqxx::params{v.bound}), Error) << sql;
+        };
+        violates("DELETE FROM api_keys WHERE id = (SELECT api_key_id FROM vault_remote WHERE vault_id = $1)",
+                 static_cast<pqxx::foreign_key_violation*>(nullptr));
+        violates("INSERT INTO vault_remote (vault_id, api_key_id, bucket) SELECT vault_id, api_key_id, 'second' "
+                 "FROM vault_remote WHERE vault_id = $1", static_cast<pqxx::unique_violation*>(nullptr));
+        violates("UPDATE sync_event SET remote_id = (SELECT id FROM vault_remote WHERE vault_id <> $1) "
+                 "WHERE vault_id = $1", static_cast<pqxx::foreign_key_violation*>(nullptr));
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+    });
+}
+
+// A row that does not get its remote would be deleted: the count notices, and the whole upgrade is undone.
+TEST_F(SqlDeployerHistoryDb, VaultRemotes203StopsWhenARowWouldBeLost) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        undoVaultRemotes(txn);
+        (void)vaultsBefore203(txn);
+        txn.exec("CREATE FUNCTION claude_test_203_skip() RETURNS TRIGGER AS $$ BEGIN RETURN NULL; END $$ LANGUAGE plpgsql");
+        txn.exec("CREATE TRIGGER claude_test_203_skip BEFORE UPDATE ON remote_object_index FOR EACH ROW "
+                 "WHEN (OLD.object_key = 'o/b') EXECUTE FUNCTION claude_test_203_skip()");
+        try {
+            migseed::SqlDeployer::applyDir(txn, repoPsqlDir());
+            FAIL() << "the migration lost rows and went on";
+        } catch (const std::exception& e) {
+            EXPECT_NE(std::string(e.what()).find("remote_object_index has 2 rows after the migration, expected 4"),
+                      std::string::npos) << e.what();
+        }
     });
 }
 

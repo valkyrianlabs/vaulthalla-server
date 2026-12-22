@@ -2,6 +2,7 @@
 #include "../helpers/price_signing.hpp"
 #include "../helpers/s3_gateway.hpp"
 #include "../helpers/temp_dir.hpp"
+#include "../helpers/remote_of.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "auth/Manager.hpp"
 #include "db/encoding/interval.hpp"
@@ -698,9 +699,10 @@ void attachS3ProviderForDbTest(const std::uint32_t vaultId, const std::string& p
                 "https://s3.example.com"
             }).one_field_ref().as<std::uint32_t>();
         txn.exec(
-            "INSERT INTO s3 (vault_id, api_key_id, bucket, storage_layout) VALUES ($1, $2, $3, 'path_v0') "
-            "ON CONFLICT (vault_id) DO UPDATE SET api_key_id = EXCLUDED.api_key_id, bucket = EXCLUDED.bucket",
-            pqxx::params{vaultId, apiKeyId, "bucket-" + std::to_string(vaultId)});
+            "INSERT INTO s3 (vault_id, storage_layout) VALUES ($1, 'path_v0') ON CONFLICT (vault_id) DO NOTHING",
+            pqxx::params{vaultId});
+        (void)vh::db::query::vault::Remote::bind(txn, vaultId, apiKeyId, "bucket-" + std::to_string(vaultId),
+                                                 std::nullopt);
     });
 }
 
@@ -851,6 +853,7 @@ std::shared_ptr<vh::storage::CloudEngine> makeDbBackedCloudEngine(
     const std::shared_ptr<vh::storage::s3::Controller>& controller) {
     auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = vaultId;
+    vault->remote_id = vh::giveRemote(vaultId).id;
     vault->owner_id = 1;
     vault->type = vh::vault::model::VaultType::S3;
     vault->name = "s3-cost-safety-db";
@@ -1582,15 +1585,15 @@ TEST(S3CostSafetyTest, DryRunViewOnlyUsesFreshLocalIndexWithoutS3Refresh) {
 
     auto fake = std::make_shared<CountingS3Controller>();
     const auto vaultId = seedDryRunS3VaultForDbTest(uniqueSuffix("dryrun_view"), fake);
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remoteFile("remote.txt"), "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remoteFile("remote.txt"), "manifest");
 
     const auto viewOnly = dryRunActor(
         90'001,
         vh::rbac::role::Admin::Auditor(90'001));
-    const auto before = vh::db::query::sync::RemoteObjectIndex::summaryForVault(vaultId);
+    const auto before = vh::db::query::sync::RemoteObjectIndex::summary(vh::remoteOf(vaultId));
 
     const auto result = runDryRunCommand(vaultId, viewOnly);
-    const auto after = vh::db::query::sync::RemoteObjectIndex::summaryForVault(vaultId);
+    const auto after = vh::db::query::sync::RemoteObjectIndex::summary(vh::remoteOf(vaultId));
 
     EXPECT_EQ(0, result.exit_code) << result.stderr_text;
     EXPECT_EQ(0, fake->head_object_calls);
@@ -1606,7 +1609,7 @@ TEST(S3CostSafetyTest, DryRunRefreshIndexRequiresTriggerPermission) {
 
     auto fake = std::make_shared<CountingS3Controller>();
     const auto vaultId = seedDryRunS3VaultForDbTest(uniqueSuffix("dryrun_refresh_denied"), fake);
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remoteFile("remote.txt"), "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remoteFile("remote.txt"), "manifest");
 
     const auto viewOnly = dryRunActor(
         90'002,
@@ -1625,7 +1628,7 @@ TEST(S3CostSafetyTest, DryRunRefreshIndexWithTriggerMayUseS3HeadMetrics) {
 
     auto fake = std::make_shared<CountingS3Controller>();
     const auto vaultId = seedDryRunS3VaultForDbTest(uniqueSuffix("dryrun_refresh_allowed"), fake);
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remoteFile("remote.txt"), "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remoteFile("remote.txt"), "manifest");
 
     const auto trigger = dryRunActor(
         90'003,
@@ -1659,12 +1662,13 @@ TEST(S3CostSafetyTest, DryRunReportsMissingAndStaleLocalIndexWithoutS3Refresh) {
 
     auto staleFake = std::make_shared<CountingS3Controller>();
     const auto staleVaultId = seedDryRunS3VaultForDbTest(uniqueSuffix("dryrun_stale"), staleFake);
+    const auto staleRemote = vh::remoteOf(staleVaultId);
     vh::db::Transactions::exec("S3CostSafetyTest::seedStaleDryRunIndex", [&](pqxx::work& txn) {
         txn.exec(
             "INSERT INTO remote_object_index "
-            "(vault_id, object_key, size_bytes, last_modified, etag, source, indexed_at) "
-            "VALUES ($1, $2, $3, CURRENT_TIMESTAMP - INTERVAL '2 hours', $4, $5, CURRENT_TIMESTAMP - INTERVAL '2 hours')",
-            pqxx::params{staleVaultId, "stale.txt", 1, "\"stale\"", "manifest"});
+            "(vault_id, object_key, size_bytes, last_modified, etag, source, indexed_at, remote_id) "
+            "VALUES ($1, $2, $3, CURRENT_TIMESTAMP - INTERVAL '2 hours', $4, $5, CURRENT_TIMESTAMP - INTERVAL '2 hours', $6)",
+            pqxx::params{staleVaultId, "stale.txt", 1, "\"stale\"", "manifest", staleRemote.id});
     });
     auto staleEngine = std::static_pointer_cast<vh::storage::CloudEngine>(
         vh::runtime::Deps::get().storageManager->getEngine(staleVaultId));
@@ -1912,14 +1916,15 @@ TEST(S3CostSafetyTest, RemoteObjectIndexRoundTripsEncryptionMetadata) {
     ensureDbReady();
 
     const auto vaultId = seedS3VaultForDbTest(uniqueSuffix("remote_index_iv"));
+    (void)vh::giveRemote(vaultId);
     auto remote = remoteFile("encrypted/from-index.txt");
     remote->content_hash = "content-hash";
     remote->remote_encrypted = true;
     remote->encryption_iv = "iv-from-index";
     remote->encrypted_with_key_version = 7;
 
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remote, "manifest");
-    const auto files = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remote, "manifest");
+    const auto files = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
 
     ASSERT_EQ(1u, files.size());
     EXPECT_EQ("/encrypted/from-index.txt", files[0]->path.string());
@@ -1936,6 +1941,7 @@ TEST(S3CostSafetyTest, RemoteObjectIndexPreservesEncryptionMetadataForSameObject
     ensureDbReady();
 
     const auto vaultId = seedS3VaultForDbTest(uniqueSuffix("remote_index_preserve_iv"));
+    (void)vh::giveRemote(vaultId);
     auto manifest = remoteFile("encrypted/preserve.txt");
     manifest->updated_at = 1'777'777'000;
     manifest->remote_etag = "\"same-etag\"";
@@ -1944,16 +1950,16 @@ TEST(S3CostSafetyTest, RemoteObjectIndexPreservesEncryptionMetadataForSameObject
     manifest->remote_encrypted = true;
     manifest->encryption_iv = "iv-from-manifest";
     manifest->encrypted_with_key_version = 4;
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, manifest, "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), manifest, "manifest");
 
     auto sameFromList = remoteFile("encrypted/preserve.txt");
     sameFromList->updated_at = manifest->updated_at;
     sameFromList->size_bytes = manifest->size_bytes;
     sameFromList->remote_etag = manifest->remote_etag;
     sameFromList->remote_version_id = manifest->remote_version_id;
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, sameFromList, "list_objects_v2");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), sameFromList, "list_objects_v2");
 
-    auto files = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    auto files = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, files.size());
     EXPECT_EQ("content-hash", files[0]->content_hash.value_or(""));
     ASSERT_TRUE(files[0]->remote_encrypted);
@@ -1966,9 +1972,9 @@ TEST(S3CostSafetyTest, RemoteObjectIndexPreservesEncryptionMetadataForSameObject
     changedFromList->size_bytes = manifest->size_bytes;
     changedFromList->remote_etag = "\"changed-etag\"";
     changedFromList->remote_version_id = manifest->remote_version_id;
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, changedFromList, "list_objects_v2");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), changedFromList, "list_objects_v2");
 
-    files = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    files = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, files.size());
     EXPECT_FALSE(files[0]->content_hash);
     EXPECT_FALSE(files[0]->remote_encrypted);
@@ -2002,7 +2008,7 @@ TEST(S3CostSafetyTest, PlaintextUpstreamUploadMutationDoesNotPoisonRemoteIndexWi
     EXPECT_EQ(originalIv, local->encryption_iv);
     EXPECT_EQ(originalKeyVersion, local->encrypted_with_key_version);
 
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, indexed.size());
     ASSERT_TRUE(indexed[0]->remote_encrypted);
     EXPECT_FALSE(*indexed[0]->remote_encrypted);
@@ -2032,7 +2038,7 @@ TEST(S3CostSafetyTest, EncryptedUpstreamUploadMutationStoresRemoteEncryptionMeta
 
     ASSERT_NO_THROW(engine->applyRemoteIndexMutation(plan));
 
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, indexed.size());
     ASSERT_TRUE(indexed[0]->remote_encrypted);
     EXPECT_TRUE(*indexed[0]->remote_encrypted);
@@ -2066,7 +2072,7 @@ TEST(S3CostSafetyTest, UploadMutationStoresConfiguredAwsStorageClass) {
 
     ASSERT_NO_THROW(engine->applyRemoteIndexMutation(plan));
 
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     ASSERT_EQ(1u, indexed.size());
     ASSERT_TRUE(indexed[0]->remote_storage_class);
     EXPECT_EQ("STANDARD_IA", *indexed[0]->remote_storage_class);
@@ -2328,7 +2334,7 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteMarksTombstoneWithoutDirectUpstreamDel
     });
     upsertGatewayObjectForDbTest(vaultId, std::string(objectKey), "\"gateway-etag\"", 42);
     vh::db::query::s3::Gateway::upsertObjectMetadata(vaultId, std::string(objectKey), {{"color", "blue"}});
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remoteFile(std::string(objectKey)), "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remoteFile(std::string(objectKey)), "manifest");
 
     vh::protocols::s3::ObjectStore store;
     vh::protocols::s3::ResolvedBucket bucket{
@@ -2357,7 +2363,7 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteMarksTombstoneWithoutDirectUpstreamDel
             !file->deleted_at.has_value();
     }));
 
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     EXPECT_TRUE(std::ranges::any_of(indexed, [&](const auto& file) {
         return file && file->path.generic_string() == std::string("/") + std::string(objectKey);
     }));
@@ -2392,7 +2398,7 @@ TEST(S3CostSafetyTest, CloudTrashPurgeDeletesRemoteIndexWithoutRemoteOnlyDownloa
     remote->size_bytes = created->size_bytes;
     remote->updated_at = created->updated_at;
     remote->remote_etag = "\"remote-before-delete\"";
-    vh::db::query::sync::RemoteObjectIndex::upsertFile(vaultId, remote, "manifest");
+    vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remote, "manifest");
 
     ASSERT_NO_THROW(engine->remove(path, owner->id));
     EXPECT_FALSE(vh::db::query::fs::File::getFileByPath(vaultId, path));
@@ -2414,7 +2420,7 @@ TEST(S3CostSafetyTest, CloudTrashPurgeDeletesRemoteIndexWithoutRemoteOnlyDownloa
     EXPECT_FALSE(vh::db::query::fs::File::getFileByPath(vaultId, path));
     EXPECT_TRUE(vh::db::query::fs::File::listTrashedFiles(vaultId).empty());
 
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(vaultId));
     EXPECT_TRUE(std::ranges::none_of(indexed, [&](const auto& file) {
         return file && file->path == path;
     }));
@@ -3680,7 +3686,7 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteLocalFirstDoesNotCommitCredentialBudge
     constexpr std::string_view objectKey = "remote-delete.txt";
     upsertGatewayObjectForDbTest(fixture.vault_id, std::string(objectKey), "\"remote-delete-etag\"", 42);
     vh::db::query::sync::RemoteObjectIndex::upsertFile(
-        fixture.vault_id,
+        vh::remoteOf(fixture.vault_id),
         remoteFile(std::string(objectKey)),
         "manifest");
 
@@ -3695,7 +3701,7 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteLocalFirstDoesNotCommitCredentialBudge
     EXPECT_EQ(response.result(), http::status::no_content) << response.body();
     EXPECT_EQ(0, fixture.controller->delete_object_calls);
     EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(fixture.vault_id, std::string(objectKey)));
-    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(fixture.vault_id);
+    const auto indexed = vh::db::query::sync::RemoteObjectIndex::listFiles(vh::remoteOf(fixture.vault_id));
     EXPECT_TRUE(std::ranges::any_of(indexed, [&](const auto& file) {
         return file && file->path.generic_string() == std::string("/") + std::string(objectKey);
     }));
@@ -4108,12 +4114,13 @@ TEST(S3CostSafetyTest, StaleRemoteIndexAfterManifestRefreshFailureStallsWithoutG
     ensureDbReady();
 
     const auto vaultId = seedS3VaultForDbTest(uniqueSuffix("stale_index"));
+    const auto remote = vh::giveRemote(vaultId);
     vh::db::Transactions::exec("S3CostSafetyTest::seedStaleRemoteIndex", [&](pqxx::work& txn) {
         txn.exec(
             "INSERT INTO remote_object_index "
-            "(vault_id, object_key, size_bytes, last_modified, etag, source, indexed_at) "
-            "VALUES ($1, $2, $3, CURRENT_TIMESTAMP - INTERVAL '2 hours', $4, $5, CURRENT_TIMESTAMP - INTERVAL '2 hours')",
-            pqxx::params{vaultId, "stale.txt", 1, "\"stale\"", "manifest"});
+            "(vault_id, object_key, size_bytes, last_modified, etag, source, indexed_at, remote_id) "
+            "VALUES ($1, $2, $3, CURRENT_TIMESTAMP - INTERVAL '2 hours', $4, $5, CURRENT_TIMESTAMP - INTERVAL '2 hours', $6)",
+            pqxx::params{vaultId, "stale.txt", 1, "\"stale\"", "manifest", remote.id});
     });
 
     auto fake = std::make_shared<ManifestRaceS3Controller>();

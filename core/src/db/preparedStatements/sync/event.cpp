@@ -13,7 +13,8 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 status,
                 trigger,
                 retry_attempt,
-                config_hash
+                config_hash,
+                remote_id
             )
             VALUES
             (
@@ -22,7 +23,8 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 COALESCE($3, 'running'),
                 COALESCE($4, 'schedule'),
                 COALESCE($5, 0),
-                $6
+                $6,
+                (SELECT r.id FROM vault_remote r WHERE r.vault_id = $1 AND r.id = $7::int)
             )
             RETURNING id, run_uuid;
         )SQL"

@@ -12,6 +12,7 @@
 #include "db/Transactions.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/query/vault/APIKey.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -957,7 +958,9 @@ void stepReplicas(const Ctx& ctx) {
                       ::vh::audit::Outcome::Info);
             continue;
         }
-        const auto state = db::query::sync::Manifest::state(*found);
+        const auto remote = db::query::vault::Remote::find(*found);
+        if (!remote) continue;
+        const auto state = db::query::sync::Manifest::state(*remote);
         if (state.writers_change || std::ranges::find(state.writers, self) == state.writers.end()) continue;
         for (const auto& f : v.former_replicas) {
             if (!f.node_id) {
@@ -968,7 +971,7 @@ void stepReplicas(const Ctx& ctx) {
             }
             if (*f.node_id == self || std::ranges::find(state.writers, *f.node_id) == state.writers.end()) continue;
             db::query::sync::Manifest::setWritersChange(
-                *found, vl::vaultfmt::manifest::WritersChange{vl::vaultfmt::manifest::WritersChange::Kind::Remove, *f.node_id});
+                *remote, vl::vaultfmt::manifest::WritersChange{vl::vaultfmt::manifest::WritersChange::Kind::Remove, *f.node_id});
             audit("cloud.replica.drop", *found, {{"node", *f.node_id}, {"reason", f.reason.value_or("")}},
                   fmt::format("vault {}: {} is no longer a replica at Vaulthalla Cloud ({}); the next publish drops it "
                               "from the manifest's writers",

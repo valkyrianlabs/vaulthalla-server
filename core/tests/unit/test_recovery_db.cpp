@@ -3,6 +3,7 @@
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
+#include "../helpers/remote_of.hpp"
 #include "db/query/rbac/role/Admin.hpp"
 #include "db/query/recovery/Blob.hpp"
 #include "db/query/recovery/Generation.hpp"
@@ -609,16 +610,17 @@ TEST_F(RecoveryDbTest, RetentionKeepsPendingVersionsUnlessTheQuotaNeedsThemAndNe
 
 TEST_F(RecoveryDbTest, ObjectVersionsKeepOriginAndMetadataAndTrackNoncurrentAndGone) {
     const auto vaultId = addVault();
+    const auto remote = giveRemote(vaultId).id;
     using clock = std::chrono::system_clock;
     const auto t0 = clock::now();
-    rq::ObjectVersionRow ours{.vault_id = vaultId, .object_key = "docs/a.txt", .version_id = "v1", .is_latest = true,
+    rq::ObjectVersionRow ours{.vault_id = vaultId, .remote_id = remote, .object_key = "docs/a.txt", .version_id = "v1", .is_latest = true,
                               .etag = "\"e1\"", .size_bytes = 116, .last_modified = 1760000000,
                               .origin = "vaulthalla", .encrypted = true, .encryption_iv = "ivO", .key_version = 3,
                               .content_hash = "h1", .plaintext_bytes = 100};
     const auto id1 = rq::ObjectVersion::upsert(ours, t0);
 
     // The same version observed in a listing: metadata kept, origin not downgraded.
-    rq::ObjectVersionRow observed{.vault_id = vaultId, .object_key = "docs/a.txt", .version_id = "v1",
+    rq::ObjectVersionRow observed{.vault_id = vaultId, .remote_id = remote, .object_key = "docs/a.txt", .version_id = "v1",
                                   .is_latest = true, .size_bytes = 116, .storage_class = "STANDARD",
                                   .last_modified = 1760000000, .origin = "observed"};
     EXPECT_EQ(rq::ObjectVersion::upsert(observed, t0), id1);
@@ -637,11 +639,11 @@ TEST_F(RecoveryDbTest, ObjectVersionsKeepOriginAndMetadataAndTrackNoncurrentAndG
     v2.size_bytes = 200;
     v2.last_modified = 1760003600;
     static_cast<void>(rq::ObjectVersion::upsert(v2, t0));
-    EXPECT_EQ(rq::ObjectVersion::markSuperseded(vaultId, "docs/a.txt", "v2", 1760003600), 1u);
+    EXPECT_EQ(rq::ObjectVersion::markSuperseded(remoteOf(vaultId), "docs/a.txt", "v2", 1760003600), 1u);
     row = rq::ObjectVersion::get(id1);
     EXPECT_FALSE(row->is_latest);
     EXPECT_EQ(row->became_noncurrent_at, 1760003600);
-    static_cast<void>(rq::ObjectVersion::markSuperseded(vaultId, "docs/a.txt", "v2", 1760009999));
+    static_cast<void>(rq::ObjectVersion::markSuperseded(remoteOf(vaultId), "docs/a.txt", "v2", 1760009999));
     EXPECT_EQ(rq::ObjectVersion::get(id1)->became_noncurrent_at, 1760003600) << "kept when already set";
     // Seeing the noncurrent version again in a listing doesn't reset when it became noncurrent.
     observed.is_latest = false;
@@ -649,76 +651,78 @@ TEST_F(RecoveryDbTest, ObjectVersionsKeepOriginAndMetadataAndTrackNoncurrentAndG
     EXPECT_EQ(rq::ObjectVersion::get(id1)->became_noncurrent_at, 1760003600);
 
     // A delete marker and an observed version of another key under the prefix.
-    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .object_key = "docs/b.txt", .version_id = "m1",
+    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .remote_id = remote, .object_key = "docs/b.txt", .version_id = "m1",
                                                  .is_delete_marker = true, .is_latest = true,
                                                  .last_modified = 1760007200, .origin = "observed"}, t0));
-    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .object_key = "docs/b.txt", .version_id = "b0",
+    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .remote_id = remote, .object_key = "docs/b.txt", .version_id = "b0",
                                                  .is_latest = false, .last_modified = 1760000000, .origin = "observed",
                                                  .became_noncurrent_at = 1760007200}, t0));
-    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .object_key = "other/c.txt", .version_id = "c1",
+    static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .remote_id = remote, .object_key = "other/c.txt", .version_id = "c1",
                                                  .is_latest = true, .size_bytes = 5, .last_modified = 1760000000,
                                                  .origin = "observed"}, t0));
 
-    auto summary = rq::ObjectVersion::noncurrentSummary(vaultId);
+    auto summary = rq::ObjectVersion::noncurrentSummary(remoteOf(vaultId));
     EXPECT_EQ(summary.versions, 2u);
     EXPECT_EQ(summary.bytes, 116u);
     EXPECT_EQ(summary.unknown_size, 1u);
     EXPECT_EQ(summary.delete_markers, 1u);
     EXPECT_EQ(summary.oldest_noncurrent_at, 1760003600);
 
-    EXPECT_EQ(rq::ObjectVersion::listForKey(vaultId, "docs/a.txt", false, 10).front().version_id, "v2");
-    EXPECT_EQ(rq::ObjectVersion::listUnderPrefix(vaultId, "docs/", false, 10).size(), 4u);
-    const auto asOf = rq::ObjectVersion::listAsOf(vaultId, "docs/", 1760005000, 10);
+    EXPECT_EQ(rq::ObjectVersion::listForKey(remoteOf(vaultId), "docs/a.txt", false, 10).front().version_id, "v2");
+    EXPECT_EQ(rq::ObjectVersion::listUnderPrefix(remoteOf(vaultId), "docs/", false, 10).size(), 4u);
+    const auto asOf = rq::ObjectVersion::listAsOf(remoteOf(vaultId), "docs/", 1760005000, 10);
     ASSERT_EQ(asOf.size(), 2u);
     EXPECT_EQ(asOf[0].version_id, "v2");
     EXPECT_EQ(asOf[1].version_id, "b0");
-    EXPECT_EQ(rq::ObjectVersion::listAsOf(vaultId, "docs/", 1760010000, 10)[1].version_id, "m1") << "deleted by then";
+    EXPECT_EQ(rq::ObjectVersion::listAsOf(remoteOf(vaultId), "docs/", 1760010000, 10)[1].version_id, "m1") << "deleted by then";
 
     // Byte-hours: v1 (116 B) noncurrent from 1760003600; window of 2 h from there.
-    const auto bh = rq::ObjectVersion::noncurrentByteHours(vaultId, 1760003600, 1760003600 + 7200);
+    const auto bh = rq::ObjectVersion::noncurrentByteHours(remoteOf(vaultId), 1760003600, 1760003600 + 7200);
     EXPECT_EQ(std::stod(bh.byte_hours), 232.0);
     EXPECT_EQ(bh.versions, 1u);
     EXPECT_EQ(bh.unknown_size, 1u) << "b0 (no size) is noncurrent for the window's last hour";
-    EXPECT_EQ(rq::ObjectVersion::noncurrentByteHours(vaultId, 1760003600, 1760007200).unknown_size, 0u)
+    EXPECT_EQ(rq::ObjectVersion::noncurrentByteHours(remoteOf(vaultId), 1760003600, 1760007200).unknown_size, 0u)
         << "b0 became noncurrent after this window";
-    EXPECT_EQ(rq::ObjectVersion::noncurrentByteHours(vaultId, 10, 10).byte_hours, "0");
+    EXPECT_EQ(rq::ObjectVersion::noncurrentByteHours(remoteOf(vaultId), 10, 10).byte_hours, "0");
 
     // A complete listing of docs/ that no longer shows v1: gone (only under the prefix, only rows not seen since).
     const auto listing = t0 + std::chrono::seconds(5);
     for (const auto& [key, ver] : std::vector<std::pair<std::string, std::string>>{{"docs/a.txt", "v2"},
                                                                                    {"docs/b.txt", "m1"},
                                                                                    {"docs/b.txt", "b0"}}) {
-        auto seen = *rq::ObjectVersion::find(vaultId, key, ver);
+        auto seen = *rq::ObjectVersion::find(remoteOf(vaultId), key, ver);
         static_cast<void>(rq::ObjectVersion::upsert(seen, listing + std::chrono::milliseconds(10)));
     }
-    EXPECT_EQ(rq::ObjectVersion::markGoneUnder(vaultId, "docs/", listing), 1u);
+    EXPECT_EQ(rq::ObjectVersion::markGoneUnder(remoteOf(vaultId), "docs/", listing), 1u);
     EXPECT_TRUE(rq::ObjectVersion::get(id1)->gone_at);
-    EXPECT_FALSE(rq::ObjectVersion::find(vaultId, "other/c.txt", "c1")->gone_at) << "outside the prefix";
-    EXPECT_EQ(rq::ObjectVersion::listForKey(vaultId, "docs/a.txt", false, 10).size(), 1u);
-    EXPECT_EQ(rq::ObjectVersion::listForKey(vaultId, "docs/a.txt", true, 10).size(), 2u);
-    EXPECT_EQ(rq::ObjectVersion::noncurrentSummary(vaultId).versions, 1u);
+    EXPECT_FALSE(rq::ObjectVersion::find(remoteOf(vaultId), "other/c.txt", "c1")->gone_at) << "outside the prefix";
+    EXPECT_EQ(rq::ObjectVersion::listForKey(remoteOf(vaultId), "docs/a.txt", false, 10).size(), 1u);
+    EXPECT_EQ(rq::ObjectVersion::listForKey(remoteOf(vaultId), "docs/a.txt", true, 10).size(), 2u);
+    EXPECT_EQ(rq::ObjectVersion::noncurrentSummary(remoteOf(vaultId)).versions, 1u);
     // Gone versions still accrued while they existed.
-    EXPECT_GT(std::stod(rq::ObjectVersion::noncurrentByteHours(vaultId, 1760003600, 1760003600 + 7200).byte_hours), 0.0);
+    EXPECT_GT(std::stod(rq::ObjectVersion::noncurrentByteHours(remoteOf(vaultId), 1760003600, 1760003600 + 7200).byte_hours), 0.0);
     // Seen again: no longer gone.
     static_cast<void>(rq::ObjectVersion::upsert(observed, listing + std::chrono::seconds(1)));
     EXPECT_FALSE(rq::ObjectVersion::get(id1)->gone_at);
 
-    EXPECT_THROW(static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .object_key = "k",
+    EXPECT_THROW(static_cast<void>(rq::ObjectVersion::upsert({.vault_id = vaultId, .remote_id = remote, .object_key = "k",
                                                               .version_id = "x", .origin = "guess"})),
                  std::invalid_argument);
 }
 
 TEST_F(RecoveryDbTest, UsageCountersAddUpPerVaultAndDay) {
     const auto vaultId = addVault();
+    const auto remote = giveRemote(vaultId).id;
     rq::UsageCounters delta;
     delta.put_requests = 3;
     delta.overwritten_bytes = 1000;
-    rq::Usage::add(vaultId, "2026-10-01", delta);
-    rq::Usage::add(vaultId, "2026-10-01", delta);
+    rq::Usage::add({.vault_id = vaultId, .day = "2026-10-01", .counters = delta, .remote_id = remote});
+    rq::Usage::add({.vault_id = vaultId, .day = "2026-10-01", .counters = delta, .remote_id = remote});
     delta.version_restore_requests = 1;
-    rq::Usage::addMany({{.vault_id = vaultId, .day = "2026-10-03", .counters = delta},
+    // Without a remote too (an attach before its cutover): a row of its own, one day when read.
+    rq::Usage::addMany({{.vault_id = vaultId, .day = "2026-10-03", .counters = delta, .remote_id = remote},
                         {.vault_id = vaultId, .day = "2026-10-01", .counters = delta}});
-    rq::Usage::add(vaultId, "2026-10-02", {});   // empty: nothing written
+    rq::Usage::add({.vault_id = vaultId, .day = "2026-10-02"});   // empty: nothing written
 
     const auto days = rq::Usage::range(vaultId, "2026-09-01", "2026-10-31");
     ASSERT_EQ(days.size(), 2u);
@@ -736,9 +740,10 @@ TEST_F(RecoveryDbTest, UsageCountersAddUpPerVaultAndDay) {
     EXPECT_EQ(rq::Usage::totals(vaultId, "2026-10-02", "2026-10-31").counters.put_requests, 3u);
     EXPECT_EQ(rq::Usage::totals(addVault()).days, 0u);
 
-    rq::Usage::add(vaultId, db::Transactions::read("today", [](pqxx::transaction_base& txn) {
-                       return txn.exec("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD')").one_field_ref().as<std::string>();
-                   }), delta);
+    const auto today = db::Transactions::read("today", [](pqxx::transaction_base& txn) {
+        return txn.exec("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD')").one_field_ref().as<std::string>();
+    });
+    rq::Usage::add({.vault_id = vaultId, .day = today, .counters = delta, .remote_id = remote});
     EXPECT_EQ(rq::Usage::lastDays(vaultId, 7).size(), 1u);
 
     rq::UsageCounters sum;
@@ -786,6 +791,88 @@ TEST_F(RecoveryDbTest, PlansMoveThroughTheirStates) {
     EXPECT_EQ(rq::Plan::listByVault(vaultId, 10).size(), 2u);
     EXPECT_GE(rq::Plan::purgeOlderThan(now + 3600), 2u);
     EXPECT_FALSE(rq::Plan::get(id));
+}
+
+// Thrown out of a transaction to undo it: what only a schema that allows several buckets can show.
+struct RolledBack : std::runtime_error {
+    RolledBack() : std::runtime_error("rolled back (test)") {}
+};
+
+// Two buckets may hold different versions under one key. An upload to one never marks the other's version as replaced.
+TEST_F(RecoveryDbTest, AnUploadReplacesVersionsInItsOwnBucketOnly) {
+    const auto vaultId = addVault();
+    const auto first = giveRemote(vaultId);
+    EXPECT_THROW(db::Transactions::exec("test::twoRemotes", [&](pqxx::work& txn) {
+        txn.exec("DROP INDEX vault_remote_one_per_vault");
+        const auto second = txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket) SELECT vault_id, api_key_id, "
+                                     "bucket || '-second' FROM vault_remote WHERE id = $1 RETURNING id",
+                                     pqxx::params{first.id}).one_field_ref().as<uint32_t>();
+        for (const auto remote : {first.id, second})
+            for (const std::string version : {"v1", "v2"})
+                txn.exec("INSERT INTO upstream_object_version (vault_id, remote_id, object_key, version_id, is_latest, "
+                         "origin) VALUES ($1, $2, 'o/a', $3, $4, 'vaulthalla')",
+                         pqxx::params{vaultId, remote, version, version == "v1"});
+        txn.exec(pqxx::prepped{"recovery_object_version_supersede"}, pqxx::params{second, "o/a", "v2", 1760003600.0});
+        txn.exec(pqxx::prepped{"recovery_object_version_make_current"}, pqxx::params{second, "o/a", "v2"});
+        const auto latest = [&](const uint32_t remote) {
+            return txn.exec("SELECT string_agg(version_id, ',') FROM upstream_object_version WHERE remote_id = $1 "
+                            "AND is_latest", pqxx::params{remote}).one_field_ref().as<std::string>();
+        };
+        EXPECT_EQ(latest(second), "v2");
+        EXPECT_EQ(latest(first.id), "v1") << "nothing was uploaded to this bucket";
+        throw RolledBack{};
+    }), RolledBack);
+}
+
+// A remote that goes leaves its history to the vault: a retired key is still needed for the versions it sealed. A vault
+// that goes takes everything, also with a bucket and a history.
+TEST_F(RecoveryDbTest, ARemovedRemoteLeavesItsHistoryAndADeletedVaultLeavesNothing) {
+    const auto vaultId = addVault();
+    const auto rows = [&](const std::string& table) {
+        return db::Transactions::exec("test::rows", [&](pqxx::work& txn) {
+            const auto r = txn.exec("SELECT count(*), count(remote_id) FROM " + table + " WHERE vault_id = $1",
+                                    pqxx::params{vaultId}).one_row();
+            return std::pair{r[0].as<int>(), r[1].as<int>()};
+        });
+    };
+    const auto record = [&](const vault::model::RemoteRef remote) {
+        sql("INSERT INTO upstream_object_version (vault_id, remote_id, object_key, version_id, origin, key_version) "
+            "VALUES ($1, $2, 'o/a', 'v1', 'vaulthalla', 7)", pqxx::params{vaultId, remote.id});
+        sql("INSERT INTO vault_upstream_usage_daily (vault_id, remote_id, day, put_requests) VALUES "
+            "($1, $2, '2026-12-01', 3)", pqxx::params{vaultId, remote.id});
+        sql("INSERT INTO sync_event (vault_id, remote_id) VALUES ($1, $2)", pqxx::params{vaultId, remote.id});
+        sql("INSERT INTO remote_object_index (vault_id, remote_id, object_key) VALUES ($1, $2, 'o/a')",
+            pqxx::params{vaultId, remote.id});
+    };
+    const auto remote = giveRemote(vaultId);
+    record(remote);
+    sql("INSERT INTO vault_upstream_usage_daily (vault_id, day, put_requests) VALUES ($1, '2026-12-01', 2)",
+        pqxx::params{vaultId});   // sent before the vault had a bucket
+
+    db::Transactions::exec("test::remove", [&](pqxx::work& txn) { db::query::vault::Remote::remove(txn, remote); });
+    EXPECT_FALSE(db::query::vault::Remote::find(vaultId));
+    EXPECT_EQ(rows("remote_object_index"), std::pair(0, 0));
+    EXPECT_EQ(rows("upstream_object_version"), std::pair(1, 0));
+    EXPECT_EQ(rows("sync_event"), std::pair(1, 0));
+    EXPECT_EQ(rows("vault_upstream_usage_daily"), std::pair(1, 0)) << "added to the day's row";
+    EXPECT_EQ(db::Transactions::exec("test::puts", [&](pqxx::work& txn) {
+        return txn.exec("SELECT sum(put_requests) FROM vault_upstream_usage_daily WHERE vault_id = $1",
+                        pqxx::params{vaultId}).one_field_ref().as<int>();
+    }), 5);
+    EXPECT_EQ(rq::ObjectVersion::keyVersions(vaultId), std::vector<unsigned int>{7});
+
+    db::Transactions::exec("test::again", [&](pqxx::work& txn) {   // the next bucket: a remote of its own
+        const auto key = txn.exec("SELECT id FROM api_keys WHERE name = 'remote-key-' || $1::int",
+                                  pqxx::params{vaultId}).one_field_ref().as<uint32_t>();
+        const auto next = db::query::vault::Remote::bind(txn, vaultId, key, "next-bucket", std::nullopt);
+        EXPECT_NE(next.id, remote.id);
+        EXPECT_EQ(db::query::vault::Remote::bind(txn, vaultId, key, "renamed-bucket", std::nullopt).id, next.id)
+            << "a changed binding is the same remote";
+    });
+    record(remoteOf(vaultId));
+    EXPECT_NO_THROW(sql("DELETE FROM vault WHERE id = $1", pqxx::params{vaultId}));
+    for (const auto* t : {"upstream_object_version", "vault_upstream_usage_daily", "sync_event", "remote_object_index"})
+        EXPECT_EQ(rows(t).first, 0) << t;
 }
 
 }

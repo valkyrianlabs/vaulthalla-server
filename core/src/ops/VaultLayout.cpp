@@ -191,7 +191,7 @@ Status start(const Actor& actor, const StartRequest& request) {
                                    vault::layout::to_string(existing->state)));
     try {
         // The capability as the bucket answers now, not as a probe once recorded it (spec 01 §6.1 step 5).
-        (void)storage::bucket_capability::reprobe(vault->id, *engine->s3Controller());
+        (void)storage::bucket_capability::reprobe(engine->remote(), *engine->s3Controller());
         vault::layout::requirePreconditions(*engine);
     } catch (const std::exception& e) {
         throw Conflict(fmt::format("vault '{}' can't migrate now: {}", vault->name, e.what()));

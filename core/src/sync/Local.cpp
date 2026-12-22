@@ -554,7 +554,7 @@ void Local::removeTrashedFiles() {
                 } else {
                     cloud->purge(file);
                 }
-                db::query::sync::RemoteObjectIndex::deleteKey(file->vault_id, key);
+                db::query::sync::RemoteObjectIndex::deleteKey(cloud->remote(), key);
                 purged.push_back({file, scoped});
                 remoteIndexMutated = true;
                 purgeSucceeded = true;

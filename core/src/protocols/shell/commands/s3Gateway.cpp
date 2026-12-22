@@ -6,6 +6,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/APIKey.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
@@ -958,7 +959,8 @@ CommandResult handleBucketBackfill(const CommandCall& call) {
     const bool calculateEtags = hasFlag(call, "calculate-etags");
     std::uint64_t calculated = 0;
     if (binding.mode == "remote_cache" || binding.mode == "remote_proxy") {
-        db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(binding.vault_id);
+        if (const auto remote = db::query::vault::Remote::find(binding.vault_id))
+            db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(*remote);
     } else {
         db::query::s3::Gateway::backfillObjectStateFromFs(binding.vault_id);
     }

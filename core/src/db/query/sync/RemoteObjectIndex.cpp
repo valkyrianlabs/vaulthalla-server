@@ -41,17 +41,17 @@ bool RemoteIndexSummary::isStale(const std::optional<std::chrono::seconds> maxAg
     return now > *indexed_at && now - *indexed_at > maxAge->count();
 }
 
-uint64_t RemoteObjectIndex::countForVault(const uint32_t vaultId) {
-    return Transactions::exec("RemoteObjectIndex::countForVault", [&](pqxx::work& txn) {
-        return txn.exec(pqxx::prepped{"remote_object_index.count_for_vault"}, vaultId).one_field_ref().as<uint64_t>();
+uint64_t RemoteObjectIndex::count(const RemoteRef remote) {
+    return Transactions::exec("RemoteObjectIndex::count", [&](pqxx::work& txn) {
+        return txn.exec(pqxx::prepped{"remote_object_index.count"}, remote.id).one_field_ref().as<uint64_t>();
     });
 }
 
-RemoteIndexSummary RemoteObjectIndex::summaryForVault(const uint32_t vaultId, const std::string& manifestKey) {
-    return Transactions::exec("RemoteObjectIndex::summaryForVault", [&](pqxx::work& txn) {
+RemoteIndexSummary RemoteObjectIndex::summary(const RemoteRef remote, const std::string& manifestKey) {
+    return Transactions::exec("RemoteObjectIndex::summary", [&](pqxx::work& txn) {
         RemoteIndexSummary summary;
 
-        const auto indexRes = txn.exec(pqxx::prepped{"remote_object_index.summary_for_vault"}, vaultId);
+        const auto indexRes = txn.exec(pqxx::prepped{"remote_object_index.summary"}, remote.id);
         if (!indexRes.empty()) {
             const auto row = indexRes.one_row_ref();
             summary.object_count = row["object_count"].as<uint64_t>();
@@ -59,7 +59,7 @@ RemoteIndexSummary RemoteObjectIndex::summaryForVault(const uint32_t vaultId, co
             if (!row["indexed_at"].is_null()) summary.indexed_at = parsePostgresTimestamp(row["indexed_at"].as<std::string>());
         }
 
-        const auto manifestRes = txn.exec(pqxx::prepped{"remote_manifest_state.get"}, pqxx::params{vaultId, manifestKey});
+        const auto manifestRes = txn.exec(pqxx::prepped{"remote_manifest_state.get"}, pqxx::params{remote.id, manifestKey});
         if (!manifestRes.empty()) {
             const auto row = manifestRes.one_row_ref();
             if (!row["etag"].is_null()) summary.manifest_etag = row["etag"].as<std::string>();
@@ -73,9 +73,9 @@ RemoteIndexSummary RemoteObjectIndex::summaryForVault(const uint32_t vaultId, co
     });
 }
 
-std::vector<RemoteObjectIndex::FilePtr> RemoteObjectIndex::listFilesForVault(const uint32_t vaultId) {
-    return Transactions::exec("RemoteObjectIndex::listFilesForVault", [&](pqxx::work& txn) {
-        const auto res = txn.exec(pqxx::prepped{"remote_object_index.list_for_vault"}, vaultId);
+std::vector<RemoteObjectIndex::FilePtr> RemoteObjectIndex::listFiles(const RemoteRef remote) {
+    return Transactions::exec("RemoteObjectIndex::listFiles", [&](pqxx::work& txn) {
+        const auto res = txn.exec(pqxx::prepped{"remote_object_index.list"}, remote.id);
         std::vector<FilePtr> files;
         files.reserve(res.size());
         for (const auto& row : res)
@@ -84,47 +84,47 @@ std::vector<RemoteObjectIndex::FilePtr> RemoteObjectIndex::listFilesForVault(con
     });
 }
 
-RemoteObjectIndex::FilePtr RemoteObjectIndex::getFile(const uint32_t vaultId, const std::filesystem::path& key) {
+RemoteObjectIndex::FilePtr RemoteObjectIndex::getFile(const RemoteRef remote, const std::filesystem::path& key) {
     return Transactions::exec("RemoteObjectIndex::getFile", [&](pqxx::work& txn) -> FilePtr {
         auto normalized = to_utf8_string(key.lexically_normal().u8string());
         while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
-        const auto res = txn.exec("SELECT * FROM remote_object_index WHERE vault_id = $1 AND object_key = $2 LIMIT 1",
-                                  pqxx::params{vaultId, normalized});
+        const auto res = txn.exec("SELECT * FROM remote_object_index WHERE remote_id = $1 AND object_key = $2 LIMIT 1",
+                                  pqxx::params{remote.id, normalized});
         if (res.empty()) return nullptr;
         return vh::sync::model::RemoteObject(res[0]).toFile();
     });
 }
 
-void RemoteObjectIndex::setRestoreStatus(const uint32_t vaultId, const std::string& objectKey,
+void RemoteObjectIndex::setRestoreStatus(const RemoteRef remote, const std::string& objectKey,
                                          const std::optional<std::string>& status) {
     Transactions::exec("RemoteObjectIndex::setRestoreStatus", [&](pqxx::work& txn) {
         txn.exec("UPDATE remote_object_index SET restore_status = $3 "
-                 "WHERE vault_id = $1 AND object_key = $2 AND restore_status IS DISTINCT FROM $3",
-                 pqxx::params{vaultId, objectKey, status});
+                 "WHERE remote_id = $1 AND object_key = $2 AND restore_status IS DISTINCT FROM $3",
+                 pqxx::params{remote.id, objectKey, status});
     });
 }
 
-void RemoteObjectIndex::replaceFromListObjects(const uint32_t vaultId, const std::vector<FilePtr>& files) {
-    replace(vaultId, files, "list_objects_v2");
+void RemoteObjectIndex::replaceFromListObjects(const RemoteRef remote, const std::vector<FilePtr>& files) {
+    replace(remote, files, "list_objects_v2");
 }
 
-void RemoteObjectIndex::replaceFromManifest(const uint32_t vaultId, const std::vector<FilePtr>& files) {
-    replace(vaultId, files, "manifest");
+void RemoteObjectIndex::replaceFromManifest(const RemoteRef remote, const std::vector<FilePtr>& files) {
+    replace(remote, files, "manifest");
 }
 
-void RemoteObjectIndex::replace(const uint32_t vaultId, const std::vector<FilePtr>& files, const std::string& source) {
+void RemoteObjectIndex::replace(const RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source) {
     Transactions::exec("RemoteObjectIndex::replace", [&](pqxx::work& txn) {
         // A listing doesn't say which archived objects are being restored: the same object (same ETag) keeps what the
         // index knew.
         const auto restores = txn.exec("SELECT object_key, etag, restore_status FROM remote_object_index "
-                                       "WHERE vault_id = $1 AND restore_status IS NOT NULL AND etag IS NOT NULL",
-                                       pqxx::params{vaultId});
-        txn.exec(pqxx::prepped{"remote_object_index.delete_for_vault"}, vaultId);
+                                       "WHERE remote_id = $1 AND restore_status IS NOT NULL AND etag IS NOT NULL",
+                                       pqxx::params{remote.id});
+        txn.exec(pqxx::prepped{"remote_object_index.delete_all"}, remote.id);
 
         for (const auto& file : files) {
             if (!file) continue;
             if (vh::sync::model::remote_manifest::isVaulthallaManifestKey(file->path)) continue;
-            const vh::sync::model::RemoteObject object(vaultId, file, source);
+            const vh::sync::model::RemoteObject object(remote.vault_id, file, source);
             const pqxx::params params{
                 object.vault_id,
                 to_utf8_string(object.object_key.u8string()),
@@ -141,23 +141,24 @@ void RemoteObjectIndex::replace(const uint32_t vaultId, const std::vector<FilePt
                 object.encrypted_with_key_version == 0
                     ? std::optional<unsigned int>{}
                     : std::make_optional(object.encrypted_with_key_version),
-                object.source
+                object.source,
+                remote.id
             };
             txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
         }
         for (const auto& row : restores)
             txn.exec("UPDATE remote_object_index SET restore_status = $4 "
-                     "WHERE vault_id = $1 AND object_key = $2 AND etag = $3 AND restore_status IS NULL",
-                     pqxx::params{vaultId, row["object_key"].as<std::string>(), row["etag"].as<std::string>(),
+                     "WHERE remote_id = $1 AND object_key = $2 AND etag = $3 AND restore_status IS NULL",
+                     pqxx::params{remote.id, row["object_key"].as<std::string>(), row["etag"].as<std::string>(),
                                   row["restore_status"].as<std::string>()});
     });
 }
 
-void RemoteObjectIndex::upsertFile(const uint32_t vaultId, const FilePtr& file, const std::string& source) {
+void RemoteObjectIndex::upsertFile(const RemoteRef remote, const FilePtr& file, const std::string& source) {
     if (!file || vh::sync::model::remote_manifest::isVaulthallaManifestKey(file->path)) return;
 
     Transactions::exec("RemoteObjectIndex::upsertFile", [&](pqxx::work& txn) {
-        const vh::sync::model::RemoteObject object(vaultId, file, source);
+        const vh::sync::model::RemoteObject object(remote.vault_id, file, source);
         const pqxx::params params{
             object.vault_id,
             to_utf8_string(object.object_key.u8string()),
@@ -174,26 +175,27 @@ void RemoteObjectIndex::upsertFile(const uint32_t vaultId, const FilePtr& file, 
             object.encrypted_with_key_version == 0
                 ? std::optional<unsigned int>{}
                 : std::make_optional(object.encrypted_with_key_version),
-            object.source
+            object.source,
+            remote.id
         };
         txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
     });
 }
 
-void RemoteObjectIndex::upsertEventFile(const uint32_t vaultId, const FilePtr& file) {
-    upsertFile(vaultId, file, "event");
+void RemoteObjectIndex::upsertEventFile(const RemoteRef remote, const FilePtr& file) {
+    upsertFile(remote, file, "event");
 }
 
-void RemoteObjectIndex::deleteKey(const uint32_t vaultId, const std::filesystem::path& key) {
+void RemoteObjectIndex::deleteKey(const RemoteRef remote, const std::filesystem::path& key) {
     Transactions::exec("RemoteObjectIndex::deleteKey", [&](pqxx::work& txn) {
         auto normalized = to_utf8_string(key.lexically_normal().u8string());
         while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
-        txn.exec(pqxx::prepped{"remote_object_index.delete_key"}, pqxx::params{vaultId, normalized});
+        txn.exec(pqxx::prepped{"remote_object_index.delete_key"}, pqxx::params{remote.id, normalized});
     });
 }
 
 void RemoteObjectIndex::deleteEventKey(
-    const uint32_t vaultId,
+    const RemoteRef remote,
     const std::filesystem::path& key,
     const std::optional<std::string>& sequencer) {
     Transactions::exec("RemoteObjectIndex::deleteEventKey", [&](pqxx::work& txn) {
@@ -201,20 +203,20 @@ void RemoteObjectIndex::deleteEventKey(
         while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
         txn.exec(
             pqxx::prepped{"remote_object_index.delete_key_if_not_stale_event"},
-            pqxx::params{vaultId, normalized, sequencer});
+            pqxx::params{remote.id, normalized, sequencer});
     });
 }
 
-std::optional<std::string> RemoteObjectIndex::getManifestETag(const uint32_t vaultId, const std::string& manifestKey) {
+std::optional<std::string> RemoteObjectIndex::getManifestETag(const RemoteRef remote, const std::string& manifestKey) {
     return Transactions::exec("RemoteObjectIndex::getManifestETag", [&](pqxx::work& txn) -> std::optional<std::string> {
-        const auto res = txn.exec(pqxx::prepped{"remote_manifest_state.get_etag"}, pqxx::params{vaultId, manifestKey});
+        const auto res = txn.exec(pqxx::prepped{"remote_manifest_state.get_etag"}, pqxx::params{remote.id, manifestKey});
         if (res.empty() || res.one_row_ref()["etag"].is_null()) return std::nullopt;
         return res.one_row_ref()["etag"].as<std::string>();
     });
 }
 
 void RemoteObjectIndex::upsertManifestState(
-    const uint32_t vaultId,
+    const RemoteRef remote,
     const std::string& manifestKey,
     const std::optional<std::string>& etag,
     const std::optional<std::time_t> generatedAt,
@@ -224,21 +226,22 @@ void RemoteObjectIndex::upsertManifestState(
         txn.exec(
             pqxx::prepped{"remote_manifest_state.upsert"},
             pqxx::params{
-                vaultId,
+                remote.id,
                 manifestKey,
                 etag,
                 generatedAt ? std::make_optional(timestampToString(*generatedAt)) : std::optional<std::string>{},
                 objectCount,
-                objectChecksum
+                objectChecksum,
+                remote.vault_id
             });
     });
 }
 
 void RemoteObjectIndex::upsertManifestETag(
-    const uint32_t vaultId,
+    const RemoteRef remote,
     const std::string& manifestKey,
     const std::optional<std::string>& etag) {
-    upsertManifestState(vaultId, manifestKey, etag);
+    upsertManifestState(remote, manifestKey, etag);
 }
 
 }

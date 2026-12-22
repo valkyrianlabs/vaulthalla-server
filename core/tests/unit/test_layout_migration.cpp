@@ -12,6 +12,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/recovery_local.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/encrypt.hpp"
@@ -46,6 +47,7 @@
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/LayoutMigration.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <set>
 
@@ -150,7 +152,7 @@ protected:
 
     // Drops the local copy: the row becomes index-only (the remote object's metadata), as a cache eviction leaves it.
     static void evict(const Vault& v, const std::string& path) {
-        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(v.id(), path);
+        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.id()), path);
         ASSERT_TRUE(indexed) << path;
         (void)v.engine->indexAndDeleteFile(indexed);
         ASSERT_FALSE(sfs::exists(row(v, path)->backing_path));
@@ -359,7 +361,7 @@ TEST_F(LayoutMigrationTest, LayoutMigrationWritesEachDirectorysTierAndNeverReads
         write(v, "/b.txt", "bravo");
         (void)pass(v);
         const auto tapes = db::query::fs::Directory::getDirectoryIdByPath(v.id(), "/tapes");
-        EXPECT_TRUE(tapes && db::query::fs::DirectoryTier::set(*tapes, "deep_archive"));
+        EXPECT_TRUE(tapes && db::query::fs::DirectoryTier::set(remoteOf(v.id()), *tapes, "deep_archive"));
         return v;
     };
     auto v = archived();
@@ -655,15 +657,15 @@ TEST_F(LayoutMigrationTest, LayoutMigrationOntoABackblazeLikeBucketPublishesTheM
     auto v = legacyVault();
     v.bucket->backblaze();
     v.bucket->md5Etags = true;
-    db::query::vault::BucketCapability::record(v.id(), storage::s3::probeBucket(*v.bucket));
+    db::query::vault::BucketCapability::record(remoteOf(v.id()), storage::s3::probeBucket(*v.bucket));
     write(v, "/a.txt", "a1");
     write(v, "/b.txt", "b1");
     (void)pass(v);   // the path_v0 index, written plainly
     write(v, "/a.txt", "a2");
     (void)pass(v);
     ASSERT_EQ(migrate(v).state, lm::State::CutOver) << rowOf(v).last_error.value_or("");
-    EXPECT_EQ(db::query::vault::BucketCapability::get(v.id()).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
-    const auto state = db::query::sync::Manifest::state(v.id());
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v.id())).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
+    const auto state = db::query::sync::Manifest::state(remoteOf(v.id()));
     ASSERT_TRUE(state.epoch);
     ASSERT_TRUE(state.root_version_id) << "settled on a version of the root";
     const auto current = v.bucket->current(std::string(vl::vaultfmt::manifest::kRootKey));

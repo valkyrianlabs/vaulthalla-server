@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Vault.hpp"
+#include "RemoteRef.hpp"
 #include <string>
 #include <nlohmann/json_fwd.hpp>
 #include <cstdint>
@@ -32,6 +33,9 @@ enum class StorageLayout { Transparent, PathV0, OpaqueV1 };
 void setNewEncryptingLayoutForTesting(std::optional<StorageLayout> layout);
 
 struct S3Vault : Vault {
+    // The vault's remote (vault_remote.id): set from the row and by Vault::upsertVault, never taken from a request or
+    // shown. 0: not stored yet.
+    uint32_t remote_id{};
     uint32_t api_key_id{};
     std::string bucket;
     std::optional<std::string> storage_tier_id;
@@ -42,6 +46,8 @@ struct S3Vault : Vault {
     S3Vault() = default;
     S3Vault(const std::string& name, uint32_t apiKeyID, std::string bucketName);
     explicit S3Vault(pqxx::row_ref row);
+
+    [[nodiscard]] RemoteRef remote() const noexcept { return {.vault_id = id, .id = remote_id}; }
 };
 
 void to_json(nlohmann::json& j, const S3Vault& v);

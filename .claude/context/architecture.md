@@ -1706,6 +1706,18 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   settled one, else load from the settled anchor, record, repair. Tests: `ManifestPublishVersionLog*`,
   `ManifestChainVersionLog*` (test_manifest.cpp), `ManifestVersionLog*` (test_manifest_interleavings.cpp: scheduler,
   faults, broken order), DB `BucketCapabilityDbTest`, `VaultRecoverDb.OnABackblazeLike*`, live `LiveB2.*`.
+- **Remotes** (migration 203; `design/storage/several-buckets.md`): a vault's buckets are rows of `vault_remote` (key,
+  bucket, tier, publish mode, probe); `s3` keeps `encrypt_upstream` and `storage_layout`. At most one per vault for now
+  (unique index `vault_remote_one_per_vault`, to be dropped alone). Everything recorded about a bucket has a `remote_id`
+  beside its `vault_id` (foreign key on both) and is keyed by it: `remote_object_index`,
+  `remote_manifest_{state,root,gc,base,pending}`, `sync_file_baseline`, `vault_remote_access`, `directory_storage_tier`
+  go with the remote; `upstream_object_version`, `vault_upstream_usage_daily` and `sync_event` are the vault's history
+  and stay with `remote_id` NULL. Queries on a bucket's state take a `RemoteRef{vault_id, id}`
+  (`vault/model/RemoteRef.hpp`), so a vault id where a bucket is meant doesn't compile; whole-vault questions ("is this
+  key version still used?") keep the vault id. `db::query::vault::Remote`: `bind` (a changed key or bucket edits the same
+  row and clears the probe), `remove` (hands the history to the vault first: deleting the row alone is refused), `find`,
+  and `only`, which marks each place that has to learn which remote it means before a vault can have two. The engine's
+  remote is `CloudEngine::remote()`.
 - **Manifest applier, items 1-3** (`design/sync/manifest-applier.md`, "As built"; migration 145): snapshot records
   are named by `uid` (`recovery_snapshot.uid`, assigned at insert like `directories.uid` since migration 158, kept by a
   restore);
@@ -1854,8 +1866,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `vl::vaultfmt::manifest::publish` on `db::query::sync::Manifest::collect(vaultId, CollectOptions{staged, sync_strategy})`
   (the staged objects stand in for the remote index, which only the cutover writes) and loaded back from the bucket;
   the published root is kept on the row (`manifest` JSON) and recorded by the cutover (`Manifest::recordRoot(txn,…)`).
-  Cutover (`RemoteAttach::cutover`, vault row locked): `vault.type = 's3'`, the `s3` row (encrypting, opaque_v1,
-  `manifest_publish` + `bucket_probe` from the attach row), `fsync` → `rsync` with `vaults.s3` defaults and default
+  Cutover (`RemoteAttach::cutover`, vault row locked): `vault.type = 's3'`, the `s3` row (encrypting, opaque_v1), the
+  `vault_remote` row (`manifest_publish` + `bucket_probe` from the attach row), `fsync` → `rsync` with `vaults.s3` defaults and default
   budgets, `remote_object_index` + `sync_file_baseline` at the sent generation (a file changed since is an ordinary
   pending upload), `vault_key_envelope.envelope` cleared, `s3_gateway_bucket.mode` local → remote_cache, a known
   unbound `upstream_bucket` row bound. After commit, under the pass lease: `storage::Manager::reloadEngine` +
@@ -1878,9 +1890,9 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `RemoteAttach::storeEnvelopeBytes`; an envelope missing from the bucket fails the detach. The final check, the
   cutover transaction and the engine swap run under one hold of the vault's pass lease (a running sync pass or a
   rotation → `busy`, retried; anything that moved → back to hydrating). `RemoteDetach::cutover` refuses while a live
-  file has no verified item at its current IV or any envelope row has NULL bytes; then vault.type local, `s3`,
-  `rsync`, `remote_object_index`, `sync_file_baseline`, `remote_manifest_{state,root,gc}` rows deleted, `fsync`
-  inserted, gateway mode → local, `upstream_bucket.vault_id` → NULL (ownership kept), pending `file_versions`
+  file has no verified item at its current IV or any envelope row has NULL bytes; then vault.type local, the remote
+  removed (`Remote::remove`: with its index, baselines, manifest state, access and directory tiers), `s3` and `rsync`
+  rows deleted, `fsync` inserted, gateway mode → local, `upstream_bucket.vault_id` → NULL (ownership kept), pending `file_versions`
   backlog → skipped (`upstream_error = 'detached'`), `vault_recovery_policy` provider_versioning → local_snapshots,
   the attach row and items deleted. The bucket is never written to or deleted from. Abort clears only envelope bytes
   the detach copied, and only when the bucket's copy reads back equal. Preconditions (`detach::requireVaultReady`):
@@ -2436,11 +2448,11 @@ Rules the families hold (keep them in ops, never re-add them in a handler):
   `auth::Manager::revokeSessions` (refresh tokens revoked, live sessions invalidated). Account and role writes go
   through `identities::Manager` (below); credentials (password hashes) are never part of cached identity state:
   login and password checks read them with `Loader::credentialsByName/ById`.
-- **API keys:** `update` edits in place (keeps the id, so `s3` rows survive; an empty secret keeps the sealed one;
+- **API keys:** `update` edits in place (keeps the id, so `vault_remote` rows survive; an empty secret keeps the sealed one;
   `KeyPerm::Edit`), re-validates credentials outside test mode and reloads the engines of the vaults using the key
-  (`storage::Manager::reloadEngine`). `remove` refuses (`Invalid`, naming the vaults) while any `s3` row references the
+  (`storage::Manager::reloadEngine`). `remove` refuses (`Invalid`, naming the vaults) while any `vault_remote` row references the
   key, and `ops::users::remove` refuses up front when a surviving vault uses one of the account's keys. Backed by
-  `s3.api_key_id ... ON DELETE RESTRICT` (migration 099; it was CASCADE and silently dropped bindings).
+  `vault_remote.api_key_id ... ON DELETE RESTRICT` (since migration 099; it was CASCADE and silently dropped bindings).
 - **Vaults:** every change goes through `storage::Manager::updateVault` so the live engine (RBAC's source of the owner)
   follows; owner reassignment needs Create for the new owner; a key change needs Consume; sync settings need vault
   `sync.config.edit`.
@@ -2616,7 +2628,7 @@ stage "Copy And Delete")
 **Storage tiers and archived objects** (`storage/s3/provider/StorageTier.*`, `provider/Aws.cpp`, `storage/s3/Archive.*`,
 `storage/s3/restore.cpp`, `ops/FsRestore.*`; `S3Archive*` DB-free, `ArchiveTiersTest`)
 - **One seam decides a file's tier:** `CloudEngine::contentTierFor(vaultPath)` (the nearest directory at or above
-  the path with a row in `directory_storage_tier`, migration 202, else the vault's `storage_tier_id`). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
+  the path with a row in `directory_storage_tier` for the engine's remote, migration 202, else the remote's `storage_tier_id`). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
   write passes the file's vault path: sync and backlog uploads (single and multipart), buffer uploads, provider-copy
   restores, layout migration. Attach has no cloud engine yet and uses the tier it was asked for. A new write site must
   do the same; never read `storageTier_` for a write. Price estimates: `pricing::priceSubjectOf` (the vault's tier, plus the directories'

@@ -34,6 +34,7 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "../helpers/parity.hpp"
+#include "../helpers/remote_of.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
@@ -883,7 +884,7 @@ TEST_F(RemoteAttachTest, RemoteAttachOnAVersionLogBucket) {
     EXPECT_EQ(rowOf(v).manifest_publish, std::optional<std::string>("version_log"));
     const auto result = ra::run(v.id(), deps(v));
     EXPECT_EQ(result.state, ra::State::Done) << result.error.value_or("");
-    const auto state = db::query::sync::Manifest::state(v.id());
+    const auto state = db::query::sync::Manifest::state(remoteOf(v.id()));
     EXPECT_TRUE(state.epoch);
     EXPECT_TRUE(state.root_version_id) << "the settled root's provider version is recorded";
     EXPECT_EQ(state.own_epoch, state.epoch);

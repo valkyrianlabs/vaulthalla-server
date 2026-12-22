@@ -9,6 +9,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
+#include "../helpers/remote_of.hpp"
 #include "crypto/SecretKey.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "db/query/rbac/role/Admin.hpp"
@@ -309,10 +310,11 @@ protected:
     }
 
     static void addProviderVersion(const unsigned int vaultId, const unsigned int keyVersion, const std::string& id) {
+        const auto remote = giveRemote(vaultId);
         db::Transactions::exec("RecoveryKeysDbTest::addProviderVersion", [&](pqxx::work& txn) {
             txn.exec("INSERT INTO upstream_object_version (vault_id, object_key, version_id, origin, encrypted, "
-                     "encryption_iv, key_version) VALUES ($1, 'docs/a.txt', $2, 'vaulthalla', TRUE, 'aXY=', $3)",
-                     pqxx::params{vaultId, id, keyVersion});
+                     "encryption_iv, key_version, remote_id) VALUES ($1, 'docs/a.txt', $2, 'vaulthalla', TRUE, 'aXY=', $3, $4)",
+                     pqxx::params{vaultId, id, keyVersion, remote.id});
         });
     }
 

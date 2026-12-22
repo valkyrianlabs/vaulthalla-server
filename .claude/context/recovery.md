@@ -215,6 +215,8 @@ bucket: choosing `off`/`local_snapshots` does not suspend a bucket that is versi
 - Version index `upstream_object_version`: rows from our own PUT/COPY responses (`x-amz-version-id`, origin
   `vaulthalla`, with IV/key version/hash/sizes) and from on-demand `ListObjectVersions` for a path (metadata only, no
   bodies, request-budgeted; origin `observed`). `became_noncurrent_at` when superseded; `gone_at` when no longer listed.
+  Rows name their remote (migration 203) and every read, supersede and gone-marking is limited to one. A detach leaves
+  them to the vault (`remote_id` NULL): still counted for key retirement, never a restore point of another bucket.
 - Restore of `pv-<id>` (takes the vault's pass lease; never concurrent with a sync pass):
   1. HEAD `?versionId` (metadata: vh-iv, vh-key-version, content-hash, size, storage class). Archive tiers → unavailable (`points::archivedReason`; `vh fs restore` restores current versions only).
      Not origin `vaulthalla` → `recovery_unverified_version` acknowledgement.
@@ -484,7 +486,8 @@ Implementation (`recovery/local/Backlog.*`, `storage/CloudEngineBacklog.cpp`, `r
   of its `size_bytes` (skipped when the row's ETag is already this write's); delete = a delete marker (+ the row's
   bytes); the manifest key is ignored. Flushed by `usage::tick` from `VaultRetentionService`'s 30 s loop (every 60 s;
   cost alerts at most hourly) and by `runtime::Manager::stopAll` after every service stopped. A failed flush keeps its
-  deltas (capped at 20 000 (vault, day) keys); rows of a deleted vault are dropped. Days are UTC strings computed in C++
+  deltas (capped at 20 000 (vault, remote, day) keys); rows of a deleted vault are dropped, counts of a removed remote go to
+  the vault's row without one. Reads add up a vault's remotes per day. Days are UTC strings computed in C++
   (`usage::utcDay`), never `CURRENT_DATE`.
 - **Cost formulas** (`cost::estimate`, pure; `cost::gather` builds the inputs; `cpp_dec_float_50`, money 8 decimals).
   r = first-tier storage rate per byte-month (gb_month / 1e9, gib, tb, tib). Over N measured days (≤ 30, rows of

@@ -73,7 +73,7 @@ std::string baseName(const std::string& path) {
 
 }
 
-vl::vaultfmt::manifest::ChainState Manifest::state(const uint32_t vaultId) {
+vl::vaultfmt::manifest::ChainState Manifest::state(const RemoteRef remote) {
     using namespace manifest_query_detail;
     return Transactions::exec("Manifest::state", [&](pqxx::work& txn) {
         vl::vaultfmt::manifest::ChainState s;
@@ -83,8 +83,8 @@ vl::vaultfmt::manifest::ChainState Manifest::state(const uint32_t vaultId) {
             "       root_version_id, base_version_id, array_to_json(settle_window)::text AS settle_window, own_epoch, "
             "       applying_epoch, applying_root_sha256, array_to_json(publishing_roots)::text AS publishing_roots, "
             "       array_to_json(writers)::text AS writers, writers_change::text AS writers_change "
-            "FROM remote_manifest_state WHERE vault_id = $1 AND manifest_key = $2",
-            pqxx::params{vaultId, kRootStateKey});
+            "FROM remote_manifest_state WHERE remote_id = $1 AND manifest_key = $2",
+            pqxx::params{remote.id, kRootStateKey});
         if (res.empty()) return s;
         const auto row = res[0];
         s.epoch = optNum<uint64_t>(row["epoch"]);
@@ -111,40 +111,41 @@ vl::vaultfmt::manifest::ChainState Manifest::state(const uint32_t vaultId) {
     });
 }
 
-void Manifest::setWritersChange(pqxx::work& txn, const uint32_t vaultId,
+void Manifest::setWritersChange(pqxx::work& txn, const RemoteRef remote,
                                 const std::optional<vl::vaultfmt::manifest::WritersChange>& change) {
     using namespace manifest_query_detail;
     std::optional<std::string> text;
     if (change)
         text = nlohmann::json{{"kind", change->kind == vl::vaultfmt::manifest::WritersChange::Kind::Add ? "add" : "remove"},
                               {"node", change->node}}.dump();
-    const auto r = txn.exec("UPDATE remote_manifest_state SET writers_change = $3::jsonb WHERE vault_id = $1 AND "
-                            "manifest_key = $2 RETURNING vault_id",
-                            pqxx::params{vaultId, kRootStateKey, text});
+    const auto r = txn.exec("UPDATE remote_manifest_state SET writers_change = $3::jsonb WHERE remote_id = $1 AND "
+                            "manifest_key = $2 RETURNING remote_id",
+                            pqxx::params{remote.id, kRootStateKey, text});
     if (r.empty()) throw std::runtime_error("the vault has no recorded manifest root to change the writers of");
 }
 
-void Manifest::setWritersChange(const uint32_t vaultId, const std::optional<vl::vaultfmt::manifest::WritersChange>& change) {
-    Transactions::exec("Manifest::setWritersChange", [&](pqxx::work& txn) { setWritersChange(txn, vaultId, change); });
+void Manifest::setWritersChange(const RemoteRef remote,
+                                const std::optional<vl::vaultfmt::manifest::WritersChange>& change) {
+    Transactions::exec("Manifest::setWritersChange", [&](pqxx::work& txn) { setWritersChange(txn, remote, change); });
 }
 
-void Manifest::recordRoot(const uint32_t vaultId, const vl::vaultfmt::manifest::RootRecord& rec) {
-    Transactions::exec("Manifest::recordRoot", [&](pqxx::work& txn) { recordRoot(txn, vaultId, rec); });
+void Manifest::recordRoot(const RemoteRef remote, const vl::vaultfmt::manifest::RootRecord& rec) {
+    Transactions::exec("Manifest::recordRoot", [&](pqxx::work& txn) { recordRoot(txn, remote, rec); });
 }
 
-void Manifest::recordRoot(pqxx::work& txn, const uint32_t vaultId, const vl::vaultfmt::manifest::RootRecord& rec) {
+void Manifest::recordRoot(pqxx::work& txn, const RemoteRef remote, const vl::vaultfmt::manifest::RootRecord& rec) {
     using namespace manifest_query_detail;
     const auto epoch = rec.epoch;
     const auto& rootSha256 = rec.root_sha256;
     const auto& sids = rec.sids;
     {
         // The window travels as JSON: version ids may hold '+', '/' and '='.
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, root_version_id, "
-                 "  base_version_id, settle_window, own_epoch, base_root, publishing_roots, writers, updated_at) "
+        txn.exec("INSERT INTO remote_manifest_state (remote_id, manifest_key, etag, epoch, root_sha256, root_version_id, "
+                 "  base_version_id, settle_window, own_epoch, base_root, publishing_roots, writers, updated_at, vault_id) "
                  "VALUES ($1, $2, $3, $4::bigint, $5, $6, $7, ARRAY(SELECT json_array_elements_text($8::json)), "
                  "  CASE WHEN $9::boolean THEN $4::bigint END, $10::bytea, ARRAY[$5::text], "
-                 "  ARRAY(SELECT json_array_elements_text($11::json)), CURRENT_TIMESTAMP) "
-                 "ON CONFLICT (vault_id, manifest_key) DO UPDATE SET etag = EXCLUDED.etag, epoch = EXCLUDED.epoch, "
+                 "  ARRAY(SELECT json_array_elements_text($11::json)), CURRENT_TIMESTAMP, $12) "
+                 "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET etag = EXCLUDED.etag, epoch = EXCLUDED.epoch, "
                  "  root_sha256 = EXCLUDED.root_sha256, root_version_id = EXCLUDED.root_version_id, "
                  "  base_version_id = EXCLUDED.base_version_id, settle_window = EXCLUDED.settle_window, "
                  "  own_epoch = COALESCE(EXCLUDED.own_epoch, remote_manifest_state.own_epoch), "
@@ -156,20 +157,20 @@ void Manifest::recordRoot(pqxx::work& txn, const uint32_t vaultId, const vl::vau
                  "    THEN NULL ELSE remote_manifest_state.applying_root_sha256 END, "
                  "  refused_reason = NULL, refused_epoch = NULL, "
                  "  refused_root_sha256 = NULL, refused_at = NULL, updated_at = CURRENT_TIMESTAMP",
-                 pqxx::params{vaultId, kRootStateKey, rec.etag, static_cast<int64_t>(epoch), rootSha256,
+                 pqxx::params{remote.id, kRootStateKey, rec.etag, static_cast<int64_t>(epoch), rootSha256,
                               rec.version_id, rec.base_version_id,
                               nlohmann::json(rec.settle_window).dump(), rec.own,
                               rec.base ? std::optional<std::string>(encoding::to_hex_bytea(rec.base->root))
                                        : std::nullopt,
-                              nlohmann::json(rec.writers).dump()});
-        txn.exec("DELETE FROM remote_manifest_pending WHERE vault_id = $1", pqxx::params{vaultId});
+                              nlohmann::json(rec.writers).dump(), remote.vault_id});
+        txn.exec("DELETE FROM remote_manifest_pending WHERE remote_id = $1", pqxx::params{remote.id});
         // A writers change this root shows is done (and one it can never show: a removal of a writer already gone).
-        if (const auto c = txn.exec("SELECT writers_change::text FROM remote_manifest_state WHERE vault_id = $1 AND "
+        if (const auto c = txn.exec("SELECT writers_change::text FROM remote_manifest_state WHERE remote_id = $1 AND "
                                     "manifest_key = $2 AND writers_change IS NOT NULL",
-                                    pqxx::params{vaultId, kRootStateKey});
+                                    pqxx::params{remote.id, kRootStateKey});
             !c.empty() && writersChangeOf(nlohmann::json::parse(c[0][0].as<std::string>())).satisfiedBy(rec.writers))
-            txn.exec("UPDATE remote_manifest_state SET writers_change = NULL WHERE vault_id = $1 AND manifest_key = $2",
-                     pqxx::params{vaultId, kRootStateKey});
+            txn.exec("UPDATE remote_manifest_state SET writers_change = NULL WHERE remote_id = $1 AND manifest_key = $2",
+                     pqxx::params{remote.id, kRootStateKey});
         // Each writer's last root this server recorded (the replica status).
         if (!rec.producer.empty())
             txn.exec("INSERT INTO manifest_writer_root (vault_id, node_id, epoch, root_sha256, published_at, recorded_at) "
@@ -177,156 +178,164 @@ void Manifest::recordRoot(pqxx::work& txn, const uint32_t vaultId, const vl::vau
                      "ON CONFLICT (vault_id, node_id) DO UPDATE SET epoch = EXCLUDED.epoch, root_sha256 = "
                      "  EXCLUDED.root_sha256, published_at = EXCLUDED.published_at, recorded_at = CURRENT_TIMESTAMP "
                      "  WHERE manifest_writer_root.epoch <= EXCLUDED.epoch",
-                     pqxx::params{vaultId, rec.producer, static_cast<int64_t>(epoch), rootSha256, rec.published_at});
+                     pqxx::params{remote.vault_id, rec.producer, static_cast<int64_t>(epoch), rootSha256, rec.published_at});
         std::string array = "{";
         for (std::size_t i = 0; i < sids.size(); ++i) {
             if (i) array += ',';
             array += sids[i];  // base32: no quoting needed
         }
         array += '}';
-        txn.exec("INSERT INTO remote_manifest_root (vault_id, epoch, root_sha256, sids) VALUES ($1, $2, $3, $4::text[]) "
-                 "ON CONFLICT (vault_id, epoch) DO UPDATE SET root_sha256 = EXCLUDED.root_sha256, sids = EXCLUDED.sids, "
-                 "  published_at = CURRENT_TIMESTAMP",
-                 pqxx::params{vaultId, static_cast<int64_t>(epoch), rootSha256, array});
-        txn.exec("DELETE FROM remote_manifest_root WHERE vault_id = $1 AND epoch NOT IN "
-                 "(SELECT epoch FROM remote_manifest_root WHERE vault_id = $1 ORDER BY epoch DESC LIMIT $2)",
-                 pqxx::params{vaultId, static_cast<int64_t>(kRetainedRoots)});
+        txn.exec("INSERT INTO remote_manifest_root (vault_id, remote_id, epoch, root_sha256, sids) "
+                 "VALUES ($5, $1, $2, $3, $4::text[]) ON CONFLICT (remote_id, epoch) DO UPDATE SET "
+                 "  root_sha256 = EXCLUDED.root_sha256, sids = EXCLUDED.sids, published_at = CURRENT_TIMESTAMP",
+                 pqxx::params{remote.id, static_cast<int64_t>(epoch), rootSha256, array, remote.vault_id});
+        txn.exec("DELETE FROM remote_manifest_root WHERE remote_id = $1 AND epoch NOT IN "
+                 "(SELECT epoch FROM remote_manifest_root WHERE remote_id = $1 ORDER BY epoch DESC LIMIT $2)",
+                 pqxx::params{remote.id, static_cast<int64_t>(kRetainedRoots)});
 
         // The base copy follows `known` (design/sync/manifest-applier.md, "The merge base"): the named sids' bytes,
         // nothing else. A sid's bytes never change (a fresh random name per object), so stored ones are kept.
         if (!rec.base) {
-            txn.exec("DELETE FROM remote_manifest_base WHERE vault_id = $1", pqxx::params{vaultId});
+            txn.exec("DELETE FROM remote_manifest_base WHERE remote_id = $1", pqxx::params{remote.id});
         } else {
-            txn.exec("DELETE FROM remote_manifest_base WHERE vault_id = $1 AND sid <> ALL ($2::text[])",
-                     pqxx::params{vaultId, array});
+            txn.exec("DELETE FROM remote_manifest_base WHERE remote_id = $1 AND sid <> ALL ($2::text[])",
+                     pqxx::params{remote.id, array});
             for (const auto& [sid, bytes] : rec.base->objects) {
                 if (std::ranges::find(sids, sid) == sids.end()) continue;
-                txn.exec("INSERT INTO remote_manifest_base (vault_id, sid, object_sha256, bytes) "
-                         "VALUES ($1, $2, $3, $4::bytea) ON CONFLICT (vault_id, sid) DO NOTHING",
-                         pqxx::params{vaultId, sid, mf::sha256Hex(bytes), encoding::to_hex_bytea(bytes)});
+                txn.exec("INSERT INTO remote_manifest_base (vault_id, remote_id, sid, object_sha256, bytes) "
+                         "VALUES ($5, $1, $2, $3, $4::bytea) ON CONFLICT (remote_id, sid) DO NOTHING",
+                         pqxx::params{remote.id, sid, mf::sha256Hex(bytes), encoding::to_hex_bytea(bytes),
+                                  remote.vault_id});
             }
         }
     }
 }
 
-std::optional<vl::vaultfmt::manifest::BaseCopy> Manifest::base(const uint32_t vaultId) {
+std::optional<vl::vaultfmt::manifest::BaseCopy> Manifest::base(const RemoteRef remote) {
     using namespace manifest_query_detail;
     return Transactions::exec("Manifest::base", [&](pqxx::work& txn) -> std::optional<mf::BaseCopy> {
-        const auto root = txn.exec("SELECT base_root FROM remote_manifest_state WHERE vault_id = $1 AND manifest_key = $2 "
+        const auto root = txn.exec("SELECT base_root FROM remote_manifest_state WHERE remote_id = $1 AND manifest_key = $2 "
                                    "AND base_root IS NOT NULL",
-                                   pqxx::params{vaultId, kRootStateKey});
+                                   pqxx::params{remote.id, kRootStateKey});
         if (root.empty()) return std::nullopt;
         mf::BaseCopy copy;
         copy.root = encoding::from_hex_bytea(root[0][0].as<std::string>());
-        for (const auto row : txn.exec("SELECT sid, bytes FROM remote_manifest_base WHERE vault_id = $1",
-                                       pqxx::params{vaultId}))
+        for (const auto row : txn.exec("SELECT sid, bytes FROM remote_manifest_base WHERE remote_id = $1",
+                                       pqxx::params{remote.id}))
             copy.objects[row[0].as<std::string>()] = encoding::from_hex_bytea(row[1].as<std::string>());
         return copy;
     });
 }
 
-void Manifest::notePublishing(const uint32_t vaultId, const std::string& rootSha256,
+void Manifest::notePublishing(const RemoteRef remote, const std::string& rootSha256,
                               const vl::vaultfmt::manifest::BaseCopy& pending) {
     using namespace manifest_query_detail;
     Transactions::exec("Manifest::notePublishing", [&](pqxx::work& txn) {
         // The pending base copy first: the new objects by sid (kept until a record names or drops them) and the root.
         for (const auto& [sid, bytes] : pending.objects)
-            txn.exec("INSERT INTO remote_manifest_base (vault_id, sid, object_sha256, bytes) VALUES ($1, $2, $3, $4::bytea) "
-                     "ON CONFLICT (vault_id, sid) DO NOTHING",
-                     pqxx::params{vaultId, sid, mf::sha256Hex(bytes), encoding::to_hex_bytea(bytes)});
+            txn.exec("INSERT INTO remote_manifest_base (vault_id, remote_id, sid, object_sha256, bytes) "
+                     "VALUES ($5, $1, $2, $3, $4::bytea) ON CONFLICT (remote_id, sid) DO NOTHING",
+                     pqxx::params{remote.id, sid, mf::sha256Hex(bytes), encoding::to_hex_bytea(bytes),
+                                  remote.vault_id});
         if (!pending.root.empty())
-            txn.exec("INSERT INTO remote_manifest_pending (vault_id, root_sha256, bytes) VALUES ($1, $2, $3::bytea) "
-                     "ON CONFLICT (vault_id, root_sha256) DO NOTHING",
-                     pqxx::params{vaultId, rootSha256, encoding::to_hex_bytea(pending.root)});
-        txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, publishing_roots, updated_at) "
-                 "VALUES ($1, $2, ARRAY[$3::text], CURRENT_TIMESTAMP) ON CONFLICT (vault_id, manifest_key) DO UPDATE SET "
+            txn.exec("INSERT INTO remote_manifest_pending (vault_id, remote_id, root_sha256, bytes) "
+                     "VALUES ($4, $1, $2, $3::bytea) ON CONFLICT (remote_id, root_sha256) DO NOTHING",
+                     pqxx::params{remote.id, rootSha256, encoding::to_hex_bytea(pending.root), remote.vault_id});
+        txn.exec("INSERT INTO remote_manifest_state (vault_id, remote_id, manifest_key, publishing_roots, updated_at) "
+                 "VALUES ($4, $1, $2, ARRAY[$3::text], CURRENT_TIMESTAMP) "
+                 "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET "
                  "  publishing_roots = (CASE WHEN cardinality(remote_manifest_state.publishing_roots) >= 256 "
                  "    THEN remote_manifest_state.publishing_roots[cardinality(remote_manifest_state.publishing_roots) - 254:] "
                  "    ELSE remote_manifest_state.publishing_roots END) || $3::text, updated_at = CURRENT_TIMESTAMP",
-                 pqxx::params{vaultId, kRootStateKey, rootSha256});
-        txn.exec("DELETE FROM remote_manifest_pending p USING remote_manifest_state s WHERE p.vault_id = $1 "
-                 "AND s.vault_id = $1 AND s.manifest_key = $2 AND p.root_sha256 <> ALL (s.publishing_roots)",
-                 pqxx::params{vaultId, kRootStateKey});
+                 pqxx::params{remote.id, kRootStateKey, rootSha256, remote.vault_id});
+        txn.exec("DELETE FROM remote_manifest_pending p USING remote_manifest_state s WHERE p.remote_id = $1 "
+                 "AND s.remote_id = $1 AND s.manifest_key = $2 AND p.root_sha256 <> ALL (s.publishing_roots)",
+                 pqxx::params{remote.id, kRootStateKey});
     });
 }
 
-std::optional<vl::vaultfmt::manifest::BaseCopy> Manifest::pendingBase(const uint32_t vaultId, const std::string& rootSha256) {
+std::optional<vl::vaultfmt::manifest::BaseCopy> Manifest::pendingBase(const RemoteRef remote, const std::string& rootSha256) {
     using namespace manifest_query_detail;
     return Transactions::exec("Manifest::pendingBase", [&](pqxx::work& txn) -> std::optional<mf::BaseCopy> {
-        const auto root = txn.exec("SELECT bytes FROM remote_manifest_pending WHERE vault_id = $1 AND root_sha256 = $2",
-                                   pqxx::params{vaultId, rootSha256});
+        const auto root = txn.exec("SELECT bytes FROM remote_manifest_pending WHERE remote_id = $1 AND root_sha256 = $2",
+                                   pqxx::params{remote.id, rootSha256});
         if (root.empty()) return std::nullopt;
         mf::BaseCopy copy;
         copy.root = encoding::from_hex_bytea(root[0][0].as<std::string>());
-        for (const auto row : txn.exec("SELECT sid, bytes FROM remote_manifest_base WHERE vault_id = $1",
-                                       pqxx::params{vaultId}))
+        for (const auto row : txn.exec("SELECT sid, bytes FROM remote_manifest_base WHERE remote_id = $1",
+                                       pqxx::params{remote.id}))
             copy.objects[row[0].as<std::string>()] = encoding::from_hex_bytea(row[1].as<std::string>());
         return copy;
     });
 }
 
-void Manifest::markApplying(const uint32_t vaultId, const uint64_t epoch, const std::string& rootSha256) {
+void Manifest::markApplying(const RemoteRef remote, const uint64_t epoch, const std::string& rootSha256) {
     using namespace manifest_query_detail;
     Transactions::exec("Manifest::markApplying", [&](pqxx::work& txn) {
         txn.exec("UPDATE remote_manifest_state SET applying_epoch = $3, applying_root_sha256 = $4, "
-                 "  updated_at = CURRENT_TIMESTAMP WHERE vault_id = $1 AND manifest_key = $2",
-                 pqxx::params{vaultId, kRootStateKey, static_cast<int64_t>(epoch), rootSha256});
+                 "  updated_at = CURRENT_TIMESTAMP WHERE remote_id = $1 AND manifest_key = $2",
+                 pqxx::params{remote.id, kRootStateKey, static_cast<int64_t>(epoch), rootSha256});
     });
 }
 
-bool Manifest::recordRefused(const uint32_t vaultId, const std::string& reason, const uint64_t epoch,
+bool Manifest::recordRefused(const RemoteRef remote, const std::string& reason, const uint64_t epoch,
                              const std::string& rootSha256) {
     using namespace manifest_query_detail;
     return Transactions::exec("Manifest::recordRefused", [&](pqxx::work& txn) {
         const auto res = txn.exec(
-            "INSERT INTO remote_manifest_state (vault_id, manifest_key, refused_reason, refused_epoch, "
+            "INSERT INTO remote_manifest_state (vault_id, remote_id, manifest_key, refused_reason, refused_epoch, "
             "  refused_root_sha256, refused_at, updated_at) "
-            "VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
-            "ON CONFLICT (vault_id, manifest_key) DO UPDATE SET refused_reason = EXCLUDED.refused_reason, "
+            "VALUES ($6, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET refused_reason = EXCLUDED.refused_reason, "
             "  refused_epoch = EXCLUDED.refused_epoch, refused_root_sha256 = EXCLUDED.refused_root_sha256, "
             "  refused_at = EXCLUDED.refused_at, updated_at = CURRENT_TIMESTAMP "
             "WHERE remote_manifest_state.refused_root_sha256 IS DISTINCT FROM EXCLUDED.refused_root_sha256 "
             "   OR remote_manifest_state.refused_reason IS DISTINCT FROM EXCLUDED.refused_reason "
             "RETURNING 1",
-            pqxx::params{vaultId, kRootStateKey, reason, static_cast<int64_t>(epoch), rootSha256});
+            pqxx::params{remote.id, kRootStateKey, reason, static_cast<int64_t>(epoch), rootSha256,
+                         remote.vault_id});
         return !res.empty();
     });
 }
 
-std::set<std::string> Manifest::retainedSids(const uint32_t vaultId) {
+std::set<std::string> Manifest::retainedSids(const RemoteRef remote) {
     return Transactions::exec("Manifest::retainedSids", [&](pqxx::work& txn) {
         std::set<std::string> out;
-        for (const auto row : txn.exec("SELECT unnest(sids) FROM remote_manifest_root WHERE vault_id = $1",
-                                       pqxx::params{vaultId}))
+        for (const auto row : txn.exec("SELECT unnest(sids) FROM remote_manifest_root WHERE remote_id = $1",
+                                       pqxx::params{remote.id}))
             out.insert(row[0].as<std::string>());
         return out;
     });
 }
 
-std::time_t Manifest::firstUnreferenced(const uint32_t vaultId, const std::string& sid) {
+std::time_t Manifest::firstUnreferenced(const RemoteRef remote, const std::string& sid) {
     return Transactions::exec("Manifest::firstUnreferenced", [&](pqxx::work& txn) {
-        return txn.exec("INSERT INTO remote_manifest_gc (vault_id, sid) VALUES ($1, $2) "
-                        "ON CONFLICT (vault_id, sid) DO UPDATE SET sid = EXCLUDED.sid "
+        return txn.exec("INSERT INTO remote_manifest_gc (vault_id, remote_id, sid) VALUES ($3, $1, $2) "
+                        "ON CONFLICT (remote_id, sid) DO UPDATE SET sid = EXCLUDED.sid "
                         "RETURNING EXTRACT(EPOCH FROM first_unreferenced_at)::bigint",
-                        pqxx::params{vaultId, sid}).one_field_ref().as<std::time_t>();
+                        pqxx::params{remote.id, sid, remote.vault_id}).one_field_ref().as<std::time_t>();
     });
 }
 
-void Manifest::forgetUnreferenced(const uint32_t vaultId, const std::string& sid) {
+void Manifest::forgetUnreferenced(const RemoteRef remote, const std::string& sid) {
     Transactions::exec("Manifest::forgetUnreferenced", [&](pqxx::work& txn) {
-        txn.exec("DELETE FROM remote_manifest_gc WHERE vault_id = $1 AND sid = $2", pqxx::params{vaultId, sid});
+        txn.exec("DELETE FROM remote_manifest_gc WHERE remote_id = $1 AND sid = $2", pqxx::params{remote.id, sid});
     });
 }
 
-void Manifest::markCollected(const uint32_t vaultId) {
+void Manifest::markCollected(const RemoteRef remote) {
     using namespace manifest_query_detail;
     Transactions::exec("Manifest::markCollected", [&](pqxx::work& txn) {
-        txn.exec("UPDATE remote_manifest_state SET gc_at = CURRENT_TIMESTAMP WHERE vault_id = $1 AND manifest_key = $2",
-                 pqxx::params{vaultId, kRootStateKey});
+        txn.exec("UPDATE remote_manifest_state SET gc_at = CURRENT_TIMESTAMP WHERE remote_id = $1 AND manifest_key = $2",
+                 pqxx::params{remote.id, kRootStateKey});
     });
 }
 
-vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId) { return collect(vaultId, CollectOptions{}); }
+vl::vaultfmt::manifest::Content Manifest::collect(const RemoteRef remote) {
+    CollectOptions options;
+    options.remote = remote;
+    return collect(remote.vault_id, options);
+}
 
 vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const CollectOptions& options) {
     using namespace manifest_query_detail;
@@ -461,14 +470,14 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
 
         // ---- provider versions of o/<uid> objects, by uid
         std::map<std::string, std::vector<mf::FileVersion>> versionsByUid;
-        if (!options.local_files) for (const auto row : txn.exec(
+        if (options.remote) for (const auto row : txn.exec(
                  fmt::format("SELECT object_key, version_id, key_version, size_bytes, etag, is_delete_marker, "
                              "encryption_iv, {}, {} "
-                             "FROM upstream_object_version WHERE vault_id = $1 AND gone_at IS NULL "
+                             "FROM upstream_object_version WHERE remote_id = $1 AND gone_at IS NULL "
                              "  AND object_key LIKE 'o/%' ORDER BY object_key, last_modified DESC NULLS LAST, version_id",
                              iso("last_modified") + " AS last_modified",
                              iso("became_noncurrent_at") + " AS noncurrent_at"),
-                 pqxx::params{vaultId})) {
+                 pqxx::params{options.remote->id})) {
             const auto uid = mf::uidOfObjectKey(row["object_key"].as<std::string>());
             if (!uid) continue;
             mf::FileVersion v;
@@ -509,10 +518,10 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
             objects[uid] = {std::nullopt, vault::content::sealedSizeOf(row[1].as<uint64_t>(), *iv), std::nullopt,
                             std::nullopt};
         }
-        if (!options.local_files) for (const auto row : txn.exec("SELECT object_key, size_bytes, etag, version_id, storage_class, encryption_iv, "
+        if (options.remote) for (const auto row : txn.exec("SELECT object_key, size_bytes, etag, version_id, storage_class, encryption_iv, "
                                        "       content_hash "
-                                       "FROM remote_object_index WHERE vault_id = $1 AND object_key LIKE 'o/%'",
-                                       pqxx::params{vaultId})) {
+                                       "FROM remote_object_index WHERE remote_id = $1 AND object_key LIKE 'o/%'",
+                                       pqxx::params{options.remote->id})) {
             const auto uid = mf::uidOfObjectKey(row["object_key"].as<std::string>());
             if (!uid) continue;
             auto size = row["size_bytes"].as<uint64_t>();

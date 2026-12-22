@@ -12,6 +12,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/parity.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
@@ -276,7 +277,7 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlyVaultDetachesAndTheGateGoes) {
     d.swapEngine = [](const uint32_t id) { runtime::Deps::get().storageManager->reloadEngine(id); };
     const auto result = rd::run(v.id(), d);
     EXPECT_EQ(result.state, rd::State::Done) << result.error.value_or("");
-    EXPECT_FALSE(db::query::vault::RemoteAccess::get(v.id()));
+    EXPECT_FALSE(db::query::vault::Remote::find(v.id())) << "the gate's row goes with the bucket's";
     EXPECT_EQ(rac::mode(v.id()), rac::Mode::Full);
     const auto engine = runtime::Deps::get().storageManager->getEngine(v.id());
     EXPECT_EQ(str(storage::readAll(*engine->openPlaintextReader(row(v, "/a.txt")), 1 << 20)), "alpha");

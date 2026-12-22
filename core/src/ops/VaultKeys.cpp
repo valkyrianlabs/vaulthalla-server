@@ -18,6 +18,7 @@
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "rbac/identities/User.hpp"
 #include "audit/Trail.hpp"
@@ -400,8 +401,9 @@ KeyStatus statusOf(const Source& s, Unsealer& unsealer) {
     if (!s.deleted) {
         if (const auto vault = db::query::vault::Vault::getVault(s.vault_id); vault && vault->uid)
             out.vault_uid = vl::keykit::toBase32(*vault->uid);
-        if (const auto state = db::query::sync::Manifest::state(s.vault_id); state.epoch && state.root_sha256)
-            out.checkpoint = ManifestCheckpoint{.epoch = *state.epoch, .root_sha256 = *state.root_sha256};
+        if (const auto remote = db::query::vault::Remote::find(s.vault_id))
+            if (const auto state = db::query::sync::Manifest::state(*remote); state.epoch && state.root_sha256)
+                out.checkpoint = ManifestCheckpoint{.epoch = *state.epoch, .root_sha256 = *state.root_sha256};
         std::vector<unsigned int> needed;
         for (const auto& n : out.needed_versions) needed.push_back(n.version);
         out.recovery = recoveryMaterialOf(s.vault_id, needed, s.current);

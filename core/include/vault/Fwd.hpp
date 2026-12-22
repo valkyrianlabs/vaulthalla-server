@@ -13,6 +13,7 @@ namespace vh::vault {
 namespace vh::vault::model {
     struct Vault;
     struct S3Vault;
+    struct RemoteRef;
     struct APIKey;
     struct Key;
     enum class VaultType;

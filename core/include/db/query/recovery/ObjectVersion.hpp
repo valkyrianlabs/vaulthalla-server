@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -20,6 +22,7 @@ namespace vh::db::query::recovery {
 struct ObjectVersionRow {
     int64_t id{};
     uint32_t vault_id{};
+    std::optional<uint32_t> remote_id{};           // none: a bucket the vault no longer has
     std::string object_key{};
     std::string version_id{};
     bool is_delete_marker{false};
@@ -59,7 +62,7 @@ class ObjectVersion {
 public:
     using TimePoint = std::chrono::system_clock::time_point;
 
-    // Inserts or refreshes (vault, key, version_id); last_seen_at = seenAt; returns the row id. id, first_seen_at,
+    // Inserts or refreshes (remote, key, version_id); `row` must name its remote; last_seen_at = seenAt; returns the row id. id, first_seen_at,
     // last_seen_at and gone_at of `row` are ignored. A current version (is_latest) clears became_noncurrent_at.
     static int64_t upsert(const ObjectVersionRow& row, TimePoint seenAt = std::chrono::system_clock::now());
     // One transaction for a listing page.
@@ -67,33 +70,33 @@ public:
 
     // `currentVersionId` is now the key's current version: every other live version of the key stops being latest and
     // gets became_noncurrent_at = at (kept when already set). Returns how many rows changed.
-    static uint64_t markSuperseded(uint32_t vaultId, const std::string& key, const std::string& currentVersionId,
+    static uint64_t markSuperseded(RemoteRef remote, const std::string& key, const std::string& currentVersionId,
                                    std::time_t at);
 
     // After a complete listing of `prefix` that started at listingStartedAt (every version seen was upserted with a
-    // seenAt at or after it): live rows under the prefix last seen before it get gone_at = now. "" = the whole vault.
-    static uint64_t markGoneUnder(uint32_t vaultId, const std::string& prefix, TimePoint listingStartedAt);
+    // seenAt at or after it): live rows under the prefix last seen before it get gone_at = now. "" = the whole bucket.
+    static uint64_t markGoneUnder(RemoteRef remote, const std::string& prefix, TimePoint listingStartedAt);
 
     [[nodiscard]] static std::optional<ObjectVersionRow> get(int64_t id);
-    [[nodiscard]] static std::optional<ObjectVersionRow> find(uint32_t vaultId, const std::string& key,
+    [[nodiscard]] static std::optional<ObjectVersionRow> find(RemoteRef remote, const std::string& key,
                                                               const std::string& versionId);
     // History of one key, newest first (last_modified, then id). includeGone: also versions no longer listed.
-    [[nodiscard]] static std::vector<ObjectVersionRow> listForKey(uint32_t vaultId, const std::string& key,
+    [[nodiscard]] static std::vector<ObjectVersionRow> listForKey(RemoteRef remote, const std::string& key,
                                                                   bool includeGone, unsigned int limit);
     // Versions of every key under a prefix (byte prefix of object_key), key then newest first.
-    [[nodiscard]] static std::vector<ObjectVersionRow> listUnderPrefix(uint32_t vaultId, const std::string& prefix,
+    [[nodiscard]] static std::vector<ObjectVersionRow> listUnderPrefix(RemoteRef remote, const std::string& prefix,
                                                                        bool includeGone, unsigned int limit);
     // Per key under the prefix, the newest live version with last_modified <= at (a delete marker included: the
     // caller treats it as absent). Point-in-time reconstruction input.
-    [[nodiscard]] static std::vector<ObjectVersionRow> listAsOf(uint32_t vaultId, const std::string& prefix,
+    [[nodiscard]] static std::vector<ObjectVersionRow> listAsOf(RemoteRef remote, const std::string& prefix,
                                                                 std::time_t at, unsigned int limit);
 
-    [[nodiscard]] static NoncurrentSummary noncurrentSummary(uint32_t vaultId);
+    [[nodiscard]] static NoncurrentSummary noncurrentSummary(RemoteRef remote);
     // Noncurrent byte-hours accrued in [from, to): per live-or-gone noncurrent version with a size, the overlap of
     // [became_noncurrent_at, gone_at or to) with the window. For "current month to date".
-    [[nodiscard]] static ByteHours noncurrentByteHours(uint32_t vaultId, std::time_t from, std::time_t to);
+    [[nodiscard]] static ByteHours noncurrentByteHours(RemoteRef remote, std::time_t from, std::time_t to);
 
-    // Key versions referenced by live encrypted versions, ascending.
+    // Key versions referenced by live encrypted versions of the vault, in every bucket it has or had, ascending.
     [[nodiscard]] static std::vector<unsigned int> keyVersions(uint32_t vaultId);
 };
 

@@ -14,6 +14,7 @@
 #include "../helpers/recovery_pricing.hpp"
 #include "../helpers/sync_conflict_harness.hpp"
 #include "../helpers/upstream_admin_fakes.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/query/recovery/Generation.hpp"
 #include "db/query/recovery/Policy.hpp"
@@ -877,7 +878,8 @@ TEST_F(RecoveryPolicyTest, CostsUseMeasuredUsageAndRaiseOneAlertPerDay) {
         c.overwrite_objects = 10;
         c.overwritten_bytes = 1'000'000'000ull;
         c.put_requests = 34;
-        db::query::recovery::Usage::add(v.id, vh::recovery::usage::utcDay(now - i * 86400), c);
+        db::query::recovery::Usage::add({.vault_id = v.id, .day = vh::recovery::usage::utcDay(now - i * 86400),
+                                         .counters = c, .remote_id = remoteOf(v.id).id});
     }
     rec::Update alert;
     alert.cost_alert_monthly = "0.10";

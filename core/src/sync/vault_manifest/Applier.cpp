@@ -60,6 +60,7 @@ bool open(const ApplyOptions& options, const std::optional<uint64_t>& inode) {
 // the FUSE cache) and what this apply is.
 struct Ctx {
     uint32_t vaultId{};
+    db::query::RemoteRef remote;   // the bucket the root was read from
     std::shared_ptr<storage::Engine> engine;
     std::shared_ptr<fs::cache::Registry> cache;
     fs::tree_apply::Target target;
@@ -81,7 +82,7 @@ struct Ctx {
 
 std::optional<std::pair<unsigned int, std::string>> liveDir(const Ctx& c, const std::optional<std::string>& uid) {
     if (!uid) return std::nullopt;
-    const auto r = Q::row(c.vaultId, *uid);
+    const auto r = Q::row(c.remote, *uid);
     if (!r || r->trashed || r->kind != ApplyRow::Kind::Dir) return std::nullopt;
     return std::make_pair(r->id, r->path);
 }
@@ -100,7 +101,7 @@ Outcome replaceNow(const Ctx& c, const ApplyRow& cur, const mf::Entry& target) {
     const bool done = db::Transactions::exec("ManifestApply::replaceContent", [&](pqxx::work& txn) {
         kept.attach(txn);
         if (!Q::replaceContent(txn, cur.id, target, cur.files_generation)) return false;
-        Q::upsertIndex(txn, c.vaultId, target);
+        Q::upsertIndex(txn, c.remote, target);
         return true;
     });
     if (!done) {
@@ -116,7 +117,7 @@ Outcome replaceNow(const Ctx& c, const ApplyRow& cur, const mf::Entry& target) {
 }
 
 Outcome replaceContent(const Ctx& c, const mf::Op& op) {
-    const auto cur = Q::row(c.vaultId, op.uid);
+    const auto cur = Q::row(c.remote, op.uid);
     if (!cur || cur->trashed || cur->kind != ApplyRow::Kind::File) return Outcome::Skipped;
     if (cur->index_generation != op.ours->generation) return Outcome::Skipped;
     if (open(*c.options, cur->inode)) {
@@ -128,7 +129,7 @@ Outcome replaceContent(const Ctx& c, const mf::Op& op) {
     if (!inSync(*cur)) {
         // A local change waits for its upload: the index takes the incoming object, the files row stays, and the
         // planner sees both sides changed (the existing conflict path, under the vault's policy).
-        db::Transactions::exec("ManifestApply::index", [&](pqxx::work& txn) { Q::upsertIndex(txn, c.vaultId, *op.target); });
+        db::Transactions::exec("ManifestApply::index", [&](pqxx::work& txn) { Q::upsertIndex(txn, c.remote, *op.target); });
         return Outcome::Kept;
     }
     return replaceNow(c, *cur, *op.target);
@@ -137,12 +138,12 @@ Outcome replaceContent(const Ctx& c, const mf::Op& op) {
 Outcome create(const Ctx& c, const mf::Op& op) {
     const auto& t = *op.target;
     if (t.trashed) {
-        if (const auto cur = Q::row(c.vaultId, op.uid)) return Outcome::Skipped;
+        if (const auto cur = Q::row(c.remote, op.uid)) return Outcome::Skipped;
         const auto parent = liveDir(c, t.parent);
         const auto path = t.trashed->path.value_or(joinPath(parent ? parent->second : "/", t.name));
         db::Transactions::exec("ManifestApply::createTrashed", [&](pqxx::work& txn) {
             Q::createTrashed(txn, c.vaultId, c.owner, t, path);
-            Q::upsertIndex(txn, c.vaultId, t);
+            Q::upsertIndex(txn, c.remote, t);
         });
         return Outcome::Applied;
     }
@@ -151,16 +152,16 @@ Outcome create(const Ctx& c, const mf::Op& op) {
     const auto path = joinPath(parent->second, t.name);
     std::optional<uint64_t> inode;
     if (c.cache) inode = c.cache->assignInode(c.fuse(path));
-    const auto trash = op.kind == mf::OpKind::Restore ? Q::row(c.vaultId, op.uid) : std::nullopt;
+    const auto trash = op.kind == mf::OpKind::Restore ? Q::row(c.remote, op.uid) : std::nullopt;
     if (op.kind == mf::OpKind::Restore && (!trash || !trash->trashed)) return Outcome::Skipped;
     std::shared_ptr<vh::fs::model::file::Trashed> trashedFile;
     if (trash)
         for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
             if (f && f->id == trash->id) trashedFile = f;
     const auto id = db::Transactions::exec("ManifestApply::create", [&](pqxx::work& txn) -> std::optional<unsigned int> {
-        const auto made = Q::createEntry(txn, c.vaultId, c.owner, t, parent->first, path, inode);
+        const auto made = Q::createEntry(txn, c.remote, c.owner, t, parent->first, path, inode);
         if (!made) return std::nullopt;
-        if (t.kind == mf::EntryKind::File) Q::upsertIndex(txn, c.vaultId, t);
+        if (t.kind == mf::EntryKind::File) Q::upsertIndex(txn, c.remote, t);
         // Our trash row ends with the restore: its purge would delete the object the live file now names.
         if (trash) txn.exec("UPDATE files_trashed SET deleted_at = NOW() WHERE id = $1", pqxx::params{trash->id});
         return made;
@@ -175,7 +176,7 @@ Outcome create(const Ctx& c, const mf::Op& op) {
 }
 
 Outcome move(const Ctx& c, const mf::Op& op) {
-    const auto cur = Q::row(c.vaultId, op.uid);
+    const auto cur = Q::row(c.remote, op.uid);
     if (!cur || cur->trashed) return Outcome::Skipped;
     if (cur->parent_uid != op.ours->parent || cur->name != op.ours->name) return Outcome::Skipped;
     const auto parent = liveDir(c, op.target->parent);
@@ -207,7 +208,7 @@ Outcome move(const Ctx& c, const mf::Op& op) {
 }
 
 Outcome setAttributes(const Ctx& c, const mf::Op& op) {
-    const auto cur = Q::row(c.vaultId, op.uid);
+    const auto cur = Q::row(c.remote, op.uid);
     if (!cur || cur->trashed) return Outcome::Skipped;
     const bool done = db::Transactions::exec("ManifestApply::setAttributes", [&](pqxx::work& txn) {
         return Q::setAttributes(txn, cur->id, *op.ours, *op.target);
@@ -219,19 +220,19 @@ Outcome setAttributes(const Ctx& c, const mf::Op& op) {
 
 Outcome deleteFile(const Ctx& c, const ApplyRow& cur, const std::string& uid) {
     c.engine->removeLocally(cur.path);   // local versioning keeps the last generation
-    db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.vaultId, uid); });
+    db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, uid); });
     return Outcome::Applied;
 }
 
 Outcome remove(const Ctx& c, const mf::Op& op) {
-    const auto cur = Q::row(c.vaultId, op.uid);
+    const auto cur = Q::row(c.remote, op.uid);
     if (!cur) return Outcome::Applied;   // gone already
     if (op.kind == mf::OpKind::Purge) {
         if (!cur->trashed) return Outcome::Skipped;
         for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
             if (f && f->id == cur->id) c.engine->removeLocally(f);
         db::query::fs::File::markTrashedFileDeleted(cur->id);
-        db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.vaultId, op.uid); });
+        db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, op.uid); });
         return Outcome::Applied;
     }
     if (cur->trashed) return op.kind == mf::OpKind::Trash ? Outcome::Kept : Outcome::Skipped;
@@ -307,7 +308,7 @@ Outcome execute(const Ctx& c, const mf::Op& op, const mf::Content& ours) {
     case mf::OpKind::Delete:
     case mf::OpKind::Purge: return remove(c, op);
     case mf::OpKind::AddHistory:
-        db::Transactions::exec("ManifestApply::addHistory", [&](pqxx::work& txn) { Q::addHistory(txn, c.vaultId, *op.target); });
+        db::Transactions::exec("ManifestApply::addHistory", [&](pqxx::work& txn) { Q::addHistory(txn, c.remote, *op.target); });
         return Outcome::Applied;
     case mf::OpKind::CreateSnapshot:
     case mf::OpKind::DeleteSnapshot: return snapshot(c, op);
@@ -367,9 +368,11 @@ void carryEnvelopes(const Ctx& c, const mf::Uid& vaultUid, const mf::Loaded& hea
     stopAt(vaultId, head.acceptance.epoch, head.acceptance.root_sha256, head.root.producer.node_id, reason, why);
 }
 
-Ctx contextFor(const uint32_t vaultId, const ApplyOptions& options, ApplyReport& report) {
+Ctx contextFor(const db::query::RemoteRef remote, const ApplyOptions& options, ApplyReport& report) {
+    const auto vaultId = remote.vault_id;
     Ctx c;
     c.vaultId = vaultId;
+    c.remote = remote;
     const auto& deps = runtime::Deps::get();
     if (deps.storageManager) c.engine = deps.storageManager->getEngine(vaultId);
     if (!c.engine) throw std::runtime_error(fmt::format("vault {} has no storage engine to apply a manifest to", vaultId));
@@ -415,22 +418,23 @@ std::string writerFloorMessage(const uint64_t epoch, const uint32_t floor, const
                        epoch, floor, revision);
 }
 
-std::size_t finishDeferred(const uint32_t vaultId, const ApplyOptions& options) {
+std::size_t finishDeferred(const db::query::RemoteRef remote, const ApplyOptions& options) {
+    const auto vaultId = remote.vault_id;
     namespace d = applier_detail;
     const auto rows = d::Q::deferred(vaultId);
     if (rows.empty()) return 0;
     ApplyReport scratch;
-    auto c = d::contextFor(vaultId, options, scratch);
+    auto c = d::contextFor(remote, options, scratch);
     std::size_t finished = 0;
     for (const auto& row : rows) {
-        const auto cur = d::Q::row(vaultId, row.uid);
+        const auto cur = d::Q::row(remote, row.uid);
         if (cur && !cur->trashed && d::open(options, cur->inode)) continue;   // still open
         const bool unchanged = cur && !cur->trashed && cur->files_generation == row.ours_generation;
         if (cur && !cur->trashed) {
             if (row.op == "replace_content" && row.target) {
                 if (unchanged) (void)d::replaceNow(c, *cur, *row.target);
                 else db::Transactions::exec("ManifestApply::index", [&](pqxx::work& txn) {
-                    d::Q::upsertIndex(txn, vaultId, *row.target);   // the close sealed new bytes: edit / edit
+                    d::Q::upsertIndex(txn, remote, *row.target);   // the close sealed new bytes: edit / edit
                 });
             } else if (unchanged && row.op == "delete") {
                 (void)d::deleteFile(c, *cur, row.uid);
@@ -445,10 +449,12 @@ std::size_t finishDeferred(const uint32_t vaultId, const ApplyOptions& options) 
     return finished;
 }
 
-ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
+ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid,
+                  const vl::vaultfmt::vhf1::KeyLookup& keys,
                   const vl::vaultfmt::manifest::Loaded& head, const std::string& selfNode, const ApplyOptions& options) {
     namespace d = applier_detail;
     namespace mf = vl::vaultfmt::manifest;
+    const auto vaultId = remote.vault_id;
     ApplyReport report;
     report.epoch = head.acceptance.epoch;
     report.root_sha256 = head.acceptance.root_sha256;
@@ -459,7 +465,7 @@ ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vau
                             "what it lost",
                             head.acceptance.epoch, head.issues.size()));
 
-    auto c = d::contextFor(vaultId, options, report);
+    auto c = d::contextFor(remote, options, report);
     const bool shared = head.root.writers && head.root.writers->size() > 1;
     if (shared) {
         const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(c.engine);
@@ -471,13 +477,13 @@ ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vau
     }
     if (kCarriesForeignEnvelopes) d::carryEnvelopes(c, vaultUid, head, options.store);
 
-    (void)finishDeferred(vaultId, options);
+    (void)finishDeferred(remote, options);
 
     // The base: the content of `known`, from the local copy; without a usable one, none (a union: nothing deleted).
-    const auto state = db::query::sync::Manifest::state(vaultId);
+    const auto state = db::query::sync::Manifest::state(remote);
     std::optional<mf::Content> base;
     if (state.epoch && state.root_sha256)
-        if (const auto copy = db::query::sync::Manifest::base(vaultId)) {
+        if (const auto copy = db::query::sync::Manifest::base(remote)) {
             std::string why;
             base = mf::openBaseCopy(*copy, vaultUid, keys, mf::Known{*state.epoch, *state.root_sha256}, &why);
             if (!base) report.notes.push_back("the local base copy is not usable (" + why + ")");
@@ -486,7 +492,7 @@ ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vau
         report.union_base = true;
         base = mf::Content{};
     }
-    const auto ours = db::query::sync::Manifest::collect(vaultId);
+    const auto ours = db::query::sync::Manifest::collect(remote);
     // Theirs' key checks are over the producer's vault id: recomputed with our key (vault/KeyCheck.hpp).
     const mf::SameKey sameKey = [&](const mf::KeyRecord& t, const mf::KeyRecord& o, const mf::Producer& producer) {
         if (!producer.vault_id || *producer.vault_id == vaultId) return *t.key_check == *o.key_check;
@@ -535,7 +541,7 @@ ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vau
     c.epoch = head.acceptance.epoch;
     c.rootSha = head.acceptance.root_sha256;
     c.result = &rec.result;
-    db::query::sync::Manifest::markApplying(vaultId, head.acceptance.epoch, head.acceptance.root_sha256);
+    db::query::sync::Manifest::markApplying(remote, head.acceptance.epoch, head.acceptance.root_sha256);
     for (const auto& op : rec.plan) {
         if (options.beforeOp) options.beforeOp(op);
         switch (d::execute(c, op, ours)) {
@@ -559,7 +565,7 @@ ApplyReport apply(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vau
 
     db::Transactions::exec("ManifestApply::record", [&](pqxx::work& txn) {
         db::query::sync::Manifest::recordRoot(
-            txn, vaultId,
+            txn, remote,
             {.epoch = head.acceptance.epoch,
              .root_sha256 = head.acceptance.root_sha256,
              .etag = head.etag,

@@ -80,7 +80,8 @@ plain storage, but protection locks still apply.
   upstream, or its active subscription has `foreign_objects=import`; otherwise it stays an authentication failure.
   `vh-encrypted=false` over a sealed file follows the same rule. Encrypting vaults default to `foreign_objects=ignore`
   (adopted buckets: `import`). Manual `vault sync events --file` needs configure + sync.config.edit + key Consume.
-- `s3` bindings are upserted per vault (`ON CONFLICT (vault_id)`); a key+bucket pair of another vault is refused.
+- Bucket bindings (`vault_remote`, migration 203) are upserted per vault while a vault has one; a key+bucket pair of
+  another vault is refused.
 - `s3.storage_layout` (migration 122, #366; design/encryption/01 §4.6) is internal: `transparent` ⇔
   `encrypt_upstream=false`, `path_v0`/`opaque_v1` ⇔ `true` (`s3_storage_layout_check`). `Vault::upsertVault` resolves
   it (`resolveStorageLayout`), never a request; `opaque_v1` for every new encrypting vault since #371; an `opaque_v1`
@@ -99,16 +100,16 @@ plain storage, but protection locks still apply.
   the enum, `to_string`, `publishModeFromString` and `sendsPreconditions` live with the manifest, which the probe includes): `Conditional` (conditions honoured; versions
   not needed: R2 has none), `VersionLog` (rejected with 501/400 NotImplemented, or silently ignored, and versions
   kept), `Insufficient` (neither, or GET If-Match not honoured), `Unknown` (never probed: behaves as Conditional).
-- **Where it's stored:** `s3.manifest_publish` (`conditional|version_log`, NULL) + `s3.bucket_probe` JSONB (the
+- **Where it's stored:** `vault_remote.manifest_publish` (`conditional|version_log`, NULL) + `.bucket_probe` JSONB (the
   result; `changed_at`/`changed_detail` once a conditional bucket refuses a condition). `db::query::vault::
-  BucketCapability`. The `upsert_s3_vault` statement nulls both when the bucket or key changes; `ops::api_keys::update`
+  BucketCapability`. The `bind_vault_remote` statement nulls both when the bucket or key changes; `ops::api_keys::update`
   clears them for every vault of a key whose provider or endpoint changed.
 - **When it's probed** (`storage::bucket_capability`, `storage/BucketCapability.hpp`): `ops::vaults::create` (before
   `addVault`: an encrypting = opaque_v1 vault is refused with `ops::Refused` `bucket_capability_insufficient` on an
   Insufficient bucket only), `ops::vaults::update` on a bucket/key change (same refusal), `ops::vault_recover` after
   the write (never refuses: a rescue path), `ops::vault_layout::start` (fresh probe; refuses an Insufficient bucket,
   spec 01 §6.1 step 5), `ops::vault_remote::attach` (a local vault attaching the bucket: `s3::probeBucket` through the
-  attach's own controller, the verdict kept on `vault_remote_attach` and copied to the `s3` row by the cutover; refuses
+  attach's own controller, the verdict kept on `vault_remote_attach` and copied to the remote by the cutover; refuses
   an Insufficient bucket; `vault.remote.detach` reverses it and only unbinds the `upstream_bucket` row, never touching
   the bucket), `vh vault storage probe`, and lazily on first use for rows from
   before 136 (`resolve`, at most one failed attempt per vault an hour). **Test mode never probes on its own**

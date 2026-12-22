@@ -2,6 +2,7 @@
 
 #include "rbac/permission/Override.hpp"
 #include "rbac/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -275,7 +276,7 @@ public:
     static void upsertObject(const ObjectState& state);
     static std::optional<ObjectState> getObjectState(uint32_t vaultId, const std::string& objectKey);
     static void deleteObjectState(uint32_t vaultId, const std::string& objectKey);
-    static void deleteObjectStateAndRemoteIndex(uint32_t vaultId, const std::string& objectKey);
+    static void deleteObjectStateAndRemoteIndex(RemoteRef remote, const std::string& objectKey);
     static ObjectListResult listObjectStates(uint32_t vaultId, const ObjectListParams& params);
 
     static void upsertObjectMetadata(uint32_t vaultId, const std::string& objectKey,
@@ -305,7 +306,7 @@ public:
     static void deleteMultipartParts(const std::string& uploadId);
 
     static void backfillObjectStateFromFs(uint32_t vaultId);
-    static void backfillObjectStateFromRemoteIndex(uint32_t vaultId);
+    static void backfillObjectStateFromRemoteIndex(RemoteRef remote);
 };
 
 }

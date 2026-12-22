@@ -2,6 +2,7 @@
 
 #include "recovery/Fwd.hpp"
 #include "recovery/Hooks.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -10,15 +11,15 @@
 #include <string>
 #include <vector>
 
-// Local per-vault upstream usage accounting (vault_upstream_usage_daily). Owned by the provider policy + cost slice.
+// Local upstream usage accounting per bucket (vault_upstream_usage_daily). Owned by the provider policy + cost slice.
 //
-// Nothing here ever leaves the host. Counters live in memory per (vault, UTC day) and are added to the table by
+// Nothing here ever leaves the host. Counters live in memory per (vault, remote, UTC day) and are added to the table by
 // flush(): every kFlushInterval from the vault retention service's loop (tick) and once more at shutdown. A crash loses
 // at most the last interval's counts (≤ 60 s); a failed flush keeps its deltas for the next one.
 //
 // Feeds:
 //   s3::Controller::recordRequest / recordUploadBytes   every metered request of a controller that knows its vault
-//                                                       (CloudEngine sets it): List/Head/Get/Put/Copy/Delete + bytes
+//                                                       and remote (CloudEngine sets them): List/Head/Get/Put/Copy/Delete + bytes
 //   noteUpstreamWrite (recovery::hooks)                 every successful CloudEngine PUT/DELETE: first put vs
 //                                                       overwrite (+ the replaced object's bytes), deletes (+ bytes)
 // Requests are classified further by the calling thread's RequestTag (ScopedRequestTag): multipart initiations and
@@ -54,10 +55,11 @@ private:
 
 enum class Request : uint8_t { List, Head, Get, Put, Copy, Delete };
 
-// The controller feed (never throws, never blocks on I/O). vaultId 0 is ignored.
-void noteRequest(uint32_t vaultId, Request kind, uint64_t count = 1) noexcept;
-void noteDownloadedBytes(uint32_t vaultId, uint64_t bytes) noexcept;
-void noteUploadedBytes(uint32_t vaultId, uint64_t bytes) noexcept;
+// The controller feed (never throws, never blocks on I/O). `remote.vault_id` 0 is ignored; `remote.id` 0 counts for the
+// vault without naming a bucket of it (an attach before its cutover).
+void noteRequest(db::query::RemoteRef remote, Request kind, uint64_t count = 1) noexcept;
+void noteDownloadedBytes(db::query::RemoteRef remote, uint64_t bytes) noexcept;
+void noteUploadedBytes(db::query::RemoteRef remote, uint64_t bytes) noexcept;
 
 // Counts one successful upstream write (first put vs overwrite, replaced bytes, deletes). One single-row read of the
 // key's remote_object_index entry (what the object was before this write). Never throws.
@@ -66,7 +68,7 @@ void noteUpstreamWrite(const hooks::UpstreamWrite& write) noexcept;
 // ---- flushing ------------------------------------------------------------------------------------------------------
 
 struct FlushResult {
-    size_t rows = 0;         // (vault, day) deltas written
+    size_t rows = 0;         // (vault, remote, day) deltas written
     size_t dropped = 0;      // deltas of vaults that no longer exist
     bool ok = true;
     std::string error;       // when !ok: the deltas are kept for the next flush

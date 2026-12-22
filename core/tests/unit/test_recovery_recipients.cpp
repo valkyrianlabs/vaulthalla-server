@@ -6,6 +6,7 @@
 // `vh vault keys import --recovery-kit` after the vault master is lost.
 
 #include "../helpers/temp_dir.hpp"
+#include "../helpers/remote_of.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "audit/Trail.hpp"
 #include "crypto/SecretKey.hpp"
@@ -401,7 +402,7 @@ TEST_F(RecoveryRecipient, EnrollmentWrapsEveryHeldVersionAndEveryFutureOne) {
     engine->encryptionManager->finish_key_rotation();
 
     // The manifest root names the grant (class customer) and every version's envelopes.
-    const auto content = db::query::sync::Manifest::collect(engine->vault->id);
+    const auto content = db::query::sync::Manifest::collect(remoteOf(engine->vault->id));
     ASSERT_TRUE(content.recovery_policy);
     ASSERT_EQ(content.recovery_policy->grants.size(), 1u);
     EXPECT_EQ(content.recovery_policy->grants[0].recipient_class, "customer");
@@ -515,7 +516,7 @@ TEST_F(RecoveryRecipient, RevocationStopsNewEnvelopesAndAsksForARotation) {
     EXPECT_FALSE(statusOf(engine->vault->id).recovery.rotation_needed);
 
     // The root keeps the revoked grant, marked.
-    const auto content = db::query::sync::Manifest::collect(engine->vault->id);
+    const auto content = db::query::sync::Manifest::collect(remoteOf(engine->vault->id));
     ASSERT_EQ(content.recovery_policy->grants.size(), 2u);
     const auto& g = content.recovery_policy->grants[0].grant_id == grantA ? content.recovery_policy->grants[0]
                                                                           : content.recovery_policy->grants[1];

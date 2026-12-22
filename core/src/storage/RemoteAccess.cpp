@@ -1,6 +1,7 @@
 #include "storage/RemoteAccess.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAccess.hpp"
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
@@ -67,7 +68,9 @@ State state(const uint32_t vaultId) {
 
 void refresh(const uint32_t vaultId) {
     try {
-        if (const auto row = db::query::vault::RemoteAccess::get(vaultId)) remote_access_detail::remember(*row);
+        const auto remote = db::query::vault::Remote::find(vaultId);
+        if (const auto row = remote ? db::query::vault::RemoteAccess::get(*remote) : std::nullopt)
+            remote_access_detail::remember(*row);
         else forget(vaultId);
     } catch (const std::exception& e) {
         // What memory held stays: an unreadable database never turns a restricted vault into a writable one.
@@ -90,7 +93,8 @@ void clear() noexcept {
 
 State set(const uint32_t vaultId, const Mode newMode, const std::optional<std::string>& reason, const std::string& setBy) {
     const auto before = mode(vaultId);
-    const auto stored = db::query::vault::RemoteAccess::set(vaultId, newMode, reason, setBy);
+    const auto remote = db::query::vault::Remote::find(vaultId);
+    const auto stored = remote ? db::query::vault::RemoteAccess::set(*remote, newMode, reason, setBy) : std::nullopt;
     if (!stored) throw std::invalid_argument("vault " + std::to_string(vaultId) + " is not a live S3 vault");
     remote_access_detail::remember(*stored);
     vh::audit::record({.action = "vault.remote.access", .outcome = vh::audit::Outcome::Success, .actor_id = std::nullopt,

@@ -1,4 +1,5 @@
 #include "db/query/vault/Deletion.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/Transactions.hpp"
 #include "vault/model/Deletion.hpp"
 #include "vault/model/Key.hpp"
@@ -32,11 +33,12 @@ Deletion::DeletionPtr Deletion::schedule(const Schedule& s) {
     return Transactions::exec("Deletion::schedule", [&](pqxx::work& txn) -> DeletionPtr {
         const auto vault = txn.exec(
             "SELECT v.id, v.name, v.owner_id, u.name AS owner_name, v.type, btrim(v.mount_point) AS backing_alias, "
-            "       ak.provider, s.bucket, s.encrypt_upstream "
+            "       ak.provider, r.bucket, s.encrypt_upstream "
             "FROM vault v "
             "LEFT JOIN users u ON u.id = v.owner_id "
             "LEFT JOIN s3 s ON s.vault_id = v.id "
-            "LEFT JOIN api_keys ak ON ak.id = s.api_key_id "
+            "LEFT JOIN vault_remote r ON r.vault_id = v.id "
+            "LEFT JOIN api_keys ak ON ak.id = r.api_key_id "
             "WHERE v.id = $1 AND v.deleted_at IS NULL "
             "FOR UPDATE OF v",
             pqxx::params{s.vault_id});
@@ -245,7 +247,7 @@ void Deletion::markKeyExported(const unsigned int vaultId) {
 std::shared_ptr<vh::vault::model::Vault> Deletion::getDeletedVault(const unsigned int vaultId) {
     return Transactions::exec("Deletion::getDeletedVault", [&](pqxx::work& txn) -> std::shared_ptr<vh::vault::model::Vault> {
         const auto res = txn.exec(
-            "SELECT v.*, s.* FROM vault v LEFT JOIN s3 s ON v.id = s.vault_id WHERE v.id = $1 AND v.deleted_at IS NOT NULL",
+            std::string(kSelectVault) + "WHERE v.id = $1 AND v.deleted_at IS NOT NULL",
             pqxx::params{vaultId});
         if (res.empty()) return nullptr;
         const auto row = res.one_row_ref();
@@ -258,17 +260,17 @@ std::shared_ptr<vh::vault::model::Vault> Deletion::getDeletedVault(const unsigne
 std::vector<std::string> Deletion::otherVaultsOnBucket(const unsigned int vaultId) {
     return Transactions::exec("Deletion::otherVaultsOnBucket", [&](pqxx::work& txn) {
         const auto res = txn.exec(
-            "SELECT v.name || ' (ID ' || v.id || ')' AS label "
-            "FROM s3 me "
+            "SELECT DISTINCT v.id, v.name || ' (ID ' || v.id || ')' AS label "
+            "FROM vault_remote me "
             "JOIN api_keys mk ON mk.id = me.api_key_id "
-            "JOIN s3 o ON o.bucket = me.bucket AND o.vault_id <> me.vault_id "
+            "JOIN vault_remote o ON o.bucket = me.bucket AND o.vault_id <> me.vault_id "
             "JOIN api_keys ok ON ok.id = o.api_key_id "
             "JOIN vault v ON v.id = o.vault_id "
             "WHERE me.vault_id = $1 AND COALESCE(ok.endpoint, '') = COALESCE(mk.endpoint, '') AND ok.region = mk.region "
             "ORDER BY v.id",
             pqxx::params{vaultId});
         std::vector<std::string> out;
-        for (const auto& row : res) out.push_back(row[0].as<std::string>());
+        for (const auto& row : res) out.push_back(row["label"].as<std::string>());
         return out;
     });
 }

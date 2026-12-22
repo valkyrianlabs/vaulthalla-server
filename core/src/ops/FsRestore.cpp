@@ -138,7 +138,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
     const bool isFile = entry && !entry->isDirectory();
 
     std::unordered_map<std::string, std::shared_ptr<d::File>> index;
-    for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFilesForVault(request.vault_id))
+    for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFiles(engine->remote()))
         if (row) index.emplace(d::keyOf(row->path), row);
 
     RestoreReport report;

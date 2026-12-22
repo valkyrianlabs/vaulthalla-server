@@ -12,6 +12,7 @@
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/s3_gateway.hpp"
+#include "../helpers/remote_of.hpp"
 #include "config/Config.hpp"
 #include "config/Registry.hpp"
 #include "db/Transactions.hpp"
@@ -435,6 +436,7 @@ protected:
     // Objects as each mode gets them: a local bucket's gateway rows are written by PUT; a remote-backed bucket's are
     // imported from the remote object index when it is listed.
     static void seed(const BucketUnderTest& target, const std::vector<std::string>& keys) {
+        const auto remoteId = target.mode == "local" ? 0u : vh::giveRemote(target.vault_id).id;
         vh::db::Transactions::exec("S3GatewayListingDbTest::seed", [&](pqxx::work& txn) {
             for (const auto& key : keys) {
                 if (target.mode == "local")
@@ -443,9 +445,9 @@ protected:
                         pqxx::params{target.vault_id, key, "\"etag\""});
                 else
                     txn.exec(
-                        "INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, storage_class, source) "
-                        "VALUES ($1, $2, 1, $3, 'STANDARD', 'manifest')",
-                        pqxx::params{target.vault_id, key, "\"etag\""});
+                        "INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, storage_class, source, "
+                        "remote_id) VALUES ($1, $2, 1, $3, 'STANDARD', 'manifest', $4)",
+                        pqxx::params{target.vault_id, key, "\"etag\"", remoteId});
             }
         });
     }

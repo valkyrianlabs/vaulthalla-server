@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fs/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -13,7 +14,7 @@ namespace vh::recovery::hooks {
 
 // One successful upstream PUT or DELETE a CloudEngine sent for a vault (CloudEngine::OwnWrite::done()).
 struct UpstreamWrite {
-    uint32_t vault_id{};
+    vault::model::RemoteRef remote{};             // the bucket it went to
     std::string key;                              // object key (no leading slash)
     bool is_delete{false};
     std::optional<uint64_t> object_size;          // bytes stored upstream (ciphertext incl. tag when encrypted)

@@ -82,7 +82,7 @@ TEST_F(UpstreamValidationTest, VaultCreateAndUpdateRefuseBucketNamesThatAreNotBu
 
     // A legacy name already stored keeps working: an unrelated edit doesn't re-validate it.
     db::Transactions::exec("UpstreamValidation::legacy", [&](pqxx::work& txn) {
-        txn.exec("UPDATE s3 SET bucket = $2 WHERE vault_id = $1", pqxx::params{vault->id, std::string("Legacy_Upper")});
+        txn.exec("UPDATE vault_remote SET bucket = $2 WHERE vault_id = $1", pqxx::params{vault->id, std::string("Legacy_Upper")});
     });
     runtime::Deps::get().storageManager->reloadEngine(vault->id);
     EXPECT_NO_THROW((void)ops::vaults::update(superUser, {.id = vault->id, .description = std::string("still fine")}));

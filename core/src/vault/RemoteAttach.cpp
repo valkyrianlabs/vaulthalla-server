@@ -15,6 +15,7 @@
 #include "db/query/upstream/Bucket.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -1316,6 +1317,7 @@ void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& resul
 
             const auto items = Q::items(vaultId);
             if (justCommitted) {
+                const auto remote = db::query::vault::Remote::only(vaultId);
                 // The provider versions this attach wrote, for file recovery's version index (as every own upload).
                 for (const auto& it : items) {
                     if (it.kind != ItemKind::Content || it.state != ItemState::Verified || !providerVersion(it)) continue;
@@ -1327,7 +1329,7 @@ void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& resul
                     generation->content_hash = it.content_hash;
                     generation->size_bytes = it.plaintext_bytes.value_or(0);
                     generation->remote_encrypted = true;
-                    recovery::provider::noteOwnWrite({.vault_id = vaultId, .key = it.object_key, .is_delete = false,
+                    recovery::provider::noteOwnWrite({.remote = remote, .key = it.object_key, .is_delete = false,
                                                       .object_size = it.size, .etag = it.etag,
                                                       .version_id = it.version_id, .file = generation});
                 }
@@ -1437,7 +1439,7 @@ std::shared_ptr<storage::s3::Controller> controllerFor(const uint32_t vaultId, c
         if (!key) throw std::runtime_error("the API key no longer exists");
         controller = std::make_shared<storage::s3::Controller>(key, bucket);
     }
-    controller->setUsageVault(vaultId);
+    controller->setUsageRemote({.vault_id = vaultId, .id = 0});   // no remote before the cutover: the vault's own usage
     // opaque_v1 from the first request (spec 01 §4.3): no name, no metadata, only o/<uid> and .vaulthalla/ keys.
     controller->setOpaqueLayout(true);
     return controller;

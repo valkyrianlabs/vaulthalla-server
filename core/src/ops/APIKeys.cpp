@@ -308,7 +308,7 @@ APIKeyPtr remove(const Actor& actor, const Ref& ref) {
                        "switching the vault's managed storage off removes it");
 
     // Removing a key used to cascade into every vault's s3 row (bucket binding gone, silently). Refuse instead;
-    // the s3.api_key_id foreign key is ON DELETE RESTRICT (migration 099) for anything racing this check.
+    // the vault_remote.api_key_id foreign key is ON DELETE RESTRICT for anything racing this check.
     const auto refuseInUse = [&](const std::vector<std::pair<unsigned int, std::string>>& vaults) {
         std::string names;
         for (const auto& [id, name] : vaults) names += (names.empty() ? "" : ", ") + name;

@@ -2,6 +2,7 @@
 
 #include "sync/Fwd.hpp"
 #include "sync/model/Baseline.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -67,8 +68,9 @@ struct ConflictPassWrites {
 
 class Conflict {
 public:
-    [[nodiscard]] static std::unordered_map<uint32_t, vh::sync::model::Baseline> baselinesForVault(uint32_t vaultId);
-    static void upsertBaseline(uint32_t vaultId, const vh::sync::model::Baseline& baseline);
+    // What a file and its object in one bucket last agreed on, by file id.
+    [[nodiscard]] static std::unordered_map<uint32_t, vh::sync::model::Baseline> baselines(RemoteRef remote);
+    static void upsertBaseline(RemoteRef remote, const vh::sync::model::Baseline& baseline);
 
     // Open conflicts of one vault, keyed by file id.
     [[nodiscard]] static std::unordered_map<uint32_t, ConflictRecord> openForVault(uint32_t vaultId);
@@ -79,12 +81,12 @@ public:
     // Any conflict by id (open or closed), or nullopt.
     [[nodiscard]] static std::optional<ConflictRecord> get(uint32_t id);
 
-    static void applyPass(uint32_t vaultId, std::optional<uint32_t> eventId, const ConflictPassWrites& writes);
+    static void applyPass(RemoteRef remote, std::optional<uint32_t> eventId, const ConflictPassWrites& writes);
 
     // Closes an open conflict with `resolution` and records the file's new baseline in the same transaction.
     // False when the conflict was no longer open (someone else closed it).
     static bool finishResolution(uint32_t conflictId, const std::string& resolution,
-                                 const std::optional<vh::sync::model::Baseline>& baseline, uint32_t vaultId);
+                                 const std::optional<vh::sync::model::Baseline>& baseline, RemoteRef remote);
 };
 
 [[nodiscard]] ConflictSide sideFrom(const vh::sync::model::Conflict& conflict, bool local);

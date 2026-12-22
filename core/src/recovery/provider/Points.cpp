@@ -117,13 +117,13 @@ std::vector<RecoveryPoint> forPath(const std::shared_ptr<storage::CloudEngine>& 
                                    const std::filesystem::path& vaultPath, const bool directory,
                                    const RetentionInfo& retention, const unsigned int limit, const bool includeGone) {
     if (!engine || !engine->vault) throw std::invalid_argument("provider recovery points need a cloud vault engine");
-    const auto vaultId = engine->vault->id;
+    const auto remote = engine->remote();
     const auto* keys = engine->encryptionManager.get();
     std::vector<db::query::recovery::ObjectVersionRow> rows;
     if (directory) rows = db::query::recovery::ObjectVersion::listUnderPrefix(
-                       vaultId, versions::directoryPrefixOf(*engine, vaultPath), includeGone, limit);
+                       remote, versions::directoryPrefixOf(*engine, vaultPath), includeGone, limit);
     else if (const auto key = versions::objectKeyOf(*engine, vaultPath); !key.empty())
-        rows = db::query::recovery::ObjectVersion::listForKey(vaultId, key, includeGone, limit);
+        rows = db::query::recovery::ObjectVersion::listForKey(remote, key, includeGone, limit);
 
     // opaque_v1: object keys name no folders; the database says which objects lie under the directory.
     const bool opaque = engine->opaqueLayout();
@@ -143,7 +143,7 @@ std::optional<RecoveryPoint> byId(const std::shared_ptr<storage::CloudEngine>& e
                                   const RetentionInfo& retention) {
     if (!engine || !engine->vault) throw std::invalid_argument("provider recovery points need a cloud vault engine");
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(id));
-    if (!row || row->vault_id != engine->vault->id || versions::isInternalKey(row->object_key)) return std::nullopt;
+    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key)) return std::nullopt;
     auto p = fromRow(*row, engine->encryptionManager.get(), retention);
     if (engine->opaqueLayout()) p.path = versions::vaultPathOf(*engine, row->object_key).string();
     return p;

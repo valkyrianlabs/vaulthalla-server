@@ -5,6 +5,7 @@
 #include "../helpers/recovery_provider_harness.hpp"
 #include "../helpers/upstream_admin_fakes.hpp"
 #include "../helpers/upstream_event_fakes.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/query/upstream/Channel.hpp"
 #include "ops/Error.hpp"
@@ -16,6 +17,7 @@
 #include "sync/events/Ingest.hpp"
 #include "sync/events/Subscriptions.hpp"
 #include "vault/Content.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <gtest/gtest.h>
 
@@ -87,7 +89,7 @@ TEST_F(RecoveryProviderTest, OwnWritesIndexEachVersionWithItsIvAndKey) {
 
     // Vaulthalla's index manifest is never a recovery point.
     EXPECT_FALSE(f.bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).empty());
-    EXPECT_TRUE(db::query::recovery::ObjectVersion::listUnderPrefix(f.vault->id, ".vaulthalla/", true, 100).empty());
+    EXPECT_TRUE(db::query::recovery::ObjectVersion::listUnderPrefix(remoteOf(f.vault->id), ".vaulthalla/", true, 100).empty());
 }
 
 TEST_F(RecoveryProviderTest, UnversionedBucketIndexesNothing) {
@@ -683,7 +685,7 @@ TEST_F(RecoveryProviderTest, TheCopysNotificationSettlesAsOurOwnWrite) {
     const auto applied = applier.applyVault(f.vault->id);
     EXPECT_EQ(applied.self, 1u);
     EXPECT_EQ(applied.applied, 0u);
-    const auto indexed = db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "/ev/a.txt");
+    const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/ev/a.txt");
     ASSERT_NE(indexed, nullptr);
     EXPECT_EQ(indexed->remote_version_id, out.new_version_id);
     EXPECT_EQ(indexed->encryption_iv, *rows[0].encryption_iv);

@@ -13,6 +13,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 namespace vh::recovery::usage {
@@ -21,16 +22,17 @@ namespace {
 
 using UsageCountersRow = db::query::recovery::UsageCounters;
 using UsageDayRow = db::query::recovery::UsageDay;
+using db::query::RemoteRef;
 
 thread_local RequestTag tlsRequestTag = RequestTag::None;
 
-// Never more than this many pending (vault, day) deltas: a database that stays down for days must not grow memory
+// Never more than this many pending (vault, remote, day) deltas: a database that stays down for days must not grow memory
 // without bound. Past it the oldest days go first (and are logged).
 constexpr size_t kLedgerMaxPending = 20'000;
 
 struct LedgerState {
     std::mutex mutex;
-    std::map<std::pair<uint32_t, std::string>, UsageCountersRow> pending;
+    std::map<std::tuple<uint32_t, uint32_t, std::string>, UsageCountersRow> pending;   // vault, remote (0: none), day
     std::function<std::time_t()> clock;
     std::function<void()> alertJob;
     std::optional<std::chrono::system_clock::time_point> lastFlush, lastAlerts;
@@ -57,31 +59,37 @@ void ledgerTrim(LedgerState& s) {
         // Oldest day first (the key orders by vault; find the minimum day).
         auto oldest = s.pending.begin();
         for (auto it = s.pending.begin(); it != s.pending.end(); ++it)
-            if (it->first.second < oldest->first.second) oldest = it;
-        log::Registry::storage()->warn("[recovery::usage] dropping unflushed usage of vault {} for {}", oldest->first.first,
-                                       oldest->first.second);
+            if (std::get<2>(it->first) < std::get<2>(oldest->first)) oldest = it;
+        log::Registry::storage()->warn("[recovery::usage] dropping unflushed usage of vault {} for {}",
+                                       std::get<0>(oldest->first), std::get<2>(oldest->first));
         s.pending.erase(oldest);
     }
 }
 
 template <typename Fn>
-void ledgerAdd(const uint32_t vaultId, Fn&& apply) noexcept {
-    if (vaultId == 0) return;
+void ledgerAdd(const RemoteRef remote, Fn&& apply) noexcept {
+    if (remote.vault_id == 0) return;
     try {
         const auto day = utcDay(ledgerNow());
         auto& s = ledgerState();
         std::scoped_lock lock(s.mutex);
-        apply(s.pending[{vaultId, day}]);
+        apply(s.pending[{remote.vault_id, remote.id, day}]);
         ledgerTrim(s);
     } catch (...) {
         // Accounting is best effort; it never fails a request.
     }
 }
 
+UsageDayRow ledgerDelta(const std::tuple<uint32_t, uint32_t, std::string>& key, const UsageCountersRow& counters) {
+    const auto& [vaultId, remoteId, day] = key;
+    return {.vault_id = vaultId, .day = day, .counters = counters,
+            .remote_id = remoteId ? std::make_optional(remoteId) : std::nullopt};
+}
+
 void ledgerMergeBack(const std::vector<UsageDayRow>& deltas) {
     auto& s = ledgerState();
     std::scoped_lock lock(s.mutex);
-    for (const auto& d : deltas) s.pending[{d.vault_id, d.day}] += d.counters;
+    for (const auto& d : deltas) s.pending[{d.vault_id, d.remote_id.value_or(0), d.day}] += d.counters;
     ledgerTrim(s);
 }
 
@@ -91,11 +99,11 @@ struct PreviousObject {
     std::optional<std::string> etag;
 };
 
-std::optional<PreviousObject> ledgerPreviousObject(const uint32_t vaultId, const std::string& key) {
+std::optional<PreviousObject> ledgerPreviousObject(const RemoteRef remote, const std::string& key) {
     return db::Transactions::read("recovery::usage::previousObject",
                                   [&](pqxx::transaction_base& txn) -> std::optional<PreviousObject> {
-        const auto res = txn.exec("SELECT size_bytes, etag FROM remote_object_index WHERE vault_id = $1 AND object_key = $2",
-                                  pqxx::params{vaultId, key});
+        const auto res = txn.exec("SELECT size_bytes, etag FROM remote_object_index WHERE remote_id = $1 AND object_key = $2",
+                                  pqxx::params{remote.id, key});
         if (res.empty()) return std::nullopt;
         const auto row = res.one_row_ref();
         PreviousObject p;
@@ -131,9 +139,9 @@ std::string utcDay(const std::time_t t) {
     return buf;
 }
 
-void noteRequest(const uint32_t vaultId, const Request kind, const uint64_t count) noexcept {
+void noteRequest(const RemoteRef remote, const Request kind, const uint64_t count) noexcept {
     const auto tag = currentRequestTag();
-    ledgerAdd(vaultId, [&](UsageCountersRow& c) {
+    ledgerAdd(remote, [&](UsageCountersRow& c) {
         switch (kind) {
         case Request::List:
             c.list_requests += count;
@@ -158,36 +166,36 @@ void noteRequest(const uint32_t vaultId, const Request kind, const uint64_t coun
     });
 }
 
-void noteDownloadedBytes(const uint32_t vaultId, const uint64_t bytes) noexcept {
+void noteDownloadedBytes(const RemoteRef remote, const uint64_t bytes) noexcept {
     if (bytes == 0) return;
     const auto tag = currentRequestTag();
-    ledgerAdd(vaultId, [&](UsageCountersRow& c) {
+    ledgerAdd(remote, [&](UsageCountersRow& c) {
         c.downloaded_bytes += bytes;
         if (tag == RequestTag::VersionRestore) c.version_restore_bytes += bytes;
     });
 }
 
-void noteUploadedBytes(const uint32_t vaultId, const uint64_t bytes) noexcept {
+void noteUploadedBytes(const RemoteRef remote, const uint64_t bytes) noexcept {
     if (bytes == 0) return;
-    ledgerAdd(vaultId, [&](UsageCountersRow& c) { c.uploaded_bytes += bytes; });
+    ledgerAdd(remote, [&](UsageCountersRow& c) { c.uploaded_bytes += bytes; });
 }
 
 void noteUpstreamWrite(const hooks::UpstreamWrite& write) noexcept {
-    if (write.vault_id == 0 || write.key.empty()) return;
+    if (write.remote.vault_id == 0 || write.key.empty()) return;
     try {
         // The index manifest is Vaulthalla's own bookkeeping, priced separately (manifest versions).
         if (sync::model::remote_manifest::isVaulthallaManifestKey(write.key)) return;
-        const auto previous = ledgerPreviousObject(write.vault_id, write.key);
+        const auto previous = ledgerPreviousObject(write.remote, write.key);
         if (write.is_delete) {
             // A delete on a versioned bucket always leaves a delete marker, whether or not the index knew the object.
-            ledgerAdd(write.vault_id, [&](UsageCountersRow& c) {
+            ledgerAdd(write.remote, [&](UsageCountersRow& c) {
                 ++c.deleted_objects;
                 if (previous) c.deleted_bytes += previous->size;
             });
             return;
         }
         if (!previous) {
-            ledgerAdd(write.vault_id, [&](UsageCountersRow& c) {
+            ledgerAdd(write.remote, [&](UsageCountersRow& c) {
                 ++c.first_put_objects;
                 c.first_put_bytes += write.object_size.value_or(0);
             });
@@ -195,12 +203,13 @@ void noteUpstreamWrite(const hooks::UpstreamWrite& write) noexcept {
         }
         // The index already shows this very write (it was recorded first): what it replaced is unknown here.
         if (write.etag && previous->etag && ledgerUnquote(*write.etag) == ledgerUnquote(*previous->etag)) return;
-        ledgerAdd(write.vault_id, [&](UsageCountersRow& c) {
+        ledgerAdd(write.remote, [&](UsageCountersRow& c) {
             ++c.overwrite_objects;
             c.overwritten_bytes += previous->size;
         });
     } catch (const std::exception& e) {
-        log::Registry::storage()->debug("[recovery::usage] write of vault {} not classified: {}", write.vault_id, e.what());
+        log::Registry::storage()->debug("[recovery::usage] write of vault {} not classified: {}",
+                                        write.remote.vault_id, e.what());
     } catch (...) {
     }
 }
@@ -217,7 +226,7 @@ FlushResult flush() noexcept {
             std::scoped_lock lock(s.mutex);
             deltas.reserve(s.pending.size());
             for (auto& [k, c] : s.pending)
-                if (!c.empty()) deltas.push_back({.vault_id = k.first, .day = k.second, .counters = c});
+                if (!c.empty()) deltas.push_back(ledgerDelta(k, c));
             s.pending.clear();
         }
         if (deltas.empty()) return out;
@@ -230,7 +239,7 @@ FlushResult flush() noexcept {
             std::vector<UsageDayRow> keep;
             for (const auto& d : deltas) {
                 try {
-                    db::query::recovery::Usage::add(d.vault_id, d.day, d.counters);
+                    db::query::recovery::Usage::add(d);
                     ++out.rows;
                 } catch (const pqxx::foreign_key_violation&) {
                     ++out.dropped;
@@ -294,7 +303,7 @@ std::vector<UsageDayRow> pendingForTesting() {
     auto& s = ledgerState();
     std::scoped_lock lock(s.mutex);
     std::vector<UsageDayRow> out;
-    for (const auto& [k, c] : s.pending) out.push_back({.vault_id = k.first, .day = k.second, .counters = c});
+    for (const auto& [k, c] : s.pending) out.push_back(ledgerDelta(k, c));
     return out;
 }
 

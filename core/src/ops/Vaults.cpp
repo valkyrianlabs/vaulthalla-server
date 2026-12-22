@@ -27,6 +27,7 @@
 #include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Deletion.hpp"
 #include "db/query/vault/Key.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "db/query/vault/Waiver.hpp"
 #include "rbac/identities/Group.hpp"
@@ -239,7 +240,7 @@ std::optional<storage::s3::ProbeResult> probeBinding(const unsigned int apiKeyId
 void record(const unsigned int vaultId, const std::optional<storage::s3::ProbeResult>& probe) {
     if (!probe) return;
     try {
-        db::query::vault::BucketCapability::record(vaultId, *probe);
+        db::query::vault::BucketCapability::record(db::query::vault::Remote::only(vaultId), *probe);
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn("[ops::vaults] Vault {}: the bucket probe was not recorded ({}); it is probed "
                                      "again on first use", vaultId, e.what());
@@ -515,7 +516,7 @@ VaultPtr update(const Actor& actor, const Update& req) {
         if (req.storage_tier || s3->api_key_id != before->api_key_id)
             s3->storage_tier_id = normalizedTier(s3->api_key_id, req.storage_tier ? *req.storage_tier : s3->storage_tier_id);
         if (s3->api_key_id != before->api_key_id)
-            for (const auto& row : db::query::fs::DirectoryTier::list(existing->id)) {
+            for (const auto& row : db::query::fs::DirectoryTier::list(before->remote())) {
                 try {
                     (void)normalizedTier(s3->api_key_id, row.tier_id);
                 } catch (const Invalid& e) {
@@ -846,8 +847,8 @@ Details get(const Actor& actor, const unsigned int vaultId) {
     if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(out.vault);
         s3 && s3->storage_layout == vault::model::StorageLayout::OpaqueV1)
         out.manifest = out.vault->uid ? cloud_storage::describeReplicas(vl::keykit::toBase32(*out.vault->uid),
-                                                                        db::query::sync::ManifestApply::status(vaultId))
-                                      : db::query::sync::ManifestApply::status(vaultId);
+                                                                        db::query::sync::ManifestApply::status(s3->remote()))
+                                      : db::query::sync::ManifestApply::status(s3->remote());
     if (const auto owner = vh::identities::manager().user(out.vault->owner_id)) out.owner_name = owner->name();
     return out;
 }

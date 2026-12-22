@@ -1,12 +1,16 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
+#include <pqxx/transaction>
+
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
-// vault_upstream_usage_daily (migration 111): local per-vault operational counters (UTC days) that recovery cost
-// estimates are computed from. Nothing here is ever sent anywhere.
+// vault_upstream_usage_daily (migration 111): local operational counters per bucket and UTC day that recovery cost
+// estimates are computed from; read as a vault's totals over all its buckets. Nothing here is ever sent anywhere.
 namespace vh::db::query::recovery {
 
 struct UsageCounters {
@@ -27,6 +31,8 @@ struct UsageDay {
     uint32_t vault_id{};
     std::string day{};                               // YYYY-MM-DD (UTC)
     UsageCounters counters{};
+    // What is added: the bucket asked (none, or one gone by then: the vault's own row). What is read: always none.
+    std::optional<uint32_t> remote_id{};
 };
 
 struct UsageTotals {
@@ -37,10 +43,13 @@ struct UsageTotals {
 
 class Usage {
 public:
-    // Adds `delta` to the (vault, day) row, creating it. An empty delta writes nothing.
-    static void add(uint32_t vaultId, const std::string& day, const UsageCounters& delta);
-    // Several (vault, day) deltas in one transaction (the 60 s flush).
+    // Adds the delta to its (vault, remote, day) row, creating it. An empty delta writes nothing.
+    static void add(const UsageDay& delta);
+    // Several deltas in one transaction (the 60 s flush).
     static void addMany(const std::vector<UsageDay>& deltas);
+
+    // Adds a remote's rows to the vault's rows without a remote (db::query::vault::Remote::remove).
+    static void keepWithoutRemote(pqxx::work& txn, RemoteRef remote);
 
     // Rows for days in [fromDay, toDay] (inclusive, YYYY-MM-DD), oldest first.
     [[nodiscard]] static std::vector<UsageDay> range(uint32_t vaultId, const std::string& fromDay, const std::string& toDay);

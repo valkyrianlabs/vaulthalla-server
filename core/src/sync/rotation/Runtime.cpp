@@ -89,7 +89,7 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
     remote.download = [cloud](const FileSP& file) {
         // An object the index knows to be archived, with no restore requested, is not asked for on every pass.
         if (cloud->vault)
-            if (const auto row = db::query::sync::RemoteObjectIndex::getFile(cloud->vault->id, cloud->objectKeyOf(*file));
+            if (const auto row = db::query::sync::RemoteObjectIndex::getFile(cloud->remote(), cloud->objectKeyOf(*file));
                 row && row->requiresArchiveRestoreForBodyGet())
                 throw storage::s3::archive::blocked(
                     storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status),
@@ -182,11 +182,14 @@ Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine) {
         return fileAuthenticatesWith(*em, path, state);
     };
 
-    deps.catalog.commit = [](const fs::model::File& file, const EncryptionState& expected, const bool published) {
+    deps.catalog.commit = [cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine)](
+                              const fs::model::File& file, const EncryptionState& expected, const bool published) {
         // The rotated copy's sealed-bytes hash (rotateLocalCopy sets it) goes in the same update, with the sync
         // baseline and (when this rotation uploaded it) the remote index moved along.
         return db::query::fs::File::compareAndSetEncryptionIVAndVersion(file, expected.iv_b64, expected.key_version,
-                                                                         file.content_hash, published);
+                                                                         file.content_hash,
+                                                                         published && cloud ? std::optional(cloud->remote())
+                                                                                            : std::nullopt);
     };
     deps.catalog.committed = [](const FileSP& file) { refreshCachedEncryption(file); };
     deps.catalog.lock = [](const FileSP& file) { return std::unique_lock(fs::Filesystem::contentWriteMutex(file->id)); };
@@ -230,6 +233,7 @@ RecoveryReport recoverVault(const std::shared_ptr<storage::Engine>& engine, cons
 
 void reconcileRemoteIndex(const std::shared_ptr<storage::Engine>& engine, const unsigned int keyVersion) {
     if (!engine || !engine->vault || engine->type() != storage::StorageType::Cloud) return;
+    const auto cloud = std::static_pointer_cast<storage::CloudEngine>(engine);
     if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine->vault); s3 && !s3->encrypt_upstream)
         return;
 
@@ -239,7 +243,7 @@ void reconcileRemoteIndex(const std::shared_ptr<storage::Engine>& engine, const 
     std::vector<model::Action> plan;
     std::size_t unmatched = 0;
 
-    for (const auto& object : db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId)) {
+    for (const auto& object : db::query::sync::RemoteObjectIndex::listFiles(cloud->remote())) {
         if (!object || !object->remote_encrypted.value_or(false)) continue;
         if (object->encryption_iv.empty() || object->encrypted_with_key_version >= keyVersion) continue;
 

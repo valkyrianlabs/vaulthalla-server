@@ -11,7 +11,6 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/rbac/role/vault/Global.hpp"
 #include "db/Transactions.hpp"
-#include "seed/include/init_db_tables.hpp"
 
 #include <paths.h>
 #include <gtest/gtest.h>
@@ -31,10 +30,7 @@ protected:
         }
 
         paths::enableTestMode();
-        db::Transactions::init();
-        db::seed::wipe_all_data_restart_identity();
-        db::seed::init_tables_if_not_exists();
-        db::Transactions::dbPool_->initPreparedStatements();
+        vh::test::db::freshSchema(false);
     }
 
     void SetUp() override {

@@ -43,14 +43,14 @@ struct CostCurrentObjects {
     std::optional<uint64_t> average_key_bytes;
 };
 
-// Current objects of the vault as the remote index knows them; Vaulthalla's own manifest (.vaulthalla/) is not data.
-CostCurrentObjects costCurrentObjects(const uint32_t vaultId) {
+// Current objects of a vault's bucket as the remote index knows them; Vaulthalla's own manifest (.vaulthalla/) is not data.
+CostCurrentObjects costCurrentObjects(const vault::model::RemoteRef remote) {
     return db::Transactions::read("recovery::cost::currentObjects", [&](pqxx::transaction_base& txn) {
         const auto res = txn.exec(
             "SELECT COUNT(*) AS objects, COALESCE(SUM(size_bytes), 0) AS bytes, "
             "AVG(octet_length(object_key))::bigint AS key_bytes "
-            "FROM remote_object_index WHERE vault_id = $1 AND object_key NOT LIKE '.vaulthalla/%'",
-            pqxx::params{vaultId});
+            "FROM remote_object_index WHERE remote_id = $1 AND object_key NOT LIKE '.vaulthalla/%'",
+            pqxx::params{remote.id});
         CostCurrentObjects out;
         const auto row = res.one_row_ref();
         out.objects = static_cast<uint64_t>(std::max<int64_t>(0, row["objects"].as<int64_t>()));
@@ -119,7 +119,6 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
     const auto from = usage::utcDay(now - 29 * 24 * 3600);
     in.usage = db::query::recovery::Usage::range(vaultId, from, today);
     in.first_usage_day = db::query::recovery::Usage::totals(vaultId).first_day;
-    in.history = db::query::recovery::ObjectVersion::noncurrentSummary(vaultId);
 
     const auto policy = db::query::recovery::Policy::get(vaultId);
     in.alert_threshold = policy.cost_alert_monthly;
@@ -133,8 +132,9 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
         return in;
     }
     in.bucket = s3->bucket;
+    in.history = db::query::recovery::ObjectVersion::noncurrentSummary(s3->remote());
 
-    const auto current = costCurrentObjects(vaultId);
+    const auto current = costCurrentObjects(s3->remote());
     in.current_objects = current.objects;
     in.current_bytes = current.bytes;
     in.average_key_bytes = current.average_key_bytes;
@@ -167,7 +167,7 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
     in.active = providerMode && in.versioning_status == "enabled";
     if (in.versioning_status == "enabled" || in.versioning_status == "suspended")
         in.month_to_date_byte_hours =
-            db::query::recovery::ObjectVersion::noncurrentByteHours(vaultId, costMonthStart(now), now).byte_hours;
+            db::query::recovery::ObjectVersion::noncurrentByteHours(s3->remote(), costMonthStart(now), now).byte_hours;
 
     // Price profile.
     if (!config::Registry::get().pricing.enabled) {

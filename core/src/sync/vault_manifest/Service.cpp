@@ -20,40 +20,40 @@ namespace vh::sync::vault_manifest {
 
 namespace service_detail {
 
-// The session's memory in PostgreSQL: one vault's rows of remote_manifest_state, remote_manifest_root and
+// The session's memory in PostgreSQL: one remote's rows of remote_manifest_state, remote_manifest_root and
 // remote_manifest_gc.
 class DatabaseState final : public vl::vaultfmt::manifest::StateStore {
 public:
-    explicit DatabaseState(const uint32_t vaultId) : vaultId_(vaultId) {}
+    explicit DatabaseState(const db::query::RemoteRef remote) : remote_(remote) {}
 
-    vl::vaultfmt::manifest::ChainState state() override { return db::query::sync::Manifest::state(vaultId_); }
+    vl::vaultfmt::manifest::ChainState state() override { return db::query::sync::Manifest::state(remote_); }
     void recordRoot(const vl::vaultfmt::manifest::RootRecord& record) override {
-        db::query::sync::Manifest::recordRoot(vaultId_, record);
+        db::query::sync::Manifest::recordRoot(remote_, record);
     }
-    std::optional<vl::vaultfmt::manifest::BaseCopy> base() override { return db::query::sync::Manifest::base(vaultId_); }
+    std::optional<vl::vaultfmt::manifest::BaseCopy> base() override { return db::query::sync::Manifest::base(remote_); }
     void markApplying(const uint64_t epoch, const std::string& rootSha256) override {
-        db::query::sync::Manifest::markApplying(vaultId_, epoch, rootSha256);
+        db::query::sync::Manifest::markApplying(remote_, epoch, rootSha256);
     }
     void notePublishing(const std::string& rootSha256, const vl::vaultfmt::manifest::BaseCopy& pending) override {
-        db::query::sync::Manifest::notePublishing(vaultId_, rootSha256, pending);
+        db::query::sync::Manifest::notePublishing(remote_, rootSha256, pending);
     }
     std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(const std::string& rootSha256) override {
-        return db::query::sync::Manifest::pendingBase(vaultId_, rootSha256);
+        return db::query::sync::Manifest::pendingBase(remote_, rootSha256);
     }
     bool recordRefused(const std::string& reason, const uint64_t epoch, const std::string& rootSha256) override {
-        return db::query::sync::Manifest::recordRefused(vaultId_, reason, epoch, rootSha256);
+        return db::query::sync::Manifest::recordRefused(remote_, reason, epoch, rootSha256);
     }
-    std::set<std::string> retainedSids() override { return db::query::sync::Manifest::retainedSids(vaultId_); }
-    void markCollected() override { db::query::sync::Manifest::markCollected(vaultId_); }
+    std::set<std::string> retainedSids() override { return db::query::sync::Manifest::retainedSids(remote_); }
+    void markCollected() override { db::query::sync::Manifest::markCollected(remote_); }
     std::time_t firstUnreferenced(const std::string& sid) override {
-        return db::query::sync::Manifest::firstUnreferenced(vaultId_, sid);
+        return db::query::sync::Manifest::firstUnreferenced(remote_, sid);
     }
     void forgetUnreferenced(const std::string& sid) override {
-        db::query::sync::Manifest::forgetUnreferenced(vaultId_, sid);
+        db::query::sync::Manifest::forgetUnreferenced(remote_, sid);
     }
 
 private:
-    uint32_t vaultId_;
+    db::query::RemoteRef remote_;
 };
 
 vl::vaultfmt::vhf1::KeyLookup lookupOf(std::shared_ptr<vault::EncryptionManager> keys) {
@@ -67,11 +67,12 @@ std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> required(std::shared_ptr<vl
     return store;
 }
 
-vl::vaultfmt::manifest::SessionHost hostOf(const uint32_t vaultId, const std::shared_ptr<vault::EncryptionManager>& keys,
+vl::vaultfmt::manifest::SessionHost hostOf(const db::query::RemoteRef remote, const std::shared_ptr<vault::EncryptionManager>& keys,
                                            const uint32_t writerRevision) {
+    const auto vaultId = remote.vault_id;
     vl::vaultfmt::manifest::SessionHost host;
     host.writerRevision = writerRevision;   // Service.hpp, kWriterRevision; writerFloor stays 0: no member needs one
-    host.collect = [vaultId] { return db::query::sync::Manifest::collect(vaultId); };
+    host.collect = [remote] { return db::query::sync::Manifest::collect(remote); };
     host.currentKey = [keys] { return sealingKeyOf(*keys); };
     host.keys = lookupOf(keys);
     host.nodeId = [] { return db::query::device::Devices::nodeId(); };
@@ -105,12 +106,13 @@ vl::vaultfmt::manifest::SessionHost hostOf(const uint32_t vaultId, const std::sh
 
 }
 
-Service::Service(const uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vaultUid, std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
+Service::Service(const db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid,
+                 std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
                  std::shared_ptr<vault::EncryptionManager> keys, const uint32_t writerRevision)
-    : vaultId_(vaultId), writerRevision_(writerRevision), vaultUid_(vaultUid), keys_(std::move(keys)),
+    : remote_(remote), vaultId_(remote.vault_id), writerRevision_(writerRevision), vaultUid_(vaultUid), keys_(std::move(keys)),
       store_(service_detail::required(store, keys_)),
-      session_(vaultUid, store_, std::make_shared<service_detail::DatabaseState>(vaultId),
-               service_detail::hostOf(vaultId, keys_, writerRevision)) {}
+      session_(vaultUid, store_, std::make_shared<service_detail::DatabaseState>(remote),
+               service_detail::hostOf(remote, keys_, writerRevision)) {}
 
 vl::vaultfmt::vhf1::KeyLookup Service::keyLookup() const { return service_detail::lookupOf(keys_); }
 
@@ -136,11 +138,11 @@ void Service::noteFloorRefused(const vl::vaultfmt::manifest::WriterFloorRefused&
     namespace mf = vl::vaultfmt::manifest;
     // The root whose floor binds: the recorded one (its base copy names the floor; a publish over it, or over a root
     // rebuilt in its place, keeps it), else the bucket's head (a first publish on a bucket another writer started).
-    const auto state = db::query::sync::Manifest::state(vaultId_);
+    const auto state = db::query::sync::Manifest::state(remote_);
     std::optional<mf::Known> root;
     std::string producer;
     if (state.epoch && state.root_sha256)
-        if (const auto copy = db::query::sync::Manifest::base(vaultId_)) try {
+        if (const auto copy = db::query::sync::Manifest::base(remote_)) try {
                 const auto doc = mf::openRoot(copy->root, vaultUid_, keyLookup());
                 if (mf::writerFloorOf(doc) > writerRevision_) {
                     root = mf::Known{*state.epoch, *state.root_sha256, std::nullopt};
@@ -188,7 +190,7 @@ std::optional<vl::vaultfmt::manifest::RemoteHead> Service::verifyRemote() { retu
 std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     // One apply per vault at a time: a pass and a publish meeting HeadMoved on another thread both come here.
     std::scoped_lock lock(applyMutex_);
-    (void)finishDeferred(vaultId_, options);
+    (void)finishDeferred(remote_, options);
     auto verified = session_.verifyRemote();
     if (verified && verified->own_unexplained)
         throw ApplyStopped(fmt::format("the bucket's root of epoch {} names this server and vault as its producer but is "
@@ -202,7 +204,7 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
                                   writerRevision_));
     auto withStore = options;
     if (!withStore.store) withStore.store = store_.get();
-    auto report = apply(vaultId_, vaultUid_, keyLookup(), *verified->head, db::query::device::Devices::nodeId(), withStore);
+    auto report = apply(remote_, vaultUid_, keyLookup(), *verified->head, db::query::device::Devices::nodeId(), withStore);
     if (report.recorded) session_.applied();
     return report;
 }
@@ -212,14 +214,14 @@ std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time
     const auto due = db::query::sync::ManifestApply::purgedLocallyBefore(vaultId_, now - grace);
     if (due.empty()) return 0;
     std::scoped_lock lock(applyMutex_);   // no apply in between
-    const auto state = db::query::sync::Manifest::state(vaultId_);
+    const auto state = db::query::sync::Manifest::state(remote_);
     if (!state.epoch || !state.root_sha256 || !state.etag || state.applying_epoch) return 0;
     const auto stillHead = [&] {
         const auto etag = store_->headEtag(std::string(vl::vaultfmt::manifest::kRootKey));
         return etag && *etag == *state.etag;
     };
     if (!stillHead()) return 0;   // a newer root: the next pass applies it first
-    const auto copy = db::query::sync::Manifest::base(vaultId_);
+    const auto copy = db::query::sync::Manifest::base(remote_);
     if (!copy) return 0;
     const auto known = vl::vaultfmt::manifest::openBaseCopy(*copy, vaultUid_, keyLookup(), {*state.epoch, *state.root_sha256});
     if (!known) return 0;   // nothing to prove the head doesn't name them with
@@ -227,7 +229,7 @@ std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time
     for (const auto& e : known->entries) named.insert(e.uid);
     for (const auto& d : db::query::sync::ManifestApply::deferred(vaultId_)) named.insert(d.uid);
     for (const auto& sha : state.publishing_roots)
-        if (const auto pending = db::query::sync::Manifest::pendingBase(vaultId_, sha))
+        if (const auto pending = db::query::sync::Manifest::pendingBase(remote_, sha))
             if (const auto root = [&]() -> std::optional<vl::vaultfmt::manifest::RootDocument> {
                     try {
                         return vl::vaultfmt::manifest::openRoot(pending->root, vaultUid_, keyLookup());

@@ -43,7 +43,7 @@ void vh::db::Connection::initPreparedAPIKeys() const {
                    "  created_at = CURRENT_TIMESTAMP "
                    "RETURNING id");
 
-    // In-place edit: the id (and so every vault's s3.api_key_id) stays.
+    // In-place edit: the id (and so every vault_remote.api_key_id) stays.
     conn_->prepare("update_api_key",
                    "UPDATE api_keys SET name = $2, provider = $3, access_key = $4, "
                    "encrypted_secret_access_key = $5, iv = $6, region = $7, endpoint = $8, master_version = $9, "
@@ -53,8 +53,8 @@ void vh::db::Connection::initPreparedAPIKeys() const {
     conn_->prepare("list_api_key_vaults",
                    // A deleted vault keeps its key until it is purged (an upstream purge needs it).
                    "SELECT v.id, v.name || CASE WHEN v.deleted_at IS NULL THEN '' ELSE ' (deleted, pending purge)' END AS name "
-                   "FROM s3 JOIN vault v ON v.id = s3.vault_id "
-                   "WHERE s3.api_key_id = $1 ORDER BY v.name, v.id");
+                   "FROM vault v WHERE EXISTS (SELECT 1 FROM vault_remote r WHERE r.vault_id = v.id AND r.api_key_id = $1) "
+                   "ORDER BY v.name, v.id");
 
     conn_->prepare("remove_api_key",
                    "DELETE FROM api_keys WHERE id = $1");

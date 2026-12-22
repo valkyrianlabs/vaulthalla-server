@@ -3,6 +3,7 @@
 #include "config/Registry.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/sync/Manifest.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "ops/Error.hpp"
 
 #include <fmt/format.h>
@@ -21,7 +22,10 @@ void requireExperimental(const std::string_view what) {
                                        what));
 }
 
-std::vector<std::string> writers(const uint32_t vaultId) { return db::query::sync::Manifest::state(vaultId).writers; }
+std::vector<std::string> writers(const uint32_t vaultId) {
+    const auto remote = db::query::vault::Remote::find(vaultId);
+    return remote ? db::query::sync::Manifest::state(*remote).writers : std::vector<std::string>{};
+}
 
 bool replicated(const uint32_t vaultId) {
     const auto self = db::query::device::Devices::nodeId();

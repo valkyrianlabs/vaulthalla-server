@@ -2,6 +2,7 @@
 
 #include "fs/Fwd.hpp"
 #include "vault/LayoutMigration.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <map>
@@ -58,7 +59,7 @@ public:
         std::optional<std::string> remote_content_hash, remote_etag;
         std::optional<uint64_t> remote_size_bytes;
     };
-    [[nodiscard]] static std::optional<BaselineRemote> baselineOf(uint32_t fileId);
+    [[nodiscard]] static std::optional<BaselineRemote> baselineOf(RemoteRef remote, uint32_t fileId);
 
     // ---- cutover ----
     struct CutoverFile {
@@ -99,10 +100,11 @@ public:
     // opaque_v1, the remote index replaced by the o/<uid> objects, sync baselines agreed on them, pending backlog keys
     // and sent local versions moved to o/<uid>, re-sealed versions' times set to the legacy ones, and the row
     // cut_over (cleanup_after = now + wait_days).
-    [[nodiscard]] static CutoverOutcome cutover(uint32_t vaultId, const CutoverInput& input);
+    [[nodiscard]] static CutoverOutcome cutover(RemoteRef remote, const CutoverInput& input);
 
     // Cleanup bookkeeping: legacy upstream_object_version rows of deleted versions are gone.
-    static void markLegacyVersionGone(uint32_t vaultId, const std::string& key, const std::optional<std::string>& versionId);
+    static void markLegacyVersionGone(RemoteRef remote, const std::string& key,
+                                      const std::optional<std::string>& versionId);
 
     // ---- #376 readiness: what legacy content remains on this host ----
     struct LegacySummary {

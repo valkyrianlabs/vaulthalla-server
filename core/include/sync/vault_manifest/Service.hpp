@@ -36,7 +36,7 @@ inline constexpr uint32_t kWriterRevision = vl::vaultfmt::manifest::kBaselineWri
 class Service {
 public:
     // `writerRevision`: kWriterRevision; tests stand in a server of another revision (an upgraded or a downgraded one).
-    Service(uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vaultUid, std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
+    Service(db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid, std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
             std::shared_ptr<vault::EncryptionManager> keys, uint32_t writerRevision = kWriterRevision);
 
     // Collects, publishes, records. When the bucket's head is not the recorded root (another writer published, or won
@@ -88,6 +88,7 @@ private:
     // session's mutex, never while it is held (the session releases it before HeadMoved reaches publishRounds); held
     // only on sync and publish paths, never in a FUSE callback or ws handler.
     std::mutex applyMutex_;
+    db::query::RemoteRef remote_;
     uint32_t vaultId_;
     uint32_t writerRevision_;
     vl::vaultfmt::manifest::Uid vaultUid_;

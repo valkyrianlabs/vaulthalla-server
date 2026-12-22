@@ -1,13 +1,15 @@
 #pragma once
 
 #include "storage/RemoteAccess.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
-// The catalog side of the remote access gate (storage/RemoteAccess.hpp): vault_remote_access, migration 140.
+// The catalog side of the remote access gate (storage/RemoteAccess.hpp): vault_remote_access, migration 140;
+// one row per remote since migration 203.
 namespace vh::db::query::vault {
 
 class RemoteAccess {
@@ -15,10 +17,10 @@ public:
     using State = ::vh::storage::remote_access::State;
     using Mode = ::vh::storage::remote_access::Mode;
 
-    // The vault's row; nullopt without one (full).
-    [[nodiscard]] static std::optional<State> get(uint32_t vaultId);
+    // The remote's row; nullopt without one (full).
+    [[nodiscard]] static std::optional<State> get(RemoteRef remote);
     // Writes the row (the vault must be a live S3 vault: false, nothing written, otherwise) and returns it as stored.
-    [[nodiscard]] static std::optional<State> set(uint32_t vaultId, Mode mode, const std::optional<std::string>& reason,
+    [[nodiscard]] static std::optional<State> set(RemoteRef remote, Mode mode, const std::optional<std::string>& reason,
                                                   const std::string& setBy);
     // Rows whose access is not full, of live vaults, with the vault's name.
     struct Restricted {

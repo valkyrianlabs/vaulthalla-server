@@ -1,4 +1,5 @@
 #include "db/DBConnection.hpp"
+#include "db/query/vault/Remote.hpp"
 
 void vh::db::Connection::initPreparedVaults() const {
     conn_->prepare("upsert_vault",
@@ -6,40 +7,37 @@ void vh::db::Connection::initPreparedVaults() const {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id, uid)");
 
+    // storage_layout comes from Vault::upsertVault (resolved from encrypt_upstream and the stored layout under this
+    // transaction's row lock), never from a request; s3_storage_layout_check backs it.
     conn_->prepare("upsert_s3_vault",
-                   // The vault's own row (one per vault): a key or bucket change edits it in place. Conflicting on
-                   // (api_key_id, bucket) used to make a key/bucket change insert a second row for the vault (s3_pkey
-                   // violation), and a vault created on a pair another vault held took that vault's binding over.
-                   // Another vault's (api_key_id, bucket) now fails the unique constraint; ops refuse it first.
-                   // storage_layout comes from Vault::upsertVault (resolved from encrypt_upstream and the stored
-                   // layout under this transaction's row lock), never from a request; s3_storage_layout_check backs it.
-                   "INSERT INTO s3 (vault_id, api_key_id, bucket, encrypt_upstream, storage_tier_id, storage_layout) "
-                   "VALUES ($1, $2, $3, $4, $5, $6) "
+                   "INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, $2, $3) "
+                   "ON CONFLICT (vault_id) DO UPDATE SET encrypt_upstream = EXCLUDED.encrypt_upstream, "
+                   "storage_layout = EXCLUDED.storage_layout");
+
+    // db::query::vault::Remote::bind. The vault's own row (one per vault): a key or bucket change edits it in place.
+    // Another vault's (api_key_id, bucket) fails the unique constraint; ops refuse it first.
+    conn_->prepare("bind_vault_remote",
+                   "INSERT INTO vault_remote (vault_id, api_key_id, bucket, storage_tier_id) VALUES ($1, $2, $3, $4) "
                    // A new bucket or key is another bucket's capability: both probe columns go, and the next use
                    // probes it (design/encryption/06-publish-without-preconditions.md §7, migration 136).
                    "ON CONFLICT (vault_id) DO UPDATE "
                    "SET bucket = EXCLUDED.bucket, api_key_id = EXCLUDED.api_key_id, "
-                   "encrypt_upstream = EXCLUDED.encrypt_upstream, storage_tier_id = EXCLUDED.storage_tier_id, "
-                   "storage_layout = EXCLUDED.storage_layout, "
-                   "manifest_publish = CASE WHEN s3.bucket = EXCLUDED.bucket AND s3.api_key_id = EXCLUDED.api_key_id "
-                   "  THEN s3.manifest_publish END, "
-                   "bucket_probe = CASE WHEN s3.bucket = EXCLUDED.bucket AND s3.api_key_id = EXCLUDED.api_key_id "
-                   "  THEN s3.bucket_probe END "
-                   "RETURNING vault_id");
+                   "storage_tier_id = EXCLUDED.storage_tier_id, "
+                   "manifest_publish = CASE WHEN vault_remote.bucket = EXCLUDED.bucket "
+                   "  AND vault_remote.api_key_id = EXCLUDED.api_key_id THEN vault_remote.manifest_publish END, "
+                   "bucket_probe = CASE WHEN vault_remote.bucket = EXCLUDED.bucket "
+                   "  AND vault_remote.api_key_id = EXCLUDED.api_key_id THEN vault_remote.bucket_probe END "
+                   "RETURNING id");
 
     conn_->prepare("vault_root_exists",
                    "SELECT EXISTS(SELECT 1 FROM fs_entry WHERE vault_id = $1 AND path = '/') AS exists");
 
     conn_->prepare("get_vault",
-                   "SELECT v.*, s.* "
-                   "FROM vault v "
-                   "LEFT JOIN s3 s ON v.id = s.vault_id "
+                   std::string(query::vault::kSelectVault) +
                    "WHERE v.id = $1 AND v.deleted_at IS NULL");
 
     conn_->prepare("get_vault_by_name_and_owner",
-                   "SELECT v.*, s.* "
-                   "FROM vault v "
-                   "LEFT JOIN s3 s ON v.id = s.vault_id "
+                   std::string(query::vault::kSelectVault) +
                    "WHERE v.name = $1 AND v.owner_id = $2 AND v.deleted_at IS NULL");
 
     conn_->prepare("get_vault_owners_name",

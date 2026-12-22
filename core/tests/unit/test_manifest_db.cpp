@@ -25,8 +25,10 @@
 #include "sync/vault_manifest/Service.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include <set>
 #include <tuple>
@@ -202,6 +204,7 @@ protected:
 
     std::shared_ptr<storage::Engine> engine;
     uint32_t vaultId{};
+    uint32_t remoteId{};
     mf::Uid vaultUid{};
 
     static void SetUpTestSuite() {
@@ -223,6 +226,7 @@ protected:
         vaultId = vault->id;
         ASSERT_TRUE(vault->uid);
         vaultUid = *vault->uid;
+        remoteId = giveRemote(vaultId).id;
         engine = runtime::Deps::get().storageManager->getEngine(vaultId);
         ASSERT_TRUE(engine);
     }
@@ -272,13 +276,13 @@ protected:
             for (const auto& [uid, vid, latest] : {std::tuple{q3, std::string("v-2"), true}, std::tuple{q3, std::string("v-1"), false},
                                                    std::tuple{purged, std::string("v-9"), false}})
                 txn.exec("INSERT INTO upstream_object_version (vault_id, object_key, version_id, is_latest, etag, size_bytes, "
-                         "  last_modified, origin, key_version, became_noncurrent_at) "
+                         "  last_modified, origin, key_version, became_noncurrent_at, remote_id) "
                          "VALUES ($1, $2, $3, $4, '\"e\"', 146, now() - interval '1 day', 'vaulthalla', 1, "
-                         "  CASE WHEN $4 THEN NULL ELSE now() END)",
-                         pqxx::params{vaultId, "o/" + uid, vid, latest});
-            txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, version_id, source) "
-                     "VALUES ($1, $2, 146, '\"e2\"', 'v-2', 'manifest')",
-                     pqxx::params{vaultId, "o/" + q3});
+                         "  CASE WHEN $4 THEN NULL ELSE now() END, $5)",
+                         pqxx::params{vaultId, "o/" + uid, vid, latest, remoteId});
+            txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, version_id, source, remote_id) "
+                     "VALUES ($1, $2, 146, '\"e2\"', 'v-2', 'manifest', $3)",
+                     pqxx::params{vaultId, "o/" + q3, remoteId});
             const auto snap = txn.exec("INSERT INTO recovery_snapshot (vault_id, name, root_path, root_type, state, uid) "
                                        "VALUES ($1, 'before audit', '/Reports', 'directory', 'ready', $2::uuid) RETURNING id",
                                        pqxx::params{vaultId, crypto::id::toUuid(crypto::id::newObjectUid())})
@@ -314,7 +318,7 @@ protected:
 
 TEST_F(ManifestDbTest, ContentRoundTripsDatabaseToBucketToScratchSchema) {
     seedRichVault();
-    const auto collected = db::query::sync::Manifest::collect(vaultId);
+    const auto collected = db::query::sync::Manifest::collect(remoteOf(vaultId));
 
     auto bucket = std::make_shared<VersionedBucket>(Versioning::Enabled);
     storage::s3::ManifestStore store(bucket);
@@ -413,8 +417,8 @@ TEST_F(ManifestDbTest, CollectWritesNothingAndDescribesAnUnchangedVaultTheSameWa
         });
     };
     const auto before = rows();
-    const auto first = db::query::sync::Manifest::collect(vaultId);
-    const auto second = db::query::sync::Manifest::collect(vaultId);
+    const auto first = db::query::sync::Manifest::collect(remoteOf(vaultId));
+    const auto second = db::query::sync::Manifest::collect(remoteOf(vaultId));
     EXPECT_EQ(rows(), before) << "collect wrote to the vault's rows";
     EXPECT_EQ(first, second);
 
@@ -437,13 +441,13 @@ TEST_F(ManifestDbTest, UidsAreAssignedOnceAndTrashKeepsTheObjectUid) {
     mkdir("/A");
     write("/A/f.txt", "x");
     const auto uid = objectUidAt("/A/f.txt");
-    const auto first = db::query::sync::Manifest::collect(vaultId);
-    const auto second = db::query::sync::Manifest::collect(vaultId);
+    const auto first = db::query::sync::Manifest::collect(remoteOf(vaultId));
+    const auto second = db::query::sync::Manifest::collect(remoteOf(vaultId));
     EXPECT_EQ(first.entries, second.entries);
     for (const auto& e : first.entries) { EXPECT_TRUE(vl::keykit::fromBase32(e.uid)) << e.name; }
 
     fs::Filesystem::remove(engine->vaultPathToFusePath("/A/f.txt"), superUser->id);
-    const auto after = db::query::sync::Manifest::collect(vaultId);
+    const auto after = db::query::sync::Manifest::collect(remoteOf(vaultId));
     const auto it = std::ranges::find(after.entries, uid, &mf::Entry::uid);
     ASSERT_NE(it, after.entries.end()) << "the trashed file keeps its uid";
     ASSERT_TRUE(it->trashed);
@@ -460,20 +464,20 @@ TEST_F(ManifestDbTest, UidsAreAssignedOnceAndTrashKeepsTheObjectUid) {
 TEST_F(ManifestDbTest, StateRecordsEveryPublishAndKeepsThreeRoots) {
     write("/a.txt", "a");
     auto bucket = std::make_shared<VersionedBucket>(Versioning::Enabled);
-    sync::vault_manifest::Service service(vaultId, vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), testKeys());
+    sync::vault_manifest::Service service(remoteOf(vaultId), vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), testKeys());
     std::vector<mf::PublishReport> reports;
     for (int i = 0; i < 4; ++i) {
         write("/a.txt", "a" + std::to_string(i));
         reports.push_back(service.publish());
     }
-    const auto state = db::query::sync::Manifest::state(vaultId);
+    const auto state = db::query::sync::Manifest::state(remoteOf(vaultId));
     ASSERT_TRUE(state.epoch);
     EXPECT_EQ(*state.epoch, 4u);
     EXPECT_EQ(state.root_sha256, mf::sha256Hex(bucket->current(std::string(mf::kRootKey))->body));
     EXPECT_EQ(state.etag, bucket->current(std::string(mf::kRootKey))->etag);
     EXPECT_FALSE(state.refused_reason);
 
-    const auto retained = db::query::sync::Manifest::retainedSids(vaultId);
+    const auto retained = db::query::sync::Manifest::retainedSids(remoteOf(vaultId));
     for (std::size_t i = 1; i < reports.size(); ++i)
         for (const auto& sid : reports[i].published.sids()) { EXPECT_TRUE(retained.contains(sid)) << "epoch " << i + 1; }
     std::set<std::string> later;
@@ -501,7 +505,7 @@ TEST_F(ManifestDbTest, RollbackAndForkAreRefusedRecordedAndAlertedOnce) {
     write("/a.txt", "a");
     auto bucket = std::make_shared<VersionedBucket>(Versioning::Enabled);
     const auto keys = testKeys();
-    sync::vault_manifest::Service service(vaultId, vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), keys);
+    sync::vault_manifest::Service service(remoteOf(vaultId), vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), keys);
     (void)drainManifestAlerts("");
     (void)service.publish();
     const auto epoch1 = *bucket->current(std::string(mf::kRootKey));
@@ -509,12 +513,12 @@ TEST_F(ManifestDbTest, RollbackAndForkAreRefusedRecordedAndAlertedOnce) {
     (void)service.publish();
     write("/a.txt", "c");
     (void)service.publish();
-    const auto before = db::query::sync::Manifest::state(vaultId);
+    const auto before = db::query::sync::Manifest::state(remoteOf(vaultId));
 
     bucket->seed(std::string(mf::kRootKey), epoch1.body);  // a replayed older root
     EXPECT_THROW((void)service.verifyRemote(), mf::ChainRejected);
     EXPECT_THROW((void)service.publish(), mf::ChainRejected) << "nothing is published over a refused root";
-    auto state = db::query::sync::Manifest::state(vaultId);
+    auto state = db::query::sync::Manifest::state(remoteOf(vaultId));
     EXPECT_EQ(state.refused_reason, "rollback");
     EXPECT_EQ(state.refused_epoch, 1u);
     EXPECT_EQ(state.epoch, before.epoch) << "the database keeps its state";
@@ -533,7 +537,7 @@ TEST_F(ManifestDbTest, RollbackAndForkAreRefusedRecordedAndAlertedOnce) {
         bucket->seed(std::string(mf::kRootKey), mf::sealRoot(other, vaultUid, {k.version, k.key}));
     }
     EXPECT_THROW((void)service.verifyRemote(), mf::ChainRejected);
-    state = db::query::sync::Manifest::state(vaultId);
+    state = db::query::sync::Manifest::state(remoteOf(vaultId));
     EXPECT_EQ(state.refused_reason, "fork");
     EXPECT_EQ(drainManifestAlerts("manifest_fork"), 1u);
 
@@ -543,7 +547,7 @@ TEST_F(ManifestDbTest, RollbackAndForkAreRefusedRecordedAndAlertedOnce) {
     write("/a.txt", "d");
     const auto r = service.publish();
     EXPECT_EQ(r.published.known.epoch, 4u);
-    EXPECT_FALSE(db::query::sync::Manifest::state(vaultId).refused_reason);
+    EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(vaultId)).refused_reason);
 }
 
 TEST_F(ManifestDbTest, OpaqueVaultsPublishManifestV2InsteadOfIndexV1) {
@@ -571,21 +575,21 @@ TEST_F(ManifestDbTest, OpaqueVaultsPublishManifestV2InsteadOfIndexV1) {
     EXPECT_TRUE(bucket->current(std::string(mf::kRootKey)));
     EXPECT_TRUE(bucket->current(std::string(mf::kLayoutKey)));
     EXPECT_FALSE(bucket->current(".vaulthalla/index-v1.json")) << "no plaintext index for an opaque_v1 vault";
-    EXPECT_EQ(db::query::sync::Manifest::state(s3->id).epoch, 1u);
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(s3->id)).epoch, 1u);
 
     // Nothing changed: no publish. The pass doesn't load the v2 manifest into the path-keyed index.
     cloud->applyRemoteIndexMutation({});
-    EXPECT_EQ(db::query::sync::Manifest::state(s3->id).epoch, 1u);
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(s3->id)).epoch, 1u);
     EXPECT_FALSE(cloud->refreshRemoteIndexFromManifestIfChanged());
     cloud->publishRemoteIndexManifestWithRetry();
-    const auto epoch2 = db::query::sync::Manifest::state(s3->id);
+    const auto epoch2 = db::query::sync::Manifest::state(remoteOf(s3->id));
     EXPECT_EQ(epoch2.epoch, 2u);
 
     // A replayed epoch-1 root: refused, the pass stalls, the database keeps epoch 2.
     bucket->seed(std::string(mf::kRootKey), bucket->history(std::string(mf::kRootKey)).back().body);
     EXPECT_THROW((void)cloud->refreshRemoteIndexFromManifestIfChanged(), sync::model::SyncStalled);
     EXPECT_THROW(cloud->publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled);
-    const auto after = db::query::sync::Manifest::state(s3->id);
+    const auto after = db::query::sync::Manifest::state(remoteOf(s3->id));
     EXPECT_EQ(after.epoch, 2u);
     EXPECT_EQ(after.root_sha256, epoch2.root_sha256);
     EXPECT_EQ(after.refused_reason, "rollback");
@@ -620,12 +624,12 @@ TEST_F(ManifestDbTest, TheBaseCopyFollowsEveryRecordedRootAndOpensToItsContent) 
     auto bucket = std::make_shared<VersionedBucket>(Versioning::Enabled);
     const auto store = std::make_shared<storage::s3::ManifestStore>(bucket);
     const auto keys = testKeys();
-    sync::vault_manifest::Service service(vaultId, vaultUid, store, keys);
+    sync::vault_manifest::Service service(remoteOf(vaultId), vaultUid, store, keys);
     const auto first = service.publish();
     EXPECT_EQ(baseSids(vaultId), sidSet(first));
 
     const auto openStored = [&](const mf::Known& known) {
-        const auto copy = db::query::sync::Manifest::base(vaultId);
+        const auto copy = db::query::sync::Manifest::base(remoteOf(vaultId));
         EXPECT_TRUE(copy);
         std::string why;
         auto content = copy ? mf::openBaseCopy(*copy, vaultUid, service.keyLookup(), known, &why) : std::nullopt;
@@ -653,11 +657,11 @@ TEST_F(ManifestDbTest, TheBaseCopyFollowsEveryRecordedRootAndOpensToItsContent) 
                                    second.published.known, other, o);
     const auto verified = service.verifyRemote();
     ASSERT_TRUE(verified && verified->head);
-    EXPECT_EQ(db::query::sync::Manifest::state(vaultId).epoch, second.published.known.epoch) << "a read records nothing";
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(vaultId)).epoch, second.published.known.epoch) << "a read records nothing";
     const auto applied = service.applyRemote();
     ASSERT_TRUE(applied && applied->recorded);
     EXPECT_FALSE(applied->union_base);
-    EXPECT_EQ(db::query::sync::Manifest::state(vaultId).epoch, third.published.known.epoch);
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(vaultId)).epoch, third.published.known.epoch);
     EXPECT_EQ(baseSids(vaultId), sidSet(third));
     ASSERT_TRUE(openStored(third.published.known));
 }
@@ -679,7 +683,7 @@ TEST_F(ManifestDbTest, AColdStartPublishKeepsWhatAnotherWriterAddedSinceTheKnown
         });
         mf::PublishReport first;
         {
-            sync::vault_manifest::Service service(vaultId, vaultUid, store, keys);
+            sync::vault_manifest::Service service(remoteOf(vaultId), vaultUid, store, keys);
             first = service.publish();
         }
         // Another writer, on that root, adds a file this database never saw.
@@ -704,14 +708,14 @@ TEST_F(ManifestDbTest, AColdStartPublishKeepsWhatAnotherWriterAddedSinceTheKnown
             db::Transactions::exec("drop copy", [&](pqxx::work& txn) {
                 txn.exec("UPDATE remote_manifest_state SET base_root = NULL WHERE vault_id = $1", pqxx::params{vaultId});
             });
-        sync::vault_manifest::Service restarted(vaultId, vaultUid, store, keys);   // a cold cache
+        sync::vault_manifest::Service restarted(remoteOf(vaultId), vaultUid, store, keys);   // a cold cache
         write("/a.txt", "a local change after the restart");
         const auto r = restarted.publish();
         const bool kept = std::ranges::any_of(r.published.content.entries, [&](const mf::Entry& e) {
             return e.uid == added.uid;
         });
         EXPECT_TRUE(kept);
-        EXPECT_TRUE(db::query::sync::ManifestApply::row(vaultId, added.uid)) << "the database took it in";
+        EXPECT_TRUE(db::query::sync::ManifestApply::row(remoteOf(vaultId), added.uid)) << "the database took it in";
         EXPECT_EQ(r.published.known.epoch, 3u) << "applied (epoch 2), then published on it";
     }
 }
@@ -719,12 +723,12 @@ TEST_F(ManifestDbTest, AColdStartPublishKeepsWhatAnotherWriterAddedSinceTheKnown
 TEST_F(ManifestDbTest, AnIncompleteApplyBlocksPublishingUntilThatRootIsRecorded) {
     write("/a.txt", "a");
     auto bucket = std::make_shared<VersionedBucket>(Versioning::Enabled);
-    sync::vault_manifest::Service service(vaultId, vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), testKeys());
+    sync::vault_manifest::Service service(remoteOf(vaultId), vaultUid, std::make_shared<storage::s3::ManifestStore>(bucket), testKeys());
     const auto first = service.publish();
     const auto known = first.published.known;
     const std::string otherSha(64, 'c');
-    db::query::sync::Manifest::markApplying(vaultId, known.epoch + 1, otherSha);
-    auto state = db::query::sync::Manifest::state(vaultId);
+    db::query::sync::Manifest::markApplying(remoteOf(vaultId), known.epoch + 1, otherSha);
+    auto state = db::query::sync::Manifest::state(remoteOf(vaultId));
     EXPECT_EQ(state.applying_epoch, known.epoch + 1);
     EXPECT_EQ(state.applying_root_sha256, otherSha);
     write("/a.txt", "b");
@@ -736,11 +740,11 @@ TEST_F(ManifestDbTest, AnIncompleteApplyBlocksPublishingUntilThatRootIsRecorded)
                                  .etag = first.published.etag, .sids = first.published.sids(),
                                  .version_id = std::nullopt, .base_version_id = std::nullopt, .settle_window = {},
                                  .own = true, .base = std::nullopt};
-    db::query::sync::Manifest::recordRoot(vaultId, current);
-    EXPECT_TRUE(db::query::sync::Manifest::state(vaultId).applying_epoch);
-    db::query::sync::Manifest::markApplying(vaultId, known.epoch, known.root_sha256);
-    db::query::sync::Manifest::recordRoot(vaultId, current);
-    state = db::query::sync::Manifest::state(vaultId);
+    db::query::sync::Manifest::recordRoot(remoteOf(vaultId), current);
+    EXPECT_TRUE(db::query::sync::Manifest::state(remoteOf(vaultId)).applying_epoch);
+    db::query::sync::Manifest::markApplying(remoteOf(vaultId), known.epoch, known.root_sha256);
+    db::query::sync::Manifest::recordRoot(remoteOf(vaultId), current);
+    state = db::query::sync::Manifest::state(remoteOf(vaultId));
     EXPECT_FALSE(state.applying_epoch);
     EXPECT_FALSE(state.applying_root_sha256);
     EXPECT_NO_THROW((void)service.publish());
@@ -752,8 +756,8 @@ TEST_F(ManifestDbTest, AnIncompleteApplyBlocksPublishingUntilThatRootIsRecorded)
 // Migration 158: a snapshot has its uid from its insert (the collector used to give one the first time it listed it).
 TEST_F(ManifestDbTest, SnapshotUidsAreAssignedAtCreationAndNeverChange) {
     seedRichVault();
-    const auto first = db::query::sync::Manifest::collect(vaultId);
-    const auto second = db::query::sync::Manifest::collect(vaultId);
+    const auto first = db::query::sync::Manifest::collect(remoteOf(vaultId));
+    const auto second = db::query::sync::Manifest::collect(remoteOf(vaultId));
     ASSERT_EQ(first.snapshots.size(), 1u);
     EXPECT_TRUE(vl::keykit::fromBase32(first.snapshots[0].uid));
     EXPECT_EQ(first.snapshots[0].uid,

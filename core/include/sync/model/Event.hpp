@@ -50,6 +50,7 @@ struct Event : public std::enable_shared_from_this<Event> {
     // Core identifiers
     uint32_t id{0};
     uint32_t vault_id{0};
+    std::optional<uint32_t> remote_id;   // the bucket the pass syncs with (written once, by Event::create); none: a local vault
     std::string run_uuid;
 
     // Timing (0 means NULL / not set)

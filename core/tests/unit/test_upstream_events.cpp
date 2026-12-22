@@ -12,6 +12,8 @@
 
 #include "../helpers/sync_conflict_harness.hpp"
 #include "../helpers/upstream_event_fakes.hpp"
+#include "../helpers/remote_of.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include "db/query/upstream/Channel.hpp"
 #include "db/query/upstream/Inbox.hpp"
@@ -247,14 +249,14 @@ TEST_F(UpstreamEventsTest, OutOfOrderAndSupersededEventsAreDropped) {
     (void)poll(v);
     auto applier = inlineApplier(v.f);
     (void)applier.applyVault(v.f.vault->id);
-    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "o.txt"), nullptr);
+    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "o.txt"), nullptr);
 
     // A later batch delivers an even older create (delayed past its delete): stale, never resurrected.
     providerState()->push(awsBody(v.bucket, "ObjectCreated:Put", "o.txt", "09", 7, std::string("e0")));
     (void)poll(v);
     const auto out = applier.applyVault(v.f.vault->id);
     EXPECT_EQ(out.applied, 0u);
-    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "o.txt"), nullptr);
+    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "o.txt"), nullptr);
     EXPECT_EQ(db::query::fs::File::getFileByPath(v.f.vault->id, "/o.txt"), nullptr);
 }
 
@@ -268,7 +270,7 @@ TEST_F(UpstreamEventsTest, VaulthallasOwnWritesAreNotSyncedBack) {
                         pqxx::params{v.f.vault->id}).one_field_ref().as<unsigned>();
     });
     EXPECT_EQ(intents, 1u) << "the upload announced itself";
-    const auto indexed = db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "mine.txt");
+    const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "mine.txt");
     ASSERT_NE(indexed, nullptr);
     const auto object = v.f.bucket->get("mine.txt");
     ASSERT_TRUE(object.has_value());
@@ -283,7 +285,7 @@ TEST_F(UpstreamEventsTest, VaulthallasOwnWritesAreNotSyncedBack) {
     EXPECT_EQ(out.self, 1u);
     EXPECT_EQ(passes, 0u) << "no pass for our own write";
     EXPECT_EQ(ops::upstream::eventStatus(superUser, v.f.vault->id).at(0).inbox_self_24h, 1u);
-    const auto after = db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "mine.txt");
+    const auto after = db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "mine.txt");
     ASSERT_NE(after, nullptr);
     EXPECT_EQ(after->encryption_iv, indexed->encryption_iv) << "the row keeps Vaulthalla's encryption metadata";
     EXPECT_EQ(after->content_hash, indexed->content_hash);
@@ -429,7 +431,7 @@ TEST_F(UpstreamEventsTest, ManualIngestGoesThroughTheSameDurableInbox) {
     const auto first = router->executeLine(line, superUser, nullptr);
     EXPECT_EQ(first.exit_code, 0) << first.stderr_text;
     EXPECT_NE(first.stdout_text.find("Events stored: 1 new"), std::string::npos) << first.stdout_text;
-    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "manual/a.txt"), nullptr);
+    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "manual/a.txt"), nullptr);
 
     const auto again = router->executeLine(line, superUser, nullptr);
     EXPECT_EQ(again.exit_code, 0);
@@ -512,7 +514,7 @@ TEST_F(UpstreamEventsHardeningTest, EventsOfOneSecondApplyInMillisecondOrderWhat
 
     auto applier = inlineApplier(v.f);
     (void)applier.applyVault(v.f.vault->id);
-    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "ms.txt"), nullptr) << "the create (later) wins";
+    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "ms.txt"), nullptr) << "the create (later) wins";
     EXPECT_EQ(readLocal(v.f, "/ms.txt"), "created last");
 }
 
@@ -533,9 +535,9 @@ TEST_F(UpstreamEventsHardeningTest, ATrueTieBetweenCreateAndRemoveIsDecidedByThe
 
     auto applier = inlineApplier(v.f);
     (void)applier.applyVault(v.f.vault->id);
-    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "tie-exists.txt"), nullptr);
+    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "tie-exists.txt"), nullptr);
     EXPECT_EQ(readLocal(v.f, "/tie-exists.txt"), "still here");
-    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "tie-gone.txt"), nullptr);
+    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "tie-gone.txt"), nullptr);
     EXPECT_FALSE(locallyPresent(v.f, "/tie-gone.txt"));
 }
 
@@ -552,7 +554,7 @@ TEST_F(UpstreamEventsHardeningTest, ARemovalTheProviderDoesNotConfirmDeletesNoth
     const auto out = applier.applyVault(v.f.vault->id);
     EXPECT_EQ(out.applied, 0u);
     EXPECT_TRUE(locallyPresent(v.f, "/forged.txt")) << "never deleted on an unconfirmed removal";
-    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(v.f.vault->id, "forged.txt"), nullptr);
+    EXPECT_NE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.f.vault->id), "forged.txt"), nullptr);
     const auto rows = inbox(v.f.vault->id);
     ASSERT_EQ(rows.size(), 1u);
     EXPECT_EQ(rows[0].state, umodel::InboxState::Skipped);

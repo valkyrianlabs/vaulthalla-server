@@ -1,4 +1,5 @@
 #include "db/query/vault/Vault.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/Transactions.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -215,15 +216,11 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
         if (vault->type == vh::vault::model::VaultType::S3) {
             const auto s3Vault = std::static_pointer_cast<vh::vault::model::S3Vault>(vault);
             s3Vault->storage_layout = resolveStorageLayout(txn, vaultId, exists, *s3Vault);
-            pqxx::params s3p{
-                vaultId,
-                s3Vault->api_key_id,
-                s3Vault->bucket,
-                s3Vault->encrypt_upstream,
-                s3Vault->storage_tier_id,
-                std::string(vh::vault::model::to_string(s3Vault->storage_layout))
-            };
-            txn.exec(pqxx::prepped{"upsert_s3_vault"}, s3p);
+            txn.exec(pqxx::prepped{"upsert_s3_vault"},
+                     pqxx::params{vaultId, s3Vault->encrypt_upstream,
+                                  std::string(vh::vault::model::to_string(s3Vault->storage_layout))});
+            s3Vault->remote_id =
+                Remote::bind(txn, vaultId, s3Vault->api_key_id, s3Vault->bucket, s3Vault->storage_tier_id).id;
         }
 
         txn.commit();
@@ -285,7 +282,7 @@ Vault::VaultPtr Vault::getVault(const std::string& name, unsigned int ownerId) {
 
 namespace {
 
-// Rows of `SELECT v.*, s.* FROM vault v LEFT JOIN s3 s ...` as their dynamic type, optionally of one type.
+// Rows of kSelectVault as their dynamic type, optionally of one type.
 std::vector<std::shared_ptr<vh::vault::model::Vault>> vaultsFromRows(const pqxx::result& res,
                                                                       const std::optional<vh::vault::model::VaultType>& type) {
     std::vector<std::shared_ptr<vh::vault::model::Vault>> vaults;
@@ -313,9 +310,7 @@ std::vector<std::shared_ptr<vh::vault::model::Vault>> vaultsFromRows(const pqxx:
 std::vector<Vault::VaultPtr> Vault::listVaults(const std::optional<vh::vault::model::VaultType>& type, ListQueryParams&& params) {
     return Transactions::exec("Vault::listVaults", [&](pqxx::work& txn) {
         const auto sql = appendPaginationAndFilter(
-            "SELECT v.*, s.* "
-            "FROM vault v "
-            "LEFT JOIN s3 s ON v.id = s.vault_id "
+            std::string(kSelectVault) +
             "WHERE v.deleted_at IS NULL AND v.type <> 'opaque'",
             params, "v.id", "v.name"
         );
@@ -325,9 +320,7 @@ std::vector<Vault::VaultPtr> Vault::listVaults(const std::optional<vh::vault::mo
 
 std::vector<Vault::VaultPtr> Vault::listLiveVaults() {
     return Transactions::exec("Vault::listLiveVaults", [&](pqxx::work& txn) {
-        return vaultsFromRows(txn.exec("SELECT v.*, s.* "
-                                       "FROM vault v "
-                                       "LEFT JOIN s3 s ON v.id = s.vault_id "
+        return vaultsFromRows(txn.exec(std::string(kSelectVault) +
                                        "WHERE v.deleted_at IS NULL AND v.type <> 'opaque' "
                                        "ORDER BY v.id"),
                               std::nullopt);
@@ -339,26 +332,20 @@ std::vector<Vault::VaultPtr> Vault::listUserVaults(const unsigned int userId, co
         std::string sql;
         if (!type) {
             sql = appendPaginationAndFilter(
-            "SELECT v.*, s.* "
-                "FROM vault v "
-                "LEFT JOIN s3 s ON v.id = s.vault_id "
+            std::string(kSelectVault) +
                 "WHERE v.owner_id = " + txn.quote(userId) + " AND v.deleted_at IS NULL AND v.type <> 'opaque'",
                 params, "v.id", "v.name"
             );
         } else if (*type == vh::vault::model::VaultType::S3) {
             sql = appendPaginationAndFilter(
-            "SELECT v.*, s.* "
-                "FROM vault v "
-                "JOIN s3 s ON v.id = s.vault_id "
-                "WHERE v.owner_id = " + txn.quote(userId) + " AND v.type = " + txn.quote(to_string(vh::vault::model::VaultType::S3)) +
+            std::string(kSelectVault) +
+                "WHERE s.vault_id IS NOT NULL AND v.owner_id = " + txn.quote(userId) + " AND v.type = " + txn.quote(to_string(vh::vault::model::VaultType::S3)) +
                 " AND v.deleted_at IS NULL",
                 params, "v.id", "v.name"
             );
         } else if (*type == vh::vault::model::VaultType::Local) {
             sql = appendPaginationAndFilter(
-            "SELECT v.*, s.* "
-                "FROM vault v "
-                "LEFT JOIN s3 s ON v.id = s.vault_id "
+            std::string(kSelectVault) +
                 "WHERE v.owner_id = " + txn.quote(userId) + " AND v.type = " + txn.quote(to_string(vh::vault::model::VaultType::Local)) +
                 " AND v.deleted_at IS NULL",
                 params, "v.id", "v.name"
@@ -415,8 +402,8 @@ bool Vault::vaultExists(const std::string& name, const unsigned int ownerId) {
 std::optional<Vault::BucketOwner> Vault::bucketOwner(const unsigned int apiKeyId, const std::string& bucket) {
     return Transactions::exec("Vault::bucketOwner", [&](pqxx::work& txn) -> std::optional<BucketOwner> {
         const auto res = txn.exec(
-            "SELECT v.id, v.name, v.deleted_at IS NOT NULL AS deleted FROM s3 JOIN vault v ON v.id = s3.vault_id "
-            "WHERE s3.api_key_id = $1 AND s3.bucket = $2",
+            "SELECT v.id, v.name, v.deleted_at IS NOT NULL AS deleted FROM vault_remote r JOIN vault v ON v.id = r.vault_id "
+            "WHERE r.api_key_id = $1 AND r.bucket = $2",
             pqxx::params{apiKeyId, bucket});
         if (res.empty()) return std::nullopt;
         const auto row = res.one_row_ref();

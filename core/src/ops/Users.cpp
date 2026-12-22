@@ -314,8 +314,8 @@ UserPtr remove(const Actor& actor, const Remove& req) {
     const auto owned = db::query::vault::Vault::listUserVaults(target->id);
 
     // The account's API keys go with it (api_keys.user_id cascades), and a key still bound to a vault blocks it
-    // (s3.api_key_id is ON DELETE RESTRICT; it used to cascade and silently drop the vault's S3 binding). A deleted
-    // vault keeps its binding until it is purged (#162: a restore or an upstream purge needs the key), so the
+    // (vault_remote.api_key_id is ON DELETE RESTRICT; it used to cascade and silently drop the vault's S3 binding). A
+    // deleted vault keeps its binding until it is purged (#162: a restore or an upstream purge needs the key), so the
     // account's own S3 vaults block it too until they are purged. Refuse up front, before anything changes.
     std::string blocked;
     for (const auto& key : db::query::vault::APIKey::listAPIKeys(target->id))

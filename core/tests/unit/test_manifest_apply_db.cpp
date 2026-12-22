@@ -15,6 +15,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "db/query/fs/File.hpp"
@@ -147,7 +148,7 @@ protected:
     // A daemon restart: the manifest service's memory (its publisher cache) is gone, the database stays.
     // `revision`: the writer revision of the restarted daemon (an upgraded or downgraded server).
     void restart(const uint32_t revision = sync::vault_manifest::kWriterRevision) {
-        service = std::make_unique<sync::vault_manifest::Service>(v.id(), *v.engine->vault->uid, store,
+        service = std::make_unique<sync::vault_manifest::Service>(remoteOf(v.id()), *v.engine->vault->uid, store,
                                                                    v.engine->encryptionManager, revision);
     }
 
@@ -173,7 +174,7 @@ protected:
     // newer Vaulthalla of that writer revision whose output needs it (the root's writer_floor).
     mf::PublishReport publishAs(mf::Content c, const std::string& node = "another-node", const bool shared = false,
                                 const std::optional<mf::Known>& on = std::nullopt, const uint32_t floor = 0) const {
-        const auto state = db::query::sync::Manifest::state(id());
+        const auto state = db::query::sync::Manifest::state(remoteOf(id()));
         c.producer.node_id = node;
         const auto k = v.engine->encryptionManager->currentKey();
         mf::PublisherCache cache;
@@ -200,7 +201,7 @@ protected:
         (void)v.bucket->seed(std::string(mf::kRootKey), mf::sealRoot(named, uid(), {k.version, k.key}));
         const auto r = service->applyRemote();
         ASSERT_TRUE(r && r->recorded);
-        ASSERT_EQ(db::query::sync::Manifest::state(id()).writers.size(), 2u);
+        ASSERT_EQ(db::query::sync::Manifest::state(remoteOf(id())).writers.size(), 2u);
     }
 
     // A vault the other writer and this one both hold: /Docs (report.pdf, notes.txt), /Photos (a.jpg, b.jpg, c.jpg),
@@ -215,7 +216,7 @@ protected:
         write("/Photos/c.jpg", "c");
         write("/top.txt", "top");
         pass();
-        ASSERT_TRUE(db::query::sync::Manifest::state(id()).epoch);
+        ASSERT_TRUE(db::query::sync::Manifest::state(remoteOf(id())).epoch);
     }
 
     [[nodiscard]] int64_t journal() const {
@@ -282,13 +283,13 @@ TEST_F(ManifestApplyDb, EveryKindOfChangeIsTakenInJournaledAndCached) {
     EXPECT_FALSE(r->union_base);
     EXPECT_EQ(r->skipped, 0u);
     for (const auto& n : r->notes) ADD_FAILURE() << n;
-    const auto state = db::query::sync::Manifest::state(id());
+    const auto state = db::query::sync::Manifest::state(remoteOf(id()));
     EXPECT_EQ(state.epoch, published.published.known.epoch);
     EXPECT_FALSE(state.applying_epoch);
-    ASSERT_TRUE(db::query::sync::Manifest::base(id())) << "the head's base copy, in the record's transaction";
+    ASSERT_TRUE(db::query::sync::Manifest::base(remoteOf(id()))) << "the head's base copy, in the record's transaction";
 
     // The database says what the head says.
-    const auto after = db::query::sync::Manifest::collect(id());
+    const auto after = db::query::sync::Manifest::collect(remoteOf(id()));
     auto expected = tree(head().content);
     auto got = tree(after);
     EXPECT_EQ(got, expected);
@@ -375,7 +376,7 @@ TEST_F(ManifestApplyDb, ALocalWriteSinceTheCollectSkipsTheRecordAndTheNextApplyC
     ASSERT_TRUE(first);
     EXPECT_FALSE(first->recorded);
     EXPECT_GE(first->skipped, 1u);
-    const auto state = db::query::sync::Manifest::state(id());
+    const auto state = db::query::sync::Manifest::state(remoteOf(id()));
     EXPECT_EQ(state.applying_epoch, published.published.known.epoch);
     EXPECT_THROW((void)service->publish(), mf::ApplyIncomplete);
 
@@ -384,7 +385,7 @@ TEST_F(ManifestApplyDb, ALocalWriteSinceTheCollectSkipsTheRecordAndTheNextApplyC
     EXPECT_TRUE(second->recorded);
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/renamed.txt") != nullptr, true)
         << "placement changed on both sides: the head's";
-    EXPECT_FALSE(db::query::sync::Manifest::state(id()).applying_epoch);
+    EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(id())).applying_epoch);
     EXPECT_NO_THROW((void)service->publish());
 }
 
@@ -410,7 +411,7 @@ TEST_F(ManifestApplyDb, ACrashBetweenOperationsLeavesApplyingSetAndTheNextApplyC
     }
     mf::normalize(theirs);
     const auto published = publishAs(theirs);
-    const auto known = db::query::sync::Manifest::state(id()).epoch;
+    const auto known = db::query::sync::Manifest::state(remoteOf(id())).epoch;
     struct Crash : std::runtime_error {
         using std::runtime_error::runtime_error;
     };
@@ -430,17 +431,17 @@ TEST_F(ManifestApplyDb, ACrashBetweenOperationsLeavesApplyingSetAndTheNextApplyC
             lastNotes.insert(lastNotes.end(), r->notes.begin(), r->notes.end());
         } catch (const Crash&) {
             ++crashes;
-            const auto s = db::query::sync::Manifest::state(id());
+            const auto s = db::query::sync::Manifest::state(remoteOf(id()));
             EXPECT_EQ(s.epoch, known) << "known stays the old root";
             EXPECT_EQ(s.applying_epoch, published.published.known.epoch);
             EXPECT_THROW((void)service->publish(), mf::ApplyIncomplete);
         }
     }
     EXPECT_GE(crashes, 5u) << "a crash after every operation but the last";
-    if (db::query::sync::Manifest::state(id()).epoch != published.published.known.epoch)
+    if (db::query::sync::Manifest::state(remoteOf(id())).epoch != published.published.known.epoch)
         for (const auto& n : lastNotes) ADD_FAILURE() << n;
-    EXPECT_EQ(db::query::sync::Manifest::state(id()).epoch, published.published.known.epoch);
-    EXPECT_EQ(tree(db::query::sync::Manifest::collect(id())), tree(head().content));
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, published.published.known.epoch);
+    EXPECT_EQ(tree(db::query::sync::Manifest::collect(remoteOf(id()))), tree(head().content));
 }
 
 // A content replacement and a delete of open files are deferred: the collector reports the incoming values (a publish
@@ -469,7 +470,7 @@ TEST_F(ManifestApplyDb, AnOpenFileIsDeferredUntilItClosesThenAppliedOrKeptForThe
     EXPECT_TRUE(r->recorded);
     EXPECT_EQ(r->deferred, 2u);
     EXPECT_EQ(count("SELECT count(*) FROM manifest_apply_deferred WHERE vault_id = $1", id()), 2);
-    const auto collected = db::query::sync::Manifest::collect(id());
+    const auto collected = db::query::sync::Manifest::collect(remoteOf(id()));
     EXPECT_EQ(byName(collected, "report.pdf")->generation, newGen) << "the collector reports the incoming value";
     EXPECT_FALSE(byName(collected, "notes.txt")) << "and the incoming delete";
     (void)service->publish();
@@ -482,9 +483,9 @@ TEST_F(ManifestApplyDb, AnOpenFileIsDeferredUntilItClosesThenAppliedOrKeptForThe
                  pqxx::params{id(), *db::query::sync::ManifestApply::b64OfHex(freshGeneration())});
     });
     open.clear();
-    EXPECT_EQ(sync::vault_manifest::finishDeferred(id(), o), 2u);
+    EXPECT_EQ(sync::vault_manifest::finishDeferred(remoteOf(id()), o), 2u);
     EXPECT_EQ(count("SELECT count(*) FROM manifest_apply_deferred WHERE vault_id = $1", id()), 0);
-    const auto reportRow = db::query::sync::ManifestApply::row(id(), reportUid);
+    const auto reportRow = db::query::sync::ManifestApply::row(remoteOf(id()), reportUid);
     ASSERT_TRUE(reportRow);
     EXPECT_EQ(reportRow->files_generation, newGen);
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/notes.txt")) << "the edit beats the delete";
@@ -497,7 +498,7 @@ TEST_F(ManifestApplyDb, RealCollectorOutputWithTheRealTrashFormRestoresAnEditedF
     seed();
     const auto base = head().content;
     fs::Filesystem::remove(v.engine->vaultPathToFusePath("/Docs/notes.txt"), superUser->id);
-    const auto ours = db::query::sync::Manifest::collect(id());
+    const auto ours = db::query::sync::Manifest::collect(remoteOf(id()));
     const auto* trashed = byName(ours, "notes.txt");
     ASSERT_TRUE(trashed && trashed->trashed);
     EXPECT_FALSE(trashed->generation) << "the collector's trash form";
@@ -513,12 +514,12 @@ TEST_F(ManifestApplyDb, RealCollectorOutputWithTheRealTrashFormRestoresAnEditedF
     const auto r = service->applyRemote();
     ASSERT_TRUE(r);
     EXPECT_TRUE(r->recorded);
-    const auto row = db::query::sync::ManifestApply::row(id(), notes.uid);
+    const auto row = db::query::sync::ManifestApply::row(remoteOf(id()), notes.uid);
     ASSERT_TRUE(row);
     EXPECT_FALSE(row->trashed);
     EXPECT_EQ(row->files_generation, newGen);
     EXPECT_EQ(count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL", id()), 0);
-    const auto again = mf::reconcile(head().content, head().content, db::query::sync::Manifest::collect(id()));
+    const auto again = mf::reconcile(head().content, head().content, db::query::sync::Manifest::collect(remoteOf(id())));
     EXPECT_TRUE(again.plan.empty()) << (again.plan.empty() ? "" : std::string(mf::to_string(again.plan[0].kind)));
 }
 
@@ -526,12 +527,12 @@ TEST_F(ManifestApplyDb, RealCollectorOutputWithTheRealTrashFormRestoresAnEditedF
 // advances only by that apply or the own publish: a read alone records nothing.
 TEST_F(ManifestApplyDb, ALostRoundAppliesTheHeadAndPublishesOnIt) {
     seed();
-    const auto epoch = *db::query::sync::Manifest::state(id()).epoch;
+    const auto epoch = *db::query::sync::Manifest::state(remoteOf(id())).epoch;
     auto theirs = head().content;
     at(theirs, "top.txt").name = "theirs.txt";
     (void)publishAs(theirs);
     ASSERT_TRUE(service->verifyRemote());
-    EXPECT_EQ(db::query::sync::Manifest::state(id()).epoch, epoch) << "a read records nothing";
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, epoch) << "a read records nothing";
 
     write("/mine.txt", "a local change");
     const auto r = service->publish();   // meets the moved head (HeadMoved), applies it, publishes on it
@@ -563,7 +564,7 @@ TEST_F(ManifestApplyDb, WithoutABaseCopyTheApplyIsAUnionThatDeletesNothing) {
     EXPECT_TRUE(r->recorded);
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Photos/c.jpg")) << "nothing is deleted without a base";
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/renamed.txt"));
-    EXPECT_TRUE(db::query::sync::Manifest::base(id())) << "the record writes the copy";
+    EXPECT_TRUE(db::query::sync::Manifest::base(remoteOf(id()))) << "the record writes the copy";
 }
 
 // Moves keep identity (the fs_entry id): a share link follows a moved folder; a deleted folder takes its links along
@@ -627,13 +628,13 @@ TEST_F(ManifestApplyDb, AnOwnRootLeftUnrecordedIsAdoptedNotApplied) {
         fresh();
         seed();
         write("/doomed.txt", "created before the unrecorded publish");
-        const auto known = *db::query::sync::Manifest::state(id()).epoch;
+        const auto known = *db::query::sync::Manifest::state(remoteOf(id())).epoch;
         failRecords(id(), true);
         EXPECT_ANY_THROW((void)service->publish());
         failRecords(id(), false);
         const auto unrecorded = head();
         ASSERT_EQ(unrecorded.acceptance.epoch, known + 1) << "the root was PUT";
-        ASSERT_EQ(db::query::sync::Manifest::state(id()).epoch, known) << "and not recorded";
+        ASSERT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, known) << "and not recorded";
         if (std::string(variant) != "record failed") restart();
         if (std::string(variant).ends_with("no base copy"))
             db::Transactions::exec("pre-145", [&](pqxx::work& txn) {
@@ -656,11 +657,11 @@ TEST_F(ManifestApplyDb, AnOwnRootLeftUnrecordedIsAdoptedNotApplied) {
         const auto c = v.bucket->counters();
         EXPECT_EQ(c.put + c.del + c.copy, 0u) << "the verify and the record only";
         EXPECT_EQ(journal(), since) << "no entry was written";
-        const auto state = db::query::sync::Manifest::state(id());
+        const auto state = db::query::sync::Manifest::state(remoteOf(id()));
         EXPECT_EQ(state.epoch, unrecorded.acceptance.epoch);
         EXPECT_EQ(state.own_epoch, unrecorded.acceptance.epoch) << "recorded as this server's own";
         EXPECT_FALSE(state.applying_epoch);
-        EXPECT_TRUE(db::query::sync::Manifest::base(id())) << "with its base copy";
+        EXPECT_TRUE(db::query::sync::Manifest::base(remoteOf(id()))) << "with its base copy";
 
         EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/moved.txt"));
         EXPECT_FALSE(db::query::fs::File::getFileByPath(id(), "/top.txt"));
@@ -807,15 +808,15 @@ private:
 // publishes on it. No stall, no apply, nothing local undone.
 TEST_F(ManifestApplyDb, AnOwnRootThatLandsLateIsAdoptedOnConditionalPuts) {
     seed();
-    const auto known = *db::query::sync::Manifest::state(id()).epoch;
+    const auto known = *db::query::sync::Manifest::state(remoteOf(id())).epoch;
     auto late = std::make_shared<LateRootStore>(store, v.bucket);
-    service = std::make_unique<sync::vault_manifest::Service>(id(), uid(), late, v.engine->encryptionManager);
+    service = std::make_unique<sync::vault_manifest::Service>(remoteOf(id()), uid(), late, v.engine->encryptionManager);
     write("/first.txt", "in R1");
     late->loseNextRootReply = true;
     EXPECT_ANY_THROW((void)service->publish());
     ASSERT_TRUE(late->late);
     EXPECT_EQ(head().acceptance.epoch, known) << "R1 has not landed yet";
-    EXPECT_EQ(db::query::sync::Manifest::state(id()).publishing_roots.size(), 2u) << "the recorded root and R1";
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).publishing_roots.size(), 2u) << "the recorded root and R1";
 
     ASSERT_EQ(fs::Filesystem::rename(v.engine->vaultPathToFusePath("/top.txt"),
                                      v.engine->vaultPathToFusePath("/moved.txt"), superUser), 0);
@@ -824,7 +825,7 @@ TEST_F(ManifestApplyDb, AnOwnRootThatLandsLateIsAdoptedOnConditionalPuts) {
     const auto r = service->publish();   // R2 412s on R1, R1 is adopted, the publish runs again on it
     EXPECT_EQ(journal(), since) << "nothing was applied";
     EXPECT_EQ(r.published.known.epoch, known + 2);
-    const auto state = db::query::sync::Manifest::state(id());
+    const auto state = db::query::sync::Manifest::state(remoteOf(id()));
     EXPECT_EQ(state.own_epoch, known + 2);
     EXPECT_EQ(state.publishing_roots, std::vector<std::string>{r.published.known.root_sha256}) << "reset by the record";
     const auto h = head().content;
@@ -839,11 +840,11 @@ TEST_F(ManifestApplyDb, AnOwnRootThatLandsLateIsAdoptedOnConditionalPuts) {
 // (repaired), R1 is adopted, and the publish runs again on it.
 TEST_F(ManifestApplyDb, TwoOwnVersionsAtOneEpochOnVersionLogTheHeadIsAdoptedTheOtherRepaired) {
     seed();
-    const auto known = *db::query::sync::Manifest::state(id()).epoch;
+    const auto known = *db::query::sync::Manifest::state(remoteOf(id())).epoch;
     auto plain = std::make_shared<storage::s3::ManifestStore>(v.bucket, mf::WriteCapability::VersionLog);
     auto late = std::make_shared<LateRootStore>(plain, v.bucket);
     store = plain;
-    service = std::make_unique<sync::vault_manifest::Service>(id(), uid(), late, v.engine->encryptionManager);
+    service = std::make_unique<sync::vault_manifest::Service>(remoteOf(id()), uid(), late, v.engine->encryptionManager);
     write("/first.txt", "in R1");
     late->loseNextRootReply = true;
     EXPECT_ANY_THROW((void)service->publish());
@@ -878,9 +879,9 @@ TEST_F(ManifestApplyDb, TwoOwnVersionsAtOneEpochOnVersionLogTheHeadIsAdoptedTheO
 TEST_F(ManifestApplyDb, AnOwnRootLandingBelowTheRecordedOneOnBackblazeIsRemovedNotRefused) {
     seed();   // on conditional PUTs (the fixture's store); the bucket turns Backblaze from here on
     v.bucket->backblaze();
-    const auto known = *db::query::sync::Manifest::state(id()).epoch;
+    const auto known = *db::query::sync::Manifest::state(remoteOf(id())).epoch;
     store = std::make_shared<storage::s3::ManifestStore>(v.bucket, mf::WriteCapability::VersionLog);
-    service = std::make_unique<sync::vault_manifest::Service>(id(), uid(), store, v.engine->encryptionManager);
+    service = std::make_unique<sync::vault_manifest::Service>(remoteOf(id()), uid(), store, v.engine->encryptionManager);
     const auto root = std::string(mf::kRootKey);
     write("/first.txt", "in R1");
     v.bucket->loseNextPut(root);
@@ -896,7 +897,7 @@ TEST_F(ManifestApplyDb, AnOwnRootLandingBelowTheRecordedOneOnBackblazeIsRemovedN
     EXPECT_EQ(history[1].version_id, late) << "ordered by its start: below the recorded root";
     EXPECT_NO_THROW((void)service->applyRemote()) << "not an order violation";
     for (const auto& ver : v.bucket->history(root)) EXPECT_NE(ver.version_id, late) << "removed as a stray";
-    EXPECT_FALSE(db::query::sync::Manifest::state(id()).refused_reason);
+    EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(id())).refused_reason);
     write("/third.txt", "in R3");
     const auto r3 = service->publish();
     EXPECT_EQ(r3.published.known.epoch, known + 2);
@@ -995,7 +996,7 @@ TEST_F(ManifestApplyDb, AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServ
         const auto& k = *std::ranges::find(c.keys, version, &mf::KeyRecord::version);
         return k.envelopes.value_or(std::vector<std::string>{});
     };
-    EXPECT_EQ(listed(db::query::sync::Manifest::collect(id())), std::vector<std::string>{good.kid})
+    EXPECT_EQ(listed(db::query::sync::Manifest::collect(remoteOf(id()))), std::vector<std::string>{good.kid})
         << "only the recipient this server holds a grant for";
     write("/after.txt", "a change to publish");
     const auto first = service->publish();
@@ -1025,9 +1026,9 @@ TEST_F(ManifestApplyDb, AMirrorVaultRefusesASharedHeadAndAlertsOnce) {
     for (const auto& n : notifications::OperatorNotificationBus::instance().drain(512))
         if (n.eventKey == "manifest_apply_stopped") ++alerts;
     EXPECT_EQ(alerts, 1u) << "once per root";
-    const auto st = db::query::sync::ManifestApply::status(id());
+    const auto st = db::query::sync::ManifestApply::status(remoteOf(id()));
     EXPECT_EQ(st["last_apply"]["stopped"], "manifest_mirror_shared");
-    EXPECT_EQ(db::query::sync::Manifest::state(id()).epoch, h.acceptance.epoch);
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, h.acceptance.epoch);
 }
 
 // Another writer built on our own root that was PUT and not recorded: that root (its pending base copy, kept before
@@ -1042,7 +1043,7 @@ TEST_F(ManifestApplyDb, AnUnrecordedOwnRootAnotherWriterBuiltOnIsTheBaseOfTheApp
     EXPECT_ANY_THROW((void)service->publish());
     failRecords(id(), false);
     const auto ours = head();
-    ASSERT_EQ(ours.acceptance.epoch, *db::query::sync::Manifest::state(id()).epoch + 1);
+    ASSERT_EQ(ours.acceptance.epoch, *db::query::sync::Manifest::state(remoteOf(id())).epoch + 1);
 
     auto theirs = ours.content;   // the other writer applied our root and adds a file on top
     mf::Entry added = *byName(theirs, "top.txt");
@@ -1226,7 +1227,7 @@ TEST_F(ManifestApplyDb, AnotherServersKeyChecksAreRecomputedOverItsVaultId) {
     at(wrong, "top.txt").name = "wrong.txt";
     (void)publishAs(wrong);
     EXPECT_THROW((void)service->applyRemote(), sync::vault_manifest::ApplyStopped);
-    EXPECT_EQ(db::query::sync::ManifestApply::status(id())["last_apply"]["stopped"], "manifest_key_mismatch");
+    EXPECT_EQ(db::query::sync::ManifestApply::status(remoteOf(id()))["last_apply"]["stopped"], "manifest_key_mismatch");
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/top.txt") != nullptr) << "nothing of the wrong-key root applied";
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/wrong.txt") == nullptr);
     (void)k;
@@ -1252,11 +1253,11 @@ TEST_F(ManifestApplyDb, AnotherWritersRootThatSaysWhatThisServerHoldsIsNotRestam
         }
         (void)publishAs(theirs, "another-node", true);
         ASSERT_TRUE(service->applyRemote());
-        const auto applied = db::query::sync::Manifest::state(id()).epoch;
+        const auto applied = db::query::sync::Manifest::state(remoteOf(id())).epoch;
         EXPECT_FALSE(service->publishIfChanged()) << "nothing to say: no root";
         EXPECT_FALSE(service->publishIfChanged());
         EXPECT_EQ(head().acceptance.epoch, *applied);
-        EXPECT_EQ(db::query::sync::Manifest::state(id()).epoch, applied);
+        EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, applied);
 
         mkdir("/Later");
         const auto r = service->publishIfChanged();
@@ -1284,7 +1285,7 @@ TEST_F(ManifestApplyDb, ADownloadKeepsTheMtimeTheManifestGaveTheFile) {
     (void)test_support::versioned::runSyncPass(v.engine, {.purgeTrash = false, .downloads = true, .expectOk = true});
     EXPECT_EQ(readAllOf(v.engine, "/Docs/report.pdf"), "theirs, dated in January");
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")->updated_at, 1767323045) << "downloaded";
-    EXPECT_EQ(byName(db::query::sync::Manifest::collect(id()), "report.pdf")->mtime, "2026-01-02T03:04:05Z");
+    EXPECT_EQ(byName(db::query::sync::Manifest::collect(remoteOf(id())), "report.pdf")->mtime, "2026-01-02T03:04:05Z");
 }
 
 // Found by the edit/edit test: the collector took a file's size and content hash from the files row and its object
@@ -1293,17 +1294,17 @@ TEST_F(ManifestApplyDb, ADownloadKeepsTheMtimeTheManifestGaveTheFile) {
 // theirs). An entry describes the object it names: size, hash and key version come from the index row.
 TEST_F(ManifestApplyDb, TheCollectorDescribesTheObjectNotALocalEditWaitingForUpload) {
     seed();
-    const auto before = *byName(db::query::sync::Manifest::collect(id()), "report.pdf");
+    const auto before = *byName(db::query::sync::Manifest::collect(remoteOf(id())), "report.pdf");
     write("/Docs/report.pdf", "edited here, not uploaded");
     const auto local = db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf");
     ASSERT_NE(local->size_bytes, before.size);
-    const auto after = *byName(db::query::sync::Manifest::collect(id()), "report.pdf");
+    const auto after = *byName(db::query::sync::Manifest::collect(remoteOf(id())), "report.pdf");
     EXPECT_EQ(after.generation, before.generation);
     EXPECT_EQ(after.size, before.size) << "the object's plaintext size, not the local edit's";
     EXPECT_EQ(after.content_hash, before.content_hash);
     EXPECT_EQ(after.object, before.object);
     pass();
-    const auto uploaded = *byName(db::query::sync::Manifest::collect(id()), "report.pdf");
+    const auto uploaded = *byName(db::query::sync::Manifest::collect(remoteOf(id())), "report.pdf");
     EXPECT_NE(uploaded.generation, before.generation) << "uploaded: the new object";
     EXPECT_EQ(uploaded.size, local->size_bytes);
     EXPECT_EQ(uploaded.content_hash, local->content_hash);
@@ -1444,18 +1445,18 @@ TEST_F(ManifestApplyDb, ARemovalOrALeaveIsPublishedOnceAndClearedByTheRootThatSh
     share();
     const auto self = db::query::device::Devices::nodeId();
     ASSERT_TRUE(sync::replicas::replicated(id()));
-    db::query::sync::Manifest::setWritersChange(id(), mf::WritersChange{mf::WritersChange::Kind::Remove, "another-node"});
-    EXPECT_TRUE(db::query::sync::ManifestApply::status(id())["behind"].get<bool>()) << "a change not published yet";
+    db::query::sync::Manifest::setWritersChange(remoteOf(id()), mf::WritersChange{mf::WritersChange::Kind::Remove, "another-node"});
+    EXPECT_TRUE(db::query::sync::ManifestApply::status(remoteOf(id()))["behind"].get<bool>()) << "a change not published yet";
     EXPECT_TRUE(service->publishIfChanged()) << "a pending change publishes even with nothing else changed";
     EXPECT_EQ(head().root.writers, std::vector<std::string>{self});
-    EXPECT_FALSE(db::query::sync::Manifest::state(id()).writers_change) << "shown by the recorded root: cleared";
+    EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(id())).writers_change) << "shown by the recorded root: cleared";
     EXPECT_FALSE(sync::replicas::replicated(id())) << "solo again";
     EXPECT_FALSE(service->publishIfChanged());
 
     fresh();
     seed();
     share();
-    db::query::sync::Manifest::setWritersChange(id(), mf::WritersChange{mf::WritersChange::Kind::Remove, self});
+    db::query::sync::Manifest::setWritersChange(remoteOf(id()), mf::WritersChange{mf::WritersChange::Kind::Remove, self});
     (void)service->publish();
     EXPECT_EQ(head().root.writers, std::vector<std::string>{"another-node"}) << "left: the other writer stays";
     mkdir("/AfterLeaving");
@@ -1478,10 +1479,10 @@ TEST_F(ManifestApplyDb, AFourthWriterIsRefusedByThePublish) {
     (void)v.bucket->seed(std::string(mf::kRootKey), mf::sealRoot(named, uid(), {k.version, k.key}));
     ASSERT_TRUE(service->applyRemote());
     const auto epoch = head().acceptance.epoch;
-    db::query::sync::Manifest::setWritersChange(id(), mf::WritersChange{mf::WritersChange::Kind::Add, "node-4"});
+    db::query::sync::Manifest::setWritersChange(remoteOf(id()), mf::WritersChange{mf::WritersChange::Kind::Add, "node-4"});
     EXPECT_THROW((void)service->publish(), mf::WritersRefused);
     EXPECT_EQ(head().acceptance.epoch, epoch);
-    const auto st = db::query::sync::ManifestApply::status(id());
+    const auto st = db::query::sync::ManifestApply::status(remoteOf(id()));
     ASSERT_EQ(st["replicas"].size(), 3u);
     EXPECT_TRUE(st["replicas"][0]["self"].get<bool>());
     EXPECT_FALSE(st["replicas"][1]["last_epoch"].is_null()) << "node-2's root was recorded here";
@@ -1508,7 +1509,7 @@ TEST_F(ManifestApplyDb, AReplicatedVaultRefusesWhatWouldMakeTheReplicasDiffer) {
               "vault_replicated");
     EXPECT_EQ(refusalCode([&] { (void)ops::vault_layout::start(superUser, {.vault_id = id()}); }), "vault_replicated");
 
-    db::query::sync::Manifest::setWritersChange(id(), mf::WritersChange{mf::WritersChange::Kind::Remove, "another-node"});
+    db::query::sync::Manifest::setWritersChange(remoteOf(id()), mf::WritersChange{mf::WritersChange::Kind::Remove, "another-node"});
     (void)service->publish();
     const auto before = v.engine->encryptionManager->get_key_version();
     EXPECT_EQ(refusalCode([&] { v.engine->encryptionManager->prepare_key_rotation(); }), "ok") << "solo: rotates";
@@ -1535,7 +1536,7 @@ std::size_t floorAlerts(std::string* text = nullptr) {
 }
 
 nlohmann::json stopped(const uint32_t vaultId) {
-    const auto st = db::query::sync::ManifestApply::status(vaultId);
+    const auto st = db::query::sync::ManifestApply::status(remoteOf(vaultId));
     return st["last_apply"].is_object() ? st["last_apply"]["stopped"] : nlohmann::json(nullptr);
 }
 
@@ -1565,7 +1566,7 @@ TEST_F(ManifestApplyDb, RootsWithoutAFloorAreWrittenAndAppliedAsBefore) {
 TEST_F(ManifestApplyDb, AHeadAboveThisServersWriterRevisionIsNeitherAppliedNorPublishedOver) {
     seed();
     (void)floorAlerts();
-    const auto before = db::query::sync::Manifest::state(id());
+    const auto before = db::query::sync::Manifest::state(remoteOf(id()));
     auto theirs = head().content;
     at(theirs, "top.txt").name = "renamed.txt";
     const auto published = publishAs(theirs, "newer-node", false, std::nullopt, 2);
@@ -1588,7 +1589,7 @@ TEST_F(ManifestApplyDb, AHeadAboveThisServersWriterRevisionIsNeitherAppliedNorPu
     EXPECT_EQ(head().acceptance.root_sha256, published.published.known.root_sha256) << "no root over it";
     EXPECT_EQ(v.bucket->counters().del, 0u);
 
-    const auto state = db::query::sync::Manifest::state(id());
+    const auto state = db::query::sync::Manifest::state(remoteOf(id()));
     EXPECT_EQ(state.epoch, before.epoch) << "nothing applied";
     EXPECT_EQ(state.root_sha256, before.root_sha256);
     EXPECT_FALSE(state.applying_epoch) << "stopped before the apply began";
@@ -1624,7 +1625,7 @@ TEST_F(ManifestApplyDb, APublishOverARecordedRootAboveThisServersRevisionIsRefus
     (void)publishAs(theirs, "newer-node", false, std::nullopt, 2);
     restart(2);   // the newer package took it in
     ASSERT_TRUE(service->applyRemote());
-    const auto recorded = db::query::sync::Manifest::state(id());
+    const auto recorded = db::query::sync::Manifest::state(remoteOf(id()));
     (void)floorAlerts();
 
     restart(1);   // downgraded
@@ -1641,7 +1642,7 @@ TEST_F(ManifestApplyDb, APublishOverARecordedRootAboveThisServersRevisionIsRefus
     EXPECT_THROW((void)service->publishIfChanged(), mf::WriterFloorRefused);
     EXPECT_THROW(v.engine->publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled) << "the pass stalls";
     EXPECT_EQ(v.bucket->counters().put, 0u) << "nothing published";
-    EXPECT_EQ(db::query::sync::Manifest::state(id()).epoch, recorded.epoch);
+    EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, recorded.epoch);
     EXPECT_EQ(head().acceptance.root_sha256, *recorded.root_sha256);
     EXPECT_EQ(floorAlerts(), 1u) << "once per root";
     EXPECT_EQ(stopped(id()), sync::vault_manifest::kWriterFloorStop);

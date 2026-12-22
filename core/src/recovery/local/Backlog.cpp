@@ -53,11 +53,11 @@ std::string backlogKeyOf(const storage::CloudEngine& engine, const fs::model::Fi
     return engine.opaqueLayout() ? engine.objectKeyOf(file) : backlogKey(file.path);
 }
 
-// What both sides last agreed on for the file: the provider holds that content already.
-std::optional<std::string> agreedContentHash(const uint32_t vaultId, const uint32_t fileId) {
+// What the file and its object in the bucket last agreed on: the provider holds that content already.
+std::optional<std::string> agreedContentHash(const vault::model::RemoteRef remote, const uint32_t fileId) {
     return db::Transactions::read("recovery::backlog::agreedContentHash", [&](pqxx::transaction_base& txn) {
-        const auto res = txn.exec("SELECT content_hash FROM sync_file_baseline WHERE vault_id = $1 AND file_id = $2",
-                                  pqxx::params{vaultId, fileId});
+        const auto res = txn.exec("SELECT content_hash FROM sync_file_baseline WHERE remote_id = $1 AND file_id = $2",
+                                  pqxx::params{remote.id, fileId});
         if (res.empty() || res.one_row_ref()[0].is_null()) return std::optional<std::string>{};
         return std::make_optional(res.one_row_ref()[0].as<std::string>());
     });
@@ -145,11 +145,12 @@ void recordReplayed(const storage::CloudEngine& engine, const rq::GenerationRow&
             f->encryption_iv.clear();
             f->encrypted_with_key_version = 0;
         }
-        db::query::sync::RemoteObjectIndex::upsertFile(vaultId, f);
+        db::query::sync::RemoteObjectIndex::upsertFile(engine.remote(), f);
         if (liveFileId)
             db::query::sync::Conflict::upsertBaseline(
-                vaultId, sync::model::Baseline::afterReplay(*liveFileId, g.content_hash, g.size_bytes,
-                                                            etag.empty() ? std::nullopt : std::make_optional(etag)));
+                engine.remote(),
+                sync::model::Baseline::afterReplay(*liveFileId, g.content_hash, g.size_bytes,
+                                                   etag.empty() ? std::nullopt : std::make_optional(etag)));
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[LocalVersions] Vault {}: the replay of version {} of {} was not recorded in "
                                        "the sync state: {}", engine.vault->id, g.version_number, log::path(g.path), e.what());
@@ -181,7 +182,7 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
     const bool release = smartCache(engine);
     std::vector<rq::ObjectVersionRow> known;
     try {
-        known = rq::ObjectVersion::listForKey(vaultId, key, false, 1000);
+        known = rq::ObjectVersion::listForKey(engine.remote(), key, false, 1000);
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[LocalVersions] Vault {}: version index of '{}' unavailable: {}", vaultId, key,
                                        e.what());
@@ -283,7 +284,7 @@ ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::mo
             if (!seen.contains(g.id)) rows.push_back(std::move(g));
         if (!otherKey.empty()) renamedAway.skipped = rq::Generation::markSkipped(otherKey);
 
-        auto report = replay(engine, key, std::move(rows), agreedContentHash(vaultId, file.id), file.id);
+        auto report = replay(engine, key, std::move(rows), agreedContentHash(engine.remote(), file.id), file.id);
         report.skipped += renamedAway.skipped;
         return report;
     });
@@ -353,7 +354,8 @@ Backlog summary(const uint32_t vaultId) {
 namespace {
 
 // Keys of pending generations no write or delete will replay (Backlog.hpp, settleOrphaned), oldest backlog first.
-std::vector<std::string> orphanedKeys(const uint32_t vaultId, const std::size_t limit) {
+std::vector<std::string> orphanedKeys(const vault::model::RemoteRef remote, const std::size_t limit) {
+    const auto vaultId = remote.vault_id;
     return db::Transactions::read("recovery::backlog::orphanedKeys", [&](pqxx::transaction_base& txn) {
         const auto res = txn.exec(R"SQL(
             SELECT fv.upstream_key FROM file_versions fv
@@ -363,9 +365,9 @@ std::vector<std::string> orphanedKeys(const uint32_t vaultId, const std::size_t 
               AND NOT EXISTS (SELECT 1 FROM files_trashed t
                               WHERE t.vault_id = $1 AND t.path = '/' || fv.upstream_key AND t.deleted_at IS NULL)
               AND NOT EXISTS (SELECT 1 FROM remote_object_index r
-                              WHERE r.vault_id = $1 AND r.object_key = fv.upstream_key)
+                              WHERE r.remote_id = $3 AND r.object_key = fv.upstream_key)
             GROUP BY fv.upstream_key ORDER BY min(fv.id) LIMIT $2
-        )SQL", pqxx::params{vaultId, static_cast<int64_t>(limit)});
+        )SQL", pqxx::params{vaultId, static_cast<int64_t>(limit), remote.id});
         std::vector<std::string> keys;
         for (const auto row : res) {
             auto key = row[0].as<std::string>();
@@ -381,12 +383,12 @@ std::vector<std::string> orphanedKeys(const uint32_t vaultId, const std::size_t 
 
 // The bucket ever held content at this key: a provider version (not a delete marker) Vaulthalla knows of, or a
 // generation that was sent there. A trash purge's DELETE of a key never uploaded leaves only a delete marker.
-bool bucketHadKey(const uint32_t vaultId, const std::string& key) {
-    for (const auto& v : rq::ObjectVersion::listForKey(vaultId, key, true, 100))
+bool bucketHadKey(const vault::model::RemoteRef remote, const std::string& key) {
+    for (const auto& v : rq::ObjectVersion::listForKey(remote, key, true, 100))
         if (!v.is_delete_marker) return true;
     return db::Transactions::read("recovery::backlog::bucketHadKey", [&](pqxx::transaction_base& txn) {
         return txn.exec("SELECT EXISTS (SELECT 1 FROM file_versions WHERE vault_id = $1 AND upstream_key = $2 "
-                        "AND upstream_state = 'sent')", pqxx::params{vaultId, key})
+                        "AND upstream_state = 'sent')", pqxx::params{remote.vault_id, key})
             .one_row_ref()[0].as<bool>();
     });
 }
@@ -442,7 +444,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
     }
 
     std::size_t rowsLeft = maxRows;
-    for (const auto& key : orphanedKeys(vaultId, maxRows)) {
+    for (const auto& key : orphanedKeys(engine.remote(), maxRows)) {
         const auto vaultPath = "/" + key;
         auto rows = pendingUnderKey(vaultId, vaultPath, key);
         if (rows.empty()) continue;
@@ -451,7 +453,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
         ++report.keys;
 
         try {
-            if (!keepsHistory || !bucketHadKey(vaultId, key)) {
+            if (!keepsHistory || !bucketHadKey(engine.remote(), key)) {
                 report.orphaned += rq::Generation::markSkipped(idsOf(rows), "orphaned");
                 continue;
             }
@@ -479,7 +481,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
             if (replayed.sent > 0) {
                 // The last replay made an old generation the key's current object: the file stays deleted.
                 engine.removeRemoteKey(key, vaultPath);
-                db::query::sync::RemoteObjectIndex::deleteKey(vaultId, vaultPath);
+                db::query::sync::RemoteObjectIndex::deleteKey(engine.remote(), vaultPath);
             }
             price.commit();
             if (replayed.blocked) {

@@ -4,6 +4,7 @@
 #include <vl/keykit/kev1.hpp>
 #include "cloud/AccountPin.hpp"
 #include "db/query/vault/Key.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "log/Registry.hpp"
@@ -137,13 +138,13 @@ std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(const uint32_t vau
     const auto key = keys->getAPIKey(s3->api_key_id);
     if (!key) throw std::runtime_error("the API key of vault " + std::to_string(vaultId) + " no longer exists");
     auto controller = std::make_shared<storage::s3::Controller>(key, s3->bucket);
-    controller->setUsageVault(vaultId);
+    controller->setUsageRemote(s3->remote());
     // opaque_v1: the request rules hold for envelopes too (spec 01 §4.3; s3::Controller::enforceRequestPolicy).
     controller->setOpaqueLayout(s3->storage_layout == model::StorageLayout::OpaqueV1);
     // An envelope's name is its hash (kid): If-None-Match bought only idempotence, so a bucket without conditional
     // writes takes a plain PUT (design/encryption/06-publish-without-preconditions.md §7). A bucket probed as
     // conditional that started refusing conditions writes nothing until it is probed again.
-    const auto capability = storage::bucket_capability::resolve(vaultId, *controller);
+    const auto capability = storage::bucket_capability::resolve(s3->remote(), *controller);
     if (capability.changed)
         throw std::runtime_error("vault " + std::to_string(vaultId) + ": the bucket refused a conditional write since its "
                                  "probe; run vh vault storage probe " + std::to_string(vaultId));
@@ -169,7 +170,8 @@ Pending put(const uint32_t vaultId, const uint32_t version, const crypto::Secret
             } catch (const vl::vaultfmt::manifest::PreconditionFailed&) {
                 // kid is the envelope's hash: an object under it already holds these exact bytes.
             } catch (const vl::vaultfmt::manifest::ConditionsUnsupported& e) {
-                throw std::runtime_error(storage::bucket_capability::noteChanged(vaultId, e.what()));
+                throw std::runtime_error(storage::bucket_capability::noteChanged(
+                    db::query::vault::Remote::only(vaultId), e.what()));
             }
             // A local vault's envelope travels with its record (the database is where it lives).
             const bool held = dynamic_cast<const envelopes_detail::DatabaseStore*>(out.store.get()) != nullptr;

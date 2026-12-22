@@ -120,14 +120,14 @@ View viewOf(const Actor& actor, const Target& t, const std::filesystem::path& pa
         namespace rules = vh::rbac::fs::cache_tree;
         const auto judge = rules::forAccount(actor, t.engine->vault->id);
         const auto top = rules::pathOf(path);
-        for (const auto& row : Setting::list(t.engine->vault->id))
+        for (const auto& row : Setting::list(t.engine->remote()))
             if (const auto name = rules::pathOf(row.path);
                 name != top && name.starts_with(top == "/" ? top : top + "/") && judge.allows(Action::Lookup, name, true, true))
                 view.below.push_back({.path = name, .tier = row.tier_id});
         return view;
     }
     const auto file = vh::db::query::fs::File::getFileByPath(t.engine->vault->id, path);
-    const auto row = file ? Index::getFile(t.engine->vault->id, t.engine->objectKeyOf(*file)) : nullptr;
+    const auto row = file ? Index::getFile(t.engine->remote(), t.engine->objectKeyOf(*file)) : nullptr;
     if (!row) return view;
     view.object_class = classOf(row->remote_storage_class);
     view.differs = !view.problem && *view.object_class != classOf(view.tier);
@@ -145,7 +145,7 @@ void auditSetting(const Actor& actor, const Target& t, const char* action, const
 }
 
 std::optional<std::string> settingOf(const Target& t) {
-    for (const auto& row : Setting::list(t.engine->vault->id))
+    for (const auto& row : Setting::list(t.engine->remote()))
         if (row.directory_id == t.entry->id) return row.tier_id;
     return std::nullopt;
 }
@@ -253,7 +253,7 @@ View set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path
     if (!resolution.ok) throw Invalid(resolution.error);
     if (!resolution.resolved) throw Invalid("name a storage tier; vh fs tier clear removes a directory's setting");
     const auto before = d::settingOf(t);
-    if (!d::Setting::set(t.entry->id, resolution.resolved->id)) throw NotFound("no such entry: " + path.string());
+    if (!d::Setting::set(t.engine->remote(), t.entry->id, resolution.resolved->id)) throw NotFound("no such entry: " + path.string());
     d::auditSetting(actor, t, "fs.tier.set", before, resolution.resolved->id);
     return d::viewOf(actor, t, path);
 }
@@ -264,7 +264,7 @@ View clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::pa
     d::requireEdit(actor, vaultId);
     if (!t.entry->isDirectory()) throw Invalid("a storage tier is set on a directory, not on a file: " + path.string());
     if (const auto before = d::settingOf(t)) {
-        d::Setting::clear(t.entry->id);
+        d::Setting::clear(t.engine->remote(), t.entry->id);
         d::auditSetting(actor, t, "fs.tier.clear", before, std::nullopt);
     }
     return d::viewOf(actor, t, path);
@@ -293,7 +293,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
     else files.push_back(vh::db::query::fs::File::getFileByPath(vaultId, path));
 
     std::unordered_map<std::string, std::shared_ptr<d::File>> index;
-    for (auto& row : d::Index::listFilesForVault(vaultId))
+    for (auto& row : d::Index::listFiles(engine->remote()))
         if (row) {
             auto key = row->path.string();
             key.erase(0, key.find_first_not_of('/'));
@@ -354,7 +354,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
         const auto name = vh::rbac::fs::cache_tree::pathOf(file);
         return judge.allows(d::Action::Lookup, name, true, false) ? name : std::string("a file you can't see");
     };
-    const auto baselines = vh::db::query::sync::Conflict::baselinesForVault(vaultId);
+    const auto baselines = vh::db::query::sync::Conflict::baselines(engine->remote());
     std::vector<vh::sync::model::Action> written;
     report.left = candidates.size();
     {

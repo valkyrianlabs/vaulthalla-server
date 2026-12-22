@@ -121,7 +121,7 @@ namespace vh::storage::s3 {
         if (kind != RequestKind::DownloadBytes) upstream::guard::require(identity_);
         // The vault's remote access gate (storage/RemoteAccess.hpp), the last line behind the sync pass, upload,
         // delete, publish and hydrate checks: no write leaves a read-only vault, no request at all one without access.
-        if (const auto vaultId = usageVault(); vaultId != 0 && kind != RequestKind::DownloadBytes) {
+        if (const auto vaultId = usageRemote().vault_id; vaultId != 0 && kind != RequestKind::DownloadBytes) {
             if (kind == RequestKind::Put || kind == RequestKind::MultipartPut ||
                 kind == RequestKind::Copy || kind == RequestKind::Delete)
                 remote_access::requireWrite(vaultId, kind == RequestKind::Delete ? "DELETE"
@@ -228,17 +228,17 @@ namespace vh::storage::s3 {
         for (auto* capture : requestUsageCaptures) recordCapture(capture);
 
         // The vault's local usage ledger (cost estimates for file recovery); never throws.
-        if (const auto vaultId = usageVault(); vaultId != 0) {
+        if (const auto remote = usageRemote(); remote.vault_id != 0) {
             using recovery::usage::Request;
             switch (kind) {
-            case RequestKind::List: recovery::usage::noteRequest(vaultId, Request::List, amount); break;
-            case RequestKind::Head: recovery::usage::noteRequest(vaultId, Request::Head, amount); break;
-            case RequestKind::Get: recovery::usage::noteRequest(vaultId, Request::Get, amount); break;
+            case RequestKind::List: recovery::usage::noteRequest(remote, Request::List, amount); break;
+            case RequestKind::Head: recovery::usage::noteRequest(remote, Request::Head, amount); break;
+            case RequestKind::Get: recovery::usage::noteRequest(remote, Request::Get, amount); break;
             case RequestKind::Put:
-            case RequestKind::MultipartPut: recovery::usage::noteRequest(vaultId, Request::Put, amount); break;
-            case RequestKind::Copy: recovery::usage::noteRequest(vaultId, Request::Copy, amount); break;
-            case RequestKind::Delete: recovery::usage::noteRequest(vaultId, Request::Delete, amount); break;
-            case RequestKind::DownloadBytes: recovery::usage::noteDownloadedBytes(vaultId, amount); break;
+            case RequestKind::MultipartPut: recovery::usage::noteRequest(remote, Request::Put, amount); break;
+            case RequestKind::Copy: recovery::usage::noteRequest(remote, Request::Copy, amount); break;
+            case RequestKind::Delete: recovery::usage::noteRequest(remote, Request::Delete, amount); break;
+            case RequestKind::DownloadBytes: recovery::usage::noteDownloadedBytes(remote, amount); break;
             }
         }
     }
@@ -250,7 +250,7 @@ namespace vh::storage::s3 {
             metrics_.uploaded_bytes += amount;
         }
         for (auto* capture : requestUsageCaptures) capture->recordUploadBytes(amount);
-        if (const auto vaultId = usageVault(); vaultId != 0) recovery::usage::noteUploadedBytes(vaultId, amount);
+        if (const auto remote = usageRemote(); remote.vault_id != 0) recovery::usage::noteUploadedBytes(remote, amount);
     }
 
     void Controller::deleteObject(const fs::path& key) const {

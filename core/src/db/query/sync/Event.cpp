@@ -47,7 +47,8 @@ void Event::create(const EventPtr& event) {
         std::string(vh::sync::model::Event::toString(event->status)),
         std::string(vh::sync::model::Event::toString(event->trigger)),
         event->retry_attempt,
-        event->config_hash
+        event->config_hash,
+        event->remote_id
     };
 
     auto [id, uuid] = Transactions::exec("SyncQueries::createSyncEvent", [&](pqxx::work& txn) {

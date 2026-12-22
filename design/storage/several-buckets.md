@@ -1,0 +1,513 @@
+# One vault, several buckets (AWS S3 and Backblaze B2), tiers beside it, and keep on disk
+
+Status: slice 1a (section 2, migration 203) is implemented; everything else is design. Section 1 describes v1.40.0
+(688cca76, 2026-12-22) before slice 1a, with that commit's line numbers. Claims not verified by running are marked
+**(unchecked)**. The rules for equal remotes are in `design/storage/remotes.md`.
+Words: a **remote** is one bucket of a vault (key, bucket, tier, all state about that bucket). The CLI already says
+`vh vault remote …`.
+
+## 0. Verdict on "one primary plus additional upstreams"
+
+Most of it holds: the local catalogue is the truth, each bucket has its own state, uploads are independent, reads go to
+what is readable now, and only proven copies allow freeing disk. One part should change.
+
+**There should be no primary.** `design/storage/remotes.md` records the decision of 2026-11-25: remotes are equal, each
+is kept complete, and any one alone recovers the vault. The code does not need a primary either. A primary
+would add a second kind of remote, a promotion operation and a special case in recovery, exactly where a failure hurts.
+
+What this design changed from the first version of `remotes.md` (which now says the same):
+
+| At first | Here | Why |
+| --- | --- | --- |
+| Breaking contract change | Additive only | Protocol v1 is frozen as a baseline |
+| A change made directly in one bucket reaches the others | v1 takes encrypted `opaque_v1` vaults only, where nobody edits a bucket by hand | Removes bucket-against-bucket conflicts from v1. The rule stands for transparent vaults later |
+| Release a local copy when `min_holders` remotes hold it | All remotes hold it **and** one can be read at once | An archived copy is not a working copy |
+| Tier per remote | Tier per remote **and** per directory | Migration 202 came after it |
+| Every table re-keyed in one step | Only the tables a second bucket needs; the rest stay per vault while their feature is refused | Smaller first change |
+
+## 1. What exists, and what assumes one bucket
+
+### Already right, nothing to change
+
+- A sealed object names its vault, object uid, key version and salt, never a bucket. The same bytes can go to any
+  bucket. Key envelopes too. Only the **manifest** is per bucket: it carries the provider's ETags, version ids and
+  publish mode.
+- Reading back an opaque object is one GET, checked against the `files` row (`core/src/storage/CloudRemoteRead.cpp:265`).
+  The bucket plays no part in the check.
+- "Remote only" just means the backing file does not exist. Freeing disk needs no state change in `files`.
+- A manifest entry may lack an object (`core/src/db/query/vault/Recover.cpp:254`), and recovery reports missing objects
+  (`core/src/ops/VaultRecover.cpp:908-925`).
+- `upstream_bucket` and protection locks are per bucket. The price ledger stores a provider key.
+
+### Group A. Mechanical: 14 tables, 192 references in 33 source files
+
+These tables get a `remote_id`. Counts are table references in SQL text.
+
+| Table (migration) | Refs | Table | Refs |
+| --- | --- | --- | --- |
+| `s3` (`020_vaults.sql:60`, `vault_id` is the primary key) | 35 | `vault_key_envelope` (127) | 17 |
+| `remote_object_index` (086) | 41 | `sync_file_baseline` (107, one row per file) | 9 |
+| `remote_manifest_state` (086) | 16 | `upstream_object_version` (111) | 20 |
+| `remote_manifest_root` (125) | 6 | `vault_upstream_usage_daily` (111) | 4 |
+| `remote_manifest_gc` (137) | 3 | `vault_remote_access` (140) | 5 |
+| `remote_manifest_base` (145) | 7 | `directory_storage_tier` (202) | 4 |
+| `remote_manifest_pending` (147) | 4 | `sync_event` (050) | 21 |
+
+Largest files: `db/query/sync/Manifest.cpp` 29, `db/preparedStatements/sync/base.cpp` 25,
+`preparedStatements/recovery/provider.cpp` 16.
+
+### Group B. Single handles in the engine: 126 call sites, plus 40 casts in 32 files
+
+`core/include/storage/CloudEngine.hpp` holds one key, controller, provider profile, tier, manifest service and
+"publish pending" flag. 94 files name `CloudEngine`. Uses of the single handles: `s3Provider_->` 47, `contentTier*` 20,
+`s3ProviderProfile()` 18, `s3Controller()` 12, `s3ApiKey()` 7, `manifestV2()` 7, `writeCapability()` 6,
+`resolvedStorageTier()` 5, `bucketKeepsVersions()` 4. Another 40 casts reach the bucket through `S3Vault`. Removing the
+single accessors makes the compiler list them all.
+
+### Group C. The meaning changes: 13 places, each needs a rule and a test
+
+| # | Where | Assumption today |
+| --- | --- | --- |
+| 1 | `sync/Controller.cpp:213-225,244` | One task and one running pass per vault |
+| 2 | `sync/Planner.cpp:83-103` | Local row and no object means upload; `CloudEngine::upload` (`CloudEngine.cpp:188`) then throws if the file is not on disk |
+| 3 | `sync/Planner.cpp:238-241` | `mirror` + `keep_remote` deletes whatever the bucket lacks. **Against a bucket still being filled this deletes the vault's files** |
+| 4 | `sync/Local.cpp:524` | Trash is finished after one bucket's DELETE and one manifest publish |
+| 5 | `sync/Local.cpp:404,466` | At-rest repair and key rotation run inside the bucket's pass |
+| 6 | `sync/rotation/Rotation.cpp` `rotateRemoteObject`, `rotation/Runtime.cpp:97` | A file not on disk is rotated in one bucket, with the whole object in memory |
+| 7 | `CloudRemoteRead.cpp:215-265` | One place to read from; one failure backoff per file |
+| 8 | `CloudEngine.cpp:908` `firstArchived`; `ops/FsRestore.cpp:247` | Archived in the bucket means unreadable |
+| 9 | `CloudEngine.cpp:1392-1421` | A directory's tier id belongs to the one provider |
+| 10 | `db/query/sync/Manifest.cpp:331,514` | The manifest is collected from the vault's only object index |
+| 11 | `storage/RemoteAccess.cpp` | The access gate is per vault |
+| 12 | `sync/Cloud.cpp:324` | A pass's price check uses the vault's one provider |
+| 13 | `vault/Retention.cpp:74-110` | Deleting a vault with `delete_upstream` empties one bucket |
+
+### Group D. Left per vault and refused with a second remote: 19 tables
+
+Local version backlog (`file_versions.upstream_state`, 59 mentions in 16 files), `vault_recovery_policy`, bucket events
+(3 tables), attach and detach (4), layout migration (2), managed storage and cloud recovery (2), several writers in one
+bucket (5), `sync_conflicts`.
+
+### Group E. Contract and screens
+
+Scalar `api_key_id`, `bucket` or tier appear in 6 contract model files and 5 ws files (`core/usage/src/contract/`:
+`models/{vaults,keys,upstream,stats,recovery,s3gateway}.cpp`, `ws/{vaults,keys,upstream,apikeys,s3gateway}.cpp`). 71 console
+files mention a bucket, key or tier; that is an upper bound, since many belong to the S3 gateway. Desktop's client is
+generated.
+
+## 2. Model and schema
+
+```
+                      local catalogue (PostgreSQL) and local disk
+                       /                                      \
+              pass, index, manifest chain            pass, index, manifest chain
+                     AWS bucket                              B2 bucket
+```
+
+Remotes never talk to each other. Each has its own complete manifest chain, envelopes, tier settings, access gate,
+health and usage.
+
+### Migration 203: remotes (implemented)
+
+```sql
+vault_remote (
+  id               serial primary key,
+  vault_id         integer not null references vault on delete cascade,
+  api_key_id       integer not null references api_keys on delete restrict,
+  bucket           text not null,
+  storage_tier_id  text,
+  manifest_publish text,                      -- conditional | version_log
+  bucket_probe     jsonb,
+  unique (api_key_id, bucket), unique (vault_id, id))
+create unique index vault_remote_one_per_vault on vault_remote (vault_id);   -- slice 2 drops it
+```
+
+Slice 2 adds what only several remotes need: `name` ("aws", "b2"; unique per vault), `read_rank` (null = automatic),
+`state` (filling, active, paused, removing), `added_at` and `active_at`.
+
+- `s3` keeps `encrypt_upstream` and `storage_layout`. The five bucket columns move.
+- `on delete restrict` as `s3` has since migration 099: a key in use can't be deleted, and a remote never vanishes.
+- `unique (api_key_id, bucket)` does not catch one bucket reached through two keys. Adding also compares
+  `BucketIdentity{provider, account, bucket}`, as the protection check does (`Retention.cpp:91-92`).
+- Group A tables gain `remote_id` and **keep `vault_id`**, with a foreign key on `(vault_id, remote_id)`.
+  `directory_storage_tier` has no `vault_id` (its directory names the vault) and refers to the remote alone.
+- What describes the bucket as it is now has `remote_id not null` and goes with the remote. Three tables are the
+  vault's history, so their `remote_id` is nullable: `upstream_object_version` (a retired key must stay while a version
+  sealed under it may exist in a detached bucket), `vault_upstream_usage_daily` (an attach sends requests before its
+  cutover makes the remote) and `sync_event` (a local vault has passes too). Their foreign key has no delete action:
+  removing a remote first hands these rows to the vault (`Remote::remove`), and a remote that is still named can't go.
+- Questions about the whole vault keep asking by `vault_id`, above all "is this key version still used?" (`111:279`,
+  `db/query/vault/Key.cpp:339-342`).
+- New keys: `remote_object_index (remote_id, object_key)`, manifest tables by remote, `sync_file_baseline (file_id,
+  remote_id)`, `directory_storage_tier (directory_id, remote_id)`, `upstream_object_version (remote_id, object_key,
+  version_id)`, `vault_upstream_usage_daily (vault_id, coalesce(remote_id, 0), day)`. The "supersede" statement
+  (`provider.cpp`) is limited to one remote, or a B2 upload would mark the AWS version as replaced.
+- `vault_key_envelope` stays per vault and unchanged (the same bytes everywhere).
+- Slice 2 adds `remote_key_envelope (remote_id, kid, written_at)`, which bucket has an envelope, and
+  `trash_remote_purge (trash_id, remote_id, purged_at)`, which bucket has finished a delete. With one remote both would
+  only repeat what `vault_key_envelope` and `files_trashed` say.
+- Queries take a `RemoteRef{vault_id, id}`, so passing a vault id where a bucket is meant doesn't compile.
+
+### Existing vaults
+
+One transaction: one `vault_remote` row per `s3` row, `remote_id` filled in every table, keys swapped,
+old columns dropped. No object is rewritten, no bucket is contacted, no manifest is republished: the recorded root,
+epoch and pending publish carry over, so the next publish continues the same chain. The migration counts rows before
+and after and rolls back on a difference. There is no downgrade; a database dump before the upgrade is the way back.
+The one kind of row not carried over is `remote_manifest_pending` of a vault that was detached earlier: detach used to
+leave it behind, and the publish it names went to a bucket the vault no longer has.
+
+A vault that is mid-attach has no remote until the cutover makes one. A detach removes the remote; attaching again makes
+a new one with a new id. The versions known from before the detach stay the vault's and are never marked gone, so key
+retirement errs on the side of keeping a key. Changing a remote's key or bucket edits its row and keeps its id.
+
+### Engine
+
+`CloudEngine` keeps what belongs to the vault: keys, one hydrate per file, the read order. A new `storage::Remote` holds
+what belongs to one bucket. `CloudEngine` offers `remotes()` and `remote(id)`, and no "default remote". The existing
+manifest service, controller, provider profile and hydrate move or take a `Remote`; none is copied.
+
+## 3. Behaviour
+
+**v1 allows** several remotes on encrypted `opaque_v1` vaults with one writer, strategy `cache`, `sync`, or `mirror`
+with `keep_local`, at most four remotes.
+
+### Write
+
+The file is sealed once, locally. Each remote's pass uploads those same bytes. State per file per remote comes from
+existing rows, not a new column: `current` (its index names the file's generation), `behind` (an older generation),
+`pending` (none yet). Attach compares the provider's ETag with the MD5 of what was sent (`vault/RemoteAttach.cpp:913`,
+`LayoutMigration.cpp:1341`); ordinary uploads do not (`CloudEngine.cpp:279-301`). Ordinary uploads get the same check,
+and the result is stored as `verified`. An ETag that is not an MD5 is "unproven", not a failure. Section 5 builds on it.
+
+A large file does not hit the pass's PUT limit: multipart uploads carry their own (`storage/s3/multipart.cpp:33`).
+
+### Read
+
+1. The local copy.
+2. Remotes whose copy is the file's **current generation** and readable now, by `read_rank`; if unset, lowest catalogue
+   egress price first, then the order added. On failure, the next. The failure backoff becomes per file and remote.
+3. An archived copy is never requested automatically.
+
+If a readable copy exists but its remote is down, paused or over budget, the answer is "temporarily unavailable", even
+if another bucket has an archived copy. Saying "archived" would invite a restore that costs money and is not needed.
+
+### Delete
+
+A user's delete goes to every remote, as today. **Two buckets do not protect against your own delete**; trash,
+snapshots and provider versions do. Trash finishes when every remote has deleted its object and published. A remote
+that is down holds up only its own part. Once the first bucket has deleted, the file can no longer be restored from
+trash. A deleted object in AWS may still bill its minimum storage time; that is unchanged.
+
+### Sync pass and jobs
+
+One pass per remote, with its own lease, timing, request budget and event row, so a B2 outage never stops AWS. The
+existing vault lease (`Controller.cpp:213`) becomes the exclusive one: it waits for all remote passes and is used by
+rotation, at-rest repair, detach, restore and tier apply. These run once per vault, not once per pass.
+
+### Changes in a bucket, and conflicts
+
+In v1 no one may change a bucket directly, so there is no bucket-against-bucket conflict.
+
+- The manifest chain decides. A foreign or forked root stops **that remote** and alerts, as today
+  (`sync/vault_manifest/Service.cpp:312`).
+- An object that is missing or altered in one bucket is **damage**, never a delete. It is uploaded again from disk, or
+  from another remote that is readable now. It is reported.
+- "Local row, no object, not on disk" (group C2) becomes: fetch from another readable remote to a temporary file, check
+  it, upload, delete the temporary file. One at a time, after a price and disk-space check. If no source is readable
+  the file is counted as "waiting for a restore".
+
+### Adding a remote: `vh vault remote add`
+
+Reuses attach's checks: bucket empty, probe, lock (`RemoteAttach.cpp:1554`), envelopes (`:620`), estimate (`:780`),
+sample read-back (`:953`), full listing (`:996`), manifest load-back (`:1077`).
+
+1. Show an estimate: files on disk to upload, files that must first be **downloaded from another bucket** (that costs
+   egress), files that are only archived. Nothing starts without confirmation.
+2. State `filling`. The ordinary passes upload, resume after a restart and respect budgets. The vault stays in use.
+3. When nothing is pending: list, sample, publish, load the manifest back. Then `active`.
+
+Abort deletes only the objects this job uploaded, as attach's abort does today.
+
+### Removing a remote: `vh vault remote remove`
+
+Stops its passes and forgets its state. **The bucket is left as it is.** Refused while any file, or any older version
+still tracked, has its only copy there; `--fetch-first` brings those files to disk through detach's existing hydrate
+step. Refused if the remaining copies would all be archived, unless confirmed by name. The last remote goes through the
+existing `detach`, and `detach` with several remotes says "remove down to one first".
+
+### Key rotation
+
+- File on disk: today's order is kept (seal beside the file, upload, commit the row, rename). With several remotes, one
+  readable remote gets the new generation before the commit, and the rest follow in their passes.
+- File not on disk: fetch from a readable remote **to disk, not memory**, re-seal, then the same.
+- A remote that is behind stays consistent: its manifest names the old generation, and its old envelopes stay. The old
+  key is kept until no remote's index or recorded version uses it.
+- Rotation rewrites the archived AWS copy too, which can mean an early-deletion charge. Today that already happens for
+  files on disk. The rotation estimate must show the bytes.
+
+### Recovery
+
+`vh vault recover` from either bucket works as today, with no format change. Each chain names exactly what its bucket
+holds. If the bucket used was behind, the result is the vault as of that bucket's last publish, and the command says
+when that was. Where the chosen bucket's content is archived, recovery restores the tree and marks those files archived.
+
+After recovering from B2, reconnecting the AWS bucket that already holds this vault's objects needs "rejoin": match its
+objects by uid and ETag instead of uploading 1 TB again. `add` refuses a non-empty bucket, so nothing is overwritten
+meanwhile. Rejoin is slice 7, and the refusal message says so.
+
+### Budgets and prices
+
+Request budgets and usage are per remote. A vault's money limit covers the sum. Price policies by provider work already.
+A provider without a price blocks only its own remote. A relay between buckets is charged to both: download on one,
+upload on the other.
+
+### The rest
+
+| Area | With several remotes |
+| --- | --- |
+| S3 gateway on the vault | Works. Writes land locally; reads use the read order |
+| Read-only or no-access gate | Per remote. With two remotes the command must name one or say `--all` |
+| Linked servers | The core runs all remotes; the linked server never touches a bucket. No change |
+| Opaque copies on another server | Already refused for `cache` vaults (`mirror/opaque/Offer.cpp:159`) |
+| Bucket protection | Per bucket already |
+
+### What v1 refuses, plainly
+
+1. Transparent and `path_v0` vaults, and layout migration, with more than one remote.
+2. `mirror` with any policy but `keep_local`. `keep_remote` deletes local files a bucket lacks, and the others never
+   upload them, so a new bucket would not fill (`sync/model/RemotePolicy.cpp:240-270`).
+3. Vaults shared by several servers through one bucket (`vh vault join`).
+4. Bucket events. Passes run on their interval.
+5. Provider-versioning recovery and the local version backlog. Local snapshots keep working.
+6. Vaulthalla-managed storage as one of several remotes.
+7. A second remote on the same bucket, or on a bucket that is not empty.
+8. Deleting the vault **with** its buckets. Deleting the vault and leaving the buckets works. Emptying named buckets
+   comes with slice 3.
+9. Changing the bucket or key through the old single fields (`remote_required`).
+
+Each is refused both ways: adding a remote to such a vault, and turning the feature on for a vault with two.
+
+## 4. AWS tiers beside B2
+
+A tier belongs to a directory **on one remote**. `vh fs tier set` without `--remote` applies when exactly one remote's
+provider has tiers. B2 has none, so today's commands keep working on an AWS + B2 vault. No tier is ever set by default.
+
+One rule covers the table. **A file counts as archived only when it is not on disk, no remote has or should have a
+readable current copy, and at least one has an archived copy.**
+
+| Where | A readable copy exists (B2) | No readable copy anywhere |
+| --- | --- | --- |
+| Console, share links | Works; read from B2 | `409 content_archived`. A folder download is refused if any file in it is in this case |
+| Direct download links | Works | The "archived" page |
+| `vh fs get` | Works | Fails and names the storage class and the remote |
+| Mounted vault | Opens after the fetch from B2 | `ENODATA` |
+| S3 gateway | `200` | `403 InvalidObjectState` |
+| AI agents | Works | Content unavailable, without the class |
+| Sync | The AWS pass needs no download. Uploads and deletes as usual | Skipped and counted. A new remote's fill counts it as waiting |
+| Sync conflicts | None arise in v1 | None arise in v1 |
+| Key rotation | Rotates through B2; the AWS copy is then rewritten | Keeps the old key until restored |
+| Snapshots, copies to another server | Fetched from B2 and included | Skipped and reported |
+| Moving off the bucket | Removing AWS: allowed, B2 holds everything. Removing B2: named confirmation, since only archived copies remain. Detach of the last remote fetches everything | Stops at the first archived file |
+
+If B2 should have the file but is down, column two becomes "temporarily unavailable" (`503`, `EIO`), not "archived".
+
+Further rules:
+
+- `vh fs restore` acts on the remote that holds the archived copy. If a readable copy exists, it says so and asks for no
+  restore unless `--remote` is given.
+- A restored copy is readable only until its restore expires. It serves reads, and never counts as the readable copy
+  that allows freeing disk.
+- `vh fs tier apply` rewrites on one remote, keeps its 1,000-object limit (`ops/FsTier.hpp`) and shows the cost first.
+- A repair or rewrite of an object uses the tier its directory asks for on that remote.
+- Vaulthalla's own objects (manifests, envelopes) never take a storage class (`storage/s3/policy.cpp:71-81`). Unchanged.
+
+## 5. Keep on disk, and freeing disk
+
+Today `cache` never frees a file: once fetched or written, a live file stays. A 1 TB archive therefore does not fit on a
+1 TB disk. Two features are needed together: freeing space, and pins that say what must stay. Pins are useless without
+the first.
+
+This is about the **server's** disk. Finder's "Keep Downloaded" is about the Mac's. Both appear in Desktop, so labels
+must say "Keep on server".
+
+### Pins
+
+- `local_pin (entry_id primary key references fs_entry on delete cascade, keep boolean)`. A file or directory. The
+  nearest setting wins, so one folder inside a kept folder can be let go. It follows renames, like tiers.
+- Setting a pin fetches what is missing, after an estimate and a disk-space check. If it does not fit, it is refused
+  with the numbers. Archived-only files are listed, never restored automatically.
+- Pins apply only to `cache`. Under `sync` everything is on disk; the command says so.
+- Pins beat the size limit. If they exceed it, the limit is reported as not met and nothing pinned is freed.
+
+### Freeing space
+
+- Off by default. The operator sets a limit per vault (`local_limit_bytes`), or frees a path by hand (`vh fs free`).
+- Over the limit, the least recently used files go first. There is no per-file use record today
+  (`cache_index.last_accessed` is for previews), so `file_local_use (file_id, last_used_at)` is added, written at most
+  once an hour per file.
+- Fetching a file that would exceed the limit first frees others. If nothing may be freed and the disk has room, the
+  fetch goes ahead and the limit is reported. If the disk is full, it fails with a clear error.
+
+### When a local copy may go
+
+All must hold, checked again under `Filesystem::contentWriteMutex` (`core/include/fs/Filesystem.hpp:186`) just before
+the unlink:
+
+1. Strategy `cache`; not a linked server's copy; the file is not pinned.
+2. **Every** remote holds the current generation and has published a manifest naming it. A remote still `filling` or
+   `paused` counts as not holding it.
+3. **At least one of them is readable now**, not archived and not temporarily restored.
+4. A fresh HEAD on every remote (by version id on B2) gives the size and ETag computed from the bytes on disk. This
+   also proves files uploaded before this feature. Where an ETag is not an MD5, that copy must have been read back and
+   checked once; if it is archived and cannot be, the file stays.
+5. The bytes on disk still match the row's hash. A damaged local file is repaired, not freed.
+6. Not open, and no pending upload, rotation, conflict, version backlog, or remote being added or removed.
+
+The unlink is the last step and touches nothing in the database that a crash could leave wrong. If a snapshot hard-links
+the file, freeing it gains no space; the report says so and the file is skipped.
+
+**Archive-only copies.** With AWS alone in Deep Archive, rule 3 fails and the file stays on disk, however full it is.
+`vh fs free --archived-ok --confirm <vault>` overrides rule 3 for one path. It names the restore wait and cost first.
+No automatic process ever uses it.
+
+### Limits to state openly
+
+- Opening a freed 23 GB file fetches all of it before the first byte, since the whole object is authenticated. Reading
+  part of a remote file is a separate feature.
+- Anything that reads every file on the mount (a backup tool, a virus scanner, `grep -r`) fetches everything. The price
+  check is the brake. Background previews already avoid fetching whole videos for a poster
+  (`preview/render/Service.cpp:111`); the general preview queue (`preview/derive/Queue.cpp:254`) must learn to skip
+  freed files, or a preview rebuild refills the disk.
+
+### Surfaces
+
+- CLI: `vh fs keep set|clear|show <vault> <path>`, `vh fs free <vault> <path> [--yes]` (a dry run without `--yes`),
+  `vh vault update <vault> --local-limit 700G|off`.
+- Console and Desktop: per item, "On server" or "In buckets only", a state per bucket, and "Keep on server" and "Free
+  server space". Per vault: a disk-use bar with kept, freeable and not freeable (with the reason).
+- Permission: pins, freeing and limits need what changing a tier needs (vault Edit). A fetch also needs sync Trigger.
+  All audited.
+
+## 6. CLI and wire contract (additive)
+
+Existing fields and commands stay. `Vault.api_key_id`, `bucket` and `storage_tier` carry the remote that was there first,
+documented as "see `remotes`". New fields are optional.
+
+| Kind | Added |
+| --- | --- |
+| `Vault` | `remotes[]`: id, name, api_key_id, provider, bucket, storage_tier, publish, state, read_rank, access, last pass, pending files and bytes, last error. `local_limit_bytes`, `local_bytes` |
+| File entry | `on_disk`, `kept`, `remotes[]` with id, state (`current`, `behind`, `pending`, `missing`), `verified`, `archive` |
+| ws commands | `vault.remote.add`, `.remove`, `.list`, `.set`; `fs.keep.set`, `.clear`, `.show`; `fs.free` |
+| Optional `remote_id` | `storage.vault.sync`, `vault.remote.status`, `.access`, `.abort`; tier and restore commands |
+| New codes | `remote_required`, `remote_not_found`, `several_remotes_unsupported`, `only_copy`, `not_releasable` (with reasons) |
+| Step-up | `vault.remote.add` and `.remove` as `attach` and `detach` have today (`ws/stepup.cpp:29-31`) |
+
+```
+vh vault remote add <vault> --api-key b2-main --bucket family-b2 --name b2
+vh vault remote list <vault>
+vh vault remote set <vault> b2 --read-rank 1 | --pause | --resume | --tier <tier>
+vh vault remote remove <vault> b2 [--fetch-first] --confirm <vault>
+vh vault sync <vault> [--remote b2]
+vh fs tier set <vault> <path> <tier> [--remote aws]
+```
+
+`--remote` takes a name, id or bucket and is never needed with one remote. An old client that changes the bucket of a
+vault with two remotes gets `remote_required`, not a guess.
+
+## 7. Slices
+
+File counts are estimates from section 1, tests not included.
+
+| # | Slice | Result | Files |
+| --- | --- | --- | --- |
+| 1a (done) | Migration 203 and queries take a remote. One remote enforced | No visible change | ~45 |
+| 1b | `storage::Remote`; accessors removed; pass per remote; exclusive vault lease | No visible change | ~60 |
+| **2** | **`remote add`, `list`, `set`; fill and relay; read order; the rule in section 4; trash, access, budgets and tiers per remote; upload proof; every v1 refusal** | **A working AWS + B2 vault from the CLI** | ~45 |
+| 3 | `remote remove`; recovery drill from each bucket; deleting a vault with named buckets | Can be undone | ~20 |
+| 4 | Rotation through disk and across remotes | Until then, rotation is refused with two remotes | ~12 |
+| 5 | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
+| 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
+| 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions, transparent vaults | | each separate |
+
+**The smallest first slice that gives a working AWS + B2 vault is 1a + 1b + 2.** 1a and 1b ship on their own, so a
+regression there has one cause. There is no honest shortcut: a second bucket sharing today's index rows would overwrite
+the first bucket's record of what it holds. Two separate vaults with the same files avoid the work, but have different
+keys and uids, double the disk use and cannot stand in for each other.
+
+Contract fields land with the slice that fills them, so slice 6 is screens only. A small Desktop
+"add a second bucket" sheet can move into slice 2 if the feature should be usable from there first. Slices 3 and 4 should ship with 2 or
+right after: a vault that cannot rotate its key is acceptable only briefly.
+
+## 8. Tests
+
+Injected clocks, in-process fakes, no real waits or child processes. Two fake buckets: one AWS-like (conditional PUT,
+archive classes), one B2-like (version log, `501` on conditional PUT).
+
+**Slice 1**
+- Migration on a database with one-bucket vaults in every state: mid-attach, pending manifest publish, trash waiting,
+  soft-deleted vault. Row counts equal; the next publish continues the same epoch.
+- With one remote, the recorded request sequence of a pass is identical before and after.
+- Deleting an API key used by any remote is refused.
+
+**Slice 2**
+- Same sealed bytes in both buckets. Each chain alone rebuilds the tree.
+- One bucket fails at each step: the other finishes, and the first catches up.
+- Object missing in A: repaired from disk; repaired from B when not on disk; never deletes the file.
+- Reads: rank, fallback, skipping an older generation, archived never requested, down is not archived.
+- Every row of the section 4 table, both columns.
+- Trash: one bucket down, then back. No restore after the first bucket deleted.
+- A B2 upload does not mark an AWS version replaced.
+- Every refusal, in both directions.
+
+**Slices 3 to 5**
+- Remove refused with an only copy; the bucket is untouched afterwards (zero requests that write).
+- Rotation interrupted at each existing step (`rotation::Step`) with two remotes; memory stays bounded.
+- Freeing: one test per rule in section 5 that breaks only that rule and proves the file stays. A write racing the
+  unlink. A crash before and after it. Oldest first with an injected clock. Pins win.
+
+**Opt-in live tests, one per real boundary**, buckets named `vh-test-*` and always deleted:
+1. AWS and B2 together: add, upload small files and one multipart file, delete the local copy, read from B2, recover
+   from each bucket into an empty database.
+2. AWS with a small object in Deep Archive beside B2: read is served by B2, and no restore is requested. (Deep Archive
+   bills at least 180 days even after deletion; a few bytes, but not zero.)
+3. Whether each provider's ETag for single and multipart uploads equals the computed one, encryption settings included
+   **(unchecked for B2 and R2 multipart)**.
+
+Before release: the 1a migration on a copy of a real server's database, on the dev machine.
+
+## 9. Open decisions
+
+**1. May a folder be left out of one of the buckets?**
+This would change the 2026-11-25 decision that every remote is complete. It saves the second copy's cost for chosen
+folders. The price: that bucket alone no longer recovers everything, and recovery from it lists what is missing.
+*Recommendation:* yes, as a later addition (slice 7), set per folder and shown clearly.
+*By default:* every bucket gets everything.
+
+**2. May a file leave the server's disk when its only bucket copy is archived?**
+Reading it again then means a restore of hours to days, and a fee.
+*Recommendation:* only by explicit command for a named path, never automatically.
+*By default:* it stays on disk. With AWS Deep Archive and no B2 copy, the disk is not relieved.
+
+**3. Should the server free disk space by itself?**
+*Recommendation:* only after the operator sets a size limit for that vault. The least recently used files that are safely in all
+buckets go first, and pinned files never go.
+*By default:* off, as today.
+
+Not decided here, because they are the operator's: which tier, which folders, which buckets, and when to upload. Nothing in this
+design sets or suggests them. The estimate shows costs before each step. One fact that may matter for timing: adding
+the second bucket while the files are still on disk costs only the upload; adding it later means downloading from the
+first bucket, and restoring whatever is archived there.
+
+## Main risks
+
+1. **Migration 203** changes keys in 14 tables under live vaults. Mitigation: one transaction, count checks, no feature
+   attached, rehearsal on a real copy.
+2. **A path that still thinks "the bucket"** after slice 1. Mitigation: no default accessor, so it does not compile, and
+   the 13 places in group C each have a test.
+3. **Freeing a file that is not safely stored.** The only step here that removes data. Mitigation: the six rules, the
+   fresh HEAD, off by default, and last in order of the backend slices.
+4. **Costs from automation**: relay egress, rotation rewriting Deep Archive, programs that read the whole mount.
+   Mitigation: estimates first, existing price checks, no automatic restores.
+5. **B2 allows one writer only** (no conditional writes). Two servers on one vault's B2 bucket could fork its chain. v1
+   refuses shared vaults, and a fork stops only that remote.

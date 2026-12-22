@@ -157,7 +157,7 @@ CloudEngine::CloudEngine(const std::shared_ptr<vh::vault::model::S3Vault>& vault
       key_(runtime::Deps::get().apiKeyManager->getAPIKey(vault->api_key_id)),
       s3Provider_(std::make_shared<s3::Controller>(key_, vault->bucket)) {
     resolveS3ProviderConfiguration();
-    s3Provider_->setUsageVault(vault->id);   // feeds the vault's local usage ledger (recovery cost estimates)
+    s3Provider_->setUsageRemote(remote());   // feeds the local usage ledger (recovery cost estimates)
     applyLayoutPolicy();
     remote_access::refresh(vault->id);       // the access gate as the database says (storage/RemoteAccess.hpp)
 }
@@ -167,7 +167,7 @@ CloudEngine::CloudEngine(const std::shared_ptr<vh::vault::model::S3Vault>& vault
       key_(runtime::Deps::get().apiKeyManager->getAPIKey(vault->api_key_id)),
       s3Provider_(std::move(s3Provider)) {
     resolveS3ProviderConfiguration();
-    if (s3Provider_ && vault) s3Provider_->setUsageVault(vault->id);
+    if (s3Provider_ && vault) s3Provider_->setUsageRemote(remote());
     applyLayoutPolicy();
     if (vault) remote_access::refresh(vault->id);
 }
@@ -534,6 +534,8 @@ CloudEngine::getGroupedFilesFromS3(const fs::path& prefix) const {
     return groupEntriesByPath(std::move(files));
 }
 
+vh::vault::model::RemoteRef CloudEngine::remote() const { return s3Vault()->remote(); }
+
 bool CloudEngine::usesManifestV2() const { return opaqueLayout(); }
 
 bool CloudEngine::bucketKeepsVersions() const {
@@ -544,13 +546,13 @@ bool CloudEngine::bucketKeepsVersions() const {
 bool CloudEngine::manifestNamesOtherWriters() const {
     if (!usesManifestV2()) return false;
     const auto self = db::query::device::Devices::nodeId();
-    for (const auto& w : db::query::sync::Manifest::state(vault->id).writers)
+    for (const auto& w : db::query::sync::Manifest::state(remote()).writers)
         if (w != self) return true;
     return false;
 }
 
 vl::vaultfmt::manifest::WriteCapability CloudEngine::writeCapability() const {
-    const auto resolved = bucket_capability::resolve(vault->id, *s3Provider_);
+    const auto resolved = bucket_capability::resolve(remote(), *s3Provider_);
     if (resolved.changed)
         throw SyncStalled("the bucket refused a conditional write although its probe found support "
                           "(bucket_capability_changed): check the vault's endpoint, then run vh vault storage probe " +
@@ -564,7 +566,7 @@ std::shared_ptr<vh::sync::vault_manifest::Service> CloudEngine::manifestV2() con
     if (!manifestV2_ || manifestV2Mode_ != mode) {
         if (!vault->uid) throw std::runtime_error("an opaque_v1 vault without a uid can't publish its manifest");
         manifestV2_ = std::make_shared<vh::sync::vault_manifest::Service>(
-            vault->id, *vault->uid, std::make_shared<vh::storage::s3::ManifestStore>(s3Provider_, mode), encryptionManager);
+            remote(), *vault->uid, std::make_shared<vh::storage::s3::ManifestStore>(s3Provider_, mode), encryptionManager);
         manifestV2Mode_ = mode;
     }
     return manifestV2_;
@@ -590,7 +592,7 @@ void CloudEngine::publishManifestV2(const bool onlyIfChanged) const {
         }
         throw SyncStalled("manifest_publish_unsupported: " + bucket_capability::unpublishableReason(mode));
     } catch (const vl::vaultfmt::manifest::ConditionsUnsupported& e) {
-        throw SyncStalled(bucket_capability::noteChanged(vault->id, e.what()));
+        throw SyncStalled(bucket_capability::noteChanged(remote(), e.what()));
     } catch (const vl::vaultfmt::manifest::ApplyIncomplete& e) {
         throw SyncStalled(e.what());
     } catch (const vl::vaultfmt::manifest::WriterFloorRefused& e) {
@@ -636,10 +638,10 @@ bool CloudEngine::refreshRemoteIndexFromManifestIfChanged() const {
     }
 
     const auto remoteEtag = header_value(*head, "ETag");
-    const auto localEtag = db::query::sync::RemoteObjectIndex::getManifestETag(vault->id, manifestKey);
+    const auto localEtag = db::query::sync::RemoteObjectIndex::getManifestETag(remote(), manifestKey);
     if (remoteEtag && localEtag && *remoteEtag == *localEtag &&
-        db::query::sync::RemoteObjectIndex::countForVault(vault->id) > 0) {
-        db::query::sync::RemoteObjectIndex::upsertManifestETag(vault->id, manifestKey, remoteEtag);
+        db::query::sync::RemoteObjectIndex::count(remote()) > 0) {
+        db::query::sync::RemoteObjectIndex::upsertManifestETag(remote(), manifestKey, remoteEtag);
         return true;
     }
 
@@ -648,10 +650,10 @@ bool CloudEngine::refreshRemoteIndexFromManifestIfChanged() const {
     const std::string manifest(buffer.begin(), buffer.end());
     const auto metadata = remote_manifest::inspectIndexV1Metadata(manifest, vault->id);
     const auto files = remote_manifest::parseIndexV1(manifest, vault->id);
-    db::query::sync::RemoteObjectIndex::replaceFromManifest(vault->id, files);
+    db::query::sync::RemoteObjectIndex::replaceFromManifest(remote(), files);
     remoteIndexPublishPending_ = false;   // the index is the manifest's again
     db::query::sync::RemoteObjectIndex::upsertManifestState(
-        vault->id,
+        remote(),
         manifestKey,
         remoteEtag,
         metadata.generated_at == 0 ? std::optional<std::time_t>{} : std::make_optional(metadata.generated_at),
@@ -666,7 +668,7 @@ void CloudEngine::publishRemoteIndexManifest(const std::optional<std::string>& e
         publishManifestV2();
         return;
     }
-    const auto files = db::query::sync::RemoteObjectIndex::listFilesForVault(vault->id);
+    const auto files = db::query::sync::RemoteObjectIndex::listFiles(remote());
     const auto manifest = remote_manifest::buildIndexV1(vault->id, files);
     const auto metadata = remote_manifest::inspectIndexV1Metadata(manifest, vault->id);
     const std::vector<uint8_t> payload(manifest.begin(), manifest.end());
@@ -690,14 +692,14 @@ void CloudEngine::publishRemoteIndexManifest(const std::optional<std::string>& e
             ifMatch,
             ifNoneMatch);
     } catch (const s3::PreconditionsUnsupported& e) {
-        throw SyncStalled(bucket_capability::noteChanged(vault->id, e.what()));
+        throw SyncStalled(bucket_capability::noteChanged(remote(), e.what()));
     }
 
     remoteIndexPublishPending_ = false;   // the manifest now carries the whole index
 
     const auto head = s3Provider_->getHeadObject(remote_manifest::INDEX_V1_KEY);
     db::query::sync::RemoteObjectIndex::upsertManifestState(
-        vault->id,
+        remote(),
         remote_manifest::INDEX_V1_KEY,
         head ? header_value(*head, "ETag") : std::nullopt,
         metadata.generated_at == 0 ? std::optional<std::time_t>{} : std::make_optional(metadata.generated_at),
@@ -712,7 +714,7 @@ void CloudEngine::publishRemoteIndexManifestWithRetry() const {
     }
     std::string lastConflict;
     auto expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
-        vault->id,
+        remote(),
         remote_manifest::INDEX_V1_KEY);
 
     for (int attempt = 1; attempt <= REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS; ++attempt) {
@@ -730,7 +732,7 @@ void CloudEngine::publishRemoteIndexManifestWithRetry() const {
             const auto head = s3Provider_->getHeadObject(remote_manifest::INDEX_V1_KEY);
             expectedETag = head ? header_value(*head, "ETag") : std::nullopt;
             db::query::sync::RemoteObjectIndex::upsertManifestETag(
-                vault->id,
+                remote(),
                 remote_manifest::INDEX_V1_KEY,
                 expectedETag);
         }
@@ -794,7 +796,7 @@ void CloudEngine::recordOwnUpload(const std::shared_ptr<File>& f) const {
         indexed->encrypted_with_key_version = 0;
     }
     indexed->remote_storage_class = writeStorageClass(f->path);
-    db::query::sync::RemoteObjectIndex::upsertFile(vault->id, indexed);
+    db::query::sync::RemoteObjectIndex::upsertFile(remote(), indexed);
 }
 
 void CloudEngine::applyRemoteIndexMutation(const std::vector<Action>& plan) const {
@@ -812,7 +814,7 @@ void CloudEngine::applyRemoteIndexMutation(const std::vector<Action>& plan) cons
             case ActionType::DeleteRemote:
                 if (action.remote) {
                     db::query::sync::RemoteObjectIndex::deleteKey(
-                        vault->id, opaqueLayout() && action.remote->object_uid
+                        remote(), opaqueLayout() && action.remote->object_uid
                                        ? std::filesystem::path(vl::vaultfmt::keys::contentKey(*action.remote->object_uid))
                                        : action.remote->path);
                     mutated = true;
@@ -846,12 +848,12 @@ void CloudEngine::applyRemoteIndexMutation(const std::vector<Action>& plan) cons
 
     std::string lastConflict;
     auto expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
-        vault->id,
+        remote(),
         remote_manifest::INDEX_V1_KEY);
     if (!expectedETag) {
         (void)refreshRemoteIndexFromManifestIfChanged();
         expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
-            vault->id,
+            remote(),
             remote_manifest::INDEX_V1_KEY);
     }
 
@@ -866,7 +868,7 @@ void CloudEngine::applyRemoteIndexMutation(const std::vector<Action>& plan) cons
                 REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS);
             (void)refreshRemoteIndexFromManifestIfChanged();
             expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
-                vault->id,
+                remote(),
                 remote_manifest::INDEX_V1_KEY);
             replayMutation();
         }
@@ -910,24 +912,24 @@ std::optional<ContentArchived> CloudEngine::firstArchived(const std::vector<std:
     using Index = db::query::sync::RemoteObjectIndex;
     if (!vault) return std::nullopt;
 
-    std::vector<std::pair<std::string, const File*>> remote;   // by object key: held only in the bucket
+    std::vector<std::pair<std::string, const File*>> notHere;   // by object key: held only in the bucket
     for (const auto& file : files) {
         std::error_code ec;
         if (file && file->size_bytes > 0 && !fs::exists(file->backing_path, ec))
-            remote.emplace_back(objectKeyOf(*file), file.get());
+            notHere.emplace_back(objectKeyOf(*file), file.get());
     }
     // One query for many files, instead of one each.
     constexpr std::size_t kLookedUpOneByOne = 64;
     std::unordered_map<std::string, std::shared_ptr<File>> index;
-    const bool whole = remote.size() > kLookedUpOneByOne;
+    const bool whole = notHere.size() > kLookedUpOneByOne;
     if (whole)
-        for (auto& row : Index::listFilesForVault(vault->id))
+        for (auto& row : Index::listFiles(remote()))
             if (row) index.emplace(stripLeadingSlash(row->path).string(), row);
 
     const bool mayAsk = remote_access::allowsReads(remote_access::mode(vault->id));
-    for (const auto& [key, file] : remote) {
+    for (const auto& [key, file] : notHere) {
         const auto found = whole ? index.find(key) : index.end();
-        const auto row = whole ? (found == index.end() ? nullptr : found->second) : Index::getFile(vault->id, key);
+        const auto row = whole ? (found == index.end() ? nullptr : found->second) : Index::getFile(remote(), key);
         if (!row) continue;
         auto status = archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
         if (status.state == archive::State::Readable) continue;
@@ -950,7 +952,7 @@ void CloudEngine::noteArchiveState(const std::string& objectKey, const s3::archi
         std::erase_if(hydrateFailures_, [&](const auto& item) { return stripLeadingSlash(item.second.object_key) == key; });
     }
     try {
-        db::query::sync::RemoteObjectIndex::setRestoreStatus(vault->id, stripLeadingSlash(objectKey).string(),
+        db::query::sync::RemoteObjectIndex::setRestoreStatus(remote(), stripLeadingSlash(objectKey).string(),
                                                              s3::archive::indexValue(status));
     } catch (const std::exception& e) {
         // Only what the index says about it: the next request for the object asks the provider again.
@@ -1281,7 +1283,7 @@ CloudEngine::OwnWrite CloudEngine::noteOwnWrite(const fs::path& key, const bool 
                                                const std::optional<uint64_t> objectSize,
                                                const std::shared_ptr<File>& file) const {
     if (!vault) return OwnWrite{};
-    auto write = recovery::hooks::UpstreamWrite{.vault_id = vault->id, .key = key.string(), .is_delete = isDelete,
+    auto write = recovery::hooks::UpstreamWrite{.remote = remote(), .key = key.string(), .is_delete = isDelete,
                                                 .object_size = isDelete ? std::nullopt : objectSize,
                                                 .etag = std::nullopt, .version_id = std::nullopt,
                                                 .file = isDelete ? nullptr : file};
@@ -1378,7 +1380,7 @@ std::shared_ptr<const CloudEngine::DirectoryTiers> CloudEngine::directoryTiers()
     auto loaded = std::make_shared<DirectoryTiers>();
     loaded->epoch = epoch;
     if (vault && s3Profile_ && db::Transactions::dbPool_ && !s3Profile_->storageTiers().empty())
-        for (const auto& row : Setting::list(vault->id)) {
+        for (const auto& row : Setting::list(remote())) {
             auto resolution = s3Profile_->normalizeStorageTier(row.tier_id);
             loaded->entries.push_back({.directory = row.path.string(), .tier = std::move(resolution.resolved),
                                        .error = std::move(resolution.error)});
@@ -1443,7 +1445,7 @@ s3::S3RequestMetrics CloudEngine::s3RequestMetrics() const {
 
 void CloudEngine::setS3ControllerForTesting(std::shared_ptr<s3::Controller> s3Provider) {
     s3Provider_ = std::move(s3Provider);
-    if (s3Provider_ && vault) s3Provider_->setUsageVault(vault->id);
+    if (s3Provider_ && vault) s3Provider_->setUsageRemote(remote());
     applyLayoutPolicy();
     std::scoped_lock lock(manifestV2Mutex_);
     manifestV2_.reset();   // its store wraps the previous controller
