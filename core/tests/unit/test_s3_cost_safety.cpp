@@ -4376,9 +4376,14 @@ TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {
 // Once a restore was requested the provider is asked, once per pass: an object that isn't back yet stays remote, a
 // restored one is downloaded like any other.
 TEST(S3CostSafetyTest, PlannerDownloadsAnArchivedObjectOnceItsRestoreHasFinished) {
+    // A planned download is checked against the vault's free space, so the engine needs real roots.
+    ScopedPathRoots paths(vh::test::uniqueTempRoot("vh_planner_restored"));
     for (const bool finished : {false, true}) {
         SCOPED_TRACE(finished);
         auto engine = makePlanningEngine();
+        engine->paths = std::make_shared<vh::fs::model::Path>("planner-restored", "planner-restored");
+        std::filesystem::create_directories(engine->paths->backingVaultRoot);
+        std::filesystem::create_directories(engine->paths->cacheRoot);
         auto fake = std::make_shared<CountingS3Controller>();
         fake->head_response = std::unordered_map<std::string, std::string>{
             {"x-amz-storage-class", "DEEP_ARCHIVE"},
