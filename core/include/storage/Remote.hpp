@@ -1,0 +1,283 @@
+#pragma once
+
+#include "fs/Fwd.hpp"
+#include "recovery/Hooks.hpp"
+#include "storage/Fwd.hpp"
+#include "storage/RemoteAccess.hpp"
+#include "storage/s3/Archive.hpp"
+#include "storage/s3/Capability.hpp"
+#include "storage/s3/provider/Provider.hpp"
+#include "sync/Fwd.hpp"
+#include "sync/model/Action.hpp"
+#include "vault/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace vh::storage {
+
+namespace s3 {
+    struct RequestOptions;
+    struct S3RequestBudget;
+    struct S3RequestMetrics;
+    struct ObjectVersionPage;
+    struct ObjectVersionHead;
+    struct GetObjectResult;
+}
+
+// One bucket of an S3 vault and everything that belongs to it (design/storage/several-buckets.md §2): its API key and
+// controller, provider profile, storage tier and the directories' tiers, write capability, access gate, object index,
+// manifest chain and request budget. CloudEngine owns its remotes and keeps what belongs to the vault: keys, layout, local
+// files, and what needs both (upload, download, hydrate), which takes the remote it works with. A Remote lives as long as
+// its engine.
+class Remote {
+public:
+    // `position` is the remote's place in the vault's list (S3Vault::remotes). `controller` null: one is made from the
+    // remote's API key.
+    Remote(const CloudEngine& engine, std::size_t position, std::shared_ptr<s3::Controller> controller);
+    // Without a key, provider or controller: the test seams below set them.
+    Remote(const CloudEngine& engine, std::size_t position);
+    ~Remote();
+    Remote(const Remote&) = delete;
+    Remote& operator=(const Remote&) = delete;
+
+    [[nodiscard]] vault::model::RemoteRef ref() const;
+    // Its key, bucket and tier as the vault's model has them.
+    [[nodiscard]] const vault::model::VaultRemote& row() const;
+
+    // Every request to the bucket goes through it (metered, budgeted and protection-locked).
+    [[nodiscard]] const std::shared_ptr<s3::Controller>& controller() const { return controller_; }
+    [[nodiscard]] const std::shared_ptr<vault::model::APIKey>& apiKey() const { return key_; }
+    [[nodiscard]] const s3::provider::ProfilePtr& providerProfile() const { return profile_; }
+
+    // ---- access gate (storage/RemoteAccess.hpp) ----------------------------------------------------------------------
+    [[nodiscard]] remote_access::State access() const;
+    [[nodiscard]] bool allowsReads() const;
+    [[nodiscard]] bool allowsWrites() const;
+    void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
+
+    // ---- request budget ----------------------------------------------------------------------------------------------
+    void configureS3RequestBudget(const s3::S3RequestBudget& budget) const;
+    void clearS3RequestBudget() const;
+    void resetS3RequestMetrics() const;
+    [[nodiscard]] s3::S3RequestMetrics s3RequestMetrics() const;
+
+    // ---- capability --------------------------------------------------------------------------------------------------
+    // The bucket's write capability (storage/BucketCapability.hpp): the stored probe verdict, probed on first use
+    // for a vault from before migration 136. Throws sync::model::SyncStalled when the bucket was probed as
+    // conditional and has refused a condition since (it stays stalled until `vh vault storage probe`).
+    [[nodiscard]] vl::vaultfmt::manifest::WriteCapability writeCapability() const;
+    // The bucket keeps the versions an overwrite replaces: the vault's file recovery is provider_versioning (its
+    // versioning was checked when that was set) or it publishes on the version log (spec 06).
+    [[nodiscard]] bool keepsVersions() const;
+
+    // ---- storage tiers -----------------------------------------------------------------------------------------------
+    // The remote's own tier. What a write uses is contentTierFor(path); the tiers it may be besides this one are
+    // directoryTierChoices().
+    [[nodiscard]] const std::optional<s3::provider::StorageTier>& storageTier() const { return storageTier_; }
+    // The storage tier new content at vaultPath is written with, and whose setting it is: the nearest directory at or
+    // above vaultPath that has one (migration 202), else the remote's (nullopt tier: the provider's default). The one
+    // place that decides it: every content write asks here, by the file's path in the vault. The directories'
+    // settings are cached until db::query::fs::DirectoryTier::epoch() moves. Throws std::runtime_error when the
+    // directory's tier is one the provider doesn't offer (nothing is written in another tier instead).
+    struct ContentTier {
+        std::optional<s3::provider::StorageTier> tier;
+        std::optional<std::filesystem::path> directory;   // nullopt: the remote's setting
+    };
+    [[nodiscard]] ContentTier contentTierAt(const std::filesystem::path& vaultPath) const;
+    [[nodiscard]] std::optional<s3::provider::StorageTier> contentTierFor(const std::filesystem::path& vaultPath) const;
+    // The distinct tiers of the vault's directories other than the remote's own.
+    [[nodiscard]] std::vector<s3::provider::StorageTier> directoryTierChoices() const;
+    // Its storage class, as the provider names it: what the index records for a write at vaultPath.
+    [[nodiscard]] std::optional<std::string> writeStorageClass(const std::filesystem::path& vaultPath) const;
+    // What a write of objectKey, the content of the file at vaultPath, sends for the provider: the storage class of
+    // contentTierFor(vaultPath). Nothing on the vault's own objects (.vaulthalla/..., no vaultPath), which must stay
+    // readable at once whatever the tier.
+    [[nodiscard]] s3::RequestOptions requestOptionsFor(s3::provider::RequestOperation operation,
+                                                       const std::string& objectKey,
+                                                       const std::filesystem::path& vaultPath) const;
+
+    // ---- objects -----------------------------------------------------------------------------------------------------
+    // What one HEAD says about a remote object.
+    struct ObjectHead {
+        std::string etag;
+        std::optional<uint64_t> content_length;
+        bool encrypted{};
+        std::string iv_b64;           // empty when the object carries none (or is plaintext)
+        unsigned int key_version{};
+        bool requires_restore{};      // archive tier without a completed restore (archive.blocksRead())
+        std::optional<std::string> content_hash;  // Vaulthalla's content-hash metadata, when present
+        s3::archive::Status archive{};
+    };
+    // One metered HEAD by object key (a leading '/' ignored); nullopt when the object does not exist. Under opaque_v1
+    // an o/<uid> object always counts as sealed (it carries no metadata; its header names the generation).
+    [[nodiscard]] std::optional<ObjectHead> headObjectKey(const std::string& key) const;
+    // The same, but nullopt only for a confirmed absence (404): a refused or failed HEAD throws, so an outage can
+    // never read as a deletion.
+    [[nodiscard]] std::optional<ObjectHead> headObjectKeyStrict(const std::string& key) const;
+
+    [[nodiscard]] std::string getRemoteContentHash(const std::filesystem::path& rel_path) const;
+
+    [[nodiscard]] std::unordered_map<std::u8string, std::shared_ptr<vh::fs::model::File>> getGroupedFilesFromS3(
+        const std::filesystem::path& prefix = {}) const;
+
+    // opaque_v1: one full listing of the bucket (no prefix: no name in the query), classified (spec 01 §4.4).
+    // objects: the o/<uid> content objects as remote rows (path "/o/<uid>", object_uid set, sealed size, ETag,
+    // storage class); foreign: every key that is neither content nor .vaulthalla/ metadata.
+    struct OpaqueListing {
+        std::vector<std::shared_ptr<vh::fs::model::File>> objects;
+        std::vector<std::string> foreign;
+    };
+    [[nodiscard]] OpaqueListing listOpaqueBucket() const;
+
+    // File recovery: provider object versions (CloudEngineRestore.cpp; .claude/context/recovery.md). Metered like
+    // every other request (budget, protection guard, every usage capture on the thread). The orchestration (pass
+    // lease, CAS, reconciliation) lives in recovery::provider.
+    //
+    // One ListObjectVersions page under prefix (metadata only, never a body).
+    [[nodiscard]] s3::ObjectVersionPage listObjectVersionsPage(const std::string& prefix, const std::string& keyMarker,
+                                                               const std::string& versionIdMarker,
+                                                               unsigned int maxKeys) const;
+    // HEAD ?versionId=: nullopt only for 404; a delete marker answers delete_marker=true; outages throw.
+    [[nodiscard]] std::optional<s3::ObjectVersionHead> headObjectVersion(const std::string& key,
+                                                                         const std::string& versionId) const;
+    // One streamed GET of key@versionId (If-Match ifMatch, aborted past maxBytes) into sink.
+    s3::GetObjectResult streamObjectVersion(const std::string& key, const std::string& versionId,
+                                            const std::optional<std::string>& ifMatch, std::optional<uint64_t> maxBytes,
+                                            const std::function<void(std::span<const uint8_t>)>& sink) const;
+
+    // One PUT/DELETE of Vaulthalla's own in flight. Event-driven sync (#96): while the vault has an active event
+    // subscription, a write intent is recorded before the request so the notification it causes is recognised as ours
+    // (best effort: a failure only costs a redundant transfer later). done() after the request succeeded: the intent
+    // lives on and recovery learns of the write (recovery::hooks::afterUpstreamWrite). Destroyed without it (the request
+    // threw), the intent is removed so it can never claim someone else's event.
+    class OwnWrite {
+    public:
+        OwnWrite() = default;
+        OwnWrite(std::optional<int64_t> id, std::optional<recovery::hooks::UpstreamWrite> write)
+            : id_(id), write_(std::move(write)) {}
+        OwnWrite(OwnWrite&& other) noexcept
+            : id_(std::exchange(other.id_, std::nullopt)), write_(std::exchange(other.write_, std::nullopt)) {}
+        OwnWrite& operator=(OwnWrite&&) = delete;
+        OwnWrite(const OwnWrite&) = delete;
+        ~OwnWrite();
+        void done();
+    private:
+        std::optional<int64_t> id_;
+        std::optional<recovery::hooks::UpstreamWrite> write_;
+    };
+    [[nodiscard]] OwnWrite noteOwnWrite(const std::filesystem::path& key, bool isDelete,
+                                        std::optional<uint64_t> objectSize,
+                                        const std::shared_ptr<vh::fs::model::File>& file = nullptr) const;
+
+    // ---- index and manifest ------------------------------------------------------------------------------------------
+    // The recorded manifest root names a writer other than this server (remote_manifest_state.writers): a trash
+    // is then purged here without a remote DELETE (sync::Local::removeTrashedFiles).
+    [[nodiscard]] bool manifestNamesOtherWriters() const;
+    [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged() const;
+    void publishRemoteIndexManifest(const std::optional<std::string>& expectedETag = std::nullopt) const;
+    void publishRemoteIndexManifestWithRetry() const;
+    // The index was just rebuilt from a full LIST (Cloud::initBins): the pass's applyRemoteIndexMutation publishes
+    // it together with the plan's changes, so a pass publishes the manifest once (#248). Any successful publish
+    // or a reload from the manifest clears it.
+    void markRemoteIndexRebuilt() const;
+    [[nodiscard]] bool remoteIndexPublishPending() const;
+    // Recovery recipients (#370): an opaque_v1 vault's next pass republishes its manifest root (grants, envelopes).
+    void requestManifestPublish() const;
+    // Publishes a rebuilt index that applyRemoteIndexMutation did not (failed operations, an error after the
+    // LIST). No-op when nothing is pending; logs instead of throwing.
+    void publishPendingRemoteIndexManifest() const noexcept;
+    // Records the plan's uploads/remote deletes in the index and publishes the manifest when it changed. After a
+    // rebuild (markRemoteIndexRebuilt) the index is the bucket's truth: it publishes even without changes and a
+    // conflict refreshes the ETag (as the post-LIST publish did) instead of reloading the index from the manifest.
+    void applyRemoteIndexMutation(const std::vector<sync::model::Action>& plan) const;
+    // The index row of one object Vaulthalla just PUT for `f` (o/<uid> under opaque_v1, with the PUT's ETag and
+    // version id), without publishing: key rotation and salvage re-seal objects outside a sync plan, and the
+    // manifest's object reference must name the object the bucket now holds (#371).
+    void recordOwnUpload(const std::shared_ptr<vh::fs::model::File>& f) const;
+    // The vault's manifest v2 as the bucket holds it now, loaded with only the key material (no fallbacks to
+    // provider versions): the layout migration's bucket-only check before anything legacy is deleted.
+    [[nodiscard]] vl::vaultfmt::manifest::Content loadManifestFromBucket() const;
+
+    // The vault's layout decides the controller's request rules and the manifest's format: applied when the controller
+    // is set, and again by CloudEngine::adoptStorageLayout.
+    void applyLayout() const;
+
+    void setS3ControllerForTesting(std::shared_ptr<s3::Controller> controller);
+    void setS3ProviderProfileForTesting(s3::provider::ProfilePtr profile);
+
+private:
+    const CloudEngine& engine_;
+    const std::size_t position_;
+    std::shared_ptr<vault::model::APIKey> key_;
+    std::shared_ptr<s3::Controller> controller_;
+    s3::provider::ProfilePtr profile_;
+    std::optional<s3::provider::StorageTier> storageTier_;
+
+    struct DirectoryTiers {
+        struct Entry {
+            std::string directory;
+            std::optional<s3::provider::StorageTier> tier;
+            std::string error;   // without a tier: why the provider doesn't offer it
+        };
+        uint64_t epoch{};
+        std::vector<Entry> entries;   // deepest first
+    };
+    mutable std::mutex directoryTiersMutex_;
+    mutable std::shared_ptr<const DirectoryTiers> directoryTiers_;
+    [[nodiscard]] std::shared_ptr<const DirectoryTiers> directoryTiers() const;
+
+    // markRemoteIndexRebuilt: the index holds a full LIST the manifest doesn't have yet.
+    mutable std::atomic<bool> remoteIndexPublishPending_{false};
+    // opaque_v1 vaults: the encrypted manifest v2 (#368, spec 03) replaces index-v1.json. Created on first use, and
+    // again when the bucket's write capability changes (its store's mode() is fixed at construction).
+    mutable std::mutex manifestV2Mutex_;
+    mutable std::shared_ptr<sync::vault_manifest::Service> manifestV2_;
+    mutable vl::vaultfmt::manifest::WriteCapability manifestV2Mode_{vl::vaultfmt::manifest::WriteCapability::Unknown};
+    [[nodiscard]] bool usesManifestV2() const;
+    [[nodiscard]] std::shared_ptr<sync::vault_manifest::Service> manifestV2() const;
+    // Publishes the vault's manifest v2 (and collects superseded segments once a day). A refused root (rollback,
+    // fork) or repeated conflicts stall the pass (SyncStalled): nothing is written over a root the chain rules
+    // refuse. onlyIfChanged: nothing is written when the vault's content equals what the last publish produced.
+    void publishManifestV2(bool onlyIfChanged = false) const;
+
+    [[nodiscard]] uint32_t vaultId() const;
+    // Resolves the tier the vault's model names with the provider's profile, and writes its normal form back.
+    void resolveStorageTier();
+};
+
+void noteReadFailed(const Remote& remote, const char* why);   // logs that the next remote is tried
+
+// The one way content is read from a vault's buckets: `read` is tried on each remote in the given order until one
+// succeeds. When all fail, the first one's failure is thrown.
+template <class Read>
+auto readFrom(const std::span<const Remote* const> remotes, const Read& read) {
+    std::exception_ptr first;
+    for (const auto* remote : remotes) {
+        try {
+            return read(*remote);
+        } catch (const std::exception& e) {
+            if (!first) first = std::current_exception();
+            if (remote != remotes.back()) noteReadFailed(*remote, e.what());
+        }
+    }
+    if (first) std::rethrow_exception(first);
+    throw std::runtime_error("Cloud engine has no S3 controller");
+}
+
+}

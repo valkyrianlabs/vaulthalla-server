@@ -185,7 +185,8 @@ protected:
 
     // The sync upload of one file, as a pass runs it (the replay goes first). True when it succeeded.
     static bool upload(const Cloud& c, const std::string& path) {
-        sync::tasks::Upload task(c.engine, row(c.engine, path), std::make_shared<sync::model::ScopedOp>());
+        sync::tasks::Upload task(c.engine, c.engine->onlyRemote(), row(c.engine, path),
+                                 std::make_shared<sync::model::ScopedOp>());
         auto done = task.promise.get_future();
         task();
         return std::get<bool>(done.get());
@@ -869,7 +870,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
             if (t->path != path) continue;
             c.engine->purge(t);
             db::query::sync::RemoteObjectIndex::deleteKey(remoteOf(vaultId), t->path);
-            c.engine->publishRemoteIndexManifestWithRetry();
+            c.engine->onlyRemote().publishRemoteIndexManifestWithRetry();
             db::query::fs::File::markTrashedFileDeleted(t->id);
         }
     };

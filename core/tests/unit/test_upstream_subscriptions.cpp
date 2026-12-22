@@ -40,7 +40,7 @@ protected:
 
     static Fixture adminVault(const std::optional<std::string>& account) {
         auto f = remoteVault(superUser);
-        const auto keyId = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->api_key_id;
+        const auto keyId = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->onlyRemote().api_key_id;
         runtime::Deps::get().apiKeyManager->setAdmin(keyId, true, account, "{}", std::time(nullptr));
         if (!account) runtime::Deps::get().apiKeyManager->setAccountRef(keyId, std::nullopt);
         return f;
@@ -72,7 +72,7 @@ TEST_F(UpstreamSubscriptionsTest, AwsAccountIsResolvedOnceAndPersisted) {
     const auto f = adminVault(std::nullopt);
     (void)subs::enable({.vault_id = f.vault->id});
     EXPECT_EQ(providerState()->identityCalls, 1u);
-    const auto keyId = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->api_key_id;
+    const auto keyId = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->onlyRemote().api_key_id;
     EXPECT_EQ(runtime::Deps::get().apiKeyManager->getAPIKey(keyId)->provider_account_id.value_or(""), providerState()->account);
     (void)subs::repair(f.vault->id);
     EXPECT_EQ(providerState()->identityCalls, 1u) << "cached on the key";
@@ -155,7 +155,7 @@ TEST_F(UpstreamSubscriptionsTest, OnlyAdministrativeKeysAndUnprotectedBucketsQua
     EXPECT_THROW((void)subs::enable({.vault_id = plain.vault->id}), std::invalid_argument);
 
     const auto f = adminVault(providerState()->account);
-    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->bucket;
+    const auto bucket = std::static_pointer_cast<vault::model::S3Vault>(f.vault)->onlyRemote().bucket;
     storage::upstream::guard::setForTesting({{.provider = "aws-s3", .account_ref = providerState()->account, .bucket = bucket}});
     EXPECT_THROW((void)subs::enable({.vault_id = f.vault->id}), storage::upstream::BucketProtected);
     EXPECT_EQ(providerState()->subscribeCalls, 0u);

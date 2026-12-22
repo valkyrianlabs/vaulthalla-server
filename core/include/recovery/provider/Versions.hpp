@@ -87,7 +87,7 @@ namespace vh::recovery::provider::metering {
 class PriceReservation {
 public:
     // Throws storage::ContentUnavailable when the price budget refuses (nothing may be sent then).
-    PriceReservation(const storage::CloudEngine& engine, const sync::model::S3CostEstimate& planned,
+    PriceReservation(const storage::Remote& remote, const sync::model::S3CostEstimate& planned,
                      const std::string& operation, const std::string& objectKey);
     // The same for a vault without a cloud engine (attach-remote: the bucket a still-local vault is about to use).
     PriceReservation(uint32_t vaultId, const storage::s3::pricing::PriceSubject& subject,

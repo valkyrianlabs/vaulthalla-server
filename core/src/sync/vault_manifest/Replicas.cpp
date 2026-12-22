@@ -23,8 +23,11 @@ void requireExperimental(const std::string_view what) {
 }
 
 std::vector<std::string> writers(const uint32_t vaultId) {
-    const auto remote = db::query::vault::Remote::find(vaultId);
-    return remote ? db::query::sync::Manifest::state(*remote).writers : std::vector<std::string>{};
+    std::vector<std::string> out;   // of every bucket's manifest
+    for (const auto& remote : db::query::vault::Remote::list(vaultId))
+        for (auto& writer : db::query::sync::Manifest::state(remote).writers)
+            if (std::ranges::find(out, writer) == out.end()) out.push_back(std::move(writer));
+    return out;
 }
 
 bool replicated(const uint32_t vaultId) {

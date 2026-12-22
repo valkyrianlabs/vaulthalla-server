@@ -419,7 +419,7 @@ protected:
         rotate(o);
         fs::Filesystem::remove(o.engine->vaultPathToFusePath("/trash-me.txt"), superUser->id);
         o.files.erase("/trash-me.txt");
-        o.engine->publishRemoteIndexManifest();  // the trash entry, without the pass that would purge it
+        o.engine->onlyRemote().publishRemoteIndexManifest();  // the trash entry, without the pass that would purge it
         return o;
     }
 
@@ -539,7 +539,7 @@ TEST_F(VaultRecoverDb, RestoresTheVaultOnANodeThatNeverHeldItFromTheKit) {
     db::Transactions::exec("backdate", [&](pqxx::work& txn) {
         txn.exec("UPDATE vault SET created_at = '2025-03-04T05:06:07Z' WHERE id = $1", pqxx::params{o.id});
     });
-    o.engine->publishRemoteIndexManifest();
+    o.engine->onlyRemote().publishRemoteIndexManifest();
     const auto kit = kitOf(o);
     const auto expected = db::query::sync::Manifest::collect(remoteOf(o.id));
     const auto epochBefore = db::query::sync::Manifest::state(remoteOf(o.id)).epoch;
@@ -656,7 +656,7 @@ TEST_F(VaultRecoverDb, ARestoreKeepsEachSnapshotsUid) {
                  "  rel_path) VALUES ($1, $2, $3, $4, 1, 10, '/kept.txt', 'kept.txt')",
                  pqxx::params{o.id, fileId, snap, blob});
     });
-    o.engine->publishRemoteIndexManifest();
+    o.engine->onlyRemote().publishRemoteIndexManifest();
     const auto before = db::query::sync::Manifest::collect(remoteOf(o.id));
     ASSERT_EQ(before.snapshots.size(), 1u);
     const auto snapshotUid = before.snapshots[0].uid;
@@ -917,7 +917,7 @@ TEST_F(VaultRecoverDb, ARollbackIsRefusedAgainstTheKitsCheckpointUnlessAccepted)
     write(o, "/a.txt", bytes("one"));
     pass(o.engine);
     enroll(o);
-    o.engine->publishRemoteIndexManifest();
+    o.engine->onlyRemote().publishRemoteIndexManifest();
     const auto older = o.bucket->current(std::string(mf::kRootKey));
     ASSERT_TRUE(older);
     write(o, "/b.txt", bytes("two"));
@@ -1508,7 +1508,7 @@ TEST_F(VaultRecoverFromCloud, VersionsOfTwoNodesRestoreCanonicallyEachUnderItsOw
 
 TEST_F(VaultRecoverFromCloud, ARollbackIsRefusedAgainstTheCloudsCheckpointUnlessAccepted) {
     auto o = populated();
-    o.engine->publishRemoteIndexManifest();
+    o.engine->onlyRemote().publishRemoteIndexManifest();
     const auto older = o.bucket->current(std::string(mf::kRootKey));
     ASSERT_TRUE(older);
     write(o, "/after.txt", bytes("written after the older root"));

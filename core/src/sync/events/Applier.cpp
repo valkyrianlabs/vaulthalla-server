@@ -82,7 +82,7 @@ std::time_t passBackoff(const unsigned int attempts) {
 }
 
 // What one HEAD says the object is now, as an index row.
-std::shared_ptr<fs::model::File> fileFromHead(const std::string& objectKey, const storage::CloudEngine::RemoteObjectHead& head) {
+std::shared_ptr<fs::model::File> fileFromHead(const std::string& objectKey, const storage::Remote::ObjectHead& head) {
     auto file = std::make_shared<fs::model::File>(objectKey, head.content_length.value_or(0),
                                                   std::make_optional(std::time(nullptr)));
     if (!head.etag.empty()) file->remote_etag = head.etag;
@@ -147,8 +147,8 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
         return out;
     }
     const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(engine->vault);
-    const auto key = engine->s3ApiKey();
-    if (key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->bucket))) {
+    const auto key = engine->onlyRemote().apiKey();
+    if (key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->onlyRemote().bucket))) {
         // Never touched, never lost: the rows wait for an unprotect.
         const auto rows = db::query::upstream::Inbox::claimForVault(vaultId, kApplyBatch);
         const auto retry = std::time(nullptr) + kProtectedRetrySeconds;
@@ -241,7 +241,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                                                                 std::nullopt, latest->event_time, std::nullopt,
                                                                 "self: Vaulthalla's own delete")) {
                     meter();
-                    if (const auto head = engine->headObjectKeyStrict(objectKey)) {
+                    if (const auto head = engine->onlyRemote().headObjectKeyStrict(objectKey)) {
                         db::query::upstream::Inbox::markSkipped({latest->id}, "removal not confirmed: the object still exists",
                                                                 amodel::InboxOrigin::External);
                         ++out.skipped;
@@ -252,10 +252,12 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                         if (create) {
                             latest = create;
                         } else {
-                            const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->remote(), objectKey);
+                            const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->onlyRemote().ref(),
+                                                                                             objectKey);
                             if (!indexed || !indexed->remote_etag ||
                                 applierUnquote(*indexed->remote_etag) != applierUnquote(head->etag)) {
-                                db::query::sync::RemoteObjectIndex::upsertEventFile(engine->remote(), fileFromHead(objectKey, *head));
+                                db::query::sync::RemoteObjectIndex::upsertEventFile(engine->onlyRemote().ref(),
+                                                                                    fileFromHead(objectKey, *head));
                                 out.index_changed = true;
                             }
                             for (const auto* r : group)
@@ -315,7 +317,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                     continue;
                 }
 
-                const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->remote(), objectKey);
+                const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->onlyRemote().ref(), objectKey);
                 if (latest->sequencer && indexed && indexed->remote_sequencer &&
                     !db::query::sync::s3SequencerIsNewerOrEqual(latest->sequencer, indexed->remote_sequencer)) {
                     db::query::upstream::Inbox::markSkipped({latest->id}, "stale: the index holds a newer event",
@@ -333,7 +335,8 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                             if (latest->etag) indexed->remote_etag = latest->etag;
                             if (latest->sequencer) indexed->remote_sequencer = latest->sequencer;
                             if (latest->version_id) indexed->remote_version_id = latest->version_id;
-                            db::query::sync::RemoteObjectIndex::upsertFile(engine->remote(), indexed, "event");
+                            db::query::sync::RemoteObjectIndex::upsertFile(engine->onlyRemote().ref(), indexed,
+                                                                           "event");
                         }
                         ++out.self;
                         continue;
@@ -360,7 +363,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                         !db::query::fs::File::getFileByPath(vaultId, fs::model::makeAbsolute(objectKey))) {
                         // A new object nobody in this vault knows: only Vaulthalla-written objects are imported.
                         meter();
-                        const auto head = engine->headObjectKeyStrict(objectKey);
+                        const auto head = engine->onlyRemote().headObjectKeyStrict(objectKey);
                         if (!head || !head->encrypted) {
                             db::query::upstream::Inbox::markSkipped(
                                 {latest->id}, head ? "foreign object ignored (no Vaulthalla metadata)" : "object vanished",
@@ -374,13 +377,14 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                     file->remote_etag = latest->etag;
                     file->remote_sequencer = latest->sequencer;
                     file->remote_version_id = latest->version_id;
-                    db::query::sync::RemoteObjectIndex::upsertEventFile(engine->remote(), file);
+                    db::query::sync::RemoteObjectIndex::upsertEventFile(engine->onlyRemote().ref(), file);
                     out.index_changed = true;
                     db::query::upstream::Inbox::markApplied({latest->id}, amodel::InboxOrigin::External);
                     ++out.applied;
                 } else {
                     // A removal the HEAD above confirmed.
-                    db::query::sync::RemoteObjectIndex::deleteEventKey(engine->remote(), objectKey, latest->sequencer);
+                    db::query::sync::RemoteObjectIndex::deleteEventKey(engine->onlyRemote().ref(), objectKey,
+                                                                       latest->sequencer);
                     if (indexed) out.index_changed = true;
                     db::query::upstream::Inbox::markApplied({latest->id}, amodel::InboxOrigin::External);
                     ++out.applied;
@@ -412,7 +416,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
         if (out.index_changed && !stopped && !hooks_.shouldStop()) {
             try {
                 meter();
-                engine->publishRemoteIndexManifestWithRetry();
+                engine->onlyRemote().publishRemoteIndexManifestWithRetry();
             } catch (const std::exception& e) {
                 log::Registry::sync()->warn("[UpstreamEvents] Vault {}: index manifest not republished after events: {}",
                                             vaultId, e.what());

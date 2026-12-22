@@ -59,7 +59,7 @@ std::shared_ptr<S3Vault> s3Vault() {
     v->owner_id = 7;
     v->slug = "media";
     v->mount_point = "media-4";
-    v->storage_tier_id = "STANDARD_IA";
+    v->onlyRemote().storage_tier_id = "STANDARD_IA";
     v->created_at = kT0;
     return v;
 }

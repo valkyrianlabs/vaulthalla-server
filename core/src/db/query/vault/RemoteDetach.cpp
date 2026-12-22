@@ -380,7 +380,7 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         // position, access and directory tiers of the bucket.
         txn.exec("UPDATE vault SET type = 'local', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
         txn.exec("DELETE FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
-        if (const auto remote = Remote::find(txn, vaultId)) Remote::remove(txn, *remote);
+        for (const auto& remote : Remote::list(txn, vaultId)) Remote::remove(txn, remote);
 
         // rsync -> fsync, keeping the vault's interval and enabled flag (they live on the sync row).
         const auto sync = txn.exec("SELECT id FROM sync WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});

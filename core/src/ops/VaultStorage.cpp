@@ -47,14 +47,14 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
         throw Denied("you do not have permission to edit vault " + vault->name);
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     if (!s3) throw Invalid("vault '" + vault->name + "' is a local vault: it has no bucket to probe");
-    if (const auto key = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
-        key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->bucket)))
-        throw Denied("bucket '" + s3->bucket + "' is protected: Vaulthalla sends it no request until it is unprotected");
+    if (const auto key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
+        key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->onlyRemote().bucket)))
+        throw Denied("bucket '" + s3->onlyRemote().bucket + "' is protected: Vaulthalla sends it no request until it is unprotected");
 
     ProbeAnswer answer{.vault_id = vaultId, .vault_name = vault->name,
                        .layout = std::string(vault::model::to_string(s3->storage_layout)), .previous = {},
                        .previously_changed = false, .probe = {}, .manifest_publishable = false};
-    const auto before = db::query::vault::BucketCapability::get(s3->remote());
+    const auto before = db::query::vault::BucketCapability::get(s3->refOf(s3->onlyRemote()));
     answer.previous = before.capability;
     answer.previously_changed = before.changed_at.has_value();
 
@@ -64,8 +64,9 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
         const auto& manager = runtime::Deps::get().storageManager;
         const auto engine = manager ? std::dynamic_pointer_cast<storage::CloudEngine>(manager->getEngine(vaultId))
                                     : nullptr;
-        if (engine && engine->s3Controller()) {
-            answer.probe = storage::bucket_capability::probeAndRecord(s3->remote(), *engine->s3Controller());
+        if (engine && engine->onlyRemote().controller()) {
+            answer.probe = storage::bucket_capability::probeAndRecord(s3->refOf(s3->onlyRemote()),
+                                                                      *engine->onlyRemote().controller());
         } else if (auto probed = storage::bucket_capability::probeVault(vaultId)) {
             answer.probe = std::move(*probed);
         } else {

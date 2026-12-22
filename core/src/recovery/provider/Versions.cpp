@@ -123,7 +123,7 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
         sync::model::S3CostEstimate planned;
         planned.list_requests = maxRequests;
         try {
-            price.emplace(*engine, planned, kVersionListOperation, prefix);
+            price.emplace(engine->onlyRemote(), planned, kVersionListOperation, prefix);
         } catch (const storage::ContentUnavailable& e) {
             out.stopped_reason = e.what();
             return out;
@@ -158,7 +158,8 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
                                                      out.requests);
                     break;
                 }
-                const auto page = engine->listObjectVersionsPage(prefix, keyMarker, versionIdMarker, options.page_size);
+                const auto page = engine->onlyRemote().listObjectVersionsPage(prefix, keyMarker, versionIdMarker,
+                                                                              options.page_size);
                 ++out.requests;
                 std::vector<db::query::recovery::ObjectVersionRow> rows;
                 rows.reserve(page.versions.size());
@@ -172,7 +173,7 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
                     }
                     if (v.delete_marker) ++out.delete_markers;
                     else ++out.versions;
-                    rows.push_back(observedRow(engine->remote(), v, superseded));
+                    rows.push_back(observedRow(engine->onlyRemote().ref(), v, superseded));
                 }
                 db::query::recovery::ObjectVersion::upsertMany(rows, std::chrono::system_clock::now());
                 if (!page.truncated) {
@@ -191,7 +192,8 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
     }
     if (price) price->commit();
 
-    if (out.complete) out.marked_gone = db::query::recovery::ObjectVersion::markGoneUnder(engine->remote(), prefix, listingStartedAt);
+    if (out.complete)
+        out.marked_gone = db::query::recovery::ObjectVersion::markGoneUnder(engine->onlyRemote().ref(), prefix, listingStartedAt);
     log::Registry::cloud()->debug("[Recovery] Vault {}: listed provider versions under '{}': {} version(s), {} delete "
                                   "marker(s), {} request(s), {} gone{}", vaultId, prefix, out.versions,
                                   out.delete_markers, out.requests, out.marked_gone,
@@ -212,11 +214,12 @@ std::string meteringRequestId() {
 
 }
 
-PriceReservation::PriceReservation(const storage::CloudEngine& engine, const sync::model::S3CostEstimate& planned,
+PriceReservation::PriceReservation(const storage::Remote& remote, const sync::model::S3CostEstimate& planned,
                                    const std::string& operation, const std::string& objectKey)
     : what_(operation + " " + objectKey) {
-    if (!engine.vault) throw std::invalid_argument("price preflight needs a vault");
-    reserve(engine.vault->id, storage::s3::pricing::priceSubjectOf(engine), planned, operation, objectKey);
+    const auto vaultId = remote.ref().vault_id;
+    if (vaultId == 0) throw std::invalid_argument("price preflight needs a vault");
+    reserve(vaultId, storage::s3::pricing::priceSubjectOf(remote), planned, operation, objectKey);
 }
 
 PriceReservation::PriceReservation(const uint32_t vaultId, const storage::s3::pricing::PriceSubject& subject,

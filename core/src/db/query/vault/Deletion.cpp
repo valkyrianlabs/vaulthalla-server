@@ -37,7 +37,9 @@ Deletion::DeletionPtr Deletion::schedule(const Schedule& s) {
             "FROM vault v "
             "LEFT JOIN users u ON u.id = v.owner_id "
             "LEFT JOIN s3 s ON s.vault_id = v.id "
-            "LEFT JOIN vault_remote r ON r.vault_id = v.id "
+            // The bucket the notice names: the vault's first.
+            "LEFT JOIN LATERAL (SELECT api_key_id, bucket FROM vault_remote WHERE vault_id = v.id ORDER BY id LIMIT 1) r "
+            "  ON TRUE "
             "LEFT JOIN api_keys ak ON ak.id = r.api_key_id "
             "WHERE v.id = $1 AND v.deleted_at IS NULL "
             "FOR UPDATE OF v",
@@ -251,9 +253,11 @@ std::shared_ptr<vh::vault::model::Vault> Deletion::getDeletedVault(const unsigne
             pqxx::params{vaultId});
         if (res.empty()) return nullptr;
         const auto row = res.one_row_ref();
-        if (vh::vault::model::from_string(row["type"].as<std::string>()) == vh::vault::model::VaultType::S3)
-            return std::make_shared<vh::vault::model::S3Vault>(row);
-        return std::make_shared<vh::vault::model::Vault>(row);
+        if (vh::vault::model::from_string(row["type"].as<std::string>()) != vh::vault::model::VaultType::S3)
+            return std::make_shared<vh::vault::model::Vault>(row);
+        const auto s3 = std::make_shared<vh::vault::model::S3Vault>(row);
+        Remote::load(txn, {s3});
+        return s3;
     });
 }
 

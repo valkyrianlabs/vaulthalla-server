@@ -1579,13 +1579,14 @@ TEST_F(ManifestApplyDb, AHeadAboveThisServersWriterRevisionIsNeitherAppliedNorPu
     write("/mine.txt", "a local change");
     v.bucket->resetCounters();
     EXPECT_THROW((void)service->publish(), sync::vault_manifest::ApplyStopped) << "HeadMoved, then the same stop";
-    EXPECT_THROW((void)v.engine->refreshRemoteIndexFromManifestIfChanged(), sync::model::SyncStalled) << "the pass";
+    EXPECT_THROW((void)v.engine->onlyRemote().refreshRemoteIndexFromManifestIfChanged(),
+                 sync::model::SyncStalled) << "the pass";
     EXPECT_EQ(v.bucket->counters().put, 0u) << "nothing published";
     EXPECT_EQ(v.bucket->counters().del, 0u);
     // The vault's own pass service still caches the root it published as its base, so a publish outside a pass (the
     // CLI's) learns of the moved head only when its conditional root PUT fails: one lost round, no root, then the same
     // stop. (Inside a pass the refresh above stalls first.)
-    EXPECT_THROW(v.engine->publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled);
+    EXPECT_THROW(v.engine->onlyRemote().publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled);
     EXPECT_EQ(head().acceptance.root_sha256, published.published.known.root_sha256) << "no root over it";
     EXPECT_EQ(v.bucket->counters().del, 0u);
 
@@ -1640,7 +1641,8 @@ TEST_F(ManifestApplyDb, APublishOverARecordedRootAboveThisServersRevisionIsRefus
         EXPECT_EQ(e.revision(), 1u);
     }
     EXPECT_THROW((void)service->publishIfChanged(), mf::WriterFloorRefused);
-    EXPECT_THROW(v.engine->publishRemoteIndexManifestWithRetry(), sync::model::SyncStalled) << "the pass stalls";
+    EXPECT_THROW(v.engine->onlyRemote().publishRemoteIndexManifestWithRetry(),
+                 sync::model::SyncStalled) << "the pass stalls";
     EXPECT_EQ(v.bucket->counters().put, 0u) << "nothing published";
     EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, recorded.epoch);
     EXPECT_EQ(head().acceptance.root_sha256, *recorded.root_sha256);

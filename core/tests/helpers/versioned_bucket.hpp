@@ -1410,17 +1410,17 @@ inline SyncPass runSyncPass(const std::shared_ptr<storage::CloudEngine>& engine,
         if (a.type == AT::EnsureDirectories && options.remoteOnlyActions) {
             cloud->ensureDirectoriesFromRemote();
         } else if (a.type == AT::Upload) {
-            run(sync::tasks::Upload(engine, a.local, cloud->op(Metric::UPLOAD)));
+            run(sync::tasks::Upload(engine, engine->onlyRemote(), a.local, cloud->op(Metric::UPLOAD)));
         } else if (a.type == AT::Download && options.downloads) {
-            run(sync::tasks::Download(engine, a.remote, cloud->op(Metric::DOWNLOAD), false));
+            run(sync::tasks::Download(engine, engine->onlyRemote(), a.remote, cloud->op(Metric::DOWNLOAD), false));
         } else if (a.type == AT::IndexRemoteOnly && options.remoteOnlyActions) {
-            run(sync::tasks::Download(engine, a.remote, cloud->op(Metric::INDEX), true));
+            run(sync::tasks::Download(engine, engine->onlyRemote(), a.remote, cloud->op(Metric::INDEX), true));
         }
     }
     if (options.expectOk) {
         EXPECT_TRUE(out.ok) << "every transfer of the pass succeeded";
     }
-    if (out.ok || !options.requireOk) engine->applyRemoteIndexMutation(out.plan);
+    if (out.ok || !options.requireOk) engine->onlyRemote().applyRemoteIndexMutation(out.plan);
     out.tally = cloud->opaqueTally;
     cloud->clearBins();
     return out;

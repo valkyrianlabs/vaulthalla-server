@@ -77,6 +77,7 @@ std::string classOf(const std::optional<provider::StorageTier>& tier) {
 
 struct Target {
     EnginePtr engine;
+    const vh::storage::Remote* remote;   // of the engine
     EntryPtr entry;
 };
 
@@ -95,9 +96,10 @@ Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     if (!entry) throw NotFound("no such entry: " + path.string());
     if (entry->isSymlink()) throw Invalid("a link has no storage tier: " + path.string());
     auto engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(any);
-    if (!engine || !engine->s3ProviderProfile())
+    if (!engine || engine->remotes().empty() || !engine->onlyRemote().providerProfile())
         throw Invalid("this vault has no S3 bucket on this server: storage tiers apply to S3 vaults only");
-    return {.engine = std::move(engine), .entry = std::move(entry)};
+    const auto* remote = &engine->onlyRemote();
+    return {.engine = std::move(engine), .remote = remote, .entry = std::move(entry)};
 }
 
 // As ops::vaults::update, which changes the vault's own tier.
@@ -110,7 +112,7 @@ void requireEdit(const Actor& actor, const uint32_t vaultId) {
 View viewOf(const Actor& actor, const Target& t, const std::filesystem::path& path) {
     View view{.path = path, .folder = t.entry->isDirectory()};
     try {
-        const auto found = t.engine->contentTierAt(path);
+        const auto found = t.remote->contentTierAt(path);
         view.tier = found.tier;
         view.from = found.directory;
     } catch (const std::runtime_error& e) {
@@ -120,14 +122,14 @@ View viewOf(const Actor& actor, const Target& t, const std::filesystem::path& pa
         namespace rules = vh::rbac::fs::cache_tree;
         const auto judge = rules::forAccount(actor, t.engine->vault->id);
         const auto top = rules::pathOf(path);
-        for (const auto& row : Setting::list(t.engine->remote()))
+        for (const auto& row : Setting::list(t.remote->ref()))
             if (const auto name = rules::pathOf(row.path);
                 name != top && name.starts_with(top == "/" ? top : top + "/") && judge.allows(Action::Lookup, name, true, true))
                 view.below.push_back({.path = name, .tier = row.tier_id});
         return view;
     }
     const auto file = vh::db::query::fs::File::getFileByPath(t.engine->vault->id, path);
-    const auto row = file ? Index::getFile(t.engine->remote(), t.engine->objectKeyOf(*file)) : nullptr;
+    const auto row = file ? Index::getFile(t.remote->ref(), t.engine->objectKeyOf(*file)) : nullptr;
     if (!row) return view;
     view.object_class = classOf(row->remote_storage_class);
     view.differs = !view.problem && *view.object_class != classOf(view.tier);
@@ -145,7 +147,7 @@ void auditSetting(const Actor& actor, const Target& t, const char* action, const
 }
 
 std::optional<std::string> settingOf(const Target& t) {
-    for (const auto& row : Setting::list(t.engine->remote()))
+    for (const auto& row : Setting::list(t.remote->ref()))
         if (row.directory_id == t.entry->id) return row.tier_id;
     return std::nullopt;
 }
@@ -179,7 +181,7 @@ struct Pass {
 
 // Whether the object is still the one the index row describes: by ETag where the row has one, else by what a HEAD tells
 // (Vaulthalla's metadata; under opaque_v1 there is none, and the size).
-bool holds(const vh::storage::CloudEngine& engine, const vh::storage::CloudEngine::RemoteObjectHead& head, const File& row) {
+bool holds(const vh::storage::CloudEngine& engine, const vh::storage::Remote::ObjectHead& head, const File& row) {
     const auto unquoted = [](std::string etag) {
         std::erase(etag, '"');
         return etag;
@@ -194,13 +196,13 @@ bool holds(const vh::storage::CloudEngine& engine, const vh::storage::CloudEngin
 enum class Rewritten { Copied, AlreadyThere, Archived };
 
 // One object: HEAD, CopyObject onto itself while it is still what the HEAD saw, then the index row and the baseline.
-Rewritten rewrite(const EnginePtr& engine, const Candidate& c,
+Rewritten rewrite(const EnginePtr& engine, const vh::storage::Remote& remote, const Candidate& c,
                   const std::unordered_map<uint32_t, vh::sync::model::Baseline>& baselines,
                   std::vector<vh::sync::model::Action>& written) {
-    const auto head = engine->headObjectKeyStrict(c.key);
+    const auto head = remote.headObjectKeyStrict(c.key);
     if (!head) throw std::runtime_error("the bucket has no object for it");
     if (head->archive.blocksRead()) {
-        engine->noteArchiveState(c.key, head->archive);
+        engine->noteArchiveState(remote, c.key, head->archive);
         return Rewritten::Archived;
     }
     if (!holds(*engine, *head, *c.row))
@@ -215,16 +217,17 @@ Rewritten rewrite(const EnginePtr& engine, const Candidate& c,
     object->remote_restore_status.reset();
     const bool copy = classOf(head->archive.storage_class) != c.wanted;
     if (copy) {
-        const auto result = engine->rewriteForTier(object, head->content_length.value_or(c.row->size_bytes), head->etag);
+        const auto result = engine->rewriteForTier(remote, object, head->content_length.value_or(c.row->size_bytes),
+                                                   head->etag);
         object->remote_etag = result.etag;
         object->remote_version_id = result.version_id && *result.version_id != "null" ? result.version_id : std::nullopt;
         if (const auto base = baselines.find(c.file->id); base != baselines.end() && base->second.remote_etag) {
             auto moved = base->second;   // the same content on both sides as before, under its new ETag
             moved.remote_etag = result.etag;
-            vh::sync::tasks::recordBaseline(engine, moved);
+            vh::sync::tasks::recordBaseline(remote.ref(), moved);
         }
     }
-    engine->recordOwnUpload(object);
+    remote.recordOwnUpload(object);
     written.push_back({vh::sync::model::ActionType::Upload, {object->path.u8string()}, object, nullptr});
     return copy ? Rewritten::Copied : Rewritten::AlreadyThere;
 }
@@ -249,11 +252,12 @@ View set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path
     const auto t = d::target(actor, vaultId, path);
     d::requireEdit(actor, vaultId);
     if (!t.entry->isDirectory()) throw Invalid("a storage tier is set on a directory, not on a file: " + path.string());
-    const auto resolution = t.engine->s3ProviderProfile()->normalizeStorageTier(tier);
+    const auto resolution = t.remote->providerProfile()->normalizeStorageTier(tier);
     if (!resolution.ok) throw Invalid(resolution.error);
     if (!resolution.resolved) throw Invalid("name a storage tier; vh fs tier clear removes a directory's setting");
     const auto before = d::settingOf(t);
-    if (!d::Setting::set(t.engine->remote(), t.entry->id, resolution.resolved->id)) throw NotFound("no such entry: " + path.string());
+    if (!d::Setting::set(t.remote->ref(), t.entry->id, resolution.resolved->id))
+        throw NotFound("no such entry: " + path.string());
     d::auditSetting(actor, t, "fs.tier.set", before, resolution.resolved->id);
     return d::viewOf(actor, t, path);
 }
@@ -264,7 +268,7 @@ View clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::pa
     d::requireEdit(actor, vaultId);
     if (!t.entry->isDirectory()) throw Invalid("a storage tier is set on a directory, not on a file: " + path.string());
     if (const auto before = d::settingOf(t)) {
-        d::Setting::clear(t.engine->remote(), t.entry->id);
+        d::Setting::clear(t.remote->ref(), t.entry->id);
         d::auditSetting(actor, t, "fs.tier.clear", before, std::nullopt);
     }
     return d::viewOf(actor, t, path);
@@ -279,11 +283,12 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
         throw Denied("Permission denied: rewriting objects spends money on the vault's bucket and needs the vault's sync "
                      "trigger permission");
     const auto& engine = t.engine;
-    const auto tiers = engine->s3ProviderProfile()->storageTiers();
+    const auto& remote = *t.remote;
+    const auto tiers = remote.providerProfile()->storageTiers();
     if (tiers.empty()) throw Invalid("the vault's provider has no storage tiers");
     std::optional<d::Pass> pass;
     if (send) {
-        if (!engine->s3Controller() || !vh::storage::remote_access::allowsWrites(vh::storage::remote_access::mode(vaultId)))
+        if (!remote.controller() || !remote.allowsWrites())
             throw Conflict("the vault's remote storage can't be written now");
         pass.emplace(vaultId);   // before the index is read: no pass changes it below
     }
@@ -293,7 +298,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
     else files.push_back(vh::db::query::fs::File::getFileByPath(vaultId, path));
 
     std::unordered_map<std::string, std::shared_ptr<d::File>> index;
-    for (auto& row : d::Index::listFiles(engine->remote()))
+    for (auto& row : d::Index::listFiles(remote.ref()))
         if (row) {
             auto key = row->path.string();
             key.erase(0, key.find_first_not_of('/'));
@@ -301,7 +306,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
         }
 
     ApplyReport report;
-    report.keeps_versions = engine->bucketKeepsVersions();
+    report.keeps_versions = remote.keepsVersions();
     std::vector<d::Candidate> candidates;
     for (const auto& file : files) {
         if (!file) continue;
@@ -314,7 +319,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
         }
         std::string wanted;
         try {
-            wanted = d::classOf(engine->contentTierFor(file->path));
+            wanted = d::classOf(remote.contentTierFor(file->path));
         } catch (const std::runtime_error& e) {
             throw Invalid(e.what());
         }
@@ -344,7 +349,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
     planned.put_requests = 2;   // the vault's manifest
     std::optional<vh::recovery::provider::metering::PriceReservation> price;
     try {
-        price.emplace(*engine, planned, "fs.tier.apply", path.string());
+        price.emplace(remote, planned, "fs.tier.apply", path.string());
     } catch (const vh::storage::ContentUnavailable& e) {
         throw Refused("price_budget", e.what());
     }
@@ -354,7 +359,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
         const auto name = vh::rbac::fs::cache_tree::pathOf(file);
         return judge.allows(d::Action::Lookup, name, true, false) ? name : std::string("a file you can't see");
     };
-    const auto baselines = vh::db::query::sync::Conflict::baselines(engine->remote());
+    const auto baselines = vh::db::query::sync::Conflict::baselines(remote.ref());
     std::vector<vh::sync::model::Action> written;
     report.left = candidates.size();
     {
@@ -366,7 +371,7 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
             const auto& c = candidates[i];
             const auto bytes = c.row->size_bytes;
             try {
-                switch (d::rewrite(engine, c, baselines, written)) {
+                switch (d::rewrite(engine, remote, c, baselines, written)) {
                 case d::Rewritten::Copied: d::add(report.rewritten, bytes); break;
                 case d::Rewritten::AlreadyThere: ++report.matching; break;
                 case d::Rewritten::Archived: d::add(report.archived, bytes); break;
@@ -386,9 +391,9 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
     }
     if (!written.empty()) {
         try {
-            engine->applyRemoteIndexMutation(written);   // the manifest names the objects the bucket holds now
+            remote.applyRemoteIndexMutation(written);   // the manifest names the objects the bucket holds now
         } catch (const std::exception& e) {
-            engine->requestManifestPublish();
+            remote.requestManifestPublish();
             vh::log::Registry::cloud()->warn("[ops::fs] tier apply: vault {}'s manifest was not published ({}); the next "
                                              "sync pass does it", vaultId, e.what());
         }

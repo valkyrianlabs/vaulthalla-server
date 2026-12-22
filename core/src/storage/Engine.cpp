@@ -55,12 +55,19 @@ namespace vh::storage {
         if (!fs::exists(paths->cacheRoot)) fs::create_directories(paths->cacheRoot);
     }
 
-    void Engine::newSyncEvent(const uint8_t trigger) {
-        if (syncEventSavePending_) {
+    std::shared_ptr<sync::model::Event> Engine::newSyncEvent(const uint8_t trigger, const uint32_t remoteId) {
+        std::shared_ptr<sync::model::Event> unsaved;
+        {
+            std::scoped_lock lock(syncEventMutex_);
+            if (const auto it = unsavedSyncEvents_.find(remoteId); it != unsavedSyncEvents_.end()) {
+                unsaved = std::move(it->second);
+                unsavedSyncEvents_.erase(it);
+            }
+        }
+        if (unsaved) {
             // Retry a failed final save once. A normally completed pass has already persisted its result.
-            syncEventSavePending_ = false;
             try {
-                db::query::sync::Event::upsert(latestSyncEvent);
+                db::query::sync::Event::upsert(unsaved);
             } catch (const std::exception& e) {
                 log::Registry::storage()->error("[StorageEngine] Vault {}: the previous sync event could not be saved: {}",
                                                 vault->id, e.what());
@@ -73,16 +80,22 @@ namespace vh::storage {
         event->trigger = static_cast<sync::model::Event::Trigger>(trigger);
         event->start();
         event->config_hash = sync->config_hash;
-        if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault); s3 && s3->remote_id)
-            event->remote_id = s3->remote_id;
+        if (remoteId != 0) event->remote_id = remoteId;
         db::query::sync::Event::create(event);
-        latestSyncEvent = std::move(event);
+        std::scoped_lock lock(syncEventMutex_);
+        latestSyncEvent = event;
+        return event;
     }
 
-    void Engine::saveSyncEvent() {
-        syncEventSavePending_ = true;
-        db::query::sync::Event::upsert(latestSyncEvent);
-        syncEventSavePending_ = false;
+    void Engine::saveSyncEvent(const std::shared_ptr<sync::model::Event> &event) {
+        const auto remoteId = event->remote_id.value_or(0);
+        {
+            std::scoped_lock lock(syncEventMutex_);
+            unsavedSyncEvents_[remoteId] = event;
+        }
+        db::query::sync::Event::upsert(event);
+        std::scoped_lock lock(syncEventMutex_);
+        unsavedSyncEvents_.erase(remoteId);
     }
 
     bool Engine::isDirectory(const fs::path &rel_path) const {

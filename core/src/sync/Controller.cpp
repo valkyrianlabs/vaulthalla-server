@@ -13,8 +13,8 @@
 #include "sync/model/Scope.hpp"
 
 #include <algorithm>
+#include <set>
 #include <shared_mutex>
-#include <unordered_set>
 #include <utility>
 
 namespace vh::sync {
@@ -49,7 +49,7 @@ void Controller::requeue(const std::shared_ptr<Local>& task, const bool deferCha
     {
         std::scoped_lock lock(scheduleMutex_);
         if (task->isInterrupted()) return;
-        const auto [entry, inserted] = tasks_.try_emplace(task->vaultId());
+        const auto [entry, inserted] = tasks_.try_emplace(task->remoteRef());
         if (inserted) entry->second.task = task;
         if (entry->second.task != task) return; // a replaced task must not reschedule itself
         entry->second.periodic = scheduledTime(*task);
@@ -67,12 +67,20 @@ void Controller::onStop() {
 void Controller::interruptTask(const unsigned int vaultId) {
     {
         std::scoped_lock lock(scheduleMutex_);
-        const auto it = tasks_.find(vaultId);
-        if (it == tasks_.end()) return;
-        it->second.task->interrupt();
-        tasks_.erase(it);
+        std::erase_if(tasks_, [&](const auto& kv) {
+            if (kv.first.vault_id != vaultId) return false;
+            kv.second.task->interrupt();
+            return true;
+        });
     }
     scheduleCv_.notify_one();
+}
+
+std::vector<Controller::Scheduled*> Controller::tasksOf(const unsigned int vaultId) {
+    std::vector<Scheduled*> out;
+    for (auto& [remote, entry] : tasks_)
+        if (remote.vault_id == vaultId && !entry.task->isInterrupted()) out.push_back(&entry);
+    return out;
 }
 
 std::shared_ptr<Local> Controller::takeDue(const Clock::time_point now, Clock::time_point& wakeAt) {
@@ -87,7 +95,7 @@ std::shared_ptr<Local> Controller::takeDue(const Clock::time_point now, Clock::t
     wakeAt = std::min(wakeAt, firstDue);
     if (!earliest || firstDue > now) return {};
 
-    // No next dispatch for this vault until this call's task reports back, including time spent queued on the pool.
+    // No next dispatch of this task until it reports back, including time spent queued on the pool.
     earliest->periodic.reset();
     if (earliest->immediate) earliest->task->runNow(*earliest->immediate);
     else if (earliest->writes && earliest->writes->due <= now) earliest->task->runNow();
@@ -123,12 +131,14 @@ void Controller::runLoop() {
 Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const uint8_t trigger) {
     const auto request = [&]() -> RunNowResult {
         std::scoped_lock lock(scheduleMutex_);
-        const auto it = tasks_.find(vaultId);
-        if (it == tasks_.end() || it->second.task->isInterrupted()) return RunNowResult::NoTask;
-        auto& entry = it->second;
-        entry.immediate = trigger;
-        scheduleCv_.notify_one();
-        return entry.periodic ? RunNowResult::Started : RunNowResult::Rerun;
+        auto result = RunNowResult::NoTask;
+        for (auto* entry : tasksOf(vaultId)) {
+            entry->immediate = trigger;
+            if (entry->periodic) result = RunNowResult::Started;
+            else if (result == RunNowResult::NoTask) result = RunNowResult::Rerun;
+        }
+        if (result != RunNowResult::NoTask) scheduleCv_.notify_one();
+        return result;
     };
     const auto result = request();
     if (result != RunNowResult::NoTask) return result;
@@ -138,8 +148,8 @@ Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const ui
 
 void Controller::requestSync(const unsigned int vaultId, const Write write) {
     std::unique_lock lock(scheduleMutex_);
-    auto it = tasks_.find(vaultId);
-    if (it == tasks_.end()) {
+    auto entries = tasksOf(vaultId);
+    if (entries.empty()) {
         // An engine can be installed before the controller's next refresh. Disabled vaults never need one.
         lock.unlock();
         const auto& manager = runtime::Deps::get().storageManager;
@@ -151,21 +161,21 @@ void Controller::requestSync(const unsigned int vaultId, const Write write) {
         }
         refreshEngines();
         lock.lock();
-        it = tasks_.find(vaultId);
+        entries = tasksOf(vaultId);
     }
-    if (it == tasks_.end() || it->second.task->isInterrupted()) return;
 
-    auto& entry = it->second;
     const auto now = now_();
-    if (!entry.writes) {
-        const auto cap = now + kWriteMaxDelay;
-        entry.writes = WriteWindow{.cap = cap, .due = cap};
-        if (write == Write::Change) entry.writes->due = now + kWriteQuiet;
-        scheduleCv_.notify_one();
-    } else if (write == Write::Change) {
-        const auto due = std::min(entry.writes->cap, now + kWriteQuiet);
-        if (due < entry.writes->due) scheduleCv_.notify_one();
-        entry.writes->due = due;
+    for (auto* entry : entries) {
+        if (!entry->writes) {
+            const auto cap = now + kWriteMaxDelay;
+            entry->writes = WriteWindow{.cap = cap, .due = cap};
+            if (write == Write::Change) entry->writes->due = now + kWriteQuiet;
+            scheduleCv_.notify_one();
+        } else if (write == Write::Change) {
+            const auto due = std::min(entry->writes->cap, now + kWriteQuiet);
+            if (due < entry->writes->due) scheduleCv_.notify_one();
+            entry->writes->due = due;
+        }
     }
     // Progress within an open batch leaves the checkpoint fixed. Starting another batch never postpones a
     // write already waiting to sync.
@@ -212,17 +222,63 @@ std::vector<std::shared_ptr<Local>> Controller::queuedTasks() const {
 
 bool Controller::tryAcquirePass(const unsigned int vaultId) {
     std::scoped_lock lock(passMutex_);
-    return activePasses_.insert(vaultId).second;
+    auto& passes = passes_[vaultId];
+    if (!passes.idle()) {
+        passes.exclusiveWaiting = now_();
+        return false;
+    }
+    passes.exclusive = true;
+    passes.exclusiveWaiting.reset();
+    return true;
 }
 
 void Controller::releasePass(const unsigned int vaultId) {
     std::scoped_lock lock(passMutex_);
-    activePasses_.erase(vaultId);
+    passes_[vaultId].exclusive = false;
+}
+
+bool Controller::startRemoteLocked(Passes& passes, const unsigned int remoteId) const {
+    if (passes.exclusive || passes.remotes.contains(remoteId)) return false;
+    if (!passes.remotes.empty() && passes.exclusiveWaiting && now_() - *passes.exclusiveWaiting < kExclusiveWaitBound)
+        return false;   // someone waits for the vault to be alone with it
+    passes.remotes.insert(remoteId);
+    return true;
+}
+
+bool Controller::tryAcquirePass(const vault::model::RemoteRef remote) {
+    std::scoped_lock lock(passMutex_);
+    return startRemoteLocked(passes_[remote.vault_id], remote.id);
+}
+
+void Controller::releasePass(const vault::model::RemoteRef remote) {
+    std::scoped_lock lock(passMutex_);
+    passes_[remote.vault_id].remotes.erase(remote.id);
+}
+
+void Controller::sharePass(const vault::model::RemoteRef remote) {
+    std::scoped_lock lock(passMutex_);
+    auto& passes = passes_[remote.vault_id];
+    passes.exclusive = false;
+    passes.remotes.insert(remote.id);
+    passes.round = {remote.id};
+}
+
+Controller::PassStart Controller::startPass(const vault::model::RemoteRef remote) {
+    std::scoped_lock lock(passMutex_);
+    auto& passes = passes_[remote.vault_id];
+    if (passes.idle() && (passes.round.empty() || passes.round.contains(remote.id))) {
+        passes.exclusive = true;
+        return PassStart::Maintenance;
+    }
+    if (!startRemoteLocked(passes, remote.id)) return PassStart::Busy;
+    passes.round.insert(remote.id);
+    return PassStart::Remote;
 }
 
 bool Controller::passRunning(const unsigned int vaultId) const {
     std::scoped_lock lock(passMutex_);
-    return activePasses_.contains(vaultId);
+    const auto it = passes_.find(vaultId);
+    return it != passes_.end() && !it->second.idle();
 }
 
 void Controller::markRegularWaiting(const unsigned int vaultId) {
@@ -246,27 +302,24 @@ void Controller::refreshEngines() {
     const auto& manager = runtime::Deps::get().storageManager;
     if (!manager) return;
 
-    std::unordered_set<unsigned int> enabled;
+    std::set<vault::model::RemoteRef> enabled;
     for (const auto& engine : manager->getEngines()) {
         if (!engine || !engine->vault) continue;
         {
             std::shared_lock lock(engine->mutex);
             if (!engine->sync || !engine->sync->enabled) continue;
         }
-        const auto id = engine->vault->id;
-        enabled.insert(id);
-        {
+        for (auto& task : createTasks(engine)) {
+            const auto ref = task->remoteRef();
+            enabled.insert(ref);
             std::scoped_lock lock(scheduleMutex_);
-            const auto it = tasks_.find(id);
-            if (it != tasks_.end() && it->second.task->engine == engine && !it->second.task->isInterrupted()) continue;
+            auto& entry = tasks_[ref];
+            if (entry.task && entry.task->engine == engine && !entry.task->isInterrupted()) continue;
+            if (entry.task) entry.task->interrupt();
+            entry.periodic = scheduledTime(*task);
+            entry.task = std::move(task);
+            entry.deferChanges = false;
         }
-        auto task = createTask(engine);
-        std::scoped_lock lock(scheduleMutex_);
-        auto& entry = tasks_[id];
-        if (entry.task) entry.task->interrupt();
-        entry.periodic = scheduledTime(*task);
-        entry.task = std::move(task);
-        entry.deferChanges = false;
     }
     {
         std::scoped_lock lock(scheduleMutex_);
@@ -279,10 +332,14 @@ void Controller::refreshEngines() {
     scheduleCv_.notify_one();
 }
 
-std::shared_ptr<Local> Controller::createTask(const std::shared_ptr<Engine>& engine) {
-    if (engine->type() == StorageType::Local) return createTask<Local>(engine);
-    if (engine->type() == StorageType::Cloud) return createTask<Cloud>(engine);
-    throw std::runtime_error("Unsupported StorageType: " + std::to_string(static_cast<int>(engine->type())));
+std::vector<std::shared_ptr<Local>> Controller::createTasks(const std::shared_ptr<Engine>& engine) {
+    if (engine->type() == StorageType::Local) return {std::make_shared<Local>(engine)};
+    if (engine->type() != StorageType::Cloud)
+        throw std::runtime_error("Unsupported StorageType: " + std::to_string(static_cast<int>(engine->type())));
+    std::vector<std::shared_ptr<Local>> tasks;
+    for (const auto& remote : std::static_pointer_cast<storage::CloudEngine>(engine)->remotes())
+        tasks.push_back(std::make_shared<Cloud>(engine, *remote));
+    return tasks;
 }
 
 }

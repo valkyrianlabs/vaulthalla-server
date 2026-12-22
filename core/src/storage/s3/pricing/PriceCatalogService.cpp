@@ -45,11 +45,14 @@ std::vector<PriceSubject> nodePriceSubjects() {
     if (!manager) return subjects;
     for (const auto& engine : manager->getEngines()) {
         const auto cloud = std::dynamic_pointer_cast<CloudEngine>(engine);
-        if (!cloud || !cloud->s3ProviderProfile()) continue;
-        auto subject = priceSubjectOf(*cloud);
-        for (auto& tier : std::exchange(subject.write_tiers, {}))
-            subjects.push_back({.profile = subject.profile, .key = subject.key, .tier = std::move(tier)});
-        subjects.push_back(std::move(subject));
+        if (!cloud) continue;
+        for (const auto& remote : cloud->remotes()) {
+            if (!remote->providerProfile()) continue;
+            auto subject = priceSubjectOf(*remote);
+            for (auto& tier : std::exchange(subject.write_tiers, {}))
+                subjects.push_back({.profile = subject.profile, .key = subject.key, .tier = std::move(tier)});
+            subjects.push_back(std::move(subject));
+        }
     }
     return subjects;
 }

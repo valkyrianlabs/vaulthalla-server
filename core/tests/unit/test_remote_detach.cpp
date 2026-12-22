@@ -293,7 +293,7 @@ TEST_F(RemoteDetachTest, RemoteDetachTurnsAnS3VaultIntoALocalVaultInPlace) {
     EXPECT_TRUE(std::filesystem::exists(backingOf(v, "/docs/b.txt")));
 
     EXPECT_EQ(count("SELECT count(*) FROM s3 WHERE vault_id = $1", v.id), 0u);
-    EXPECT_FALSE(db::query::vault::Remote::find(v.id));
+    EXPECT_TRUE(db::query::vault::Remote::list(v.id).empty());
     EXPECT_EQ(count("SELECT count(*) FROM directory_storage_tier t JOIN fs_entry e ON e.id = t.directory_id "
                     "WHERE e.vault_id = $1", v.id), 0u) << "a bucket attached later starts without tiers";
     EXPECT_EQ(count("SELECT count(*) FROM rsync r JOIN sync s ON s.id = r.sync_id WHERE s.vault_id = $1", v.id), 0u);

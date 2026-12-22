@@ -419,7 +419,7 @@ TEST_F(ReadGrantsDb, AGrantDecryptsForItsRecipientAndCarriesBothWorkingCredentia
     // The upstream half: the key created for exactly the vault's bucket, read-only.
     const auto& u = doc["upstream"];
     ASSERT_TRUE(u.is_object());
-    EXPECT_EQ(u["bucket"], s3v->bucket);
+    EXPECT_EQ(u["bucket"], s3v->onlyRemote().bucket);
     EXPECT_EQ(u["endpoint"], "https://s3.us-west-004.backblazeb2.com");
     EXPECT_EQ(u["region"], "us-west-004");
     EXPECT_EQ(u["capabilities"], json::array({"listBuckets", "listFiles", "readFiles"}));
@@ -428,7 +428,7 @@ TEST_F(ReadGrantsDb, AGrantDecryptsForItsRecipientAndCarriesBothWorkingCredentia
     {
         std::scoped_lock lock(cloud->mutex);
         ASSERT_EQ(cloud->readKeyRequests.size(), 1u);
-        EXPECT_EQ(cloud->readKeyRequests[0].bucket, s3v->bucket);
+        EXPECT_EQ(cloud->readKeyRequests[0].bucket, s3v->onlyRemote().bucket);
         ASSERT_TRUE(cloud->readKeys.contains(u["access_key_id"].get<std::string>()));
     }
     EXPECT_EQ(issued.grant.upstream_key_id, u["access_key_id"].get<std::string>());
@@ -593,9 +593,9 @@ TEST_F(ReadGrantsDb, AnApiKeyWithLiveGrantsIsNotRemoved) {
     const auto vault = s3Vault();
     const auto s3v = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     const auto issued = rg::issue(superUser, {.vault_id = vault->id, .recipients = {sentinel}});
-    EXPECT_EQ(db::query::vault::ReadGrants::liveCountForApiKey(s3v->api_key_id), 1u);
+    EXPECT_EQ(db::query::vault::ReadGrants::liveCountForApiKey(s3v->onlyRemote().api_key_id), 1u);
     (void)rg::revoke(superUser, issued.grant.grant_id);
-    EXPECT_EQ(db::query::vault::ReadGrants::liveCountForApiKey(s3v->api_key_id), 0u);
+    EXPECT_EQ(db::query::vault::ReadGrants::liveCountForApiKey(s3v->onlyRemote().api_key_id), 0u);
 }
 
 // ---- secrets never at rest, in the audit trail or in logs ---------------------------------------------------------

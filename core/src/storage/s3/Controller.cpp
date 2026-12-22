@@ -119,15 +119,15 @@ namespace vh::storage::s3 {
         // lock set while a sync pass, hydrate, purge or retry is in flight stops its next request. Bytes of a GET
         // already granted are not re-checked mid-stream.
         if (kind != RequestKind::DownloadBytes) upstream::guard::require(identity_);
-        // The vault's remote access gate (storage/RemoteAccess.hpp), the last line behind the sync pass, upload,
+        // The remote's access gate (storage/RemoteAccess.hpp), the last line behind the sync pass, upload,
         // delete, publish and hydrate checks: no write leaves a read-only vault, no request at all one without access.
-        if (const auto vaultId = usageRemote().vault_id; vaultId != 0 && kind != RequestKind::DownloadBytes) {
+        if (const auto remote = usageRemote(); remote.vault_id != 0 && kind != RequestKind::DownloadBytes) {
             if (kind == RequestKind::Put || kind == RequestKind::MultipartPut ||
                 kind == RequestKind::Copy || kind == RequestKind::Delete)
-                remote_access::requireWrite(vaultId, kind == RequestKind::Delete ? "DELETE"
-                                                     : kind == RequestKind::Copy ? "COPY" : "PUT");
-            else remote_access::requireRead(vaultId, kind == RequestKind::List ? "LIST"
-                                                     : kind == RequestKind::Head ? "HEAD" : "GET");
+                remote_access::requireWrite(remote, kind == RequestKind::Delete ? "DELETE"
+                                                    : kind == RequestKind::Copy ? "COPY" : "PUT");
+            else remote_access::requireRead(remote, kind == RequestKind::List ? "LIST"
+                                                    : kind == RequestKind::Head ? "HEAD" : "GET");
         }
         // A Roles Anywhere key without a usable session refuses here, before anything is counted or opened.
         if (kind != RequestKind::DownloadBytes && apiKey_) aws::requireCredentials(*apiKey_);

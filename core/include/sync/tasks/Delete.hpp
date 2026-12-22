@@ -22,11 +22,13 @@ struct Delete final : concurrency::PromisedTask {
     Target target;
     std::shared_ptr<model::ScopedOp> op;
     Type type{Type::PURGE};
+    const storage::Remote* remote;   // REMOTE: the engine's remote to delete from; null: its only one
 
     Delete(std::shared_ptr<storage::Engine> eng,
                Target tgt,
                std::shared_ptr<model::ScopedOp> op,
-               Type type = Type::PURGE);
+               Type type = Type::PURGE,
+               const storage::Remote* from = nullptr);
 
     void operator()() override;
 };

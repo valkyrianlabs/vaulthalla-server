@@ -222,8 +222,8 @@ TEST_F(UpstreamOpsTest, GeneratesAnAvailableName) {
     const auto vault = s3Vault(keyId, "", up::Provision{.mode = up::BucketMode::Create, .generate_name = true});
     const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(runtime::Deps::get().storageManager->getVault(vault->id));
     ASSERT_TRUE(s3);
-    EXPECT_TRUE(s3->bucket.starts_with("vh-up-vault-")) << s3->bucket;
-    EXPECT_TRUE(exists(s3->bucket));
+    EXPECT_TRUE(s3->onlyRemote().bucket.starts_with("vh-up-vault-")) << s3->onlyRemote().bucket;
+    EXPECT_TRUE(exists(s3->onlyRemote().bucket));
 }
 
 TEST_F(UpstreamOpsTest, CreatingOverAnExistingBucketNeverTakesItOver) {

@@ -205,8 +205,8 @@ PolicyPtr copyPolicy(const PolicyPtr& policy, const VaultType type) {
 // True when the bucket already holds objects, so encrypting (or not) over it changes what existing readers see.
 bool bucketHoldsData(const S3Vault& s3) {
     if (paths::testMode) return false;
-    const auto key = runtime::Deps::get().apiKeyManager->getAPIKey(s3.api_key_id);
-    const storage::s3::Controller controller(key, s3.bucket);
+    const auto key = runtime::Deps::get().apiKeyManager->getAPIKey(s3.onlyRemote().api_key_id);
+    const storage::s3::Controller controller(key, s3.onlyRemote().bucket);
     if (const auto [valid, message] = controller.validateAPICredentials(); !valid)
         throw Invalid("cannot reach the S3 bucket with this API key: " + message);
     return !controller.isBucketEmpty();
@@ -260,7 +260,7 @@ void recordWaiver(const Actor& actor, const std::shared_ptr<S3Vault>& s3) {
     auto waiver = std::make_shared<sync::model::Waiver>();
     waiver->vault = s3;
     waiver->user = actor;
-    waiver->apiKey = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
+    waiver->apiKey = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
     waiver->encrypt_upstream = s3->encrypt_upstream;
     waiver->waiver_text = waiverTextFor(*s3);
     db::query::vault::Waiver::addWaiver(waiver);
@@ -392,7 +392,7 @@ VaultPtr create(const Actor& actor, const Create& req) {
             throw Conflict("bucket '" + req.s3->bucket + "' is already the storage of vault '" + owner->vault_name +
                            "' (ID " + std::to_string(owner->vault_id) + ") with this API key");
         auto s3 = std::make_shared<S3Vault>(req.name, req.s3->api_key_id, req.s3->bucket);
-        s3->storage_tier_id = normalizedTier(req.s3->api_key_id, req.s3->storage_tier);
+        s3->onlyRemote().storage_tier_id = normalizedTier(req.s3->api_key_id, req.s3->storage_tier);
         s3->encrypt_upstream = req.s3->encrypt_upstream.value_or(true);
         vault = s3;
     } else {
@@ -414,9 +414,9 @@ VaultPtr create(const Actor& actor, const Create& req) {
     // anything after it fails: a bucket this attempt created is deleted only while empty, an adoption is released.
     upstream::ProvisionTicket ticket;
     if (provisioning) {
-        const auto s3 = std::static_pointer_cast<S3Vault>(vault);
-        ticket = upstream::beginProvision(actor, s3->api_key_id, req.name, s3->bucket, *req.s3->provision);
-        s3->bucket = ticket.bucket;
+        auto& remote = std::static_pointer_cast<S3Vault>(vault)->onlyRemote();
+        ticket = upstream::beginProvision(actor, remote.api_key_id, req.name, remote.bucket, *req.s3->provision);
+        remote.bucket = ticket.bucket;
     }
 
     std::shared_ptr<S3Vault> needsWaiver;
@@ -428,14 +428,14 @@ VaultPtr create(const Actor& actor, const Create& req) {
                 // "Adopt only while empty" (the S3 gateway's CreateBucket): objects that arrived since the
                 // provisioner listed the bucket are no informed adoption.
                 if (req.s3->provision && req.s3->provision->mode == upstream::BucketMode::CreateOrAdoptEmpty)
-                    throw Conflict("bucket '" + s3->bucket + "' holds objects; it is only used while empty");
+                    throw Conflict("bucket '" + s3->onlyRemote().bucket + "' holds objects; it is only used while empty");
                 // An accepted adoption is the informed acceptance: its confirmation text carried the waiver.
                 const bool accepted = req.accept_waiver || (ticket.active() && ticket.mode == upstream::BucketMode::Adopt);
                 if (!accepted) throw NeedsConfirmation("encryption_waiver", waiverTextFor(*s3));
                 needsWaiver = s3;
             }
             probe = vault_capability::probeBinding(
-                s3->api_key_id, s3->bucket,
+                s3->onlyRemote().api_key_id, s3->onlyRemote().bucket,
                 vault::model::layoutForNewVault(s3->encrypt_upstream) == vault::model::StorageLayout::OpaqueV1);
         }
 
@@ -495,30 +495,33 @@ VaultPtr update(const Actor& actor, const Update& req) {
     if (existing->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(staged);
         const auto before = std::static_pointer_cast<S3Vault>(existing);
-        if (req.api_key_id && *req.api_key_id != before->api_key_id) {
+        auto& remote = s3->onlyRemote();
+        const auto& was = before->onlyRemote();
+        if (req.api_key_id && *req.api_key_id != was.api_key_id) {
             requireConsume(actor, *req.api_key_id);
-            s3->api_key_id = *req.api_key_id;
+            remote.api_key_id = *req.api_key_id;
         }
         if (req.bucket) {
             if (req.bucket->empty()) throw Invalid("bucket cannot be empty");
-            if (*req.bucket != before->bucket) requireValidBucket(*req.bucket);   // legacy names keep working unchanged
-            s3->bucket = *req.bucket;
+            if (*req.bucket != was.bucket) requireValidBucket(*req.bucket);   // legacy names keep working unchanged
+            remote.bucket = *req.bucket;
         }
-        if (s3->api_key_id != before->api_key_id || s3->bucket != before->bucket) {
-            requireBucketUnprotected(s3->api_key_id, s3->bucket);
-            if (const auto owner = db::query::vault::Vault::bucketOwner(s3->api_key_id, s3->bucket);
+        if (remote.api_key_id != was.api_key_id || remote.bucket != was.bucket) {
+            requireBucketUnprotected(remote.api_key_id, remote.bucket);
+            if (const auto owner = db::query::vault::Vault::bucketOwner(remote.api_key_id, remote.bucket);
                 owner && owner->vault_id != existing->id)
-                throw Conflict("bucket '" + s3->bucket + "' is already the storage of " +
+                throw Conflict("bucket '" + remote.bucket + "' is already the storage of " +
                                std::string(owner->deleted ? "deleted vault '" : "vault '") + owner->vault_name + "' (ID " +
                                std::to_string(owner->vault_id) + ") with this API key");
         }
         // The tier is provider-specific: re-normalize whenever it or the key (provider) changes.
-        if (req.storage_tier || s3->api_key_id != before->api_key_id)
-            s3->storage_tier_id = normalizedTier(s3->api_key_id, req.storage_tier ? *req.storage_tier : s3->storage_tier_id);
-        if (s3->api_key_id != before->api_key_id)
-            for (const auto& row : db::query::fs::DirectoryTier::list(before->remote())) {
+        if (req.storage_tier || remote.api_key_id != was.api_key_id)
+            remote.storage_tier_id = normalizedTier(remote.api_key_id,
+                                                    req.storage_tier ? *req.storage_tier : remote.storage_tier_id);
+        if (remote.api_key_id != was.api_key_id)
+            for (const auto& row : db::query::fs::DirectoryTier::list(before->refOf(was))) {
                 try {
-                    (void)normalizedTier(s3->api_key_id, row.tier_id);
+                    (void)normalizedTier(remote.api_key_id, row.tier_id);
                 } catch (const Invalid& e) {
                     throw Invalid("the storage tier set for " + row.path.string() + " doesn't exist with this API key's "
                                   "provider (change it with vh fs tier): " + e.what());
@@ -560,9 +563,11 @@ VaultPtr update(const Actor& actor, const Update& req) {
     if (existing->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(staged);
         const auto before = std::static_pointer_cast<S3Vault>(existing);
-        rebound = s3->api_key_id != before->api_key_id || s3->bucket != before->bucket;
+        const auto& remote = s3->onlyRemote();
+        const auto& was = before->onlyRemote();
+        rebound = remote.api_key_id != was.api_key_id || remote.bucket != was.bucket;
         if (rebound)
-            probe = vault_capability::probeBinding(s3->api_key_id, s3->bucket,
+            probe = vault_capability::probeBinding(remote.api_key_id, remote.bucket,
                                                    before->storage_layout == vault::model::StorageLayout::OpaqueV1);
     }
 
@@ -754,7 +759,8 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
         const auto s3 = std::static_pointer_cast<S3Vault>(live);
         requireKeyLossAccepted(s3->encrypt_upstream && !deleteUpstream &&
                                    !db::query::vault::Key::currentKeyExportedAt(req.id).has_value(),
-                               req.accept_key_loss, live->name, s3->bucket, vault::model::keyExportCommand(req.id),
+                               req.accept_key_loss, live->name, s3->onlyRemote().bucket,
+                                   vault::model::keyExportCommand(req.id),
                                vault::retention::windowsFor(live->type).key_retention_window);
     }
     if (req.now) requireNowConfirmed(req.confirm_now, live->name);
@@ -797,9 +803,9 @@ RemovalPlan removalPlan(const Actor& actor, const unsigned int vaultId) {
     if (const auto key = db::query::vault::Key::getVaultKey(vaultId)) plan.key_version = key->version;
     if (vault->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(vault);
-        plan.bucket = s3->bucket;
+        plan.bucket = s3->onlyRemote().bucket;
         plan.encrypted_upstream = s3->encrypt_upstream;
-        if (const auto key = db::query::vault::APIKey::getAPIKey(s3->api_key_id))
+        if (const auto key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id))
             plan.provider = vault::model::to_string(key->provider);
     }
     return plan;
@@ -847,8 +853,8 @@ Details get(const Actor& actor, const unsigned int vaultId) {
     if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(out.vault);
         s3 && s3->storage_layout == vault::model::StorageLayout::OpaqueV1)
         out.manifest = out.vault->uid ? cloud_storage::describeReplicas(vl::keykit::toBase32(*out.vault->uid),
-                                                                        db::query::sync::ManifestApply::status(s3->remote()))
-                                      : db::query::sync::ManifestApply::status(s3->remote());
+                                                                        db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote())))
+                                      : db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote()));
     if (const auto owner = vh::identities::manager().user(out.vault->owner_id)) out.owner_name = owner->name();
     return out;
 }

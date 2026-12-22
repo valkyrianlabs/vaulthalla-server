@@ -498,7 +498,7 @@ protected:
         vault::envelopes::setStoreFactoryForTesting([](const uint32_t vaultId) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
             const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
             if (!s3) throw std::runtime_error("not an S3 vault");
-            return std::make_shared<storage::s3::ManifestStore>(buckets.at(s3->bucket),
+            return std::make_shared<storage::s3::ManifestStore>(buckets.at(s3->onlyRemote().bucket),
                                                                 vl::vaultfmt::manifest::WriteCapability::Conditional);
         });
         reset();
@@ -790,7 +790,7 @@ TEST_F(CloudStorageTest, ANewVaultIsRegisteredAtItsFirstFileKeyedAttachedRetaine
     ASSERT_TRUE(s3);
     EXPECT_TRUE(s3->encrypt_upstream);
     EXPECT_EQ(s3->storage_layout, vault::model::StorageLayout::OpaqueV1);
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::Full);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::Full);
     // Automatic enrollment: only the account key's envelopes, and they are envelopes for this vault.
     ASSERT_TRUE(cloud_.enrollments.contains(uid));
     const auto& sent = cloud_.enrollments[uid]["envelopes"];
@@ -1026,7 +1026,7 @@ TEST_F(CloudStorageTest, TheAccessGateFollowsTheAccountAndASupersededKeyIsAskedF
     cloud_.cause = "restricted";
     cloud_.enforce();
     (void)tick();
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::ReadOnly);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::ReadOnly);
     EXPECT_NE(*DB::get(id)->key_id, firstKey) << "the superseded key was replaced";
     EXPECT_EQ(DB::get(id)->key_access, std::optional<std::string>("read_delete"));
     EXPECT_EQ(db::query::vault::APIKey::getAPIKey(*DB::get(id)->api_key_id)->cloud_access, std::optional<std::string>("read_delete"));
@@ -1037,7 +1037,7 @@ TEST_F(CloudStorageTest, TheAccessGateFollowsTheAccountAndASupersededKeyIsAskedF
     cloud_.cause = "suspended";
     cloud_.enforce();
     (void)tick();
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::None);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::None);
     EXPECT_EQ(DB::get(id)->key_state, "none");
     EXPECT_EQ(readLocal(id, "/a.txt"), "alpha") << "local copies keep working";
     // active again: a full key, the gate open.
@@ -1047,8 +1047,9 @@ TEST_F(CloudStorageTest, TheAccessGateFollowsTheAccountAndASupersededKeyIsAskedF
     // As the cloud does: a revoked key is never reinstated, so the server asks for a new one (the drill's finding:
     // the gate stayed closed after the account paid again).
     const auto requestsBefore = callsTo("POST /v1/storage/vaults/");
-    for (int i = 0; i < 3 && storage::remote_access::mode(id) != storage::remote_access::Mode::Full; ++i) (void)tick();
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::Full);
+    for (int i = 0; i < 3 &&
+         storage::remote_access::mode(remoteOf(id)) != storage::remote_access::Mode::Full; ++i) (void)tick();
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::Full);
     EXPECT_GT(callsTo("POST /v1/storage/vaults/"), requestsBefore) << "a new bucket key was asked for";
     EXPECT_EQ(DB::get(id)->key_state, "active");
     // An operator can't set a managed vault's access by hand.
@@ -1066,7 +1067,7 @@ TEST_F(CloudStorageTest, UnlinkIsRefusedWhileVaultsAreManagedUnlessForced) {
     EXPECT_TRUE(db::query::cloud::Link::get());
     EXPECT_EQ(code([&] { return ops::cloud::unlink(superUser, ops::cloud::Channel::Cli, true); }), "ok");
     EXPECT_FALSE(db::query::cloud::Link::get());
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::None);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::None);
     EXPECT_EQ(readLocal(id, "/a.txt"), "alpha");
 }
 
@@ -1082,7 +1083,7 @@ TEST_F(CloudStorageTest, EjectionTurnsTheKeyIntoTheCustomersInPlaceAndMovesNoDat
     const auto key = db::query::vault::APIKey::getAPIKey(*DB::get(id)->api_key_id);
     EXPECT_EQ(key->origin, "customer");
     EXPECT_TRUE(key->editable());
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::Full);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::Full);
     EXPECT_TRUE(cloud_.vaults[uidOf(id)].convertedAt) << "reported /ejected";
     EXPECT_EQ(bucket->keys(), objectsBefore) << "no data moved";
     EXPECT_TRUE(bucket->requests().empty()) << "no request reached the bucket";
@@ -1100,7 +1101,7 @@ TEST_F(CloudStorageTest, AMovedVaultKeepsItsDataReadOnlyAndIsKeptLocalOnRequest)
     cloud_.vaults[uidOf(id)].hidden = true;   // restored onto another server: no longer this deployment's
     (void)tick();
     EXPECT_EQ(state(id), "moved");
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::None);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::None);
     EXPECT_EQ(readLocal(id, "/a.txt"), "alpha");
     EXPECT_TRUE(std::ranges::any_of(cs::health(), [](const cs::HealthIssue& h) { return h.code == "vault_cloud_moved"; }));
     EXPECT_EQ(code([&] { return cs::setSwitch(superUser, id, false, std::nullopt, cs::Channel::Cli); }), "invalid")
@@ -1123,7 +1124,7 @@ TEST_F(CloudStorageTest, AVaultTheCloudListsAsMovedStopsAtOnceAndNamesWhereItWen
     (void)tick();
     EXPECT_EQ(state(id), "moved");
     EXPECT_EQ(DB::get(id)->reason, std::optional<std::string>("restored on nas2"));
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::None);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::None);
     EXPECT_EQ(readLocal(id, "/a.txt"), "alpha");
     // The portal page for leaving managed storage is the cloud's address; one that isn't https is refused.
     EXPECT_EQ(cs::status(superUser).ejection.value("portal_url", ""), "https://app.vaulthalla.test/storage/leave");
@@ -1216,7 +1217,8 @@ TEST_F(CloudStorageTest, AnEndedPlanWaitsForAConfirmationOrTheGracePeriodAndASin
     (void)tick();
     EXPECT_EQ(state(id), "active");
     EXPECT_EQ(DB::get(id)->reason, std::optional<std::string>("ended_pending_confirmation"));
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::None) << "attached, without access";
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)),
+              storage::remote_access::Mode::None) << "attached, without access";
     EXPECT_FALSE(db::query::vault::RemoteDetach::get(id));
     EXPECT_TRUE(cs::status(superUser).ended.has_value());
     EXPECT_TRUE(std::ranges::any_of(cs::health(), [](const cs::HealthIssue& h) { return h.code == "cloud_storage_ended_pending"; }));
@@ -1367,7 +1369,7 @@ TEST_F(CloudStorageTest, AManagedVaultRestoredHereGetsAKeyOfItsOwnAndIsAdoptedOn
     EXPECT_EQ(row->key_state, "active");
     EXPECT_EQ(row->api_key_id, std::optional<uint32_t>(again.api_key_id));
     EXPECT_EQ(cloud_.keys.at(again.key_id).state, "active") << "acknowledged once adopted";
-    EXPECT_EQ(storage::remote_access::mode(id), storage::remote_access::Mode::Full);
+    EXPECT_EQ(storage::remote_access::mode(remoteOf(id)), storage::remote_access::Mode::Full);
     DB::remove(id);   // later tests in the suite share the fake cloud buckets and API key manager
 }
 

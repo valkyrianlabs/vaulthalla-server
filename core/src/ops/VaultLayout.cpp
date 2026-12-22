@@ -191,7 +191,7 @@ Status start(const Actor& actor, const StartRequest& request) {
                                    vault::layout::to_string(existing->state)));
     try {
         // The capability as the bucket answers now, not as a probe once recorded it (spec 01 §6.1 step 5).
-        (void)storage::bucket_capability::reprobe(engine->remote(), *engine->s3Controller());
+        (void)storage::bucket_capability::reprobe(engine->onlyRemote().ref(), *engine->onlyRemote().controller());
         vault::layout::requirePreconditions(*engine);
     } catch (const std::exception& e) {
         throw Conflict(fmt::format("vault '{}' can't migrate now: {}", vault->name, e.what()));
@@ -242,9 +242,9 @@ CleanupAnswer cleanup(const Actor& actor, const CleanupRequest& request) {
     if (!row->manifest_verified_at)
         throw Conflict("the bucket's encrypted manifest has not been verified yet; nothing is deleted before it is");
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
-    if (const auto key = engine->s3ApiKey(); key && s3)
-        if (storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->bucket)))
-            throw Denied("bucket '" + s3->bucket + "' has a protection lock: nothing in it is deleted");
+    if (const auto key = engine->onlyRemote().apiKey(); key && s3)
+        if (storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->onlyRemote().bucket)))
+            throw Denied("bucket '" + s3->onlyRemote().bucket + "' has a protection lock: nothing in it is deleted");
     auth::stepup::require(auth::stepup::Family::DataDestroy, "vault.layout.cleanup:" + std::to_string(vault->id));
     d::Q::confirmCleanup(vault->id, actor->id);
     out.started = true;

@@ -13,23 +13,24 @@ using namespace vh::storage;
 using namespace vh::fs::model;
 
 Download::Download(std::shared_ptr<CloudEngine> eng,
+                           const Remote& from,
                            std::shared_ptr<File> f,
                            std::shared_ptr<model::ScopedOp> op,
                            const bool freeAfter)
-    : engine(std::move(eng)), file(std::move(f)), op(std::move(op)), freeAfterDownload(freeAfter) {}
+    : engine(std::move(eng)), remote(from), file(std::move(f)), op(std::move(op)), freeAfterDownload(freeAfter) {}
 
 void Download::operator()() {
     try {
         if (!op) throw std::runtime_error("DownloadTask: null scoped operation");
         op->start(file->size_bytes);
         std::shared_ptr<File> local;
-        if (freeAfterDownload) local = engine->indexAndDeleteFile(file);
+        if (freeAfterDownload) local = engine->indexAndDeleteFile(remote, file);
         else {
-            if (const auto blocked = engine->selectedDownloadBlocked(file)) throw *blocked;
-            local = engine->downloadFile(file);
+            if (const auto blocked = engine->selectedDownloadBlocked(remote, file)) throw *blocked;
+            local = engine->downloadFile(remote, file);
         }
         op->success = true;
-        if (local) recordBaseline(engine, vh::sync::model::Baseline::afterDownload(*local, *file));
+        if (local) recordBaseline(remote.ref(), vh::sync::model::Baseline::afterDownload(*local, *file));
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         log::Registry::sync()->debug("[DownloadTask] Not downloaded (request budget): {} - {}",
                                      log::file(file->id, file->path), e.what());

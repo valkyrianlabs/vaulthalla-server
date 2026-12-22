@@ -2,6 +2,7 @@
 
 #include "fs/Fwd.hpp"
 #include "storage/s3/RequestUsage.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,7 @@ class CloudEngine;
 
 // One remote read the price budget must approve before any body is fetched.
 struct RemoteFetchRequest {
+    vault::model::RemoteRef remote{};   // the bucket it is read from
     std::filesystem::path path;   // vault path of the object
     std::string operation;        // ledger operation and usage source: "preview_hydrate" | "preview_ranged"
     uint64_t head_requests{};

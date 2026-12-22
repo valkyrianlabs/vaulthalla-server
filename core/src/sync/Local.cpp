@@ -5,7 +5,9 @@
 #include "sync/Controller.hpp"
 #include "storage/Engine.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/ScopedS3RequestBudget.hpp"
 #include "sync/model/Policy.hpp"
+#include "sync/model/RemotePolicy.hpp"
 #include "vault/model/Vault.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
@@ -32,6 +34,7 @@
 #include "preview/cache/Store.hpp"
 
 #include <algorithm>
+#include <list>
 #include <mutex>
 #include <shared_mutex>
 #include <set>
@@ -142,7 +145,6 @@ void Local::startTask() {
     noteSyncTimes(false);
 
     newEvent();
-    event = engine->latestSyncEvent;
 }
 
 void Local::processSharedOps() {
@@ -184,10 +186,10 @@ void Local::processSharedOps() {
 }
 
 bool Local::markBudgetExceededIfAny() const {
-    if (!engine || !event || engine->type() != StorageType::Cloud) return false;
+    const auto* remote = passRemote();
+    if (!event || !remote) return false;
 
-    const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
-    const auto metrics = cloud->s3RequestMetrics();
+    const auto metrics = remote->s3RequestMetrics();
     event->applyS3RequestMetrics(metrics);
     if (!metrics.budget_exceeded) return false;
 
@@ -254,7 +256,7 @@ void Local::finishRun() noexcept {
         event->stop();
         event->parseCurrentStatus();
         // Only the event this run created is saved (startTask may have failed before it existed).
-        if (engine && event == engine->latestSyncEvent) engine->saveSyncEvent();
+        if (engine && event->id != 0) engine->saveSyncEvent(event);
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[FSTask] Vault '{}': the sync event could not be saved: {}", id, e.what());
     } catch (...) {
@@ -314,8 +316,8 @@ void Local::rescheduleAfterRun() {
 
 void Local::newEvent() {
     uint8_t runNowTrigger = 3;
-    if (consumePendingRunNow(runNowTrigger)) engine->newSyncEvent(runNowTrigger);
-    else engine->newSyncEvent();
+    if (!consumePendingRunNow(runNowTrigger)) runNowTrigger = 0;   // scheduled
+    event = engine->newSyncEvent(runNowTrigger, remoteRef().id);
 }
 
 void Local::processFutures() {
@@ -347,8 +349,7 @@ void Local::processFutures() {
     // The request budget ran out: the operations it refused are simply not done (they are planned again next
     // pass). The phase barrier stops the pass as STALLED with the budget's reason (Executor::run); one line here,
     // not an error per object, and no ERROR status on top of the stall.
-    if (engine && engine->type() == StorageType::Cloud &&
-        std::static_pointer_cast<CloudEngine>(engine)->s3RequestMetrics().budget_exceeded) {
+    if (const auto* remote = passRemote(); remote && remote->s3RequestMetrics().budget_exceeded) {
         log::Registry::sync()->warn("[FSTask] Vault '{}': {} operation(s) not done: the S3 request budget is used up",
                                     engine->vault ? engine->vault->id : 0u, failed);
         return;
@@ -366,6 +367,17 @@ void Local::processFutures() {
 }
 
 unsigned int Local::vaultId() const { return engine->vault->id; }
+
+const vh::storage::Remote* Local::passRemote() const {
+    if (remote_ || !engine || engine->type() != StorageType::Cloud) return remote_;
+    const auto& remotes = std::static_pointer_cast<CloudEngine>(engine)->remotes();
+    return remotes.size() == 1 ? remotes.front().get() : nullptr;
+}
+
+vh::vault::model::RemoteRef Local::remoteRef() const {
+    const auto* remote = passRemote();
+    return {.vault_id = vaultId(), .id = remote ? remote->ref().id : 0};
+}
 
 void Local::requeue(const bool deferChanges) {
     if (const auto& controller = runtime::Deps::get().syncController) controller->requeue(shared_from_this(), deferChanges);
@@ -539,7 +551,12 @@ void Local::removeTrashedFiles() {
         // Another writer names this vault (design/sync/manifest-applier.md, "Trash with another writer"): it may
         // restore the file and name the same object live again, so the purge stays local and no remote DELETE goes
         // out. A vault this server alone writes keeps purging remotely (its own restore ends the trash row first).
-        const bool shared = cloud->manifestNamesOtherWriters();
+        const bool shared = std::ranges::any_of(cloud->remotes(),
+                                                [](const auto& r) { return r->manifestNamesOtherWriters(); });
+        // The pass's own remote is on the pass's request budget already; each other one gets its own for the purge.
+        std::list<ScopedS3RequestBudget> budgets;
+        for (const auto& remote : cloud->remotes())
+            if (remote.get() != passRemote()) budgets.emplace_back(*remote, cloud->remote_policy()->s3_request_budget);
 
         for (const auto& file : files) {
             auto scoped = op(Throughput::Metric::DELETE);
@@ -554,7 +571,8 @@ void Local::removeTrashedFiles() {
                 } else {
                     cloud->purge(file);
                 }
-                db::query::sync::RemoteObjectIndex::deleteKey(cloud->remote(), key);
+                for (const auto& remote : cloud->remotes())
+                    db::query::sync::RemoteObjectIndex::deleteKey(remote->ref(), key);
                 purged.push_back({file, scoped});
                 remoteIndexMutated = true;
                 purgeSucceeded = true;
@@ -573,10 +591,11 @@ void Local::removeTrashedFiles() {
             if (!purgeSucceeded) scoped->stop();
         }
 
-        bool manifestPublished = true;
-        if (remoteIndexMutated) {
+        bool manifestPublished = true;   // by every remote: a file is done when none of them names it any more
+        for (const auto& remote : cloud->remotes()) {
+            if (!remoteIndexMutated) break;
             try {
-                cloud->publishRemoteIndexManifestWithRetry();
+                remote->publishRemoteIndexManifestWithRetry();
             } catch (const std::exception& e) {
                 ++failed;
                 manifestPublished = false;

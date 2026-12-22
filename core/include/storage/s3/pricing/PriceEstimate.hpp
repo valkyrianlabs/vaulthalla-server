@@ -30,12 +30,12 @@ struct PriceSubject {
     provider::ProfilePtr profile;
     std::shared_ptr<vh::vault::model::APIKey> key;
     std::optional<provider::StorageTier> tier;
-    // Other tiers its writes may go to (the vault's directories', CloudEngine::directoryTierChoices). A run that writes is
+    // Other tiers its writes may go to (the vault's directories', Remote::directoryTierChoices). A run that writes is
     // priced as if all of it went to the dearest, and has no price when one of them has none: never too low.
     std::vector<provider::StorageTier> write_tiers{};
 };
 
-[[nodiscard]] PriceSubject priceSubjectOf(const vh::storage::CloudEngine& engine);
+[[nodiscard]] PriceSubject priceSubjectOf(const vh::storage::Remote& remote);
 
 [[nodiscard]] PriceEstimateReport estimatePlannedS3Sync(
     const PriceSubject& subject,
@@ -44,7 +44,7 @@ struct PriceSubject {
     IPriceCatalogStore* catalogStore = nullptr);
 
 [[nodiscard]] PriceEstimateReport estimatePlannedS3Sync(
-    const vh::storage::CloudEngine& engine,
+    const vh::storage::Remote& remote,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     PriceEstimateOptions options = {},
     IPriceCatalogStore* catalogStore = nullptr);

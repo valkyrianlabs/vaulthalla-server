@@ -39,7 +39,7 @@ bool skippedAsArchived(const std::shared_ptr<Cloud>& ctx, const std::shared_ptr<
     std::string why;
     if (const auto engine = ctx->cloudEngine(); engine && indexed.state != archive::State::Archived) {
         try {
-            const auto blocked = engine->selectedDownloadBlocked(remote);
+            const auto blocked = engine->selectedDownloadBlocked(ctx->remote(), remote);
             if (!blocked) return false;
             why = blocked->what();
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {

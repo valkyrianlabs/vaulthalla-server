@@ -332,7 +332,7 @@ unsigned copyEnvelopes(Ctx& ctx) {
         if (bytes.empty() && ctx.row.mode == Mode::InPlace) continue;   // the bucket's own: rewrapped below
         if (bytes.empty()) {
             ctx.checkpoint();
-            if (!store) store.emplace(ctx.cloud->s3Controller());
+            if (!store) store.emplace(ctx.cloud->onlyRemote().controller());
             std::optional<vl::vaultfmt::manifest::StoredObject> object;
             try {
                 object = store->get(kev1::objectKey(e.kid), std::nullopt);
@@ -491,7 +491,7 @@ void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& resul
             result.busy = true;
             return;
         }
-        storage::remote_access::forget(vaultId);
+        storage::remote_access::forgetVault(vaultId);
         if (deps.swapEngine) deps.swapEngine(vaultId);
         if (deps.afterStep) deps.afterStep("swapped");
         Q::markDone(vaultId);
@@ -664,7 +664,7 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
                                            {"backlog_skipped", static_cast<int64_t>(outcome.backlog_skipped)}}},
                               fmt::format("[RemoteDetach] Vault {} cut over to local storage: every file is held here; "
                                           "bucket '{}' was left in place", vaultId, ctx->row.bucket));
-            storage::remote_access::forget(vaultId);   // its row went with the S3 binding
+            storage::remote_access::forgetVault(vaultId);   // its row went with the S3 binding
             ctx->step("cutover");
             result.state = State::Cutover;
             try {
@@ -736,7 +736,7 @@ AbortResult runAbort(const uint32_t vaultId) {
         try {
             const auto held = d::AttachQ::envelopeBytes(vaultId, *it.kid);
             if (held && cloud) {
-                if (!store) store.emplace(cloud->s3Controller());
+                if (!store) store.emplace(cloud->onlyRemote().controller());
                 const auto object = store->get(d::kev1::objectKey(*it.kid), std::nullopt);
                 if (object && object->bytes == *held) {
                     d::AttachQ::clearEnvelopeBytes(vaultId, *it.kid);

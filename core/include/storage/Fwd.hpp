@@ -5,6 +5,7 @@
 namespace vh::storage {
     struct Engine;
     class CloudEngine;
+    class Remote;
     class Manager;
     class PlaintextReader;
 }

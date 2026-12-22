@@ -74,12 +74,13 @@ and their operations shared the sync pool until 1.25.0, and once every worker he
 After every run a regular sync task reschedules itself (`Local::finishRun`, a scope guard): SUCCESS and STALLED at the
 interval, anything else with backoff (interval x 2^(n-1), capped at max(interval, 1 h)); scoped, interrupted and
 replaced tasks are not rescheduled. A stage that fails ends the pass (`Local::runStages`).
-`sync::Controller` keeps one scheduled regular task per vault. A dispatched task owns that slot while waiting for
+`sync::Controller` keeps one scheduled regular task per local vault and per remote of a cloud vault.
+A dispatched task owns that slot while waiting for
 the pass pool and until it reports back. Filesystem writes share a two-second quiet period capped at 30 seconds,
 and an open resumable upload uses the cap as a checkpoint until the session finishes. Writes received during a pass
 collect in one pending window and respect failure backoff. Explicit sync requests make the slot immediately due or
 schedule one immediate follow-up. A pass publishes its event after PostgreSQL creates its UUID and retries a
-failed final event save once at the start of a later pass.
+failed final event save once at the start of a later pass of the same remote.
 
 `core/src/runtime/Manager.cpp` owns the service lifecycle. It runs a watchdog every 2s and restarts
 a service after 500ms. Start order:
@@ -1715,9 +1716,19 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   and stay with `remote_id` NULL. Queries on a bucket's state take a `RemoteRef{vault_id, id}`
   (`vault/model/RemoteRef.hpp`), so a vault id where a bucket is meant doesn't compile; whole-vault questions ("is this
   key version still used?") keep the vault id. `db::query::vault::Remote`: `bind` (a changed key or bucket edits the same
-  row and clears the probe), `remove` (hands the history to the vault first: deleting the row alone is refused), `find`,
-  and `only`, which marks each place that has to learn which remote it means before a vault can have two. The engine's
-  remote is `CloudEngine::remote()`.
+  row and clears the probe), `remove` (hands the history to the vault first: deleting the row alone is refused), `list`,
+  and `only`, which throws unless there is exactly one.
+- **Engine and remotes** (`storage/Remote.hpp`): `CloudEngine` keeps what is the vault's (sealing, local files, one
+  hydrate per file); each `storage::Remote` holds one bucket's key, controller, provider profile, tier, directory tiers,
+  probe, request budget, access gate, manifest service and "publish pending". `remotes()` (order of `S3Vault::remotes`),
+  `remote(id)`; engine methods that need both take a `const Remote&`. `onlyRemote()` throws unless there is exactly one:
+  its callers are the list of what a second remote still needs, so never use it as "the default". Content reads go
+  through `readFrom(readableRemotes(), …)` (next remote when one fails; hydrate backs off per file and remote).
+- **Pass leases** (`sync/Controller.hpp`, the comment "Pass leases" is the lock order): a cloud vault has one
+  `sync::Cloud` task, `sync_event` row, request budget, access check and price check per remote. A remote's pass holds
+  that remote's lease; the vault's exclusive lease (`tryAcquirePass(vaultId)`) is for what runs once per vault. A
+  regular pass that finds the vault's maintenance due takes the exclusive lease, runs `processSharedOps`, then
+  `sharePass`. Tests: `PassLeases.*`, `SyncRemotesDb.*` (`test_sync_remotes.cpp`, two remotes by dropping the index).
 - **Manifest applier, items 1-3** (`design/sync/manifest-applier.md`, "As built"; migration 145): snapshot records
   are named by `uid` (`recovery_snapshot.uid`, assigned at insert like `directories.uid` since migration 158, kept by a
   restore);
@@ -1736,7 +1747,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `RemoteHead` and never records another writer's root; `known` advances only by an apply or an own publish. The
   server's session publishes with `apply_on_lost` (a moved head throws `HeadMoved`); `vault_manifest::Service`
   applies and republishes (`kPublishRounds` 4). `Service::applyRemote` (finish deferred entries, verify, apply) is the
-  pass's remote step (`CloudEngine::refreshRemoteIndexFromManifestIfChanged`, before planning). The executor is
+  pass's remote step (`Remote::refreshRemoteIndexFromManifestIfChanged`, before planning). The executor is
   `sync::vault_manifest::Applier` over `db::query::sync::ManifestApply`: per-op transaction, compare-and-set on
   `op.ours`, `markApplying` first, record with the base copy last (only when nothing was skipped), audit
   `manifest.applied`; moves/trash/deletes through `Filesystem::rename`/`remove` and `Engine::removeLocally` (a
@@ -1760,7 +1771,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `kBaselineWriterRevision` (1) and writes no floor (`SessionHost::writerFloor` 0). A head above it stops
   `Service::applyRemote` before reconcile (`RemoteHead::above_floor`, stop reason `manifest_writer_floor`); a publish
   over a recorded root above it gets `WriterFloorRefused` before any PUT, which `Service` records and alerts as the
-  same stop (`noteFloorRefused`) and `CloudEngine::publishManifestV2` turns into `SyncStalled`; a successful publish
+  same stop (`noteFloorRefused`) and `Remote::publishManifestV2` turns into `SyncStalled`; a successful publish
   or apply clears it (`ManifestApply::clearStopped`, `saveReport`). Raise `kWriterRevision` only with the migration
   that stores every member of the new revision. Vectors: `design/encryption/vectors/writer_floor.json` (+ generator),
   identical to the library's (`test_vaultfmt_vectors.cpp`).
@@ -1791,7 +1802,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   rows, chain position), `ops::vault_recover` (permission/channel/step-up, `salvage_required` /
   `vault_recover_salvage`, salvage via `ops::vault_keys::salvageRecoveredVault`, reinstate, publish epoch + 1), CLI
   `vh vault recover` (kit and export read by `vh`, sent as one `client_input` bundle), ws `vault.recover` (paired
-  devices). Rotation and salvage PUTs update the remote index (`CloudEngine::recordOwnUpload`).
+  devices). Rotation and salvage PUTs update the remote index (`Remote::recordOwnUpload`).
 - **Recovery recipients and KEV1 envelopes** (#370, spec 03 §5, §5.8; migration 127). `vl::keykit::kev1` and
   `vl::keykit::{RecoverySeed, Kit}` (the vl-keykit library, `subprojects/vl-keykit.wrap`, MIT, shared with Vaulthalla
   Cloud; the offline `vh-recovery` tool, `core/main/recovery.cpp`, links only it and OpenSSL). `db::query::vault::RecoveryGrants`
@@ -2627,7 +2638,7 @@ stage "Copy And Delete")
 
 **Storage tiers and archived objects** (`storage/s3/provider/StorageTier.*`, `provider/Aws.cpp`, `storage/s3/Archive.*`,
 `storage/s3/restore.cpp`, `ops/FsRestore.*`; `S3Archive*` DB-free, `ArchiveTiersTest`)
-- **One seam decides a file's tier:** `CloudEngine::contentTierFor(vaultPath)` (the nearest directory at or above
+- **One seam decides a file's tier:** `Remote::contentTierFor(vaultPath)` (the nearest directory at or above
   the path with a row in `directory_storage_tier` for the engine's remote, migration 202, else the remote's `storage_tier_id`). `requestOptionsFor(op, key, vaultPath)` and `writeStorageClass(vaultPath)` go through it, and every content
   write passes the file's vault path: sync and backlog uploads (single and multipart), buffer uploads, provider-copy
   restores, layout migration. Attach has no cloud engine yet and uses the tier it was asked for. A new write site must

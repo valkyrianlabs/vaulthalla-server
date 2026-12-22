@@ -111,7 +111,7 @@ protected:
     }
 
     static void set(const CloudVault& v, const rac::Mode mode, const std::optional<std::string>& reason = std::nullopt) {
-        (void)rac::set(v.id(), mode, reason, "system:test");
+        (void)rac::set(remoteOf(v.id()), mode, reason, "system:test");
     }
 
     static std::string contentKey(const CloudVault& v, const std::string& path) {
@@ -132,7 +132,7 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlySkipsThePassAndUploadsWhatWaitedOnc
     ASSERT_TRUE(v.bucket->current(contentKey(v, "/a.txt")));
 
     set(v, rac::Mode::ReadOnly, std::string("payment overdue"));
-    EXPECT_EQ(rac::mode(v.id()), rac::Mode::ReadOnly);
+    EXPECT_EQ(rac::mode(remoteOf(v.id())), rac::Mode::ReadOnly);
     write(v, "/b.txt", "bravo, written while read-only");
     v.bucket->resetCounters();
     const auto skipped = daemonPass(v);
@@ -160,13 +160,13 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlyRefusesEveryWriteAndKeepsReads) {
     const auto engine = engineOf(v);
     v.bucket->resetCounters();
 
-    EXPECT_THROW(engine->upload(row(v, "/a.txt")), rac::Restricted);
+    EXPECT_THROW(engine->upload(engine->onlyRemote(), row(v, "/a.txt")), rac::Restricted);
     EXPECT_THROW(engine->purge(std::filesystem::path("/a.txt")), rac::Restricted);
     EXPECT_TRUE(row(v, "/a.txt")) << "a refused purge leaves the local file";
-    EXPECT_THROW(engine->publishRemoteIndexManifest(), rac::Restricted);
-    EXPECT_THROW((void)engine->ensureRecoveryEnvelopes(), rac::Restricted);
+    EXPECT_THROW(engine->onlyRemote().publishRemoteIndexManifest(), rac::Restricted);
+    EXPECT_THROW((void)engine->ensureRecoveryEnvelopes(engine->onlyRemote()), rac::Restricted);
     try {
-        engine->s3Controller()->deleteObject(contentKey(v, "/b.txt"));
+        engine->onlyRemote().controller()->deleteObject(contentKey(v, "/b.txt"));
         ADD_FAILURE() << "the controller let a DELETE through";
     } catch (const rac::Restricted& e) {
         EXPECT_EQ(e.code(), "remote_read_only");
@@ -175,7 +175,7 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlyRefusesEveryWriteAndKeepsReads) {
     EXPECT_TRUE(v.bucket->current(contentKey(v, "/b.txt")));
 
     // Reads: a listing and a hydrate of a file without a local copy.
-    EXPECT_NO_THROW((void)engine->s3Controller()->listObjectKeysPage("", 10));
+    EXPECT_NO_THROW((void)engine->onlyRemote().controller()->listObjectKeysPage("", 10));
     dropLocalCopy(v, "/b.txt");
     EXPECT_EQ(readLocal(v, "/b.txt"), "bravo");
 }
@@ -197,7 +197,7 @@ TEST_F(RemoteAccessTest, RemoteAccessNoneMakesNoRequestAndKeepsLocalCopies) {
     } catch (const storage::ContentUnavailable& e) {
         EXPECT_NE(std::string(e.what()).find("remote_unavailable"), std::string::npos) << e.what();
     }
-    EXPECT_THROW((void)engineOf(v)->s3Controller()->listObjectKeysPage("", 10), rac::Restricted);
+    EXPECT_THROW((void)engineOf(v)->onlyRemote().controller()->listObjectKeysPage("", 10), rac::Restricted);
     const auto skipped = daemonPass(v);
     ASSERT_TRUE(skipped);
     EXPECT_EQ(skipped->stall_reason, "skipped: remote unavailable (suspended)");
@@ -214,9 +214,9 @@ TEST_F(RemoteAccessTest, RemoteAccessIsKeptAcrossReloadsAndShownInStatusAndHealt
     set(v, rac::Mode::ReadOnly, std::string("over quota"));
 
     rac::clear();
-    EXPECT_EQ(rac::mode(v.id()), rac::Mode::Full) << "memory only (cleared)";
+    EXPECT_EQ(rac::mode(remoteOf(v.id())), rac::Mode::Full) << "memory only (cleared)";
     runtime::Deps::get().storageManager->reloadEngine(v.id());
-    EXPECT_EQ(rac::mode(v.id()), rac::Mode::ReadOnly) << "a new engine reads the row";
+    EXPECT_EQ(rac::mode(remoteOf(v.id())), rac::Mode::ReadOnly) << "a new engine reads the row";
 
     const auto status = vr::toJson(vr::status(superUser, v.id()).front());
     EXPECT_EQ(status.at("access").at("mode"), "read_only");
@@ -242,7 +242,7 @@ TEST_F(RemoteAccessTest, RemoteAccessOperatorSetterAndRotationWaits) {
                                                      "maintenance", superUser);
     EXPECT_EQ(setCode, 0) << setOut;
     EXPECT_NE(setOut.find("read-only"), std::string::npos) << setOut;
-    EXPECT_EQ(rac::state(v.id()).set_by, std::optional<std::string>("user:" + superUser->name()));
+    EXPECT_EQ(rac::state(remoteOf(v.id())).set_by, std::optional<std::string>("user:" + superUser->name()));
     EXPECT_NE(test::parity::cli(*router, "vault remote access " + id + " --set sideways", superUser).first, 0);
     EXPECT_NE(test::parity::cli(*router, "vault remote access " + id, superUser).first, 0);
 
@@ -253,13 +253,14 @@ TEST_F(RemoteAccessTest, RemoteAccessOperatorSetterAndRotationWaits) {
     EXPECT_EQ(engineOf(v)->encryptionManager->get_key_version(), before);
 
     EXPECT_EQ(test::parity::cli(*router, "vault remote access " + id + " --set full", superUser).first, 0);
-    EXPECT_EQ(rac::mode(v.id()), rac::Mode::Full);
+    EXPECT_EQ(rac::mode(remoteOf(v.id())), rac::Mode::Full);
 
     const auto local = ops::vaults::create(superUser, {.name = "rac_local_" + vh::test::uniqueTag('r'),
                                                        .type = vault::model::VaultType::Local});
     EXPECT_THROW((void)vr::setAccess(superUser, {.vault_id = local->id, .mode = rac::Mode::ReadOnly, .reason = {}}),
                  ops::Conflict);
-    EXPECT_THROW((void)rac::set(local->id, rac::Mode::ReadOnly, std::nullopt, "system:test"), std::invalid_argument);
+    EXPECT_THROW((void)rac::set({.vault_id = local->id, .id = 0}, rac::Mode::ReadOnly, std::nullopt, "system:test"),
+                 std::invalid_argument);
 }
 
 // A read-only vault still detaches (reads are all a detach needs), and the gate goes with the S3 binding.
@@ -269,6 +270,7 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlyVaultDetachesAndTheGateGoes) {
     (void)pass(v);
     dropLocalCopy(v, "/a.txt");
     set(v, rac::Mode::ReadOnly);
+    const auto remote = remoteOf(v.id());
     (void)vr::detach(superUser, {.vault_id = v.id(), .confirm = v.engine->vault->name});
     static sync::Controller leases;
     rd::RunDeps d;
@@ -277,8 +279,8 @@ TEST_F(RemoteAccessTest, RemoteAccessReadOnlyVaultDetachesAndTheGateGoes) {
     d.swapEngine = [](const uint32_t id) { runtime::Deps::get().storageManager->reloadEngine(id); };
     const auto result = rd::run(v.id(), d);
     EXPECT_EQ(result.state, rd::State::Done) << result.error.value_or("");
-    EXPECT_FALSE(db::query::vault::Remote::find(v.id())) << "the gate's row goes with the bucket's";
-    EXPECT_EQ(rac::mode(v.id()), rac::Mode::Full);
+    EXPECT_TRUE(db::query::vault::Remote::list(v.id()).empty()) << "the gate's row goes with the bucket's";
+    EXPECT_EQ(rac::mode(remote), rac::Mode::Full);
     const auto engine = runtime::Deps::get().storageManager->getEngine(v.id());
     EXPECT_EQ(str(storage::readAll(*engine->openPlaintextReader(row(v, "/a.txt")), 1 << 20)), "alpha");
 }

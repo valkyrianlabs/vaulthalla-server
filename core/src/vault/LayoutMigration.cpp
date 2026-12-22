@@ -204,8 +204,8 @@ bool archived(const std::optional<std::string>& storageClass) {
 // The archive tier the vault, or one of its directories, writes in ("" for none): its objects can't be read back until a
 // paid restore.
 std::string archiveTierOf(const storage::CloudEngine& engine) {
-    if (const auto tier = engine.resolvedStorageTier(); tier && !tier->immediate_read) return tier->id;
-    for (const auto& tier : engine.directoryTierChoices())
+    if (const auto tier = engine.onlyRemote().storageTier(); tier && !tier->immediate_read) return tier->id;
+    for (const auto& tier : engine.onlyRemote().directoryTierChoices())
         if (!tier.immediate_read) return tier.id;
     return {};
 }
@@ -213,7 +213,7 @@ std::string archiveTierOf(const storage::CloudEngine& engine) {
 bool canReadBack(const storage::CloudEngine& engine) { return archiveTierOf(engine).empty(); }
 
 bool isR2(const storage::CloudEngine& engine) {
-    const auto profile = engine.s3ProviderProfile();
+    const auto profile = engine.onlyRemote().providerProfile();
     return profile && profile->id() == "cloudflare-r2";
 }
 
@@ -582,7 +582,7 @@ LegacyHead headLegacy(const Ctx& ctx, const std::string& key, const std::optiona
         out.legalHold = head->legal_hold;
         return out;
     }
-    const auto head = ctx.engine->headObjectKeyStrict(key);
+    const auto head = ctx.engine->onlyRemote().headObjectKeyStrict(key);
     if (!head) return out;
     out.exists = true;
     out.etag = head->etag;
@@ -685,7 +685,7 @@ void planFiles(Ctx& ctx) {
             // The bucket's object is not the local copy. Unchanged since the last sync: the local copy is newer and
             // the object is its history (kept on a versioned bucket, replaced on an unversioned one, as the next sync
             // would have). Changed since: a remote change this vault hasn't seen yet.
-            const auto base = Q::baselineOf(ctx.engine->remote(), f->id);
+            const auto base = Q::baselineOf(ctx.engine->onlyRemote().ref(), f->id);
             fs::model::File remote;
             remote.content_hash = source->content_hash;
             remote.remote_etag = source->legacy_etag;
@@ -950,7 +950,8 @@ void putAndProve(const Ctx& ctx, Item& it, const std::filesystem::path& sealed, 
     generation->remote_encrypted = true;
     if (it.file_id)   // where the file is decides its storage class
         if (const auto file = db::query::fs::File::getFileById(*it.file_id)) generation->path = file->path;
-    const auto put = ctx.engine->putMigratedObject(keys::contentKey(*it.object_uid), sealed, size, generation);
+    const auto put = ctx.engine->putMigratedObject(ctx.engine->onlyRemote(), keys::contentKey(*it.object_uid), sealed,
+                                                   size, generation);
     it.target_etag = put.etag;
     it.target_version_id = put.version_id && *put.version_id != "null" ? put.version_id : std::nullopt;
     it.target_size = size;
@@ -1113,7 +1114,7 @@ void copyAll(Ctx& ctx) {
                         it->state = ItemState::Superseded;
                         it->reason = "no version of the object before it to hide";
                     } else {
-                        ctx.engine->deleteMigratedObject(keys::contentKey(uid));
+                        ctx.engine->deleteMigratedObject(ctx.engine->onlyRemote(), keys::contentKey(uid));
                         it->state = ItemState::Verified;
                     }
                     break;
@@ -1281,7 +1282,7 @@ Q::CutoverInput cutoverInput(const Ctx& ctx, const unsigned int waitDays) {
         f.content_hash = it->content_hash;
         f.etag = it->target_etag;
         f.version_id = it->target_version_id;
-        f.storage_class = ctx.engine->writeStorageClass(f.path);
+        f.storage_class = ctx.engine->onlyRemote().writeStorageClass(f.path);
         f.empty_object = it->kind == ItemKind::Current && it->source_generation == std::optional<std::string>("");
         f.from_generation = it->kind == ItemKind::Current ? it->target_generation.value_or("")
                                                           : it->source_generation.value_or("");
@@ -1327,7 +1328,7 @@ void refreshCache(const Ctx& ctx, const Q::CutoverInput& in) {
 
 // The manifest v2 now: published, then loaded back from the bucket alone and compared with the database.
 void publishAndVerifyManifest(const std::shared_ptr<storage::CloudEngine>& engine) {
-    engine->publishRemoteIndexManifest();
+    engine->onlyRemote().publishRemoteIndexManifest();
     verifyManifestAgainstDatabase(*engine);
     Q::markManifestVerified(engine->vault->id);
 }
@@ -1355,8 +1356,8 @@ void requirePreconditions(const storage::CloudEngine& engine) {
     if (!em) throw std::runtime_error("the vault's encryption key is not loaded");
     if (em->rotation_in_progress()) throw std::runtime_error("a key rotation of the vault is in progress");
     if (db::query::vault::Key::runningSalvage(s3->id)) throw std::runtime_error("a key salvage of the vault is running");
-    if (const auto key = engine.s3ApiKey())
-        if (storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->bucket)))
+    if (const auto key = engine.onlyRemote().apiKey())
+        if (storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->onlyRemote().bucket)))
             throw std::runtime_error("the bucket has a protection lock; unprotect it to migrate");
     std::set<unsigned int> versions;
     for (const auto& f : layout_detail::Q::liveFiles(s3->id))
@@ -1370,7 +1371,7 @@ void requirePreconditions(const storage::CloudEngine& engine) {
                                  "); add a recovery recipient or export the key first");
     // Spec 01 §6.1 step 5: the migration publishes the encrypted manifest, which needs conditional writes (spec 03
     // §3.4) or object versions (spec 06 §5) to arbitrate its root. A bucket never probed is probed here.
-    if (const auto capability = engine.writeCapability(); capability == vl::vaultfmt::manifest::WriteCapability::Insufficient)
+    if (const auto capability = engine.onlyRemote().writeCapability(); capability == vl::vaultfmt::manifest::WriteCapability::Insufficient)
         throw std::runtime_error("the bucket neither honours conditional writes nor keeps object versions (or not "
                                  "If-Match on GET): the opaque_v1 manifest can't be published on it");
 }
@@ -1414,7 +1415,7 @@ RunResult run(const std::shared_ptr<storage::CloudEngine>& engine, const RunDeps
 
     d::Ctx ctx;
     ctx.engine = engine;
-    ctx.ctl = engine->s3Controller();
+    ctx.ctl = engine->onlyRemote().controller();
     ctx.em = engine->encryptionManager;
     ctx.vaultId = vaultId;
     ctx.deps = &deps;
@@ -1476,7 +1477,7 @@ RunResult run(const std::shared_ptr<storage::CloudEngine>& engine, const RunDeps
                                                                 {"downloaded_bytes", capture->usage().downloaded_bytes},
                                                                 {"uploaded_bytes", capture->usage().uploaded_bytes}});
             const auto in = d::cutoverInput(ctx, row->wait_days);
-            const auto outcome = d::Q::cutover(engine->remote(), in);
+            const auto outcome = d::Q::cutover(engine->onlyRemote().ref(), in);
             if (!outcome.done) {
                 if (round == 3) throw d::RunFailed("cutover refused: " + outcome.refused);
                 log::Registry::cloud()->info("[LayoutMigration] Vault {}: cutover refused ({}): {} legacy row(s), {} "
@@ -1551,14 +1552,14 @@ RunDeps runtimeRunDeps() {
         planned.planned_upload_bytes = estimate.upload_bytes;
         planned.remote_index_objects = estimate.objects;
         namespace pricing = storage::s3::pricing;
-        const auto report = pricing::estimatePlannedS3Sync(engine, planned,
+        const auto report = pricing::estimatePlannedS3Sync(engine.onlyRemote(), planned,
                                                            {.mode = pricing::PriceEstimateMode::BudgetConservative});
         estimate.priced = report.available;
         if (report.available) estimate.estimated_cost = report.estimated_cost;
         if (!report.available && !acceptUnpriced)
             throw std::runtime_error("the migration's cost can't be priced (" + report.unavailable_reason +
                                      "); start it again with --accept-unpriced to accept that");
-        recovery::provider::metering::PriceReservation reservation(engine, planned, "layout_migration",
+        recovery::provider::metering::PriceReservation reservation(engine.onlyRemote(), planned, "layout_migration",
                                                                    "vault:" + std::to_string(engine.vault->id));
         reservation.commit();
     };
@@ -1568,7 +1569,7 @@ RunDeps runtimeRunDeps() {
 // ---- manifest check ----------------------------------------------------------------------------------------------------
 
 void verifyManifestAgainstDatabase(const storage::CloudEngine& engine) {
-    const auto loaded = engine.loadManifestFromBucket();
+    const auto loaded = engine.onlyRemote().loadManifestFromBucket();
     std::map<std::string, const vl::vaultfmt::manifest::Entry*> byUid;
     for (const auto& e : loaded.entries) byUid[e.uid] = &e;
     for (const auto& f : layout_detail::Q::liveFiles(engine.vault->id)) {
@@ -1577,7 +1578,7 @@ void verifyManifestAgainstDatabase(const storage::CloudEngine& engine) {
         if (it == byUid.end())
             throw std::runtime_error(fmt::format("the bucket's manifest does not name file {}", f->id));
         // The object the bucket holds for it (the remote index's row of o/<uid>, Vaulthalla's own upload).
-        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.remote(),
+        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.onlyRemote().ref(),
                                                                          vl::vaultfmt::keys::contentKey(*f->object_uid));
         if (!indexed || indexed->encryption_iv.empty()) continue;
         const auto& entry = *it->second;
@@ -1594,7 +1595,7 @@ CleanupPlan planCleanup(const storage::CloudEngine& engine, const Row& row) {
     namespace d = layout_detail;
     CleanupPlan plan;
     d::Ctx ctx;
-    ctx.ctl = engine.s3Controller();
+    ctx.ctl = engine.onlyRemote().controller();
     ctx.vaultId = engine.vault->id;
     ctx.versioned = row.versioned.value_or(true);
     const storage::s3::ScopedLegacyLayoutCleanup scope;
@@ -1651,7 +1652,7 @@ CleanupResult runCleanup(const storage::CloudEngine& engine, const CleanupDeps& 
 
     CleanupResult result;
     const auto plan = planCleanup(engine, *row);
-    const auto ctl = engine.s3Controller();
+    const auto ctl = engine.onlyRemote().controller();
     auto items = d::indexLegacy(d::Q::items(engine.vault->id));
     const bool versioned = row->versioned.value_or(true);
     const storage::s3::ScopedLegacyLayoutCleanup scope;
@@ -1675,7 +1676,7 @@ CleanupResult runCleanup(const storage::CloudEngine& engine, const CleanupDeps& 
                 }
                 ctl->deleteObjectVersion(e.key, *e.version_id);
             } else {
-                const auto head = engine.headObjectKeyStrict(e.key);
+                const auto head = engine.onlyRemote().headObjectKeyStrict(e.key);
                 if (head && d::unquoted(head->etag) != d::unquoted(item.legacy_etag.value_or(""))) {
                     item.cleanup_state = "blocked";
                     item.cleanup_reason = kNotInventoried;
@@ -1689,7 +1690,7 @@ CleanupResult runCleanup(const storage::CloudEngine& engine, const CleanupDeps& 
             item.cleanup_reason.reset();
             item.retain_until.reset();
             d::Q::updateItem(item);
-            d::Q::markLegacyVersionGone(engine.remote(), e.key, e.version_id);
+            d::Q::markLegacyVersionGone(engine.onlyRemote().ref(), e.key, e.version_id);
             ++result.deleted;
         } catch (const storage::s3::DeleteRefused& ex) {
             item.cleanup_state = "blocked";

@@ -141,7 +141,8 @@ Recipient recipientOf(const unsigned int vaultId, const std::string& grantId) {
 
 // The manifest root lists grants and envelopes: an opaque_v1 vault republishes on its next pass.
 void requestPublish(const std::shared_ptr<storage::Engine>& engine) {
-    if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine)) cloud->requestManifestPublish();
+    if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine))
+        for (const auto& remote : cloud->remotes()) remote->requestManifestPublish();
 }
 
 }
@@ -169,7 +170,7 @@ AddResult add(const Actor& actor, const AddRequest& request, const vault_keys::C
     // attached (vault/RecoveryEnvelopes.hpp), which copies them into the bucket.
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     const bool local = vault->type == vault::model::VaultType::Local;
-    if (!local && (!s3 || s3->bucket.empty()))
+    if (!local && (!s3 || s3->firstRemote().bucket.empty()))
         throw Conflict("vault '" + vault->name + "' has no bucket to hold its recovery envelopes");
     if (!vault->uid) throw Conflict("vault '" + vault->name + "' has no uid");
     if (request.label && request.label->size() > 200) throw Invalid("the label is longer than 200 characters");

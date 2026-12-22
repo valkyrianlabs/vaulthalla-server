@@ -131,20 +131,21 @@ std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(const uint32_t vau
         if (envelopes_detail::factory) return envelopes_detail::factory(vaultId);
     }
     const auto s3 = std::dynamic_pointer_cast<model::S3Vault>(vault);
-    if (!s3 || s3->bucket.empty() || s3->api_key_id == 0)
+    if (!s3 || s3->firstRemote().bucket.empty() || s3->firstRemote().api_key_id == 0)
         throw std::runtime_error("vault " + std::to_string(vaultId) + " has no bucket to hold recovery envelopes");
+    const auto& remote = s3->onlyRemote();
     const auto& keys = runtime::Deps::get().apiKeyManager;
     if (!keys) throw std::runtime_error("the API key manager is not available");
-    const auto key = keys->getAPIKey(s3->api_key_id);
+    const auto key = keys->getAPIKey(remote.api_key_id);
     if (!key) throw std::runtime_error("the API key of vault " + std::to_string(vaultId) + " no longer exists");
-    auto controller = std::make_shared<storage::s3::Controller>(key, s3->bucket);
-    controller->setUsageRemote(s3->remote());
+    auto controller = std::make_shared<storage::s3::Controller>(key, remote.bucket);
+    controller->setUsageRemote(s3->refOf(remote));
     // opaque_v1: the request rules hold for envelopes too (spec 01 §4.3; s3::Controller::enforceRequestPolicy).
     controller->setOpaqueLayout(s3->storage_layout == model::StorageLayout::OpaqueV1);
     // An envelope's name is its hash (kid): If-None-Match bought only idempotence, so a bucket without conditional
     // writes takes a plain PUT (design/encryption/06-publish-without-preconditions.md §7). A bucket probed as
     // conditional that started refusing conditions writes nothing until it is probed again.
-    const auto capability = storage::bucket_capability::resolve(s3->remote(), *controller);
+    const auto capability = storage::bucket_capability::resolve(s3->refOf(remote), *controller);
     if (capability.changed)
         throw std::runtime_error("vault " + std::to_string(vaultId) + ": the bucket refused a conditional write since its "
                                  "probe; run vh vault storage probe " + std::to_string(vaultId));

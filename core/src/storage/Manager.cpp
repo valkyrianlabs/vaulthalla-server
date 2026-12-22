@@ -109,7 +109,9 @@ void Manager::initStorageEngines() {
                 if (vault->type == VaultType::Local) engine = std::make_shared<Engine>(vault);
                 else if (vault->type == VaultType::S3) {
                     const auto s3Vault = std::static_pointer_cast<S3Vault>(vault);
-                    if (s3Vault->api_key_id == 0 || s3Vault->bucket.empty()) {
+                    if (s3Vault->remotes.empty() ||
+                        std::ranges::any_of(s3Vault->remotes,
+                                            [](const auto& r) { return r.api_key_id == 0 || r.bucket.empty(); })) {
                         log::Registry::storage()->warn(
                             "[StorageManager] Skipping S3 vault {} (ID: {}) because upstream API key or bucket metadata is missing",
                             s3Vault->name, s3Vault->id);

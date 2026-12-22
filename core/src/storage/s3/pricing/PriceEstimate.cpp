@@ -84,18 +84,18 @@ PriceEstimateReport reportFromEstimate(
 } // namespace
 
 PriceEstimateReport estimatePlannedS3Sync(
-    const vh::storage::CloudEngine& engine,
+    const vh::storage::Remote& remote,
     const vh::sync::model::S3CostEstimate& s3Estimate,
     const PriceEstimateOptions options,
     IPriceCatalogStore* catalogStore) {
     return estimatePlannedS3Sync(
-        priceSubjectOf(engine),
+        priceSubjectOf(remote),
         s3Estimate, options, catalogStore);
 }
 
-PriceSubject priceSubjectOf(const CloudEngine& engine) {
-    return {.profile = engine.s3ProviderProfile(), .key = engine.s3ApiKey(), .tier = engine.resolvedStorageTier(),
-            .write_tiers = engine.directoryTierChoices()};
+PriceSubject priceSubjectOf(const Remote& remote) {
+    return {.profile = remote.providerProfile(), .key = remote.apiKey(), .tier = remote.storageTier(),
+            .write_tiers = remote.directoryTierChoices()};
 }
 
 PriceEstimateReport estimatePlannedS3Sync(

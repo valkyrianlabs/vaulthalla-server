@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 #include "db/Fwd.hpp"
 
 namespace vh::vault::model {
@@ -32,13 +33,18 @@ enum class StorageLayout { Transparent, PathV0, OpaqueV1 };
 // plane, which existing vaults still use until WS1-c, keep exercising it. nullopt restores the product's default.
 void setNewEncryptingLayoutForTesting(std::optional<StorageLayout> layout);
 
-struct S3Vault : Vault {
-    // The vault's remote (vault_remote.id): set from the row and by Vault::upsertVault, never taken from a request or
-    // shown. 0: not stored yet.
-    uint32_t remote_id{};
+// One bucket of a vault: its vault_remote row (migration 203).
+struct VaultRemote {
+    // Set from the row and by Vault::upsertVault, never taken from a request or shown. 0: not stored yet.
+    uint32_t id{};
     uint32_t api_key_id{};
-    std::string bucket;
-    std::optional<std::string> storage_tier_id;
+    std::string bucket{};
+    std::optional<std::string> storage_tier_id{};
+};
+
+struct S3Vault : Vault {
+    // The vault's buckets in the order they were added. db::query::vault::Vault loads them beside the vault's row.
+    std::vector<VaultRemote> remotes;
     bool encrypt_upstream{true};
     // Read-only: stored by Vault::upsertVault from encrypt_upstream, never taken from a request.
     StorageLayout storage_layout{StorageLayout::PathV0};
@@ -47,7 +53,15 @@ struct S3Vault : Vault {
     S3Vault(const std::string& name, uint32_t apiKeyID, std::string bucketName);
     explicit S3Vault(pqxx::row_ref row);
 
-    [[nodiscard]] RemoteRef remote() const noexcept { return {.vault_id = id, .id = remote_id}; }
+    // What the single api_key_id, bucket and storage_tier_id of the contract, the CLI and the console show: the remote
+    // that was there first; an empty one for a vault without any.
+    [[nodiscard]] const VaultRemote& firstRemote() const noexcept;
+    // For what works with one bucket only (design/storage/several-buckets.md, group D) and for a request that can't say
+    // which bucket it means: throws std::runtime_error unless the vault has exactly one.
+    [[nodiscard]] const VaultRemote& onlyRemote() const;
+    [[nodiscard]] VaultRemote& onlyRemote();
+    [[nodiscard]] RemoteRef refOf(const VaultRemote& remote) const noexcept { return {.vault_id = id,
+                                                                                      .id = remote.id}; }
 };
 
 void to_json(nlohmann::json& j, const S3Vault& v);

@@ -74,7 +74,7 @@ Context contextFor(const uint32_t vaultId) {
 
     Context ctx;
     ctx.vault = vault;
-    ctx.key = deps.apiKeyManager->getAPIKey(vault->api_key_id);
+    ctx.key = deps.apiKeyManager->getAPIKey(vault->onlyRemote().api_key_id);
     if (ctx.key->provider == vault::model::S3Provider::BackblazeB2)
         throw std::invalid_argument(sadmin::kB2EventsUnsupported);
     if (!sadmin::supportsEvents(*ctx.key))
@@ -93,7 +93,8 @@ Context contextFor(const uint32_t vaultId) {
         deps.apiKeyManager->setAccountRef(ctx.key->id, account);
         ctx.key->provider_account_id = account;
     }
-    ctx.identity = {.provider = sadmin::providerIdentity(ctx.key->provider), .account_ref = account, .bucket = vault->bucket};
+    ctx.identity = {.provider = sadmin::providerIdentity(ctx.key->provider), .account_ref = account,
+                    .bucket = vault->onlyRemote().bucket};
     return ctx;
 }
 
@@ -192,8 +193,8 @@ void provision(const Context& ctx, smodel::Subscription sub) {
 
     std::string region;
     if (ctx.key->provider == vault::model::S3Provider::AWS) {
-        const auto located = admin->headBucket(ctx.vault->bucket);
-        if (!located) throw std::invalid_argument("bucket '" + ctx.vault->bucket + "' does not exist");
+        const auto located = admin->headBucket(ctx.vault->onlyRemote().bucket);
+        if (!located) throw std::invalid_argument("bucket '" + ctx.vault->onlyRemote().bucket + "' does not exist");
         region = *located;
     }
 
@@ -219,15 +220,16 @@ void provision(const Context& ctx, smodel::Subscription sub) {
     {
         std::scoped_lock ruleLock(bucketRuleLock(bucketKeyOf(sub.upstream_bucket_id)));
         unsigned int foreign = 0;
-        for (const auto& rule : events->rules(ctx.vault->bucket))
+        for (const auto& rule : events->rules(ctx.vault->onlyRemote().bucket))
             if (rule.foreign) ++foreign;
         SubQ::setForeignRules(sub.id, foreign);
 
-        const auto ruleIds = events->subscribe(refOf(channel), {.bucket = ctx.vault->bucket, .rule_id = ruleIdFor(sub.id),
+        const auto ruleIds = events->subscribe(refOf(channel),
+                                               {.bucket = ctx.vault->onlyRemote().bucket, .rule_id = ruleIdFor(sub.id),
                                                                 .prefix = sub.prefix});
         SubQ::setRuleIds(sub.id, ruleIds);
         SubQ::setState(sub.id, smodel::SubscriptionState::Active, "");
-        verifyOwnedRules(*events, ctx.vault->bucket, sub.upstream_bucket_id);
+        verifyOwnedRules(*events, ctx.vault->onlyRemote().bucket, sub.upstream_bucket_id);
     }
     if (const auto after = SubQ::get(sub.id); after && after->state != smodel::SubscriptionState::Active)
         throw std::runtime_error(after->last_error.value_or("the notification rule did not stick"));
@@ -236,7 +238,8 @@ void provision(const Context& ctx, smodel::Subscription sub) {
         // Events stored as unrouted while this was being set up: only under the prefix, only since just before the
         // subscription existed (older ones predate it and stay skipped).
         (void)db::query::upstream::Inbox::routeUnassigned(ctx.identity.provider, *ctx.identity.account_ref,
-                                                          ctx.vault->bucket, *sub.vault_id, sub.id, sub.prefix,
+                                                          ctx.vault->onlyRemote().bucket, *sub.vault_id, sub.id,
+                                                              sub.prefix,
                                                           sub.created_at - 60);
     }
 }
@@ -286,7 +289,7 @@ Status statusOf(const uint32_t vaultId, const std::optional<smodel::Subscription
 std::string bucketOf(const uint32_t vaultId) {
     const auto& storage = runtime::Deps::get().storageManager;
     if (!storage) return {};
-    if (const auto v = std::dynamic_pointer_cast<vault::model::S3Vault>(storage->getVault(vaultId))) return v->bucket;
+    if (const auto v = std::dynamic_pointer_cast<vault::model::S3Vault>(storage->getVault(vaultId))) return v->onlyRemote().bucket;
     return {};
 }
 
@@ -307,13 +310,13 @@ Status enableImpl(const EnableRequest& request, const bool forceProvision) {
 
     // The bucket row (identity-keyed) the subscription hangs off.
     auto bucket = db::query::upstream::Bucket::getByIdentity(ctx.identity.provider, *ctx.identity.account_ref,
-                                                            ctx.vault->bucket);
+                                                            ctx.vault->onlyRemote().bucket);
     if (!bucket) {
         db::query::upstream::Bucket::recordSeen(ctx.identity.provider, *ctx.identity.account_ref, ctx.key->id,
-                                                {{.bucket = ctx.vault->bucket}});
+                                                {{.bucket = ctx.vault->onlyRemote().bucket}});
         bucket = db::query::upstream::Bucket::getByIdentity(ctx.identity.provider, *ctx.identity.account_ref,
-                                                           ctx.vault->bucket);
-        if (!bucket) throw std::runtime_error("could not record bucket '" + ctx.vault->bucket + "'");
+                                                           ctx.vault->onlyRemote().bucket);
+        if (!bucket) throw std::runtime_error("could not record bucket '" + ctx.vault->onlyRemote().bucket + "'");
     }
     if (!bucket->vault_id) db::query::upstream::Bucket::bindVault(bucket->id, request.vault_id, bucket->ownership);
 
@@ -323,7 +326,7 @@ Status enableImpl(const EnableRequest& request, const bool forceProvision) {
                                     " is being removed; repair it or wait for the teardown to finish");
     const bool sameSettings = sub && sub->prefix == request.prefix && sub->foreign_objects == foreign;
     if (sub && sub->state == smodel::SubscriptionState::Active && sameSettings && !forceProvision)
-        return statusOf(request.vault_id, sub, ctx.vault->bucket);
+        return statusOf(request.vault_id, sub, ctx.vault->onlyRemote().bucket);
 
     if (sub && !sameSettings) {
         if (sub->prefix != request.prefix && !sub->rule_ids.empty())
@@ -351,7 +354,7 @@ Status enableImpl(const EnableRequest& request, const bool forceProvision) {
     if (sub && sub->baseline_state == smodel::BaselineState::Pending)
         if (const auto& controller = runtime::Deps::get().syncController)
             (void)controller->runNow(request.vault_id, 3);   // the baseline listing
-    return statusOf(request.vault_id, sub, ctx.vault->bucket);
+    return statusOf(request.vault_id, sub, ctx.vault->onlyRemote().bucket);
 }
 
 }

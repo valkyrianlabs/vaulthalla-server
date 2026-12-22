@@ -354,11 +354,11 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
     } else if (req.gateway_only) {
         upstreamOmitted = "gateway_only";
     } else {
-        apiKey = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
+        apiKey = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
         if (!apiKey) throw NotFound("the vault's API key is gone");
         client = readKeyClient(*apiKey);
         try {
-            storage::upstream::guard::require(*apiKey, s3->bucket);
+            storage::upstream::guard::require(*apiKey, s3->onlyRemote().bucket);
         } catch (const storage::upstream::BucketProtected& e) {
             throw Denied(e.what());
         }
@@ -455,7 +455,8 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
         nlohmann::json upstream = nullptr;
         if (client) {
             try {
-                readKey = client->createReadKey({.bucket = s3->bucket, .key_name = "vh-read-" + grant.grant_id});
+                readKey = client->createReadKey({.bucket = s3->onlyRemote().bucket,
+                                                 .key_name = "vh-read-" + grant.grant_id});
             } catch (const padmin::CapabilityMissing& e) {
                 throw Refused("upstream_key_refused", std::string("the upstream key could not be created: ") + e.what());
             } catch (const padmin::ProviderError& e) {

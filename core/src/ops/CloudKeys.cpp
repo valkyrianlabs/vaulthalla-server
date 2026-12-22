@@ -185,7 +185,8 @@ unsigned wrapAll(const unsigned int vaultId) {
         log::Registry::crypto()->warn("[ops::cloud_keys] Vault {}: recovery envelopes not all written yet ({}); the "
                                       "next check or sync pass writes them", vaultId, e.what());
     }
-    if (const auto cloudEngine = std::dynamic_pointer_cast<storage::CloudEngine>(engine)) cloudEngine->requestManifestPublish();
+    if (const auto cloudEngine = std::dynamic_pointer_cast<storage::CloudEngine>(engine))
+        for (const auto& remote : cloudEngine->remotes()) remote->requestManifestPublish();
     return written;
 }
 

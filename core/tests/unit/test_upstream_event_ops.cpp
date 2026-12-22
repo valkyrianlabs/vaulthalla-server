@@ -150,7 +150,7 @@ protected:
             .tryAcquirePass = [](const uint32_t v) { return leases.tryAcquirePass(v); },
             .releasePass = [](const uint32_t v) { leases.releasePass(v); },
             .runScoped = [f, counts](const uint32_t, std::shared_ptr<sync::model::PassScope> scope) {
-                const auto before = f.engine->s3RequestMetrics();
+                const auto before = f.engine->onlyRemote().s3RequestMetrics();
                 auto cloud = std::make_shared<sync::Cloud>(f.engine, scope);
                 cloud->event = std::make_shared<sync::model::Event>();
                 cloud->event->vault_id = f.vault->id;
@@ -162,18 +162,20 @@ protected:
                 for (const auto& a : plan) {
                     if (a.type == ActionType::EnsureDirectories) cloud->ensureDirectoriesFromRemote();
                     else if (a.type == ActionType::Upload)
-                        sync::tasks::Upload(f.engine, a.local, cloud->op(sync::model::Throughput::Metric::UPLOAD))();
+                        sync::tasks::Upload(f.engine, f.engine->onlyRemote(), a.local,
+                                            cloud->op(sync::model::Throughput::Metric::UPLOAD))();
                     else if (a.type == ActionType::Download)
-                        sync::tasks::Download(f.engine, a.remote, cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
+                        sync::tasks::Download(f.engine, f.engine->onlyRemote(), a.remote,
+                                              cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
                     else if (a.type == ActionType::DeleteLocal)
                         f.engine->removeLocally(a.local->path);
                 }
-                f.engine->applyRemoteIndexMutation(plan);
+                f.engine->onlyRemote().applyRemoteIndexMutation(plan);
                 cloud->clearBins();
                 scope->on_finish(true, "");
                 if (counts) {
                     ++counts->passes;
-                    const auto after = f.engine->s3RequestMetrics();
+                    const auto after = f.engine->onlyRemote().s3RequestMetrics();
                     counts->last = {};
                     counts->last.list_requests = after.list_requests - before.list_requests;
                     counts->last.head_requests = after.head_requests - before.head_requests;
@@ -378,8 +380,8 @@ TEST_F(UpstreamEventOpsTest, AVaultsBindingIsEditedInPlaceAndNeverTakenFromAnoth
     const auto a = vaultOn(key1);
     const auto moved = std::static_pointer_cast<vault::model::S3Vault>(
         ops::vaults::update(superUser, {.id = a.f.vault->id, .api_key_id = key2}));
-    EXPECT_EQ(moved->api_key_id, key2);
-    EXPECT_EQ(std::static_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(a.f.vault->id))->api_key_id,
+    EXPECT_EQ(moved->onlyRemote().api_key_id, key2);
+    EXPECT_EQ(std::static_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(a.f.vault->id))->onlyRemote().api_key_id,
               key2);
 
     EXPECT_THROW((void)ops::vaults::create(superUser, {.name = "ev_steal_" + tag(), .type = vault::model::VaultType::S3,
@@ -425,12 +427,12 @@ TEST_F(UpstreamEventOpsTest, ExternalChangesSyncThroughTheOpsLayerAndALockStopsT
     v.f.bucket->put("while-locked.txt", bytes("waits"), {});
     ue::providerState()->push(ue::awsBody(v.bucket, "ObjectCreated:Put", "while-locked.txt", "0A", 5, std::string("w")));
     (void)poll(v.f.vault->id);
-    const auto before = v.f.engine->s3RequestMetrics();
+    const auto before = v.f.engine->onlyRemote().s3RequestMetrics();
     const auto passesLocked = counts.passes;
     out = applier.applyVault(v.f.vault->id);
     EXPECT_EQ(out.applied, 0u);
     EXPECT_EQ(counts.passes, passesLocked);
-    const auto after = v.f.engine->s3RequestMetrics();
+    const auto after = v.f.engine->onlyRemote().s3RequestMetrics();
     EXPECT_EQ(after.get_requests + after.head_requests + after.put_requests + after.list_requests,
               before.get_requests + before.head_requests + before.put_requests + before.list_requests);
     EXPECT_FALSE(localExists(v.f, "/while-locked.txt"));

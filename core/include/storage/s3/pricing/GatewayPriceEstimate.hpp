@@ -54,7 +54,7 @@ struct S3GatewayPriceEstimate {
 [[nodiscard]] std::string toString(S3GatewayOperation operation);
 
 [[nodiscard]] S3GatewayPriceEstimate estimateGatewayS3Request(
-    const vh::storage::CloudEngine& engine,
+    const vh::storage::Remote& remote,
     const S3GatewayPriceEstimateRequest& request,
     PriceEstimateOptions options = {.mode = PriceEstimateMode::BudgetConservative},
     IPriceCatalogStore* catalogStore = nullptr);

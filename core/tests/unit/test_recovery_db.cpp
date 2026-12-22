@@ -850,7 +850,7 @@ TEST_F(RecoveryDbTest, ARemovedRemoteLeavesItsHistoryAndADeletedVaultLeavesNothi
         pqxx::params{vaultId});   // sent before the vault had a bucket
 
     db::Transactions::exec("test::remove", [&](pqxx::work& txn) { db::query::vault::Remote::remove(txn, remote); });
-    EXPECT_FALSE(db::query::vault::Remote::find(vaultId));
+    EXPECT_TRUE(db::query::vault::Remote::list(vaultId).empty());
     EXPECT_EQ(rows("remote_object_index"), std::pair(0, 0));
     EXPECT_EQ(rows("upstream_object_version"), std::pair(1, 0));
     EXPECT_EQ(rows("sync_event"), std::pair(1, 0));

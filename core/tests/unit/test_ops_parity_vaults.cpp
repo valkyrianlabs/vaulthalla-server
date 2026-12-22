@@ -173,7 +173,7 @@ TEST_F(VaultParityTest, ChangingTheApiKeyNeedsConsumeOnBothSurfaces) {
     EXPECT_FALSE(wsOk([&] {
         (void)protocols::ws::handler::Vaults::update(json{{"id", vault->id}, {"api_key_id", keyB}}, ws(editor));
     }));
-    EXPECT_EQ(std::static_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vault->id))->api_key_id, keyA);
+    EXPECT_EQ(std::static_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vault->id))->onlyRemote().api_key_id, keyA);
 
     // Unchanged key: no Consume needed.
     EXPECT_TRUE(wsOk([&] {

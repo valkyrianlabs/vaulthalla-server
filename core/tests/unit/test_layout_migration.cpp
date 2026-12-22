@@ -154,7 +154,7 @@ protected:
     static void evict(const Vault& v, const std::string& path) {
         const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(v.id()), path);
         ASSERT_TRUE(indexed) << path;
-        (void)v.engine->indexAndDeleteFile(indexed);
+        (void)v.engine->indexAndDeleteFile(v.engine->onlyRemote(), indexed);
         ASSERT_FALSE(sfs::exists(row(v, path)->backing_path));
     }
 
@@ -332,7 +332,7 @@ TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {
     auto d = deps();
     d.pricePreflight = [&](const storage::CloudEngine&, lm::Estimate& e, bool) { seen = e; };
     v.bucket->resetCounters();
-    v.engine->resetS3RequestMetrics();
+    v.engine->onlyRemote().resetS3RequestMetrics();
     const auto result = migrate(v, d);
     ASSERT_EQ(result.state, lm::State::CutOver) << result.error.value_or("");
     ASSERT_TRUE(seen);
@@ -598,7 +598,8 @@ TEST_F(LayoutMigrationTest, LayoutMigrationProtectedBucketRefusesCleanup) {
     (void)pass(v);
     ASSERT_EQ(migrate(v).state, lm::State::CutOver);
     allowCleanupNow(v);
-    storage::upstream::guard::setForTesting({storage::upstream::identityFor(*v.engine->s3ApiKey(), v.bucketName)});
+    storage::upstream::guard::setForTesting({storage::upstream::identityFor(*v.engine->onlyRemote().apiKey(),
+                                                                            v.bucketName)});
     EXPECT_THROW((void)ops::vault_layout::cleanup(superUser, {.vault_id = v.id(), .confirm = v.engine->vault->name}),
                  ops::Error);
     storage::upstream::guard::clearForTesting();

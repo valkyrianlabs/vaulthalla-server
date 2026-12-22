@@ -156,6 +156,13 @@ bool storageAvailable(const std::optional<db::query::cloud::StorageAccountRow>& 
     return a && a->storage_access && *a->storage_access != "none";
 }
 
+// The vault's bucket, for the access gate (managed storage works with one bucket); without an id once it has none.
+vault::model::RemoteRef remoteOf(const unsigned int vaultId) {
+    const auto remotes = db::query::vault::Remote::list(vaultId);
+    return remotes.empty() ? vault::model::RemoteRef{.vault_id = vaultId, .id = 0}
+                           : db::query::vault::Remote::only(vaultId);
+}
+
 std::string accessName(const storage::remote_access::Mode m) { return std::string(storage::remote_access::to_string(m)); }
 
 std::string summaryOf(const Row& r) {
@@ -178,7 +185,7 @@ std::string summaryOf(const Row& r) {
         if (r.reason == std::optional<std::string>("ended_pending_confirmation"))
             return "the plan ended: waiting for an admin's confirmation (`vh cloud storage confirm-ended`) before it "
                    "becomes local; local copies only meanwhile";
-        const auto mode = storage::remote_access::mode(r.vault_id);
+        const auto mode = storage::remote_access::mode(remoteOf(r.vault_id));
         if (mode == storage::remote_access::Mode::ReadOnly) return "read-only: local changes kept" + why;
         if (mode == storage::remote_access::Mode::None) return "unavailable: local copies only" + why;
         return "backed up";
@@ -201,7 +208,7 @@ VaultEntry entryOf(const vault::model::Vault& v, const std::optional<Row>& row) 
         e.local_bytes = DB::contentBytes(v.id);
     } catch (const std::exception&) {
     }
-    if (v.type == vault::model::VaultType::S3) e.access = accessName(storage::remote_access::mode(v.id));
+    if (v.type == vault::model::VaultType::S3) e.access = accessName(storage::remote_access::mode(remoteOf(v.id)));
     if (!row) {
         const bool s3 = v.type == vault::model::VaultType::S3;
         e.storage = s3 ? "own" : "local";
@@ -427,9 +434,9 @@ std::string accessCause(const Row& r, const db::query::cloud::StorageAccountRow&
 
 void applyGate(const Row& r, const db::query::cloud::StorageAccountRow& account) {
     const auto want = wantedAccess(r, account);
-    if (storage::remote_access::mode(r.vault_id) == want) return;
+    if (storage::remote_access::mode(remoteOf(r.vault_id)) == want) return;
     const auto cause = want == storage::remote_access::Mode::Full ? std::optional<std::string>() : accessCause(r, account);
-    (void)storage::remote_access::set(r.vault_id, want, cause, kSystem);
+    (void)storage::remote_access::set(remoteOf(r.vault_id), want, cause, kSystem);
     audit("cloud.storage.access", r.vault_id, {{"access", accessName(want)}, {"cause", cause.value_or("")}},
           fmt::format("vault {}: remote access {} ({})", r.vault_id, accessName(want), cause.value_or("full")));
 }
@@ -667,8 +674,9 @@ void startDetach(Row& r, const bool inPlace, const std::string& why) {
 void ejectInPlace(Row& r, const Ctx& ctx) {
     // The customer's own credentials take over on the same bucket: the key becomes theirs, nothing moves.
     if (!DB::eject(r.vault_id)) return;
-    if (storage::remote_access::mode(r.vault_id) != storage::remote_access::Mode::Full)
-        (void)storage::remote_access::set(r.vault_id, storage::remote_access::Mode::Full, std::nullopt, kSystem);
+    if (storage::remote_access::mode(remoteOf(r.vault_id)) != storage::remote_access::Mode::Full)
+        (void)storage::remote_access::set(remoteOf(r.vault_id), storage::remote_access::Mode::Full, std::nullopt,
+                                          kSystem);
     audit("cloud.storage.eject", r.vault_id, {{"bucket_id", r.bucket_id.value_or("")}},
           fmt::format("vault {} left managed storage in place: its bucket key is the customer's own now (BYOS)", r.vault_id));
     try {
@@ -757,7 +765,7 @@ void stepActive(Row& r, const Ctx& ctx, const vault::model::Vault& vault) {
         return;
     }
     if (r.switch_state != "on") {
-        if (storage::remote_access::allowsReads(storage::remote_access::mode(r.vault_id))) startDetach(r, false, "switched off");
+        if (storage::remote_access::allowsReads(storage::remote_access::mode(remoteOf(r.vault_id)))) startDetach(r, false, "switched off");
         else if (r.reason != std::optional<std::string>("waiting_for_access")) {
             r.reason = "waiting_for_access";   // files only in the bucket can't be fetched while access is none
             save(r);
@@ -958,9 +966,9 @@ void stepReplicas(const Ctx& ctx) {
                       ::vh::audit::Outcome::Info);
             continue;
         }
-        const auto remote = db::query::vault::Remote::find(*found);
-        if (!remote) continue;
-        const auto state = db::query::sync::Manifest::state(*remote);
+        const auto remote = remoteOf(*found);
+        if (remote.id == 0) continue;
+        const auto state = db::query::sync::Manifest::state(remote);
         if (state.writers_change || std::ranges::find(state.writers, self) == state.writers.end()) continue;
         for (const auto& f : v.former_replicas) {
             if (!f.node_id) {
@@ -971,7 +979,7 @@ void stepReplicas(const Ctx& ctx) {
             }
             if (*f.node_id == self || std::ranges::find(state.writers, *f.node_id) == state.writers.end()) continue;
             db::query::sync::Manifest::setWritersChange(
-                *remote, vl::vaultfmt::manifest::WritersChange{vl::vaultfmt::manifest::WritersChange::Kind::Remove, *f.node_id});
+                remote, vl::vaultfmt::manifest::WritersChange{vl::vaultfmt::manifest::WritersChange::Kind::Remove, *f.node_id});
             audit("cloud.replica.drop", *found, {{"node", *f.node_id}, {"reason", f.reason.value_or("")}},
                   fmt::format("vault {}: {} is no longer a replica at Vaulthalla Cloud ({}); the next publish drops it "
                               "from the manifest's writers",
@@ -1985,7 +1993,7 @@ void onUnlinked() noexcept {
         for (auto r : d::DB::list()) {
             if (r.state == "active" || r.state == "detaching") {
                 try {
-                    (void)storage::remote_access::set(r.vault_id, storage::remote_access::Mode::None,
+                    (void)storage::remote_access::set(d::remoteOf(r.vault_id), storage::remote_access::Mode::None,
                                                       std::string("this server was unlinked"), d::kSystem);
                 } catch (const std::exception&) {
                 }

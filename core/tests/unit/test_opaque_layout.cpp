@@ -246,7 +246,7 @@ TEST(OpaqueMultipart, ASixtyGiBObjectUploadsInAtMost10000Parts) {
     f->size_bytes = kSize;   // never read: the upload sends the sealed bytes as they are
     f->content_hash = "not-read";
 
-    cloud->upload(f);
+    cloud->upload(cloud->onlyRemote(), f);
     std::error_code ec;
     sfs::remove_all(dir, ec);
 
@@ -380,7 +380,7 @@ protected:
         auto remote = std::make_shared<fs::model::File>(*f);
         remote->encryption_iv.clear();
         remote->encrypted_with_key_version = 0;
-        return str(v.engine->decryptRemotePayload(f->path, object->body, remote));
+        return str(v.engine->decryptRemotePayload(v.engine->onlyRemote(), f->path, object->body, remote));
     }
 
     // Whether an object's header authenticates as the object of this file uid.
@@ -702,7 +702,8 @@ TEST_F(OpaqueLayoutTest, OpaqueReadsRequireTheFilesObjectUid) {
     auto asB = std::make_shared<fs::model::File>(*b);
     asB->encryption_iv.clear();
     asB->encrypted_with_key_version = 0;
-    EXPECT_THROW((void)v.engine->decryptRemotePayload(b->path, objectA->body, asB), storage::IntegrityError);
+    EXPECT_THROW((void)v.engine->decryptRemotePayload(v.engine->onlyRemote(), b->path, objectA->body, asB),
+                 storage::IntegrityError);
     // The provider swapping B's object for A's: the hydrate of B fails authentication and keeps nothing.
     (void)v.bucket->seed(keys::contentKey(*b->object_uid), objectA->body);
     sfs::remove(b->backing_path);
@@ -739,11 +740,12 @@ TEST_F(OpaqueLayoutTest, OpaqueForeignObjectsAndOrphans) {
     EXPECT_FALSE(row(v, "/Imported/notes/plain.txt"));
 
     // import: read as plaintext once, sealed into a new file; the original is left alone.
-    const auto imported = v.engine->importForeignObject("notes/plain.txt");
+    const auto imported = v.engine->importForeignObject(v.engine->onlyRemote(), "notes/plain.txt");
     ASSERT_TRUE(imported);
     EXPECT_EQ(readLocal(v, "/Imported/notes/plain.txt"), "someone else's text");
-    EXPECT_FALSE(v.engine->importForeignObject("notes/plain.txt")) << "imported once";
-    EXPECT_THROW((void)v.engine->importForeignObject(keys::contentKey(orphanUid)), std::invalid_argument);
+    EXPECT_FALSE(v.engine->importForeignObject(v.engine->onlyRemote(), "notes/plain.txt")) << "imported once";
+    EXPECT_THROW((void)v.engine->importForeignObject(v.engine->onlyRemote(), keys::contentKey(orphanUid)),
+                 std::invalid_argument);
     (void)pass(v);
     EXPECT_TRUE(v.bucket->current(keys::contentKey(*row(v, "/Imported/notes/plain.txt")->object_uid)));
     EXPECT_TRUE(v.bucket->current("notes/plain.txt"));

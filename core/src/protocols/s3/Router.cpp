@@ -567,7 +567,7 @@ struct GatewayBudgetReservation {
 using GatewayUsage = storage::s3::S3GatewayUpstreamUsage;
 
 std::pair<std::string, bool> providerBudgetIdentity(const std::shared_ptr<storage::CloudEngine>& cloud) {
-    const auto profile = cloud ? cloud->s3ProviderProfile() : nullptr;
+    const auto profile = cloud && !cloud->remotes().empty() ? cloud->onlyRemote().providerProfile() : nullptr;
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     return {
         costProfileId ? *costProfileId : (profile ? profile->id() : std::string{"unknown"}),
@@ -709,14 +709,14 @@ storage::s3::pricing::PriceEstimateReport estimateSyntheticLocalGatewayUsage(con
 }
 
 storage::s3::pricing::PriceEstimateReport estimateGatewayUsage(
-    const storage::CloudEngine& cloud,
+    const storage::Remote& remote,
     const GatewayUsage& usage,
     const std::optional<std::string>& storageClass) {
     storage::s3::pricing::PriceEstimateOptions options{
         .mode = storage::s3::pricing::PriceEstimateMode::BudgetConservative
     };
     if (storageClass) {
-        const auto profile = cloud.s3ProviderProfile();
+        const auto profile = remote.providerProfile();
         if (!profile)
             return storage::s3::pricing::PriceEstimateReport::unsupported("S3 provider has no price-bot profile");
         const auto resolution = profile->normalizeStorageTier(*storageClass);
@@ -725,7 +725,7 @@ storage::s3::pricing::PriceEstimateReport estimateGatewayUsage(
         options.storage_tier_override = resolution.resolved;
     }
     return storage::s3::pricing::estimatePlannedS3Sync(
-        cloud,
+        remote,
         s3CostEstimateFromUsage(usage),
         options);
 }
@@ -780,7 +780,7 @@ std::optional<GatewayBudgetReservation> preflightGatewayBudget(
         if (!cloud) throw invalidArgument("Bucket is not backed by a CloudEngine", bucket.bucket_name);
 
         std::tie(providerKey, providerSupported) = providerBudgetIdentity(cloud);
-        estimate = estimateGatewayUsage(*cloud, usage, storageClass);
+        estimate = estimateGatewayUsage(cloud->onlyRemote(), usage, storageClass);
     } else {
         return std::nullopt;
     }
@@ -876,7 +876,7 @@ std::optional<std::string> estimatedCostForGatewayUsage(
     if (!ObjectStore::isRemoteBacked(bucket) || usage.empty()) return std::nullopt;
     const auto cloud = ObjectStore::cloudEngine(bucket);
     if (!cloud) return std::nullopt;
-    const auto estimate = estimateGatewayUsage(*cloud, usage, storageClass);
+    const auto estimate = estimateGatewayUsage(cloud->onlyRemote(), usage, storageClass);
     if (!estimate.available) return std::nullopt;
     return estimate.estimated_cost;
 }

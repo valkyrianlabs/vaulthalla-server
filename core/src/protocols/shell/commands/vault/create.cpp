@@ -90,7 +90,7 @@ namespace vh::protocols::shell::commands::vault {
     static std::string createdVaultMessage(const ops::vaults::VaultPtr& v) {
         std::string notes;
         if (const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(v))
-            notes = storageTierNotes(s3->api_key_id, s3->storage_tier_id);
+            notes = storageTierNotes(s3->onlyRemote().api_key_id, s3->onlyRemote().storage_tier_id);
         return "\nSuccessfully created new vault!\n" + to_string(v) + notes;
     }
 

@@ -636,7 +636,7 @@ TEST_F(Vhf1UploadTest, Vhf1UploadEmptySmallAndMultipartFilesAreOneObjectEach) {
         bucket_->resetCounters();
         const auto plaintext = randomBytes(c.size, static_cast<unsigned>(c.size + 3));
         const auto f = localFile(plaintext, c.path);
-        cloud_->upload(f);
+        cloud_->upload(cloud_->onlyRemote(), f);
 
         const auto key = c.path.substr(1);
         const auto object = bucket_->current(key);
@@ -661,7 +661,7 @@ TEST_F(Vhf1UploadTest, Vhf1UploadAPartFailureAbortsAndStoresNothing) {
     const auto plaintext = randomBytes(11 * 1024 * 1024, 21);
     const auto f = localFile(plaintext, "/part-fail.bin");
     bucket_->failAfter(VersionedBucket::Op::Put, VersionedBucket::Failure::Transport, 2);  // initiate, part 1, then fail
-    EXPECT_ANY_THROW(cloud_->upload(f));
+    EXPECT_ANY_THROW(cloud_->upload(cloud_->onlyRemote(), f));
     EXPECT_FALSE(bucket_->current("part-fail.bin"));
     EXPECT_TRUE(bucket_->history("part-fail.bin").empty());
     EXPECT_EQ(bucket_->openUploads(), 0u) << "the multipart upload was aborted";
@@ -669,7 +669,7 @@ TEST_F(Vhf1UploadTest, Vhf1UploadAPartFailureAbortsAndStoresNothing) {
 
     // The retry sends the sealed file again, byte for byte (no re-encryption).
     bucket_->clearFailures();
-    cloud_->upload(f);
+    cloud_->upload(cloud_->onlyRemote(), f);
     ASSERT_TRUE(bucket_->current("part-fail.bin"));
     EXPECT_EQ(bucket_->current("part-fail.bin")->body, slurp(f->backing_path));
 }
@@ -681,11 +681,11 @@ TEST_F(Vhf1UploadTest, TransparentMultipartRetriesStoreExactlyOneVerifiedGenerat
     const auto plaintext = randomBytes(part + 7, 24);
     const auto f = localFile(plaintext, "/transparent.bin");
     bucket_->failAfter(VersionedBucket::Op::Put, VersionedBucket::Failure::Transport, 2);
-    EXPECT_THROW(cloud_->upload(f), std::runtime_error);
+    EXPECT_THROW(cloud_->upload(cloud_->onlyRemote(), f), std::runtime_error);
     EXPECT_EQ(bucket_->openUploads(), 0u);
     EXPECT_TRUE(bucket_->history("transparent.bin").empty());
 
-    cloud_->upload(f);
+    cloud_->upload(cloud_->onlyRemote(), f);
     const auto object = bucket_->current("transparent.bin");
     ASSERT_TRUE(object);
     EXPECT_EQ(object->body.size(), plaintext.size());
@@ -700,8 +700,8 @@ TEST_F(Vhf1UploadTest, TransparentMultipartRetriesStoreExactlyOneVerifiedGenerat
 
     ASSERT_TRUE(f->remote_etag);
     const auto puts = bucket_->counters().put;
-    EXPECT_TRUE(cloud_->matchesPublishedUpload(f, *f->remote_etag));
-    EXPECT_FALSE(cloud_->matchesPublishedUpload(f, "\"different-etag\""));
+    EXPECT_TRUE(cloud_->matchesPublishedUpload(cloud_->onlyRemote(), f, *f->remote_etag));
+    EXPECT_FALSE(cloud_->matchesPublishedUpload(cloud_->onlyRemote(), f, "\"different-etag\""));
     EXPECT_EQ(bucket_->counters().put, puts);
 }
 
@@ -713,14 +713,14 @@ TEST_F(Vhf1UploadTest, Vhf1UploadALostCompleteResponseIsReconciledAndARetryResen
         const auto plaintext = randomBytes(6 * 1024 * 1024, mode == Versioning::Enabled ? 22 : 23);
         const auto f = localFile(plaintext, "/" + key);
         bucket_->loseResponses = 1;
-        EXPECT_ANY_THROW(cloud_->upload(f)) << "the Complete took effect, its response was lost";
+        EXPECT_ANY_THROW(cloud_->upload(cloud_->onlyRemote(), f)) << "the Complete took effect, its response was lost";
 
         // The object exists and says which generation it is: size, metadata and its own header agree with the row,
         // so the next pass can record it instead of guessing.
         const auto object = bucket_->current(key);
         ASSERT_TRUE(object);
         EXPECT_EQ(object->body, slurp(f->backing_path));
-        const auto head = cloud_->headRemoteObject("/" + key);
+        const auto head = cloud_->headRemoteObject(cloud_->onlyRemote(), "/" + key);
         ASSERT_TRUE(head);
         EXPECT_TRUE(head->encrypted);
         EXPECT_EQ(head->iv_b64, f->encryption_iv);
@@ -730,7 +730,7 @@ TEST_F(Vhf1UploadTest, Vhf1UploadALostCompleteResponseIsReconciledAndARetryResen
 
         // A retry re-sends identical bytes: the same object (ETag) again, one more identical version when versioned.
         const auto etag = object->etag;
-        cloud_->upload(f);
+        cloud_->upload(cloud_->onlyRemote(), f);
         const auto after = bucket_->current(key);
         ASSERT_TRUE(after);
         EXPECT_EQ(after->etag, etag);

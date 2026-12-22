@@ -73,9 +73,9 @@ std::shared_ptr<storage::s3::Controller> controllerFor(const model::S3Vault& vau
     }
     const auto& keys = runtime::Deps::get().apiKeyManager;
     if (!keys) throw std::runtime_error("API key manager is not available");
-    const auto key = keys->getAPIKey(vault.api_key_id);
-    if (!key) throw std::runtime_error("API key " + std::to_string(vault.api_key_id) + " no longer exists");
-    return std::make_shared<storage::s3::Controller>(key, vault.bucket);
+    const auto key = keys->getAPIKey(vault.onlyRemote().api_key_id);
+    if (!key) throw std::runtime_error("API key " + std::to_string(vault.onlyRemote().api_key_id) + " no longer exists");
+    return std::make_shared<storage::s3::Controller>(key, vault.onlyRemote().bucket);
 }
 
 // Deletes the bucket's objects, one listed page at a time, within the per-pass caps. Every page is listed from the
@@ -86,19 +86,21 @@ std::shared_ptr<storage::s3::Controller> controllerFor(const model::S3Vault& vau
 // another vault may own.
 std::optional<std::string> upstreamBlocker(const model::Deletion& d, std::shared_ptr<model::S3Vault>& s3) {
     s3 = std::dynamic_pointer_cast<model::S3Vault>(DeletionQuery::getDeletedVault(d.vault_id));
-    if (!s3 || s3->api_key_id == 0 || s3->bucket.empty()) return "the vault's bucket binding is gone";
+    if (!s3 || s3->firstRemote().api_key_id == 0 ||
+        s3->firstRemote().bucket.empty()) return "the vault's bucket binding is gone";
+    const auto& remote = s3->onlyRemote();
     // A protected bucket (#237) is never emptied, by a retention purge or anything else.
-    if (const auto key = db::query::vault::APIKey::getAPIKey(s3->api_key_id);
-        !key || storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->bucket)))
-        return key ? "bucket '" + s3->bucket + "' is protected" : "the vault's API key no longer exists";
+    if (const auto key = db::query::vault::APIKey::getAPIKey(remote.api_key_id);
+        !key || storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, remote.bucket)))
+        return key ? "bucket '" + remote.bucket + "' is protected" : "the vault's API key no longer exists";
     // An adopted bucket held data before the vault (#237): its objects aren't the vault's to delete wholesale.
     if (const auto row = db::query::upstream::Bucket::getForVault(d.vault_id);
         row && row->ownership == storage::upstream::model::Ownership::Adopted)
-        return "bucket '" + s3->bucket + "' was adopted with data that predates the vault";
+        return "bucket '" + remote.bucket + "' was adopted with data that predates the vault";
     if (const auto others = DeletionQuery::otherVaultsOnBucket(d.vault_id); !others.empty()) {
         std::string names;
         for (const auto& name : others) names += (names.empty() ? "" : ", ") + name;
-        return "bucket '" + s3->bucket + "' is also used by " + names;
+        return "bucket '" + remote.bucket + "' is also used by " + names;
     }
     return std::nullopt;
 }
@@ -123,7 +125,7 @@ bool purgeUpstreamPass(const model::Deletion& d, const model::S3Vault& s3Vault,
             const auto page = controller->listObjectKeysPage({}, 1000);
             if (page.keys.empty()) {
                 log::Registry::audit()->info("[VaultRetention] Upstream data of vault {} ('{}') deleted from bucket '{}' ({} objects this pass)",
-                                             d.vault_id, d.vault_name, s3->bucket, deleted);
+                                             d.vault_id, d.vault_name, s3->onlyRemote().bucket, deleted);
                 return true;
             }
             for (const auto& key : page.keys) {

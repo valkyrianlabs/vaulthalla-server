@@ -368,7 +368,7 @@ TEST_F(VaultRetentionTest, S3KeepsUpstreamDataOnlyAfterTheKeyLossIsAcceptedOrThe
     EXPECT_TRUE(accepted->upstreamKeyAtRisk());
 
     // A deleted vault's bucket is not handed to a new vault while it is pending.
-    const auto pendingBucket = std::static_pointer_cast<vault::model::S3Vault>(w)->bucket;
+    const auto pendingBucket = std::static_pointer_cast<vault::model::S3Vault>(w)->onlyRemote().bucket;
     ASSERT_FALSE(pendingBucket.empty());
     EXPECT_THROW((void)s3Vault(keyId, pendingBucket), ops::Conflict);
 }

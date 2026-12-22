@@ -89,12 +89,13 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
     remote.download = [cloud](const FileSP& file) {
         // An object the index knows to be archived, with no restore requested, is not asked for on every pass.
         if (cloud->vault)
-            if (const auto row = db::query::sync::RemoteObjectIndex::getFile(cloud->remote(), cloud->objectKeyOf(*file));
+            if (const auto row = db::query::sync::RemoteObjectIndex::getFile(cloud->onlyRemote().ref(),
+                                                                                 cloud->objectKeyOf(*file));
                 row && row->requiresArchiveRestoreForBodyGet())
                 throw storage::s3::archive::blocked(
                     storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status),
                     file->path.string());
-        auto bytes = cloud->downloadToBuffer(file->path);
+        auto bytes = cloud->downloadToBuffer(cloud->onlyRemote(), file->path);
         // opaque_v1 (#369/#371): what the bucket holds at o/<uid> must be this file's object. Its header binds the
         // vault, the object uid and the key version; the generation check against the row comes later (the object may
         // already be on the current key). A swapped or foreign object fails here, before anything trusts it.
@@ -118,8 +119,8 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
         return bytes;
     };
     remote.objectState = [cloud](const FileSP& file) -> std::optional<EncryptionState> {
-        if (!cloud->remoteFileIsEncrypted(file->path)) return std::nullopt;
-        if (const auto payload = cloud->getRemoteIVBase64AndVersion(file->path))
+        if (!cloud->remoteFileIsEncrypted(cloud->onlyRemote(), file->path)) return std::nullopt;
+        if (const auto payload = cloud->getRemoteIVBase64AndVersion(cloud->onlyRemote(), file->path))
             return EncryptionState{.iv_b64 = payload->first, .key_version = payload->second};
         return std::nullopt;  // flagged encrypted without IV metadata: the caller tries the row's IV
     };
@@ -129,10 +130,10 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
         if (const auto replay = recovery::local::backlog::replayBeforeUpload(*cloud, *file); replay.blocked)
             throw std::runtime_error("earlier versions could not be replayed upstream first: " +
                                      replay.error.value_or("unknown"));
-        cloud->upload(file, bytes, isCiphertext);
+        cloud->upload(cloud->onlyRemote(), file, bytes, isCiphertext);
         // opaque_v1: the index row (and so the next manifest) names the object the bucket now holds. Path-keyed
         // layouts are reconciled after the pass (reconcileRemoteIndex), which can't match o/<uid> rows by path.
-        if (cloud->opaqueLayout() && isCiphertext) cloud->recordOwnUpload(file);
+        if (cloud->opaqueLayout() && isCiphertext) cloud->onlyRemote().recordOwnUpload(file);
     };
     return remote;
 }
@@ -188,8 +189,9 @@ Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine) {
         // baseline and (when this rotation uploaded it) the remote index moved along.
         return db::query::fs::File::compareAndSetEncryptionIVAndVersion(file, expected.iv_b64, expected.key_version,
                                                                          file.content_hash,
-                                                                         published && cloud ? std::optional(cloud->remote())
-                                                                                            : std::nullopt);
+                                                                         published && cloud
+                                                                             ? std::optional(cloud->onlyRemote().ref())
+                                                                             : std::nullopt);
     };
     deps.catalog.committed = [](const FileSP& file) { refreshCachedEncryption(file); };
     deps.catalog.lock = [](const FileSP& file) { return std::unique_lock(fs::Filesystem::contentWriteMutex(file->id)); };
@@ -240,50 +242,52 @@ void reconcileRemoteIndex(const std::shared_ptr<storage::Engine>& engine, const 
     const auto vaultId = engine->vault->id;
     std::unordered_map<std::string, FileSP> rows;
     bool rowsLoaded = false;
-    std::vector<model::Action> plan;
-    std::size_t unmatched = 0;
+    for (const auto& remote : cloud->remotes()) {
+        std::vector<model::Action> plan;
+        std::size_t unmatched = 0;
 
-    for (const auto& object : db::query::sync::RemoteObjectIndex::listFiles(cloud->remote())) {
-        if (!object || !object->remote_encrypted.value_or(false)) continue;
-        if (object->encryption_iv.empty() || object->encrypted_with_key_version >= keyVersion) continue;
+        for (const auto& object : db::query::sync::RemoteObjectIndex::listFiles(remote->ref())) {
+            if (!object || !object->remote_encrypted.value_or(false)) continue;
+            if (object->encryption_iv.empty() || object->encrypted_with_key_version >= keyVersion) continue;
 
-        if (!rowsLoaded) {
-            for (const auto& row : db::query::fs::File::listFilesInDir(vaultId, "/", true))
-                if (row) rows[row->path.string()] = row;
-            rowsLoaded = true;
+            if (!rowsLoaded) {
+                for (const auto& row : db::query::fs::File::listFilesInDir(vaultId, "/", true))
+                    if (row) rows[row->path.string()] = row;
+                rowsLoaded = true;
+            }
+
+            const auto it = rows.find(object->path.string());
+            if (it == rows.end()) {
+                ++unmatched;
+                continue;
+            }
+            const auto& row = it->second;
+            // Not rotated yet: the pass is incomplete anyway and comes back here.
+            if (row->encryption_iv.empty() || row->encrypted_with_key_version != keyVersion) continue;
+            // A rotation that uploaded moved this entry's hash with the row's (File::compareAndSetEncryptionIVAndVersion);
+            // a different one means the content changed, which a regular sync upload (and its own index update) owns.
+            if (!row->content_hash || !object->content_hash || *row->content_hash != *object->content_hash) {
+                ++unmatched;
+                continue;
+            }
+
+            model::Action action;
+            action.type = model::ActionType::Upload;
+            action.local = row;
+            plan.push_back(std::move(action));
         }
 
-        const auto it = rows.find(object->path.string());
-        if (it == rows.end()) {
-            ++unmatched;
-            continue;
-        }
-        const auto& row = it->second;
-        // Not rotated yet: the pass is incomplete anyway and comes back here.
-        if (row->encryption_iv.empty() || row->encrypted_with_key_version != keyVersion) continue;
-        // A rotation that uploaded moved this entry's hash with the row's (File::compareAndSetEncryptionIVAndVersion);
-        // a different one means the content changed, which a regular sync upload (and its own index update) owns.
-        if (!row->content_hash || !object->content_hash || *row->content_hash != *object->content_hash) {
-            ++unmatched;
-            continue;
-        }
+        if (unmatched)
+            log::Registry::sync()->warn(
+                "[KeyRotation] Vault {}: {} remote index entr{} still record an older key version for content this "
+                "rotation did not re-encrypt; a regular sync refreshes them",
+                vaultId, unmatched, unmatched == 1 ? "y" : "ies");
 
-        model::Action action;
-        action.type = model::ActionType::Upload;
-        action.local = row;
-        plan.push_back(std::move(action));
+        if (plan.empty()) continue;
+        remote->applyRemoteIndexMutation(plan);
+        log::Registry::sync()->info("[KeyRotation] Vault {}: updated {} remote index entr{} to key version {}", vaultId,
+                                    plan.size(), plan.size() == 1 ? "y" : "ies", keyVersion);
     }
-
-    if (unmatched)
-        log::Registry::sync()->warn(
-            "[KeyRotation] Vault {}: {} remote index entr{} still record an older key version for content this "
-            "rotation did not re-encrypt; a regular sync refreshes them",
-            vaultId, unmatched, unmatched == 1 ? "y" : "ies");
-
-    if (plan.empty()) return;
-    std::static_pointer_cast<storage::CloudEngine>(engine)->applyRemoteIndexMutation(plan);
-    log::Registry::sync()->info("[KeyRotation] Vault {}: updated {} remote index entr{} to key version {}", vaultId,
-                                plan.size(), plan.size() == 1 ? "y" : "ies", keyVersion);
 }
 
 }

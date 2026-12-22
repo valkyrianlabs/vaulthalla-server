@@ -11,11 +11,13 @@ namespace vh::sync::tasks {
 
 struct Download final : concurrency::PromisedTask {
     std::shared_ptr<storage::CloudEngine> engine;
+    const storage::Remote& remote;   // of the engine
     std::shared_ptr<fs::model::File> file;
     std::shared_ptr<model::ScopedOp> op;
     bool freeAfterDownload;
 
     Download(std::shared_ptr<storage::CloudEngine> eng,
+                 const storage::Remote& from,
                  std::shared_ptr<fs::model::File> f,
                  std::shared_ptr<model::ScopedOp> op,
                  bool freeAfter = false);

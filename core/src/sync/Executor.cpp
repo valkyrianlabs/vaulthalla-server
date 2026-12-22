@@ -11,7 +11,7 @@ using namespace vh::sync;
 
 namespace {
     void throwIfS3BudgetExceeded(const std::shared_ptr<Cloud>& ctx) {
-        const auto metrics = ctx->cloudEngine()->s3RequestMetrics();
+        const auto metrics = ctx->remote().s3RequestMetrics();
         if (!metrics.budget_exceeded) return;
         throw vh::storage::s3::RequestBudgetExceeded(metrics.budget_exceeded_reason);
     }

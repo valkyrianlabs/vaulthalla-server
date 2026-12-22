@@ -610,7 +610,7 @@ std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::
         out += "A restore would send " + std::to_string(batch) + " request" + (batch == 1 ? "" : "s") + " now" +
                (batch < wanted.files ? " (run it again for the rest)" : "") + " and retrieve " + humanSize(wanted.bytes) +
                " in total with the " + (ask.bulk ? "bulk" : "standard") + " retrieval tier.\n";
-        for (const auto& tier : engine.s3ProviderProfile()->storageTiers())
+        for (const auto& tier : engine.onlyRemote().providerProfile()->storageTiers())
             if (tier.wire_class && r.archived.contains(*tier.wire_class) && !tier.immediate_read)
                 out += "  " + *tier.wire_class + " files are readable after " +
                        (ask.bulk ? tier.bulk_retrieval : tier.standard_retrieval) + ", for " +
@@ -777,7 +777,7 @@ CommandResult handleTier(const CommandCall& call) {
         const bool send = hasFlag(subcall, "yes");
         const auto report = tier_ops::apply(subcall.user, vaultId, path, send);
         const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ref->engine);
-        const auto text = applyText(report, path, send, cloud ? cloud->s3ProviderProfile()->storageTiers()
+        const auto text = applyText(report, path, send, cloud ? cloud->onlyRemote().providerProfile()->storageTiers()
                                                               : std::vector<storage::s3::provider::StorageTier>{});
         return report.stopped || report.failed ? CommandResult{1, "", text} : CommandResult{0, text, ""};
     } catch (const ::vh::ops::Conflict& e) {

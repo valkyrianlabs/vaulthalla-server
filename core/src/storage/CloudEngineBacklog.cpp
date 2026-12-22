@@ -2,6 +2,7 @@
 
 #include "crypto/SecretKey.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/Remote.hpp"
 #include "vault/Content.hpp"
 
 #include "crypto/util/encrypt.hpp"
@@ -36,7 +37,7 @@ struct BacklogWipeOnExit {
 
 }
 
-std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::path& key,
+std::optional<std::string> CloudEngine::uploadGeneration(const Remote& remote, const std::filesystem::path& key,
                                                          const std::filesystem::path& blob,
                                                          const db::query::recovery::GenerationRow& generation) const {
     std::error_code ec;
@@ -64,7 +65,7 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
         if (!file->object_uid) throw ContentUnavailable("the retained generation has no object key: " + generation.path);
     }
 
-    auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject, key.string(), file->path);
+    auto options = remote.requestOptionsFor(s3::provider::RequestOperation::PutObject, key.string(), file->path);
     if (!opaque) options.metadata = getMetaMapFromFile(file);
 
     if (!s3Vault()->encrypt_upstream) {
@@ -88,14 +89,15 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
             throw IntegrityError(std::string("the retained generation failed authentication: ") + e.what());
         }
 
-        auto own = noteOwnWrite(key, false, plaintext.size(), file);
+        auto own = remote.noteOwnWrite(key, false, plaintext.size(), file);
         if (plaintext.size() < s3::Controller::MIN_PART_SIZE)
-            s3Provider_->uploadBufferWithMetadata(key, plaintext, options);
+            remote.controller()->uploadBufferWithMetadata(key, plaintext, options);
         else {
-            auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string(),
-                                                      file->path);
+            auto multipartOptions = remote.requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload,
+                                                             key.string(), file->path);
             multipartOptions.metadata = options.metadata;
-            s3Provider_->uploadLargeObject(key, plaintext, vl::vaultfmt::keys::partSizeFor(plaintext.size()), multipartOptions);
+            remote.controller()->uploadLargeObject(key, plaintext, vl::vaultfmt::keys::partSizeFor(plaintext.size()),
+                                                   multipartOptions);
         }
         own.done();
         return s3::Controller::lastPutOutcome().version_id;
@@ -114,14 +116,14 @@ std::optional<std::string> CloudEngine::uploadGeneration(const std::filesystem::
             throw IntegrityError(std::string("the retained generation does not name its file's object: ") + e.what());
         }
     }
-    auto own = noteOwnWrite(key, false, size, file);
+    auto own = remote.noteOwnWrite(key, false, size, file);
     if (size < s3::Controller::MIN_PART_SIZE)
-        s3Provider_->uploadObjectWithMetadata(key, blob, options);
+        remote.controller()->uploadObjectWithMetadata(key, blob, options);
     else {
-        auto multipartOptions = requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload, key.string(),
-                                                      file->path);
+        auto multipartOptions = remote.requestOptionsFor(s3::provider::RequestOperation::CreateMultipartUpload,
+                                                         key.string(), file->path);
         multipartOptions.metadata = options.metadata;
-        s3Provider_->uploadLargeObject(key, blob, vl::vaultfmt::keys::partSizeFor(size), multipartOptions);
+        remote.controller()->uploadLargeObject(key, blob, vl::vaultfmt::keys::partSizeFor(size), multipartOptions);
     }
     own.done();
     return s3::Controller::lastPutOutcome().version_id;

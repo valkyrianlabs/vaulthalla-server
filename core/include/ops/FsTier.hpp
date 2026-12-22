@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-// Storage tiers by directory (migration 202, storage::CloudEngine::contentTierAt): new content under a directory takes
+// Storage tiers by directory (migration 202, storage::Remote::contentTierAt): new content under a directory takes
 // the tier of its nearest ancestor that has one, else the vault's. `vh fs tier` is the one caller.
 //
 // Who: show needs Lookup on the path. set and clear also need what changing the vault's own tier needs (the admin's

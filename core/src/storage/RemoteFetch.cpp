@@ -38,9 +38,9 @@ sync::model::S3CostEstimate plannedFetch(const uint64_t heads, const uint64_t ge
 
 class PriceBudgetFetchReservation final : public RemoteFetchReservation {
 public:
-    PriceBudgetFetchReservation(const CloudEngine& engine, std::vector<s3::pricing::PriceBudgetReservation> reservations,
+    PriceBudgetFetchReservation(const Remote& remote, std::vector<s3::pricing::PriceBudgetReservation> reservations,
                                 std::string path)
-        : engine_(engine), reservations_(std::move(reservations)), path_(std::move(path)) {}
+        : remote_(remote), reservations_(std::move(reservations)), path_(std::move(path)) {}
 
     ~PriceBudgetFetchReservation() override { release(); }
 
@@ -56,7 +56,7 @@ public:
             }
             // Charge what was actually fetched; an unavailable estimate keeps the reserved amount (conservative).
             const auto report = s3::pricing::estimatePlannedS3Sync(
-                engine_,
+                remote_,
                 plannedFetch(actual.head_requests, actual.get_requests, actual.downloaded_bytes),
                 {.mode = s3::pricing::PriceEstimateMode::BudgetConservative});
             service.commit(reservations_, report.available ? std::make_optional(report.estimated_cost) : std::nullopt);
@@ -77,7 +77,7 @@ public:
     }
 
 private:
-    const CloudEngine& engine_;
+    const Remote& remote_;
     std::vector<s3::pricing::PriceBudgetReservation> reservations_;
     std::string path_;
     bool settled_{false};
@@ -89,13 +89,14 @@ std::unique_ptr<RemoteFetchReservation> priceBudgetRemoteFetchGate(const CloudEn
                                                                    const RemoteFetchRequest& request) {
     if (!engine.vault) throw std::runtime_error("Remote fetch preflight needs a vault");
 
+    const auto& remote = engine.remote(request.remote.id);
     const auto estimate = s3::pricing::estimatePlannedS3Sync(
-        engine,
+        remote,
         remote_fetch_detail::plannedFetch(request.head_requests, request.get_requests, request.download_bytes),
         {.mode = s3::pricing::PriceEstimateMode::BudgetConservative});
 
     // The provider identity sync uses, so provider-scoped policies apply the same way.
-    const auto profile = engine.s3ProviderProfile();
+    const auto profile = remote.providerProfile();
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     const auto providerKey = costProfileId ? *costProfileId : (profile ? profile->id() : std::string{"unknown"});
     const bool providerSupported = costProfileId && s3::pricing::isSupportedPriceBudgetProvider(*costProfileId);
@@ -129,7 +130,7 @@ std::unique_ptr<RemoteFetchReservation> priceBudgetRemoteFetchGate(const CloudEn
                                              request.path.string(),
                                              decision.reason.empty() ? "budget would be exceeded" : decision.reason));
 
-    return std::make_unique<remote_fetch_detail::PriceBudgetFetchReservation>(engine, decision.reservations,
+    return std::make_unique<remote_fetch_detail::PriceBudgetFetchReservation>(remote, decision.reservations,
                                                                              request.path.string());
 }
 

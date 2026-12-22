@@ -532,7 +532,7 @@ TEST_F(LiveR2, OpaqueObjectsCarryNoMetadataAndCostWhatSpec01Says) {
     try {
         for (auto& c : cases) {
             data->resetRequestMetrics();
-            cloud->upload(c.file);
+            cloud->upload(cloud->onlyRemote(), c.file);
             const auto key = vl::vaultfmt::keys::contentKey(*c.file->object_uid);
             written.push_back(key);
             const auto m = data->requestMetrics();
@@ -563,7 +563,7 @@ TEST_F(LiveR2, OpaqueObjectsCarryNoMetadataAndCostWhatSpec01Says) {
                 remote->encryption_iv.clear();   // the empty file's object: its header names the generation
                 remote->encrypted_with_key_version = 0;
             }
-            EXPECT_EQ(cloud->decryptRemotePayload(c.file->path, payload, remote,
+            EXPECT_EQ(cloud->decryptRemotePayload(cloud->onlyRemote(), c.file->path, payload, remote,
                                                   {/*trustFileEncryptionMetadata=*/true, /*allowLocalDbRecovery=*/false}),
                       c.plaintext);
             const auto m = data->requestMetrics();
@@ -655,7 +655,7 @@ TEST_F(LiveR2, LayoutMigrationPrimitives) {
             generation->encrypted_with_key_version = 1;
             generation->size_bytes = size;
             const auto key = vl::vaultfmt::keys::contentKey(uid);
-            const auto put = cloud->putMigratedObject(key, path, sealed.bytes.size(), generation);
+            const auto put = cloud->putMigratedObject(cloud->onlyRemote(), key, path, sealed.bytes.size(), generation);
             written.push_back(key);
             std::string etag = put.etag;
             if (etag.size() >= 2 && etag.front() == '"') etag = etag.substr(1, etag.size() - 2);

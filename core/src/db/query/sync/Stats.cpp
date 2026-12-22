@@ -198,8 +198,10 @@ std::shared_ptr<vh::stats::model::VaultSyncHealth> Stats::getVaultSyncHealth(con
         applyEventWindows(*health, txn.exec(pqxx::prepped{"sync_stats.event_windows"}, vaultId));
         applyConflictWindows(*health, txn.exec(pqxx::prepped{"sync_stats.conflict_windows"}, vaultId));
         applyThroughput(*health, txn.exec(pqxx::prepped{"sync_stats.throughput_24h"}, vaultId));
-        const auto remote = vault::Remote::find(txn, vaultId);   // none (id 0): an index without objects
-        applyRemoteIndex(*health, txn.exec(pqxx::prepped{"remote_object_index.summary"}, remote.value_or(RemoteRef{}).id));
+        // The bucket that was there first; none (id 0): an index without objects.
+        const auto remotes = vault::Remote::list(txn, vaultId);
+        applyRemoteIndex(*health, txn.exec(pqxx::prepped{"remote_object_index.summary"},
+                                           remotes.empty() ? 0u : remotes.front().id));
         applyLastError(*health, txn.exec(pqxx::prepped{"sync_stats.last_error"}, vaultId));
 
         health->finalize();

@@ -131,22 +131,22 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
         in.unpriced_reason = "provider versioning applies to S3 vaults only";
         return in;
     }
-    in.bucket = s3->bucket;
-    in.history = db::query::recovery::ObjectVersion::noncurrentSummary(s3->remote());
+    in.bucket = s3->onlyRemote().bucket;
+    in.history = db::query::recovery::ObjectVersion::noncurrentSummary(s3->refOf(s3->onlyRemote()));
 
-    const auto current = costCurrentObjects(s3->remote());
+    const auto current = costCurrentObjects(s3->refOf(s3->onlyRemote()));
     in.current_objects = current.objects;
     in.current_bytes = current.bytes;
     in.average_key_bytes = current.average_key_bytes;
 
     // The bucket's recorded versioning state and Vaulthalla's retention.
     const auto engine = std::dynamic_pointer_cast<storage::CloudEngine>(deps.storageManager->getEngine(vaultId));
-    const auto key = engine ? engine->s3ApiKey() : nullptr;
+    const auto key = engine ? engine->onlyRemote().apiKey() : nullptr;
     if (key) {
         in.provider = storage::s3::provider::admin::providerIdentity(*key);
         in.region = key->region.empty() ? std::nullopt : std::make_optional(key->region);
         try {
-            const auto id = storage::upstream::identityFor(*key, s3->bucket);
+            const auto id = storage::upstream::identityFor(*key, s3->onlyRemote().bucket);
             if (id.account_ref)
                 if (const auto row = db::query::upstream::Bucket::getByIdentity(id.provider, *id.account_ref, id.bucket))
                     if (const auto v = db::query::upstream::Bucket::getVersioning(row->id)) {
@@ -167,7 +167,8 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
     in.active = providerMode && in.versioning_status == "enabled";
     if (in.versioning_status == "enabled" || in.versioning_status == "suspended")
         in.month_to_date_byte_hours =
-            db::query::recovery::ObjectVersion::noncurrentByteHours(s3->remote(), costMonthStart(now), now).byte_hours;
+            db::query::recovery::ObjectVersion::noncurrentByteHours(s3->refOf(s3->onlyRemote()), costMonthStart(now),
+                                                                    now).byte_hours;
 
     // Price profile.
     if (!config::Registry::get().pricing.enabled) {
@@ -178,7 +179,8 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
         in.unpriced_reason = "the vault's storage engine is not running";
         return in;
     }
-    const auto target = pricing::resolvePriceProfileTarget(engine->s3ProviderProfile(), key, engine->resolvedStorageTier());
+    const auto target = pricing::resolvePriceProfileTarget(engine->onlyRemote().providerProfile(), key,
+                                                           engine->onlyRemote().storageTier());
     if (!target) {
         in.unpriced_reason = "no price profile exists for this provider or storage class";
         return in;

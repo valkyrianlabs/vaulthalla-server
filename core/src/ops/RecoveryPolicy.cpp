@@ -417,7 +417,7 @@ void polFillProviderState(vh::recovery::Status& st, const pol::VaultBucket& vb, 
     else if (vb.key && !vb.key->region.empty()) p.region = vb.key->region;
     if (const auto engine = std::dynamic_pointer_cast<storage::CloudEngine>(
             runtime::Deps::get().storageManager->getEngine(vb.vault_id)))
-        if (const auto tier = engine->resolvedStorageTier()) p.storage_class = tier->id;
+        if (const auto tier = engine->onlyRemote().storageTier()) p.storage_class = tier->id;
     p.unsupported_reason = polProviderGap(vb);
     p.supported = p.unsupported_reason.empty();
     p.capabilities = vh::recovery::provider::capabilitiesOf(vb.identity.provider);

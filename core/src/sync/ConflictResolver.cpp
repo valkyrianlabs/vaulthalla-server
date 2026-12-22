@@ -76,16 +76,16 @@ std::string newRequestId() {
 // over global/provider/vault scopes). Refusal -> ContentUnavailable before any request is sent.
 class PriceGuard {
 public:
-    PriceGuard(const storage::CloudEngine& engine, const model::S3CostEstimate& planned, const std::string& operation,
+    PriceGuard(const storage::Remote& remote, const model::S3CostEstimate& planned, const std::string& operation,
                const std::string& objectKey)
-        : estimate_(pricing::estimatePlannedS3Sync(engine, planned,
+        : estimate_(pricing::estimatePlannedS3Sync(remote, planned,
                                                    {.mode = pricing::PriceEstimateMode::BudgetConservative})) {
-        const auto profile = engine.s3ProviderProfile();
+        const auto profile = remote.providerProfile();
         const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
         const auto providerKey = costProfileId ? *costProfileId : (profile ? profile->id() : std::string{"unknown"});
         const auto id = newRequestId();
         const pricing::PriceBudgetPreflightRequest request{
-            .vault_id = engine.vault->id,
+            .vault_id = remote.ref().vault_id,
             .run_uuid = id,
             .provider_key = providerKey,
             .provider_supported = costProfileId && pricing::isSupportedPriceBudgetProvider(*costProfileId),
@@ -104,7 +104,7 @@ public:
         service_.recordPreflightNotifications(request, decision);
         for (const auto& warning : decision.warnings)
             log::Registry::sync()->warn("[ConflictResolver] S3 price budget warning for vault {} ({} {}): {}",
-                                        engine.vault->id, operation, objectKey, warning);
+                                        remote.ref().vault_id, operation, objectKey, warning);
         if (!decision.allowed)
             throw storage::ContentUnavailable(fmt::format(
                 "S3 price budget refused {} of {}: {}", operation, objectKey,
@@ -154,7 +154,8 @@ FilePtr currentLocal(const storage::CloudEngine& engine, const ConflictRecord& c
 
 // The remote object as the index describes it (encryption metadata a sync download trusts), else as recorded.
 FilePtr remoteFileFor(const storage::CloudEngine& engine, const ConflictRecord& conflict, const fs::model::File& local) {
-    if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.remote(), local.path)) return indexed;
+    if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.onlyRemote().ref(),
+                                                                   local.path)) return indexed;
     auto f = std::make_shared<fs::model::File>(local.path.string(), conflict.remote.size_bytes,
                                                conflict.remote.modified_at);
     f->content_hash = conflict.remote.content_hash;
@@ -167,7 +168,7 @@ FilePtr remoteFileFor(const storage::CloudEngine& engine, const ConflictRecord& 
 
 // The object's own encryption metadata (from its HEAD) wins over the index row, so the decrypt never needs a second
 // HEAD.
-void adoptHead(fs::model::File& remote, const storage::CloudEngine::RemoteObjectHead& head) {
+void adoptHead(fs::model::File& remote, const storage::Remote::ObjectHead& head) {
     remote.remote_encrypted = head.encrypted;
     if (head.encrypted && !head.iv_b64.empty() && head.key_version) {
         remote.encryption_iv = head.iv_b64;
@@ -177,9 +178,9 @@ void adoptHead(fs::model::File& remote, const storage::CloudEngine::RemoteObject
 }
 
 // One HEAD: the bucket must still hold the recorded remote version.
-storage::CloudEngine::RemoteObjectHead requireRemoteUnchanged(const storage::CloudEngine& engine, const ConflictRecord& conflict,
+storage::Remote::ObjectHead requireRemoteUnchanged(const storage::CloudEngine& engine, const ConflictRecord& conflict,
                                    const std::filesystem::path& path) {
-    const auto head = engine.headRemoteObject(path);
+    const auto head = engine.headRemoteObject(engine.onlyRemote(), path);
     if (!head) throw ConflictStale("the remote object no longer exists; the next sync closes this conflict");
     const auto& recorded = conflict.remote;
     bool same;
@@ -232,7 +233,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
     std::optional<model::Baseline> baseline;
     if (decision == ConflictDecision::KeepLocal) {
         const model::Action action{model::ActionType::Upload, {local->path.u8string()}, local, remote};
-        PriceGuard price(*engine, plannedFor(*engine, action), "conflict_resolve", key);
+        PriceGuard price(engine->onlyRemote(), plannedFor(*engine, action), "conflict_resolve", key);
         {
             const storage::ScopedS3RequestUsageCapture capture(*engine, policy->s3_request_budget);
             (void)requireRemoteUnchanged(*engine, conflict, local->path);
@@ -241,15 +242,15 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             if (const auto replay = recovery::local::backlog::replayBeforeUpload(*engine, *local); replay.blocked)
                 throw std::runtime_error("earlier versions could not be replayed upstream first: " +
                                          replay.error.value_or("unknown"));
-            engine->upload(local);
-            engine->applyRemoteIndexMutation({action});
+            engine->upload(engine->onlyRemote(), local);
+            engine->onlyRemote().applyRemoteIndexMutation({action});
         }
         price.commit();
         baseline = model::Baseline::afterUpload(*local);
     } else {
         const auto expectedSourceId = storage::generationOf(*local).sourceId();
         const model::Action action{model::ActionType::Download, {local->path.u8string()}, local, remote};
-        PriceGuard price(*engine, plannedFor(*engine, action), "conflict_resolve", key);
+        PriceGuard price(engine->onlyRemote(), plannedFor(*engine, action), "conflict_resolve", key);
         FilePtr replaced;
         {
             const storage::ScopedS3RequestUsageCapture capture(*engine, policy->s3_request_budget);
@@ -259,7 +260,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             adoptHead(*remote, head);
             std::vector<uint8_t> plaintext;
             try {
-                plaintext = engine->fetchRemotePlaintext(
+                plaintext = engine->fetchRemotePlaintext(engine->onlyRemote(),
                     remote, head.etag.empty() ? std::nullopt : std::make_optional(head.etag), std::nullopt);
             } catch (const storage::s3::ConditionalRequestFailed&) {
                 throw ConflictStale("the remote object changed while it was being downloaded; decide again");
@@ -277,7 +278,8 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
         if (replaced) baseline = model::Baseline::afterDownload(*replaced, *remote);
     }
 
-    if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline, engine->remote()))
+    if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline,
+                                                     engine->onlyRemote().ref()))
         log::Registry::sync()->warn("[ConflictResolver] Conflict {} was closed by someone else while it was resolved",
                                     conflict.id);
     log::Registry::sync()->info("[ConflictResolver] Vault {} conflict {} on '{}' resolved: {}", engine->vault->id,
@@ -300,7 +302,7 @@ std::vector<uint8_t> ConflictResolver::fetchRemoteForPreview(const std::shared_p
     planned.get_requests = 1;
     planned.planned_body_download_bytes = recordedSize;
     planned.remote_index_objects = 1;
-    PriceGuard price(*engine, planned, "conflict_preview", local->path.string());
+    PriceGuard price(engine->onlyRemote(), planned, "conflict_preview", local->path.string());
 
     std::vector<uint8_t> plaintext;
     {
@@ -310,14 +312,14 @@ std::vector<uint8_t> ConflictResolver::fetchRemoteForPreview(const std::shared_p
         budget.max_get_requests = 1;
         budget.max_downloaded_bytes = vh::vault::content::newSealedSize(maxBytes);
         const storage::ScopedS3RequestUsageCapture capture(*engine, budget);
-        const auto head = engine->headRemoteObject(local->path);
+        const auto head = engine->headRemoteObject(engine->onlyRemote(), local->path);
         if (!head) throw ConflictStale("the remote object no longer exists");
         if (head->requires_restore) throw storage::s3::archive::blocked(head->archive, local->path.string());
         if (head->content_length && *head->content_length > vh::vault::content::newSealedSize(maxBytes))
             throw ContentTooLarge("the remote copy is too large to preview", maxBytes);
         adoptHead(*remote, *head);
         try {
-            plaintext = engine->fetchRemotePlaintext(
+            plaintext = engine->fetchRemotePlaintext(engine->onlyRemote(),
                 remote, head->etag.empty() ? std::nullopt : std::make_optional(head->etag),
                 vh::vault::content::newSealedSize(maxBytes));
         } catch (const storage::s3::ConditionalRequestFailed&) {
