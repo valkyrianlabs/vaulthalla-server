@@ -1,1 +1,0 @@
-- Move the user and group models into RBAC as `vh::rbac::identities` (`core/{include,src}/rbac/identities/`) with their state holder `rbac::AtomicSharedPtr`; the daemon keeps `identities::Manager` as their cache and loader. No behaviour change.

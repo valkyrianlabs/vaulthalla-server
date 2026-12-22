@@ -1,2 +1,0 @@
-- Add storage tiers by directory for S3 vaults: `vh fs tier set`, `clear`, `show` and `apply` (migration 202).
-- Estimate the cost of uploads at the dearest storage tier a vault's directories use.

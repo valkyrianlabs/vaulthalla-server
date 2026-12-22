@@ -1,6 +1,0 @@
-- Offer the AWS storage classes ONEZONE_IA, INTELLIGENT_TIERING, GLACIER_IR, GLACIER and DEEP_ARCHIVE as vault storage tiers, with their conditions shown when one is chosen.
-- Add `vh fs restore`: report archived files and request their restore (S3 RestoreObject).
-- Never write the vault's own objects (`.vaulthalla/`) with a storage class; the index manifest used to take the vault's tier.
-- Answer reads of archived objects with a typed error everywhere (HTTP 409 `content_archived`, S3 gateway `InvalidObjectState`, ENODATA in the mount), and refuse a folder download that holds one before it starts.
-- Fix downloads of S3 objects to check the HTTP status, so an error answer is never stored as file content.
-- Attach a local vault or migrate a vault's layout to an archive tier without reading the uploaded objects back.

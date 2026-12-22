@@ -1,1 +1,0 @@
-- Take vl-rbac 0.2.0's two stricter rules on every surface: a rename within a folder needs Rename at each new path (tree::mayRename: ops::fs::rename, FUSE rename), and a copy may not make listable or readable what isn't where it is (tree::mayCopy: ops::fs::copy and the duplicate check, judged once over the whole copy; vh::fs::CopyAuthorizer now takes every entry at once).

@@ -1,1 +1,0 @@
-- Declare `peer` among the `vault.keys.status` `needed_versions[].origin.anchor` values: the server already reports it for key versions a linked core handed to its mirror.

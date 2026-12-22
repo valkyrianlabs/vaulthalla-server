@@ -1,1 +1,0 @@
-- Separate the user and group models from the daemon: their database rows are decoded by the database layer, the CLI's user and group tables moved to the shell, and the member lookups of a group's views moved to their callers; the include contract now covers the models. No behaviour change.

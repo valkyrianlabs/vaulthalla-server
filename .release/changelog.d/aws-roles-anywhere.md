@@ -1,3 +1,0 @@
-- Sign in to AWS with IAM Roles Anywhere for S3 API keys and SES email, with managed or on-disk certificates; add `vh aws` and `vh api-key update`. Migration 201 adds `api_keys.auth` and `aws_authorities`; existing keys are unchanged.
-- Set up AWS from a CloudFormation console link (`vh aws setup`, `--setup-code`, the web console's Set up in AWS).
-- Update vl-sigv4 to 0.3.0.

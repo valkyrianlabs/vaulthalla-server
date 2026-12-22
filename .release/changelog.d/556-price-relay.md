@@ -1,1 +1,0 @@
-- Serve signed price catalogs over linked servers with bounded transfers, per-hop verification and expiry checks (#556).

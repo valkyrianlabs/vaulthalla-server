@@ -1,5 +1,162 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.40.0 -->
+## 1.40.0 — AWS without access keys, and storage tiers by directory
+
+_Released 2026-12-22_
+
+### AWS without access keys
+
+S3 vaults and SES email can now sign in to AWS with IAM Roles Anywhere. Vaulthalla trades a certificate for temporary
+credentials and renews them, so no long-lived access key is created or stored. This is now the recommended way to
+connect to AWS.
+
+- **Set up:** in the console, add an AWS credential and choose **Set up in AWS**. The AWS console opens with everything
+  filled in: create the stack, paste the code it shows, and Vaulthalla opens a new vault on the bucket. AWS can create the
+  bucket too. On the command line, `vh api-key create <name> --provider aws` does the same.
+- **Convert:** `vh aws setup <key>` also prepares an existing AWS access key. It converts in place, its vaults stay bound to
+  it, and its stored secret is deleted once AWS accepts the certificate.
+- **Certificates:** Vaulthalla creates and manages the certificate. If you run your own certificate authority, it can read
+  certificate files that your tooling renews.
+- **SES email:** the same link under Notifications, or `vh email provider ses set`.
+
+`vh api-key update` now changes a key from the command line. AWS access keys keep working; the health page and `vh api-key
+list` point to the conversion. See [AWS With IAM Roles Anywhere](https://vaulthalla.io/docs/server/vaults/aws-roles-anywhere).
+
+### S3 vaults
+
+**Every useful AWS storage class.** A vault on AWS S3 can now store its files as One Zone-IA, Intelligent-Tiering, Glacier
+Instant Retrieval, Glacier Flexible Retrieval or Glacier Deep Archive, besides Standard and Standard-IA:
+
+```bash
+vh vault create tapes --s3 --api-key aws-main --bucket vh-tapes --storage-tier deep_archive
+```
+
+- Choosing a tier (command line and web console) says what it means: how long a restore takes, the minimum billing
+  period, and that a change applies to files uploaded from then on.
+- Only file contents take the tier. The objects Vaulthalla opens and syncs the vault from always stay readable at once.
+- Files in Glacier Flexible Retrieval and Deep Archive can't be read from the bucket until the provider has restored them.
+  `vh fs restore <vault> <path>` shows how many files are archived and how long a restore takes, and requests it with
+  `--yes`. The provider bills for it; Vaulthalla never requests one by itself.
+- Reading an archived file says so everywhere (web console, share and direct links, `vh fs get`, the mount, the S3
+  gateway, AI agents) instead of failing without a reason, and sync skips it.
+- `vh fs restore` needs `s3:RestoreObject` on the bucket. The setup link grants it; add it to the policy of an older
+  access key.
+- The price catalog has no prices for the new tiers yet: their cost is reported as unknown. A price budget in `enforce`
+  mode refuses work it can't price, so use `report` or `warn` for these vaults.
+
+**Storage tiers by directory.** One vault can now keep part of its files in another storage class than the rest, such as
+old tapes in Glacier Deep Archive and everything else in Standard:
+
+```bash
+vh fs tier set media /tapes deep_archive
+```
+
+- Files added below the directory take its tier, on every way in. The nearest directory with a tier decides, else the
+  vault's own. The tier stays with the directory when it is renamed or moved.
+- `vh fs tier show` tells which tier a path has, where it is set, and which storage class a file has now.
+- Files that are already stored stay as they are. `vh fs tier apply` rewrites them inside the bucket; it first shows how
+  many there are and what replacing them early costs, and does it only with `--yes`.
+- Changing it needs the same permission as the vault's own tier. It isn't in the web console yet.
+- With a directory in a tier the price catalog has no price for, the cost of uploads to that vault is reported as
+  unknown, and a price budget in `enforce` mode refuses them.
+
+### Linked servers
+
+Choose **API only – low trust** to exchange signed prices with another server. When two active scrapers
+share a neighbor, Linked servers can suggest a direct link. Choose **Introductions** on a neighbor's row
+to let it share your device address with its other scrapers. This is off by default.
+
+A super admin can print the local price bot’s public verification key with `vh peer publisher-key`.
+Both operators compare a code before linking. To enable vault sharing later, choose **Upgrade** and
+compare a fresh code. Existing links keep full trust. Each vault still needs its own grant.
+
+Linked servers can announce where a signed price catalog is available. Settings → Service discovery lets you
+limit how far announcements travel and how far away a source may be. Both limits default to three links.
+Set the accepted distance to one for direct neighbors only. Set both limits to zero to turn discovery off.
+
+An announcement shares the publisher key ID, distance, hop limit and remaining lifetime. It grants no access.
+An announcement alone never changes the prices used for estimates.
+
+A linked server can request a signed price catalog through another server. Each server on the route must
+already trust the publisher. Relays verify the signatures and reuse a copy while the prices and route
+remain current. The service discovery limits also apply to these transfers.
+
+When a server needs storage prices, it tries trusted catalogs from direct neighbors first, then longer
+routes within the discovery limit. If a source fails, the server tries another route before using an
+allowed HTTP fallback. Full Sovereignty excludes hosted catalogs on every route.
+
+A server can pause its own price bot while a longer-running neighbor supplies current, independently
+verified prices for all its providers. The local bot resumes if the neighbor disappears or its prices
+no longer qualify. Check the console or run `vh pricing status` to see when the bot is on standby.
+
+### Price catalog publishers
+
+Linked servers show price publishers and their distance. You can pair directly for prices or enable automatic API-only pairing through selected neighbors. Both ends enforce their own limits, initially three hops. Automatic pairing starts off. It cannot authorize vault access.
+
+Each publisher keeps its own identity and can rotate profile keys without operator action. The optional Cloud public identity ships with the server on Linux and macOS. Full Sovereignty continues to exclude Cloud prices.
+
+### AI agents
+
+AI apps can now work with the files in your vaults. Through `vh mcp` and the remote MCP endpoint for paired Macs,
+an agent gets the same file tools Vaulthalla Desktop offers for its own vaults: `fs_list` (with search), `fs_read`,
+`fs_write`, `fs_mkdir`, `fs_copy`, `fs_rename` and `fs_delete`. They act as your account, with your permissions.
+Files your account can't see stay out of reach and out of sight.
+
+An agent never overwrites a file blindly. To replace one it must pass the version it last read, and if the file
+changed since, nothing is written. Deleting needs your OK, like any destructive command. A device with a read scope
+gets only `fs_list` and `fs_read`; a write scope adds everything but `fs_delete`.
+
+### Security
+
+Path overrides now hold for everything inside a folder. Before, deleting a folder checked the folder alone and then
+deleted everything in it, including files a deny override protected and files the user could not even see. Moving or
+renaming a folder checked only the folder too. Because overrides follow paths, renaming `/box` to `/box2` moved
+`/box/secret` out from under a rule that hid it or blocked its download, and the user could then read it. This
+reached the web console, `vh fs rm --recursive`, `vh fs mv`, the mount, and AI agents using `vh_run`.
+
+- Deleting a folder needs Delete on everything in it. Moving or renaming one needs Move or Rename on everything in
+  it. Each entry must also be visible to the user. Otherwise nothing changes. The refusal says the folder holds
+  something the account may not delete or move, without naming it.
+- A move or rename is refused if it would let the user list, preview or download something at its new path that
+  they may not where it is now. This covers single files too.
+- A file or folder the user can't see is now answered exactly like one that doesn't exist, everywhere: the web
+  console, `vh fs`, downloads and previews by path or by id, and agents. Before, a hidden name got "permission
+  denied" where a missing one beside it got "not found", so hidden names could be probed. A hidden name is still
+  taken, so creating something there fails. Folder downloads (zip) now leave out what the user can't see instead of
+  refusing the whole download.
+- A linked server's submitted change is checked against its role for every entry a folder holds, not just the
+  folder.
+
+Most vaults without path overrides behave as before. The exception is a custom role that allows an action on folders but
+not on files, or the other way round: deleting, moving or renaming a folder now needs the permission for both when the
+folder holds both.
+
+Two more checks keep path overrides from being escaped. They hold everywhere: the web console, `vh fs`, the mount,
+changes a linked server submits and AI agents.
+
+- Renaming a file or folder within its folder now needs Rename at the new name too, for everything a folder holds.
+  Before, a rename could put an entry where an override forbids renaming it, so it could not be renamed back.
+- A copy is refused if the user could list, preview or download something at the copy that they may not where it is
+  now. Before, a copy checked Copy on each entry and Download on each file, so a file an override keeps from being
+  previewed, or a folder one keeps from being listed, could be copied to where it could be.
+
+Accounts without path overrides see no difference.
+
+Path rules now apply to names with accents however the accent is stored. The same name can be stored in two ways that
+look identical, and Macs, browsers and other systems don't all use the same one. A deny rule typed one way didn't apply
+to a folder stored the other way, so access was allowed. Existing rules need no change. Allow rules also cover both
+forms now.
+
+### Fixes
+
+An admin role's group permissions are listed correctly: **Remove Member** showed the value of the delete
+permission, and **View Members** was missing from the list.
+
+Changing a user or group that has path rules now works. It failed, and nothing was saved.
+
+Ticked checkboxes look ticked again. They were drawn like empty ones on every page.
+
 <!-- vl-release:entry version=1.39.0 -->
 ## 1.39.0 — Direct download links: share a file or folder with a link that just downloads it
 

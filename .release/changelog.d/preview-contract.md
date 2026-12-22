@@ -1,1 +1,0 @@
-- Separate the preview contract (file classification, thumbnail and render sizes, the photo-details document and its parser) into core/include/preview/contract, apart from the render, derive and cache engine; no behaviour change.

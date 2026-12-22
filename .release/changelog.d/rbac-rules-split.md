@@ -1,1 +1,0 @@
-- Separate the RBAC rules (permission sets, roles, globs, the permission resolver) from the daemon: database rows are decoded server-side and the CLI override table moved to the shell; a contract check keeps the rules free of daemon includes. No behaviour change.

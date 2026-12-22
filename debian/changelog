@@ -1,3 +1,152 @@
+vaulthalla (1.40.0-1) unstable; urgency=high
+
+  * Add opt-in price scraper introductions, API-only peer pairing and pinned
+    upgrades with matching approvals in the CLI and console. Migration 199
+    preserves existing links (#556).
+  * Advertise signed price catalog availability over negotiated peer ping
+    replies with bounded lifetimes and independent node-wide send and receive
+    limits (#556).
+  * Serve signed price catalogs over linked servers with bounded transfers,
+    per-hop verification and expiry checks (#556).
+  * Prefer direct and relayed signed price catalogs before authorized HTTP
+    fallback and preserve discovery distance across cache reloads (#556).
+  * Coordinate scraper standby over direct links with deterministic priority,
+    verified provider coverage and bounded takeover time (#556).
+  * Authorize per-node catalog publishers over direct price links, verify
+    rotating profile keys and package the Cloud public identity on Linux and
+    macOS (#566).
+  * Add opt-in API-only price pairing with device grants, independent hop
+    limits, CLI and console controls, and migration 200 (#566).
+  * Offer the AWS storage classes ONEZONE_IA, INTELLIGENT_TIERING, GLACIER_IR,
+    GLACIER and DEEP_ARCHIVE as vault storage tiers, with their conditions
+    shown when one is chosen.
+  * Add `vh fs restore`: report archived files and request their restore (S3
+    RestoreObject).
+  * Never write the vault's own objects (`.vaulthalla/`) with a storage class;
+    the index manifest used to take the vault's tier.
+  * Answer reads of archived objects with a typed error everywhere (HTTP 409
+    `content_archived`, S3 gateway `InvalidObjectState`, ENODATA in the mount),
+    and refuse a folder download that holds one before it starts.
+  * Fix downloads of S3 objects to check the HTTP status, so an error answer is
+    never stored as file content.
+  * Attach a local vault or migrate a vault's layout to an archive tier without
+    reading the uploaded objects back.
+  * Sign in to AWS with IAM Roles Anywhere for S3 API keys and SES email, with
+    managed or on-disk certificates; add `vh aws` and `vh api-key update`.
+    Migration 201 adds `api_keys.auth` and `aws_authorities`; existing keys are
+    unchanged.
+  * Set up AWS from a CloudFormation console link (`vh aws setup`,
+    `--setup-code`, the web console's Set up in AWS).
+  * Update vl-sigv4 to 0.3.0.
+  * Share opaque content identifiers and generation checks through vl-vaultfmt
+    (valkyrianlabs/vaulthalla-desktop#152).
+  * Add storage tiers by directory for S3 vaults: `vh fs tier set`, `clear`,
+    `show` and `apply` (migration 202).
+  * Estimate the cost of uploads at the dearest storage tier a vault's
+    directories use.
+  * Separate the user and group models from the daemon: their database rows are
+    decoded by the database layer, the CLI's user and group tables moved to the
+    shell, and the member lookups of a group's views moved to their callers;
+    the include contract now covers the models. No behaviour change.
+  * Declare `peer` among the `vault.keys.status`
+    `needed_versions[].origin.anchor` values: the server already reports it for
+    key versions a linked core handed to its mirror.
+  * Serve the vl-mcp file tools (fs_list, fs_read, fs_write, fs_mkdir, fs_copy,
+    fs_rename, fs_delete) on the remote /mcp and the local `vh mcp` (a new
+    `mcp-fs` control-socket request the daemon checks again): vl-mcp's flow
+    (vh::mcp::fs::run, shared with Vaulthalla Desktop) over the daemon as its
+    host, every change through ops::fs as the account; link vl-mcp 0.3.0 (MIT,
+    pinned in `subprojects/vl-mcp.wrap` with its tarball in
+    `subprojects/packagecache/`). Its conformance table runs on the daemon
+    (test_mcp_conformance_db).
+  * Add ops::fs::commitPlaintext (compare-and-swap replace, never creates
+    folders); creating under a file is not found instead of a fault (mkdir,
+    commits, copy and move destinations); a folder copy holding an entry the
+    caller can't see is denied instead of not found; Engine::copy failures
+    carry their errno (storage::CopyFailed); ops::fs::remove can refuse a
+    folder that isn't empty under the removal's lock
+    (RemoveFolder::OnlyIfEmpty, ops::fs::NotEmpty), which fs_delete without
+    `recursive` uses.
+  * Enforce path overrides on every entry a deleted, moved or renamed folder
+    holds (ops::fs, FUSE rename, linked-server submissions), refuse moves that
+    would open what a rule closes, and answer hidden entries exactly like
+    missing ones on ops::fs and the HTTP lanes. The rules are vl-rbac 0.2.0's
+    (`rbac/fs/tree/Rules.hpp`, shared with Vaulthalla Desktop) over the
+    daemon's cache and judges (`rbac/fs/CacheTree.hpp`); the daemon's own
+    copies (`rbac/fs/Subtree`, `Placement`) are gone.
+  * Separate the preview contract (file classification, thumbnail and render
+    sizes, the photo-details document and its parser) into
+    core/include/preview/contract, apart from the render, derive and cache
+    engine; no behaviour change.
+  * Move the user and group models into RBAC as `vh::rbac::identities`
+    (`core/{include,src}/rbac/identities/`) with their state holder
+    `rbac::AtomicSharedPtr`; the daemon keeps `identities::Manager` as their
+    cache and loader. No behaviour change.
+  * Fix four latent defects in the RBAC rules: vault roles and global vault
+    policies (and the per-scope global policy set) read back the JSON they
+    write, a global vault policy's JSON constructor no longer calls
+    shared_from_this(), a permission override read from JSON tokenizes its glob
+    (an invalid or missing glob is an error), and RBAC timestamps are formatted
+    with gmtime_r. None of these readers is reached by a protocol today.
+  * RBAC: a permission reads back the JSON it writes (`qualified`, `value`; ids
+    and timestamps still never come from JSON), so a permission override
+    round-trips through JSON with the same filesystem decisions.
+  * RBAC: an admin role with no bound account (`user_id: null`) reads back from
+    its JSON; `updateFromJson` leaves the binding alone on null.
+  * RBAC: the admin group permission set writes and reads `view_members`, which
+    its JSON dropped; its text listing printed Remove Member from the delete
+    bit and left View Members out.
+  * RBAC: a vault directory permission set read from JSON keeps its share flag
+    prefix (it printed `--allow-undefined_share-*` flags no command accepts).
+  * `db::encoding::timestampToString`, `getCurrentTimestamp`, `getDate` and the
+    S3 gateway's `iso8601`/`httpDate` use `gmtime_r` instead of the shared
+    `std::gmtime` buffer.
+  * Separate the filesystem path decision (the evaluator, its request and
+    decision types, the order in which a vault role, group roles and the global
+    policy decide, and the vault scope rule) into the RBAC rules set; resolving
+    the account, entry and vault stays in the daemon, and the include contract
+    now covers it and the preview contract. No behaviour change.
+  * Separate the vault and admin resolvers' template cores (globals in scope,
+    own and group vault roles, admin modules, the context policies) from the
+    daemon into library-side headers (`rbac/resolver/{vault,admin}/Core.hpp`);
+    finding the vault and its owner, mirrored and opaque vaults, super admins,
+    the identity gate and logging stay in the daemon's resolvers, which call
+    the cores. The resolvers read a vault through `rbac::VaultRef` (its id and
+    owner), which the vault model now derives from; an include contract
+    (`rbac-resolvers`) keeps them free of daemon code. No behaviour change.
+  * Separate the RBAC rules (permission sets, roles, globs, the permission
+    resolver) from the daemon: database rows are decoded server-side and the
+    CLI override table moved to the shell; a contract check keeps the rules
+    free of daemon includes. No behaviour change.
+  * Take vl-rbac 0.2.0's two stricter rules on every surface: a rename within a
+    folder needs Rename at each new path (tree::mayRename: ops::fs::rename,
+    FUSE rename), and a copy may not make listable or readable what isn't where
+    it is (tree::mayCopy: ops::fs::copy and the duplicate check, judged once
+    over the whole copy; vh::fs::CopyAuthorizer now takes every entry at once).
+  * Bump vl-rbac: permission override globs match a path by its bytes or when
+    both match in Unicode canonical composition (NFC, Unicode 17), in
+    decisions, traversal and listing visibility alike; a deny rule no longer
+    fails open on the other spelling of a name.
+  * Refuse (conflict) a second override of one permission whose pattern is a
+    canonically equivalent spelling of an existing one on the assignment, and
+    let an S3 credential's per-vault override replace the default role's in
+    either spelling.
+  * Fix `User::updateUser` and `Group` updates for subjects with path
+    overrides: they named a prepared statement that doesn't exist.
+  * Link the RBAC rules, the user and group models and the resolver cores from
+    the vl-rbac library (MIT, statically linked, pinned in
+    `subprojects/vl-rbac.wrap` with its tarball in `subprojects/packagecache/`
+    for the offline build) instead of an in-tree copy; the 154 files moved byte
+    for byte with their unit suites, and the library builds against the
+    server's vendored nlohmann/json 3.12.0. No behaviour change.
+  * The `rbac-rules`, `identity-models` and `rbac-resolvers` include contracts
+    moved with the code; `test_rbac_library_contract` pins the wrap and keeps
+    library paths out of `core/`.
+  * web: the ticked and mixed states of `Checkbox` moved to the utilities
+    layer, where the base background no longer overrides them.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Tue, 22 Dec 2026 19:18:45 +0000
+
 vaulthalla (1.39.0-1) unstable; urgency=high
 
   * Direct download links: GET /download/link sends a public share's file, or

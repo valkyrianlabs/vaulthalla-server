@@ -1,1 +1,0 @@
-- Share opaque content identifiers and generation checks through vl-vaultfmt (valkyrianlabs/vaulthalla-desktop#152).

@@ -1,1 +1,0 @@
-- web: the ticked and mixed states of `Checkbox` moved to the utilities layer, where the base background no longer overrides them.
