@@ -134,6 +134,7 @@ again.
 | `--max-monthly` |  | `amount` |  | Maximum monthly budget-safe S3 cost. |
 | `--max-catalog-age` |  | `seconds` |  | Maximum stale catalog age in seconds. |
 | `--allow-stale-catalog` |  | `flag` |  | Allow stale verified pricing catalog cache. |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (default: you). |
 
 ### `vh pricing budget disable-global`
 
@@ -145,7 +146,7 @@ again.
 
 ### `vh pricing budget disable-vault`
 
-::usage[vh pricing budget disable-vault <vault>]
+::usage[vh pricing budget disable-vault <vault> [--owner id|name]]
 
 ### `vh pricing budget status`
 

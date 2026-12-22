@@ -5,6 +5,7 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/Table.hpp"
 #include "protocols/shell/commands/helpers.hpp"
+#include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "ops/Pricing.hpp"
 #include "protocols/shell/util/runOp.hpp"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 namespace vh::protocols::shell::commands {
@@ -39,10 +41,18 @@ std::string boolText(const bool value) {
     return value ? "yes" : "no";
 }
 
-// A vault by id, or by name among the caller's own vaults. Whether it may carry a budget is ops::pricing's call.
-std::uint32_t vaultIdArg(const std::string& value, const CommandCall& call) {
+// A vault by id, or by name among the vaults of --owner (default: the caller). Whether it may carry a budget is
+// ops::pricing's call.
+std::uint32_t vaultIdArg(const std::string& value, const CommandCall& call, const std::shared_ptr<CommandUsage>& usage) {
     if (const auto id = parseUInt(value)) return *id;
-    const auto vault = vh::db::query::vault::Vault::getVault(value, call.user->id);
+    const auto owner = [&] {
+        try {
+            return vault::resolveOwner(call, usage);
+        } catch (const std::runtime_error& e) {
+            throw vh::ops::NotFound(e.what());
+        }
+    }();
+    const auto vault = vh::db::query::vault::Vault::getVault(value, owner->id);
     if (!vault) throw vh::ops::NotFound("vault not found: " + value);
     return vault->id;
 }
@@ -154,7 +164,7 @@ CommandResult handleSetVault(const CommandCall& call) {
     validatePositionals(call, usage);
     return runOp("pricing budget", [&] {
         auto spec = specFromOptions(call, PriceBudgetScope::Vault);
-        spec.vault_id = vaultIdArg(call.positionals[0], call);
+        spec.vault_id = vaultIdArg(call.positionals[0], call, usage);
         return vh::ops::pricing::upsertPolicy(call.user, spec);
     }, [](const PriceBudgetPolicy& saved) { return "S3 price budget policy saved.\n" + renderPolicies({saved}); });
 }
@@ -184,7 +194,7 @@ CommandResult handleDisableVault(const CommandCall& call) {
     const auto usage = resolveUsage({"pricing", "budget", "disable-vault"});
     validatePositionals(call, usage);
     return disablePolicy(call, PriceBudgetScope::Vault, [] { return std::nullopt; },
-                         [&] { return std::make_optional(vaultIdArg(call.positionals[0], call)); });
+                         [&] { return std::make_optional(vaultIdArg(call.positionals[0], call, usage)); });
 }
 
 CommandResult handleStatus(const CommandCall& call) {

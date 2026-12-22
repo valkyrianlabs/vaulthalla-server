@@ -579,11 +579,13 @@ static std::shared_ptr<CommandUsage> leave(const std::weak_ptr<CommandUsage>& pa
         "(--delete-local; the bucket and the other writers are untouched). The last writer can't leave: delete or "
         "detach the vault instead. Super admins only.";
     cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
     cmd->optional_flags = {jsonFlag,
                            Flag::Alias("keep_local", "Keep this server's copy (sync off)", "keep-local"),
                            Flag::Alias("delete_local", "Delete this server's copy (never the bucket's objects)",
                                        "delete-local")};
-    cmd->examples = {{"vh vault leave finance --delete-local", "Stop writing vault 'finance' here and delete it here."}};
+    cmd->examples = {{"vh vault leave finance --owner alice --delete-local",
+                      "Stop writing alice's vault 'finance' here and delete it here."}};
     return cmd;
 }
 
@@ -597,9 +599,10 @@ static std::shared_ptr<CommandUsage> replica_remove(const std::weak_ptr<CommandU
         "server is the only writer, the vault is solo again and may rotate its key. Super admins only.";
     cmd->positionals = {vaultPos, Positional::Alias("node", "The writer's node id (vh vault sync info lists them)",
                                                     "node", contract::gen::constant("0123abcd-node"))};
+    cmd->optional = {owner};
     cmd->optional_flags = {jsonFlag};
-    cmd->examples = {{"vh vault replica remove finance 4e67fd52-5643-4f06-9616-8260bb94c931",
-                      "Drop that server from vault 'finance''s writers."}};
+    cmd->examples = {{"vh vault replica remove finance 4e67fd52-5643-4f06-9616-8260bb94c931 --owner alice",
+                      "Drop that server from the writers of alice's vault 'finance'."}};
     return cmd;
 }
 
@@ -1423,8 +1426,10 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
     cmd->aliases = {"sync", "s"};
     cmd->description = "Manage vault synchronization settings and operations.";
     cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
     cmd->examples = {
         {"vh vault sync 42", "Manually trigger a sync for the vault with ID 42."},
+        {"vh vault sync myvault --owner alice", "Manually trigger a sync for the vault named 'myvault' owned by 'alice'."},
         {"vh vault sync info 42", "Show sync configuration for the vault with ID 42."},
         {"vh vault sync dry-run 42", "Estimate the S3 request and byte pressure of the next sync using the local remote index."},
         {"vh vault sync reconcile 42", "Rebuild the S3 remote object index with an explicit LIST pass."},
