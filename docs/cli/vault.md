@@ -720,7 +720,7 @@ vh vault remote detach <vault> --confirm <vault name>
 
 ## `vh vault sync`
 
-::usage[vh vault sync <vault>]
+::usage[vh vault sync <vault> [--owner id|name]]
 
 `vh vault sync <vault>` runs a sync pass now; the subcommands show and change the vault's sync policy and feed it
 inventory or event data. S3/R2 sync policy fields include strategy, conflict policy, interval, request budgets, and
@@ -736,7 +736,7 @@ vh vault sync events <vault> --file s3-events.json
 vh vault sync reconcile <vault> --allow-list-scan
 ```
 
-::docs-table[vh vault sync]{#vh-vault-sync-commands kind="commands" from="cli:vault sync" complete omit="join, leave, replica"}
+::docs-table[vh vault sync]{#vh-vault-sync-commands kind="commands" from="cli:vault sync" complete omit="join, leave, replica, --owner"}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `info` | `<vault>` | `show, get` | read | Display the current synchronization settings for a specific vault. |
