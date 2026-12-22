@@ -40,7 +40,8 @@ export const AuthModePicker = ({ value, onChange }: { value: AuthMode; onChange:
 // The bucket the AWS setup covers. Only an API key has one.
 export type SetupBucket = { value: string; onChange: (bucket: string) => void }
 
-type Setup = { console_url: string | null; region: string; commands: string }
+// `name`: the new key it was made for. AWS trusts a certificate issued for that name.
+type Setup = { console_url: string | null; region: string; commands: string; name: string | null }
 
 const AwsSetup = ({
   idPrefix,
@@ -57,8 +58,9 @@ const AwsSetup = ({
   const [setup, setSetup] = useState<Setup | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const name = 'name' in target ? target.name.trim() : null
   const missing =
-    'name' in target && !target.name.trim() ? 'Give the credential a name first.'
+    name === '' ? 'Give the credential a name first.'
     : bucket && !('id' in target) && !bucket.value.trim() ? 'Name the bucket first.'
     : null
 
@@ -69,11 +71,11 @@ const AwsSetup = ({
     const tab = window.open('about:blank', '_blank')
     try {
       const answer = await api.send('aws.setup', {
-        ...('name' in target ? { name: target.name.trim() } : target),
+        ...('name' in target ? { name: name ?? '' } : target),
         ...(region.trim() && region.trim() !== 'auto' ? { region: region.trim() } : {}),
         ...(bucket?.value.trim() ? { bucket: bucket.value.trim(), create_bucket: create } : {}),
       })
-      setSetup(answer)
+      setSetup({ ...answer, name })
       if (tab && answer.console_url) {
         tab.opener = null
         tab.location.replace(answer.console_url)
@@ -130,6 +132,11 @@ const AwsSetup = ({
       <InlineError error={error} />
       {setup ?
         <>
+          {setup.name !== name ?
+            <p className="text-warn text-sm">
+              The setup in AWS is for a credential named “{setup.name}”. Use that name, or set up again.
+            </p>
+          : null}
           {setup.console_url ?
             <ol className="text-fg-subtle list-decimal space-y-1 pl-5 text-sm">
               <li>
