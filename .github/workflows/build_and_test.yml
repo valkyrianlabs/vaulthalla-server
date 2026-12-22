@@ -26,11 +26,17 @@ env:
 jobs:
   # Pushes to main skip the build when CI already tested the exact tree they land: a merged, up-to-date pull request,
   # or a `vlr cut` release commit (release.yml builds it) on a tested parent. Direct pushes always build. The gate
-  # runs on a GitHub-hosted runner (seconds, no VPS slot) and fails open. `vlr finalize` commits carry [skip ci]
-  # (release.toml), so they never start this workflow. See .github/scripts/ci_gate.py (#185).
+  # takes a VPS slot for seconds, in the CI container like every other job, and fails open. No job of this workflow
+  # runs on a GitHub-hosted runner, except for a fork's pull request, which never reaches ours (there the gate runs
+  # on the hosted runner itself: building the CI image for a few seconds of work would outlast its time limit).
+  # `vlr finalize` commits carry [skip ci] (release.toml), so they never start this workflow. See
+  # .github/scripts/ci_gate.py (#185).
   gate:
     name: Select build checks
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","vps-ci"]') }}
+    defaults:
+      run:
+        shell: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'bash -euo pipefail {0}' || 'bash ./ci/run-ci bash -euo pipefail {0}' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -40,10 +46,12 @@ jobs:
       run: ${{ steps.decide.outputs.run }}
       macos: ${{ steps.changes.outputs.macos }}
     steps:
-      # Cone mode always includes top-level files: the gate reads release.toml's version files.
+      # Cone mode always includes top-level files: the gate reads release.toml's version files. ci/ is the container.
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            ci
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
       - id: decide
         if: github.event_name == 'push'
@@ -99,7 +107,8 @@ jobs:
     name: build
     needs: [gate, linux, macos]
     if: ${{ always() && (github.event_name == 'pull_request' || needs.gate.outputs.run != 'false') }}
-    runs-on: ubuntu-latest
+    # No checkout and nothing of the repository runs: it compares the results above, in the runner's own shell.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","vps-ci"]') }}
     timeout-minutes: 5
     steps:
       - name: Require both platform results

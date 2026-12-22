@@ -71,7 +71,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   build; the 60 s run happens on pushes to main and on PRs touching the parsers or build inputs). ccache works with the -O0 PCH only because
   `ci/Containerfile` sets `CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime`; without
   it every PCH compile is "uncacheable" and each run is a cold build (check `ccache -s` in the build log).
-  - **Push gate (#185, 2026-10-10):** on pushes, a `gate` job (`ubuntu-latest`, seconds, `.github/scripts/ci_gate.py`)
+  - **Push gate (#185, 2026-10-10):** on pushes, a `gate` job (`vps-ci`, in the CI container, seconds, `.github/scripts/ci_gate.py`)
     skips `build`/`tooling` when CI already tested the exact tree: a merged PR whose head has the pushed commit's tree
     and a `pull_request` run whose `build` job succeeded (i.e. the branch was up to date), or a `vlr cut` commit
     (`chore(release): vX.Y.Z`, the push's only commit, tagged `vX.Y.Z`) whose parent is covered and whose diff is
@@ -137,7 +137,8 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
   (fork PRs: `ubuntu-latest`, which has no icon store); release jobs target the same labels. Every step runs in the
   disposable CI container (`ci/run-ci`, rootless Podman, `ci/Containerfile` with the Build-Depends, g++ 14, ccache,
   Node/pnpm, vl-release, pmdocs, gh, shellcheck) as the job's default shell, composite actions included: no host
-  sudo/apt/Docker, `sudo meson install` only touches the container. Caches persist on the runner in
+  sudo/apt/Docker, `sudo meson install` only touches the container. The one exception is the required `build` job: no
+  checkout, it only compares the other jobs' results in the runner's own shell. Caches persist on the runner in
   `~/.cache/vaulthalla-ci/{ccache,pnpm-store,npm}` of the runner user; the licensed icon store
   (`/opt/ci/vaulthalla-web-icons`) is mounted read-only (`CI_RO_MOUNTS`, `VAULTHALLA_WEB_ICON_SRC`).
   `setup_valkyrianlabs_tools` is no longer used by the workflows.

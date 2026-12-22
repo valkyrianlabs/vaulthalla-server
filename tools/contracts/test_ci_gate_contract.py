@@ -209,11 +209,24 @@ class CiGateWiringTests(unittest.TestCase):
     ci = (REPO_ROOT / ".github/workflows/build_and_test.yml").read_text(encoding="utf-8")
     release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
 
-    def test_push_deduplication_and_pr_selection_run_off_the_vps(self) -> None:
+    def test_push_deduplication_and_pr_selection_run_on_our_runners_in_the_container(self) -> None:
         gate = self.ci.split("\n  gate:\n", 1)[1].split("\n  linux:\n", 1)[0]
         self.assertIn("if: github.event_name == 'push'", gate)
         self.assertIn("if: github.event_name == 'pull_request'", gate)
-        self.assertIn("runs-on: ubuntu-latest", gate)
+        # Our runners, in the CI container; a fork's pull request stays on a GitHub-hosted runner, without it.
+        fork = (
+            "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
+        )
+        ours = """fromJSON('["self-hosted","Linux","X64","vps-ci"]')"""
+        self.assertIn(f"runs-on: ${{{{ {fork} && 'ubuntu-latest' || {ours} }}}}", gate)
+        self.assertIn(
+            f"shell: ${{{{ {fork} && 'bash -euo pipefail {{0}}' || 'bash ./ci/run-ci bash -euo pipefail {{0}}' }}}}", gate
+        )
+        self.assertIn("            .github/scripts\n            ci\n", gate)
+        build = self.ci.split("\n  build:\n", 1)[1].split("\n  web:\n", 1)[0]
+        self.assertIn(f"runs-on: ${{{{ {fork} && 'ubuntu-latest' || {ours} }}}}", build)
+        self.assertNotIn("uses:", build)
+        self.assertNotIn("runs-on: ubuntu-latest", self.ci)
         self.assertIn("python3 .github/scripts/ci_gate.py", gate)
         for permission in ("contents: read", "actions: read", "pull-requests: read"):
             self.assertIn(permission, gate)
