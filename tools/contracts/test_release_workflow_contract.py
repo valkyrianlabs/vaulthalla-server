@@ -16,6 +16,8 @@ DISPATCH_REF = "${{ github.event.inputs.ref || github.ref }}"
 # Every CI step runs in the disposable CI container (ci/run-ci, ci/Containerfile) on the VPS runner, never on the host.
 CONTAINER_SHELL = "bash ./ci/run-ci bash -euo pipefail {0}"
 VPS_RUNNER = "[self-hosted, Linux, X64, vps-ci]"
+# The home server's runners, by their own label: CI_HEAVY_LABEL can fail heavy jobs over to the VPS, never signing.
+HOME_RUNNER = "[self-hosted, Linux, X64, ci-heavy]"
 
 
 def _read(relative: str) -> str:
@@ -47,7 +49,7 @@ def _needs(job: str) -> set[str]:
 # jobs are off the APT critical path.
 MACOS_BUILD_JOB = "macos-package"
 MACOS_PATH = {MACOS_BUILD_JOB, "macos-publish", "macos-publish-pkg"}
-# The signing job runs on the VPS runner in the CI container, in the environment `release`: the only holder of the
+# The signing job runs on the home server's runners in the CI container, in the environment `release`: the only holder of the
 # release-signing key (vlr help signing).
 SIGN_JOB = "sign"
 # vl-release v0.8.0 (vlr sign), the version release.toml requires at least.
@@ -127,12 +129,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for package in ("gh", "vl-release", "pmdocs", "shellcheck"):
             self.assertRegex(image, rf"(?m)^\s+.*\b{re.escape(package)}\b", package)
 
-    def test_every_release_job_runs_on_the_vps_runner_in_the_ci_container(self) -> None:
+    def test_every_release_job_runs_on_our_runners_in_the_ci_container(self) -> None:
         for name, job in self.jobs.items():
             if name in {MACOS_BUILD_JOB, "release-artifacts"}:
                 continue
+            runner = HOME_RUNNER if name == SIGN_JOB else VPS_RUNNER
             with self.subTest(job=name):
-                self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
+                self.assertIn(f"runs-on: {runner}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", job)
                 self.assertNotRegex(job, r"(?m)^\s+shell: (?!bash \./ci/run-ci )")
                 self.assertNotIn("sudo", _code(job))
 
@@ -249,7 +252,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_sign_job_alone_holds_the_signing_key_in_one_step_in_the_ci_container(self) -> None:
         sign = self.jobs[SIGN_JOB]
-        self.assertIn(f"runs-on: {VPS_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", sign)
+        self.assertIn(f"runs-on: {HOME_RUNNER}\n    defaults:\n      run:\n        shell: {CONTAINER_SHELL}\n", sign)
         # No job of the release needs a GitHub-hosted Linux runner.
         self.assertNotRegex(self.workflow, r"runs-on: ubuntu-")
         self.assertIn("environment: release\n", sign)

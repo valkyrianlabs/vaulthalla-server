@@ -243,14 +243,15 @@ jobs:
 
   # Signs SHA256SUMS into SHA256SUMS.minisig with the release-signing key (`vlr help signing`). The key and its password
   # are secrets of the GitHub environment `release` (deployable from v* tags only); this is the only job that reads them,
-  # in one step. Like every release job it runs on the VPS build pool in the disposable CI container, which is gone
-  # when the step ends; the runner's host is not: it also runs the other jobs of the organization's repositories. It
+  # in one step. It runs on the home server's runners, not on the VPS, which also serves production sites; their own
+  # label is named here because the failover variable CI_HEAVY_LABEL must never move signing to the VPS. The step runs in
+  # the disposable CI container, which is gone when it ends; the host is not: it also runs the organization's heavy jobs. It
   # runs nothing but vl-release, checked out at a pinned commit inside the work tree (.vl-release: the container sees
   # the work tree only), on the release artifacts, with the image's /usr/bin/python3 and python3-cryptography. Skipped
   # unless release.toml has [signing]. The macOS package is not in SHA256SUMS and is not covered by the signature.
   sign:
     name: Sign SHA256SUMS
-    runs-on: [self-hosted, Linux, X64, vps-ci]
+    runs-on: [self-hosted, Linux, X64, ci-heavy]
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
