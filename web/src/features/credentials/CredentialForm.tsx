@@ -25,11 +25,18 @@ import {
   type VaultRef,
 } from '@/features/credentials/useCredentials'
 import { deleteCredential } from '@/features/credentials/deleteCredential'
-import { AuthModePicker, RolesAnywhereFields } from '@/features/aws/RolesAnywhereFields'
 import { rolesAnywhereProblems, rolesAnywhereValues, withArns, type AuthMode } from '@/features/aws/rolesAnywhere'
 
 // Provider administration (#237): its own chunk, loaded with the credential.
 const AdminPanel = dynamic(() => import('@/features/credentials/upstream/AdminPanel'), { ssr: false })
+// Only an AWS credential shows these.
+const AuthModePicker = dynamic(() => import('@/features/aws/RolesAnywhereFields').then(m => m.AuthModePicker), {
+  ssr: false,
+})
+const RolesAnywhereFields = dynamic(
+  () => import('@/features/aws/RolesAnywhereFields').then(m => m.RolesAnywhereFields),
+  { ssr: false },
+)
 
 // `roles`: signs in with IAM Roles Anywhere, which has no access key and derives a missing endpoint from its region.
 // `secret`: a secret is needed, because none is stored for this kind of sign-in.
