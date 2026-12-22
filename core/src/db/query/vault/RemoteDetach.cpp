@@ -1,4 +1,5 @@
 #include "db/query/vault/RemoteDetach.hpp"
+#include "db/query/vault/Remote.hpp"
 
 #include "db/Transactions.hpp"
 
@@ -375,12 +376,11 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
                      "'{envelopes_left_in_bucket}', to_jsonb($2::BIGINT)) WHERE vault_id = $1",
                      pqxx::params{vaultId, static_cast<int64_t>(envelopesLeft)});
 
-        // The vault becomes a local vault: its S3 binding, remote index, baselines and manifest position go.
+        // The vault becomes a local vault: its S3 settings go, and its remote with the index, baselines, manifest
+        // position, access and directory tiers of the bucket.
         txn.exec("UPDATE vault SET type = 'local', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
         txn.exec("DELETE FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
-        // Tiers are the bucket's provider's: like the vault's own (s3.storage_tier_id), they go with it.
-        txn.exec("DELETE FROM directory_storage_tier t USING fs_entry e WHERE e.id = t.directory_id AND e.vault_id = $1",
-                 pqxx::params{vaultId});
+        if (const auto remote = Remote::find(txn, vaultId)) Remote::remove(txn, *remote);
 
         // rsync -> fsync, keeping the vault's interval and enabled flag (they live on the sync row).
         const auto sync = txn.exec("SELECT id FROM sync WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});
@@ -389,15 +389,6 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         txn.exec("DELETE FROM rsync WHERE sync_id = $1", pqxx::params{syncId});
         txn.exec("INSERT INTO fsync (sync_id) VALUES ($1) ON CONFLICT (sync_id) DO NOTHING", pqxx::params{syncId});
         txn.exec("UPDATE sync SET updated_at = NOW() WHERE id = $1", pqxx::params{syncId});
-
-        txn.exec(pqxx::prepped{"remote_object_index.delete_for_vault"}, pqxx::params{vaultId});
-        txn.exec("DELETE FROM sync_file_baseline WHERE vault_id = $1", pqxx::params{vaultId});
-        txn.exec("DELETE FROM remote_manifest_state WHERE vault_id = $1", pqxx::params{vaultId});
-        txn.exec("DELETE FROM remote_manifest_root WHERE vault_id = $1", pqxx::params{vaultId});
-        txn.exec("DELETE FROM remote_manifest_gc WHERE vault_id = $1", pqxx::params{vaultId});
-        txn.exec("DELETE FROM remote_manifest_base WHERE vault_id = $1", pqxx::params{vaultId});
-        // A local vault has no remote access to gate (migration 140).
-        txn.exec("DELETE FROM vault_remote_access WHERE vault_id = $1", pqxx::params{vaultId});
 
         // A gateway bucket on a local vault is a local bucket (ops::s3_gateway).
         out.gateway_flipped = txn.exec("UPDATE s3_gateway_bucket SET mode = 'local' WHERE vault_id = $1 "

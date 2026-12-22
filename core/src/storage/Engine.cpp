@@ -73,6 +73,8 @@ namespace vh::storage {
         event->trigger = static_cast<sync::model::Event::Trigger>(trigger);
         event->start();
         event->config_hash = sync->config_hash;
+        if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault); s3 && s3->remote_id)
+            event->remote_id = s3->remote_id;
         db::query::sync::Event::create(event);
         latestSyncEvent = std::move(event);
     }

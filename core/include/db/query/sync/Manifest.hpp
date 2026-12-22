@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <vl/vaultfmt/manifest/Session.hpp>
 
 #include <pqxx/transaction>
@@ -24,57 +26,57 @@ public:
 
     // The state and root record types are the manifest's (sync/manifest/Session.hpp: ChainState, RootRecord); these
     // functions are what the server's StateStore (sync/vault_manifest/Service.cpp) calls for one vault.
-    [[nodiscard]] static vl::vaultfmt::manifest::ChainState state(uint32_t vaultId);
+    [[nodiscard]] static vl::vaultfmt::manifest::ChainState state(RemoteRef remote);
 
     // A root this vault published (or verified as the next one): its chain position and ETag, plus its sids in the
     // root history, which keeps the newest kRetainedRoots. Clears a recorded refusal (the chain moved on), and the
     // applying marker when it names this root. In the same transaction the base copy (remote_manifest_state.base_root,
     // remote_manifest_base by sid) becomes this root's: its bytes, the named sids' bytes from the record or the ones
     // already stored, every other sid dropped; a record without one drops the copy.
-    static void recordRoot(uint32_t vaultId, const vl::vaultfmt::manifest::RootRecord& record);
+    static void recordRoot(RemoteRef remote, const vl::vaultfmt::manifest::RootRecord& record);
     // The same inside the caller's transaction (attach-remote's cutover records the root it verified with the rest).
-    static void recordRoot(pqxx::work& txn, uint32_t vaultId, const vl::vaultfmt::manifest::RootRecord& record);
+    static void recordRoot(pqxx::work& txn, RemoteRef remote, const vl::vaultfmt::manifest::RootRecord& record);
 
     // A join, leave or replica removal (migration 150): every publish carries it until a recorded root shows it, then
     // recordRoot clears it; nullopt clears it now. Throws std::runtime_error when the vault has no recorded root.
-    static void setWritersChange(uint32_t vaultId, const std::optional<vl::vaultfmt::manifest::WritersChange>& change);
-    static void setWritersChange(pqxx::work& txn, uint32_t vaultId,
+    static void setWritersChange(RemoteRef remote, const std::optional<vl::vaultfmt::manifest::WritersChange>& change);
+    static void setWritersChange(pqxx::work& txn, RemoteRef remote,
                                  const std::optional<vl::vaultfmt::manifest::WritersChange>& change);
 
     // The local base copy of the recorded root (migration 145): the root's sealed bytes and those of the segments it
     // names, as recordRoot stored them; nullopt when none is stored.
-    [[nodiscard]] static std::optional<vl::vaultfmt::manifest::BaseCopy> base(uint32_t vaultId);
+    [[nodiscard]] static std::optional<vl::vaultfmt::manifest::BaseCopy> base(RemoteRef remote);
     // This server is about to PUT the root of this hash (added to remote_manifest_state.publishing_roots, migration
     // 146, the oldest dropped past 256; recordRoot resets the set to the recorded root).
-    static void notePublishing(uint32_t vaultId, const std::string& rootSha256,
+    static void notePublishing(RemoteRef remote, const std::string& rootSha256,
                                const vl::vaultfmt::manifest::BaseCopy& pending);
     // The pending base copy kept for a root noted since the last record (remote_manifest_pending, migration 147).
-    [[nodiscard]] static std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(uint32_t vaultId,
-                                                                                 const std::string& rootSha256);
+    [[nodiscard]] static std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(RemoteRef remote,
+                                                                                     const std::string& rootSha256);
     // An apply of this root begins (remote_manifest_state.applying_*); recordRoot of the same root clears it.
-    static void markApplying(uint32_t vaultId, uint64_t epoch, const std::string& rootSha256);
+    static void markApplying(RemoteRef remote, uint64_t epoch, const std::string& rootSha256);
 
     // A root the chain rules refused. True when it is not the root already recorded as refused: the caller alerts
     // the operator once per root, not once per pass.
-    [[nodiscard]] static bool recordRefused(uint32_t vaultId, const std::string& reason, uint64_t epoch,
+    [[nodiscard]] static bool recordRefused(RemoteRef remote, const std::string& reason, uint64_t epoch,
                                             const std::string& rootSha256);
 
     // Every sid the retained roots name.
-    [[nodiscard]] static std::set<std::string> retainedSids(uint32_t vaultId);
+    [[nodiscard]] static std::set<std::string> retainedSids(RemoteRef remote);
 
-    static void markCollected(uint32_t vaultId);
+    static void markCollected(RemoteRef remote);
 
     // version_log GC (spec 06 §5.4): when a segment became unreferenced by the canonical chain. first sets it (now) once
     // and returns it; forget drops it (referenced again, or collected).
-    [[nodiscard]] static std::time_t firstUnreferenced(uint32_t vaultId, const std::string& sid);
-    static void forgetUnreferenced(uint32_t vaultId, const std::string& sid);
+    [[nodiscard]] static std::time_t firstUnreferenced(RemoteRef remote, const std::string& sid);
+    static void forgetUnreferenced(RemoteRef remote, const std::string& sid);
 
     // The vault as a manifest says it: the tree (directories, files, symlinks; files_trashed as trash entries; o/<uid>
     // provider versions as each file's versions, and as tombstones once the file is gone), the ready snapshots and
     // their members, the key history with key checks and attestations, the vault's settings and the producer
     // (this node, software version). Directories and symlinks without a uid get one here (libsodium) in the same
     // transaction. Throws std::runtime_error for a vault without a uid or a tree without one root.
-    [[nodiscard]] static vl::vaultfmt::manifest::Content collect(uint32_t vaultId);
+    [[nodiscard]] static vl::vaultfmt::manifest::Content collect(RemoteRef remote);
 
     // Attach-remote (vault/RemoteAttach.hpp) publishes a still-local vault's manifest before its cutover: the objects
     // the bucket already holds, which the remote index doesn't name until the cutover commits, and the sync strategy
@@ -86,6 +88,9 @@ public:
         std::optional<std::string> etag, version_id, storage_class;
     };
     struct CollectOptions {
+        // The bucket whose objects and provider versions the content names. Absent: an attach before its cutover
+        // (`staged` says what the bucket holds) or the vault's own files (local_files).
+        std::optional<RemoteRef> remote;
         std::vector<StagedObject> staged;
         std::optional<std::string> sync_strategy;
         // The vault's own files are the objects (an opaque copy's chain, #554 slice E): each file's current object is

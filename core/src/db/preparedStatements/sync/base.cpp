@@ -68,33 +68,34 @@ void vh::db::Connection::initPreparedSync() const {
                    "LEFT JOIN fsync fs ON s.id = fs.sync_id "
                    "WHERE vault_id = $1");
 
-    conn_->prepare("remote_object_index.count_for_vault",
-                   "SELECT COUNT(*) FROM remote_object_index WHERE vault_id = $1");
+    // ---- one bucket of a vault: $1 is the remote (vault_remote.id), except in remote_object_index.upsert ($15) ----
+    conn_->prepare("remote_object_index.count",
+                   "SELECT COUNT(*) FROM remote_object_index WHERE remote_id = $1");
 
-    conn_->prepare("remote_object_index.summary_for_vault",
+    conn_->prepare("remote_object_index.summary",
                    "SELECT COUNT(*) AS object_count, "
                    "CASE WHEN COUNT(*) = 0 THEN NULL "
                    "     WHEN COUNT(DISTINCT source) = 1 THEN MIN(source) "
                    "     ELSE 'mixed' END AS source, "
                    "MAX(indexed_at) AS indexed_at "
-                   "FROM remote_object_index WHERE vault_id = $1");
+                   "FROM remote_object_index WHERE remote_id = $1");
 
-    conn_->prepare("remote_object_index.list_for_vault",
-                   "SELECT * FROM remote_object_index WHERE vault_id = $1 ORDER BY object_key");
+    conn_->prepare("remote_object_index.list",
+                   "SELECT * FROM remote_object_index WHERE remote_id = $1 ORDER BY object_key");
 
-    conn_->prepare("remote_object_index.delete_for_vault",
-                   "DELETE FROM remote_object_index WHERE vault_id = $1");
+    conn_->prepare("remote_object_index.delete_all",
+                   "DELETE FROM remote_object_index WHERE remote_id = $1");
 
     conn_->prepare("remote_object_index.delete_key",
-                   "DELETE FROM remote_object_index WHERE vault_id = $1 AND object_key = $2");
+                   "DELETE FROM remote_object_index WHERE remote_id = $1 AND object_key = $2");
 
     conn_->prepare("remote_object_index.upsert",
                    "INSERT INTO remote_object_index "
                    "(vault_id, object_key, size_bytes, last_modified, etag, storage_class, restore_status, "
                    "version_id, event_sequencer, content_hash, encrypted, encryption_iv, encrypted_with_key_version, "
-                   "source, indexed_at) "
-                   "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP) "
-                   "ON CONFLICT (vault_id, object_key) DO UPDATE SET "
+                   "source, remote_id, indexed_at) "
+                   "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, CURRENT_TIMESTAMP) "
+                   "ON CONFLICT (remote_id, object_key) DO UPDATE SET "
                    "size_bytes = EXCLUDED.size_bytes, "
                    "last_modified = EXCLUDED.last_modified, "
                    "etag = EXCLUDED.etag, "
@@ -147,7 +148,7 @@ void vh::db::Connection::initPreparedSync() const {
 
     conn_->prepare("remote_object_index.delete_key_if_not_stale_event",
                    "DELETE FROM remote_object_index "
-                   "WHERE vault_id = $1 AND object_key = $2 "
+                   "WHERE remote_id = $1 AND object_key = $2 "
                    "  AND ($3::text IS NULL "
                    "       OR event_sequencer IS NULL "
                    "       OR LENGTH(LTRIM($3::text, '0')) > LENGTH(LTRIM(event_sequencer, '0')) "
@@ -155,17 +156,17 @@ void vh::db::Connection::initPreparedSync() const {
                    "           AND LOWER(LTRIM($3::text, '0')) >= LOWER(LTRIM(event_sequencer, '0'))))");
 
     conn_->prepare("remote_manifest_state.get_etag",
-                   "SELECT etag FROM remote_manifest_state WHERE vault_id = $1 AND manifest_key = $2");
+                   "SELECT etag FROM remote_manifest_state WHERE remote_id = $1 AND manifest_key = $2");
 
     conn_->prepare("remote_manifest_state.get",
                    "SELECT etag, generated_at, object_count, object_checksum, updated_at "
-                   "FROM remote_manifest_state WHERE vault_id = $1 AND manifest_key = $2");
+                   "FROM remote_manifest_state WHERE remote_id = $1 AND manifest_key = $2");
 
     conn_->prepare("remote_manifest_state.upsert",
                    "INSERT INTO remote_manifest_state "
-                   "(vault_id, manifest_key, etag, generated_at, object_count, object_checksum, updated_at) "
-                   "VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP) "
-                   "ON CONFLICT (vault_id, manifest_key) DO UPDATE SET "
+                   "(remote_id, manifest_key, etag, generated_at, object_count, object_checksum, vault_id, updated_at) "
+                   "VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP) "
+                   "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET "
                    "etag = EXCLUDED.etag, "
                    "generated_at = COALESCE(EXCLUDED.generated_at, remote_manifest_state.generated_at), "
                    "object_count = COALESCE(EXCLUDED.object_count, remote_manifest_state.object_count), "

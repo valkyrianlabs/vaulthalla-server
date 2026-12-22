@@ -6,6 +6,7 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
@@ -472,7 +473,7 @@ BucketEmptyResult ObjectStore::bucketIsEmpty(const ResolvedBucket& bucket) const
             "SELECT (SELECT COUNT(*) FROM s3_gateway_object WHERE vault_id = $1), "
             "       (SELECT COUNT(*) FROM fs_entry e JOIN files f ON f.fs_entry_id = e.id "
             "         WHERE e.vault_id = $1 AND e.path <> '/'), "
-            "       (SELECT COUNT(*) FROM remote_object_index WHERE vault_id = $1), "
+            "       (SELECT COUNT(DISTINCT object_key) FROM remote_object_index WHERE vault_id = $1), "
             "       (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL)",
             pqxx::params{bucket.vault_id}).one_row();
         BucketEmptyResult out;
@@ -498,7 +499,7 @@ bool ObjectStore::remoteIndexStale(const ResolvedBucket& bucket) const {
         const auto cloud = cloudEngine(bucket);
         if (!cloud) return false;
         const auto policy = cloud->remote_policy();
-        const auto summary = db::query::sync::RemoteObjectIndex::summaryForVault(bucket.vault_id);
+        const auto summary = db::query::sync::RemoteObjectIndex::summary(cloud->remote());
         return summary.isStale(policy ? policy->max_remote_index_age : std::nullopt);
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn(
@@ -1089,7 +1090,8 @@ void ObjectStore::backfillLocalObjectState(const ResolvedBucket& bucket) const {
 }
 
 void ObjectStore::backfillRemoteObjectState(const ResolvedBucket& bucket) const {
-    db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(bucket.vault_id);
+    if (const auto remote = db::query::vault::Remote::find(bucket.vault_id))
+        db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(*remote);
 }
 
 std::optional<db::query::s3::ObjectState> ObjectStore::stateFromLocalFile(

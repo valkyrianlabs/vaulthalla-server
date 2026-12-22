@@ -1,6 +1,7 @@
 #pragma once
 
 #include "storage/s3/Capability.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -8,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// s3.manifest_publish and s3.bucket_probe (migration 136): what a vault's bucket can do for writes that must never
+// vault_remote.manifest_publish and bucket_probe (migrations 136, 203): what a vault's bucket can do for writes that must never
 // overwrite (storage/s3/Capability.hpp; design/encryption/06-publish-without-preconditions.md §7). Trusted primitive:
 // no authorization here (ops::vault_storage and storage::bucket_capability decide when to read or write it).
 namespace vh::db::query::vault {
@@ -22,15 +23,15 @@ public:
         std::optional<std::string> changed_detail;
     };
 
-    // Unknown for a vault without an s3 row or never probed.
-    [[nodiscard]] static Stored get(uint32_t vaultId);
+    // Unknown for a bucket never probed.
+    [[nodiscard]] static Stored get(RemoteRef remote);
 
     // Stores a probe's verdict (replacing the previous one, and with it any changed_at).
-    static void record(uint32_t vaultId, const storage::s3::ProbeResult& probe);
+    static void record(RemoteRef remote, const storage::s3::ProbeResult& probe);
 
     // A bucket stored as conditional refused to evaluate a condition: marks its stored probe with changed_at and the
     // detail, once. True when this call set it (alert once); false when already marked or not stored as conditional.
-    static bool markChanged(uint32_t vaultId, const std::string& detail);
+    static bool markChanged(RemoteRef remote, const std::string& detail);
 
     // Forgets the verdict of every vault bound to the key (its provider or endpoint changed: another service answers
     // now). Their next use probes again.

@@ -536,8 +536,8 @@ std::optional<VaultBudgetContext> vaultBudgetContext(pqxx::work& txn, const std:
     const auto rows = txn.exec(
         "SELECT v.type, ak.provider "
         "FROM vault v "
-        "LEFT JOIN s3 ON s3.vault_id = v.id "
-        "LEFT JOIN api_keys ak ON ak.id = s3.api_key_id "
+        "LEFT JOIN vault_remote r ON r.vault_id = v.id "
+        "LEFT JOIN api_keys ak ON ak.id = r.api_key_id "
         "WHERE v.id = " + std::to_string(vaultId) + " LIMIT 1");
     if (rows.empty()) return std::nullopt;
 

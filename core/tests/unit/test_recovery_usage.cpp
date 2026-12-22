@@ -4,6 +4,7 @@
 // remote index; flushes are additive across flushes and day boundaries, and nothing is lost when a flush fails.
 
 #include "../helpers/sync_conflict_harness.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/query/recovery/Usage.hpp"
 #include "recovery/Hooks.hpp"
@@ -67,7 +68,7 @@ TEST_F(RecoveryUsageLedger, ControllerRequestsFeedTheirVaultsCounters) {
     c.meter(K::Put);   // no vault yet: not counted
     EXPECT_TRUE(usage::pendingForTesting().empty());
 
-    c.setUsageVault(4242);
+    c.setUsageRemote({.vault_id = 4242, .id = 0});
     c.meter(K::List);
     c.meter(K::Head, 2);
     c.meter(K::Get);
@@ -119,7 +120,7 @@ TEST_F(RecoveryUsageLedger, ControllerRequestsFeedTheirVaultsCounters) {
 
 TEST_F(RecoveryUsageLedger, CountersAreDatedInUtcAtTheMomentOfTheRequest) {
     MeteredController c;
-    c.setUsageVault(4243);
+    c.setUsageRemote({.vault_id = 4243, .id = 0});
     usage::setClockForTesting([] { return kDay1Late; });
     c.meter(MeteredController::RequestKind::Put);
     usage::setClockForTesting([] { return kDay2; });
@@ -131,7 +132,7 @@ TEST_F(RecoveryUsageLedger, CountersAreDatedInUtcAtTheMomentOfTheRequest) {
 TEST_F(RecoveryUsageLedger, AFailedFlushKeepsTheCounts) {
     // No database in this suite: the flush fails and the deltas stay for the next one.
     if (db::Transactions::dbPool_) GTEST_SKIP() << "a database is initialized in this process";
-    usage::noteRequest(4244, usage::Request::Put, 3);
+    usage::noteRequest({.vault_id = 4244, .id = 0}, usage::Request::Put, 3);
     const auto r = usage::flush();
     EXPECT_FALSE(r.ok);
     EXPECT_EQ(pendingFor(4244, "2026-10-15").put_requests, 3u);
@@ -153,10 +154,11 @@ protected:
     }
 
     static void indexObject(const uint32_t vaultId, const std::string& key, const uint64_t size, const std::string& etag) {
+        const auto remote = remoteOf(vaultId);
         db::Transactions::exec("test::indexObject", [&](pqxx::work& txn) {
-            txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag) VALUES ($1, $2, $3, $4) "
-                     "ON CONFLICT (vault_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, etag = EXCLUDED.etag",
-                     pqxx::params{vaultId, key, static_cast<int64_t>(size), etag});
+            txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, remote_id) "
+                     "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (remote_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, etag = EXCLUDED.etag",
+                     pqxx::params{vaultId, key, static_cast<int64_t>(size), etag, remote.id});
         });
     }
 };
@@ -169,19 +171,19 @@ TEST_F(RecoveryUsageDbTest, TheWriteHookClassifiesFirstPutsOverwritesAndDeletes)
     indexObject(v, "docs/same.txt", 900, "\"etag-s\"");
 
     using W = vh::recovery::hooks::UpstreamWrite;
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = "docs/new.txt", .is_delete = false, .object_size = 100,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = "docs/new.txt", .is_delete = false, .object_size = 100,
                                .etag = "\"etag-n\"", .version_id = std::nullopt, .file = nullptr});
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = "docs/old.txt", .is_delete = false, .object_size = 120,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = "docs/old.txt", .is_delete = false, .object_size = 120,
                                .etag = "\"etag-b\"", .version_id = std::nullopt, .file = nullptr});
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = "docs/gone.txt", .is_delete = true, .object_size = std::nullopt,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = "docs/gone.txt", .is_delete = true, .object_size = std::nullopt,
                                .etag = std::nullopt, .version_id = std::nullopt, .file = nullptr});
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = "docs/never-indexed.txt", .is_delete = true,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = "docs/never-indexed.txt", .is_delete = true,
                                .object_size = std::nullopt, .etag = std::nullopt, .version_id = std::nullopt, .file = nullptr});
     // The index already shows this very write: what it replaced is unknown, nothing is guessed.
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = "docs/same.txt", .is_delete = false, .object_size = 900,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = "docs/same.txt", .is_delete = false, .object_size = 900,
                                .etag = "etag-s", .version_id = std::nullopt, .file = nullptr});
     // Vaulthalla's own manifest is priced separately.
-    usage::noteUpstreamWrite(W{.vault_id = v, .key = ".vaulthalla/index-v1.json", .is_delete = false, .object_size = 50,
+    usage::noteUpstreamWrite(W{.remote = remoteOf(v), .key = ".vaulthalla/index-v1.json", .is_delete = false, .object_size = 50,
                                .etag = "\"m\"", .version_id = std::nullopt, .file = nullptr});
 
     const auto got = pendingFor(v, "2026-10-15");
@@ -199,16 +201,16 @@ TEST_F(RecoveryUsageDbTest, FlushesAreAdditiveAcrossFlushesAndDays) {
     (void)usage::flush();   // whatever other suites left behind
     usage::resetForTesting();
 
-    usage::noteRequest(v, usage::Request::Put, 2);
-    usage::noteUploadedBytes(v, 1000);
+    usage::noteRequest(remoteOf(v), usage::Request::Put, 2);
+    usage::noteUploadedBytes(remoteOf(v), 1000);
     auto r = usage::flush();
     ASSERT_TRUE(r.ok) << r.error;
     EXPECT_EQ(r.rows, 1u);
     EXPECT_TRUE(usage::pendingForTesting().empty());
 
-    usage::noteRequest(v, usage::Request::Put, 3);
+    usage::noteRequest(remoteOf(v), usage::Request::Put, 3);
     usage::setClockForTesting([] { return kDay2; });
-    usage::noteRequest(v, usage::Request::Delete, 1);
+    usage::noteRequest(remoteOf(v), usage::Request::Delete, 1);
     r = usage::flush();
     ASSERT_TRUE(r.ok) << r.error;
     EXPECT_EQ(r.rows, 2u);
@@ -223,8 +225,8 @@ TEST_F(RecoveryUsageDbTest, FlushesAreAdditiveAcrossFlushesAndDays) {
     EXPECT_EQ(rows[1].counters.put_requests, 0u);
 
     // A vault that went away meanwhile: its counts are dropped, the others still land.
-    usage::noteRequest(v, usage::Request::Get, 1);
-    usage::noteRequest(999'999, usage::Request::Get, 1);
+    usage::noteRequest(remoteOf(v), usage::Request::Get, 1);
+    usage::noteRequest({.vault_id = 999'999, .id = 0}, usage::Request::Get, 1);
     r = usage::flush();
     EXPECT_TRUE(r.ok) << r.error;
     EXPECT_EQ(r.rows, 1u);
@@ -241,12 +243,12 @@ TEST_F(RecoveryUsageDbTest, TickFlushesEveryMinuteAndRunsAlertsHourly) {
     usage::setAlertJobForTesting([&] { ++alertRuns; });
 
     const auto t0 = std::chrono::system_clock::from_time_t(kDay1);
-    usage::noteRequest(v, usage::Request::List, 1);
+    usage::noteRequest(remoteOf(v), usage::Request::List, 1);
     usage::tick(t0);
     EXPECT_TRUE(usage::pendingForTesting().empty());
     EXPECT_EQ(alertRuns, 1u);
 
-    usage::noteRequest(v, usage::Request::List, 1);
+    usage::noteRequest(remoteOf(v), usage::Request::List, 1);
     usage::tick(t0 + std::chrono::seconds(30));
     EXPECT_FALSE(usage::pendingForTesting().empty()) << "not a minute yet";
     usage::tick(t0 + std::chrono::seconds(61));

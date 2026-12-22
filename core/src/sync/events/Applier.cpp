@@ -252,10 +252,10 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                         if (create) {
                             latest = create;
                         } else {
-                            const auto indexed = db::query::sync::RemoteObjectIndex::getFile(vaultId, objectKey);
+                            const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->remote(), objectKey);
                             if (!indexed || !indexed->remote_etag ||
                                 applierUnquote(*indexed->remote_etag) != applierUnquote(head->etag)) {
-                                db::query::sync::RemoteObjectIndex::upsertEventFile(vaultId, fileFromHead(objectKey, *head));
+                                db::query::sync::RemoteObjectIndex::upsertEventFile(engine->remote(), fileFromHead(objectKey, *head));
                                 out.index_changed = true;
                             }
                             for (const auto* r : group)
@@ -315,7 +315,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                     continue;
                 }
 
-                const auto indexed = db::query::sync::RemoteObjectIndex::getFile(vaultId, objectKey);
+                const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine->remote(), objectKey);
                 if (latest->sequencer && indexed && indexed->remote_sequencer &&
                     !db::query::sync::s3SequencerIsNewerOrEqual(latest->sequencer, indexed->remote_sequencer)) {
                     db::query::upstream::Inbox::markSkipped({latest->id}, "stale: the index holds a newer event",
@@ -333,7 +333,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                             if (latest->etag) indexed->remote_etag = latest->etag;
                             if (latest->sequencer) indexed->remote_sequencer = latest->sequencer;
                             if (latest->version_id) indexed->remote_version_id = latest->version_id;
-                            db::query::sync::RemoteObjectIndex::upsertFile(vaultId, indexed, "event");
+                            db::query::sync::RemoteObjectIndex::upsertFile(engine->remote(), indexed, "event");
                         }
                         ++out.self;
                         continue;
@@ -374,13 +374,13 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                     file->remote_etag = latest->etag;
                     file->remote_sequencer = latest->sequencer;
                     file->remote_version_id = latest->version_id;
-                    db::query::sync::RemoteObjectIndex::upsertEventFile(vaultId, file);
+                    db::query::sync::RemoteObjectIndex::upsertEventFile(engine->remote(), file);
                     out.index_changed = true;
                     db::query::upstream::Inbox::markApplied({latest->id}, amodel::InboxOrigin::External);
                     ++out.applied;
                 } else {
                     // A removal the HEAD above confirmed.
-                    db::query::sync::RemoteObjectIndex::deleteEventKey(vaultId, objectKey, latest->sequencer);
+                    db::query::sync::RemoteObjectIndex::deleteEventKey(engine->remote(), objectKey, latest->sequencer);
                     if (indexed) out.index_changed = true;
                     db::query::upstream::Inbox::markApplied({latest->id}, amodel::InboxOrigin::External);
                     ++out.applied;

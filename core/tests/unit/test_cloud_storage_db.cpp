@@ -16,6 +16,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/web_session.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
@@ -1294,7 +1295,7 @@ TEST_F(CloudStorageTest, TheRootCarriesTheAccountPolicyAndARestoreOffersIt) {
     (void)ops::cloud_keys::confirmPolicy(superUser, waiting.waiting_policy->policy.sha256, *waiting.deployment_id,
                                         ops::vault_keys::Channel::Cli);
     // The manifest root names the policy's exact bytes for a vault the account key covers.
-    const auto content = db::query::sync::Manifest::collect(id);
+    const auto content = db::query::sync::Manifest::collect(remoteOf(id));
     ASSERT_TRUE(content.recovery_policy);
     ASSERT_TRUE(content.recovery_policy->account_policy);
     EXPECT_EQ(content.recovery_policy->account_policy->policy, answer["policy"]["policy"].get<std::string>());

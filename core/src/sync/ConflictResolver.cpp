@@ -154,7 +154,7 @@ FilePtr currentLocal(const storage::CloudEngine& engine, const ConflictRecord& c
 
 // The remote object as the index describes it (encryption metadata a sync download trusts), else as recorded.
 FilePtr remoteFileFor(const storage::CloudEngine& engine, const ConflictRecord& conflict, const fs::model::File& local) {
-    if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.vault->id, local.path)) return indexed;
+    if (auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.remote(), local.path)) return indexed;
     auto f = std::make_shared<fs::model::File>(local.path.string(), conflict.remote.size_bytes,
                                                conflict.remote.modified_at);
     f->content_hash = conflict.remote.content_hash;
@@ -277,7 +277,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
         if (replaced) baseline = model::Baseline::afterDownload(*replaced, *remote);
     }
 
-    if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline, engine->vault->id))
+    if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline, engine->remote()))
         log::Registry::sync()->warn("[ConflictResolver] Conflict {} was closed by someone else while it was resolved",
                                     conflict.id);
     log::Registry::sync()->info("[ConflictResolver] Vault {} conflict {} on '{}' resolved: {}", engine->vault->id,

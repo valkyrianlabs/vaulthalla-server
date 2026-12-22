@@ -34,7 +34,7 @@ void noteOwnWrite(const hooks::UpstreamWrite& write) noexcept {
         // What we do know: the key's latest version stopped being current now. (Unversioned buckets never get rows;
         // a suspended bucket's "null" version is replaced by the marker, which the next listing marks gone.)
         if (write.is_delete) {
-            (void)db::query::recovery::ObjectVersion::markSuperseded(write.vault_id, write.key, std::string{},
+            (void)db::query::recovery::ObjectVersion::markSuperseded(write.remote, write.key, std::string{},
                                                                      std::time(nullptr));
             return;
         }
@@ -43,7 +43,8 @@ void noteOwnWrite(const hooks::UpstreamWrite& write) noexcept {
 
         const auto now = std::time(nullptr);
         db::query::recovery::ObjectVersionRow row;
-        row.vault_id = write.vault_id;
+        row.vault_id = write.remote.vault_id;
+        row.remote_id = write.remote.id;
         row.object_key = write.key;
         row.version_id = *write.version_id;
         row.is_latest = true;
@@ -64,13 +65,13 @@ void noteOwnWrite(const hooks::UpstreamWrite& write) noexcept {
         }
         db::query::recovery::ObjectVersion::upsert(row);
         // "null" (a suspended bucket) replaces the previous null version in place: still the key's latest.
-        db::query::recovery::ObjectVersion::markSuperseded(write.vault_id, write.key, *write.version_id, now);
+        db::query::recovery::ObjectVersion::markSuperseded(write.remote, write.key, *write.version_id, now);
     } catch (const std::exception& e) {
-        log::Registry::cloud()->warn("[Recovery] Vault {}: provider version of '{}' not indexed: {}", write.vault_id,
-                                     write.key, e.what());
+        log::Registry::cloud()->warn("[Recovery] Vault {}: provider version of '{}' not indexed: {}",
+                                     write.remote.vault_id, write.key, e.what());
     } catch (...) {
-        log::Registry::cloud()->warn("[Recovery] Vault {}: provider version of '{}' not indexed", write.vault_id,
-                                     write.key);
+        log::Registry::cloud()->warn("[Recovery] Vault {}: provider version of '{}' not indexed",
+                                     write.remote.vault_id, write.key);
     }
 }
 

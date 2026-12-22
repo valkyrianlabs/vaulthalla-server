@@ -13,7 +13,7 @@
 
 // The bucket capability probe (design/encryption/06-publish-without-preconditions.md §7): one probe per bucket learns
 // its vl::vaultfmt::manifest::WriteCapability (sync/manifest/WriteCapability.hpp: what each value means and what the manifest
-// does with it), stored per vault (s3.manifest_publish, s3.bucket_probe; storage/BucketCapability.hpp).
+// does with it), stored per remote (vault_remote.manifest_publish, bucket_probe; storage/BucketCapability.hpp).
 namespace vh::storage::s3 {
 
 class Controller;
@@ -52,7 +52,7 @@ struct ProbeFailed : std::runtime_error {
 // controller (budgets, protection locks and the usage ledger apply). Throws ProbeFailed.
 [[nodiscard]] ProbeResult probeBucket(const Controller& controller);
 
-// Stored form (s3.bucket_probe): {"v":1, "capability", "conditional_put", "versioning", "get_if_match", "md5_etags",
+// Stored form (vault_remote.bucket_probe): {"v":1, "capability", "conditional_put", "versioning", "get_if_match", "md5_etags",
 // "reason", "steps":[{step, expected, got}], "leftover_versions", "probed_at"}.
 [[nodiscard]] nlohmann::json toJson(const ProbeResult& result);
 [[nodiscard]] ProbeResult probeResultFromJson(const nlohmann::json& j);

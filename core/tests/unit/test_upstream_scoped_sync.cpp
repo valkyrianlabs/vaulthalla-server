@@ -7,6 +7,7 @@
 //  - one pass per vault: the controller's pass lease.
 
 #include "../helpers/sync_conflict_harness.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "sync/Controller.hpp"
 #include "sync/model/Scope.hpp"
@@ -61,7 +62,7 @@ protected:
 
     // Another writer deleted the object; the removal event has been applied to the index.
     static void remoteDelete(const Fixture& f, const std::string& path) {
-        db::query::sync::RemoteObjectIndex::deleteKey(f.vault->id, path);
+        db::query::sync::RemoteObjectIndex::deleteKey(remoteOf(f.vault->id), path);
     }
 
     static bool localExists(const Fixture& f, const std::string& path) {
@@ -158,7 +159,7 @@ TEST_F(UpstreamScopedSyncTest, MetadataFreeOverwriteOfAnEncryptedFileIsNotImport
     write(f, "/sealed.txt", "original sealed content");
     (void)run(f, newPass(f, nullptr));
     f.bucket->put("sealed.txt", bytes("replaced by another tool"), {});
-    auto row = db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "/sealed.txt");
+    auto row = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/sealed.txt");
     ASSERT_TRUE(row);
     row->remote_etag = f.bucket->get("sealed.txt")->etag;
     row->size_bytes = 24;
@@ -166,7 +167,7 @@ TEST_F(UpstreamScopedSyncTest, MetadataFreeOverwriteOfAnEncryptedFileIsNotImport
     row->remote_encrypted.reset();
     row->encryption_iv.clear();
     row->encrypted_with_key_version = 0;
-    db::query::sync::RemoteObjectIndex::upsertEventFile(f.vault->id, row);
+    db::query::sync::RemoteObjectIndex::upsertEventFile(remoteOf(f.vault->id), row);
 
     auto scope = scopeOf({"/sealed.txt"});
     scope->changed.insert(u8"/sealed.txt");
@@ -181,7 +182,7 @@ TEST_F(UpstreamScopedSyncTest, AnObjectRelabelledPlaintextOverAnEncryptedFileIsN
     write(f, "/relabelled.txt", "original sealed content");
     (void)run(f, newPass(f, nullptr));
     f.bucket->put("relabelled.txt", bytes("replaced and labelled plaintext"), {{"vh-encrypted", "false"}});
-    auto row = db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "/relabelled.txt");
+    auto row = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/relabelled.txt");
     ASSERT_TRUE(row);
     row->remote_etag = f.bucket->get("relabelled.txt")->etag;
     row->size_bytes = 31;
@@ -189,7 +190,7 @@ TEST_F(UpstreamScopedSyncTest, AnObjectRelabelledPlaintextOverAnEncryptedFileIsN
     row->remote_encrypted.reset();
     row->encryption_iv.clear();
     row->encrypted_with_key_version = 0;
-    db::query::sync::RemoteObjectIndex::upsertEventFile(f.vault->id, row);
+    db::query::sync::RemoteObjectIndex::upsertEventFile(remoteOf(f.vault->id), row);
 
     auto scope = scopeOf({"/relabelled.txt"});
     scope->changed.insert(u8"/relabelled.txt");

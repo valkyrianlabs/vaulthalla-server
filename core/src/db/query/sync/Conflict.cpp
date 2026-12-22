@@ -109,24 +109,23 @@ void attachReasons(pqxx::work& txn, std::vector<ConflictRecord>& records) {
             it->second->reasons.push_back({row["reason_code"].as<std::string>(), row["reason_message"].as<std::string>()});
 }
 
-void upsertBaselineTxn(pqxx::work& txn, const uint32_t vaultId, const Baseline& b) {
+void upsertBaselineTxn(pqxx::work& txn, const RemoteRef remote, const Baseline& b) {
     txn.exec(R"SQL(
         INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, remote_size_bytes,
-                                        remote_content_hash, synced_at)
-        SELECT $1, $2, $3, $4, $5, $6, $7, NOW()
+                                        remote_content_hash, remote_id, synced_at)
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8, NOW()
         WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1)
-        ON CONFLICT (file_id) DO UPDATE SET
-            vault_id = EXCLUDED.vault_id,
+        ON CONFLICT (file_id, remote_id) DO UPDATE SET
             content_hash = EXCLUDED.content_hash,
             size_bytes = EXCLUDED.size_bytes,
             remote_content_hash = EXCLUDED.remote_content_hash,
             remote_etag = EXCLUDED.remote_etag,
             remote_size_bytes = EXCLUDED.remote_size_bytes,
             synced_at = NOW()
-    )SQL", pqxx::params{b.file_id, vaultId, b.content_hash, static_cast<int64_t>(b.size_bytes), b.remote_etag,
+    )SQL", pqxx::params{b.file_id, remote.vault_id, b.content_hash, static_cast<int64_t>(b.size_bytes), b.remote_etag,
                         b.remote_size_bytes ? std::make_optional(static_cast<int64_t>(*b.remote_size_bytes))
                                             : std::optional<int64_t>{},
-                        b.remote_content_hash});
+                        b.remote_content_hash, remote.id});
 }
 
 void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::model::Artifact& artifact,
@@ -162,12 +161,12 @@ void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::m
 
 }
 
-std::unordered_map<uint32_t, Baseline> Conflict::baselinesForVault(const uint32_t vaultId) {
-    return Transactions::exec("SyncConflict::baselinesForVault", [&](pqxx::work& txn) {
+std::unordered_map<uint32_t, Baseline> Conflict::baselines(const RemoteRef remote) {
+    return Transactions::exec("SyncConflict::baselines", [&](pqxx::work& txn) {
         std::unordered_map<uint32_t, Baseline> out;
         const auto res = txn.exec(
             "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash "
-            "FROM sync_file_baseline WHERE vault_id = $1", pqxx::params{vaultId});
+            "FROM sync_file_baseline WHERE remote_id = $1", pqxx::params{remote.id});
         out.reserve(res.size());
         for (const auto& row : res) {
             Baseline b;
@@ -183,8 +182,8 @@ std::unordered_map<uint32_t, Baseline> Conflict::baselinesForVault(const uint32_
     });
 }
 
-void Conflict::upsertBaseline(const uint32_t vaultId, const Baseline& baseline) {
-    Transactions::exec("SyncConflict::upsertBaseline", [&](pqxx::work& txn) { upsertBaselineTxn(txn, vaultId, baseline); });
+void Conflict::upsertBaseline(const RemoteRef remote, const Baseline& baseline) {
+    Transactions::exec("SyncConflict::upsertBaseline", [&](pqxx::work& txn) { upsertBaselineTxn(txn, remote, baseline); });
 }
 
 std::unordered_map<uint32_t, ConflictRecord> Conflict::openForVault(const uint32_t vaultId) {
@@ -240,8 +239,9 @@ std::optional<ConflictRecord> Conflict::get(const uint32_t id) {
     });
 }
 
-void Conflict::applyPass(const uint32_t vaultId, const std::optional<uint32_t> eventId, const ConflictPassWrites& writes) {
+void Conflict::applyPass(const RemoteRef remote, const std::optional<uint32_t> eventId, const ConflictPassWrites& writes) {
     if (writes.empty()) return;
+    const auto vaultId = remote.vault_id;
 
     // Short transactions: the first pass over a large vault records a baseline per file, and a pool slot must never
     // be held for the whole batch (FUSE needs the pool too). Each row stands on its own.
@@ -249,7 +249,7 @@ void Conflict::applyPass(const uint32_t vaultId, const std::optional<uint32_t> e
     for (std::size_t i = 0; i < writes.baselines.size(); i += kBaselineBatch)
         Transactions::exec("SyncConflict::applyPass.baselines", [&](pqxx::work& txn) {
             const auto end = std::min(writes.baselines.size(), i + kBaselineBatch);
-            for (std::size_t j = i; j < end; ++j) upsertBaselineTxn(txn, vaultId, writes.baselines[j]);
+            for (std::size_t j = i; j < end; ++j) upsertBaselineTxn(txn, remote, writes.baselines[j]);
         });
 
     for (std::size_t i = 0; i < writes.close.size(); i += kBaselineBatch)
@@ -299,14 +299,14 @@ void Conflict::applyPass(const uint32_t vaultId, const std::optional<uint32_t> e
 }
 
 bool Conflict::finishResolution(const uint32_t conflictId, const std::string& resolution,
-                                const std::optional<Baseline>& baseline, const uint32_t vaultId) {
+                                const std::optional<Baseline>& baseline, const RemoteRef remote) {
     return Transactions::exec("SyncConflict::finishResolution", [&](pqxx::work& txn) {
         const auto closed = txn.exec(
             "UPDATE sync_conflicts SET resolution = $2, resolved_at = NOW(), updated_at = NOW() "
             "WHERE id = $1 AND resolution = 'unresolved'",
             pqxx::params{conflictId, resolution});
         if (closed.affected_rows() == 0) return false;
-        if (baseline) upsertBaselineTxn(txn, vaultId, *baseline);
+        if (baseline) upsertBaselineTxn(txn, remote, *baseline);
         return true;
     });
 }

@@ -49,18 +49,18 @@ bool named(const std::vector<std::string>& writers, const std::string& node) {
 
 // Publishes the writers change now and checks the recorded root shows it. A publish that fails drops the change: the
 // vault stays as it was, and nothing half-done is carried by later passes.
-uint64_t publishChange(const std::shared_ptr<storage::CloudEngine>& engine, const unsigned int vaultId,
-                       const mf::WritersChange& change, const std::string_view what) {
-    db::query::sync::Manifest::setWritersChange(vaultId, change);
+uint64_t publishChange(const std::shared_ptr<storage::CloudEngine>& engine, const mf::WritersChange& change,
+                       const std::string_view what) {
+    db::query::sync::Manifest::setWritersChange(engine->remote(), change);
     try {
         engine->publishRemoteIndexManifest();
     } catch (const std::exception& e) {
-        db::query::sync::Manifest::setWritersChange(vaultId, std::nullopt);
+        db::query::sync::Manifest::setWritersChange(engine->remote(), std::nullopt);
         throw Conflict(fmt::format("{}: the manifest root could not be published ({}); nothing changed", what, e.what()));
     }
-    const auto state = db::query::sync::Manifest::state(vaultId);
+    const auto state = db::query::sync::Manifest::state(engine->remote());
     if (!change.satisfiedBy(state.writers) || !state.epoch) {
-        db::query::sync::Manifest::setWritersChange(vaultId, std::nullopt);
+        db::query::sync::Manifest::setWritersChange(engine->remote(), std::nullopt);
         throw Conflict(fmt::format("{}: the published root does not show the change; nothing changed", what));
     }
     return *state.epoch;
@@ -84,7 +84,7 @@ LeaveResult leave(const Actor& actor, const unsigned int vaultId, const bool del
     requireAllowed(actor, channel, what);
     const auto engine = manifestEngine(vaultId, what);
     const auto self = db::query::device::Devices::nodeId();
-    const auto state = db::query::sync::Manifest::state(vaultId);
+    const auto state = db::query::sync::Manifest::state(engine->remote());
     LeaveResult r;
     r.vault_id = vaultId;
     // The account holder removed this server at the cloud: its key is revoked (no root can be published with it) and
@@ -100,7 +100,7 @@ LeaveResult leave(const Actor& actor, const unsigned int vaultId, const bool del
                                                      "(vh vault delete) or detach it (vh vault remote detach) as a solo "
                                                      "vault",
                                                      vaultId));
-        r.published_epoch = publishChange(engine, vaultId, {mf::WritersChange::Kind::Remove, self}, what);
+        r.published_epoch = publishChange(engine, {mf::WritersChange::Kind::Remove, self}, what);
     } else {
         r.note = "this server was no longer one of the vault's writers; only its copy here changes";
     }
@@ -138,7 +138,7 @@ RemoveResult removeReplica(const Actor& actor, const unsigned int vaultId, const
     const auto engine = manifestEngine(vaultId, what);
     const auto self = db::query::device::Devices::nodeId();
     if (node == self) throw Invalid("vault replica remove: that is this server; use vh vault leave");
-    const auto state = db::query::sync::Manifest::state(vaultId);
+    const auto state = db::query::sync::Manifest::state(engine->remote());
     if (!named(state.writers, self))
         throw Refused("not_a_writer", fmt::format("this server is not one of vault {}'s writers", vaultId));
     if (!named(state.writers, node))
@@ -146,7 +146,7 @@ RemoveResult removeReplica(const Actor& actor, const unsigned int vaultId, const
     RemoveResult r;
     r.vault_id = vaultId;
     r.node = node;
-    r.published_epoch = publishChange(engine, vaultId, {mf::WritersChange::Kind::Remove, node}, what);
+    r.published_epoch = publishChange(engine, {mf::WritersChange::Kind::Remove, node}, what);
     r.solo = !sync::replicas::replicated(vaultId);
     if (engine->vault && engine->vault->uid)
         r.cloud = cloud_storage::reportWriterRemoved(vl::keykit::toBase32(*engine->vault->uid), node);

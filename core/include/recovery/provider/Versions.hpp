@@ -4,6 +4,7 @@
 #include "storage/Fwd.hpp"
 #include "storage/s3/RequestUsage.hpp"
 #include "sync/model/Action.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -50,7 +51,7 @@ namespace vh::recovery::provider::versions {
 
 // One listed version as an 'observed' index row (no IV/key/hash: a listing has no metadata). became_noncurrent_at is
 // the next newer version's LastModified when the caller knows it (versions of a key are listed newest first).
-[[nodiscard]] db::query::recovery::ObjectVersionRow observedRow(uint32_t vaultId, const storage::s3::ObjectVersionInfo& v,
+[[nodiscard]] db::query::recovery::ObjectVersionRow observedRow(db::query::RemoteRef remote, const storage::s3::ObjectVersionInfo& v,
                                                                 std::optional<std::time_t> supersededAt = std::nullopt);
 
 struct RefreshOptions {

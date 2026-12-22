@@ -64,11 +64,11 @@ std::optional<std::string> ManifestApply::b64OfHex(const std::optional<std::stri
     return vh::crypto::util::b64_encode(bytes);
 }
 
-std::optional<ApplyRow> ManifestApply::row(const uint32_t vaultId, const std::string& uid) {
-    return Transactions::exec("ManifestApply::row", [&](pqxx::work& txn) { return row(txn, vaultId, uid); });
+std::optional<ApplyRow> ManifestApply::row(const RemoteRef remote, const std::string& uid) {
+    return Transactions::exec("ManifestApply::row", [&](pqxx::work& txn) { return row(txn, remote, uid); });
 }
 
-std::optional<ApplyRow> ManifestApply::row(pqxx::work& txn, const uint32_t vaultId, const std::string& uid) {
+std::optional<ApplyRow> ManifestApply::row(pqxx::work& txn, const RemoteRef remote, const std::string& uid) {
     using namespace manifest_apply_detail;
     const auto uuid = uuidOf(uid);
     const auto live = txn.exec(
@@ -78,9 +78,9 @@ std::optional<ApplyRow> ManifestApply::row(pqxx::work& txn, const uint32_t vault
         "            ELSE 'symlink' END AS kind "
         "FROM fs_entry e LEFT JOIN directories d ON d.fs_entry_id = e.id LEFT JOIN files f ON f.fs_entry_id = e.id "
         "LEFT JOIN symlinks s ON s.fs_entry_id = e.id LEFT JOIN directories pd ON pd.fs_entry_id = e.parent_id "
-        "LEFT JOIN remote_object_index roi ON roi.vault_id = e.vault_id AND roi.object_key = $3 "
+        "LEFT JOIN remote_object_index roi ON roi.remote_id = $4 AND roi.object_key = $3 "
         "WHERE e.vault_id = $1 AND (d.uid = $2::uuid OR f.object_uid = $2::uuid OR s.uid = $2::uuid)",
-        pqxx::params{vaultId, uuid, objectKey(uid)});
+        pqxx::params{remote.vault_id, uuid, objectKey(uid), remote.id});
     if (!live.empty()) {
         const auto r = live[0];
         ApplyRow out;
@@ -97,9 +97,9 @@ std::optional<ApplyRow> ManifestApply::row(pqxx::work& txn, const uint32_t vault
     }
     const auto trashed = txn.exec(
         "SELECT t.id, t.path, t.backing_path, roi.encryption_iv AS index_iv FROM files_trashed t "
-        "LEFT JOIN remote_object_index roi ON roi.vault_id = t.vault_id AND roi.object_key = $3 "
+        "LEFT JOIN remote_object_index roi ON roi.remote_id = $4 AND roi.object_key = $3 "
         "WHERE t.vault_id = $1 AND t.object_uid = $2::uuid AND t.deleted_at IS NULL ORDER BY t.id DESC LIMIT 1",
-        pqxx::params{vaultId, uuid, objectKey(uid)});
+        pqxx::params{remote.vault_id, uuid, objectKey(uid), remote.id});
     if (trashed.empty()) return std::nullopt;
     ApplyRow out;
     out.trashed = true;
@@ -110,18 +110,18 @@ std::optional<ApplyRow> ManifestApply::row(pqxx::work& txn, const uint32_t vault
     return out;
 }
 
-std::optional<unsigned int> ManifestApply::createEntry(pqxx::work& txn, const uint32_t vaultId, const unsigned int ownerId,
+std::optional<unsigned int> ManifestApply::createEntry(pqxx::work& txn, const RemoteRef remote, const unsigned int ownerId,
                                                        const vl::vaultfmt::manifest::Entry& e, const unsigned int parentId,
                                                        const std::string& path, const std::optional<uint64_t> inode) {
     using namespace manifest_apply_detail;
-    if (const auto r = row(txn, vaultId, e.uid); r && !r->trashed) return std::nullopt;   // the uid is live already
+    if (const auto r = row(txn, remote, e.uid); r && !r->trashed) return std::nullopt;   // the uid is live already
     const auto mode = e.mode.value_or(e.kind == mf::EntryKind::Dir ? 0755u : 0644u);
     const auto inserted = txn.exec(
         "INSERT INTO fs_entry (vault_id, parent_id, name, base32_alias, created_by, created_at, updated_at, "
         "  last_modified_by, path, mode, owner_uid, group_gid, is_hidden, is_system, inode) "
         "VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()), COALESCE($7::timestamptz, NOW()), $5, $8, $9, "
         "  $10, $11, false, false, $12) ON CONFLICT DO NOTHING RETURNING id",
-        pqxx::params{vaultId, parentId, e.name, alias(e.name), ownerId, e.ctime, e.mtime, path, static_cast<int>(mode),
+        pqxx::params{remote.vault_id, parentId, e.name, alias(e.name), ownerId, e.ctime, e.mtime, path, static_cast<int>(mode),
                      e.owner ? std::optional<int64_t>(e.owner->uid) : std::nullopt,
                      e.owner ? std::optional<int64_t>(e.owner->gid) : std::nullopt,
                      inode ? std::optional<int64_t>(static_cast<int64_t>(*inode)) : std::nullopt});
@@ -163,27 +163,29 @@ void ManifestApply::createTrashed(pqxx::work& txn, const uint32_t vaultId, const
                           e.trashed ? std::optional(e.trashed->at) : std::nullopt, ownerId, uuidOf(e.uid)});
 }
 
-void ManifestApply::upsertIndex(pqxx::work& txn, const uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e) {
+void ManifestApply::upsertIndex(pqxx::work& txn, const RemoteRef remote, const vl::vaultfmt::manifest::Entry& e) {
     using namespace manifest_apply_detail;
     if (!e.object) return;
     const auto gen = b64OfHex(e.generation);
     const auto size = gen ? e.size.value_or(0) : e.object->size;
     txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, last_modified, etag, storage_class, "
-             "  version_id, source, content_hash, encrypted, encryption_iv, encrypted_with_key_version) "
-             "VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'manifest', $8, true, $9, $10) "
-             "ON CONFLICT (vault_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, "
+             "  version_id, source, content_hash, encrypted, encryption_iv, encrypted_with_key_version, remote_id) "
+             "VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'manifest', $8, true, $9, $10, $11) "
+             "ON CONFLICT (remote_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, "
              "  last_modified = EXCLUDED.last_modified, etag = EXCLUDED.etag, storage_class = EXCLUDED.storage_class, "
              "  version_id = EXCLUDED.version_id, source = 'manifest', content_hash = EXCLUDED.content_hash, "
              "  encrypted = true, encryption_iv = EXCLUDED.encryption_iv, "
              "  encrypted_with_key_version = EXCLUDED.encrypted_with_key_version",
-             pqxx::params{vaultId, objectKey(e.uid), static_cast<int64_t>(size), e.mtime, e.object->etag,
+             pqxx::params{remote.vault_id, objectKey(e.uid), static_cast<int64_t>(size), e.mtime, e.object->etag,
                           e.object->storage_class, e.object->version_id, e.content_hash, gen,
-                          gen ? std::optional<int>(static_cast<int>(e.key_version.value_or(0))) : std::nullopt});
+                          gen ? std::optional<int>(static_cast<int>(e.key_version.value_or(0))) : std::nullopt,
+                          remote.id});
 }
 
-void ManifestApply::deleteIndex(pqxx::work& txn, const uint32_t vaultId, const std::string& uid) {
+void ManifestApply::deleteIndex(pqxx::work& txn, const RemoteRef remote, const std::string& uid) {
     using namespace manifest_apply_detail;
-    txn.exec("DELETE FROM remote_object_index WHERE vault_id = $1 AND object_key = $2", pqxx::params{vaultId, objectKey(uid)});
+    txn.exec("DELETE FROM remote_object_index WHERE remote_id = $1 AND object_key = $2",
+             pqxx::params{remote.id, objectKey(uid)});
 }
 
 bool ManifestApply::replaceContent(pqxx::work& txn, const unsigned int fileId, const vl::vaultfmt::manifest::Entry& e,
@@ -256,7 +258,7 @@ bool ManifestApply::setAttributes(pqxx::work& txn, const unsigned int entryId, c
     return true;
 }
 
-void ManifestApply::addHistory(pqxx::work& txn, const uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e) {
+void ManifestApply::addHistory(pqxx::work& txn, const RemoteRef remote, const vl::vaultfmt::manifest::Entry& e) {
     using namespace manifest_apply_detail;
     for (std::size_t i = 0; i < e.versions.size(); ++i) {
         const auto& v = e.versions[i];
@@ -267,16 +269,16 @@ void ManifestApply::addHistory(pqxx::work& txn, const uint32_t vaultId, const vl
             if (const auto p = vh::vault::content::plaintextSizeOfGeneration(*v.size, *vgen)) plain = static_cast<int64_t>(*p);
         txn.exec("INSERT INTO upstream_object_version (vault_id, object_key, version_id, is_delete_marker, is_latest, "
                  "  etag, size_bytes, last_modified, origin, encrypted, encryption_iv, key_version, plaintext_bytes, "
-                 "  became_noncurrent_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, 'observed', $9, $10, "
-                 "  $11, $12, $13::timestamptz) ON CONFLICT (vault_id, object_key, version_id) DO UPDATE SET "
+                 "  became_noncurrent_at, remote_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, 'observed', $9, $10, "
+                 "  $11, $12, $13::timestamptz, $14) ON CONFLICT (remote_id, object_key, version_id) DO UPDATE SET "
                  "  became_noncurrent_at = EXCLUDED.became_noncurrent_at, is_latest = false "
                  "  WHERE upstream_object_version.became_noncurrent_at IS NULL "
                  "    AND EXCLUDED.became_noncurrent_at IS NOT NULL",
-                 pqxx::params{vaultId, objectKey(e.uid), v.version_id, v.delete_marker, latest, v.etag,
+                 pqxx::params{remote.vault_id, objectKey(e.uid), v.version_id, v.delete_marker, latest, v.etag,
                               v.size ? std::optional<int64_t>(static_cast<int64_t>(*v.size)) : std::nullopt,
                               v.last_modified, !v.delete_marker, vgen,
                               v.key_version ? std::optional<int>(static_cast<int>(*v.key_version)) : std::nullopt,
-                              plain, v.noncurrent_at});
+                              plain, v.noncurrent_at, remote.id});
     }
 }
 
@@ -421,7 +423,8 @@ void ManifestApply::clearStopped(const uint32_t vaultId, const std::string& reas
     });
 }
 
-nlohmann::json ManifestApply::status(const uint32_t vaultId) {
+nlohmann::json ManifestApply::status(const RemoteRef remote) {
+    const auto vaultId = remote.vault_id;
     using namespace manifest_apply_detail;
     return Transactions::exec("ManifestApply::status", [&](pqxx::work& txn) {
         nlohmann::json out{{"epoch", nullptr}, {"own_epoch", nullptr}, {"applying_epoch", nullptr},
@@ -429,9 +432,9 @@ nlohmann::json ManifestApply::status(const uint32_t vaultId) {
                            {"replicas", nlohmann::json::array()}, {"writers_change", nullptr}, {"behind", false},
                            {"cloud_only", nlohmann::json::array()}};   // the cloud's side: ops::cloud_storage::describeReplicas
         const auto s = txn.exec("SELECT epoch, own_epoch, applying_epoch, array_to_json(writers)::text, "
-                                "  writers_change::text FROM remote_manifest_state WHERE vault_id = $1 AND "
+                                "  writers_change::text FROM remote_manifest_state WHERE remote_id = $1 AND "
                                 "  manifest_key = '.vaulthalla/root'",
-                                pqxx::params{vaultId});
+                                pqxx::params{remote.id});
         if (!s.empty()) {
             for (const auto* k : {"epoch", "own_epoch", "applying_epoch"})
                 if (!s[0][k].is_null()) out[k] = s[0][k].as<uint64_t>();

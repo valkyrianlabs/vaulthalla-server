@@ -10,6 +10,7 @@
 #include "../helpers/identities.hpp"
 #include "../helpers/parity.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 #include "audit/Trail.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/rbac/role/Admin.hpp"
@@ -136,8 +137,8 @@ TEST_F(VaultStorageParityTest, ProbeAgreesOnBothSurfacesForEverySeededAdminRole)
             EXPECT_EQ(cliAnswer.at("manifest_publishable"), true) << "an opaque vault publishes as versions (spec 06 §5)";
         }
         const auto expected = allowed ? WriteCapability::VersionLog : WriteCapability::Unknown;
-        EXPECT_EQ(db::query::vault::BucketCapability::get(viaCli).capability, expected);
-        EXPECT_EQ(db::query::vault::BucketCapability::get(viaWs).capability, expected);
+        EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(viaCli)).capability, expected);
+        EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(viaWs)).capability, expected);
         EXPECT_EQ(auditEvents(viaCli), allowed ? 1u : 0u);
         ++checked;
     }

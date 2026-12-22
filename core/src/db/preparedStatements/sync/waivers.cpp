@@ -11,11 +11,12 @@ void vh::db::Connection::initPreparedWaivers() const {
                    "SELECT "
                    " v.id, u.id, a.id, "
                    " v.name, u.name, u.email, u.linux_uid, "
-                   " s.bucket, a.name, a.provider, a.access_key, a.region, a.endpoint, "
+                   " r.bucket, a.name, a.provider, a.access_key, a.region, a.endpoint, "
                    " s.encrypt_upstream, $4 "
                    "FROM vault v "
                    "JOIN s3 s ON s.vault_id = v.id "
-                   "JOIN api_keys a ON s.api_key_id = a.id "
+                   "JOIN vault_remote r ON r.vault_id = v.id AND r.api_key_id = $3 "
+                   "JOIN api_keys a ON r.api_key_id = a.id "
                    "JOIN users u ON v.owner_id = u.id "
                    "WHERE v.id = $1 AND u.id = $2 AND a.id = $3 RETURNING id");
 

@@ -15,6 +15,7 @@
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/sync/Manifest.hpp"
@@ -229,16 +230,16 @@ protected:
     }
 
     static void record(const unsigned int vaultId, VersionedBucket& bucket) {
-        db::query::vault::BucketCapability::record(vaultId, storage::s3::probeBucket(bucket));
+        db::query::vault::BucketCapability::record(remoteOf(vaultId), storage::s3::probeBucket(bucket));
     }
 };
 
 TEST_F(BucketCapabilityDbTest, TheVerdictIsStoredPerVaultAndABucketChangeForgetsIt) {
     const auto v = s3Vault(vault::model::StorageLayout::Transparent);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(v->id).capability, WriteCapability::Unknown);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v->id)).capability, WriteCapability::Unknown);
     const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Reject501);
     record(v->id, *bucket);
-    const auto stored = db::query::vault::BucketCapability::get(v->id);
+    const auto stored = db::query::vault::BucketCapability::get(remoteOf(v->id));
     EXPECT_EQ(stored.capability, WriteCapability::VersionLog);
     ASSERT_TRUE(stored.probe);
     EXPECT_EQ(stored.probe->conditional_put, "rejected");
@@ -247,14 +248,14 @@ TEST_F(BucketCapabilityDbTest, TheVerdictIsStoredPerVaultAndABucketChangeForgets
     const auto other = s3Vault(vault::model::StorageLayout::Transparent);
     const auto unversioned = bucket_capability_test::bucketWith(Versioning::Unversioned, Puts::Reject501);
     record(other->id, *unversioned);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(other->id).capability, WriteCapability::Insufficient);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(other->id)).capability, WriteCapability::Insufficient);
 
     // Another bucket: the verdict goes with the old one.
     auto moved = std::make_shared<vault::model::S3Vault>(*v);
     moved->bucket = v->bucket + "-moved";
     (void)db::query::vault::Vault::upsertVault(moved, nullptr);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(v->id).capability, WriteCapability::Unknown);
-    EXPECT_FALSE(db::query::vault::BucketCapability::get(v->id).probe);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v->id)).capability, WriteCapability::Unknown);
+    EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).probe);
 }
 
 TEST_F(BucketCapabilityDbTest, APathV0IndexPublishesPlainlyOnABucketWithoutConditionalWrites) {
@@ -267,7 +268,7 @@ TEST_F(BucketCapabilityDbTest, APathV0IndexPublishesPlainlyOnABucketWithoutCondi
     EXPECT_THROW(cloud->publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled)
         << "never probed: conditions are still sent, and the refusal stalls (nothing written without them)";
     EXPECT_FALSE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
-    EXPECT_FALSE(db::query::vault::BucketCapability::get(v->id).changed_at)
+    EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).changed_at)
         << "a bucket never probed is not 'changed': it is probed on its next use";
 
     record(v->id, *bucket);
@@ -287,7 +288,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
         const auto cloud = std::make_shared<storage::CloudEngine>(v, bucket);
         cloud->encryptionManager->load_key();
         cloud->publishRemoteIndexManifestWithRetry();
-        const auto state = db::query::sync::Manifest::state(v->id);
+        const auto state = db::query::sync::Manifest::state(remoteOf(v->id));
         ASSERT_EQ(state.epoch, 1u);
         ASSERT_TRUE(state.root_version_id);
         EXPECT_EQ(*state.root_version_id, bucket->current(rootKey)->version_id);
@@ -301,7 +302,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
         EXPECT_EQ(c.put, 1u);
         EXPECT_EQ(c.list, 1u);
         EXPECT_EQ(c.get + c.head + c.del, 0u);
-        const auto second = db::query::sync::Manifest::state(v->id);
+        const auto second = db::query::sync::Manifest::state(remoteOf(v->id));
         EXPECT_EQ(second.epoch, 2u);
         EXPECT_EQ(second.base_version_id, state.root_version_id);
         EXPECT_TRUE(second.settle_window.empty());
@@ -326,7 +327,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
     bucket->resetCounters();
     cloud->publishRemoteIndexManifestWithRetry();
     const auto c = bucket->counters();
-    const auto third = db::query::sync::Manifest::state(v->id);
+    const auto third = db::query::sync::Manifest::state(remoteOf(v->id));
     EXPECT_EQ(third.epoch, 3u);
     EXPECT_EQ(*third.root_version_id, bucket->current(rootKey)->version_id);
     EXPECT_EQ(c.list, 2u);
@@ -358,7 +359,7 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABucketWithNeitherStallsWithOneRea
     }
     EXPECT_EQ(bucket->counters().put, 0u) << "no segment, no hint, no root: never half a publish";
     EXPECT_TRUE(bucket->keys().empty());
-    EXPECT_FALSE(db::query::sync::Manifest::state(v->id).epoch);
+    EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(v->id)).epoch);
 
     const auto health = stats::model::SystemHealth::snapshot();
     const auto it = std::ranges::find_if(health.vaultsManifestUnpublishable,
@@ -385,7 +386,7 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
         EXPECT_THROW(cloud->publishRemoteIndexManifest(std::nullopt), sync::model::SyncStalled);
     EXPECT_EQ(bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size(), before)
         << "nothing is written without the condition";
-    const auto stored = db::query::vault::BucketCapability::get(v->id);
+    const auto stored = db::query::vault::BucketCapability::get(remoteOf(v->id));
     EXPECT_EQ(stored.capability, WriteCapability::Conditional) << "still conditional: only a probe changes that";
     ASSERT_TRUE(stored.changed_at);
     std::size_t alerts = 0;
@@ -399,7 +400,7 @@ TEST_F(BucketCapabilityDbTest, AConditionalBucketThatStartsRefusingConditionsSta
 
     // The probe records what the bucket does now and clears the mark.
     record(v->id, *bucket);
-    EXPECT_FALSE(db::query::vault::BucketCapability::get(v->id).changed_at);
+    EXPECT_FALSE(db::query::vault::BucketCapability::get(remoteOf(v->id)).changed_at);
     EXPECT_EQ(cloud->writeCapability(), WriteCapability::VersionLog);
     cloud->publishRemoteIndexManifestWithRetry();
     EXPECT_GT(bucket->history(sync::model::remote_manifest::INDEX_V1_KEY).size(), before);
@@ -412,7 +413,7 @@ TEST_F(BucketCapabilityDbTest, LazyProbingRecordsAnOlderBindingOnFirstUse) {
     EXPECT_EQ(cloud->writeCapability(), WriteCapability::Unknown) << "test mode never probes on its own";
     storage::bucket_capability::setLazyProbingForTesting(true);
     EXPECT_EQ(cloud->writeCapability(), WriteCapability::VersionLog);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(v->id).capability, WriteCapability::VersionLog);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(v->id)).capability, WriteCapability::VersionLog);
     cloud->publishRemoteIndexManifestWithRetry();
     EXPECT_TRUE(bucket->current(sync::model::remote_manifest::INDEX_V1_KEY));
 }
@@ -440,7 +441,7 @@ TEST_F(BucketCapabilityDbTest, AnEncryptingVaultIsCreatedOnAVersionLogBucketAndR
     const auto created = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(b2->id));
     ASSERT_TRUE(created);
     EXPECT_EQ(created->storage_layout, vault::model::StorageLayout::OpaqueV1);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(b2->id).capability, WriteCapability::VersionLog);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(b2->id)).capability, WriteCapability::VersionLog);
 
     const auto name = "cap_enc_" + test::uniqueTag('e');
     try {
@@ -459,7 +460,7 @@ TEST_F(BucketCapabilityDbTest, EnvelopesAreWrittenPlainlyWhereConditionsAreRejec
     const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Reject501);
     record(v->id, *bucket);
     const auto store = std::make_shared<storage::s3::ManifestStore>(
-        bucket, db::query::vault::BucketCapability::get(v->id).capability);
+        bucket, db::query::vault::BucketCapability::get(remoteOf(v->id)).capability);
     const auto key = std::string(".vaulthalla/key/") + vl::keykit::toBase32(crypto::id::newObjectUid());
     const std::vector<uint8_t> envelope{0x89, 'V', 'H', 'K'};
     (void)store->putOnce(key, envelope);

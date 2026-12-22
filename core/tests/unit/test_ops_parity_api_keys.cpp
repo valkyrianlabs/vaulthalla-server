@@ -26,6 +26,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/Manager.hpp"
 #include "vault/APIKeyManager.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "vault/model/APIKey.hpp"
 
 #include <gtest/gtest.h>
@@ -88,7 +89,8 @@ protected:
             const auto id = txn.exec(
                 "INSERT INTO vault (type, name, owner_id, mount_point, description, uid) VALUES ('s3', $1, $2, $3, '', gen_random_uuid()) RETURNING id",
                 pqxx::params{name, owner->id, name.substr(0, 30)}).one_field_ref().as<unsigned int>();
-            txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, storage_layout) VALUES ($1, $2, $3, 'path_v0')", pqxx::params{id, keyId, bucket});
+            txn.exec("INSERT INTO s3 (vault_id, storage_layout) VALUES ($1, 'path_v0')", pqxx::params{id});
+            (void)db::query::vault::Remote::bind(txn, id, keyId, bucket, std::nullopt);
             txn.exec("WITH ins AS (INSERT INTO sync (vault_id, interval) VALUES ($1, 300) RETURNING id) "
                      "INSERT INTO rsync (sync_id, strategy, conflict_policy) SELECT id, 'cache', 'keep_remote' FROM ins",
                      pqxx::params{id});
@@ -96,10 +98,10 @@ protected:
         });
     }
 
-    // The key the vault's s3 row points at; 0 when the row is gone.
+    // The key the vault's bucket is bound with; 0 when the row is gone.
     static unsigned int boundKey(const unsigned int vaultId) {
         return db::Transactions::exec("APIKeyParityTest::boundKey", [&](pqxx::work& txn) -> unsigned int {
-            const auto res = txn.exec("SELECT api_key_id FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
+            const auto res = txn.exec("SELECT api_key_id FROM vault_remote WHERE vault_id = $1", pqxx::params{vaultId});
             return res.empty() ? 0u : res.one_field_ref().as<unsigned int>();
         });
     }
@@ -243,7 +245,8 @@ TEST_F(APIKeyParityTest, VaultUsingAConsumableKeyOfAnotherOwnerBuildsItsEngine) 
         const auto id = txn.exec(
             "INSERT INTO vault (type, name, owner_id, mount_point, description, uid) VALUES ('s3', $1, $2, $3, '', gen_random_uuid()) RETURNING id",
             pqxx::params{name, alice->id, name.substr(0, 30)}).one_field_ref().as<unsigned int>();
-        txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, storage_layout) VALUES ($1, $2, 'ak-bucket', 'path_v0')", pqxx::params{id, adminKey});
+        txn.exec("INSERT INTO s3 (vault_id, storage_layout) VALUES ($1, 'path_v0')", pqxx::params{id});
+        (void)db::query::vault::Remote::bind(txn, id, adminKey, "ak-bucket", std::nullopt);
         txn.exec("WITH ins AS (INSERT INTO sync (vault_id, interval) VALUES ($1, 300) RETURNING id) "
                  "INSERT INTO rsync (sync_id, strategy, conflict_policy) SELECT id, 'cache', 'keep_remote' FROM ins",
                  pqxx::params{id});

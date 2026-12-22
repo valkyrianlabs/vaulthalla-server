@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <vl/vaultfmt/manifest/Content.hpp>
 
 #include <nlohmann/json.hpp>
@@ -48,12 +50,12 @@ struct DeferredEntry {
 class ManifestApply {
 public:
     // The live entry with this uid, else its newest trash row; nullopt when the vault holds neither.
-    [[nodiscard]] static std::optional<ApplyRow> row(uint32_t vaultId, const std::string& uid);
-    [[nodiscard]] static std::optional<ApplyRow> row(pqxx::work& txn, uint32_t vaultId, const std::string& uid);
+    [[nodiscard]] static std::optional<ApplyRow> row(RemoteRef remote, const std::string& uid);
+    [[nodiscard]] static std::optional<ApplyRow> row(pqxx::work& txn, RemoteRef remote, const std::string& uid);
 
     // Creates a live entry (fs_entry and its typed row with the uid, ancestors' totals) under parentId at `path`;
     // nullopt when the name is taken or the uid is live already (a local write since collect).
-    [[nodiscard]] static std::optional<unsigned int> createEntry(pqxx::work& txn, uint32_t vaultId, unsigned int ownerId,
+    [[nodiscard]] static std::optional<unsigned int> createEntry(pqxx::work& txn, RemoteRef remote, unsigned int ownerId,
                                                                 const vl::vaultfmt::manifest::Entry& e,
                                                                 unsigned int parentId, const std::string& path,
                                                                 std::optional<uint64_t> inode);
@@ -62,8 +64,8 @@ public:
                               const vl::vaultfmt::manifest::Entry& e, const std::string& path);
 
     // The o/<uid> index row (source 'manifest') as the entry's object says; deleteIndex drops it.
-    static void upsertIndex(pqxx::work& txn, uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e);
-    static void deleteIndex(pqxx::work& txn, uint32_t vaultId, const std::string& uid);
+    static void upsertIndex(pqxx::work& txn, RemoteRef remote, const vl::vaultfmt::manifest::Entry& e);
+    static void deleteIndex(pqxx::work& txn, RemoteRef remote, const std::string& uid);
 
     // The files row takes the entry's generation, key version, size, hash and mime (ancestors' totals follow), only
     // while its generation is still `expectedHex` (the local copy is the one the index named).
@@ -84,7 +86,7 @@ public:
                                             const vl::vaultfmt::manifest::Entry& target);
 
     // Provider versions of o/<uid> (upstream_object_version, insert only).
-    static void addHistory(pqxx::work& txn, uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e);
+    static void addHistory(pqxx::work& txn, RemoteRef remote, const vl::vaultfmt::manifest::Entry& e);
 
     // A snapshot record (recovery_snapshot with its uid, file_versions restorable only from the bucket), as a restore
     // writes one; the recovery_snapshot id of one by uid.
@@ -121,7 +123,7 @@ public:
     static void clearStopped(uint32_t vaultId, const std::string& reason);
     // What storage.vault.get and `vh vault sync info` show: the recorded root, the apply in progress, the writers and
     // the last apply (null members when unknown).
-    [[nodiscard]] static nlohmann::json status(uint32_t vaultId);
+    [[nodiscard]] static nlohmann::json status(RemoteRef remote);
 
     // ---- shared-vault trash purged locally only (migration 148) ----
     static void notePurgedLocally(uint32_t vaultId, const std::string& objectKey);

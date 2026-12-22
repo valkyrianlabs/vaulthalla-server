@@ -13,6 +13,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/temp_dir.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "ops/Vaults.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -57,9 +58,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <set>
 #include <future>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -373,7 +375,7 @@ protected:
     }
 
     static bool indexed(const CloudVault& v, const std::string& path) {
-        const auto rows = db::query::sync::RemoteObjectIndex::listFilesForVault(v.id());
+        const auto rows = db::query::sync::RemoteObjectIndex::listFiles(remoteOf(v.id()));
         return std::ranges::any_of(rows, [&](const auto& f) { return f && f->path == path; });
     }
 
@@ -506,7 +508,7 @@ TEST_F(SyncPassSchedulingDb, APassStoppedAfterItsUploadsRecordsThem) {
     remote->updated_at = std::time(nullptr);
     (void)v.bucket->seed("remote.txt", std::string("remote"));
     remote->remote_etag = v.bucket->current("remote.txt")->etag;
-    db::query::sync::RemoteObjectIndex::upsertFile(v.id(), remote, "manifest");
+    db::query::sync::RemoteObjectIndex::upsertFile(remoteOf(v.id()), remote, "manifest");
 
     v.engine->remote_policy()->s3_request_budget.max_get_requests = 0;
     (*task)();
@@ -556,6 +558,40 @@ TEST_F(SyncPassSchedulingDb, AnUnchangedMirroredVaultPlansNothingAfterAPass) {
     EXPECT_EQ(plannedTransfers(v), std::vector<std::string>{});
 }
 
+// What a pass sends to the bucket, request by request, for the vault of one bucket whose catalogue is keyed by remote: the
+// first pass, a pass with nothing to do, and one with an overwrite and a purge. The list is what 1.40.0 sent (recorded
+// there), before migration 203.
+TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
+    using Op = test_support::versioned::VersionedBucket::Op;
+    const auto v = test_support::versioned::makeCloudVault(superUser, "sps", Versioning::Enabled, true);
+    const auto task = std::make_shared<sync::Cloud>(v.engine);
+    // "PUT o/": the names of data objects and manifest segments differ from run to run, their folders don't.
+    const auto pass = [&] {
+        v.bucket->clearRequests();
+        (*task)();
+        EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
+        std::vector<std::string> out;
+        for (const auto& r : v.bucket->requests()) {
+            static const std::map<Op, std::string> kNames{{Op::List, "LIST"}, {Op::Head, "HEAD"}, {Op::Get, "GET"},
+                                                          {Op::Put, "PUT"}, {Op::Copy, "COPY"}, {Op::Delete, "DELETE"}};
+            out.push_back(kNames.at(r.op) + " " + r.key.substr(0, r.key.rfind('/') + 1));
+        }
+        return out;
+    };
+    using Requests = std::vector<std::string>;
+
+    write(v, "/a.txt", "alpha");
+    EXPECT_EQ(pass(), (Requests{"GET .vaulthalla/", "LIST ", "PUT o/", "GET .vaulthalla/", "PUT .vaulthalla/seg/",
+                                "PUT .vaulthalla/", "PUT .vaulthalla/", "LIST .vaulthalla/seg/"}));
+    EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/"}));
+    write(v, "/b.txt", "bravo");
+    EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/", "PUT o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));
+    write(v, "/a.txt", "ALPHA");
+    fs::Filesystem::remove(v.engine->vaultPathToFusePath("/b.txt"), superUser->id);
+    EXPECT_EQ(pass(), (Requests{"DELETE o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/", "HEAD .vaulthalla/", "PUT o/",
+                                "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));
+}
+
 // The index these production vaults have: rows written by the upload (CloudEngine::recordOwnUpload) and the
 // baselines Baseline::afterUpload and noteInSync wrote, all unchanged since 1.25.0, here also rebuilt from a full
 // LIST (hashless rows with the bucket's ETags, as `vh vault sync reconcile` or an empty index leaves them). Nothing
@@ -575,7 +611,7 @@ TEST_F(SyncPassSchedulingDb, AMirroredVaultIndexedBy125ConvergesWithoutUploads) 
         EXPECT_FALSE(f->content_hash) << "a LIST row has no content hash";
         rows.push_back(f);
     }
-    db::query::sync::RemoteObjectIndex::replaceFromListObjects(v.id(), rows);
+    db::query::sync::RemoteObjectIndex::replaceFromListObjects(remoteOf(v.id()), rows);
     EXPECT_EQ(plannedTransfers(v), std::vector<std::string>{});
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
@@ -882,7 +918,7 @@ TEST_F(SyncPassSchedulingDb, SevenVaultsDueTogetherAllSyncThroughTheController) 
     const auto synced = [&](const CloudVault& v) {
         const auto latest = db::query::sync::Event::getLatest(v.id());
         return latest && latest->status == Status::SUCCESS &&
-               db::query::sync::RemoteObjectIndex::listFilesForVault(v.id()).size() == 3;
+               db::query::sync::RemoteObjectIndex::listFiles(remoteOf(v.id())).size() == 3;
     };
     const bool all = waitUntil([&] { return std::ranges::all_of(vaults, synced); }, std::chrono::seconds(240));
     for (const auto& v : vaults) {

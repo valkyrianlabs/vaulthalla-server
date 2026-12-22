@@ -12,6 +12,7 @@
 #include "db/query/upstream/Audit.hpp"
 #include "db/query/upstream/Bucket.hpp"
 #include "db/query/vault/Key.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "ops/Stats.hpp"
@@ -605,7 +606,8 @@ void polAdopt(const Actor& actor, const uint32_t vaultId, pol::VaultBucket& vb, 
                            "' (ID " + std::to_string(b.vault_id) + ")");
     if (admission.has_vaulthalla_manifest &&
         !(admission.manifest_vault_id && *admission.manifest_vault_id == vaultId) &&
-        !db::query::sync::RemoteObjectIndex::getManifestETag(vaultId, sync::model::remote_manifest::INDEX_V1_KEY))
+        !db::query::sync::RemoteObjectIndex::getManifestETag(db::query::vault::Remote::only(vaultId),
+                                                             sync::model::remote_manifest::INDEX_V1_KEY))
         throw Conflict("bucket '" + vb.bucket + "' can't be adopted: it holds another Vaulthalla vault's index");
     upstream::detail::adoptBoundBucket(actor, vb.api_key_id, vaultId, vb.bucket);
     for (const auto& w : admission.warnings) warnings.push_back(w);

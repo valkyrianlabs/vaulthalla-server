@@ -50,10 +50,11 @@ UsageDay usageDayFromRow(const pqxx::row_ref row) {
             .counters = usageCountersFromRow(row)};
 }
 
-void addUsageDelta(pqxx::work& txn, const uint32_t vaultId, const std::string& day, const UsageCounters& delta) {
-    if (delta.empty()) return;
-    pqxx::params p{vaultId, day};
-    for (const auto& column : kUsageColumns) p.append(static_cast<int64_t>(delta.*column.member));
+void addUsageDelta(pqxx::work& txn, const UsageDay& delta) {
+    if (delta.counters.empty()) return;
+    pqxx::params p{delta.vault_id, delta.day};
+    for (const auto& column : kUsageColumns) p.append(static_cast<int64_t>(delta.counters.*column.member));
+    p.append(delta.remote_id);
     txn.exec(pqxx::prepped{"recovery_usage_add"}, p);
 }
 
@@ -77,16 +78,31 @@ UsageCounters& UsageCounters::operator+=(const UsageCounters& o) {
 
 bool UsageCounters::empty() const { return *this == UsageCounters{}; }
 
-void Usage::add(const uint32_t vaultId, const std::string& day, const UsageCounters& delta) {
-    if (delta.empty()) return;
-    Transactions::exec("recovery::Usage::add", [&](pqxx::work& txn) { addUsageDelta(txn, vaultId, day, delta); });
+void Usage::add(const UsageDay& delta) {
+    if (delta.counters.empty()) return;
+    Transactions::exec("recovery::Usage::add", [&](pqxx::work& txn) { addUsageDelta(txn, delta); });
 }
 
 void Usage::addMany(const std::vector<UsageDay>& deltas) {
     if (deltas.empty()) return;
     Transactions::exec("recovery::Usage::addMany", [&](pqxx::work& txn) {
-        for (const auto& d : deltas) addUsageDelta(txn, d.vault_id, d.day, d.counters);
+        for (const auto& d : deltas) addUsageDelta(txn, d);
     });
+}
+
+void Usage::keepWithoutRemote(pqxx::work& txn, const RemoteRef remote) {
+    std::string columns, sums;
+    for (const auto& column : kUsageColumns) {
+        const std::string name = column.name;
+        columns += ", " + name;
+        sums += name + " = u." + name + " + EXCLUDED." + name + ", ";
+    }
+    txn.exec("INSERT INTO vault_upstream_usage_daily AS u (vault_id, day" + columns + ", updated_at) "
+             "SELECT vault_id, day" + columns + ", updated_at FROM vault_upstream_usage_daily WHERE remote_id = $1 "
+             "ON CONFLICT (vault_id, COALESCE(remote_id, 0), day) DO UPDATE SET " + sums +
+             "updated_at = CURRENT_TIMESTAMP",
+             pqxx::params{remote.id});
+    txn.exec("DELETE FROM vault_upstream_usage_daily WHERE remote_id = $1", pqxx::params{remote.id});
 }
 
 std::vector<UsageDay> Usage::range(const uint32_t vaultId, const std::string& fromDay, const std::string& toDay) {

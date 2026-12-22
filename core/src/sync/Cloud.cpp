@@ -446,7 +446,7 @@ void Cloud::initBins() {
     } catch (const std::exception& e) {
         log::Registry::sync()->warn("[CloudSync] Vault {}: recovery envelopes not written this pass: {}", vaultId, e.what());
     }
-    const auto indexSummary = db::query::sync::RemoteObjectIndex::summaryForVault(vaultId);
+    const auto indexSummary = db::query::sync::RemoteObjectIndex::summary(cloud->remote());
     const auto keptFresh = [&] {
         return hooks.indexFresh && policy->max_remote_index_age && hooks.indexFresh(vaultId, *policy->max_remote_index_age);
     };
@@ -460,7 +460,7 @@ void Cloud::initBins() {
                 "remote index is stale and manifest refresh failed; index is " + age +
                 ". Run vault sync reconcile, import S3 Inventory, or ingest S3 events before retrying.");
         }
-        s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFilesForVault(engine->vault->id));
+        s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(cloud->remote()));
     } else {
         const auto listStartedAt = std::time(nullptr);
         if (opaque) {
@@ -470,7 +470,7 @@ void Cloud::initBins() {
         } else {
             s3Map = cloud->getGroupedFilesFromS3();
         }
-        db::query::sync::RemoteObjectIndex::replaceFromListObjects(engine->vault->id, uMap2Vector(s3Map));
+        db::query::sync::RemoteObjectIndex::replaceFromListObjects(cloud->remote(), uMap2Vector(s3Map));
         // Published once, by this pass's applyRemoteIndexMutation together with what the pass changes (#248: the
         // first pass of a vault used to publish here and again after its uploads); if the pass never gets there,
         // operator() publishes it on the way out.
@@ -505,7 +505,7 @@ void Cloud::initScopedBins() {
                     foreign.emplace_back(bare);
                 continue;
             }
-            if (auto remote = db::query::sync::RemoteObjectIndex::getFile(engine->vault->id, std::filesystem::path(key)))
+            if (auto remote = db::query::sync::RemoteObjectIndex::getFile(cloudEngine()->remote(), std::filesystem::path(key)))
                 s3Map[key] = remote;
             if (auto local = db::query::sync::ObjectIdentity::fileByUid(engine->vault->id, *uid))
                 localFiles.push_back(local);
@@ -525,7 +525,7 @@ void Cloud::initScopedBins() {
     // refresh, no staleness gate (the scope is exactly what the provider just told us changed).
     for (const auto& key : scope->keys) {
         const std::filesystem::path path(key);
-        if (auto remote = db::query::sync::RemoteObjectIndex::getFile(engine->vault->id, path)) s3Map[key] = remote;
+        if (auto remote = db::query::sync::RemoteObjectIndex::getFile(cloudEngine()->remote(), path)) s3Map[key] = remote;
         if (auto local = db::query::fs::File::getFileByPath(engine->vault->id, path)) localMap[key] = local;
     }
     s3Files = uMap2Vector(s3Map);
@@ -767,7 +767,7 @@ bool Cloud::handleConflict(const std::shared_ptr<Conflict>& c) {
 }
 
 void Cloud::loadConflictState() {
-    baselines = db::query::sync::Conflict::baselinesForVault(engine->vault->id);
+    baselines = db::query::sync::Conflict::baselines(cloudEngine()->remote());
     openConflicts = db::query::sync::Conflict::openForVault(engine->vault->id);
     conflictWrites = {};
 }
@@ -775,7 +775,7 @@ void Cloud::loadConflictState() {
 void Cloud::flushConflictState() {
     if (conflictWrites.empty()) return;
     const std::optional<uint32_t> eventId = event && event->id ? std::make_optional(event->id) : std::nullopt;
-    db::query::sync::Conflict::applyPass(engine->vault->id, eventId, conflictWrites);
+    db::query::sync::Conflict::applyPass(cloudEngine()->remote(), eventId, conflictWrites);
     if (!conflictWrites.open.empty() || !conflictWrites.close.empty())
         log::Registry::sync()->info(
             "[CloudSync] Vault {}: {} conflict(s) recorded or refreshed, {} closed",

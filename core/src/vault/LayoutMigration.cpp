@@ -685,7 +685,7 @@ void planFiles(Ctx& ctx) {
             // The bucket's object is not the local copy. Unchanged since the last sync: the local copy is newer and
             // the object is its history (kept on a versioned bucket, replaced on an unversioned one, as the next sync
             // would have). Changed since: a remote change this vault hasn't seen yet.
-            const auto base = Q::baselineOf(f->id);
+            const auto base = Q::baselineOf(ctx.engine->remote(), f->id);
             fs::model::File remote;
             remote.content_hash = source->content_hash;
             remote.remote_etag = source->legacy_etag;
@@ -1476,7 +1476,7 @@ RunResult run(const std::shared_ptr<storage::CloudEngine>& engine, const RunDeps
                                                                 {"downloaded_bytes", capture->usage().downloaded_bytes},
                                                                 {"uploaded_bytes", capture->usage().uploaded_bytes}});
             const auto in = d::cutoverInput(ctx, row->wait_days);
-            const auto outcome = d::Q::cutover(vaultId, in);
+            const auto outcome = d::Q::cutover(engine->remote(), in);
             if (!outcome.done) {
                 if (round == 3) throw d::RunFailed("cutover refused: " + outcome.refused);
                 log::Registry::cloud()->info("[LayoutMigration] Vault {}: cutover refused ({}): {} legacy row(s), {} "
@@ -1577,7 +1577,7 @@ void verifyManifestAgainstDatabase(const storage::CloudEngine& engine) {
         if (it == byUid.end())
             throw std::runtime_error(fmt::format("the bucket's manifest does not name file {}", f->id));
         // The object the bucket holds for it (the remote index's row of o/<uid>, Vaulthalla's own upload).
-        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.vault->id,
+        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(engine.remote(),
                                                                          vl::vaultfmt::keys::contentKey(*f->object_uid));
         if (!indexed || indexed->encryption_iv.empty()) continue;
         const auto& entry = *it->second;
@@ -1689,7 +1689,7 @@ CleanupResult runCleanup(const storage::CloudEngine& engine, const CleanupDeps& 
             item.cleanup_reason.reset();
             item.retain_until.reset();
             d::Q::updateItem(item);
-            d::Q::markLegacyVersionGone(engine.vault->id, e.key, e.version_id);
+            d::Q::markLegacyVersionGone(engine.remote(), e.key, e.version_id);
             ++result.deleted;
         } catch (const storage::s3::DeleteRefused& ex) {
             item.cleanup_state = "blocked";

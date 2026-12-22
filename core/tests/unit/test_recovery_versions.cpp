@@ -10,6 +10,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "crypto/util/encrypt.hpp"
 #include "crypto/util/hash.hpp"
@@ -700,7 +701,7 @@ TEST_F(RecoveryVersionsTest, AnInterruptedReplayIsFinishedByTheNextPassUnderEver
 
         if (listed) {
             // Lose the index and the manifest: the next pass lists the bucket (ETags, object sizes, no hashes).
-            db::query::sync::RemoteObjectIndex::replaceFromListObjects(c.engine->vault->id, {});
+            db::query::sync::RemoteObjectIndex::replaceFromListObjects(remoteOf(c.engine->vault->id), {});
             (void)c.bucket->seedDeleteMarker(sync::model::remote_manifest::INDEX_V1_KEY);
         }
         const auto next = runPass(c);
@@ -774,7 +775,7 @@ TEST_F(RecoveryVersionsTest, KeepLocalResolutionAndRotationReplayTheBacklogFirst
         write(c.engine, "/k.txt", "k1");
         write(c.engine, "/k.txt", "mine");
         (void)c.bucket->seed("k.txt", "theirs");   // someone else's write meanwhile
-        db::query::sync::RemoteObjectIndex::replaceFromListObjects(c.engine->vault->id, {});
+        db::query::sync::RemoteObjectIndex::replaceFromListObjects(remoteOf(c.engine->vault->id), {});
         (void)c.bucket->seedDeleteMarker(sync::model::remote_manifest::INDEX_V1_KEY);
         (void)runPass(c);   // lists the bucket: both sides changed
         const auto open = db::query::sync::Conflict::openForVault(c.engine->vault->id);
@@ -867,7 +868,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
         for (const auto& t : db::query::fs::File::listTrashedFiles(vaultId)) {
             if (t->path != path) continue;
             c.engine->purge(t);
-            db::query::sync::RemoteObjectIndex::deleteKey(vaultId, t->path);
+            db::query::sync::RemoteObjectIndex::deleteKey(remoteOf(vaultId), t->path);
             c.engine->publishRemoteIndexManifestWithRetry();
             db::query::fs::File::markTrashedFileDeleted(t->id);
         }
@@ -927,7 +928,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
         }
     EXPECT_EQ(history(c, "/o.txt"), (std::vector<std::string>{"g0", "<deleted>", "g1", "g2", "<deleted>"}));
     EXPECT_FALSE(c.bucket->current("o.txt")) << "never resurrected";
-    EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(vaultId, "/o.txt"));
+    EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(vaultId), "/o.txt"));
     EXPECT_GE(report.backlog_replayed, 2u);
 
     // Never upstream: nothing to complete, nothing sent.

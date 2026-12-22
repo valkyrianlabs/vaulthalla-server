@@ -157,7 +157,7 @@ json buildPreflight(const json& payload) {
     const auto vaultId = payload.at("vault_id").get<std::uint32_t>();
     const auto cloud = requireCloudEngine(vaultId);
     const auto policy = cloud->remote_policy();
-    const auto summary = vh::db::query::sync::RemoteObjectIndex::summaryForVault(vaultId);
+    const auto summary = vh::db::query::sync::RemoteObjectIndex::summary(cloud->remote());
     if (summary.object_count == 0)
         throw ::vh::ops::Conflict("No remote index is available for S3 price budget preflight.");
     if (summary.isStale(policy->max_remote_index_age))
@@ -169,7 +169,7 @@ json buildPreflight(const json& payload) {
     ctx->event->run_uuid = payload.value("run_uuid", "web-preflight");
     ctx->localFiles = vh::db::query::fs::File::listFilesInDir(vaultId);
     ctx->localMap = vh::fs::model::groupEntriesByPath(ctx->localFiles);
-    ctx->s3Files = vh::db::query::sync::RemoteObjectIndex::listFilesForVault(vaultId);
+    ctx->s3Files = vh::db::query::sync::RemoteObjectIndex::listFiles(cloud->remote());
     ctx->s3Map = vh::fs::model::groupEntriesByPath(ctx->s3Files);
 
     vh::sync::model::S3CostEstimate planningNotes;

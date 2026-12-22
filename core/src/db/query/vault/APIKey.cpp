@@ -68,8 +68,8 @@ namespace vh::db::query::vault {
     std::vector<std::string> APIKey::listBucketsUsingKey(const unsigned int keyId) {
         return Transactions::exec("APIKey::listBucketsUsingKey", [&](pqxx::work& txn) {
             std::vector<std::string> out;
-            for (const auto& row : txn.exec("SELECT DISTINCT s3.bucket FROM s3 JOIN vault v ON v.id = s3.vault_id "
-                                            "WHERE s3.api_key_id = $1 AND v.deleted_at IS NULL ORDER BY s3.bucket",
+            for (const auto& row : txn.exec("SELECT DISTINCT r.bucket FROM vault_remote r JOIN vault v ON v.id = r.vault_id "
+                                            "WHERE r.api_key_id = $1 AND v.deleted_at IS NULL ORDER BY r.bucket",
                                             pqxx::params{keyId}))
                 out.push_back(row[0].as<std::string>());
             return out;

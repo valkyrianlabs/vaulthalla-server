@@ -32,41 +32,41 @@ BucketCapability::Stored storedFrom(const pqxx::row_ref row) {
 
 }
 
-BucketCapability::Stored BucketCapability::get(const uint32_t vaultId) {
+BucketCapability::Stored BucketCapability::get(const RemoteRef remote) {
     return Transactions::exec("BucketCapability::get", [&](pqxx::work& txn) {
-        const auto res = txn.exec("SELECT manifest_publish, bucket_probe::text AS bucket_probe FROM s3 WHERE vault_id = $1",
-                                  pqxx::params{vaultId});
+        const auto res = txn.exec("SELECT manifest_publish, bucket_probe::text AS bucket_probe FROM vault_remote WHERE id = $1",
+                                  pqxx::params{remote.id});
         if (res.empty()) return Stored{};
         return bucket_capability_query::storedFrom(res.one_row_ref());
     });
 }
 
-void BucketCapability::record(const uint32_t vaultId, const storage::s3::ProbeResult& probe) {
+void BucketCapability::record(const RemoteRef remote, const storage::s3::ProbeResult& probe) {
     using vl::vaultfmt::manifest::WriteCapability;
     std::optional<std::string> mode;
     if (probe.capability == WriteCapability::Conditional || probe.capability == WriteCapability::VersionLog)
         mode = std::string(vl::vaultfmt::manifest::to_string(probe.capability));
     Transactions::exec("BucketCapability::record", [&](pqxx::work& txn) {
-        txn.exec("UPDATE s3 SET manifest_publish = $2, bucket_probe = $3::jsonb WHERE vault_id = $1",
-                 pqxx::params{vaultId, mode, storage::s3::toJson(probe).dump()});
+        txn.exec("UPDATE vault_remote SET manifest_publish = $2, bucket_probe = $3::jsonb WHERE id = $1",
+                 pqxx::params{remote.id, mode, storage::s3::toJson(probe).dump()});
     });
 }
 
-bool BucketCapability::markChanged(const uint32_t vaultId, const std::string& detail) {
+bool BucketCapability::markChanged(const RemoteRef remote, const std::string& detail) {
     return Transactions::exec("BucketCapability::markChanged", [&](pqxx::work& txn) {
         const auto res = txn.exec(
-            "UPDATE s3 SET bucket_probe = COALESCE(bucket_probe, '{}'::jsonb) "
+            "UPDATE vault_remote SET bucket_probe = COALESCE(bucket_probe, '{}'::jsonb) "
             "  || jsonb_build_object('changed_at', $2::bigint, 'changed_detail', $3::text) "
-            "WHERE vault_id = $1 AND manifest_publish = 'conditional' AND NOT bucket_probe ? 'changed_at' "
-            "RETURNING vault_id",
-            pqxx::params{vaultId, static_cast<int64_t>(std::time(nullptr)), detail});
+            "WHERE id = $1 AND manifest_publish = 'conditional' AND NOT bucket_probe ? 'changed_at' "
+            "RETURNING id",
+            pqxx::params{remote.id, static_cast<int64_t>(std::time(nullptr)), detail});
         return !res.empty();
     });
 }
 
 void BucketCapability::clearForKey(const uint32_t apiKeyId) {
     Transactions::exec("BucketCapability::clearForKey", [&](pqxx::work& txn) {
-        txn.exec("UPDATE s3 SET manifest_publish = NULL, bucket_probe = NULL WHERE api_key_id = $1",
+        txn.exec("UPDATE vault_remote SET manifest_publish = NULL, bucket_probe = NULL WHERE api_key_id = $1",
                  pqxx::params{apiKeyId});
     });
 }
@@ -75,10 +75,10 @@ std::vector<BucketCapability::Unpublishable> BucketCapability::unpublishable() {
     return Transactions::exec("BucketCapability::unpublishable", [&](pqxx::work& txn) {
         std::vector<Unpublishable> out;
         const auto res = txn.exec(
-            "SELECT v.id, v.name, s.manifest_publish, s.bucket_probe::text AS bucket_probe "
-            "FROM vault v JOIN s3 s ON s.vault_id = v.id "
-            "WHERE v.deleted_at IS NULL AND s.storage_layout = 'opaque_v1' AND s.bucket_probe IS NOT NULL "
-            "  AND (s.manifest_publish IS NULL OR s.bucket_probe ? 'changed_at') "
+            "SELECT v.id, v.name, r.manifest_publish, r.bucket_probe::text AS bucket_probe "
+            "FROM vault v JOIN s3 s ON s.vault_id = v.id JOIN vault_remote r ON r.vault_id = v.id "
+            "WHERE v.deleted_at IS NULL AND s.storage_layout = 'opaque_v1' AND r.bucket_probe IS NOT NULL "
+            "  AND (r.manifest_publish IS NULL OR r.bucket_probe ? 'changed_at') "
             "ORDER BY v.id");
         for (const auto row : res) {
             const auto stored = bucket_capability_query::storedFrom(row);

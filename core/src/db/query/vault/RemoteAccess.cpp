@@ -25,27 +25,27 @@ constexpr const char* racKColumns =
 
 }
 
-std::optional<RemoteAccess::State> RemoteAccess::get(const uint32_t vaultId) {
+std::optional<RemoteAccess::State> RemoteAccess::get(const RemoteRef remote) {
     return Transactions::read("RemoteAccess::get", [&](pqxx::transaction_base& txn) -> std::optional<State> {
-        const auto res = txn.exec(std::string("SELECT ") + racKColumns + " FROM vault_remote_access a WHERE a.vault_id = $1",
-                                  pqxx::params{vaultId});
+        const auto res = txn.exec(std::string("SELECT ") + racKColumns + " FROM vault_remote_access a WHERE a.remote_id = $1",
+                                  pqxx::params{remote.id});
         if (res.empty()) return std::nullopt;
         return racStateFrom(res[0]);
     });
 }
 
-std::optional<RemoteAccess::State> RemoteAccess::set(const uint32_t vaultId, const Mode mode,
+std::optional<RemoteAccess::State> RemoteAccess::set(const RemoteRef remote, const Mode mode,
                                                      const std::optional<std::string>& reason, const std::string& setBy) {
     return Transactions::exec("RemoteAccess::set", [&](pqxx::work& txn) -> std::optional<State> {
         const auto vault = txn.exec("SELECT 1 FROM vault WHERE id = $1 AND type = 's3' AND deleted_at IS NULL FOR UPDATE",
-                                    pqxx::params{vaultId});
+                                    pqxx::params{remote.vault_id});
         if (vault.empty()) return std::nullopt;
-        txn.exec("INSERT INTO vault_remote_access (vault_id, access, reason, set_by, set_at) "
-                 "VALUES ($1, $2, $3, $4, now()) ON CONFLICT (vault_id) DO UPDATE SET access = EXCLUDED.access, "
+        txn.exec("INSERT INTO vault_remote_access (remote_id, access, reason, set_by, set_at, vault_id) "
+                 "VALUES ($1, $2, $3, $4, now(), $5) ON CONFLICT (remote_id) DO UPDATE SET access = EXCLUDED.access, "
                  "  reason = EXCLUDED.reason, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
-                 pqxx::params{vaultId, std::string(rac::to_string(mode)), reason, setBy});
-        const auto res = txn.exec(std::string("SELECT ") + racKColumns + " FROM vault_remote_access a WHERE a.vault_id = $1",
-                                  pqxx::params{vaultId});
+                 pqxx::params{remote.id, std::string(rac::to_string(mode)), reason, setBy, remote.vault_id});
+        const auto res = txn.exec(std::string("SELECT ") + racKColumns + " FROM vault_remote_access a WHERE a.remote_id = $1",
+                                  pqxx::params{remote.id});
         return racStateFrom(res[0]);
     });
 }

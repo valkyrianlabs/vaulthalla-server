@@ -12,6 +12,7 @@
 #include "fs/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <atomic>
 #include <functional>
@@ -74,6 +75,8 @@ namespace vh::storage {
         // opaque_v1: objects are o/<file uid> and .vaulthalla/…, requests carry no x-amz-meta-* and no names (the
         // controller enforces §4.3), sync is keyed by file uid, and a rename or move is a manifest-only change.
         [[nodiscard]] bool opaqueLayout() const;
+        // The bucket this engine works with (vault_remote).
+        [[nodiscard]] vault::model::RemoteRef remote() const;
         // The object key of a file's content: o/<object uid> under opaque_v1 (std::runtime_error when the row has no
         // uid), the vault path without its leading slash otherwise.
         [[nodiscard]] std::string objectKeyOf(const vh::fs::model::File &f) const;

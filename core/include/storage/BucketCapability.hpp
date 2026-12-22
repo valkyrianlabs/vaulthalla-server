@@ -1,6 +1,7 @@
 #pragma once
 
 #include "storage/s3/Capability.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -15,23 +16,23 @@
 // conditional that refuses a condition is marked changed and its vault stalls (noteChanged) until it is probed again.
 namespace vh::storage::bucket_capability {
 
-// The stored capability; for a vault never probed, probes it now through `controller` and stores the verdict (at
-// most one attempt per vault an hour when the probe can't run; Unknown meanwhile). Test mode never probes lazily
+// The stored capability; for a bucket never probed, probes it now through `controller` and stores the verdict (at
+// most one attempt per bucket an hour when the probe can't run; Unknown meanwhile). Test mode never probes lazily
 // unless setLazyProbingForTesting(true). `changed`: a conditional bucket refused a condition since its probe
 // (noteChanged); callers stall without sending anything until it is probed again.
 struct Resolved {
     vl::vaultfmt::manifest::WriteCapability capability{vl::vaultfmt::manifest::WriteCapability::Unknown};
     bool changed{false};
 };
-[[nodiscard]] Resolved resolve(uint32_t vaultId, const s3::Controller& controller);
+[[nodiscard]] Resolved resolve(vault::model::RemoteRef remote, const s3::Controller& controller);
 
 // Before an operation that depends on the capability (a layout migration's start): probes now and stores the
 // verdict, except in test mode without setLazyProbingForTesting(true), where it returns the stored one. Throws
 // s3::ProbeFailed.
-[[nodiscard]] Resolved reprobe(uint32_t vaultId, const s3::Controller& controller);
+[[nodiscard]] Resolved reprobe(vault::model::RemoteRef remote, const s3::Controller& controller);
 
 // Probes now and stores the verdict. Throws s3::ProbeFailed (nothing stored).
-s3::ProbeResult probeAndRecord(uint32_t vaultId, const s3::Controller& controller);
+s3::ProbeResult probeAndRecord(vault::model::RemoteRef remote, const s3::Controller& controller);
 
 // A probe of `bucket` through `apiKeyId`'s credential, before a vault holds it (creation): nothing is stored. nullopt
 // when no probe runs (test mode without a controller factory); throws s3::ProbeFailed.
@@ -46,7 +47,7 @@ s3::ProbeResult probeAndRecord(uint32_t vaultId, const s3::Controller& controlle
 // bucket_capability_changed). Never probed: logged, and the next resolve() probes it. Returns the text the stalled
 // operation carries ("bucket_capability_changed: …" or "conditional_writes_refused: …"). Nothing is retried without
 // the condition.
-[[nodiscard]] std::string noteChanged(uint32_t vaultId, const std::string& detail);
+[[nodiscard]] std::string noteChanged(vault::model::RemoteRef remote, const std::string& detail);
 
 // The text a stalled pass carries for an opaque_v1 vault whose bucket can't take the manifest publish.
 [[nodiscard]] std::string unpublishableReason(vl::vaultfmt::manifest::WriteCapability capability);

@@ -1,4 +1,5 @@
 #include "db/query/vault/Recover.hpp"
+#include "db/query/vault/Remote.hpp"
 
 #include "crypto/id/Generator.hpp"
 #include "crypto/util/encrypt.hpp"
@@ -96,14 +97,15 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                                      pqxx::params{vid, in.sync_interval_seconds})
                                 .one_field_ref()
                                 .as<unsigned int>();
+        std::optional<RemoteRef> remote;   // none for a local target
         if (local) {
             txn.exec("INSERT INTO fsync (sync_id) VALUES ($1)", pqxx::params{syncId});   // a local vault's defaults
         } else {
             txn.exec("INSERT INTO rsync (sync_id, conflict_policy, strategy) VALUES ($1, $2, 'cache')",
                      pqxx::params{syncId, in.conflict_policy});
-            txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, encrypt_upstream, storage_tier_id, storage_layout) "
-                     "VALUES ($1, $2, $3, true, $4, 'opaque_v1')",
-                     pqxx::params{vid, in.api_key_id, in.bucket, in.storage_tier});
+            txn.exec("INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, true, 'opaque_v1')",
+                     pqxx::params{vid});
+            remote = Remote::bind(txn, vid, in.api_key_id, in.bucket, in.storage_tier);
         }
         const auto rootName = txn.exec("SELECT COALESCE(fuse_name, slug) FROM vault WHERE id = $1", pqxx::params{vid})
                                   .one_field_ref()
@@ -251,33 +253,34 @@ RecoverResult Recover::apply(const RecoverInput& in) {
             }
             const bool restoredFile = e.kind == mf::EntryKind::File && (e.trashed || placed.contains(e.uid));
             const auto gen = generationB64(e.generation);
-            if (restoredFile && e.object) {
+            if (remote && restoredFile && e.object) {
                 const auto size = gen ? e.size.value_or(0) : e.object->size;
                 txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, last_modified, etag, "
                          "storage_class, version_id, source, content_hash, encrypted, encryption_iv, "
-                         "encrypted_with_key_version) VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'manifest', $8, "
-                         "true, $9, $10)",
+                         "encrypted_with_key_version, remote_id) VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'manifest', "
+                         "$8, true, $9, $10, $11)",
                          pqxx::params{vid, key, static_cast<int64_t>(size), e.mtime, e.object->etag, e.object->storage_class,
                                       e.object->version_id, e.content_hash, gen,
-                                      gen ? std::optional<int>(static_cast<int>(e.key_version.value_or(0))) : std::nullopt});
+                                      gen ? std::optional<int>(static_cast<int>(e.key_version.value_or(0))) : std::nullopt,
+                                      remote->id});
                 ++r.index_rows;
             }
-            for (std::size_t i = 0; i < e.versions.size(); ++i) {
+            for (std::size_t i = 0; remote && i < e.versions.size(); ++i) {
                 const auto& v = e.versions[i];
                 const auto vgen = generationB64(v.generation);
                 const bool latest = e.object ? (e.object->version_id && *e.object->version_id == v.version_id) : i == 0;
                 const auto plain = plaintextOf(v);
                 txn.exec("INSERT INTO upstream_object_version (vault_id, object_key, version_id, is_delete_marker, "
                          "is_latest, etag, size_bytes, last_modified, origin, encrypted, encryption_iv, key_version, "
-                         "plaintext_bytes, became_noncurrent_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, "
-                         "'observed', $9, $10, $11, $12, $13::timestamptz) "
-                         "ON CONFLICT (vault_id, object_key, version_id) DO NOTHING",
+                         "plaintext_bytes, became_noncurrent_at, remote_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, "
+                         "'observed', $9, $10, $11, $12, $13::timestamptz, $14) "
+                         "ON CONFLICT (remote_id, object_key, version_id) DO NOTHING",
                          pqxx::params{vid, key, v.version_id, v.delete_marker, latest, v.etag,
                                       v.size ? std::optional<int64_t>(static_cast<int64_t>(*v.size)) : std::nullopt,
                                       v.last_modified, !v.delete_marker, vgen,
                                       v.key_version ? std::optional<int>(static_cast<int>(*v.key_version)) : std::nullopt,
                                       plain ? std::optional<int64_t>(static_cast<int64_t>(*plain)) : std::nullopt,
-                                      v.noncurrent_at});
+                                      v.noncurrent_at, remote->id});
                 ++r.provider_versions;
             }
         }
@@ -418,19 +421,20 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                                   in.content->vault->recovery_policy->retention_days
                                       ? std::optional<int>(static_cast<int>(*in.content->vault->recovery_policy->retention_days))
                                       : std::nullopt});
-        if (!local && in.epoch && in.root_sha256) {
+        if (remote && in.epoch && in.root_sha256) {
             std::optional<std::string> change;
             if (in.join_node) change = nlohmann::json{{"kind", "add"}, {"node", *in.join_node}}.dump();
             txn.exec("INSERT INTO remote_manifest_state (vault_id, manifest_key, etag, epoch, root_sha256, root_version_id, "
-                     "  writers, writers_change, updated_at) VALUES ($1, '.vaulthalla/root', $2, $3, $4, $5, "
-                     "  ARRAY(SELECT json_array_elements_text($6::json)), $7::jsonb, CURRENT_TIMESTAMP)",
+                     "  writers, writers_change, remote_id, updated_at) VALUES ($1, '.vaulthalla/root', $2, $3, $4, $5, "
+                     "  ARRAY(SELECT json_array_elements_text($6::json)), $7::jsonb, $8, CURRENT_TIMESTAMP)",
                      pqxx::params{vid, in.root_etag, static_cast<int64_t>(*in.epoch), *in.root_sha256,
-                                  in.root_version_id, nlohmann::json(in.writers).dump(), change});
+                                  in.root_version_id, nlohmann::json(in.writers).dump(), change, remote->id});
             std::string sids = "{";
             for (const auto& s : in.root_sids) sids += (sids.size() > 1 ? "," : "") + s;
             sids += "}";
-            txn.exec("INSERT INTO remote_manifest_root (vault_id, epoch, root_sha256, sids) VALUES ($1, $2, $3, $4::text[])",
-                     pqxx::params{vid, static_cast<int64_t>(*in.epoch), *in.root_sha256, sids});
+            txn.exec("INSERT INTO remote_manifest_root (vault_id, epoch, root_sha256, sids, remote_id) "
+                     "VALUES ($1, $2, $3, $4::text[], $5)",
+                     pqxx::params{vid, static_cast<int64_t>(*in.epoch), *in.root_sha256, sids, remote->id});
         }
         if (in.before_commit) in.before_commit(txn);
 

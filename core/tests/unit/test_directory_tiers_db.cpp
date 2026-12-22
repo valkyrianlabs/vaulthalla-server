@@ -5,6 +5,7 @@
 
 #include "../helpers/parity.hpp"
 #include "../helpers/recovery_provider_harness.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
@@ -158,7 +159,7 @@ TEST_F(DirectoryTiersTest, TheSettingFollowsItsDirectoryAndGoesWithIt) {
     mkdirs(f, {"/reels"});
     EXPECT_EQ(tierAt(f, "/reels/a"), "default");
     ops::fs::remove(superUser, f.vault->id, "/old");
-    EXPECT_TRUE(Setting::list(f.vault->id).empty());
+    EXPECT_TRUE(Setting::list(remoteOf(f.vault->id)).empty());
 }
 
 // The answer is kept between writes: only an announced change is looked up again.
@@ -197,8 +198,8 @@ TEST_F(DirectoryTiersTest, EveryContentWriteOnAPathVaultTakesItsDirectorysTier) 
     EXPECT_NE(f.bucket->current("tapes/big.mkv")->etag.find('-'), std::string::npos) << "uploaded in parts";
     EXPECT_EQ(classOf(f, "/two.mkv"), "STANDARD_IA");
     EXPECT_EQ(classOf(f, "/a.txt"), "-") << "a file already stored is left alone";
-    EXPECT_EQ(Index::getFile(f.vault->id, "tapes/one.mkv")->remote_storage_class, "DEEP_ARCHIVE");
-    EXPECT_EQ(Index::getFile(f.vault->id, "two.mkv")->remote_storage_class, "STANDARD_IA");
+    EXPECT_EQ(Index::getFile(remoteOf(f.vault->id), "tapes/one.mkv")->remote_storage_class, "DEEP_ARCHIVE");
+    EXPECT_EQ(Index::getFile(remoteOf(f.vault->id), "two.mkv")->remote_storage_class, "STANDARD_IA");
 
     const auto item = rp::planFor(f.engine, history(f, "/a.txt").back());
     EXPECT_EQ(item.method, "provider_copy");
@@ -281,7 +282,7 @@ TEST_F(DirectoryTiersTest, SettingATierIsCheckedLikeTheVaultsOwn) {
     EXPECT_THROW((void)tier::set(now, f.vault->id, "/tapes", "glacier"), ops::Denied);
     EXPECT_THROW((void)tier::clear(now, f.vault->id, "/tapes"), ops::Denied);
     EXPECT_THROW((void)tier::apply(now, f.vault->id, "/tapes", false), ops::Denied);
-    EXPECT_TRUE(Setting::list(f.vault->id).empty());
+    EXPECT_TRUE(Setting::list(remoteOf(f.vault->id)).empty());
 }
 
 // A tier the provider doesn't know (a setting of another provider's) writes nothing in some other tier instead.

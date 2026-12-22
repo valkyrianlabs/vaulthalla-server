@@ -14,6 +14,7 @@
 #include "recovery/provider/Versions.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/RemoteManifest.hpp"
+#include "remote_of.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -106,7 +107,7 @@ protected:
     // Drops the local cached content: the row becomes index-only (the remote object's metadata), as a cache eviction
     // or the sync IndexRemoteOnly path leaves it.
     static void evict(const VFixture& f, const std::string& path) {
-        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(f.vault->id, path);
+        const auto indexed = db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), path);
         if (!indexed) throw std::runtime_error("no remote index row for " + path);
         (void)f.engine->indexAndDeleteFile(indexed);
     }
@@ -126,12 +127,12 @@ protected:
 
     // The index's versions of one file, newest first.
     static std::vector<VersionRow> history(const VFixture& f, const std::string& path, const bool includeGone = false) {
-        return db::query::recovery::ObjectVersion::listForKey(f.vault->id, recovery::provider::versions::objectKeyOf(path),
+        return db::query::recovery::ObjectVersion::listForKey(remoteOf(f.vault->id), recovery::provider::versions::objectKeyOf(path),
                                                               includeGone, 1000);
     }
 
     static std::optional<VersionRow> rowFor(const VFixture& f, const std::string& path, const std::string& versionId) {
-        return db::query::recovery::ObjectVersion::find(f.vault->id, recovery::provider::versions::objectKeyOf(path),
+        return db::query::recovery::ObjectVersion::find(remoteOf(f.vault->id), recovery::provider::versions::objectKeyOf(path),
                                                         versionId);
     }
 

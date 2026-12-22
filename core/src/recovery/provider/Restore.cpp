@@ -442,9 +442,9 @@ RestoreHooks defaultedHooks(RestoreHooks hooks) {
 
 // The key's current version per the index is already this version's bytes (a restore whose copy succeeded before a
 // later step failed): reuse it instead of copying again.
-std::optional<VersionRow> copiedCurrent(const uint32_t vaultId, const std::string& destKey, const VersionRow& source,
+std::optional<VersionRow> copiedCurrent(const db::query::RemoteRef remote, const std::string& destKey, const VersionRow& source,
                                         const VersionMeta& meta) {
-    const auto rows = db::query::recovery::ObjectVersion::listForKey(vaultId, destKey, false, 1);
+    const auto rows = db::query::recovery::ObjectVersion::listForKey(remote, destKey, false, 1);
     if (rows.empty()) return std::nullopt;
     const auto& latest = rows.front();
     if (!latest.is_latest || latest.is_delete_marker || latest.version_id == source.version_id) return std::nullopt;
@@ -473,7 +473,7 @@ struct PlanContext {
         if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(engine->vault)) encryptUpstream = s3->encrypt_upstream;
         copiesVersions = providerCopiesVersions(*engine);
         openConflicts = db::query::sync::Conflict::openForVault(engine->vault->id);
-        baselines = db::query::sync::Conflict::baselinesForVault(engine->vault->id);
+        baselines = db::query::sync::Conflict::baselines(engine->remote());
     }
 };
 
@@ -540,7 +540,7 @@ PlanItem itemFor(const PlanContext& ctx, const VersionRow& v, const std::filesys
     }
     if (sameKey) {
         // The key's current version already holds these bytes (a copy of it): nothing to do.
-        const auto latest = db::query::recovery::ObjectVersion::listForKey(engine->vault->id, destKey, false, 1);
+        const auto latest = db::query::recovery::ObjectVersion::listForKey(engine->remote(), destKey, false, 1);
         if (!latest.empty() && latest.front().is_latest && !latest.front().is_delete_marker &&
             (sameEtag(latest.front().etag, v.etag) ||
              (encrypted && latest.front().encryption_iv && latest.front().encryption_iv == v.encryption_iv &&
@@ -654,7 +654,7 @@ Plan planOne(const std::shared_ptr<storage::CloudEngine>& engine, const uint64_t
              const std::optional<std::filesystem::path>& destination) {
     if (!engine || !engine->vault) throw std::invalid_argument("a restore plan needs a cloud vault engine");
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(versionRowId));
-    if (!row || row->vault_id != engine->vault->id || versions::isInternalKey(row->object_key))
+    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key))
         throw std::invalid_argument("no such provider version in this vault");
     Plan plan;
     plan.vault_id = engine->vault->id;
@@ -678,13 +678,13 @@ Plan planAt(const std::shared_ptr<storage::CloudEngine>& engine, const std::file
     const bool opaque = engine->opaqueLayout();
 
     // A file when the index knows its exact key (or the vault has a file there); otherwise a directory prefix.
-    auto rows = db::query::recovery::ObjectVersion::listAsOf(vaultId, fileKey, at, limit);
+    auto rows = db::query::recovery::ObjectVersion::listAsOf(engine->remote(), fileKey, at, limit);
     const bool rootIsFile = !fileKey.empty() &&
                             (std::ranges::any_of(rows, [&](const auto& r) { return r.object_key == fileKey; }) ||
                              db::query::fs::File::getFileByPath(vaultId, root) != nullptr);
     if (rootIsFile) std::erase_if(rows, [&](const auto& r) { return r.object_key != fileKey; });
     else {
-        rows = db::query::recovery::ObjectVersion::listAsOf(vaultId, versions::directoryPrefixOf(*engine, root), at, limit);
+        rows = db::query::recovery::ObjectVersion::listAsOf(engine->remote(), versions::directoryPrefixOf(*engine, root), at, limit);
         // opaque_v1: the objects of the files the database places under the directory (at their current paths).
         if (opaque) std::erase_if(rows, [&](const auto& r) { return !versions::keyUnder(*engine, r.object_key, root); });
     }
@@ -798,7 +798,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
     const auto id = RecoveryId::parse(item.source_id);
     if (id.type != RecoveryId::Type::ProviderVersion) throw std::invalid_argument("not a provider version: " + item.source_id);
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(id.id));
-    if (!row || row->vault_id != vaultId || versions::isInternalKey(row->object_key))
+    if (!row || row->remote_id != engine->remote().id || versions::isInternalKey(row->object_key))
         throw std::invalid_argument("no such provider version in this vault: " + item.source_id);
     const auto destPath = item.destination_path.empty() ? versions::vaultPathOf(*engine, row->object_key)
                                                         : std::filesystem::path(item.destination_path).lexically_normal();
@@ -916,7 +916,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
 
             std::string newEtag;
             std::optional<std::string> newVersionId;
-            if (const auto already = d::copiedCurrent(vaultId, destKey, *row, meta)) {
+            if (const auto already = d::copiedCurrent(engine->remote(), destKey, *row, meta)) {
                 newEtag = already->etag.value_or(meta.etag);
                 newVersionId = already->version_id;
                 out.notes.emplace_back("the provider already holds this content as the current version (an earlier "

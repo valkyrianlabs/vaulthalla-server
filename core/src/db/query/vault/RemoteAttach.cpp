@@ -1,4 +1,5 @@
 #include "db/query/vault/RemoteAttach.hpp"
+#include "db/query/vault/Remote.hpp"
 
 #include "db/Transactions.hpp"
 #include "db/encoding/bytea.hpp"
@@ -164,7 +165,7 @@ RemoteAttach::Started RemoteAttach::start(const StartRequest& request) {
         const auto holder = txn.exec(
             "SELECT vault_id FROM vault_remote_attach WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 "
             "AND state NOT IN ('aborted', 'done') "
-            "UNION ALL SELECT vault_id FROM s3 WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 LIMIT 1",
+            "UNION ALL SELECT vault_id FROM vault_remote WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 LIMIT 1",
             pqxx::params{request.api_key_id, request.bucket, request.vault_id});
         if (!holder.empty()) {
             out.outcome = StartOutcome::BucketReserved;
@@ -378,7 +379,7 @@ std::optional<uint32_t> RemoteAttach::bucketHolder(const uint32_t apiKeyId, cons
                                                    const uint32_t exceptVault) {
     return Transactions::read("RemoteAttach::bucketHolder", [&](pqxx::transaction_base& txn) -> std::optional<uint32_t> {
         const auto res = txn.exec(
-            "SELECT vault_id FROM s3 WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 "
+            "SELECT vault_id FROM vault_remote WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 "
             "UNION ALL SELECT vault_id FROM vault_remote_attach WHERE api_key_id = $1 AND bucket = $2 AND vault_id <> $3 "
             "AND state NOT IN ('aborted', 'done') LIMIT 1",
             pqxx::params{apiKeyId, bucket, exceptVault});
@@ -470,7 +471,8 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
         }
         const auto apiKeyId = attach[0][2].as<uint32_t>();
         const auto bucket = attach[0][3].as<std::string>();
-        if (!txn.exec("SELECT 1 FROM s3 WHERE api_key_id = $1 AND bucket = $2", pqxx::params{apiKeyId, bucket}).empty()) {
+        if (!txn.exec("SELECT 1 FROM vault_remote WHERE api_key_id = $1 AND bucket = $2",
+                      pqxx::params{apiKeyId, bucket}).empty()) {
             out.refused = "another vault holds the bucket";
             return out;
         }
@@ -483,10 +485,11 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
 
         // The vault becomes an encrypting, opaque_v1 S3 vault on the probed bucket.
         txn.exec("UPDATE vault SET type = 's3', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
-        txn.exec("INSERT INTO s3 (vault_id, api_key_id, bucket, encrypt_upstream, storage_tier_id, storage_layout, "
-                 "  manifest_publish, bucket_probe) VALUES ($1, $2, $3, TRUE, $4, 'opaque_v1', $5, $6::JSONB)",
-                 pqxx::params{vaultId, apiKeyId, bucket, raOpt<std::string>(attach[0][4]),
-                              attach[0][5].as<std::string>(), attach[0][6].as<std::string>()});
+        txn.exec("INSERT INTO s3 (vault_id, encrypt_upstream, storage_layout) VALUES ($1, TRUE, 'opaque_v1')",
+                 pqxx::params{vaultId});
+        const auto remote = Remote::bind(txn, vaultId, apiKeyId, bucket, raOpt<std::string>(attach[0][4]));
+        txn.exec("UPDATE vault_remote SET manifest_publish = $2, bucket_probe = $3::JSONB WHERE id = $1",
+                 pqxx::params{remote.id, attach[0][5].as<std::string>(), attach[0][6].as<std::string>()});
 
         // fsync -> rsync, keeping the vault's interval and enabled flag (they live on the sync row).
         const auto sync = txn.exec("SELECT id FROM sync WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});
@@ -511,7 +514,6 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
 
         // The remote index and the sync baselines: every verified object as Vaulthalla's own upload of its file, at
         // the generation that was sent. A file changed since is an ordinary pending upload against that baseline.
-        txn.exec(pqxx::prepped{"remote_object_index.delete_for_vault"}, pqxx::params{vaultId});
         for (const auto& f : input.files) {
             const bool live = !txn.exec("SELECT 1 FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
                                         "WHERE f.fs_entry_id = $1 AND e.vault_id = $2",
@@ -544,20 +546,21 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
                                   object.encrypted_with_key_version == 0
                                       ? std::optional<unsigned int>{}
                                       : std::make_optional(object.encrypted_with_key_version),
-                                  object.source});
+                                  object.source, remote.id});
             txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, "
-                     "  remote_size_bytes, remote_content_hash, synced_at) "
-                     "VALUES ($1, $2, $3, $4, $5, $4, $3, now()) "
-                     "ON CONFLICT (file_id) DO UPDATE SET vault_id = EXCLUDED.vault_id, content_hash = EXCLUDED.content_hash, "
+                     "  remote_size_bytes, remote_content_hash, remote_id, synced_at) "
+                     "VALUES ($1, $2, $3, $4, $5, $4, $3, $6, now()) "
+                     "ON CONFLICT (file_id, remote_id) DO UPDATE SET content_hash = EXCLUDED.content_hash, "
                      "  size_bytes = EXCLUDED.size_bytes, remote_etag = EXCLUDED.remote_etag, "
                      "  remote_size_bytes = EXCLUDED.remote_size_bytes, remote_content_hash = EXCLUDED.remote_content_hash, "
                      "  synced_at = now()",
-                     pqxx::params{f.file_id, vaultId, f.content_hash, static_cast<int64_t>(f.plaintext_bytes), f.etag});
+                     pqxx::params{f.file_id, vaultId, f.content_hash, static_cast<int64_t>(f.plaintext_bytes), f.etag,
+                                  remote.id});
             ++out.indexed;
         }
 
         // The manifest's chain position: the root the verification published and loaded back.
-        sync::Manifest::recordRoot(txn, vaultId, input.root);
+        sync::Manifest::recordRoot(txn, remote, input.root);
 
         // The envelopes live in the bucket from here on, as for every S3 vault (their rows stay: the manifest names them).
         // Only rows with a verified copy there: one that committed after the check above keeps its bytes (the

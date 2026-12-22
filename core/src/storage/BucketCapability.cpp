@@ -29,7 +29,7 @@ constexpr std::chrono::hours kRetryAfterFailedProbe{1};
 std::mutex mutex;
 std::optional<bool> lazyForTesting;
 ControllerFactory factoryForTesting;
-std::map<uint32_t, std::chrono::steady_clock::time_point> failedAt;
+std::map<uint32_t, std::chrono::steady_clock::time_point> failedAt;   // by remote
 
 bool lazyProbing() {
     std::scoped_lock lock(mutex);
@@ -60,47 +60,48 @@ void logVerdict(const uint32_t vaultId, const s3::ProbeResult& r) {
 
 }
 
-Resolved resolve(const uint32_t vaultId, const s3::Controller& controller) {
+Resolved resolve(const vault::model::RemoteRef remote, const s3::Controller& controller) {
     namespace d = bucket_capability_detail;
-    const auto stored = d::Q::get(vaultId);
+    const auto vaultId = remote.vault_id;
+    const auto stored = d::Q::get(remote);
     Resolved out{.capability = stored.capability, .changed = stored.changed_at.has_value()};
     if (stored.probe || stored.changed_at || !d::lazyProbing()) return out;
     {
         std::scoped_lock lock(d::mutex);
-        if (const auto it = d::failedAt.find(vaultId);
+        if (const auto it = d::failedAt.find(remote.id);
             it != d::failedAt.end() && std::chrono::steady_clock::now() - it->second < d::kRetryAfterFailedProbe)
             return out;
     }
     try {
-        out.capability = probeAndRecord(vaultId, controller).capability;
+        out.capability = probeAndRecord(remote, controller).capability;
         return out;
     } catch (const s3::ProbeFailed& e) {
         log::Registry::cloud()->warn("[bucket_capability] Vault {}: the bucket could not be probed ({}); conditional "
                                      "writes are kept, the probe is retried in an hour",
                                      vaultId, e.what());
         std::scoped_lock lock(d::mutex);
-        d::failedAt[vaultId] = std::chrono::steady_clock::now();
+        d::failedAt[remote.id] = std::chrono::steady_clock::now();
         return out;
     }
 }
 
-Resolved reprobe(const uint32_t vaultId, const s3::Controller& controller) {
+Resolved reprobe(const vault::model::RemoteRef remote, const s3::Controller& controller) {
     if (!bucket_capability_detail::lazyProbing()) {
-        const auto stored = bucket_capability_detail::Q::get(vaultId);
+        const auto stored = bucket_capability_detail::Q::get(remote);
         return {.capability = stored.capability, .changed = stored.changed_at.has_value()};
     }
-    return {.capability = probeAndRecord(vaultId, controller).capability, .changed = false};
+    return {.capability = probeAndRecord(remote, controller).capability, .changed = false};
 }
 
-s3::ProbeResult probeAndRecord(const uint32_t vaultId, const s3::Controller& controller) {
+s3::ProbeResult probeAndRecord(const vault::model::RemoteRef remote, const s3::Controller& controller) {
     namespace d = bucket_capability_detail;
     auto result = s3::probeBucket(controller);
-    d::Q::record(vaultId, result);
+    d::Q::record(remote, result);
     {
         std::scoped_lock lock(d::mutex);
-        d::failedAt.erase(vaultId);
+        d::failedAt.erase(remote.id);
     }
-    d::logVerdict(vaultId, result);
+    d::logVerdict(remote.vault_id, result);
     return result;
 }
 
@@ -116,19 +117,20 @@ std::optional<s3::ProbeResult> probeVault(const uint32_t vaultId) {
     if (!s3) throw s3::ProbeFailed("vault " + std::to_string(vaultId) + " has no bucket");
     const auto controller = bucket_capability_detail::controllerFor(s3->api_key_id, s3->bucket);
     if (!controller) return std::nullopt;
-    controller->setUsageVault(vaultId);
+    controller->setUsageRemote(s3->remote());
     controller->setOpaqueLayout(s3->storage_layout == vault::model::StorageLayout::OpaqueV1);
-    return probeAndRecord(vaultId, *controller);
+    return probeAndRecord(s3->remote(), *controller);
 }
 
-std::string noteChanged(const uint32_t vaultId, const std::string& detail) {
+std::string noteChanged(const vault::model::RemoteRef remote, const std::string& detail) {
     namespace d = bucket_capability_detail;
-    if (d::Q::get(vaultId).capability != vl::vaultfmt::manifest::WriteCapability::Conditional) {
+    const auto vaultId = remote.vault_id;
+    if (d::Q::get(remote).capability != vl::vaultfmt::manifest::WriteCapability::Conditional) {
         log::Registry::cloud()->warn("[bucket_capability] Vault {}: the bucket refused a conditional write ({}) before "
                                      "it was probed; the next use probes it", vaultId, detail);
         {
             std::scoped_lock lock(d::mutex);
-            d::failedAt.erase(vaultId);
+            d::failedAt.erase(remote.id);
         }
         return fmt::format("conditional_writes_refused: the bucket refused a conditional write ({}) and has not been "
                            "probed yet: run vh vault storage probe {}", detail, vaultId);
@@ -141,7 +143,7 @@ std::string noteChanged(const uint32_t vaultId, const std::string& detail) {
                                   vaultId, detail, vaultId);
     bool first = false;
     try {
-        first = d::Q::markChanged(vaultId, detail);
+        first = d::Q::markChanged(remote, detail);
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn("[bucket_capability] Vault {}: could not record the change: {}", vaultId, e.what());
     }

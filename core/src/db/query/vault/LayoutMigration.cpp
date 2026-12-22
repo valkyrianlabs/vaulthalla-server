@@ -368,12 +368,13 @@ std::vector<std::shared_ptr<::vh::fs::model::File>> LayoutMigration::liveFiles(c
     });
 }
 
-std::optional<LayoutMigration::BaselineRemote> LayoutMigration::baselineOf(const uint32_t fileId) {
+std::optional<LayoutMigration::BaselineRemote> LayoutMigration::baselineOf(const RemoteRef remote,
+                                                                           const uint32_t fileId) {
     return Transactions::read("LayoutMigration::baselineOf", [&](pqxx::transaction_base& txn)
                                                                  -> std::optional<BaselineRemote> {
         const auto res = txn.exec("SELECT remote_content_hash, remote_etag, remote_size_bytes FROM sync_file_baseline "
-                                  "WHERE file_id = $1",
-                                  pqxx::params{fileId});
+                                  "WHERE file_id = $1 AND remote_id = $2",
+                                  pqxx::params{fileId, remote.id});
         if (res.empty()) return std::nullopt;
         return BaselineRemote{.remote_content_hash = lmOpt<std::string>(res[0]["remote_content_hash"]),
                               .remote_etag = lmOpt<std::string>(res[0]["remote_etag"]),
@@ -381,7 +382,8 @@ std::optional<LayoutMigration::BaselineRemote> LayoutMigration::baselineOf(const
     });
 }
 
-LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId, const CutoverInput& input) {
+LayoutMigration::CutoverOutcome LayoutMigration::cutover(const RemoteRef remote, const CutoverInput& input) {
+    const auto vaultId = remote.vault_id;
     return Transactions::exec("LayoutMigration::cutover", [&](pqxx::work& txn) {
         CutoverOutcome out;
         const auto s3 = txn.exec("SELECT storage_layout FROM s3 WHERE vault_id = $1 FOR UPDATE", pqxx::params{vaultId});
@@ -432,7 +434,7 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId,
         txn.exec("UPDATE s3 SET storage_layout = 'opaque_v1' WHERE vault_id = $1", pqxx::params{vaultId});
 
         // The remote index and the sync baselines: every o/<uid> object as Vaulthalla's own upload of its file.
-        txn.exec(pqxx::prepped{"remote_object_index.delete_for_vault"}, pqxx::params{vaultId});
+        txn.exec(pqxx::prepped{"remote_object_index.delete_all"}, pqxx::params{remote.id});
         for (const auto& f : input.files) {
             auto indexed = std::make_shared<::vh::fs::model::File>();
             indexed->path = "/" + f.object_key;
@@ -456,15 +458,15 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId,
                                   object.encrypted_with_key_version == 0
                                       ? std::optional<unsigned int>{}
                                       : std::make_optional(object.encrypted_with_key_version),
-                                  object.source});
+                                  object.source, remote.id});
             txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, "
-                     "  remote_size_bytes, remote_content_hash, synced_at) "
-                     "SELECT $1, $2, $3, $4, $5, $4, $3, now() WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1) "
-                     "ON CONFLICT (file_id) DO UPDATE SET vault_id = EXCLUDED.vault_id, content_hash = EXCLUDED.content_hash, "
+                     "  remote_size_bytes, remote_content_hash, remote_id, synced_at) "
+                     "SELECT $1, $2, $3, $4, $5, $4, $3, $6, now() WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1) "
+                     "ON CONFLICT (file_id, remote_id) DO UPDATE SET content_hash = EXCLUDED.content_hash, "
                      "  size_bytes = EXCLUDED.size_bytes, remote_etag = EXCLUDED.remote_etag, "
                      "  remote_size_bytes = EXCLUDED.remote_size_bytes, remote_content_hash = EXCLUDED.remote_content_hash, "
                      "  synced_at = now()",
-                     pqxx::params{f.file_id, vaultId, f.content_hash, lmI64(f.plaintext_bytes), f.etag});
+                     pqxx::params{f.file_id, vaultId, f.content_hash, lmI64(f.plaintext_bytes), f.etag, remote.id});
         }
 
         // The upstream backlog replays onto o/<uid> from now on; sent local versions name their re-sealed version.
@@ -476,8 +478,8 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId,
             txn.exec("UPDATE upstream_object_version SET last_modified = coalesce(to_timestamp($4::BIGINT), last_modified), "
                      "  became_noncurrent_at = CASE WHEN is_latest THEN NULL "
                      "    ELSE coalesce(to_timestamp($5::BIGINT), became_noncurrent_at) END "
-                     "WHERE vault_id = $1 AND object_key = $2 AND version_id = $3",
-                     pqxx::params{vaultId, v.object_key, v.version_id, lmEpochOf(v.last_modified),
+                     "WHERE remote_id = $1 AND object_key = $2 AND version_id = $3",
+                     pqxx::params{remote.id, v.object_key, v.version_id, lmEpochOf(v.last_modified),
                                   lmEpochOf(v.superseded_at)});
         }
 
@@ -485,8 +487,8 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId,
         for (const auto& [legacyKey, objectKey] : input.keyOf)
             txn.exec("UPDATE file_versions SET upstream_key = $3 WHERE vault_id = $1 AND upstream_key = $2 "
                      "AND (upstream_state = 'pending' OR upstream_version_id IN ("
-                     "  SELECT version_id FROM upstream_object_version WHERE vault_id = $1 AND object_key = $3))",
-                     pqxx::params{vaultId, legacyKey, objectKey});
+                     "  SELECT version_id FROM upstream_object_version WHERE remote_id = $4 AND object_key = $3))",
+                     pqxx::params{vaultId, legacyKey, objectKey, remote.id});
 
         txn.exec("UPDATE vault_layout_migration SET state = 'cut_over', cutover_at = now(), "
                  "  cleanup_after = now() + make_interval(days => $2), last_error = NULL, updated_at = now() "
@@ -497,12 +499,12 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const uint32_t vaultId,
     });
 }
 
-void LayoutMigration::markLegacyVersionGone(const uint32_t vaultId, const std::string& key,
+void LayoutMigration::markLegacyVersionGone(const RemoteRef remote, const std::string& key,
                                             const std::optional<std::string>& versionId) {
     Transactions::exec("LayoutMigration::markLegacyVersionGone", [&](pqxx::work& txn) {
-        txn.exec("UPDATE upstream_object_version SET gone_at = now() WHERE vault_id = $1 AND object_key = $2 "
+        txn.exec("UPDATE upstream_object_version SET gone_at = now() WHERE remote_id = $1 AND object_key = $2 "
                  "AND ($3::TEXT IS NULL OR version_id = $3) AND gone_at IS NULL",
-                 pqxx::params{vaultId, key, versionId});
+                 pqxx::params{remote.id, key, versionId});
     });
 }
 

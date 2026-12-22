@@ -69,6 +69,7 @@ S3Vault::S3Vault(const std::string& name, const unsigned int apiKeyID, std::stri
 
 S3Vault::S3Vault(pqxx::row_ref row)
     : Vault(row),
+      remote_id(row["remote_id"].as<std::optional<uint32_t>>().value_or(0)),
       api_key_id(row["api_key_id"].as<std::optional<unsigned int>>().value_or(0)),
       bucket(row["bucket"].as<std::optional<std::string>>().value_or("")),
       storage_tier_id(row["storage_tier_id"].as<std::optional<std::string>>()),

@@ -54,7 +54,7 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
     ProbeAnswer answer{.vault_id = vaultId, .vault_name = vault->name,
                        .layout = std::string(vault::model::to_string(s3->storage_layout)), .previous = {},
                        .previously_changed = false, .probe = {}, .manifest_publishable = false};
-    const auto before = db::query::vault::BucketCapability::get(vaultId);
+    const auto before = db::query::vault::BucketCapability::get(s3->remote());
     answer.previous = before.capability;
     answer.previously_changed = before.changed_at.has_value();
 
@@ -65,7 +65,7 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
         const auto engine = manager ? std::dynamic_pointer_cast<storage::CloudEngine>(manager->getEngine(vaultId))
                                     : nullptr;
         if (engine && engine->s3Controller()) {
-            answer.probe = storage::bucket_capability::probeAndRecord(vaultId, *engine->s3Controller());
+            answer.probe = storage::bucket_capability::probeAndRecord(s3->remote(), *engine->s3Controller());
         } else if (auto probed = storage::bucket_capability::probeVault(vaultId)) {
             answer.probe = std::move(*probed);
         } else {

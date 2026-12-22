@@ -7,8 +7,8 @@ namespace vh::db::query::upstream {
 std::vector<VaultBinding> Binding::forBucketName(const std::string& bucket) {
     return Transactions::exec("upstream::Binding::forBucketName", [&](pqxx::work& txn) {
         const auto res = txn.exec(
-            "SELECT v.id, v.name, v.deleted_at IS NOT NULL AS deleted, s3.api_key_id "
-            "FROM s3 JOIN vault v ON v.id = s3.vault_id WHERE s3.bucket = $1 AND s3.api_key_id IS NOT NULL "
+            "SELECT v.id, v.name, v.deleted_at IS NOT NULL AS deleted, r.api_key_id "
+            "FROM vault_remote r JOIN vault v ON v.id = r.vault_id WHERE r.bucket = $1 "
             "ORDER BY v.id",
             pqxx::params{bucket});
         std::vector<VaultBinding> out;

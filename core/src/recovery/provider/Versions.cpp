@@ -91,10 +91,11 @@ bool isInternalKey(const std::string& objectKey) {
     return key.starts_with(".vaulthalla/") || sync::model::remote_manifest::isVaulthallaManifestKey(key);
 }
 
-db::query::recovery::ObjectVersionRow observedRow(const uint32_t vaultId, const storage::s3::ObjectVersionInfo& v,
+db::query::recovery::ObjectVersionRow observedRow(const db::query::RemoteRef remote, const storage::s3::ObjectVersionInfo& v,
                                                   const std::optional<std::time_t> supersededAt) {
     db::query::recovery::ObjectVersionRow row;
-    row.vault_id = vaultId;
+    row.vault_id = remote.vault_id;
+    row.remote_id = remote.id;
     row.object_key = v.key;
     row.version_id = v.version_id;
     row.is_delete_marker = v.delete_marker;
@@ -171,7 +172,7 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
                     }
                     if (v.delete_marker) ++out.delete_markers;
                     else ++out.versions;
-                    rows.push_back(observedRow(vaultId, v, superseded));
+                    rows.push_back(observedRow(engine->remote(), v, superseded));
                 }
                 db::query::recovery::ObjectVersion::upsertMany(rows, std::chrono::system_clock::now());
                 if (!page.truncated) {
@@ -190,7 +191,7 @@ RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const
     }
     if (price) price->commit();
 
-    if (out.complete) out.marked_gone = db::query::recovery::ObjectVersion::markGoneUnder(vaultId, prefix, listingStartedAt);
+    if (out.complete) out.marked_gone = db::query::recovery::ObjectVersion::markGoneUnder(engine->remote(), prefix, listingStartedAt);
     log::Registry::cloud()->debug("[Recovery] Vault {}: listed provider versions under '{}': {} version(s), {} delete "
                                   "marker(s), {} request(s), {} gone{}", vaultId, prefix, out.versions,
                                   out.delete_markers, out.requests, out.marked_gone,

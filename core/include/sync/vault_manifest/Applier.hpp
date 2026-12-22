@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <vl/vaultfmt/manifest/Reconcile.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
 
@@ -79,12 +81,12 @@ struct ApplyReport {
     std::vector<std::string> notes;
 };
 
-[[nodiscard]] ApplyReport apply(uint32_t vaultId, const vl::vaultfmt::manifest::Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
+[[nodiscard]] ApplyReport apply(db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
                                 const vl::vaultfmt::manifest::Loaded& head, const std::string& selfNode,
                                 const ApplyOptions& options = {});
 
 // Entries deferred while their file was open whose file is closed now: applied when the local copy is the one the
 // deferral saw, handed to the planner as a two-sided change when the close sealed new bytes. How many were finished.
-std::size_t finishDeferred(uint32_t vaultId, const ApplyOptions& options = {});
+std::size_t finishDeferred(db::query::RemoteRef remote, const ApplyOptions& options = {});
 
 }

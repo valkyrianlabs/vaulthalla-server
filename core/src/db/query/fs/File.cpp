@@ -369,7 +369,8 @@ void File::setEncryptionIVAndVersion(const FilePtr& f) {
 }
 
 bool File::compareAndSetEncryptionIVAndVersion(const F& f, const std::string& expectedIv, const unsigned int expectedVersion,
-                                               const std::optional<std::string>& contentHash, const bool published) {
+                                               const std::optional<std::string>& contentHash,
+                                               const std::optional<RemoteRef>& published) {
     if (!f.vault_id) throw std::invalid_argument("File::compareAndSetEncryptionIVAndVersion: file has no vault");
     return Transactions::exec("File::compareAndSetEncryptionIVAndVersion", [&](pqxx::work& txn) {
         pqxx::params p{*f.vault_id, to_utf8_string(f.path.u8string()), f.encryption_iv, f.encrypted_with_key_version,
@@ -389,14 +390,15 @@ bool File::compareAndSetEncryptionIVAndVersion(const F& f, const std::string& ex
         const auto fileId = before[0][0].as<uint32_t>();
         const auto oldHash = before[0][1].as<std::string>();
         if (oldHash == *contentHash) return moved;
-        // The sync baseline agreed on the old generation, so it agrees on its re-seal.
+        // Every bucket's sync baseline that agreed on the old generation agrees on its re-seal.
         txn.exec("UPDATE sync_file_baseline SET content_hash = $2 WHERE file_id = $1 AND content_hash = $3",
                  pqxx::params{fileId, *contentHash, oldHash});
         if (published) {
             txn.exec("UPDATE sync_file_baseline SET remote_content_hash = $2 WHERE file_id = $1 AND "
-                     "remote_content_hash = $3", pqxx::params{fileId, *contentHash, oldHash});
-            txn.exec("UPDATE remote_object_index SET content_hash = $2 WHERE vault_id = $1 AND content_hash = $3 AND "
-                     "encryption_iv = $4", pqxx::params{*f.vault_id, *contentHash, oldHash, expectedIv});
+                     "remote_content_hash = $3 AND remote_id = $4",
+                     pqxx::params{fileId, *contentHash, oldHash, published->id});
+            txn.exec("UPDATE remote_object_index SET content_hash = $2 WHERE remote_id = $1 AND content_hash = $3 AND "
+                     "encryption_iv = $4", pqxx::params{published->id, *contentHash, oldHash, expectedIv});
         }
         return moved;
     });

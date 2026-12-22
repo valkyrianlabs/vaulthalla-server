@@ -443,7 +443,7 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
 
     const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
     const auto policy = cloud->remote_policy();
-    const auto priorIndexedObjects = db::query::sync::RemoteObjectIndex::countForVault(engine->vault->id);
+    const auto priorIndexedObjects = db::query::sync::RemoteObjectIndex::count(cloud->remote());
     const auto estimatedListRequests = priorIndexedObjects > 0 ? ((priorIndexedObjects + 999) / 1000) : uint64_t{0};
 
     if (!policy->s3_request_budget.max_list_requests &&
@@ -468,7 +468,7 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
         std::vector<std::shared_ptr<vh::fs::model::File>> files;
         files.reserve(remoteMap.size());
         for (const auto& [_, file] : remoteMap) files.push_back(file);
-        db::query::sync::RemoteObjectIndex::replaceFromListObjects(engine->vault->id, files);
+        db::query::sync::RemoteObjectIndex::replaceFromListObjects(cloud->remote(), files);
         cloud->publishRemoteIndexManifestWithRetry();
         // A full listing: the event subscription's new baseline (older events are superseded by it).
         try {
@@ -539,7 +539,7 @@ static CommandResult handle_vault_sync_inventory(const CommandCall& call) {
             hasFlag(call, std::vector<std::string>{"has-header", "header"}),
             skippedRows);
 
-        db::query::sync::RemoteObjectIndex::replace(engine->vault->id, files, "inventory");
+        db::query::sync::RemoteObjectIndex::replace(cloud->remote(), files, "inventory");
 
         const ScopedS3RequestBudget s3Budget(cloud, policy->s3_request_budget);
         cloud->publishRemoteIndexManifestWithRetry();
@@ -614,8 +614,8 @@ static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engin
     if (!s3 || s3->storage_layout != vh::vault::model::StorageLayout::OpaqueV1) return {};
     const auto st = engine->vault->uid
                         ? vh::ops::cloud_storage::describeReplicas(vl::keykit::toBase32(*engine->vault->uid),
-                                                                   db::query::sync::ManifestApply::status(engine->vault->id))
-                        : db::query::sync::ManifestApply::status(engine->vault->id);
+                                                                   db::query::sync::ManifestApply::status(s3->remote()))
+                        : db::query::sync::ManifestApply::status(s3->remote());
     const auto num = [](const nlohmann::json& v) { return v.is_null() ? std::string("none") : std::to_string(v.get<uint64_t>()); };
     std::ostringstream out;
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
@@ -690,7 +690,7 @@ static CommandResult handle_vault_sync_info(const CommandCall& call) {
 
     if (engine->vault->type == VaultType::S3) {
         const auto rsync = std::static_pointer_cast<RemotePolicy>(policy);
-        const auto summary = db::query::sync::RemoteObjectIndex::summaryForVault(engine->vault->id);
+        const auto summary = db::query::sync::RemoteObjectIndex::summary(std::static_pointer_cast<CloudEngine>(engine)->remote());
         return ok(to_string(rsync) + remoteIndexSummaryString(summary, rsync->max_remote_index_age) +
                   manifestStatusString(engine));
     }
@@ -738,7 +738,7 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
         const bool manifestRefreshed = refreshIndex
             ? cloud->refreshRemoteIndexFromManifestIfChanged()
             : false;
-        const auto summary = db::query::sync::RemoteObjectIndex::summaryForVault(engine->vault->id);
+        const auto summary = db::query::sync::RemoteObjectIndex::summary(cloud->remote());
 
         if (!hasUsableLocalRemoteIndex(summary))
             return invalid("vault sync dry-run: no remote index is available; run reconcile, inventory import, event ingestion, or dry-run --refresh-index.");
@@ -751,7 +751,7 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
         ctx->event->vault_id = engine->vault->id;
         ctx->localFiles = db::query::fs::File::listFilesInDir(engine->vault->id);
         ctx->localMap = vh::fs::model::groupEntriesByPath(ctx->localFiles);
-        ctx->s3Files = db::query::sync::RemoteObjectIndex::listFilesForVault(engine->vault->id);
+        ctx->s3Files = db::query::sync::RemoteObjectIndex::listFiles(cloud->remote());
         ctx->s3Map = vh::fs::model::groupEntriesByPath(ctx->s3Files);
 
         S3CostEstimate planningNotes;

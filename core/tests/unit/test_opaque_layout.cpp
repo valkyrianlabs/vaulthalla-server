@@ -11,6 +11,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include <vl/keykit/kev1.hpp>
 #include <vl/keykit/seed.hpp>
@@ -446,7 +447,7 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
 
     // provider restore: an earlier version of the moved file, onto its own object.
     const auto moved = row(v, "/Archive Quarterly/Renamed Quarterly.pdf");
-    const auto history = db::query::recovery::ObjectVersion::listForKey(v.id(), keys::contentKey(*moved->object_uid),
+    const auto history = db::query::recovery::ObjectVersion::listForKey(remoteOf(v.id()), keys::contentKey(*moved->object_uid),
                                                                         false, 100);
     ASSERT_GE(history.size(), 4u) << "v1, v2 (replayed), v3, v4 and the rotation";
     const auto older = std::ranges::find_if(history, [](const auto& r) { return !r.is_latest && !r.is_delete_marker; });
@@ -721,7 +722,7 @@ TEST_F(OpaqueLayoutTest, OpaqueForeignObjectsAndOrphans) {
     (void)v.bucket->seed(keys::contentKey(orphanUid),
                          content::sealBuffer(bytes("orphan"), *current.key, current.version,
                                              v.engine->encryptionManager->vaultUid(), orphanUid).bytes);
-    db::query::sync::RemoteObjectIndex::replaceFromListObjects(v.id(), {});   // the next pass lists the bucket
+    db::query::sync::RemoteObjectIndex::replaceFromListObjects(remoteOf(v.id()), {});   // the next pass lists the bucket
     v.bucket->clearRequests();
     const auto p = pass(v);
     EXPECT_EQ(p.tally.foreign_ignored, 1u);
@@ -755,7 +756,7 @@ TEST_F(OpaqueLayoutTest, OpaqueManifestNamesTheObjectsItsFilesAreStoredIn) {
     const auto f = row(v, "/doc.txt");
     const auto object = v.bucket->current(keys::contentKey(*f->object_uid));
     ASSERT_TRUE(object);
-    const auto content = db::query::sync::Manifest::collect(v.id());
+    const auto content = db::query::sync::Manifest::collect(remoteOf(v.id()));
     const auto entry = std::ranges::find_if(content.entries, [&](const auto& e) {
         return e.uid == vl::keykit::toBase32(*f->object_uid);
     });

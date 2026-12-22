@@ -13,6 +13,7 @@
 #include "../helpers/bytes.hpp"
 #include "../helpers/db_suite.hpp"
 #include "../helpers/versioned_bucket.hpp"
+#include "../helpers/remote_of.hpp"
 
 #include <vl/keykit/kev1.hpp>
 #include <vl/keykit/kit.hpp>
@@ -346,7 +347,7 @@ protected:
     static void likeBackblaze(const Origin& o) {
         o.bucket->backblaze();
         o.bucket->md5Etags = true;
-        db::query::vault::BucketCapability::record(o.id, storage::s3::probeBucket(*o.bucket));
+        db::query::vault::BucketCapability::record(remoteOf(o.id), storage::s3::probeBucket(*o.bucket));
         useBucket(o.bucket, vl::vaultfmt::manifest::WriteCapability::VersionLog);
         storage::bucket_capability::setControllerFactoryForTesting(
             [b = o.bucket](unsigned int, const std::string&) -> std::shared_ptr<storage::s3::Controller> { return b; });
@@ -540,8 +541,8 @@ TEST_F(VaultRecoverDb, RestoresTheVaultOnANodeThatNeverHeldItFromTheKit) {
     });
     o.engine->publishRemoteIndexManifest();
     const auto kit = kitOf(o);
-    const auto expected = db::query::sync::Manifest::collect(o.id);
-    const auto epochBefore = db::query::sync::Manifest::state(o.id).epoch;
+    const auto expected = db::query::sync::Manifest::collect(remoteOf(o.id));
+    const auto epochBefore = db::query::sync::Manifest::state(remoteOf(o.id)).epoch;
     ASSERT_TRUE(epochBefore);
     const auto keysBefore = keys::status(superUser, o.id).front();
     becomeAnotherNode(o.id);
@@ -581,7 +582,7 @@ TEST_F(VaultRecoverDb, RestoresTheVaultOnANodeThatNeverHeldItFromTheKit) {
             ADD_FAILURE() << "a content object was fetched during the restore: " << req.key;
 
     // The tree, trash, provider versions and tombstones are what node A's manifest said.
-    const auto restored = db::query::sync::Manifest::collect(*r.vault_id);
+    const auto restored = db::query::sync::Manifest::collect(remoteOf(*r.vault_id));
     EXPECT_EQ(shape(restored), shape(expected));
     EXPECT_EQ(restored.vault->name, expected.vault->name);
     EXPECT_EQ(restored.vault->created_at, std::optional<std::string>("2025-03-04T05:06:07Z")) << "the vault's creation";
@@ -621,7 +622,7 @@ TEST_F(VaultRecoverDb, RestoresTheVaultOnANodeThatNeverHeldItFromTheKit) {
 
     // A second restore of the same bucket on a third node, with the customer's original kit (pinning node A only):
     // A's versions are proven through their recorded origin; the version the second node minted is not.
-    const auto epochB = db::query::sync::Manifest::state(b.id).epoch;
+    const auto epochB = db::query::sync::Manifest::state(remoteOf(b.id)).epoch;
     becomeAnotherNode(b.id);
     ops::vault_recover::Request dry;
     dry.dry_run = true;
@@ -656,7 +657,7 @@ TEST_F(VaultRecoverDb, ARestoreKeepsEachSnapshotsUid) {
                  pqxx::params{o.id, fileId, snap, blob});
     });
     o.engine->publishRemoteIndexManifest();
-    const auto before = db::query::sync::Manifest::collect(o.id);
+    const auto before = db::query::sync::Manifest::collect(remoteOf(o.id));
     ASSERT_EQ(before.snapshots.size(), 1u);
     const auto snapshotUid = before.snapshots[0].uid;
     ASSERT_FALSE(snapshotUid.empty());
@@ -664,7 +665,7 @@ TEST_F(VaultRecoverDb, ARestoreKeepsEachSnapshotsUid) {
     becomeAnotherNode(o.id);
     const auto r = recover(o, &kit, nullptr);
     ASSERT_TRUE(r.written) << r.report.dump(2);
-    const auto restored = db::query::sync::Manifest::collect(*r.vault_id);
+    const auto restored = db::query::sync::Manifest::collect(remoteOf(*r.vault_id));
     ASSERT_EQ(restored.snapshots.size(), 1u);
     EXPECT_EQ(restored.snapshots[0].uid, snapshotUid);
     EXPECT_EQ(restored.snapshots[0].name, "before restore");
@@ -675,13 +676,13 @@ TEST_F(VaultRecoverDb, OnABackblazeLikeBucketTheRestoreTakesTheCanonicalHeadAndP
     // reads the canonical head by rule C1 although a losing sibling and a delete marker sit above it, and its first
     // publish (in version_log mode, after the restore's probe) chains on it and takes the vault over.
     auto o = populated(Versioning::Enabled, /*backblaze=*/true);
-    ASSERT_EQ(db::query::vault::BucketCapability::get(o.id).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
-    const auto state = db::query::sync::Manifest::state(o.id);
+    ASSERT_EQ(db::query::vault::BucketCapability::get(remoteOf(o.id)).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
+    const auto state = db::query::sync::Manifest::state(remoteOf(o.id));
     ASSERT_TRUE(state.epoch);
     ASSERT_TRUE(state.root_version_id) << "the origin published its roots as versions";
     EXPECT_EQ(o.bucket->current(std::string(mf::kRootKey))->version_id, *state.root_version_id);
     const auto kit = kitOf(o);
-    const auto expected = db::query::sync::Manifest::collect(o.id);
+    const auto expected = db::query::sync::Manifest::collect(remoteOf(o.id));
 
     // A crashed writer's sibling of the head (same epoch and prev, later in the provider's order) and a marker.
     const auto lookup = [&](const uint32_t v) { return o.engine->encryptionManager->historicalKeySnapshot(v); };
@@ -698,15 +699,15 @@ TEST_F(VaultRecoverDb, OnABackblazeLikeBucketTheRestoreTakesTheCanonicalHeadAndP
     ASSERT_TRUE(r.vault_id);
     EXPECT_EQ(r.mode, "canonical");
     EXPECT_EQ(r.report.at("epoch"), *state.epoch) << "the canonical head, not the sibling above it";
-    const auto restored = db::query::sync::Manifest::collect(*r.vault_id);
+    const auto restored = db::query::sync::Manifest::collect(remoteOf(*r.vault_id));
     EXPECT_EQ(shape(restored), shape(expected));
     EXPECT_EQ(restored.vault->name, expected.vault->name);
-    EXPECT_EQ(db::query::vault::BucketCapability::get(*r.vault_id).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
+    EXPECT_EQ(db::query::vault::BucketCapability::get(remoteOf(*r.vault_id)).capability, vl::vaultfmt::manifest::WriteCapability::VersionLog);
 
     // The first publish settles on the head, as this node alone (a restore takes the vault over).
     ASSERT_TRUE(r.published_epoch) << r.note.value_or("");
     EXPECT_EQ(*r.published_epoch, *state.epoch + 1);
-    const auto after = db::query::sync::Manifest::state(*r.vault_id);
+    const auto after = db::query::sync::Manifest::state(remoteOf(*r.vault_id));
     ASSERT_TRUE(after.root_version_id);
     EXPECT_EQ(after.own_epoch, after.epoch);
     const auto current = o.bucket->current(std::string(mf::kRootKey));
@@ -736,10 +737,10 @@ TEST_F(VaultRecoverDb, OnABackblazeLikeBucketTheRestoreTakesTheCanonicalHeadAndP
     enroll(b);
     pass(b.engine);
     EXPECT_EQ(keys::status(superUser, b.id).front().version, versionBefore + 1);
-    const auto last = db::query::sync::Manifest::state(b.id);
+    const auto last = db::query::sync::Manifest::state(remoteOf(b.id));
     EXPECT_GT(*last.epoch, *after.epoch);
     EXPECT_EQ(o.bucket->current(std::string(mf::kRootKey))->version_id, *last.root_version_id);
-    const auto final = db::query::sync::Manifest::collect(b.id);
+    const auto final = db::query::sync::Manifest::collect(remoteOf(b.id));
     ASSERT_TRUE(final.recovery_policy);
     EXPECT_EQ(final.recovery_policy->grants.size(), 2u) << "the restored recipient and the new one";
     for (const auto& [path, content] : b.files) EXPECT_EQ(readFile(engine, path), content) << path;
@@ -792,7 +793,7 @@ TEST_F(VaultRecoverDb, AJoinIsARestoreThatAddsThisNodeToTheWritersAndKeepsTheOth
     const auto r = ops::vault_replicas::join(superUser, req, keys::Channel::Cli);
     ASSERT_TRUE(r.written) << r.report.dump(2);
     ASSERT_TRUE(r.vault_id);
-    const auto state = db::query::sync::Manifest::state(*r.vault_id);
+    const auto state = db::query::sync::Manifest::state(remoteOf(*r.vault_id));
     EXPECT_EQ(state.writers, (std::vector<std::string>{nodeA, nodeB})) << "the other writer kept, this one added";
     EXPECT_FALSE(state.writers_change) << "the join's root is recorded";
     EXPECT_EQ(r.published_epoch, state.epoch);
@@ -1382,7 +1383,7 @@ TEST_F(VaultRecoverFromCloud, AJoinAsksForIntentJoinAndKeepsTheOtherWriter) {
     const auto r = ops::vault_replicas::join(superUser, req, keys::Channel::Cli);
     ops::cloud_restore::complete(superUser, started.restore_id);
     ASSERT_TRUE(r.written) << r.report.dump(2);
-    const auto writers = db::query::sync::Manifest::state(*r.vault_id).writers;
+    const auto writers = db::query::sync::Manifest::state(remoteOf(*r.vault_id)).writers;
     EXPECT_EQ(writers, (std::vector<std::string>{nodeA, db::query::device::Devices::nodeId()}));
     cfg.sync.replicas.experimental = false;
     config::Registry::set(cfg);

@@ -4,6 +4,7 @@
 // indexes it, restores a chosen generation without a second upload and keeps no local duplicate. DB-backed.
 
 #include "../helpers/recovery_provider_harness.hpp"
+#include "../helpers/remote_of.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "vault/Content.hpp"
 
@@ -132,7 +133,7 @@ TEST_F(RecoverySmartCacheTest, HistoryStaysUpstreamAndARestoreIsOneCopyWithNoSec
     }
 
     // 9. Cost inputs see the extra historical objects: every superseded version and its bytes.
-    const auto summary = db::query::recovery::ObjectVersion::noncurrentSummary(f.vault->id);
+    const auto summary = db::query::recovery::ObjectVersion::noncurrentSummary(remoteOf(f.vault->id));
     EXPECT_EQ(summary.versions, contents.size());
     const uint64_t expectedBytes = std::accumulate(contents.begin(), contents.end(), uint64_t{0},
                                                    [](const uint64_t acc, const std::string& c) { return acc + vh::vault::content::newSealedSize(c.size()); });
@@ -176,7 +177,7 @@ TEST_F(RecoverySmartCacheTest, AVaultsFirstPassPublishesTheIndexManifestOnce) {
     // next pass must not reload it).
     EXPECT_EQ(manifestKeys(*f.bucket, f.vault->id),
               (std::vector<std::string>{"/already/there.txt", "/first/report.txt"}));
-    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getManifestETag(f.vault->id, manifest::INDEX_V1_KEY),
+    EXPECT_EQ(db::query::sync::RemoteObjectIndex::getManifestETag(remoteOf(f.vault->id), manifest::INDEX_V1_KEY),
               std::optional<std::string>(f.bucket->current(manifest::INDEX_V1_KEY)->etag));
 
     // Nothing changed: the next pass reads the manifest's HEAD and publishes nothing.
@@ -242,8 +243,8 @@ TEST_F(RecoverySmartCacheTest, AManifestWrittenAfterTheListNeverReplacesTheListe
     f.engine->applyRemoteIndexMutation(cloud->planPass());
     cloud->clearBins();
     EXPECT_EQ(manifestKeys(*f.bucket, f.vault->id), (std::vector<std::string>{"/live/a.txt"}));
-    EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "/ghost/deleted.txt"));
-    EXPECT_TRUE(db::query::sync::RemoteObjectIndex::getFile(f.vault->id, "/live/a.txt"));
+    EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/ghost/deleted.txt"));
+    EXPECT_TRUE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(f.vault->id), "/live/a.txt"));
     EXPECT_EQ(manifestVersions(f), 2u) << "the stale one + ours";
 }
 
