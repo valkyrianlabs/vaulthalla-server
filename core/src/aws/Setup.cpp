@@ -61,6 +61,12 @@ std::string useCommand(const Input& in) {
     return "vh api-key create " + shellWord(*in.key_name) + " --provider aws";
 }
 
+// A failed stack keeps its name in AWS, so a corrected setup gets another; the same setup again finds the stack it made.
+std::string stackName(const Input& in) {
+    const auto setup = in.bucket.value_or("") + (in.create_bucket ? "\nnew" : "");
+    return resourceName(in.subject) + "-" + storage::s3::sigv4::sha256Hex(setup).substr(0, 6);
+}
+
 // The certificate without its PEM markers and line breaks, which a console link can't carry.
 std::string certificateBody(const std::string& pem) {
     static const std::regex markers("-----(BEGIN|END) CERTIFICATE-----|\\s");
@@ -213,7 +219,7 @@ std::string stackTemplate() {
     out["Rules"]["BucketIsNamed"] = {
         {"RuleCondition", equals("Purpose", "S3")},
         {"Assertions", json::array({json{{"Assert", {{"Fn::Not", json::array({equals("Bucket", "")})}}},
-                                         {"AssertDescription", "Name the S3 bucket Vaulthalla may use."}}})}};
+                                         {"AssertDescription", "Name the S3 bucket Vaulthalla may use"}}})}};
     out["Conditions"] = {
         {"Email", equals("Purpose", "SES")},
         {"NewBucket", {{"Fn::And", json::array({equals("Purpose", "S3"), equals("CreateBucket", "yes")})}}}};
@@ -222,7 +228,7 @@ std::string stackTemplate() {
     resources["VaultBucket"] = {
         {"Type", "AWS::S3::Bucket"},
         {"Condition", "NewBucket"},
-        {"DeletionPolicy", "Retain"},
+        {"DeletionPolicy", "RetainExceptOnCreate"},   // kept, unless the stack that made it failed: a retry needs the name
         {"UpdateReplacePolicy", "Retain"},
         {"Properties",
          {{"BucketName", ref("Bucket")},
@@ -274,7 +280,7 @@ std::string consoleUrl(const Input& in) {
     const auto encoded = [](const std::string& value) { return storage::s3::sigv4::uriEncode(value, true); };
     std::string out = fmt::format("https://{0}.console.aws.amazon.com/cloudformation/home?region={0}#/stacks/create/review"
                                   "?templateURL={1}&stackName={2}",
-                                  in.region, encoded(kTemplateUrl), resourceName(in.subject));
+                                  in.region, encoded(kTemplateUrl), stackName(in));
     const auto parameter = [&](const char* name, const std::string& value) {
         out += fmt::format("&param_{}={}", name, encoded(value));
     };

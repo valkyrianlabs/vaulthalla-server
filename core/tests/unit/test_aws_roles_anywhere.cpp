@@ -536,7 +536,7 @@ TEST(AwsSetup, TheConsoleLinkFillsInWhatTheTemplateAsksFor) {
     const auto has = [&](const std::string& part) { return url.find(part) != std::string::npos; };
     EXPECT_TRUE(url.starts_with("https://us-east-2.console.aws.amazon.com/cloudformation/home?region=us-east-2"
                                 "#/stacks/create/review?templateURL=https%3A%2F%2F")) << url;
-    EXPECT_TRUE(has("&stackName=" + in.subject.substr(0, 23) + "&")) << url;
+    EXPECT_TRUE(has("&stackName=" + in.subject.substr(0, 23) + "-")) << url;
     EXPECT_TRUE(has("&param_Purpose=S3&param_Bucket=vhs&param_Subject=" + in.subject)) << url;
     EXPECT_TRUE(url.ends_with("&param_Certificate=A%2B%2FABB%3D%3D")) << "one line, percent-encoded: " << url;
     EXPECT_FALSE(has("tapes")) << "the key's name stays here";
@@ -557,6 +557,12 @@ TEST(AwsSetup, TheConsoleLinkFillsInWhatTheTemplateAsksFor) {
     auto made = in;
     made.create_bucket = true;
     EXPECT_NE(aws::setup::consoleUrl(made).find("&param_CreateBucket=yes"), std::string::npos);
+    const auto stackOf = [](const std::string& link) {
+        const auto at = link.find("&stackName=");
+        return link.substr(at, link.find('&', at + 1) - at);
+    };
+    EXPECT_EQ(stackOf(url), stackOf(aws::setup::consoleUrl(in)));
+    EXPECT_NE(stackOf(url), stackOf(aws::setup::consoleUrl(made))) << "AWS refuses the name of a stack that failed";
     EXPECT_NE(aws::setup::commands(made).find("aws s3api create-bucket --region us-east-2 --bucket vhs"), std::string::npos);
     made.bucket.reset();
     EXPECT_THROW((void)aws::setup::consoleUrl(made), std::invalid_argument);
@@ -596,7 +602,7 @@ TEST(AwsSetup, TheTemplateGrantsWhatTheCommandsGrant) {
     EXPECT_EQ(s3.at("Statement").at(2).at("Resource").at("Fn::Sub"), "arn:${AWS::Partition}:s3:::${Bucket}/*");
     EXPECT_EQ(choice.at(1).at(0).at("PolicyDocument"), nlohmann::json::parse(aws::setup::sesPolicy()));
 
-    EXPECT_EQ(resources.at("VaultBucket").at("DeletionPolicy"), "Retain") << "no stack deletes a vault's bucket";
+    EXPECT_EQ(resources.at("VaultBucket").at("DeletionPolicy"), "RetainExceptOnCreate") << "no stack deletes a vault's bucket";
     EXPECT_EQ(resources.at("VaultBucket").at("Condition"), "NewBucket");
 
     // The published copy is these bytes: publish the template again, then update kTemplateUrl and kTemplateSha256.
