@@ -44,14 +44,21 @@ std::shared_ptr<CommandUsage> providerSesSet(const std::weak_ptr<CommandUsage>& 
     const auto cmd = baseUsage(parent);
     cmd->aliases = {"set"};
     cmd->effect = CommandEffect::Write;
-    cmd->description = "Set encrypted SES credentials using hidden prompts.";
+    cmd->description = "Set how SES email signs in to AWS: IAM Roles Anywhere (recommended; vh aws setup --email prints the "
+                       "AWS side) or an encrypted access key. Asks for what the options leave out; access keys are only "
+                       "ever read from hidden prompts.";
+    cmd->optional = aku::rolesAnywhereOptions();
+    cmd->optional.push_back(Optional::Same("region", "AWS region SES sends from"));
     cmd->optional_flags = {
+        aku::managedCertificatesFlag(),
         Flag::Alias("access", "Prompt only for the SES access key ID", "access"),
         Flag::Alias("secret", "Prompt only for the SES secret access key", "secret"),
         Flag::Alias("yes", "Replace already stored credentials without asking", "yes")
     };
     cmd->examples = {
-        {"vh email provider ses set", "Prompt for and store both SES credential values."},
+        {"vh email provider ses set --trust-anchor <arn> --profile <arn> --role <arn> --region us-east-1",
+         "Sign in with IAM Roles Anywhere, with the ARNs from vh aws setup --email."},
+        {"vh email provider ses set", "Ask which way SES signs in, then for its values."},
         {"vh email provider ses set --access", "Prompt for and store only the SES access key ID."},
         {"vh email provider ses set --secret", "Prompt for and store only the SES secret access key."}
     };
@@ -65,7 +72,7 @@ std::shared_ptr<CommandUsage> providerSes(const std::weak_ptr<CommandUsage>& par
     const auto setCmd = providerSesSet(cmd->weak_from_this());
     cmd->subcommands = {setCmd};
     cmd->examples = {
-        {"vh email provider ses set", "Prompt for and store SES credentials."}
+        {"vh email provider ses set", "Set how SES email signs in to AWS."}
     };
     return cmd;
 }

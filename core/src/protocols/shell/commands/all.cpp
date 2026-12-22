@@ -8,6 +8,7 @@ void vh::protocols::shell::commands::registerAllCommands(const std::shared_ptr<R
     vault::registerCommands(r);
     rbac::registerCommands(r);
     registerAPIKeyCommands(r);
+    registerAwsCommands(r);
     registerSystemCommands(r);
     registerUserCommands(r);
     registerGroupCommands(r);

@@ -46,7 +46,7 @@ public:
 };
 
 // The bytes are not available locally and policy forbids fetching them (remote policy "off", or the remote
-// request/price budget refused the fetch).
+// request/price budget refused the fetch, or the provider gives this server no credentials: aws::SessionError).
 class ContentUnavailable : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;

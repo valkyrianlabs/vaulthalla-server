@@ -8,7 +8,13 @@ namespace vh::protocols::shell {
 
 struct CommandCall;
 
-namespace aku { [[nodiscard]] std::string usage_cloud_provider(); }
+namespace aku {
+[[nodiscard]] std::string usage_cloud_provider();
+// --trust-anchor, --profile, --role, --duration, --certificate, --private-key, --chain, --managed: how an API key or SES
+// email signs in with IAM Roles Anywhere (read by protocols/shell/util/rolesAnywhere.hpp).
+[[nodiscard]] std::vector<Optional> rolesAnywhereOptions();
+[[nodiscard]] Flag managedCertificatesFlag();
+}
 
 namespace vault { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace user { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
@@ -19,6 +25,7 @@ namespace pricing { std::shared_ptr<CommandBook> get(const std::weak_ptr<Command
 namespace sync_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace resolve_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace s3gateway { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
+namespace aws_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace aku { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace role { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace permissions { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }

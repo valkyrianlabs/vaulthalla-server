@@ -165,7 +165,9 @@ TEST(McpCatalog, ExclusionListIsExactlyTheAgreedOne) {
                                             "secrets update",
                                             "secrets master rotate", "secrets master finalize",
                                             "secrets master rollback", "secrets jwt rotate",
-                                            "secrets device-identity rotate", "secrets reseal", "setup",
+                                            "secrets device-identity rotate", "secrets reseal",
+                                            "aws authority rotate", "aws authority confirm", "aws authority cancel",
+                                            "aws authority remove", "setup",
                                             "setup set-super-admin-password", "teardown", "fs get", "fs put",
                                             "vault opaque dump", "mcp", "skill", "device pair", "device approve", "device deny",
                                             "device scope", "device remote enable", "device remote disable", "cloud link",
@@ -198,7 +200,8 @@ TEST(McpCatalog, ExcludedCommandsAreNeitherListedNorRunnable) {
                           "cloud storage billing", "cloud storage confirm-ended",
                           "connector status", "connector enable", "connector disable", "connector set",
                           "connector list", "connector revoke", "connector revoke-all", "connector client list",
-                          "connector client add", "connector client remove"})
+                          "connector client add", "connector client remove", "aws authority rotate",
+                          "aws authority confirm", "aws authority cancel", "aws authority remove"})
         EXPECT_TRUE(excluded.contains(c)) << c;
 
     // No typed tool binds one, and nothing in a tool definition offers it.

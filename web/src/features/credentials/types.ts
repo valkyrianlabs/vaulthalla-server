@@ -1,10 +1,14 @@
 // Upstream S3/R2 provider credentials ("API keys" in core: storage.apiKey.*). The daemon never returns the secret.
 
+import { toAuthMode, toRolesAnywhere, type AuthMode, type RolesAnywhere } from '@/features/aws/rolesAnywhere'
+
 export interface ProviderCredential {
   api_key_id: number
   user_id: number | null
   name: string
   provider: string
+  auth: AuthMode
+  roles_anywhere: RolesAnywhere | null
   access_key: string
   region: string
   endpoint: string
@@ -58,6 +62,8 @@ export const toCredential = (input: unknown): ProviderCredential => {
     user_id: typeof data.user_id === 'number' ? data.user_id : null,
     name: text(data.name),
     provider: text(data.provider),
+    auth: toAuthMode(data.auth),
+    roles_anywhere: toRolesAnywhere(data.roles_anywhere),
     access_key: text(data.access_key),
     region: text(data.region),
     endpoint: text(data.endpoint),

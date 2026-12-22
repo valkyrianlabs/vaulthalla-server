@@ -32,6 +32,7 @@ constexpr auto kCostAlerts = "/cost#budget-alerts";
 constexpr auto kOverrides = "/cost#overrides";
 constexpr auto kPricingSettings = "/settings#pricing";
 constexpr auto kMirrors = "/linked-servers/mirrors#opaque-copies";
+constexpr auto kApiKeys = "/credentials";
 
 std::vector<FindingClass> build() {
     // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. A warning that
@@ -70,6 +71,14 @@ std::vector<FindingClass> build() {
         // swept or a new copy of the vault is linked with that server.
         cls("system.storage.opaque_copy_removed", "system.storage", "An opaque copy was removed by its host", "error",
             true, {open("Open mirrored vaults", kMirrors)}),
+        // IAM Roles Anywhere (.claude/context/aws-roles-anywhere.md): AWS refuses the temporary credentials of an API key
+        // or SES email (a warning while the last session still works), and certificates about to run out.
+        cls("system.storage.aws_credentials_failing", "system.storage", "Vaulthalla can't sign in to AWS", "error", true,
+            {open("Open storage", kStorage)}),
+        cls("system.storage.aws_certificate_expiring", "system.storage", "An AWS certificate is about to expire", "error",
+            true, {open("Open storage", kStorage)}),
+        cls("system.storage.aws_access_keys", "system.storage", "AWS access keys are in use", "warning", false,
+            {open("Open API keys", kApiKeys)}),
         cls("system.storage.no_vaults", "system.storage", "No vault storage is available", "warning", true,
             {open("Open storage", kStorage)}),
         cls("system.db.disconnected", "system.db", "The database is unreachable", "error", true,

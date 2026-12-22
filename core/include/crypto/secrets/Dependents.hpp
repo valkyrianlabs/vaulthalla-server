@@ -6,7 +6,7 @@
 // encrypted with the slot's secret; a fresh secret could never decrypt it.
 //   vault_master: vault key versions (vault_keys, vault_keys_trashed) and keys retained for deleted vaults
 //                 (vault_deletion_key)
-//   ak_master:    provider API key secrets (api_keys)
+//   ak_master:    provider API key secrets (api_keys) and the private key of this node's AWS authority (aws_authorities)
 //   s3gw_master:  S3 gateway credential secrets (s3_gateway_credentials)
 //   master:       internal_secrets: the MFA keys, the share-token pepper, email provider credentials (#393). The JWT
 //                 secret doesn't count (it regenerates: everyone signs in again), nor the plaintext pre-#322 pepper row

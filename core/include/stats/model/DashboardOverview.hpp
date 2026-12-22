@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aws/Overview.hpp"
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "stats/model/StorageBackendStats.hpp"
@@ -159,6 +160,15 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<db
 // whose host's operator removed them (the core's rows ended host_removed: db::query::mirror::OpaqueLinks::removedByHost).
 // Cleared when the row is gone (swept 30 days after it ended) or a new copy of that vault is linked with that server.
 void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::OpaqueLink>& links);
+
+// IAM Roles Anywhere, one finding per node and class:
+//   system.storage.aws_credentials_failing   AWS (or a missing certificate) refuses a configuration's session: a warning
+//                                            while the last session still works, an error once nothing does;
+//   system.storage.aws_certificate_expiring  a certificate file with less than 14 days, or this node's authority with
+//                                            less than 90: a warning, an error once expired;
+//   system.storage.aws_access_keys           AWS access keys still in use, with the command that converts each. Advice:
+//                                            it does not change the card's severity.
+void addAwsFindings(DashboardCardSummary& card, const aws::Overview& aws);
 
 // Health classes for this node's own price bot (#547 change 4), on the price catalog card, raised only while it is
 // needed and where it can run (never on macOS):

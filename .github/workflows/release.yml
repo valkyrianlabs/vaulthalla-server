@@ -12,6 +12,12 @@ name: Release Pipeline
 # `vlr prepare` promotes .release/*_NEXT.md into debian/changelog + RELEASE_NOTES.md in each job's work tree only
 # (deterministic); `vlr finalize` commits that history to main only after every publication succeeded. A failed run
 # leaves the repository untouched and can be re-run ("Re-run failed jobs"); publication never replaces bytes.
+#
+# Files pass from job to job as an Actions cache entry of this run (key <what>-<run id>-<attempt>, in the scope of the
+# run's own ref; a re-run job takes the newest entry of its run), not as a workflow artifact: GitHub refuses artifact
+# uploads while the organization's account is locked for billing ("Artifact storage quota has been hit"), and a
+# release must not depend on that. A job that finds no entry fails. Entries unused for 7 days are evicted, so
+# "Re-run failed jobs" works for a week, not for the 90 days an artifact was kept.
 
 on:
   workflow_dispatch:
@@ -225,24 +231,27 @@ jobs:
           vlr release-title
           vlr release-body
 
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+      # For the next jobs: an Actions cache entry of this run (see "Files pass from job to job" at the top), hidden
+      # files included. Nothing to pass on is an error here, not in the job that would miss it.
+      - name: The release has its checksums
+        run: test -s release/SHA256SUMS
+      - name: Pass on the release artifacts
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
-          include-hidden-files: true
-          if-no-files-found: error
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Signs SHA256SUMS into SHA256SUMS.minisig with the release-signing key (`vlr help signing`). The key and its password
   # are secrets of the GitHub environment `release` (deployable from v* tags only); this is the only job that reads them,
-  # in one step. Like every release job it runs on the VPS build pool in the disposable CI container, which is gone
-  # when the step ends; the runner's host is not: it also runs the other jobs of the organization's repositories. It
+  # in one step. It runs on the home server's runners, not on the VPS, which also serves production sites; their own
+  # label is named here because the failover variable CI_HEAVY_LABEL must never move signing to the VPS. The step runs in
+  # the disposable CI container, which is gone when it ends; the host is not: it also runs the organization's heavy jobs. It
   # runs nothing but vl-release, checked out at a pinned commit inside the work tree (.vl-release: the container sees
   # the work tree only), on the release artifacts, with the image's /usr/bin/python3 and python3-cryptography. Skipped
   # unless release.toml has [signing]. The macOS package is not in SHA256SUMS and is not covered by the signature.
   sign:
     name: Sign SHA256SUMS
-    runs-on: [self-hosted, Linux, X64, vps-ci]
+    runs-on: [self-hosted, Linux, X64, ci-heavy]
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
@@ -272,11 +281,13 @@ jobs:
           path: .vl-release
           persist-credentials: false
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Fetch the release artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-assets-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       # vlr sign needs Python's cryptography (Ed25519): the CI image's python3-cryptography, for /usr/bin/python3.
       # Signs only if SHA256SUMS matches the assets, and writes SHA256SUMS.minisig only after it verifies with a key
@@ -287,12 +298,13 @@ jobs:
           RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}
         run: /usr/bin/python3 .vl-release/bin/vlr sign
 
-      - name: Upload the signature
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: The signature was written
+        run: test -s release/SHA256SUMS.minisig
+      - name: Pass on the signature
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature
           path: release/SHA256SUMS.minisig
-          if-no-files-found: error
+          key: release-signature-${{ github.run_id }}-${{ github.run_attempt }}
 
   publish-debian:
     name: Publish Debian package
@@ -328,11 +340,13 @@ jobs:
       - name: Prepare release history (deterministic re-run)
         run: vlr prepare
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
+      - name: Fetch the release artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-assets-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Verify artifacts
         run: |
@@ -379,18 +393,22 @@ jobs:
       - name: Prepare release history (deterministic re-run)
         run: vlr prepare
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
+      - name: Fetch the release artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-assets-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
-      - name: Download the signature
+      - name: Fetch the signature
         if: needs.release-check.outputs.signing == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature
-          path: release/
+          path: release/SHA256SUMS.minisig
+          key: release-signature-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-signature-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Verify artifacts
         run: vlr checksums --verify
@@ -436,10 +454,13 @@ jobs:
             echo "VH_CANDIDATE_DIR=$RUNNER_TEMP/candidate"
           } >> "$GITHUB_ENV"
 
-      - uses: actions/download-artifact@v4
+      - name: Fetch the release artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-assets-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Bootstrap (brew bundle, PDFium, pkg-config aliases)
         run: tools/macos/bootstrap.sh
@@ -504,11 +525,17 @@ jobs:
       - name: Homebrew cask smoke
         run: bash tools/macos/pkg/cask-smoke.sh "$(ls "$VH_CANDIDATE_DIR"/pkg/vaulthalla-*-arm64.pkg)"
 
-      - uses: actions/upload-artifact@v4
+      # For the publishing jobs, on Linux: the same path, relative to the work tree, in every job.
+      - name: The package, in the work tree
+        run: |
+          mkdir pkg
+          cp "$VH_CANDIDATE_DIR"/pkg/* pkg/
+          ls -l pkg
+      - name: Pass on the package
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-macos-${{ needs.release-check.outputs.version }}
-          path: ${{ env.VH_CANDIDATE_DIR }}/pkg/
-          if-no-files-found: error
+          path: pkg/
+          key: release-macos-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Attaches the package to the GitHub release and updates the Homebrew casks vaulthalla and vaulthalla-server
   # (valkyrianlabs/homebrew-tap, with HOMEBREW_TAP_TOKEN: contents:write on that repository; without it the cask update
@@ -535,10 +562,13 @@ jobs:
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
 
-      - uses: actions/download-artifact@v4
+      - name: Fetch the package
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-macos-${{ needs.release-check.outputs.version }}
           path: pkg/
+          key: release-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-macos-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Attach to the GitHub release
         env:
@@ -601,11 +631,13 @@ jobs:
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
 
-      - name: Download the package
-        uses: actions/download-artifact@v4
+      - name: Fetch the package
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-macos-${{ needs.release-check.outputs.version }}
           path: pkg/
+          key: release-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-macos-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Publish to the Apthalla package repository
         env:
@@ -649,11 +681,13 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_FINALIZE_TOKEN || github.token }}
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
+      - name: Fetch the release artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-release-${{ needs.release-check.outputs.version }}
           path: release/
+          key: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: release-assets-${{ github.run_id }}-
+          fail-on-cache-miss: true
 
       - name: Prepare release history (deterministic re-run)
         run: vlr prepare

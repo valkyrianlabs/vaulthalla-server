@@ -273,6 +273,11 @@ void checkSettings(Checker& c) {
     cfg.email.reply_to = "Ops <ops@example.com>";
     cfg.email.base_url = "https://vault.example.com";
     cfg.email.ses.endpoint = "https://email.us-east-1.example.com";
+    cfg.email.ses.auth = aws::AuthMode::RolesAnywhere;
+    cfg.email.ses.roles_anywhere = aws::RolesAnywhere{
+        .trust_anchor_arn = "arn:aws:rolesanywhere:us-east-2:123456789012:trust-anchor/a",
+        .profile_arn = "arn:aws:rolesanywhere:us-east-2:123456789012:profile/p",
+        .role_arn = "arn:aws:iam::123456789012:role/vh"};
     cfg.operator_emails.recipients.alerts = {"ops@example.com"};
     cfg.operator_emails.recipients.weekly = {"ops@example.com"};
     cfg.operator_emails.recipients.security = {"security@example.com"};

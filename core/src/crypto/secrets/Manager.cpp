@@ -133,6 +133,15 @@ void Manager::setSecret(const std::string& key, const std::string& value) const 
     setEncryptedValue(key, value);
 }
 
+void Manager::removeSecret(const std::string& key) const {
+    if (testSecrets_) {
+        std::scoped_lock lock(mutex_);
+        testSecrets_->erase(key);
+        return;
+    }
+    db::query::crypto::Secret::deleteSecret(key);
+}
+
 bool Manager::hasSecret(const std::string& key) const {
     if (testSecrets_) {
         std::scoped_lock lock(mutex_);

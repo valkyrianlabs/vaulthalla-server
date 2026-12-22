@@ -366,8 +366,10 @@ std::vector<WsModel> adminSettingsModels() {
         "email.resend.* (Config.cpp to_json(ResendEmailConfig)); the API key lives in the secrets manager.",
         {str("endpoint")}));
     out.push_back(model("SesEmailConfig",
-        "email.ses.* (Config.cpp to_json(SesEmailConfig)); the credentials live in the secrets manager.",
-        {str("region"), str("endpoint").nullable()}));
+        "email.ses.* (Config.cpp to_json(SesEmailConfig)); an access key lives in the secrets manager. A changed "
+        "roles_anywhere is saved after AWS has issued a session for it, and replaces a stored access key.",
+        {str("region"), str("endpoint").nullable(), str("auth").opt().oneOf({"access_key", "roles_anywhere"}),
+         object("roles_anywhere", "RolesAnywhere").opt().nullable()}));
 
     out.push_back(model("OperatorEmailsConfig",
         "operator_emails.*: who gets operator email and when (Config.cpp to_json(OperatorEmailsConfig)).",

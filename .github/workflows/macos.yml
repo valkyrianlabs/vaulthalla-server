@@ -224,12 +224,18 @@ jobs:
           sudo grep -E 'vaulthalla|preinstall|postinstall|PackageKit: Install' /var/log/install.log | tail -n 80 || true
           sudo sh -c 'tail -n 60 /Library/Logs/Vaulthalla/*.log' || true
 
-      - uses: actions/upload-artifact@v4
+      # For the rehearsal publication, on Linux: an Actions cache entry of this run (GitHub refuses workflow
+      # artifacts while the organization's account is locked for billing), at the same path in both jobs.
+      - name: The package, in the work tree
+        run: |
+          mkdir pkg
+          cp "$VH_CANDIDATE_DIR"/pkg/* pkg/
+          ls -l pkg
+      - name: Pass on the package
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-macos-pkg
-          path: ${{ env.VH_CANDIDATE_DIR }}/pkg/
-          if-no-files-found: error
-          retention-days: 14
+          path: pkg/
+          key: macos-pkg-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Apthalla is published to from the VPS runner, straight to Apthalla on its loopback (port 8090; pkg.vaulthalla.sh
   # serves the same raw repository valkyrian-raw), in the CI container sharing the host's network, as release.yml's
@@ -247,10 +253,13 @@ jobs:
       CI_NETWORK: host
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Fetch the package
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: vaulthalla-macos-pkg
           path: pkg/
+          key: macos-pkg-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: macos-pkg-${{ github.run_id }}-
+          fail-on-cache-miss: true
       - name: Publish
         env:
           RELEASE_PUBLISH_MODE: nexus

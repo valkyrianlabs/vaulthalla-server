@@ -22,6 +22,15 @@ std::optional<std::string> optionalApiKeyField(const json& payload, const char* 
     return payload.at(field).get<std::string>();
 }
 
+std::optional<vh::aws::RolesAnywhere> optionalRolesAnywhere(const json& payload) {
+    if (!payload.contains("roles_anywhere") || payload.at("roles_anywhere").is_null()) return std::nullopt;
+    try {
+        return payload.at("roles_anywhere").get<vh::aws::RolesAnywhere>();
+    } catch (const std::exception& e) {
+        throw vh::ops::Invalid(std::string("roles_anywhere: ") + e.what());
+    }
+}
+
 }
 
 json APIKeys::add(const json& payload, const std::shared_ptr<Session>& session) {
@@ -39,11 +48,12 @@ json APIKeys::add(const json& payload, const std::shared_ptr<Session>& session) 
     const auto key = vh::ops::api_keys::create(session->user, {
         .name = payload.at("name").get<std::string>(),
         .provider = provider,
-        .access_key = payload.at("access_key").get<std::string>(),
-        .secret_access_key = payload.at("secret_access_key").get<std::string>(),
-        .endpoint = payload.at("endpoint").get<std::string>(),
+        .access_key = optionalApiKeyField(payload, "access_key").value_or(""),
+        .secret_access_key = optionalApiKeyField(payload, "secret_access_key").value_or(""),
+        .endpoint = optionalApiKeyField(payload, "endpoint").value_or(""),
         .region = payload.value("region", "auto"),
-        .owner = owner
+        .owner = owner,
+        .roles_anywhere = optionalRolesAnywhere(payload)
     });
     return {{"api_key", key}};
 }
@@ -57,6 +67,7 @@ json APIKeys::update(const json& payload, const std::shared_ptr<Session>& sessio
         .secret_access_key = optionalApiKeyField(payload, "secret_access_key"),
         .endpoint = optionalApiKeyField(payload, "endpoint"),
         .region = optionalApiKeyField(payload, "region"),
+        .roles_anywhere = optionalRolesAnywhere(payload),
     };
     if (const auto provider = optionalApiKeyField(payload, "provider")) {
         try {

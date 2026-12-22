@@ -29,8 +29,8 @@ void vh::db::Connection::initPreparedAPIKeys() const {
 
     conn_->prepare("upsert_api_key",
                    "INSERT INTO api_keys (user_id, name, provider, access_key, "
-                   "encrypted_secret_access_key, iv, region, endpoint, master_version) "
-                   "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
+                   "encrypted_secret_access_key, iv, region, endpoint, master_version, auth, roles_anywhere) "
+                   "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) "
                    "ON CONFLICT (user_id, name, access_key) DO UPDATE SET "
                    "  provider = EXCLUDED.provider, "
                    "  encrypted_secret_access_key = EXCLUDED.encrypted_secret_access_key, "
@@ -38,13 +38,16 @@ void vh::db::Connection::initPreparedAPIKeys() const {
                    "  master_version = EXCLUDED.master_version, "
                    "  region = EXCLUDED.region, "
                    "  endpoint = EXCLUDED.endpoint, "
+                   "  auth = EXCLUDED.auth, "
+                   "  roles_anywhere = EXCLUDED.roles_anywhere, "
                    "  created_at = CURRENT_TIMESTAMP "
                    "RETURNING id");
 
     // In-place edit: the id (and so every vault's s3.api_key_id) stays.
     conn_->prepare("update_api_key",
                    "UPDATE api_keys SET name = $2, provider = $3, access_key = $4, "
-                   "encrypted_secret_access_key = $5, iv = $6, region = $7, endpoint = $8, master_version = $9 "
+                   "encrypted_secret_access_key = $5, iv = $6, region = $7, endpoint = $8, master_version = $9, "
+                   "auth = $10, roles_anywhere = $11::jsonb "
                    "WHERE id = $1");
 
     conn_->prepare("list_api_key_vaults",
