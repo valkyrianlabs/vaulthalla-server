@@ -52,6 +52,11 @@ MACOS_PATH = {MACOS_BUILD_JOB, "macos-publish", "macos-publish-pkg"}
 SIGN_JOB = "sign"
 # vl-release v0.8.0 (vlr sign), the version release.toml requires at least.
 VL_RELEASE_COMMIT = "d0cff148c21df3733263f1be3e655cc79b08905c"
+# Files pass between jobs as Actions cache entries of the run, never as workflow artifacts (which GitHub refuses
+# while the organization's account is locked for billing): saved under the run and its attempt, found by the run.
+RUN_ID = "${{ github.run_id }}"
+RUN_KEY = RUN_ID + "-${{ github.run_attempt }}"
+CACHE_ACTION = "0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0"
 
 
 class ReleaseWorkflowContractTests(unittest.TestCase):
@@ -269,13 +274,41 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         # The CI image carries the system Python's cryptography; nothing is installed in the signing job.
         self.assertNotIn("apt-get", sign)
         self.assertRegex(_read("ci/Containerfile"), r"(?m)^\s+.*\bpython3-cryptography\b")
-        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}\n", sign)
-        self.assertIn("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature\n", sign)
-        self.assertIn("path: release/SHA256SUMS.minisig\n          if-no-files-found: error", sign)
+        # It takes the release artifacts of its own run, and passes on the signature alone.
+        self.assertIn(f"path: release/\n          key: release-assets-{RUN_KEY}\n"
+                      f"          restore-keys: release-assets-{RUN_ID}-\n          fail-on-cache-miss: true\n", sign)
+        self.assertIn("run: test -s release/SHA256SUMS.minisig\n", sign)
+        self.assertIn(f"path: release/SHA256SUMS.minisig\n          key: release-signature-{RUN_KEY}\n", sign)
         # Every action the signing job uses is pinned by commit.
         for use in re.findall(r"uses: (\S+)", sign):
             with self.subTest(uses=use):
                 self.assertRegex(use, r"@[0-9a-f]{40}$")
+
+    def test_files_pass_between_jobs_as_cache_entries_of_the_run(self) -> None:
+        for workflow in (self.workflow, _read(".github/workflows/macos.yml")):
+            self.assertNotIn("download-artifact", workflow)
+        self.assertNotIn("upload-artifact", self.workflow)
+        # What each job passes on, and who must find it. One path string per entry: an entry is found by key and paths.
+        handoffs = {
+            "release-assets": ("release/", "release-artifacts",
+                               {SIGN_JOB, "publish-debian", "github-release", MACOS_BUILD_JOB, "finalize"}),
+            "release-signature": ("release/SHA256SUMS.minisig", SIGN_JOB, {"github-release"}),
+            "release-macos": ("pkg/", MACOS_BUILD_JOB, {"macos-publish", "macos-publish-pkg"}),
+        }
+        for what, (path, saver, readers) in handoffs.items():
+            save = (f"uses: actions/cache/save@{CACHE_ACTION}\n        with:\n          path: {path}\n"
+                    f"          key: {what}-{RUN_KEY}\n")
+            restore = (f"uses: actions/cache/restore@{CACHE_ACTION}\n        with:\n          path: {path}\n"
+                       f"          key: {what}-{RUN_KEY}\n          restore-keys: {what}-{RUN_ID}-\n"
+                       "          fail-on-cache-miss: true\n")
+            for name, job in self.jobs.items():
+                with self.subTest(handoff=what, job=name):
+                    self.assertEqual(save in job, name == saver)
+                    self.assertEqual(restore in job, name in readers)
+                    self.assertEqual(f"key: {what}-" in job, name == saver or name in readers)
+        # A job that built nothing fails itself, not the job that would miss the entry.
+        self.assertIn("run: test -s release/SHA256SUMS\n", self.jobs["release-artifacts"])
+        self.assertIn('cp "$VH_CANDIDATE_DIR"/pkg/* pkg/', self.jobs[MACOS_BUILD_JOB])
 
     def test_github_release_publishes_only_a_verified_signature(self) -> None:
         state = self.jobs["release-check"]
@@ -285,7 +318,9 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         # Runs when sign succeeded or was skipped (no [signing]); vlr github-release refuses an unsigned release.
         self.assertIn("(needs.sign.result == 'success' || needs.sign.result == 'skipped')", release)
         self.assertIn("needs.publish-debian.result == 'success'", release)
-        download = release.index("name: vaulthalla-release-${{ needs.release-check.outputs.version }}-signature")
+        download = release.index(f"path: release/SHA256SUMS.minisig\n          key: release-signature-{RUN_KEY}\n"
+                                 f"          restore-keys: release-signature-{RUN_ID}-\n"
+                                 "          fail-on-cache-miss: true\n")
         self.assertLess(download, release.index("run: vlr github-release"))
         self.assertIn("if: needs.release-check.outputs.signing == 'true'", release)
         # vlr verifies Ed25519 through python3-cryptography, which the CI image installs for the system Python.
