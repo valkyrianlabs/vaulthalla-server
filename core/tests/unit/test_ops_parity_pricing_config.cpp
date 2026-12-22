@@ -142,6 +142,22 @@ TEST_F(PricingConfigParityTest, VaultBudgetsNeedVaultEditOnBothSurfaces) {
     EXPECT_FALSE(hasVaultPolicy(vault->id));
 }
 
+TEST_F(PricingConfigParityTest, VaultBudgetsTakeAVaultNameWithItsOwner) {
+    const auto owner = seedUser("pc_named_owner");
+    const auto vault = s3VaultFor(owner);
+
+    // A name alone means one of the caller's own vaults.
+    EXPECT_EQ(cli("pricing budget set-vault " + vault->name + " --max-monthly 5.00", superUser), 2);
+    EXPECT_EQ(cli("pricing budget set-vault " + vault->name + " --owner no_such_user --max-monthly 5.00", superUser), 2)
+        << "an unknown owner is a refusal, not a fault";
+    EXPECT_FALSE(hasVaultPolicy(vault->id));
+
+    EXPECT_EQ(cli("pricing budget set-vault " + vault->name + " --owner " + owner->name() + " --max-monthly 5.00", superUser), 0);
+    EXPECT_TRUE(hasVaultPolicy(vault->id));
+    EXPECT_EQ(cli("pricing budget disable-vault " + vault->name + " --owner " + owner->name(), superUser), 0);
+    EXPECT_FALSE(hasVaultPolicy(vault->id));
+}
+
 // #565: a policy can no longer opt out of a verified catalog. The CLI refuses the old flag as an unknown option; a ws
 // client that still sends the field has it ignored, and no policy carries it.
 TEST_F(PricingConfigParityTest, TheVerifiedCatalogOptOutIsGoneFromBothSurfaces) {

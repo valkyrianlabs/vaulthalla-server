@@ -51,6 +51,29 @@ TEST(CliOptions, EveryDocumentedExamplePassesOptionValidation) {
     EXPECT_GT(checked, 100u) << "expected the usage tree's examples";
 }
 
+// A vault name is only unique per owner, so a command that takes "name or ID of the vault" must declare --owner: without
+// it the name form can never work, whatever its help says.
+TEST(CliOptions, EveryCommandTakingAVaultNameDeclaresOwner) {
+    fullRouter();
+    const auto root = runtime::Deps::get().shellUsageManager->root();
+    ASSERT_TRUE(root);
+
+    std::size_t checked = 0;
+    std::function<void(const std::shared_ptr<protocols::shell::CommandUsage>&, const std::string&)> walk =
+        [&](const std::shared_ptr<protocols::shell::CommandUsage>& node, const std::string& parent) {
+            const auto path = node->aliases.empty() ? parent : parent + " " + node->aliases.front();
+            for (const auto& positional : node->positionals) {
+                if (positional.label != "vault" || !std::ranges::contains(positional.aliases, "name")) continue;
+                ++checked;
+                EXPECT_TRUE(node->resolveOptional("owner") || node->resolveRequired("owner"))
+                    << "takes a vault name but no --owner:" << path;
+            }
+            for (const auto& child : node->subcommands) walk(child, path);
+        };
+    walk(root, "");
+    EXPECT_GT(checked, 20u) << "expected the usage tree's vault commands";
+}
+
 TEST(CliOptions, UndeclaredOptionsAreRejectedNotIgnored) {
     const auto router = fullRouter();
     EXPECT_TRUE(router->optionError("group create devs --description x").has_value()) << "--desc is the declared spelling";

@@ -13,6 +13,8 @@ static std::shared_ptr<CommandUsage> baseUsage(const std::weak_ptr<CommandUsage>
 
 static const auto providerPos = Positional::WithAliases("provider", "S3 pricing provider key", {"provider_key"});
 static const auto vaultPos = Positional::WithAliases("vault", "Vault ID or name", {"vault_id", "name"});
+static const auto ownerOpt = Optional::Multi("owner", "User ID or username of the vault owner (default: you)", {"owner", "o"},
+                                             {"id", "name"});
 static const auto modeOpt = Optional::Multi("mode", "Budget policy mode", {"mode"}, {"off", "report", "warn", "enforce"});
 static const auto currencyOpt = Optional::ManyToOne("currency", "Budget currency", {"currency"}, "currency");
 static const auto maxRunOpt = Optional::ManyToOne("max_run", "Maximum per-run budget-safe S3 cost", {"max-run"}, "amount");
@@ -60,7 +62,7 @@ static std::shared_ptr<CommandUsage> budgetSetVault(const std::weak_ptr<CommandU
     cmd->effect = CommandEffect::Write;
     cmd->description = "Set a vault-scoped S3 price budget policy.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {modeOpt, currencyOpt, maxRunOpt, maxDailyOpt, maxMonthlyOpt, maxCatalogAgeOpt};
+    cmd->optional = {ownerOpt, modeOpt, currencyOpt, maxRunOpt, maxDailyOpt, maxMonthlyOpt, maxCatalogAgeOpt};
     cmd->optional_flags = {allowStaleFlag};
     cmd->examples = {{"vh pricing budget set-vault 42 --mode enforce --max-run 1 --max-monthly 10", "Enforce S3 price budgets for vault 42."}};
     return cmd;
@@ -89,6 +91,7 @@ static std::shared_ptr<CommandUsage> budgetDisableVault(const std::weak_ptr<Comm
     cmd->effect = CommandEffect::Write;
     cmd->description = "Disable a vault-scoped S3 price budget policy.";
     cmd->positionals = {vaultPos};
+    cmd->optional = {ownerOpt};
     return cmd;
 }
 
