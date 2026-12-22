@@ -20,6 +20,7 @@
 #include "recovery/provider/Versions.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/s3/Archive.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
@@ -197,9 +198,13 @@ std::string lowered(std::string s) {
 }
 
 bool archived(const std::optional<std::string>& storageClass) {
-    if (!storageClass) return false;
-    const auto upper = lowered(*storageClass);
-    return upper == "glacier" || upper == "deep_archive";
+    return storage::s3::archive::isArchiveClass(storageClass);
+}
+
+// An archive tier's objects can't be read back until a paid restore.
+bool canReadBack(const storage::CloudEngine& engine) {
+    const auto tier = engine.resolvedStorageTier();
+    return !tier || tier->immediate_read;
 }
 
 bool isR2(const storage::CloudEngine& engine) {
@@ -581,6 +586,7 @@ LegacyHead headLegacy(const Ctx& ctx, const std::string& key, const std::optiona
     if (head->key_version) out.keyVersion = head->key_version;
     out.encrypted = head->encrypted;
     out.contentHash = head->content_hash;
+    if (!head->archive.storage_class.empty()) out.storageClass = head->archive.storage_class;
     return out;
 }
 
@@ -840,14 +846,15 @@ Estimate estimateOf(const Ctx& ctx, const std::vector<Item>& items, const uint64
         if (it.object_uid) objects.insert(*it.object_uid);
     }
     e.objects = objects.size();
-    e.sample = sampleSize(puts, sampleMin);
+    e.sample = canReadBack(*ctx.engine) ? sampleSize(puts, sampleMin) : 0;
     // The sample read-back: the largest objects bound the bytes.
     std::ranges::sort(putSizes, std::greater<>());
     for (uint64_t i = 0; i < e.sample && i < putSizes.size(); ++i) sampleBytes += putSizes[i];
     e.get_requests += e.sample;
     e.download_bytes += sampleBytes;
-    e.readback_worst_case_gets = puts;
-    for (const auto s : putSizes) e.readback_worst_case_bytes += s;
+    if (canReadBack(*ctx.engine)) e.readback_worst_case_gets = puts;
+    for (const auto s : putSizes)
+        if (canReadBack(*ctx.engine)) e.readback_worst_case_bytes += s;
     e.metadata_puts = 2 + objects.size() / 8192;
     return e;
 }
@@ -903,6 +910,11 @@ void fetchLegacy(const Ctx& ctx, const Item& it, const std::filesystem::path& ds
 // Reads o/<uid> back (the version the PUT made, when the bucket keeps versions) and authenticates it end to end.
 void readBack(const Ctx& ctx, const Item& it) {
     if (!it.object_uid || !it.target_generation || !it.key_version) throw std::logic_error("nothing to read back");
+    if (!canReadBack(*ctx.engine))
+        throw RunFailed(fmt::format("the bucket's ETags are not MD5s (SSE-KMS?), so every upload has to be read back, and "
+                                    "objects in storage tier {} can't be read without a restore. Set a tier that is read "
+                                    "immediately (vh vault update --storage-tier), run the migration, then set the "
+                                    "archive tier again", ctx.engine->resolvedStorageTier()->id));
     TempFile tmp(ctx.tmpDir);
     {
         ExclusiveWriter out(tmp.path());
@@ -1189,6 +1201,11 @@ void verifySample(const Ctx& ctx, const unsigned int minimum) {
             newest[*it.object_uid] = put.size();
         }
         put.push_back(it);
+    }
+    if (!canReadBack(*ctx.engine)) {
+        log::Registry::cloud()->info("[LayoutMigration] Vault {}: {} object(s) verified by checksum only; the vault's "
+                                     "storage tier can't be read back", ctx.vaultId, put.size());
+        return;
     }
     const auto n = sampleSize(put.size(), minimum);
     std::vector<std::size_t> order(put.size());

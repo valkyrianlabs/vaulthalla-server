@@ -25,8 +25,7 @@ void Download::operator()() {
         std::shared_ptr<File> local;
         if (freeAfterDownload) local = engine->indexAndDeleteFile(file);
         else {
-            if (engine->selectedDownloadRequiresRestore(file))
-                throw std::runtime_error("S3 object is in an archive tier and requires explicit restore before download");
+            if (const auto blocked = engine->selectedDownloadBlocked(file)) throw *blocked;
             local = engine->downloadFile(file);
         }
         op->success = true;
@@ -34,6 +33,9 @@ void Download::operator()() {
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         log::Registry::sync()->debug("[DownloadTask] Not downloaded (request budget): {} - {}",
                                      log::file(file->id, file->path), e.what());
+    } catch (const storage::ContentArchived& e) {
+        // Not an error of the object or the vault: nothing was stored, and it stays remote until it is restored.
+        log::Registry::sync()->warn("[DownloadTask] Not downloaded: {} - {}", log::file(file->id, file->path), e.what());
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
     }

@@ -95,6 +95,15 @@ RemoteObjectIndex::FilePtr RemoteObjectIndex::getFile(const uint32_t vaultId, co
     });
 }
 
+void RemoteObjectIndex::setRestoreStatus(const uint32_t vaultId, const std::string& objectKey,
+                                         const std::optional<std::string>& status) {
+    Transactions::exec("RemoteObjectIndex::setRestoreStatus", [&](pqxx::work& txn) {
+        txn.exec("UPDATE remote_object_index SET restore_status = $3 "
+                 "WHERE vault_id = $1 AND object_key = $2 AND restore_status IS DISTINCT FROM $3",
+                 pqxx::params{vaultId, objectKey, status});
+    });
+}
+
 void RemoteObjectIndex::replaceFromListObjects(const uint32_t vaultId, const std::vector<FilePtr>& files) {
     replace(vaultId, files, "list_objects_v2");
 }
@@ -105,6 +114,11 @@ void RemoteObjectIndex::replaceFromManifest(const uint32_t vaultId, const std::v
 
 void RemoteObjectIndex::replace(const uint32_t vaultId, const std::vector<FilePtr>& files, const std::string& source) {
     Transactions::exec("RemoteObjectIndex::replace", [&](pqxx::work& txn) {
+        // A listing doesn't say which archived objects are being restored: the same object (same ETag) keeps what the
+        // index knew.
+        const auto restores = txn.exec("SELECT object_key, etag, restore_status FROM remote_object_index "
+                                       "WHERE vault_id = $1 AND restore_status IS NOT NULL AND etag IS NOT NULL",
+                                       pqxx::params{vaultId});
         txn.exec(pqxx::prepped{"remote_object_index.delete_for_vault"}, vaultId);
 
         for (const auto& file : files) {
@@ -131,6 +145,11 @@ void RemoteObjectIndex::replace(const uint32_t vaultId, const std::vector<FilePt
             };
             txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
         }
+        for (const auto& row : restores)
+            txn.exec("UPDATE remote_object_index SET restore_status = $4 "
+                     "WHERE vault_id = $1 AND object_key = $2 AND etag = $3 AND restore_status IS NULL",
+                     pqxx::params{vaultId, row["object_key"].as<std::string>(), row["etag"].as<std::string>(),
+                                  row["restore_status"].as<std::string>()});
     });
 }
 

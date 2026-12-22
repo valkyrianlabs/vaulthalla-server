@@ -502,7 +502,7 @@ PlanItem itemFor(const PlanContext& ctx, const VersionRow& v, const std::filesys
     if (v.gone_at) return unavailable("the provider no longer lists this version");
     if (v.is_delete_marker) return unavailable("delete marker: the file was absent at this time");
     if (points::isArchiveClass(v.storage_class))
-        return unavailable("archived storage class (" + *v.storage_class + "): the provider must restore it first");
+        return unavailable(points::archivedReason(*v.storage_class));
     if (encrypted && v.key_version && engine->encryptionManager && !engine->encryptionManager->hasKeyVersion(*v.key_version))
         return unavailable("sealed under key version " + std::to_string(*v.key_version) + ", which this vault no longer holds");
 
@@ -809,7 +809,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
     if (row->gone_at) return result("unavailable", "the provider no longer lists this version");
     if (row->is_delete_marker) return result("unavailable", "a delete marker is not content");
     if (points::isArchiveClass(row->storage_class))
-        return result("unavailable", "archived storage class: the provider must restore it first");
+        return result("unavailable", points::archivedReason(*row->storage_class));
     if (row->origin != "vaulthalla" && !options.accept_unverified)
         throw UnverifiedVersion("version " + item.source_id + " was not written by Vaulthalla");
 
@@ -860,7 +860,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
         if (!head) return result("unavailable", "the provider no longer holds this version");
         if (head->delete_marker) return result("unavailable", "a delete marker is not content");
         if (points::isArchiveClass(head->storage_class))
-            return result("unavailable", "archived storage class: the provider must restore it first");
+            return result("unavailable", points::archivedReason(*head->storage_class));
         const auto meta = opaque ? d::opaqueMeta(*head, *row) : d::metaFromHead(*head);
         if (meta.encrypted && (!opaque || meta.key_version != 0) &&
             !engine->encryptionManager->hasKeyVersion(meta.key_version))
@@ -1233,6 +1233,8 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
     } catch (const s3::RequestBudgetExceeded& e) {
         out.retryable = true;
         return result("failed", std::string("the S3 request budget stopped the restore: ") + e.what());
+    } catch (const storage::ContentArchived& e) {
+        return result("unavailable", e.what());
     } catch (const storage::ContentUnavailable& e) {
         out.retryable = true;
         return result("failed", e.what());

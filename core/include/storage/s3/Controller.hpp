@@ -205,6 +205,33 @@ namespace vh::storage::s3 {
         std::optional<std::string> version_id;
     };
 
+    // A RestoreObject of an archived object (Controller::restoreObject).
+    struct RestoreOptions {
+        // How long the readable copy stays. Unset for an INTELLIGENT_TIERING object, which moves back to the Frequent
+        // Access tier for good (AWS refuses a number of days for it).
+        std::optional<unsigned int> days{};
+        bool bulk{false};   // retrieval tier Bulk instead of Standard (never Expedited: DEEP_ARCHIVE has none)
+    };
+
+    enum class RestoreAnswer {
+        Requested,    // 202: the restore has begun (hours)
+        Extended,     // 200: already restored; its copy now stays for the days asked
+        InProgress,   // 409 RestoreAlreadyInProgress
+        NotArchived,  // 403 ObjectAlreadyInActiveTierError or InvalidObjectState: it is read as it is
+    };
+
+    // A RestoreObject the provider refused for a reason every other object would meet too (HTTP 400/403/501: no
+    // s3:RestoreObject permission, a provider without the operation). Nothing was requested.
+    class RestoreRefused final : public std::runtime_error {
+    public:
+        explicit RestoreRefused(const std::string& message, std::string code)
+            : std::runtime_error(message), code_(std::move(code)) {}
+        [[nodiscard]] const std::string& code() const noexcept { return code_; }
+
+    private:
+        std::string code_;
+    };
+
     // What the calling thread's last successful PUT through a Controller produced (uploadObjectWithMetadata, every
     // buffer upload incl. conditional ones, completeMultipartUpload and so uploadLargeObject, copyObjectVersion):
     // the response ETag (as sent, quoted) and x-amz-version-id (absent on an unversioned bucket; "null" on a
@@ -223,7 +250,16 @@ namespace vh::storage::s3 {
         explicit OpaqueRequestRefused(const std::string& message) : std::logic_error(message) {}
     };
 
-    enum class RequestOp { Put, Get, Head, Delete, List, ListVersions, HeadVersion, Copy, MetadataRewrite, DeleteVersion };
+    // A write of one of the vault's own objects (.vaulthalla/...) that names a storage class. Thrown before anything is
+    // sent or metered, whatever the vault's layout.
+    class BookkeepingClassRefused final : public std::logic_error {
+    public:
+        explicit BookkeepingClassRefused(const std::string& message) : std::logic_error(message) {}
+    };
+
+    enum class RequestOp {
+        Put, Get, Head, Delete, List, ListVersions, HeadVersion, Copy, MetadataRewrite, DeleteVersion, Restore
+    };
 
     // Lets the calling thread GET/HEAD keys outside the opaque_v1 allowlist while it lives: only the explicit import
     // of a foreign object (foreign_objects = import, spec 01 §4.4) reads one. Writes stay refused.
@@ -285,8 +321,10 @@ namespace vh::storage::s3 {
         void setOpaqueLayout(bool opaque) noexcept { opaqueLayout_.store(opaque, std::memory_order_relaxed); }
         [[nodiscard]] bool opaqueLayout() const noexcept { return opaqueLayout_.load(std::memory_order_relaxed); }
 
-        // The one check of the opaque_v1 request rules, called at the top of every operation (the network paths here,
-        // and test fakes that override them). A no-op unless opaqueLayout(). Refuses (OpaqueRequestRefused):
+        // The one check of what a request may be, called at the top of every operation (the network paths here, and
+        // test fakes that override them). Under every layout it refuses a write of a .vaulthalla/ key that names a
+        // storage class (BookkeepingClassRefused). The rest applies only while opaqueLayout(). Refuses
+        // (OpaqueRequestRefused):
         //   - any key outside the allowlist (o/<uid>, .vaulthalla/{layout.json,root,seg/<sid>,key/<kid>}); a GET or
         //     HEAD of a foreign key only inside a ScopedForeignObjectRead;
         //   - a listing prefix other than "", "o/", ".vaulthalla/…" or one allowlisted key;
@@ -360,14 +398,17 @@ namespace vh::storage::s3 {
             const std::optional<std::string> &ifMatch,
             const std::optional<std::string> &ifNoneMatch = std::nullopt) const;
 
+        // The object's bytes, or a throw with outBuffer empty: ObjectNotFound (404), storage::ContentArchived (the
+        // object must be restored first), std::runtime_error (transport failure, any other HTTP status).
         virtual void downloadToBuffer(const fs::path &key, std::vector<uint8_t> &outBuffer) const;
 
         // Streams an object, or one byte range of it, into sink without buffering the body. One GET is metered
         // before the request is sent and every received body byte as it arrives (recordRequest: the engine-wide
         // budget plus every active per-thread usage capture), so a refusal happens before any body is fetched or
         // mid-stream. Throws ObjectNotFound (404), ConditionalRequestFailed (412: If-Match no longer matches),
-        // RequestBudgetExceeded, or std::runtime_error (transport failure, other HTTP status, a Range the server
-        // ignored, or a body over max_body_bytes).
+        // storage::ContentArchived (403 InvalidObjectState: the object must be restored first), RequestBudgetExceeded,
+        // or std::runtime_error (transport failure, other HTTP status, a Range the server ignored, or a body over
+        // max_body_bytes).
         // With options.version_id it GETs that provider version (a delete marker's 405 throws ObjectNotFound).
         GetObjectResult streamObject(const fs::path &key, const GetObjectOptions &options, const BodySink &sink) const;
 
@@ -463,6 +504,12 @@ namespace vh::storage::s3 {
                                              const RequestOptions &options,
                                              const std::optional<std::string> &ifSourceMatchEtag = std::nullopt) const;
 
+        // One metered RestoreObject (POST ?restore, counted as a PUT): asks the provider to make an archived object
+        // readable for a while. AWS bills the request, the retrieval and the copy, so only a person's explicit request
+        // may call it (ops::fs::restore). Throws ObjectNotFound (404), RestoreRefused, or std::runtime_error (transport
+        // failure, throttling, 5xx).
+        virtual RestoreAnswer restoreObject(const std::string &key, const RestoreOptions &options) const;
+
         virtual void setObjectContentHash(const fs::path &key, const std::string &hash,
                                           const RequestOptions &options = {}) const;
 
@@ -530,6 +577,8 @@ namespace vh::storage::s3 {
         public:
             using std::runtime_error::runtime_error;
         };
+        // The typed failure of a GET the provider answered with a non-2xx status.
+        [[noreturn]] static void throwGetFailed(const std::string &key, long status, const std::string &errorBody);
         void recordRequest(RequestKind kind, uint64_t amount = 1) const;
         void recordUploadBytes(uint64_t amount) const;
         [[nodiscard]] std::map<std::string, std::string> buildHeaderMap(const std::string &payloadHash) const;

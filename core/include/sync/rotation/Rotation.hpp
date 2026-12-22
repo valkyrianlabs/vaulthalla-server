@@ -154,6 +154,7 @@ struct BatchResult {
     std::size_t skipped{};
     std::size_t deferred{};
     std::size_t conflicts{};
+    std::size_t archived{};  // the only copy is an archived object: it keeps its key version until it is restored
     std::vector<Failure> failures;
     bool aborted{};  // stopped early (S3 request budget exhausted); the rest of the range was not attempted
 

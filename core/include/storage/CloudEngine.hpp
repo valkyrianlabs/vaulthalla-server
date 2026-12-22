@@ -6,6 +6,7 @@
 #include "storage/Engine.hpp"
 #include "storage/RemoteFetch.hpp"
 #include "sync/model/Action.hpp"
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/provider/Provider.hpp"
 #include "storage/s3/Capability.hpp"
 #include "fs/Fwd.hpp"
@@ -190,7 +191,13 @@ namespace vh::storage {
         // provider versions): the migration's bucket-only check before anything legacy is deleted.
         [[nodiscard]] vl::vaultfmt::manifest::Content loadManifestFromBucket() const;
 
-        [[nodiscard]] bool selectedDownloadRequiresRestore(const std::shared_ptr<vh::fs::model::File>& remoteFile) const;
+        // Why this indexed object's body can't be downloaded now (it is archived), or nullopt. Decided from the index
+        // where that is enough; one metered HEAD for an object whose restore was requested and for an
+        // Intelligent-Tiering one, whose answer the index then keeps.
+        [[nodiscard]] std::optional<ContentArchived> selectedDownloadBlocked(
+            const std::shared_ptr<vh::fs::model::File>& remoteFile) const;
+        // Records what the provider said about an object's restore on its index row (a failure is only logged).
+        void noteArchiveState(const std::string &objectKey, const s3::archive::Status &status) const;
 
         std::vector<std::shared_ptr<vh::fs::model::Directory> > extractDirectories(
             const std::vector<std::shared_ptr<vh::fs::model::File> > &files) const;
@@ -245,8 +252,9 @@ namespace vh::storage {
             bool encrypted{};
             std::string iv_b64;           // empty when the object carries none (or is plaintext)
             unsigned int key_version{};
-            bool requires_restore{};      // archive tier without a completed restore
+            bool requires_restore{};      // archive tier without a completed restore (archive.blocksRead())
             std::optional<std::string> content_hash;  // Vaulthalla's content-hash metadata, when present
+            s3::archive::Status archive{};
         };
 
         // One metered HEAD of the file at rel_path (objectKeyForPath); nullopt when the object does not exist.
@@ -393,7 +401,10 @@ namespace vh::storage {
         [[nodiscard]] OwnWrite noteOwnWrite(const std::filesystem::path &key, bool isDelete,
                                             std::optional<uint64_t> objectSize,
                                             const std::shared_ptr<vh::fs::model::File> &file = nullptr) const;
-        [[nodiscard]] s3::RequestOptions requestOptionsFor(s3::provider::RequestOperation operation) const;
+        // What a write of objectKey sends for the provider: the vault's storage class on file content, and nothing on
+        // the vault's own objects (.vaulthalla/...), which must stay readable at once whatever the tier.
+        [[nodiscard]] s3::RequestOptions requestOptionsFor(s3::provider::RequestOperation operation,
+                                                           const std::string &objectKey) const;
         // What an upload of a content object sends: the provider's mutation and, except under opaque_v1, the file's
         // x-amz-meta-* (opaque_v1 sends none, spec 01 §4.3).
         [[nodiscard]] s3::RequestOptions uploadOptionsFor(s3::provider::RequestOperation operation,

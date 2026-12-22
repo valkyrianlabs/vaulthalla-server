@@ -135,13 +135,43 @@ static std::shared_ptr<CommandUsage> mvCmd(const std::weak_ptr<CommandUsage>& pa
     return cmd;
 }
 
+static const auto restoreDays = Optional::ManyToOne(
+    "days", "How many days the readable copy stays, 1 to 365 (default: 7)", {"days"}, "n");
+static const auto restoreTier = Optional::ManyToOne(
+    "tier", "Retrieval speed: standard (default) or bulk (slower and cheaper)", {"tier"}, "standard|bulk");
+static const auto restoreYes = Flag::Alias("yes", "Request the restore; without it the command only reports", "yes");
+
+static std::shared_ptr<CommandUsage> restoreCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"restore"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Make archived files readable again: files whose only copy is in the bucket in an archive storage "
+                       "class (AWS GLACIER or DEEP_ARCHIVE). Without --yes nothing is requested: it lists how many files "
+                       "at the path are archived, their size and how long the provider takes, and how earlier requests are "
+                       "doing. With --yes it requests up to 1,000 files per run (run it again for the rest); the provider "
+                       "bills the requests, the retrieval and the temporary copy. Restored files are read like any other "
+                       "until the copy expires. Needs the Read permission on each file and, with --yes, the vault's sync "
+                       "trigger permission. Exit status: 66 not found, 77 permission denied, 1 a request failed.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner, restoreDays, restoreTier};
+    cmd->optional_flags = {restoreYes};
+    cmd->examples = {
+        {"vh fs restore 42 /tapes", "Show what is archived in /tapes and what restoring it would request."},
+        {"vh fs restore 42 /tapes --tier bulk --days 14 --yes",
+         "Request everything archived in /tapes with bulk retrieval, readable for 14 days."},
+        {"vh fs restore 42 /tapes/1987.mkv --yes", "Request one file."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"fs", "files"};
     cmd->description = "Read and write vault files without a mount (bytes travel over the vh socket): the CLI file "
                        "path on macOS, where the server never mounts vaults.";
     cmd->subcommands = {lsCmd(cmd->weak_from_this()), getCmd(cmd->weak_from_this()), putCmd(cmd->weak_from_this()),
-                        mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this())};
+                        mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this()),
+                        restoreCmd(cmd->weak_from_this())};
     cmd->examples = {
         {"vh fs ls 42 /", "List the top of vault 42."},
         {"vh fs get 42 /a.txt -o a.txt", "Download a file."},

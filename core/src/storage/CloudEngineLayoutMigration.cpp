@@ -28,7 +28,7 @@ s3::PutOutcome CloudEngine::putMigratedObject(const std::string& key, const std:
     const bool single = size < s3::Controller::MIN_PART_SIZE;
     // The provider's mutation (storage class) and nothing else: no x-amz-meta-*, whatever the vault's layout is now.
     const auto options = requestOptionsFor(single ? s3::provider::RequestOperation::PutObject
-                                                  : s3::provider::RequestOperation::CreateMultipartUpload);
+                                                  : s3::provider::RequestOperation::CreateMultipartUpload, key);
     auto own = noteOwnWrite(key, false, size, generation);
     if (single) s3Provider_->uploadObjectWithMetadata(key, source, options);
     else s3Provider_->uploadLargeObject(key, source, vl::vaultfmt::keys::partSizeFor(size), options);

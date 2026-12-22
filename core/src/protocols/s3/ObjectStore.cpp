@@ -549,7 +549,14 @@ ObjectBody ObjectStore::getObject(
         };
     } else if (const auto cloud = cloudEngine(bucket); cloud && !cloud->opaqueLayout()) {
         // (opaque_v1: an object exists only as a file's, and every file has a row; nothing to read past the database.)
-        auto remotePayload = cloud->downloadToBuffer(vaultPath);
+        std::vector<uint8_t> remotePayload;
+        try {
+            remotePayload = cloud->downloadToBuffer(vaultPath);
+        } catch (const storage::ContentArchived& e) {
+            throw archivedObject(e, key);
+        } catch (const storage::s3::ObjectNotFound&) {
+            throw noSuchKey(key);
+        }
         bytes = cloud->decryptRemotePayload(vaultPath, remotePayload);
         if (shouldMaterializeRemoteObject(bucket, cloud)) {
             try {
@@ -1038,6 +1045,8 @@ FileObjectBody ObjectStore::readFileObject(
         const auto reader = engine->openPlaintextReader(file);
         body.bytes = storage::readAll(*reader, size);
         return body;
+    } catch (const storage::ContentArchived& e) {
+        throw archivedObject(e, key);
     } catch (const storage::ContentUnavailable& e) {
         throw S3Error{"ServiceUnavailable", e.what(), http::status::service_unavailable, key};
     }

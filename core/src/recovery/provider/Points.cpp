@@ -3,6 +3,7 @@
 #include "db/query/recovery/ObjectVersion.hpp"
 #include "recovery/provider/Versions.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/s3/Archive.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/Content.hpp"
@@ -26,10 +27,12 @@ RetentionInfo RetentionInfo::from(const ProviderVersioningState& state) {
 }
 
 bool isArchiveClass(const std::optional<std::string>& storageClass) {
-    if (!storageClass) return false;
-    std::string upper = *storageClass;
-    std::ranges::transform(upper, upper.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    return upper == "GLACIER" || upper == "DEEP_ARCHIVE";
+    return storage::s3::archive::isArchiveClass(storageClass);
+}
+
+std::string archivedReason(const std::string& storageClass) {
+    return "archived in " + storageClass + ": Vaulthalla can't restore an archived earlier version; restore and copy it "
+           "with the provider's own tools";
 }
 
 RecoveryPoint fromRow(const db::query::recovery::ObjectVersionRow& row, const vault::EncryptionManager* keys,
@@ -101,7 +104,7 @@ RecoveryPoint fromRow(const db::query::recovery::ObjectVersionRow& row, const va
         p.unavailable_reason = "this is the current version: nothing to restore";
     } else if (isArchiveClass(row.storage_class)) {
         p.restorable = false;
-        p.unavailable_reason = "archived storage class (" + *row.storage_class + "): the provider must restore it first";
+        p.unavailable_reason = archivedReason(*row.storage_class);
     } else if (encrypted && row.key_version && !p.encryption.key_available) {
         p.restorable = false;
         p.unavailable_reason = "sealed under key version " + std::to_string(*row.key_version) +

@@ -19,7 +19,7 @@ import { useCredentials, useUserNames, VAULT_CREATE } from '@/features/vaults/ho
 import type { VaultType } from '@/features/vaults/model'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
 import { RequestGuardrailFields, SyncPolicyFields } from '@/features/vaults/sync/SyncPolicyFields'
-import { QuotaInput, quotaBytes, SLUG_PATTERN, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
+import { QuotaInput, quotaBytes, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
 import { UPSTREAM_ENCRYPTION_NEW, UPSTREAM_ENCRYPTION_OFF } from '@/features/vaults/encryptionCopy'
 import { useServerPolicy } from '@/lib/serverPolicy'
@@ -124,6 +124,7 @@ const NewVaultForm = () => {
   const encrypt = useWatch({ control, name: 'encrypt_upstream' })
   const credential = credentials.data?.find(c => String(c.api_key_id) === apiKeyId)
   const tiers = storageTierOptions(credential?.provider)
+  const storageTier = useWatch({ control, name: 'storage_tier_id' })
   const bucketMode = useWatch({ control, name: 'bucket_mode' })
   // Creating or adopting needs a credential with provider administration and admin.upstream.provision; anything else
   // binds a bucket by name as before.
@@ -284,7 +285,7 @@ const NewVaultForm = () => {
                     <Input id={`${ids}-bucket`} className="font-mono" autoComplete="off" spellCheck={false} aria-invalid={Boolean(errors.bucket)} {...register('bucket', { validate: (v, all) => all.type !== 's3' || (canProvision && all.bucket_mode !== 'existing') || Boolean(v.trim()) || 'Enter the bucket name' })} />
                   </Field>
                 ) : null}
-                <Field label="Storage tier" htmlFor={`${ids}-tier`} hint={tiers ? undefined : credential ? 'This provider uses its default tier.' : 'Leave empty for the provider default.'}>
+                <Field label="Storage tier" htmlFor={`${ids}-tier`} hint={tiers ? storageTierHint(credential?.provider, storageTier) : credential ? 'This provider uses its default tier.' : 'Leave empty for the provider default.'}>
                   {tiers ? (
                     <Select id={`${ids}-tier`} {...register('storage_tier_id')}>
                       {tiers.map(t => (

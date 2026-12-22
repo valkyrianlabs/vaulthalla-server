@@ -45,7 +45,7 @@ s3::CopyResult CloudEngine::copyObjectVersionAsOwnWrite(const std::string& sourc
     if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
     // CopyObjectRewrite carries the vault's storage class (x-amz-storage-class) and never replacement metadata: the
     // version's vh-iv / vh-key-version / content-hash travel with directive COPY.
-    const auto options = requestOptionsFor(s3::provider::RequestOperation::CopyObjectRewrite);
+    const auto options = requestOptionsFor(s3::provider::RequestOperation::CopyObjectRewrite, destKey);
     auto own = noteOwnWrite(destKey, false, objectSize, generation);
     auto result = s3Provider_->copyObjectVersion(sourceKey, versionId, destKey, objectSize, options,
                                                  sourceEtag.empty() ? std::nullopt : std::make_optional(sourceEtag));

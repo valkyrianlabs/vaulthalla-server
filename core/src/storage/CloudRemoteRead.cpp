@@ -270,8 +270,6 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
 
     std::error_code ec;
     if (std::filesystem::exists(f->backing_path, ec)) return detail::currentRowOf(f);  // stored meanwhile
-    if (f->requiresArchiveRestoreForBodyGet())
-        throw ContentUnavailable("Remote object is in an archive tier and must be restored first: " + f->path.string());
     if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
 
@@ -307,11 +305,11 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
         const auto head = opaque ? std::make_optional(RemoteObjectHead{.etag = {}, .content_length = std::nullopt,
                                                                        .encrypted = true, .iv_b64 = {},
                                                                        .key_version = 0, .requires_restore = false,
-                                                                       .content_hash = std::nullopt})
+                                                                       .content_hash = std::nullopt, .archive = {}})
                                  : headRemoteObject(f->path);
         if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string());
         if (head->requires_restore)
-            throw ContentUnavailable("Remote object is in an archive tier and must be restored first: " + f->path.string());
+            throw s3::archive::blocked(head->archive, f->path.string());
 
         std::string ivB64;
         unsigned int keyVersion = 0;
@@ -419,6 +417,11 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const std::shared_p
     } catch (const s3::ObjectNotFound&) {
         settle();
         throw ContentUnavailable("Remote object not found: " + f->path.string());
+    } catch (const ContentArchived& e) {
+        settle();
+        // opaque_v1 learns it from the GET (there is no HEAD), which names the object's key: name the file instead.
+        if (opaque) throw s3::archive::refused(e.storageClass(), f->path.string());
+        throw;
     } catch (...) {
         settle();
         throw;
@@ -455,7 +458,7 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey
         const auto head = headObjectKey(objectKey);
         if (!head) throw ContentUnavailable("Remote object not found: " + objectKey);
         if (head->requires_restore)
-            throw ContentUnavailable("Remote object is in an archive tier and must be restored first: " + objectKey);
+            throw s3::archive::blocked(head->archive, objectKey);
         // opaque_v1 objects carry no metadata to compare: the caller authenticates the bytes against the row.
         if (!head->encrypted ||
             (!opaqueLayout() && (head->key_version != keyVersion || (!head->iv_b64.empty() && head->iv_b64 != ivB64))))
@@ -499,8 +502,6 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const std::string& objectKey
 std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared_ptr<vh::fs::model::File>& f) const {
     namespace detail = cloud_remote_read_detail;
 
-    if (f->requiresArchiveRestoreForBodyGet())
-        throw ContentUnavailable("Remote object is in an archive tier and must be restored first: " + f->path.string());
     if (!s3Provider_) throw std::runtime_error("Cloud engine has no S3 controller");
 
     const auto self = std::static_pointer_cast<const CloudEngine>(shared_from_this());
@@ -538,7 +539,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const std::shared
     try {
         if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string());
         if (head->requires_restore)
-            throw ContentUnavailable("Remote object is in an archive tier and must be restored first: " + f->path.string());
+            throw s3::archive::blocked(head->archive, f->path.string());
         if (head->etag.empty())
             throw ContentUnavailable("Remote object has no ETag to bind ranged reads to: " + f->path.string());
         const auto remoteIv = head->iv_b64.empty() ? f->encryption_iv : head->iv_b64;

@@ -1,3 +1,4 @@
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "log/Registry.hpp"
@@ -199,6 +200,8 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeCtx);
 
     const CURLcode res = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
 
     if (!writeCtx.budgetError.empty()) throw RequestBudgetExceeded(writeCtx.budgetError, writeCtx.budgetKind);
@@ -209,4 +212,12 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
 
     if (res != CURLE_OK) throw std::runtime_error(
         fmt::format("Failed to download object from S3 to buffer: CURL error {}", res));
+
+    // An error answer's body is never the object's content.
+    if (status / 100 != 2) {
+        const std::string body(outBuffer.begin(), outBuffer.begin() + static_cast<std::ptrdiff_t>(
+                                                                          std::min<std::size_t>(outBuffer.size(), 4096)));
+        outBuffer.clear();
+        throwGetFailed(key.string(), status, body);
+    }
 }

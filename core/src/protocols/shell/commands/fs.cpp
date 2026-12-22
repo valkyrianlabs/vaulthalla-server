@@ -23,10 +23,12 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
+#include "ops/FsRestore.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "runtime/Deps.hpp"
 #include "share/Scope.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -259,6 +261,8 @@ CommandResult handleGet(const CommandCall& call) {
     std::unique_ptr<storage::PlaintextReader> reader;
     try {
         reader = target.engine->openPlaintextReader(target.file, {.integrity = storage::IntegrityPolicy::Optimistic});
+    } catch (const storage::ContentArchived& e) {
+        return fail(1, prefix, e.what());
     } catch (const storage::ContentUnavailable& e) {
         return fail(1, prefix, std::string("the content is not available locally: ") + e.what());
     }
@@ -576,6 +580,97 @@ CommandResult handleMv(const CommandCall& call) {
     return {0, "moved " + *from + " to " + *to + "\n", ""};
 }
 
+// ------------------------------------------------------------------------------------------------------ restore ----
+
+std::string files(const uint64_t n) { return std::to_string(n) + (n == 1 ? " file" : " files"); }
+
+std::string groupText(const ::vh::ops::fs::RestoreGroup& g) { return files(g.files) + " (" + humanSize(g.bytes) + ")"; }
+
+std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::fs::RestoreAsk& ask,
+                        const storage::CloudEngine& engine) {
+    const auto path = ask.path.string();
+    std::string out;
+    if (r.local) out += "  held here (no restore needed): " + files(r.local) + "\n";
+    if (r.readable) out += "  not archived:                  " + files(r.readable) + "\n";
+    if (r.restoring.files) out += "  restore under way:             " + groupText(r.restoring) + "\n";
+    if (r.restored.files)
+        out += "  restored, readable now:        " + groupText(r.restored) +
+               (r.restored_until ? ", until " + *r.restored_until : std::string{}) + "\n";
+    if (r.unknown) out += "  no answer from the provider:   " + files(r.unknown) + "\n";
+    if (r.unchecked)
+        out += "  in INTELLIGENT_TIERING:        " + files(r.unchecked) + ", read at once unless AWS archived them; name "
+               "one file to check it\n";
+
+    const auto wanted = r.toRequest();
+    if (!ask.send) {
+        for (const auto& [cls, group] : r.archived) out += "  archived in " + cls + ": " + groupText(group) + "\n";
+        if (!wanted.files) return path + ":\n" + (out.empty() ? "  no files\n" : out) + "Nothing to restore.\n";
+        const auto batch = std::min<uint64_t>(wanted.files, ::vh::ops::fs::kMaxRestoresPerCall);
+        out += "A restore would send " + std::to_string(batch) + " request" + (batch == 1 ? "" : "s") + " now" +
+               (batch < wanted.files ? " (run it again for the rest)" : "") + " and retrieve " + humanSize(wanted.bytes) +
+               " in total with the " + (ask.bulk ? "bulk" : "standard") + " retrieval tier.\n";
+        for (const auto& tier : engine.s3ProviderProfile()->storageTiers())
+            if (tier.wire_class && r.archived.contains(*tier.wire_class) && !tier.immediate_read)
+                out += "  " + *tier.wire_class + " files are readable after " +
+                       (ask.bulk ? tier.bulk_retrieval : tier.standard_retrieval) + ", for " +
+                       std::to_string(ask.days) + (ask.days == 1 ? " day" : " days") + ".\n";
+        out += "The provider bills each request, the data retrieved and, until it expires, the readable copy at the "
+               "S3 Standard rate.\nThe cost is unknown: Vaulthalla has no prices for restores.\n"
+               "Nothing was requested. Add --yes to request it.\n";
+        return path + ":\n" + out;
+    }
+
+    if (r.requested) out += "  requested now:                 " + files(r.requested) + "\n";
+    if (r.failed) out += "  failed:                        " + files(r.failed) + "\n";
+    for (const auto& line : r.failures) out += "    " + line + "\n";
+    if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
+    if (r.left) out += files(r.left) + " still to request: run the same command again.\n";
+    if (!wanted.files) out += "Nothing to restore.\n";
+    if (r.requested)
+        out += "Run it again without --yes to see how far the provider is.\n";
+    return path + ":\n" + out;
+}
+
+CommandResult handleRestore(const CommandCall& call) {
+    const std::string prefix = "fs restore";
+    const auto usage = resolveUsage({"fs", "restore"});
+    if (call.positionals.size() != usage->positionals.size())
+        return fail(tx::exitcode::kUsage, prefix, "usage: vh fs restore <vault> <path> [--days <n>] "
+                                                  "[--tier standard|bulk] [--yes]");
+    std::string error;
+    const auto ref = vaultFor(call, usage, prefix, error);
+    if (!ref) return {tx::exitcode::kNoInput, "", error};
+    if (!share::Scope::contains("/", call.positionals.at(1)))
+        return fail(tx::exitcode::kUsage, prefix, "the path escapes the vault");
+
+    ::vh::ops::fs::RestoreAsk ask{.vault_id = ref->vault->id,
+                                  .path = share::Scope::normalizeVaultPath(call.positionals.at(1)),
+                                  .send = hasFlag(call, "yes")};
+    if (const auto days = optVal(call, "days")) {
+        const auto n = parseUInt(*days);
+        if (!n) return fail(tx::exitcode::kUsage, prefix, "--days takes a number of days");
+        ask.days = *n;
+    }
+    if (const auto tier = optVal(call, "tier")) {
+        if (*tier != "standard" && *tier != "bulk")
+            return fail(tx::exitcode::kUsage, prefix, "--tier is standard or bulk (Expedited retrieval isn't offered: "
+                                                      "DEEP_ARCHIVE has none)");
+        ask.bulk = *tier == "bulk";
+    }
+    try {
+        const auto report = ::vh::ops::fs::restore(call.user, ask);
+        const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ref->engine);
+        if (!cloud) return fail(1, prefix, "this vault has no S3 bucket on this server");
+        const auto text = restoreText(report, ask, *cloud);
+        const bool bad = report.stopped || report.failed;
+        return bad ? CommandResult{1, "", text} : CommandResult{0, text, ""};
+    } catch (const ::vh::ops::Conflict& e) {
+        return fail(1, prefix, e.what());   // the bucket is out of reach, not "already exists"
+    } catch (...) {
+        return opsFailure(prefix);
+    }
+}
+
 CommandResult handleFs(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
@@ -585,6 +680,7 @@ CommandResult handleFs(const CommandCall& call) {
     if (isCommandMatch({"fs", "rm"}, sub)) return handleRm(subcall);
     if (isCommandMatch({"fs", "mkdir"}, sub)) return handleMkdir(subcall);
     if (isCommandMatch({"fs", "mv"}, sub)) return handleMv(subcall);
+    if (isCommandMatch({"fs", "restore"}, sub)) return handleRestore(subcall);
     return invalid(call.constructFullArgs(), "Unknown fs subcommand: '" + std::string(sub) + "'");
 }
 

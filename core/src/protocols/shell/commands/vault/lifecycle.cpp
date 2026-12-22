@@ -58,7 +58,14 @@ CommandResult handle_vault_update(const CommandCall& call) {
         auto attempt = req;
         attempt.accept_waiver = accept;
         return ops::vaults::update(call.user, attempt);
-    }, [](const auto& v) { return "Successfully updated vault!\n" + to_string(v); });
+    }, [chosen = req.storage_tier.has_value()](const auto& v) {
+        std::string notes;
+        if (const auto s3 = std::dynamic_pointer_cast<::vh::vault::model::S3Vault>(v); chosen && s3)
+            notes = storageTierNotes(s3->api_key_id, s3->storage_tier_id) +
+                    "The tier applies to files uploaded from now on. Files already in the bucket keep the storage class "
+                    "they have.\n";
+        return "Successfully updated vault!\n" + to_string(v) + notes;
+    });
 }
 
 namespace {

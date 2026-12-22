@@ -497,10 +497,11 @@ void Local::handleVaultKeyRotation() {
 
         const auto message = fmt::format(
             "Vault key rotation for vault '{}' is not finished (key version {}): {} of {} file(s) re-encrypted, {} "
-            "failed, {} deferred (open), {} changed mid-rotation, {} still on an older key, {} unresolved rotation "
+            "failed, {} deferred (open), {} changed mid-rotation, {} archived (each needs a restore first: vh fs "
+            "restore), {} still on an older key, {} unresolved rotation "
             "sidecar(s){}{}. The previous key stays loaded, so every file remains readable; the next sync pass retries.",
             vaultId, result.keyVersion, result.batch.rotated, result.attempted, result.batch.failures.size(),
-            result.batch.deferred, result.batch.conflicts, result.remaining, result.recovery.unresolved,
+            result.batch.deferred, result.batch.conflicts, result.batch.archived, result.remaining, result.recovery.unresolved,
             result.batch.aborted ? ", stopped early (S3 request budget)" : "",
             result.reconcileError.empty() ? "" : ", remote index not updated: " + result.reconcileError);
 

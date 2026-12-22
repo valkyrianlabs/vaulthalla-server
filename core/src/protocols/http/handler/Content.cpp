@@ -105,6 +105,9 @@ namespace {
 
 constexpr std::string_view kLinkUnavailable =
     "This download link isn't available. It may have expired or been revoked; ask the person who sent it for a new one.\n";
+constexpr std::string_view kLinkArchived =
+    "This file is archived in cloud storage and can't be downloaded right now. Ask the person who sent it to restore it; "
+    "the same link works once that has finished, which can take up to two days.\n";
 
 }
 
@@ -151,6 +154,9 @@ model::preview::Response directLink(request&& req) {
         return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const access::NotFound&) {
         return plainText(req, status::not_found, kLinkUnavailable);
+    } catch (const storage::ContentArchived& e) {
+        log::Registry::http()->info("[DirectLink] {}", e.what());
+        return plainText(req, status::conflict, kLinkArchived);
     } catch (const std::exception& e) {
         return errorFor(req, e);
     }

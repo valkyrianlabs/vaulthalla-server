@@ -193,8 +193,6 @@ storage::CloudEngine::RemoteObjectHead requireRemoteUnchanged(const storage::Clo
     if (!same)
         throw ConflictStale("the remote object changed after the conflict was recorded; the next sync refreshes it, "
                             "then decide again");
-    if (head->requires_restore)
-        throw storage::ContentUnavailable("the remote object is in an archive tier and needs a restore first");
     return *head;
 }
 
@@ -249,8 +247,6 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
         price.commit();
         baseline = model::Baseline::afterUpload(*local);
     } else {
-        if (remote->requiresArchiveRestoreForBodyGet())
-            throw storage::ContentUnavailable("the remote object is in an archive tier and needs a restore first");
         const auto expectedSourceId = storage::generationOf(*local).sourceId();
         const model::Action action{model::ActionType::Download, {local->path.u8string()}, local, remote};
         PriceGuard price(*engine, plannedFor(*engine, action), "conflict_resolve", key);
@@ -258,6 +254,8 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
         {
             const storage::ScopedS3RequestUsageCapture capture(*engine, policy->s3_request_budget);
             const auto head = requireRemoteUnchanged(*engine, conflict, local->path);
+            // Only keeping the remote side reads it: an upload replaces an archived object as it is.
+            if (head.requires_restore) throw storage::s3::archive::blocked(head.archive, local->path.string());
             adoptHead(*remote, head);
             std::vector<uint8_t> plaintext;
             try {
@@ -295,8 +293,6 @@ std::vector<uint8_t> ConflictResolver::fetchRemoteForPreview(const std::shared_p
     const auto recordedSize = conflict.remote.size_bytes;
     if (recordedSize > vh::vault::content::newSealedSize(maxBytes))
         throw ContentTooLarge("the remote copy is too large to preview", maxBytes);
-    if (remote->requiresArchiveRestoreForBodyGet())
-        throw storage::ContentUnavailable("the remote object is in an archive tier and needs a restore first");
 
     const auto policy = policyOf(*engine);
     model::S3CostEstimate planned;
@@ -316,8 +312,7 @@ std::vector<uint8_t> ConflictResolver::fetchRemoteForPreview(const std::shared_p
         const storage::ScopedS3RequestUsageCapture capture(*engine, budget);
         const auto head = engine->headRemoteObject(local->path);
         if (!head) throw ConflictStale("the remote object no longer exists");
-        if (head->requires_restore)
-            throw storage::ContentUnavailable("the remote object is in an archive tier and needs a restore first");
+        if (head->requires_restore) throw storage::s3::archive::blocked(head->archive, local->path.string());
         if (head->content_length && *head->content_length > vh::vault::content::newSealedSize(maxBytes))
             throw ContentTooLarge("the remote copy is too large to preview", maxBytes);
         adoptHead(*remote, *head);

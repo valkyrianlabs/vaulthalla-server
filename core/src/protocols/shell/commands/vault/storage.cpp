@@ -6,8 +6,11 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "CommandUsage.hpp"
 
+#include "db/query/vault/APIKey.hpp"
 #include "ops/Error.hpp"
 #include "ops/VaultStorage.hpp"
+#include "storage/s3/provider/Registry.hpp"
+#include "vault/model/APIKey.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -17,6 +20,17 @@
 #include <string>
 
 namespace vh::protocols::shell::commands::vault {
+
+std::string storageTierNotes(const unsigned int apiKeyId, const std::optional<std::string>& tierId) {
+    if (!tierId) return "";
+    const auto key = db::query::vault::APIKey::getAPIKey(apiKeyId);
+    if (!key) return "";
+    const auto tier = storage::s3::provider::resolve(key->provider)->normalizeStorageTier(tierId);
+    if (!tier.ok || !tier.resolved) return "";
+    std::string out;
+    for (const auto& line : storage::s3::provider::tierConditions(*tier.resolved)) out += "  " + line + "\n";
+    return out.empty() ? out : "About storage tier " + tier.resolved->id + " (" + tier.resolved->display_name + "):\n" + out;
+}
 
 namespace storage_cli {
 

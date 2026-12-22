@@ -16,6 +16,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
+#include "storage/s3/Archive.hpp"
 #include "sync/model/Action.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -86,6 +87,13 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
     Remote remote;
     remote.encryptUpstream = !s3 || s3->encrypt_upstream;
     remote.download = [cloud](const FileSP& file) {
+        // An object the index knows to be archived, with no restore requested, is not asked for on every pass.
+        if (cloud->vault)
+            if (const auto row = db::query::sync::RemoteObjectIndex::getFile(cloud->vault->id, cloud->objectKeyOf(*file));
+                row && row->requiresArchiveRestoreForBodyGet())
+                throw storage::s3::archive::blocked(
+                    storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status),
+                    file->path.string());
         auto bytes = cloud->downloadToBuffer(file->path);
         // opaque_v1 (#369/#371): what the bucket holds at o/<uid> must be this file's object. Its header binds the
         // vault, the object uid and the key version; the generation check against the row comes later (the object may

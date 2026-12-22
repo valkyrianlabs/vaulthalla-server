@@ -9,6 +9,7 @@
 
 #include "storage/s3/Controller.hpp"
 #include "recovery/usage/Ledger.hpp"
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/curl/Http.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "vault/model/APIKey.hpp"
@@ -368,6 +369,9 @@ CopyResult Controller::copyObjectVersion(const std::string& sourceKey, const std
     if (response.transport_ok && response.status == 412)
         throw ConditionalRequestFailed(fmt::format("S3 copy source {}@{} no longer matches {}", sourceKey,
                                                    sourceVersionId, ifSourceMatchEtag.value_or("")));
+    if (response.transport_ok)
+        if (const auto archived = archive::archivedClassOf(response.status, response.body))
+            throw archive::refused(*archived, sourceKey + "@" + sourceVersionId);
     if (!response.ok() || response.truncated)
         throw std::runtime_error(fmt::format("S3 copy {}@{} → {} failed ({})", sourceKey, sourceVersionId, destKey,
                                              version_detail::describe(response)));

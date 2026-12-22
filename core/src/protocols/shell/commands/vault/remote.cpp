@@ -185,7 +185,8 @@ CommandResult attachCmd(const CommandCall& call) {
                         .pricing_source = pricingSourceAnswer(call)});
         if (json) return ok(vrops::toJson(status).dump(4));
         return ok("Attach started: the vault's files are uploaded in the background while it stays in use.\n" +
-                  statusText(status) + "Follow it with: vh vault remote status " + std::to_string(status.vault_id) + "\n");
+                  statusText(status) +
+                  (status.attach ? storageTierNotes(*keyId, status.attach->storage_tier_id) : std::string{}) + "Follow it with: vh vault remote status " + std::to_string(status.vault_id) + "\n");
     } catch (const vh::ops::Error& e) {
         return invalid(std::string(ERR) + ": " + e.what());
     }

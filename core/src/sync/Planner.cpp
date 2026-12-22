@@ -10,6 +10,7 @@
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 
 using namespace vh::sync;
@@ -25,6 +26,31 @@ bool sameOpaqueGeneration(const File& local, const File& remote) {
     return !local.encryption_iv.empty() && local.encryption_iv == remote.encryption_iv &&
            local.encrypted_with_key_version == remote.encrypted_with_key_version &&
            local.size_bytes == remote.size_bytes;
+}
+
+// An archived object is never downloaded by itself: AWS charges for the restore, so a person asks for it (vh fs
+// restore). True when the object can't be read now; it is counted and stays remote. Once a restore was requested the
+// provider is asked whether it has finished (one HEAD), and a restored object is downloaded like any other.
+bool skippedAsArchived(const std::shared_ptr<Cloud>& ctx, const std::shared_ptr<File>& remote,
+                       S3CostEstimate* planningNotes) {
+    namespace archive = vh::storage::s3::archive;
+    const auto indexed = archive::fromIndex(remote->remote_storage_class, remote->remote_restore_status);
+    if (indexed.state == archive::State::Readable) return false;
+    std::string why;
+    if (const auto engine = ctx->cloudEngine(); engine && indexed.state != archive::State::Archived) {
+        try {
+            const auto blocked = engine->selectedDownloadBlocked(remote);
+            if (!blocked) return false;
+            why = blocked->what();
+        } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
+            why = e.what();
+        }
+    } else {
+        why = archive::blocked(indexed, remote->path.string()).what();
+    }
+    if (planningNotes) ++planningNotes->archive_tier_downloads_skipped;
+    vh::log::Registry::sync()->debug("[SyncPlanner] Not downloading '{}': {}", vh::log::path(remote->path), why);
+    return true;
 }
 
 }
@@ -79,13 +105,7 @@ std::vector<Action> Planner::build(
         if (!L && R) {
             if (policy->downloadRemoteOnly()) {
                 const bool indexOnly = policy->strategy == RemotePolicy::Strategy::Cache;
-                if (!indexOnly && R->requiresArchiveRestoreForBodyGet()) {
-                    if (planningNotes) ++planningNotes->archive_tier_downloads_skipped;
-                    log::Registry::sync()->warn(
-                        "[SyncPlanner] Skipping automatic body GET for archived S3 object '{}'",
-                        log::path(R->path));
-                    continue;
-                }
+                if (!indexOnly && skippedAsArchived(ctx, R, planningNotes)) continue;
 
                 plan.push_back({ indexOnly ? ActionType::IndexRemoteOnly : ActionType::Download, k, nullptr, R, indexOnly });
             }
@@ -99,10 +119,7 @@ std::vector<Action> Planner::build(
             if (ctx->scope && ctx->scope->changed.contains(k.rel) && !ctx->hasOpenConflict(L->id)) {
                 const auto* base = ctx->baselineFor(L->id);
                 if (base && !localChangedSince(*L, *base)) {
-                    if (R->requiresArchiveRestoreForBodyGet()) {
-                        if (planningNotes) ++planningNotes->archive_tier_downloads_skipped;
-                        continue;
-                    }
+                    if (skippedAsArchived(ctx, R, planningNotes)) continue;
                     plan.push_back({ ActionType::Download, k, L, R });
                     continue;
                 }
@@ -175,13 +192,7 @@ std::vector<Action> Planner::build(
                         plan.push_back({ ActionType::Upload, k, L, R });
                         continue;
                     case Divergence::RemoteOnly:
-                        if (R->requiresArchiveRestoreForBodyGet()) {
-                            if (planningNotes) ++planningNotes->archive_tier_downloads_skipped;
-                            log::Registry::sync()->warn(
-                                "[SyncPlanner] Skipping automatic body GET for archived S3 object '{}'",
-                                log::path(R->path));
-                            continue;
-                        }
+                        if (skippedAsArchived(ctx, R, planningNotes)) continue;
                         plan.push_back({ ActionType::Download, k, L, R });
                         continue;
                     case Divergence::Both:
@@ -200,6 +211,7 @@ std::vector<Action> Planner::build(
                         plan.push_back({ ActionType::Upload, k, L, R });
                         break;
                     case Conflict::Resolution::KEPT_REMOTE:
+                        if (skippedAsArchived(ctx, R, planningNotes)) break;
                         plan.push_back({ ActionType::Download, k, L, R });
                         break;
                     // TODO: finishing handling Resolution cases (e.g. KEPT_BOTH, etc.)
@@ -212,13 +224,7 @@ std::vector<Action> Planner::build(
 
             // Non-conflict decision: by strategy/policy
             if (auto a = policy->decideForBoth(L, R)) {
-                if (*a == ActionType::Download && R->requiresArchiveRestoreForBodyGet()) {
-                    if (planningNotes) ++planningNotes->archive_tier_downloads_skipped;
-                    log::Registry::sync()->warn(
-                        "[SyncPlanner] Skipping automatic body GET for archived S3 object '{}'",
-                        log::path(R->path));
-                    continue;
-                }
+                if (*a == ActionType::Download && skippedAsArchived(ctx, R, planningNotes)) continue;
                 plan.push_back({ *a, k, L, R });
             }
         }

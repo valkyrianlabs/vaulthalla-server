@@ -322,7 +322,8 @@ namespace vh::storage {
             case EXDEV: return "copying between vaults is not supported";
             case EINVAL: return "a folder cannot be copied into itself, and a symlink in it may not point outside the vault";
             case ENOSPC: return "not enough space left in the vault's quota";
-            case ENODATA: return "a file's content is not stored locally and could not be fetched";
+            case ENODATA: return "a file's content is not stored locally and could not be fetched (an "
+                                 "archived object needs a restore first)";
             default: return std::strerror(-err);
             }
         }();
