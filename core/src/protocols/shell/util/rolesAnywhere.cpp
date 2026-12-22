@@ -4,7 +4,9 @@
 #include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace vh::protocols::shell {
 
@@ -19,9 +21,18 @@ std::optional<aws::RolesAnywhere> rolesAnywhereFromOptions(const CommandCall& ca
         given = true;
         return true;
     };
-    take("trust-anchor", config.trust_anchor_arn);
-    take("profile", config.profile_arn);
-    take("role", config.role_arn);
+    const bool anchor = take("trust-anchor", config.trust_anchor_arn);
+    const bool profile = take("profile", config.profile_arn);
+    const bool role = take("role", config.role_arn);
+    if (const auto code = optVal(call, std::string("setup-code"))) {
+        if (anchor || profile || role) throw ops::Invalid("--setup-code holds the three ARNs; leave out the others");
+        try {
+            config = aws::withSetupCode(std::move(config), *code);
+        } catch (const std::invalid_argument& e) {
+            throw ops::Invalid(e.what());
+        }
+        given = true;
+    }
     if (const auto duration = optVal(call, std::string("duration"))) {
         const auto seconds = parseUInt(*duration);
         if (!seconds) throw ops::Invalid("--duration is a number of seconds, 900 to 43200");
@@ -45,14 +56,28 @@ std::optional<aws::RolesAnywhere> rolesAnywhereFromOptions(const CommandCall& ca
     return config;
 }
 
-aws::RolesAnywhere promptRolesAnywhere(IO& io, const std::string& setupCommand) {
-    io.print("IAM Roles Anywhere needs three ARNs from AWS. Run `" + setupCommand +
-             "` first: it prints the AWS commands that create them.\n");
-    aws::RolesAnywhere config;
-    config.trust_anchor_arn = io.prompt("Trust anchor ARN:", "");
-    config.profile_arn = io.prompt("Profile ARN:", "");
-    config.role_arn = io.prompt("Role ARN:", "");
-    return config;
+std::string setupSteps(const ops::aws_authority::Setup& setup, const bool bucketNamed) {
+    return "1. Open this link in a browser that is signed in to AWS as an administrator:\n\n" + setup.console_url +
+           "\n\n2. " + (bucketNamed ? "" : "Enter the bucket's name. ") +
+           "Tick the box about IAM resources, choose Create stack, and wait until it is complete (under a minute).\n"
+           "3. Copy SetupCode from the stack's Outputs tab.\n";
+}
+
+aws::RolesAnywhere setUpRolesAnywhere(const CommandCall& call, ops::aws_authority::SetupRequest request) {
+    auto& io = *call.io;
+    if (!request.region) request.region = io.prompt("AWS region: [us-east-1]", "us-east-1");
+    if (!request.email && !request.bucket) {
+        request.bucket = io.prompt("S3 bucket this key may use:", "");
+        request.create_bucket = io.confirm("Should AWS create this bucket now? [no]", true);
+    }
+    const auto setup = ops::aws_authority::setup(call.user, request);
+    io.print(setup.console_url.empty() ? setup.commands + "\n" : setupSteps(setup, true) + "\n");
+    try {
+        return aws::withSetupCode({}, io.prompt(setup.console_url.empty() ? "The three ARNs, or the vh command it printed:"
+                                                                          : "SetupCode:", ""));
+    } catch (const std::invalid_argument& e) {
+        throw ops::Invalid(e.what());
+    }
 }
 
 }

@@ -73,11 +73,12 @@ static CommandResult handleCreateAPIKey(const CommandCall &call) {
         // AWS without credentials on the command line: Roles Anywhere is what to use.
         if (req.provider == S3Provider::AWS && !req.roles_anywhere && req.access_key.empty() &&
             req.secret_access_key.empty()) {
-            const auto setup = "vh aws setup " + req.name;
             if (!call.io)
-                throw ops::Invalid("an AWS key needs --trust-anchor, --profile and --role (`" + setup +
-                                   "` prints the AWS commands that create them), or --access and --secret");
-            req.roles_anywhere = promptRolesAnywhere(*call.io, setup);
+                throw ops::Invalid("an AWS key needs --setup-code (`vh aws setup " + req.name +
+                                   "` prints the link that makes one), or --access and --secret");
+            req.roles_anywhere = setUpRolesAnywhere(
+                call, {.key = req.name,
+                       .region = req.region == "auto" ? std::nullopt : std::optional(req.region)});
         }
         return ops::api_keys::create(call.user, req);
     }, [](const auto &key) {

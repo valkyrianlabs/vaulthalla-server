@@ -62,6 +62,10 @@ inline constexpr std::uint32_t kMaxSessionSeconds = 43200;
 // another host, and customers' own servers live under amazonaws.com too.
 [[nodiscard]] bool isS3Endpoint(const std::string& endpoint);
 
+// `config` with the three ARNs found in `text`: the SetupCode a stack of aws/Setup.hpp shows, or any text that names each
+// ARN once, such as the command the AWS CLI setup prints. Throws std::invalid_argument when one is missing or twice there.
+[[nodiscard]] RolesAnywhere withSetupCode(RolesAnywhere config, const std::string& text);
+
 // The common name for a key: "vaulthalla-" and 32 hex digits of SHA-256 over this node's id, the owner and the key's
 // name. Known before the key exists (the AWS role has to name it first) and different for every owner, so one user
 // cannot have a certificate issued that another user's role trusts.

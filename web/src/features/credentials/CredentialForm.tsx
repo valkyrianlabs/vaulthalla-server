@@ -75,7 +75,8 @@ const CredentialFields = ({
 }: {
   initial: ProviderCredential | null
   usedBy: VaultRef[] | null
-  onDone: () => void
+  // `added`: the new credential and the bucket its AWS setup named.
+  onDone: (added?: { id: number; bucket: string }) => void
 }) => {
   const editing = Boolean(initial)
   const can = useCredentialPerms()
@@ -86,6 +87,7 @@ const CredentialFields = ({
   const [auth, setAuth] = useState<AuthMode>(initial?.auth ?? 'roles_anywhere')
   const [arns, setArns] = useState(rolesAnywhereValues(initial?.roles_anywhere ?? null))
   const [aws, setAws] = useState(initial?.provider === 'AWS')
+  const [bucket, setBucket] = useState('')
   const roles = aws && auth === 'roles_anywhere'
   const needsSecret = !roles && initial?.auth !== 'access_key'
   const {
@@ -139,7 +141,7 @@ const CredentialFields = ({
         await invalidate('storage.apiKey.list', 'storage.apiKey.get')
         notify.success('Credential updated', values.name.trim())
       } else {
-        await api.send('storage.apiKey.add', {
+        const { api_key: added } = await api.send('storage.apiKey.add', {
           name: values.name.trim(),
           provider: values.provider as ProviderName,
           endpoint: values.endpoint.trim(),
@@ -150,6 +152,7 @@ const CredentialFields = ({
         })
         await invalidate('storage.apiKey.list')
         notify.success('Credential added', values.name.trim())
+        if (roles && bucket.trim()) return onDone({ id: added.api_key_id, bucket: bucket.trim() })
       }
       onDone()
     } catch (err) {
@@ -210,7 +213,7 @@ const CredentialFields = ({
               hint={
                 editing ? undefined
                 : roles ?
-                  'Leave empty for the trust anchor’s region.'
+                  'The region of the bucket. Leave empty for us-east-1.'
                 : 'Leave empty for “auto” (Cloudflare R2).'
               }>
               <Input
@@ -238,6 +241,7 @@ const CredentialFields = ({
                   onChange={setArns}
                   target={initial ? { id: initial.api_key_id } : { name }}
                   region={region}
+                  bucket={{ value: bucket, onChange: setBucket }}
                 />
               : null}
             </div>
@@ -399,7 +403,17 @@ export const NewCredentialPage = () => {
         description="How Vaulthalla signs in to your upstream S3-compatible storage account."
       />
       {can.create ?
-        <CredentialFields initial={null} usedBy={null} onDone={() => router.push('/credentials')} />
+        <CredentialFields
+          initial={null}
+          usedBy={null}
+          onDone={added =>
+            router.push(
+              added ?
+                `/vaults/new?type=s3&api_key_id=${added.id}&bucket=${encodeURIComponent(added.bucket)}`
+              : '/credentials',
+            )
+          }
+        />
       : <Panel>
           <p className="text-fg-subtle text-sm">You don&apos;t have permission to add provider credentials.</p>
         </Panel>

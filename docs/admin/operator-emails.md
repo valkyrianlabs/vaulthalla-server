@@ -49,8 +49,8 @@ vh email provider resend set
 vh email provider ses set
 ```
 
-Run the one for your provider. For SES, run `vh aws setup --email` first: SES email then signs in with
-[IAM Roles Anywhere](/vaults/aws-roles-anywhere#ses-email), and no AWS access key is stored. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
+Run the one for your provider. The SES command prints a link that sets up AWS, so SES email signs in with
+[IAM Roles Anywhere](/vaults/aws-roles-anywhere#ses-email) and no AWS access key is stored. Do not put API keys, SES access keys, or secret keys in `.env` files or provider credential files.
 
 ### Check and send a test
 

@@ -25,14 +25,14 @@ std::optional<std::string> awsText(const nlohmann::json& payload, const char* fi
 nlohmann::json Aws::setup(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
     vh::ops::aws_authority::SetupRequest req{.email = payload.value("email", false),
                                              .region = awsText(payload, "region"),
-                                             .bucket = awsText(payload, "bucket")};
+                                             .bucket = awsText(payload, "bucket"),
+                                             .create_bucket = payload.value("create_bucket", false)};
     const auto name = awsText(payload, "name");
     const bool id = payload.contains("id") && !payload.at("id").is_null();
     if (id && name) throw vh::ops::Invalid("name an API key by id or by name, not both");
     if (id) req.key = payload.at("id").get<unsigned int>();
     else if (name) req.key = *name;
-    const auto out = vh::ops::aws_authority::setup(session->user, req);
-    return {{"subject", out.subject}, {"region", out.region}, {"commands", out.commands}, {"existing", out.existing}};
+    return vh::ops::aws_authority::setup(session->user, req);
 }
 
 }

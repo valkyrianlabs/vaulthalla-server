@@ -22,6 +22,11 @@ How this node signs in to AWS without a long-lived access key (user docs: `docs/
   CA and signs nothing else. Rotation: `rotate` stages `next`; the trust anchor takes both certificates (AWS allows two,
   no ARN changes); `confirm` needs a session with `next` for every managed configuration, except one that AWS definitively
   refuses with `active` too (an outage, throttling or 5xx never promotes).
+- **The setup in AWS** (`aws/Setup.*`): `stackTemplate()` is the CloudFormation template, `consoleUrl()` the console link
+  that fills it in, `commands()` the same with the AWS CLI; all three use `s3Policy`/`sesPolicy`. AWS only reads templates
+  from S3, so the template is published in the bucket of `kTemplateUrl`, whose version id pins the bytes. After any change
+  to it, `AwsSetup.TheTemplateGrantsWhatTheCommandsGrant` fails until it is published again: `vh aws setup --template`,
+  upload as a new version, set `kTemplateUrl` and `kTemplateSha256`. Never delete an old version: released servers link to it.
 - **Common names** are the server's (`subjectForKey`: node id, owner, key name; kept across renames), never a client's:
   the AWS role pins `aws:PrincipalTag/x509Subject/CN`, so whoever could choose a name could use another key's role.
 - **`api_keys.auth`**: a `roles_anywhere` key has no secret columns (CHECK), belongs to provider AWS with

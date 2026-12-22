@@ -131,6 +131,27 @@ std::optional<std::string> problemWith(const RolesAnywhere& c) {
     return std::nullopt;
 }
 
+RolesAnywhere withSetupCode(RolesAnywhere config, const std::string& text) {
+    // A role's name may hold a comma, which also separates the ARNs: it ends where the next ARN starts.
+    static const std::regex arn(R"(arn:aws[a-z-]*:(?:rolesanywhere:[a-z0-9-]+:[0-9]{12}:(trust-anchor|profile)/[A-Za-z0-9-]+)"
+                                R"(|iam::[0-9]{12}:(role)/(?:(?!,arn:)[A-Za-z0-9_+=,.@/-])+))");
+    if (text.size() > 8192) throw std::invalid_argument("that is too long to be a setup code");
+    std::array<std::string*, 3> fields{&config.trust_anchor_arn, &config.profile_arn, &config.role_arn};
+    std::array<bool, 3> seen{};
+    for (std::sregex_iterator it(text.begin(), text.end(), arn), end; it != end; ++it) {
+        const auto kind = (*it)[1].matched ? (*it)[1].str() : (*it)[2].str();
+        const std::size_t at = kind == "trust-anchor" ? 0 : kind == "profile" ? 1 : 2;
+        if (seen[at] && *fields[at] != it->str())
+            throw std::invalid_argument("the setup code names more than one " + kind + "; paste the code of one setup");
+        *fields[at] = it->str();
+        seen[at] = true;
+    }
+    if (!seen[0] || !seen[1] || !seen[2])
+        throw std::invalid_argument("that is not a setup code: it holds the ARNs of a trust anchor, a profile and a role "
+                                    "(copy SetupCode from the Outputs tab of the stack in AWS)");
+    return config;
+}
+
 std::string subjectForKey(const std::string_view nodeId, const unsigned int ownerId, const std::string_view keyName) {
     return subjectOf("key\n" + std::string(nodeId) + "\n" + std::to_string(ownerId) + "\n" + std::string(keyName));
 }

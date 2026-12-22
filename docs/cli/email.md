@@ -79,14 +79,15 @@ vh email history --limit 100
 
 ::usage[vh email provider ses set [options]]
 
-With `--trust-anchor`, `--profile` and `--role`, SES email signs in with IAM Roles Anywhere; `vh aws setup --email` prints
-the AWS commands that create them. Vaulthalla gets a session from AWS before it saves anything, and deletes a stored SES
-access key afterwards. Without options the command asks which way to sign in. Access keys are only read from hidden
+With `--setup-code`, SES email signs in with IAM Roles Anywhere; `vh aws setup --email` prints the link that makes the code.
+`--trust-anchor`, `--profile` and `--role` take the same three ARNs one by one. Vaulthalla gets a session from AWS before it saves anything, and deletes a stored SES
+access key afterwards. Without options the command asks which way to sign in and does the whole setup. Access keys are only read from hidden
 prompts.
 
 ::docs-table[vh email provider ses set]{kind="options" from="cli:email provider ses set" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
+| `--setup-code` |  | `code` |  | SetupCode AWS shows after `vh aws setup`, instead of the three ARNs. |
 | `--trust-anchor` |  | `arn` |  | IAM Roles Anywhere trust anchor ARN (`vh aws setup` prints how to make one). |
 | `--profile` |  | `arn` |  | IAM Roles Anywhere profile ARN. |
 | `--role` |  | `arn` |  | ARN of the IAM role to use. |

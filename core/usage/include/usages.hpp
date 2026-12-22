@@ -10,7 +10,7 @@ struct CommandCall;
 
 namespace aku {
 [[nodiscard]] std::string usage_cloud_provider();
-// --trust-anchor, --profile, --role, --duration, --certificate, --private-key, --chain, --managed: how an API key or SES
+// --setup-code, --trust-anchor, --profile, --role, --duration, --certificate, --private-key, --chain, --managed: how an API key or SES
 // email signs in with IAM Roles Anywhere (read by protocols/shell/util/rolesAnywhere.hpp).
 [[nodiscard]] std::vector<Optional> rolesAnywhereOptions();
 [[nodiscard]] Flag managedCertificatesFlag();

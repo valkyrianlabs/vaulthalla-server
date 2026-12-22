@@ -1,11 +1,13 @@
 // `vh aws ...`: the CLI adapter for ops::aws_authority.
 
+#include "aws/Setup.hpp"
 #include "ops/AwsAuthority.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/rolesAnywhere.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
@@ -116,19 +118,22 @@ CommandResult handleAuthority(const CommandCall& call) {
 }
 
 CommandResult handleSetup(const CommandCall& call) {
+    if (hasFlag(call, "template")) return ok(vh::aws::setup::stackTemplate());
     const bool email = hasKey(call, "email");
     if (call.positionals.size() != (email ? 0U : 1U))
         return invalid(call.constructFullArgs(), "aws setup: name an API key, or use --email");
     auth::SetupRequest req{.email = email, .region = optVal(call, std::string("region")),
-                           .bucket = optVal(call, std::string("bucket"))};
+                           .bucket = optVal(call, std::string("bucket")),
+                           .create_bucket = hasFlag(call, "create-bucket")};
     if (!email) {
         if (const auto id = parseUInt(call.positionals[0])) req.key = *id;
         else req.key = call.positionals[0];
     }
     return runOp("aws setup", [&] { return auth::setup(call.user, req); }, [&](const auth::Setup& s) {
-        if (!hasFlag(call, "json")) return s.commands;
-        return nlohmann::json{{"subject", s.subject}, {"region", s.region}, {"commands", s.commands},
-                              {"existing", s.existing}}.dump(4) + "\n";
+        if (hasFlag(call, "json")) return nlohmann::json(s).dump(4) + "\n";
+        if (hasFlag(call, "commands") || s.console_url.empty()) return s.commands;
+        return setupSteps(s, req.email || req.bucket.has_value()) + "\nThen run, with that code:\n\n" + s.finish +
+               "\n\nTo use the AWS CLI instead of the link, add --commands.\n";
     });
 }
 

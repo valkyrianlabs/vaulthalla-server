@@ -9,6 +9,7 @@
 #include "aws/Overview.hpp"
 #include "aws/Setup.hpp"
 #include "stats/model/DashboardOverview.hpp"
+#include "storage/s3/sigv4/Signer.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -525,6 +526,103 @@ TEST(AwsSetup, TheRoleTrustsOnlyThisServersCertificateForThisKey) {
     }
     for (const auto& policy : {aws::setup::s3Policy("aws", "vhs"), aws::setup::sesPolicy()})
         EXPECT_FALSE(nlohmann::json::parse(policy, nullptr, false).is_discarded());
+}
+
+TEST(AwsSetup, TheConsoleLinkFillsInWhatTheTemplateAsksFor) {
+    const aws::setup::Input in{.certificate_pem = "-----BEGIN CERTIFICATE-----\nA+/A\nBB==\n-----END CERTIFICATE-----\n",
+                               .subject = config().subject, .region = "us-east-2", .key_name = "tapes 'n film",
+                               .key_id = std::nullopt, .bucket = "vhs", .trust_anchor_arn = std::nullopt};
+    const auto url = aws::setup::consoleUrl(in);
+    const auto has = [&](const std::string& part) { return url.find(part) != std::string::npos; };
+    EXPECT_TRUE(url.starts_with("https://us-east-2.console.aws.amazon.com/cloudformation/home?region=us-east-2"
+                                "#/stacks/create/review?templateURL=https%3A%2F%2F")) << url;
+    EXPECT_TRUE(has("&stackName=" + in.subject.substr(0, 23) + "&")) << url;
+    EXPECT_TRUE(has("&param_Purpose=S3&param_Bucket=vhs&param_Subject=" + in.subject)) << url;
+    EXPECT_TRUE(url.ends_with("&param_Certificate=A%2B%2FABB%3D%3D")) << "one line, percent-encoded: " << url;
+    EXPECT_FALSE(has("tapes")) << "the key's name stays here";
+    EXPECT_FALSE(has("CreateBucket")) << url;
+    EXPECT_EQ(url.find_first_of(" '\"<>\n"), std::string::npos) << url;
+    EXPECT_EQ(aws::setup::finishCommand(in),
+              R"(vh api-key create 'tapes '\''n film' --provider aws --setup-code '<SetupCode>')");
+
+    // Every parameter of the link is one of the template's, and every one without a default is in the link.
+    const auto parameters = nlohmann::json::parse(aws::setup::stackTemplate()).at("Parameters");
+    for (std::size_t at = 0; (at = url.find("&param_", at)) != std::string::npos;) {
+        at += 7;
+        EXPECT_TRUE(parameters.contains(url.substr(at, url.find('=', at) - at))) << url.substr(at);
+    }
+    for (const auto& [name, parameter] : parameters.items())
+        if (!parameter.contains("Default")) { EXPECT_TRUE(has("&param_" + name + "=")) << name; }
+
+    auto made = in;
+    made.create_bucket = true;
+    EXPECT_NE(aws::setup::consoleUrl(made).find("&param_CreateBucket=yes"), std::string::npos);
+    EXPECT_NE(aws::setup::commands(made).find("aws s3api create-bucket --region us-east-2 --bucket vhs"), std::string::npos);
+    made.bucket.reset();
+    EXPECT_THROW((void)aws::setup::consoleUrl(made), std::invalid_argument);
+
+    auto email = in;
+    email.key_name.reset();
+    email.bucket.reset();
+    EXPECT_NE(aws::setup::consoleUrl(email).find("&param_Purpose=SES&param_Subject="), std::string::npos);
+    EXPECT_EQ(aws::setup::finishCommand(email), "vh email provider ses set --region us-east-2 --setup-code '<SetupCode>'");
+
+    auto china = in;
+    china.region = "cn-north-1";
+    EXPECT_EQ(aws::setup::consoleUrl(china), "") << "the published template can't be read from there";
+    china.region = "us-east-2#x";
+    EXPECT_THROW((void)aws::setup::consoleUrl(china), std::invalid_argument);
+}
+
+TEST(AwsSetup, TheTemplateGrantsWhatTheCommandsGrant) {
+    const auto text = aws::setup::stackTemplate();
+    const auto stack = nlohmann::json::parse(text);
+    const auto& resources = stack.at("Resources");
+    const auto& role = resources.at("Role").at("Properties");
+    const auto& trust = role.at("AssumeRolePolicyDocument").at("Statement").at(0).at("Condition");
+    EXPECT_EQ(trust.at("StringEquals").at("aws:PrincipalTag/x509Subject/CN"), nlohmann::json({{"Ref", "Subject"}}));
+    EXPECT_EQ(trust.at("ArnEquals").at("aws:SourceArn").at("Fn::GetAtt").at(0), "TrustAnchor");
+
+    const auto& choice = role.at("Policies").at("Fn::If");
+    ASSERT_EQ(choice.at(0), "Email");
+    const auto actionsOf = [](const nlohmann::json& document) {
+        std::vector<nlohmann::json> out;
+        for (const auto& statement : document.at("Statement")) out.push_back(statement.at("Action"));
+        return out;
+    };
+    const auto& s3 = choice.at(2).at(0).at("PolicyDocument");
+    EXPECT_EQ(actionsOf(s3), actionsOf(nlohmann::json::parse(aws::setup::s3Policy("aws", "vhs"))));
+    EXPECT_EQ(s3.at("Statement").at(1).at("Resource").at("Fn::Sub"), "arn:${AWS::Partition}:s3:::${Bucket}");
+    EXPECT_EQ(s3.at("Statement").at(2).at("Resource").at("Fn::Sub"), "arn:${AWS::Partition}:s3:::${Bucket}/*");
+    EXPECT_EQ(choice.at(1).at(0).at("PolicyDocument"), nlohmann::json::parse(aws::setup::sesPolicy()));
+
+    EXPECT_EQ(resources.at("VaultBucket").at("DeletionPolicy"), "Retain") << "no stack deletes a vault's bucket";
+    EXPECT_EQ(resources.at("VaultBucket").at("Condition"), "NewBucket");
+
+    // The published copy is these bytes: publish the template again, then update kTemplateUrl and kTemplateSha256.
+    EXPECT_EQ(storage::s3::sigv4::sha256Hex(text), aws::setup::kTemplateSha256);
+    EXPECT_NE(std::string(aws::setup::kTemplateUrl).find("?versionId="), std::string::npos);
+}
+
+TEST(AwsSetup, TheSetupCodeIsAnyTextThatNamesTheThreeArnsOnce) {
+    const auto want = config();
+    const auto code = want.trust_anchor_arn + "," + want.profile_arn + "," + want.role_arn;
+    const auto same = [&](const aws::RolesAnywhere& got) {
+        return got.trust_anchor_arn == want.trust_anchor_arn && got.profile_arn == want.profile_arn &&
+               got.role_arn == want.role_arn;
+    };
+    EXPECT_TRUE(same(aws::withSetupCode({}, code)));
+    EXPECT_TRUE(same(aws::withSetupCode({}, "  " + code + "\n")));
+    EXPECT_TRUE(same(aws::withSetupCode({}, want.role_arn + "," + want.trust_anchor_arn + "," + want.profile_arn)));
+    EXPECT_TRUE(same(aws::withSetupCode({}, "vh api-key create 'x' --provider aws --trust-anchor " + want.trust_anchor_arn +
+                                                " --profile " + want.profile_arn + " --role " + want.role_arn)));
+    auto kept = want;
+    kept.duration_seconds = 3600;
+    EXPECT_EQ(aws::withSetupCode(kept, code).duration_seconds, 3600U);
+
+    for (const auto& bad : {std::string{}, std::string("yes"), want.trust_anchor_arn + "," + want.profile_arn,
+                            code + "," + want.role_arn + "-other", std::string(9000, 'a')})
+        EXPECT_THROW((void)aws::withSetupCode({}, bad), std::invalid_argument) << bad.substr(0, 80);
 }
 
 // ---- health ---------------------------------------------------------------------------------------------------------
