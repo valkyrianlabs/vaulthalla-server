@@ -6,6 +6,7 @@ import { api } from '@/lib/session'
 import { notify } from '@/components/ui/Toast'
 import { useSession } from '@/lib/session'
 import { isSuperAdminUser } from '@/lib/permissions'
+import type { VaultRow } from '@/features/vaults/model'
 import {
   toLedger,
   toNotification,
@@ -74,12 +75,18 @@ export interface VaultLite {
   id: number
   name: string
   type: string
+  buckets: { id: number; label: string }[] // an S3 vault's
 }
 
 export const useVaultLookup = (enabled = true) => {
   const query = useWs('storage.vault.list', null, { enabled, retry: false, staleTime: 60_000 })
   return useMemo(() => {
-    const vaults: VaultLite[] = (query.data?.vaults ?? []).map(v => ({ id: v.id, name: v.name, type: String(v.type) }))
+    const vaults: VaultLite[] = (query.data?.vaults ?? []).map(v => ({
+      id: v.id,
+      name: v.name,
+      type: String(v.type),
+      buckets: ((v as unknown as VaultRow).remotes ?? []).map(b => ({ id: b.id, label: `${b.bucket} (${b.name})` })),
+    }))
     const byId = new Map(vaults.map(v => [v.id, v]))
     return {
       vaults,

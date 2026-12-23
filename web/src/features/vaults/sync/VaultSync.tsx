@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { FormProvider, useForm } from 'react-hook-form'
+import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { useWs, useWsMutation } from '@/lib/query'
 import { Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
@@ -19,7 +19,9 @@ import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/v
 import { RequestGuardrailFields, SyncPolicyFields } from '@/features/vaults/sync/SyncPolicyFields'
 import { Metric, MetricGrid, StatusBadge } from '@/features/vaults/overview/blocks'
 import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/types'
+import { hasSeveralBuckets, MIRROR_NEEDS_LOCAL } from '@/models/vaultBuckets'
 
+const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
 export const VaultSync = () => {
@@ -30,7 +32,8 @@ export const VaultSync = () => {
         {vault.type === 's3' ? (
           <>
             <SyncPolicyForm />
-            <RecoveryCostPanel vaultId={vault.id} />
+            {/* The cost of keeping versions in the bucket: that works with one bucket only. */}
+            {hasSeveralBuckets(vault) ? null : <RecoveryCostPanel vaultId={vault.id} />}
           </>
         ) : (
           <div className="panel">
@@ -54,7 +57,11 @@ const SyncPolicyForm = () => {
   const vault = useCurrentVault()
   const defaults = useMemo(() => ({ sync: syncFormDefaults(vault.sync) }), [vault.sync])
   const form = useForm<{ sync: SyncFormValues }>({ defaultValues: defaults })
-  const { reset, handleSubmit, formState } = form
+  const { reset, handleSubmit, formState, control } = form
+  // A mirror that lets a bucket win would delete files a bucket lacks: the server refuses it with several buckets.
+  const several = hasSeveralBuckets(vault)
+  const [strategy, onConflict] = useWatch({ control, name: ['sync.strategy', 'sync.conflict_policy'] })
+  const mirrorsAway = strategy === 'mirror' && onConflict !== 'keep_local'
 
   // A refetch of the vault (after a save, or another admin's change) resets an untouched form to the server's values.
   useEffect(() => {
@@ -69,6 +76,13 @@ const SyncPolicyForm = () => {
     },
   })
 
+  // The policy is the one thing here a vault with several buckets restricts (it may have got one since the page loaded).
+  const refused = isWsError(save.error) && save.error.code === 'several_remotes_unsupported'
+  const saveError =
+    refused ? new Error(MIRROR_NEEDS_LOCAL)
+    : save.error && !isWsError(save.error, 'needs_confirmation') ? save.error
+    : null
+
   return (
     <FormProvider {...form}>
       <form
@@ -81,19 +95,22 @@ const SyncPolicyForm = () => {
             // Rendered below.
           }
         })}>
-        <Panel title="Sync policy" description="How this vault and its bucket stay in step.">
+        <Panel
+          title="Sync policy"
+          description={several ? 'How this vault and its buckets stay in step. The same for each bucket.' : 'How this vault and its bucket stay in step.'}>
           <SyncPolicyFields />
+          {several && mirrorsAway ? <p className="mt-4 text-sm text-warn">{MIRROR_NEEDS_LOCAL}</p> : null}
         </Panel>
         <Panel title="Request guardrails" description="Per-run S3 request limits. A run that would go over stops and says so.">
           <RequestGuardrailFields />
         </Panel>
-        <InlineError error={save.error && !isWsError(save.error, 'needs_confirmation') ? save.error : null} />
+        <InlineError error={saveError} />
         <div className="flex items-center justify-end gap-2">
           {formState.isDirty ? <span className="mr-auto text-xs text-fg-subtle">Unsaved changes</span> : null}
           <Button variant="ghost" disabled={!formState.isDirty || save.isPending} onClick={() => reset(defaults)}>
             Discard
           </Button>
-          <Button type="submit" variant="primary" disabled={!formState.isDirty} loading={save.isPending}>
+          <Button type="submit" variant="primary" disabled={!formState.isDirty || (several && mirrorsAway)} loading={save.isPending}>
             Save sync settings
           </Button>
         </div>
@@ -127,6 +144,11 @@ const SyncStatus = () => {
           <Metric label="Errors 24h" value={sync.data.error_count_24h != null ? formatInt(sync.data.error_count_24h) : null} />
         </MetricGrid>
       )}
+      {hasSeveralBuckets(vault) ? (
+        <div className="mt-5">
+          <BucketSyncList vaultId={vault.id} />
+        </div>
+      ) : null}
     </Panel>
   )
 }
