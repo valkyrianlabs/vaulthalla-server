@@ -66,6 +66,9 @@ inline constexpr bool kCarriesForeignEnvelopes = true;
 
 struct ApplyOptions {
     std::function<bool(uint64_t inode)> isOpen{};                  // default: fuse::WorkingCopies
+    // Whether a file is only being read through the mount (default: fuse::WorkingCopies::isStreaming; never, where
+    // isOpen is given and this is not). A trash or delete waits for that too: the reader would lose the entry.
+    std::function<bool(uint64_t inode)> isRead{};
     std::function<void(const vl::vaultfmt::manifest::Op& op)> beforeOp{};         // tests: a local write or a crash before an op
     vl::vaultfmt::manifest::ObjectStore* store{};                                // the bucket (other writers' envelopes); the service's
 };

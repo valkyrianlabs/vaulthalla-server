@@ -316,7 +316,7 @@ TEST_F(HttpUploadContentDbTest, AnOpenFuseWorkingCopyRefusesTheReplacement) {
     auto& copies = fuse::WorkingCopies::instance();
     // The daemon's registry keeps the root it was first made with (an earlier suite's backing path, maybe gone).
     std::filesystem::create_directories(copies.root());
-    auto handle = copies.open(*f->inode, f, O_RDONLY);
+    auto handle = copies.open(*f->inode, f, O_RDWR);
     auto res = replace("/open.txt", "from the lane\n", version);
     EXPECT_EQ(statusOf(res), status::precondition_failed);
     EXPECT_EQ(headerOf(res, field::etag), version);
@@ -328,13 +328,38 @@ TEST_F(HttpUploadContentDbTest, AnOpenFuseWorkingCopyRefusesTheReplacement) {
     auto begun = upload::content::begin(req, 4);
     ASSERT_FALSE(begun.refusal);
     begun.upload.write("late", 4);
-    auto late = copies.open(*f->inode, f, O_RDONLY);
+    auto late = copies.open(*f->inode, f, O_RDWR);
     EXPECT_EQ(statusOf(begun.upload.commit(req)), status::precondition_failed);
     copies.release(late);
 
     EXPECT_EQ(download("/open.txt").body, "opened in an editor\n");
     ASSERT_EQ(statusOf(replace("/open.txt", "now it may\n", version)), status::ok);
     EXPECT_EQ(download("/open.txt").body, "now it may\n");
+}
+
+// A file that the mount only reads has no working copy: the reader is a stream over the sealed bytes it opened, so the
+// replacement goes ahead and the reader keeps its version to the end.
+TEST_F(HttpUploadContentDbTest, AFileTheMountOnlyReadsIsReplacedAndItsReaderKeepsItsVersion) {
+    write("/read.txt", "being read through the mount\n");
+    const auto version = download("/read.txt").etag;
+    const auto f = file("/read.txt");
+    ASSERT_TRUE(f->inode);
+
+    auto& copies = fuse::WorkingCopies::instance();
+    std::filesystem::create_directories(copies.root());
+    auto handle = copies.open(*f->inode, f, O_RDONLY);
+    ASSERT_TRUE(copies.isStreaming(*f->inode));
+    ASSERT_FALSE(copies.isOpen(*f->inode));
+
+    ASSERT_EQ(statusOf(replace("/read.txt", "from the lane\n", version)), status::ok);
+    EXPECT_EQ(download("/read.txt").body, "from the lane\n");
+
+    std::string seen(64, '\0');
+    const auto n = copies.read(handle, seen.data(), seen.size(), 0);
+    ASSERT_GT(n, 0);
+    seen.resize(static_cast<std::size_t>(n));
+    EXPECT_EQ(seen, "being read through the mount\n");
+    copies.release(handle);
 }
 
 TEST_F(HttpUploadContentDbTest, RequestsWithoutAUsablePreconditionOrLengthAreRefusedBeforeTheBody) {

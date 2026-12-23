@@ -530,7 +530,7 @@ TEST_F(MirrorGateDbTest, AWriteThroughAnOpenHandleIsNeverSealedOverTheCoresConte
         .materialize = [](const fs::model::File&, crypto::ScratchFile&) {},
         .seal = [&](const fs::PlaintextSource&, const stdfs::path&, const std::shared_ptr<fs::model::File>&) { ++seals; },
         .current = [&](uint64_t) { return file; },
-        .commit = {}, .saved = {}, .lock = {}, .recover = {},
+        .commit = {}, .saved = {}, .lock = {}, .recover = {}, .stream = {},
     });
     auto handle = copies.open(*file->inode, file, O_RDWR);
     const std::string text = "the person's change";

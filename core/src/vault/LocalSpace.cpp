@@ -111,13 +111,16 @@ std::filesystem::path backingOf(const storage::CloudEngine& engine, const File& 
     return engine.paths->absPath(f.backing_path, fs::model::PathType::BACKING_ROOT);
 }
 
-// Whether a mount has it open. A row gets its inode when the server starts at the latest; until then the cache knows it, and
-// a file nobody can say it of counts as open.
+// Whether a mount has it open: for writing (a working copy) or for reading (a stream holds the sealed bytes open, so
+// unlinking them would free nothing until it closes, and the next read would be a download). A row gets its inode when
+// the server starts at the latest; until then the cache knows it, and a file nobody can say it of counts as open.
 bool isOpen(const storage::CloudEngine& engine, const File& f) {
     auto inode = f.inode;
     if (!inode)
         if (const auto entry = runtime::Deps::get().fsCache->getEntry(engine.vaultPathToFusePath(f.path))) inode = entry->inode;
-    return !inode || fuse::WorkingCopies::instance().isOpen(*inode);
+    if (!inode) return true;
+    const auto& copies = fuse::WorkingCopies::instance();
+    return copies.isOpen(*inode) || copies.isStreaming(*inode);
 }
 
 // Held beside the vault's bucket passes and never beside what has the vault to itself (a detach's cutover, a key

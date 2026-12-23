@@ -491,6 +491,45 @@ TEST_F(ManifestApplyDb, AnOpenFileIsDeferredUntilItClosesThenAppliedOrKeptForThe
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/notes.txt")) << "the edit beats the delete";
 }
 
+// A file that is only being read through the mount (a read stream) keeps the version it opened, so its new content is
+// taken in at once; its delete is deferred like an open file's, because the reader would lose the entry.
+TEST_F(ManifestApplyDb, AFileThatIsOnlyBeingReadTakesNewContentAndDefersItsDelete) {
+    seed();
+    auto theirs = head().content;
+    auto& report = at(theirs, "report.pdf");
+    const auto reportUid = report.uid;   // `report` dangles once notes.txt is erased below
+    const auto newGen = freshGeneration();
+    report.generation = newGen;
+    report.object = mf::ObjectRef{"\"e-report-3\"", 311, std::nullopt, std::nullopt};
+    report.size = 175;
+    const auto notesUid = at(theirs, "notes.txt").uid;
+    std::erase_if(theirs.entries, [&](const mf::Entry& e) { return e.uid == notesUid; });
+    (void)publishAs(theirs);
+
+    std::set<uint64_t> read;
+    for (const auto* p : {"/Docs/report.pdf", "/Docs/notes.txt"})
+        read.insert(*db::query::fs::File::getFileByPath(id(), p)->inode);
+    sync::vault_manifest::ApplyOptions o;
+    o.isOpen = [](uint64_t) { return false; };
+    o.isRead = [&](const uint64_t ino) { return read.contains(ino); };
+    const auto r = service->applyRemote(o);
+    ASSERT_TRUE(r);
+    EXPECT_TRUE(r->recorded);
+    EXPECT_EQ(r->deferred, 1u) << "the delete only";
+    EXPECT_EQ(count("SELECT count(*) FROM manifest_apply_deferred WHERE vault_id = $1", id()), 1);
+    const auto reportRow = db::query::sync::ManifestApply::row(remoteOf(id()), reportUid);
+    ASSERT_TRUE(reportRow);
+    EXPECT_EQ(reportRow->files_generation, newGen) << "new content does not wait for a reader";
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/notes.txt")) << "its delete does";
+
+    EXPECT_EQ(sync::vault_manifest::finishDeferred(remoteOf(id()), o), 0u) << "still being read";
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/notes.txt"));
+    read.clear();
+    EXPECT_EQ(sync::vault_manifest::finishDeferred(remoteOf(id()), o), 1u);
+    EXPECT_EQ(count("SELECT count(*) FROM manifest_apply_deferred WHERE vault_id = $1", id()), 0);
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(id(), "/Docs/notes.txt")) << "deleted once the reader closed";
+}
+
 // reconcile on real collector output, with the real trash form (no generation, key version or mode): ours trashed a
 // file, theirs edited it. The file is restored to its incoming place with theirs' content, our trash row ends (its
 // purge would delete the object the live file names), and reconcile of the same head on the result plans nothing.

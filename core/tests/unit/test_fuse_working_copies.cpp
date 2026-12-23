@@ -3,6 +3,7 @@
 // stand-in vault cipher, and crypto::util::decrypt_aes256_gcm_file with real AES-256-GCM. #328: the working copy
 // itself is a crypto::ScratchFile (never plaintext on disk), and a copy that fails to seal stays recoverable for the
 // life of the process.
+// Read streams: a read-only open of a file nobody is writing reads its sealed bytes in place, with no working copy.
 
 #include "../helpers/bytes.hpp"
 #include "crypto/ScratchFile.hpp"
@@ -16,7 +17,15 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <fcntl.h>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace vh::test_fuse_working_copies {
@@ -53,6 +62,42 @@ std::string fakeOpen(const std::string& sealed) {
     return out;
 }
 
+// What a read stream reads through: the sealed bytes of the generation it was opened on, held open as
+// storage::Vhf1FileReader holds its file, opened with the stand-in cipher. `damaged` makes every read fail the way an
+// unauthentic chunk does.
+class FakeReader final : public storage::PlaintextReader {
+public:
+    FakeReader(const stdfs::path& path, const std::atomic<bool>& damaged, storage::Generation generation)
+        : damaged_(damaged), fd_(::open(path.c_str(), O_RDONLY | O_CLOEXEC)), generation_(std::move(generation)) {
+        if (fd_ < 0) throw std::system_error(errno, std::generic_category(), "open the sealed bytes");
+        struct stat st{};
+        if (::fstat(fd_, &st) != 0 || static_cast<std::size_t>(st.st_size) < kTrailer.size()) {
+            ::close(fd_);
+            throw storage::IntegrityError("Stored size does not match its metadata");
+        }
+        size_ = static_cast<uint64_t>(st.st_size) - kTrailer.size();
+    }
+    ~FakeReader() override { ::close(fd_); }
+
+    [[nodiscard]] uint64_t size() const override { return size_; }
+    std::size_t read(const uint64_t offset, const std::span<uint8_t> out) override {
+        if (damaged_) throw storage::IntegrityError("Content failed integrity verification");
+        if (offset >= size_ || out.empty()) return 0;
+        const auto n = static_cast<std::size_t>(std::min<uint64_t>(out.size(), size_ - offset));
+        if (::pread(fd_, out.data(), n, static_cast<off_t>(offset)) != static_cast<ssize_t>(n))
+            throw storage::IntegrityError("Content is shorter than its metadata");
+        for (std::size_t i = 0; i < n; ++i) out[i] ^= 0x5A;
+        return n;
+    }
+    [[nodiscard]] const storage::Generation& generation() const override { return generation_; }
+
+private:
+    uint64_t size_{};
+    const std::atomic<bool>& damaged_;
+    int fd_;
+    storage::Generation generation_;
+};
+
 class WorkingCopiesTest : public ::testing::Test {
 protected:
     stdfs::path dir;
@@ -65,6 +110,18 @@ protected:
     int materializations = 0;
     std::vector<std::string> recovered;  // what the recover hook stored
     bool failRecover = false;
+    // Read streams. Off, the stream hook declines every file (as it does for a format that can't be read in place),
+    // so the tests of the working copy run through that fallback.
+    bool streamable = false;
+    std::atomic<int> streams{0};           // readers the stream hook opened
+    int staleOpens = 0;                    // that many opens find the entry and the bytes disagreeing first
+    std::atomic<bool> damaged{false};
+    std::function<void()> onMaterialize;   // runs inside the materialize hook (the copy is not ready yet)
+    std::function<void(const fs::model::File&)> onStream;  // runs inside the stream hook, with the entry it was given
+    std::function<std::shared_ptr<fs::model::File>()> onCurrent;  // what the current hook answers, when set
+    std::atomic<int> currentCalls{0};
+    std::mutex contentMutex;               // the file's content lock (the lock hook)
+    std::atomic<int> locks{0};             // times it was taken
 
     void SetUp() override {
         dir = stdfs::temp_directory_path() / ("vh_wc_" + std::to_string(::getpid()) + "_" +
@@ -82,6 +139,7 @@ protected:
         copies = std::make_unique<fuse::WorkingCopies>(dir / "working", fuse::WorkingCopyHooks{
             .materialize = [this](const fs::model::File& f, crypto::ScratchFile& to) {
                 ++materializations;
+                if (onMaterialize) onMaterialize();
                 if (!stdfs::exists(f.backing_path) || stdfs::file_size(f.backing_path) == 0) return;
                 const auto bytes = slurpText(f.backing_path);
                 appendTo(to, f.encryption_iv.empty() ? bytes : fakeOpen(bytes));
@@ -93,14 +151,31 @@ protected:
                 staged->encryption_iv = "iv-" + std::to_string(++seals);
                 staged->encrypted_with_key_version = 3;
             },
-            .current = [this](uint64_t) { return deleted ? nullptr : file; },
+            .current = [this](uint64_t) -> std::shared_ptr<fs::model::File> {
+                ++currentCalls;
+                if (onCurrent) return onCurrent();
+                return deleted ? nullptr : file;
+            },
             .commit = {},
             .saved = [this](const std::shared_ptr<fs::model::File>&) { ++saves; },
-            .lock = {},
+            .lock = [this](uint32_t) {
+                ++locks;
+                return std::unique_lock(contentMutex);
+            },
             .recover = [this](const fs::model::File& last, const fs::PlaintextSource& content, std::optional<int32_t>) {
                 if (failRecover) throw std::runtime_error("vault unavailable");
                 EXPECT_EQ(last.path, file->path) << "restored where the deleted file was";
                 recovered.push_back(readSource(content));
+            },
+            .stream = [this](const fs::model::File& f) -> std::unique_ptr<storage::PlaintextReader> {
+                if (onStream) onStream(f);
+                if (!streamable) return nullptr;
+                if (staleOpens > 0) {
+                    --staleOpens;
+                    throw storage::IntegrityError("the entry and the bytes disagree");
+                }
+                ++streams;
+                return std::make_unique<FakeReader>(f.backing_path, damaged, storage::generationOf(f));
             },
         });
     }
@@ -117,6 +192,23 @@ protected:
     std::string readAll(const fuse::WorkingCopies::Handle& h) const {
         std::string out(4096, '\0');
         const auto n = copies->read(h, out.data(), out.size(), 0);
+        out.resize(static_cast<size_t>(n));
+        return out;
+    }
+
+    // New content under the same name, the way every writer outside the mount stores it: sealed beside the file,
+    // renamed over it, then the entry updated.
+    void replaceSealed(const std::string& plain, const std::string& iv) {
+        const auto sidecar = file->backing_path.string() + ".new";
+        spit(sidecar, fakeSeal(plain));
+        stdfs::rename(sidecar, file->backing_path);
+        file->encryption_iv = iv;
+        file->size_bytes = plain.size();
+    }
+
+    std::string readAt(const fuse::WorkingCopies::Handle& h, const off_t offset, const size_t size) const {
+        std::string out(size, '\0');
+        const auto n = copies->read(h, out.data(), out.size(), offset);
         out.resize(static_cast<size_t>(n));
         return out;
     }
@@ -246,6 +338,7 @@ TEST_F(WorkingCopiesTest, TheRowIsCommittedBeforeTheSealedBytesReplaceTheBacking
         .saved = [](const std::shared_ptr<fs::model::File>&) {},
         .lock = {},
         .recover = {},
+        .stream = {},
     });
     auto h = copies->open(42, file, O_WRONLY | O_TRUNC);
     ASSERT_EQ(copies->write(h, "new", 3, 0, std::nullopt), 3);
@@ -268,6 +361,7 @@ TEST_F(WorkingCopiesTest, AFailedRowCommitKeepsTheOldBytesAndNoSidecar) {
         .saved = [](const std::shared_ptr<fs::model::File>&) {},
         .lock = {},
         .recover = {},
+        .stream = {},
     });
     auto h = copies->open(42, file, O_WRONLY | O_TRUNC);
     ASSERT_EQ(copies->write(h, "new", 3, 0, std::nullopt), 3);
@@ -482,6 +576,501 @@ TEST_F(WorkingCopiesTest, ClearStaleDeletesWhatACrashLeftAndCountsTheLostUnsaved
 }
 
 // --- streaming AES-256-GCM decryption -------------------------------------------------------------------------
+
+// ---- read streams ------------------------------------------------------------------------------------------------
+
+class ReadStreamsTest : public WorkingCopiesTest {
+protected:
+    void SetUp() override {
+        WorkingCopiesTest::SetUp();
+        streamable = true;
+    }
+};
+
+TEST_F(ReadStreamsTest, AReadOnlyOpenReadsTheSealedBytesInPlaceWithNoWorkingCopy) {
+    storeSealed("0123456789 the quick brown fox");
+    const auto sealedBefore = slurpText(file->backing_path);
+
+    auto h = copies->open(42, file, O_RDONLY);
+    ASSERT_TRUE(h.stream);
+    EXPECT_FALSE(h.copy);
+    EXPECT_EQ(materializations, 0) << "nothing was decrypted to open it";
+    EXPECT_EQ(plainFilesUnder(dir / "working"), 0u) << "and nothing was written";
+    EXPECT_FALSE(copies->isOpen(42)) << "no working copy: writers outside the mount are not held off";
+    EXPECT_TRUE(copies->isStreaming(42));
+    EXPECT_EQ(copies->streamCount(), 1u);
+    EXPECT_FALSE(copies->openSize(42)) << "the entry's size stands";
+
+    EXPECT_EQ(readAll(h), "0123456789 the quick brown fox");
+    EXPECT_EQ(readAt(h, 11, 9), "the quick") << "positioned";
+    EXPECT_EQ(readAt(h, 27, 100), "fox") << "short only at the end";
+    EXPECT_EQ(readAt(h, 30, 10), "");
+    EXPECT_EQ(readAt(h, 4000, 10), "");
+    EXPECT_THROW((void)copies->write(h, "x", 1, 0, std::nullopt), std::system_error);
+
+    copies->persist(h);  // flush and fsync of a stream seal nothing
+    copies->release(h);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(copies->streamCount(), 0u);
+    EXPECT_EQ(saves, 0);
+    EXPECT_EQ(materializations, 0);
+    EXPECT_EQ(slurpText(file->backing_path), sealedBefore);
+}
+
+TEST_F(ReadStreamsTest, EveryReadOnlyHandleIsItsOwnStream) {
+    storeSealed("shared bytes");
+    auto a = copies->open(42, file, O_RDONLY);
+    auto b = copies->open(42, file, O_RDONLY | O_TRUNC);  // O_TRUNC without write access changes nothing
+    ASSERT_TRUE(a.stream && b.stream);
+    EXPECT_NE(a.stream, b.stream);
+    EXPECT_EQ(copies->streamCount(), 2u);
+    EXPECT_EQ(readAt(a, 0, 6), "shared");
+    EXPECT_EQ(readAt(b, 7, 5), "bytes");
+    copies->release(a);
+    EXPECT_TRUE(copies->isStreaming(42));
+    EXPECT_EQ(readAll(b), "shared bytes");
+    copies->release(b);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(materializations, 0);
+}
+
+TEST_F(ReadStreamsTest, AStreamReadsTheGenerationItOpenedToItsEndWhenTheFileIsReplacedOrDeleted) {
+    storeSealed("the first generation");
+    auto h = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAt(h, 0, 9), "the first");
+
+    // An upload, a restore, a sync apply, a key rotation: new sealed bytes renamed over the name.
+    replaceSealed("a second, longer generation", "iv-r");
+    EXPECT_EQ(readAll(h), "the first generation");
+    auto later = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAll(later), "a second, longer generation") << "an open after it reads the new one";
+    copies->release(later);
+
+    // Deleted, or its local copy freed: the name goes, the open bytes stay.
+    stdfs::remove(file->backing_path);
+    deleted = true;
+    EXPECT_EQ(readAt(h, 4, 16), "first generation");
+    copies->release(h);
+    EXPECT_EQ(materializations, 0);
+    EXPECT_EQ(saves, 0);
+}
+
+TEST_F(ReadStreamsTest, AWriterTakesEveryStreamOfTheFileAlong) {
+    storeSealed("hello world");
+    auto r1 = copies->open(42, file, O_RDONLY);
+    auto r2 = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAll(r1), "hello world");
+
+    auto w = copies->open(42, file, O_RDWR, 7);
+    EXPECT_EQ(materializations, 1);
+    EXPECT_TRUE(copies->isOpen(42));
+    EXPECT_FALSE(copies->isStreaming(42)) << "they read the working copy now";
+    EXPECT_EQ(copies->streamCount(), 0u);
+
+    ASSERT_EQ(copies->write(w, "HELLO", 5, 0, 7), 5);
+    ASSERT_EQ(copies->write(w, ", again", 7, 11, 7), 7);
+    EXPECT_EQ(readAll(r1), "HELLO world, again") << "a reader sees what a writer of the same file wrote";
+    EXPECT_EQ(readAt(r2, 12, 6), " again");
+    EXPECT_EQ(copies->openSize(42), 18u);
+
+    // The writer closes: sealed once. The readers keep the copy, as handles on one file always did.
+    copies->persist(w);
+    copies->release(w);
+    EXPECT_EQ(saves, 1);
+    EXPECT_TRUE(copies->isOpen(42));
+    EXPECT_EQ(readAll(r2), "HELLO world, again");
+    copies->release(r1);
+    EXPECT_TRUE(copies->isOpen(42));
+    copies->release(r2);
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(saves, 1) << "readers seal nothing";
+    EXPECT_EQ(plainFilesUnder(dir / "working"), 0u);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "HELLO world, again");
+
+    auto again = copies->open(42, file, O_RDONLY);
+    EXPECT_TRUE(again.stream) << "nobody writes it any more: a stream again";
+    EXPECT_EQ(readAll(again), "HELLO world, again");
+    copies->release(again);
+    EXPECT_EQ(materializations, 1);
+}
+
+TEST_F(ReadStreamsTest, ATruncatingOpenEmptiesWhatTheStreamsRead) {
+    storeSealed("to be discarded");
+    auto r = copies->open(42, file, O_RDONLY);
+    auto w = copies->open(42, file, O_WRONLY | O_TRUNC, 7);
+    EXPECT_EQ(materializations, 0) << "the old content is never decrypted";
+    EXPECT_EQ(readAll(r), "");
+    ASSERT_EQ(copies->write(w, "new", 3, 0, 7), 3);
+    EXPECT_EQ(readAll(r), "new");
+    copies->release(w);
+    copies->release(r);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "new");
+}
+
+TEST_F(ReadStreamsTest, AReadOnlyOpenOfAFileWithAWorkingCopyReadsTheCopy) {
+    storeSealed("saved");
+    auto w = copies->open(42, file, O_RDWR, 7);
+    ASSERT_EQ(copies->write(w, "UNSAVED", 7, 0, 7), 7);
+
+    auto r = copies->open(42, file, O_RDONLY);
+    EXPECT_FALSE(r.stream);
+    ASSERT_TRUE(r.copy);
+    EXPECT_EQ(r.copy, w.copy);
+    EXPECT_EQ(streams.load(), 0);
+    EXPECT_EQ(readAll(r), "UNSAVED") << "what the writer has not saved yet";
+    copies->release(r);
+    copies->release(w);
+    EXPECT_EQ(saves, 1);
+}
+
+TEST_F(ReadStreamsTest, AReadOnlyOpenOfAnUnsavedFileShowsItsChanges) {
+    storeSealed("old content");
+    auto w = copies->open(42, file, O_RDWR, 7);
+    ASSERT_EQ(copies->write(w, "NEW", 3, 0, 7), 3);
+    failSeal = true;
+    EXPECT_THROW(copies->release(w), std::runtime_error);
+    ASSERT_EQ(copies->unsavedCount(), 1u);
+
+    auto r = copies->open(42, file, O_RDONLY);
+    EXPECT_FALSE(r.stream) << "the sealed bytes are not the file's content while a save is owed";
+    EXPECT_EQ(readAll(r), "NEW content");
+    failSeal = false;
+    copies->release(r);
+    EXPECT_EQ(copies->unsavedCount(), 0u);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "NEW content");
+}
+
+TEST_F(ReadStreamsTest, AFileThatCannotBeReadInPlaceGetsAWorkingCopy) {
+    storeSealed("an older format");
+    streamable = false;
+    auto h = copies->open(42, file, O_RDONLY);
+    EXPECT_FALSE(h.stream);
+    ASSERT_TRUE(h.copy);
+    EXPECT_EQ(materializations, 1);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(readAll(h), "an older format");
+    copies->release(h);
+}
+
+TEST_F(ReadStreamsTest, ADamagedChunkFailsTheReadAndReturnsNothing) {
+    storeSealed("authentic until it is not");
+    auto h = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAt(h, 0, 9), "authentic");
+    damaged = true;
+    std::string out(16, '#');
+    EXPECT_THROW((void)copies->read(h, out.data(), out.size(), 0), storage::IntegrityError);
+    copies->release(h);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(materializations, 0) << "no fallback that would decrypt the file another way";
+}
+
+// A writer outside the mount records the row, renames the new bytes into place, then updates the entry. An open in
+// between finds the entry behind the bytes: it fails the entry's check, and is answered with the version the entry
+// names a moment later.
+TEST_F(ReadStreamsTest, AnOpenThatFailsWhileTheFileIsReplacedOpensTheNewVersion) {
+    storeSealed("the old version");
+    const auto old = file;
+    std::shared_ptr<fs::model::File> newer;
+    onStream = [&](const fs::model::File& f) {
+        if (f.encryption_iv != "iv-0") return;
+        // The rename has happened; the entry follows after the open has failed.
+        spit(old->backing_path, fakeSeal("the new version"));
+        throw storage::IntegrityError("the entry and the bytes disagree");
+    };
+    int polls = 0;
+    onCurrent = [&]() -> std::shared_ptr<fs::model::File> {
+        if (++polls < 4) return old;  // the writer has not got to the entry yet
+        if (!newer) {
+            newer = std::make_shared<fs::model::File>(*old);
+            newer->encryption_iv = "iv-new";
+            newer->size_bytes = 15;
+        }
+        return newer;
+    };
+
+    auto h = copies->open(42, file, O_RDONLY);
+    ASSERT_TRUE(h.stream);
+    EXPECT_EQ(readAll(h), "the new version");
+    EXPECT_GE(polls, 4) << "it waited for the entry";
+    EXPECT_EQ(streams.load(), 1);
+    EXPECT_EQ(materializations, 0);
+    copies->release(h);
+    EXPECT_FALSE(copies->isStreaming(42));
+}
+
+// The download of a freed file ends with "the file changed while it was being fetched" when a writer replaced it
+// meanwhile: the open reads what the writer stored.
+TEST_F(ReadStreamsTest, AnOpenWhoseDownloadWasOvertakenOpensTheNewVersion) {
+    storeSealed("downloaded for nothing");
+    bool overtaken = false;
+    onStream = [&](const fs::model::File& f) {
+        if (f.encryption_iv != "iv-0") return;
+        overtaken = true;
+        replaceSealed("stored meanwhile", "iv-up");
+        throw storage::ContentUnavailable("File changed while it was being fetched; retry");
+    };
+    auto h = copies->open(42, file, O_RDONLY);
+    ASSERT_TRUE(h.stream);
+    EXPECT_TRUE(overtaken);
+    EXPECT_EQ(readAll(h), "stored meanwhile");
+    copies->release(h);
+}
+
+// Damage is not a replacement: the entry still names the version that failed, so the open fails, within
+// kReplacedWait, and nothing stays registered or decrypted.
+TEST_F(ReadStreamsTest, AnOpenOfADamagedFileFailsAndNeverWaitsForTheFilesContentLock) {
+    storeSealed("damaged at rest");
+    staleOpens = 1;
+    // A writer holds the file's content lock for as long as it likes (an upload's overwrite holds it while it reads
+    // its staged bytes back through the mount): a read-only open must not wait for it.
+    std::unique_lock held(contentMutex);
+    std::promise<bool> returned;  // whether the open failed as damage does
+    auto done = returned.get_future();
+    std::thread opener([&] {
+        bool damage = false;
+        try {
+            auto h = copies->open(42, file, O_RDONLY);
+            copies->release(h);
+        } catch (const storage::IntegrityError&) {
+            damage = true;
+        } catch (const std::exception&) {
+        }
+        returned.set_value(damage);
+    });
+    const bool inTime = done.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+    held.unlock();  // an open that did wait for the lock gets it now: this test fails then, it does not hang
+    opener.join();
+    EXPECT_TRUE(inTime) << "the open waited for the file's content lock";
+    EXPECT_TRUE(done.get()) << "the damage is what the open reports";
+    EXPECT_EQ(locks.load(), 0) << "a read-only open takes no content lock";
+    EXPECT_GT(currentCalls.load(), 1) << "it gave a writer the time to update the entry";
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(streams.load(), 0);
+    EXPECT_EQ(materializations, 0);
+}
+
+// What a replacement cannot explain is answered at once: an archived object, a refused download.
+TEST_F(ReadStreamsTest, AnOpenOfAnArchivedFileFailsAtOnce) {
+    storeSealed("in the archive");
+    onStream = [](const fs::model::File&) { throw storage::ContentArchived("DEEP_ARCHIVE", false, "archived"); };
+    EXPECT_THROW((void)copies->open(42, file, O_RDONLY), storage::ContentArchived);
+    EXPECT_EQ(currentCalls.load(), 1) << "one look at the entry, no waiting";
+    onStream = [](const fs::model::File&) { throw storage::FetchRefused("fetch_budget", "over the budget"); };
+    EXPECT_THROW((void)copies->open(42, file, O_RDONLY), storage::FetchRefused);
+    EXPECT_EQ(currentCalls.load(), 2);
+    EXPECT_FALSE(copies->isStreaming(42));
+}
+
+// The file was replaced after a reader opened it, and then somebody opens it for writing through the mount: the copy
+// is made from the new version. The reader of the old one is not moved onto it (it would get the rest of another
+// file); every open from then on reads the copy.
+TEST_F(ReadStreamsTest, AReaderOfAnOlderVersionStaysOnItWhenAWriterOpensTheNewOne) {
+    storeSealed("version one, half of it already played");
+    auto old = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAt(old, 0, 11), "version one");
+
+    replaceSealed("VERSION TWO, uploaded while it played", "iv-2");
+    auto current = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAt(current, 0, 11), "VERSION TWO");
+    EXPECT_EQ(copies->streamCount(), 2u);
+
+    auto w = copies->open(42, file, O_RDWR, 7);
+    EXPECT_EQ(materializations, 1);
+    EXPECT_EQ(copies->streamCount(), 1u) << "the reader of the version the copy was made from joined it";
+    EXPECT_TRUE(copies->isStreaming(42)) << "the reader of the older one did not";
+    ASSERT_EQ(copies->write(w, "version 2.1", 11, 0, 7), 11);
+    EXPECT_EQ(readAt(current, 0, 11), "version 2.1") << "sees what the writer wrote";
+    EXPECT_EQ(readAll(old), "version one, half of it already played") << "one version, to its end";
+
+    auto later = copies->open(42, file, O_RDONLY);
+    EXPECT_FALSE(later.stream);
+    EXPECT_EQ(readAt(later, 0, 11), "version 2.1");
+    copies->release(later);
+    copies->release(current);
+    copies->release(w);
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(saves, 1);
+
+    // A second writer does not take it either.
+    auto w2 = copies->open(42, file, O_RDWR, 7);
+    EXPECT_TRUE(copies->isStreaming(42));
+    EXPECT_EQ(readAt(old, 13, 7), "half of");
+    copies->release(w2);
+    copies->release(old);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(plainFilesUnder(dir / "working"), 0u);
+}
+
+// A writer's copy becomes ready while a read-only open is still inside the stream hook (a slow disk, a download):
+// the copy takes that open along, whatever the hook then answers, and its reference is given back exactly once.
+TEST_F(ReadStreamsTest, AnOpenStillInProgressWhenAWriterArrivesEndsOnTheWritersCopy) {
+    enum class Ends { WithAReader, WithNothing, WithAFailure };
+    for (const auto ends : {Ends::WithAReader, Ends::WithNothing, Ends::WithAFailure}) {
+        SCOPED_TRACE(static_cast<int>(ends));
+        storeSealed("as stored");
+        std::mutex m;
+        std::condition_variable cv;
+        bool inHook = false, proceed = false;
+        onStream = [&](const fs::model::File&) {
+            std::unique_lock lock(m);
+            inHook = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return proceed; });
+            if (ends == Ends::WithNothing) streamable = false;
+            if (ends == Ends::WithAFailure) throw std::runtime_error("the disk did not answer");
+        };
+
+        fuse::WorkingCopies::Handle r;
+        bool threw = false;
+        std::thread reader([&] {
+            try {
+                r = copies->open(42, file, O_RDONLY);
+            } catch (const std::runtime_error&) {
+                threw = true;
+            }
+        });
+        bool asked = false;
+        {
+            std::unique_lock lock(m);
+            asked = cv.wait_for(lock, std::chrono::seconds(10), [&] { return inHook; });
+        }
+        if (!asked) {
+            // The open went another way than the stream hook: it fails here instead of leaving this test waiting.
+            ADD_FAILURE() << "a read-only open did not ask the stream hook";
+            {
+                const std::scoped_lock lock(m);
+                proceed = true;
+            }
+            cv.notify_all();
+            reader.join();
+            onStream = nullptr;
+            if (!threw) copies->release(r);
+            return;
+        }
+        auto w = copies->open(42, file, O_RDWR, 7);  // an open for writing never asks the stream hook
+        EXPECT_FALSE(copies->isStreaming(42)) << "the open in progress went with the copy";
+        EXPECT_EQ(copies->write(w, "AS WRITTEN", 10, 0, 7), 10);
+        {
+            const std::scoped_lock lock(m);
+            proceed = true;
+        }
+        cv.notify_all();
+        reader.join();
+        onStream = nullptr;
+        streamable = true;
+
+        EXPECT_EQ(threw, ends == Ends::WithAFailure);
+        if (!threw) {
+            EXPECT_EQ(readAll(r), "AS WRITTEN") << "it reads the writer's copy";
+            copies->release(r);
+            EXPECT_TRUE(copies->isOpen(42)) << "the writer still holds it";
+        }
+        copies->release(w);
+        EXPECT_FALSE(copies->isOpen(42)) << "no reference was left behind";
+        EXPECT_FALSE(copies->isStreaming(42));
+        EXPECT_EQ(plainFilesUnder(dir / "working"), 0u);
+    }
+}
+
+TEST_F(ReadStreamsTest, AnOpenOfMissingBytesFailsAndLeavesNothingRegistered) {
+    storeSealed("gone");
+    stdfs::remove(file->backing_path);
+    EXPECT_THROW((void)copies->open(42, file, O_RDONLY), std::system_error);
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(copies->streamCount(), 0u);
+}
+
+// A writer's open decrypts the whole file before it returns. A reader that opens meanwhile is not made to wait for
+// that: it streams, and joins the copy when it is ready.
+TEST_F(ReadStreamsTest, AReaderOpeningWhileAWriterStillDecryptsStreamsAndJoinsWhenTheCopyIsReady) {
+    storeSealed("slow to decrypt");
+    std::mutex m;
+    std::condition_variable cv;
+    bool materializing = false, proceed = false;
+    onMaterialize = [&] {
+        std::unique_lock lock(m);
+        materializing = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return proceed; });
+    };
+
+    fuse::WorkingCopies::Handle w;
+    std::thread writer([&] { w = copies->open(42, file, O_RDWR, 7); });
+    {
+        std::unique_lock lock(m);
+        cv.wait(lock, [&] { return materializing; });
+    }
+    EXPECT_TRUE(copies->isOpen(42)) << "the writer's copy is registered, not ready";
+    // On a thread of its own: a reader that does wait for the writer fails this test instead of hanging it.
+    fuse::WorkingCopies::Handle r;
+    std::promise<void> returned;
+    auto opened = returned.get_future();
+    std::thread reader([&] {
+        try {
+            r = copies->open(42, file, O_RDONLY);
+        } catch (const std::exception&) {
+        }
+        returned.set_value();
+    });
+    const bool streamed = opened.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+    EXPECT_TRUE(streamed) << "the reader waited for the writer's open";
+    if (streamed) {
+        EXPECT_TRUE(r.stream);
+        EXPECT_EQ(readAll(r), "slow to decrypt");
+    }
+    {
+        std::scoped_lock lock(m);
+        proceed = true;
+    }
+    cv.notify_all();
+    writer.join();
+    reader.join();
+
+    EXPECT_FALSE(copies->isStreaming(42));
+    ASSERT_EQ(copies->write(w, "FAST", 4, 0, 7), 4);
+    EXPECT_EQ(readAll(r), "FAST to decrypt");
+    copies->release(w);
+    copies->release(r);
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(saves, 1);
+}
+
+// Readers and a writer of one file at once: every read returns one of the contents the file had, whole, and the
+// registry ends empty.
+TEST_F(ReadStreamsTest, ManyReadersAndAWriterAtOnce) {
+    const std::string a(3000, 'a'), b(3000, 'b');
+    storeSealed(a);
+    std::atomic<bool> stop{false};
+    std::atomic<int> reads{0}, wrong{0};
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 6; ++t)
+        readers.emplace_back([&] {
+            while (!stop) {
+                auto h = copies->open(42, file, O_RDONLY);
+                for (int i = 0; i < 8; ++i) {
+                    const auto got = readAt(h, 0, 3000);
+                    if (got != a && got != b) ++wrong;
+                    ++reads;
+                }
+                copies->release(h);
+            }
+        });
+    for (int i = 0; i < 40; ++i) {
+        const auto& next = i % 2 ? a : b;
+        auto w = copies->open(42, file, O_RDWR, 7);
+        EXPECT_EQ(copies->write(w, next.data(), next.size(), 0, 7), static_cast<ssize_t>(next.size()));
+        copies->release(w);
+    }
+    stop = true;
+    for (auto& t : readers) t.join();
+    EXPECT_GT(reads.load(), 0);
+    EXPECT_EQ(wrong.load(), 0);
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_FALSE(copies->isStreaming(42));
+    EXPECT_EQ(plainFilesUnder(dir / "working"), 0u);
+}
 
 class GcmFileTest : public ::testing::Test {
 protected:

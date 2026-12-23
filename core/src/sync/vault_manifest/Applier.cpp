@@ -56,6 +56,16 @@ bool open(const ApplyOptions& options, const std::optional<uint64_t>& inode) {
     return fuse::WorkingCopies::instance().isOpen(*inode);
 }
 
+// Open, or only being read through the mount (a read stream, fuse/WorkingCopies.hpp). New content leaves a reader on
+// the version it opened, so a replacement asks open(); taking the entry away ends its next read, so a trash or delete
+// asks this and waits for readers as it waits for writers.
+bool inUse(const ApplyOptions& options, const std::optional<uint64_t>& inode) {
+    if (!inode) return false;
+    if (open(options, inode)) return true;
+    if (options.isRead) return options.isRead(*inode);
+    return !options.isOpen && fuse::WorkingCopies::instance().isStreaming(*inode);
+}
+
 // Everything one apply needs from the server: where it applies (the shared tree-apply module's Target: the engine and
 // the FUSE cache) and what this apply is.
 struct Ctx {
@@ -250,7 +260,7 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
     }
     if (cur->index_generation != op.ours->generation) return Outcome::Skipped;
     const auto kind = op.kind == mf::OpKind::Trash ? "trash" : "delete";
-    if (open(*c.options, cur->inode)) {
+    if (inUse(*c.options, cur->inode)) {
         db::Transactions::exec("ManifestApply::defer", [&](pqxx::work& txn) {
             Q::defer(txn, c.vaultId, {op.uid, kind, op.kind == mf::OpKind::Trash ? op.target : std::nullopt,
                                       cur->files_generation, c.epoch, c.rootSha});
@@ -428,7 +438,10 @@ std::size_t finishDeferred(const db::query::RemoteRef remote, const ApplyOptions
     std::size_t finished = 0;
     for (const auto& row : rows) {
         const auto cur = d::Q::row(remote, row.uid);
-        if (cur && !cur->trashed && d::open(options, cur->inode)) continue;   // still open
+        // Still open; a trash or delete also waits for a file that is only being read.
+        if (cur && !cur->trashed &&
+            (row.op == "replace_content" ? d::open(options, cur->inode) : d::inUse(options, cur->inode)))
+            continue;
         const bool unchanged = cur && !cur->trashed && cur->files_generation == row.ours_generation;
         if (cur && !cur->trashed) {
             if (row.op == "replace_content" && row.target) {
