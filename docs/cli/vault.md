@@ -642,8 +642,8 @@ reverse: it fetches and verifies every file on this server, copies the recovery 
 makes the vault local, leaving the bucket as it is; `abort` stops a detach before the switch too. See
 [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault). `access` limits what an
 S3/R2 vault may do with its bucket (read-only: no uploads, deletes or manifest publish; none: no request at all); see
-[Remote Access](/vaults/s3-r2-vaults#remote-access). `add`, `list` and `set` give an encrypted vault that has a bucket
-further ones, and show and change them; see
+[Remote Access](/vaults/s3-r2-vaults#remote-access). `add`, `list`, `set` and `remove` give an encrypted vault that has a
+bucket further ones, show and change them, and take one away again; see
 [Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault).
 
 ```bash
@@ -654,6 +654,7 @@ vh vault remote detach <vault> --confirm <vault name>
 vh vault remote add <vault> --api-key <key> --bucket <name> [--name <remote>] [--yes]
 vh vault remote list <vault>
 vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume | --tier <tier>
+vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confirm <vault name>]
 ```
 
 ::docs-table[vh vault remote]{#vh-vault-remote-commands kind="commands" from="cli:vault remote" complete omit="join, leave, replica"}
@@ -663,10 +664,11 @@ vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume |
 | `detach` | `<vault>` |  | destructive | Turn an S3 or R2 vault into a local vault in place: the vault keeps its ID, keys, permissions, shares and files, and from then on its content lives only on this host. |
 | `access` | `<vault>` |  | write | Set what an S3 or R2 vault may still do with its bucket. |
 | `status` | `<vault>` |  | read | Show where attaching a remote to a vault stands: the state (preparing, uploading, catching_up, verifying, cutover, done, failed or aborted), the bucket and how its manifest is published, the progress (files and bytes sent, the rate over the last minute and the time left when known), the cost estimate and what was actually sent, the last error, and after the switch the result of the vault's first sync pass. |
-| `abort` | `<vault>` |  | destructive | Abort attaching a remote to a vault, or detaching it, before the vault has switched. |
+| `abort` | `<vault>` |  | destructive | Abort attaching a remote to a vault, detaching it or taking one of its buckets away, before the vault has switched. |
 | `add` | `<vault>` |  | destructive | Give a vault that already has a bucket another one, for example Backblaze B2 beside AWS, so that every file is kept in both. |
 | `list` | `<vault>` | `ls` | read | Show a vault's buckets: the name, provider, bucket, storage tier and state (filling, active or paused) of each, in which order it is read, and with several how many files it holds, what is still to be sent and why something waits. |
 | `set` | `<vault> <remote>` |  | write | Change the settings of one of a vault's buckets. |
+| `remove` | `<vault> <remote>` |  | destructive | Take one of a vault's several buckets away. |
 
 ### `vh vault remote attach`
 
@@ -769,6 +771,22 @@ downloaded from another of the vault's buckets, and what that costs.
 | `--pause` |  | `flag` |  | Send no request to the bucket until it is resumed. |
 | `--resume` |  | `flag` |  | Use a paused bucket again. |
 | `--tier` |  | `tier` |  | Storage tier for new uploads to this bucket; default clears it. |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh vault remote remove`
+
+:::usage[vh vault remote remove <vault> <remote> [--confirm <name>] [--fetch-first] [--archived-ok] [--owner id|name] [--json]]
+
+Without `--confirm` nothing changes: the command shows what only this bucket holds, and what is in the way. The bucket
+itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-a-bucket-away).
+
+:::docs-table[vh vault remote remove]{kind="options" from="cli:vault remote remove" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--confirm` |  | `name` |  | The vault's name, confirming that it stops using the bucket; without it the command only reports. |
+| `--fetch-first` |  | `flag` |  | Download the files only this bucket has to this server's disk first. |
+| `--archived-ok` |  | `flag` |  | Accept that some files are left only in archived copies. |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 

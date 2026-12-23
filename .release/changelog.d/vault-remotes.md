@@ -6,8 +6,10 @@
   bucket, which bucket holds which recovery envelope, and which has deleted a trashed file. No bucket is contacted.
 - An upload whose checksum the provider reports differently (AWS, Cloudflare R2, Backblaze B2) now counts as failed and
   is sent again by the next sync.
-- Add `vh vault remote add|list|set` and ws `vault.remote.add|list|set`: up to four buckets per encrypted vault, filled by
-  the ordinary sync. `add` only estimates until `--yes` (ws `start`, with a keys step-up).
+- Add `vh vault remote add|list|set|remove` and ws `vault.remote.add|list|set|remove`: up to four buckets per encrypted
+  vault, filled by the ordinary sync. `add` only estimates until `--yes` (ws `start`), and `remove` only reports until
+  `--confirm` (ws `confirm`), both with a keys step-up. Removing a bucket never writes or deletes there.
+- `vh vault recover` and ws `vault.recover` report when the recovered manifest was published (`published_at`).
 - Add `--remote` to `vh vault sync`, `vh vault sync reconcile|inventory|dry-run`, `vh vault storage probe`, `vh vault remote
   access|status`, `vh fs tier` and `vh fs restore`, and an optional `remote_id` to `storage.vault.sync`,
   `vault.remote.status`, `vault.storage.probe` and `pricing.budget.preflight`. With several buckets and none named, a

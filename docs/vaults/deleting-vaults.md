@@ -67,7 +67,7 @@ Without a terminal, or with `--yes`, the command does what the flags say and not
 | --- | --- |
 | (none) | Scheduled delete, restorable until the retention window ends. S3 bucket objects are kept. |
 | `--now` | Purge right away. Needs `--yes` (or the typed confirmation in a terminal). |
-| `--delete-upstream` | S3: delete every object in the bucket when the vault is purged. |
+| `--delete-upstream` | S3: delete every object in the bucket when the vault is purged. Refused for a vault with several buckets: [take the others away](/vaults/s3-r2-vaults#taking-a-bucket-away) first. |
 | `--keep-upstream` | S3: keep the bucket's objects (the default). |
 | `--accept-key-loss` | S3: keep encrypted objects in the bucket although the key was never exported. |
 | `--mirror-copy remove\|leave` | A vault mirrored to a linked server: remove its copy there, or leave it as an orphaned copy. Required for a mirrored vault. |
