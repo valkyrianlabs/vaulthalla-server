@@ -17,7 +17,6 @@
 
 namespace vh::config {
 
-constexpr static uintmax_t MAX_UPLOAD_SIZE_BYTES = static_cast<uintmax_t>(2) * 1024 * 1024 * 1024; // 2GB
 constexpr static uintmax_t MAX_PREVIEW_SIZE_BYTES = 100 * 1024 * 1024;        // 100MB
 
 struct WebsocketConfig {
@@ -26,7 +25,6 @@ struct WebsocketConfig {
     std::string host = "127.0.0.1";  // @fact config:websocket_server.host
     uint16_t port = 33369;
     unsigned int max_connections = 1024;  // @fact config:websocket_server.max_connections
-    uintmax_t max_upload_size_bytes = MAX_UPLOAD_SIZE_BYTES;
     // Browser origins (scheme://host[:port]) allowed to open the websocket besides the one the request is addressed
     // to (#324): for a console served from another host. Same-origin and non-browser clients (no Origin) need nothing.
     std::vector<std::string> allowed_origins{};
@@ -550,12 +548,19 @@ struct TransferHttpConfig {
 };
 
 struct TransferConfig {
+    // AES-GCM's single-message limit, (2^32 - 2) blocks: the largest file the vault format can hold.
+    static constexpr uint64_t kFormatMaxBytes = (uint64_t{1} << 36) - 32;
+
     uint64_t part_default_bytes = 64ull << 20;  // @fact config:transfer.part_default_bytes default=67108864
     uint64_t part_min_bytes = 1ull << 20;  // @fact config:transfer.part_min_bytes default=1048576
     uint64_t max_part_bytes = 512ull << 20;  // device listener; @fact config:transfer.max_part_bytes default=536870912
     uint32_t max_parts_in_flight = 4;        // per session; @fact config:transfer.max_parts_in_flight
-    // 0 = only the format limit (2^36 - 32)
+    // 0 = only the format limit
     uint64_t max_file_bytes = 0;  // @fact config:transfer.max_file_bytes
+    // The largest file anything may upload: the resumable lanes, `vh fs put`, the AI file tools.
+    [[nodiscard]] uint64_t maxFileBytes() const {
+        return max_file_bytes > 0 && max_file_bytes < kFormatMaxBytes ? max_file_bytes : kFormatMaxBytes;
+    }
     uint32_t max_session_files = 4096;  // @fact config:transfer.max_session_files
     uint32_t commit_workers = 2;  // @fact config:transfer.commit_workers
     uint32_t session_idle_ttl_hours = 24;  // @fact config:transfer.session_idle_ttl_hours

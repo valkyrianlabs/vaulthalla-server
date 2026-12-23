@@ -223,6 +223,39 @@ TEST(ConfigSettingsSerialization, YamlRoundTripWritesOnlyTheNewKeys) {
     EXPECT_EQ(json(vaultsBack), json(cfg.vaults));
 }
 
+// Sizes come back from a saved file as they were set, whole MiB or not (they were saved under a key nothing read).
+TEST(ConfigSettingsSerialization, SizesSurviveASavedFile) {
+    for (const uintmax_t size : {uintmax_t{512} << 20, uintmax_t{1'000'000}}) {
+        config::HttpPreviewConfig preview, previewBack;
+        preview.max_preview_size_bytes = size;
+        const auto saved = YAML::Dump(YAML::convert<config::HttpPreviewConfig>::encode(preview));
+        ASSERT_TRUE(YAML::convert<config::HttpPreviewConfig>::decode(YAML::Load(saved), previewBack));
+        EXPECT_EQ(previewBack.max_preview_size_bytes, size) << saved;
+
+        config::S3GatewayConfig gateway, gatewayBack;
+        gateway.max_body_size_bytes = size;
+        const auto savedGateway = YAML::Dump(YAML::convert<config::S3GatewayConfig>::encode(gateway));
+        ASSERT_TRUE(YAML::convert<config::S3GatewayConfig>::decode(YAML::Load(savedGateway), gatewayBack));
+        EXPECT_EQ(gatewayBack.max_body_size_bytes, size) << savedGateway;
+    }
+    config::HttpPreviewConfig preview;
+    ASSERT_TRUE(YAML::convert<config::HttpPreviewConfig>::decode(YAML::Load("max_preview_size_bytes: 536870912"), preview));
+    EXPECT_EQ(preview.max_preview_size_bytes, uintmax_t{512} << 20);
+    ASSERT_TRUE(YAML::convert<config::HttpPreviewConfig>::decode(YAML::Load("enabled: true"), preview));
+    EXPECT_EQ(preview.max_preview_size_bytes, config::MAX_PREVIEW_SIZE_BYTES);
+}
+
+// Protocol 1 has websocket_server.max_upload_size_bytes: it reports the one upload limit and sets nothing.
+TEST(ConfigSettingsSerialization, TheOldUploadSizeReportsTheTransferLimit) {
+    config::Config cfg;
+    EXPECT_EQ(json(cfg)["websocket_server"]["max_upload_size_bytes"], config::TransferConfig::kFormatMaxBytes);
+    cfg.transfer.max_file_bytes = 5000;
+    json doc = cfg;
+    EXPECT_EQ(doc["websocket_server"]["max_upload_size_bytes"], 5000);
+    doc["websocket_server"]["max_upload_size_bytes"] = 7;
+    EXPECT_EQ(json(config::Config(doc))["websocket_server"]["max_upload_size_bytes"], 5000);
+}
+
 TEST(ConfigSettingsSerialization, JsonRoundTripAndLegacyAliases) {
     config::Config cfg;
     cfg.sharing.enable_email_validated = false;

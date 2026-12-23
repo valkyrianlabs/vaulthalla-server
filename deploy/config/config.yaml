@@ -13,7 +13,6 @@ websocket_server:
   host: 127.0.0.1              # loopback: browsers reach /ws through nginx; set 0.0.0.0 only for direct exposure
   port: 36969
   max_connections: 1024        # Concurrent console/share sockets; more are refused with 503 until one closes
-  max_upload_size_mb: 2048
 
 
 # === 🖼️ HTTP Previews ===

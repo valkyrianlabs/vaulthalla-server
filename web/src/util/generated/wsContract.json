@@ -30630,6 +30630,7 @@
           ]
         },
         {
+          "description": "The largest file an upload may have, from transfer.max_file_bytes. Read-only: ignored in an update.",
           "minimum": 0,
           "name": "max_upload_size_bytes",
           "required": true,
@@ -30656,7 +30657,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "05fe15a2c824fbf75f330dcf64af837bb1ab5c4351ac59c2a7501ab03b4f357a",
+  "models_hash": "9ff6726512d330040248bb7eac3645c2fdfd2f6e59161f5ab9201878a65f8750",
   "protocol": {
     "min": 1,
     "version": 1
