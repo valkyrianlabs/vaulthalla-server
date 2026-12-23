@@ -671,8 +671,8 @@ protected:
         const auto id = e->vault->id;
         write(id, "/a.txt", "alpha");
         write(id, "/b.txt", std::string(50'000, 'b'));
-        for (int i = 0; i < 6 && DB::get(id)->state != "attaching"; ++i) (void)tick();
-        EXPECT_EQ(DB::get(id)->state, "attaching") << DB::get(id)->last_error.value_or("");
+        for (int i = 0; i < 6 && state(id) != "attaching"; ++i) (void)tick();   // it has no row before the first tick
+        EXPECT_EQ(state(id), "attaching");
         const auto result = runAttach(id);
         EXPECT_EQ(result.state, ra::State::Done) << result.error.value_or("");
         (void)tick();
