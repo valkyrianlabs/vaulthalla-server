@@ -22,6 +22,7 @@
 #include "storage/GcmFileReader.hpp"
 #include "storage/Vhf1FileReader.hpp"
 #include "vault/Content.hpp"
+#include "vault/LocalSpace.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "crypto/util/encrypt.hpp"
@@ -134,9 +135,16 @@ namespace vh::storage {
             throw ContentUnavailable(e.what());
         }
 
+        ::vh::vault::local_space::noteUse(*this, *f);
         std::error_code ec;
         if (!fs::exists(f->backing_path, ec)) return openMissingReader(f, options);
-        return openLocalReader(f, options);
+        try {
+            return openLocalReader(f, options);
+        } catch (const std::system_error&) {
+            // Freed between the two (vault/LocalSpace.hpp): a reader that has it open keeps it, one that comes later fetches.
+            if (fs::exists(f->backing_path, ec)) throw;
+            return openMissingReader(f, options);
+        }
     }
 
     std::unique_ptr<PlaintextReader> Engine::openMissingReader(const std::shared_ptr<File> &f,

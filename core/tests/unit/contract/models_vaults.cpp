@@ -60,6 +60,8 @@ std::shared_ptr<S3Vault> s3Vault() {
     v->slug = "media";
     v->mount_point = "media-4";
     v->onlyRemote().storage_tier_id = "STANDARD_IA";
+    v->local_limit_bytes = 700ull << 30;
+    v->local_bytes = 600ull << 30;
     v->created_at = kT0;
     return v;
 }

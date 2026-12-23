@@ -505,11 +505,93 @@ every vault using it probe again.
 ::docs-table[Sync strategies at a glance]{kind="terms"}
 | Strategy | Meaning |
 | --- | --- |
-| `cache` | Keep a local cache and index remote-only objects without downloading every body up front. Bodies are fetched as needed. |
+| `cache` | Keep a local cache and index remote-only objects without downloading every body up front. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
 | `sync` | Two-way synchronization between local and remote state. |
 | `mirror` | Local-to-remote mirror behavior. Remote changes are not treated as authoritative local changes. |
 
 These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
+
+## What Stays On This Server's Disk
+
+In a vault with the sync strategy `cache`, a file that was written or opened here stays on this server's disk, and nothing
+removes it by itself. When the vault grows larger than the disk, you can free files that are safely in its buckets, by hand
+or with a limit, and choose what always stays. All of this is off until you use it.
+
+A freed file is still in the vault. It is listed with its name and size, and can be renamed, moved, shared and deleted as
+before. Only its content is no longer on this disk, and opening it downloads it again from a bucket.
+
+```bash
+vh fs free finance /tapes               # what would go, what stays and why
+vh fs free finance /tapes --yes         # free it
+vh fs keep set finance /tapes/family    # this folder always stays
+vh fs keep show finance /               # what is kept, and how much is on the disk
+vh fs ls finance /tapes                 # the ON DISK column: yes, kept or no
+```
+
+### What Goes, And What Never Does
+
+A copy is deleted only when this server has just proven that every bucket of the vault can give the file back. If anything
+is unknown, out of reach or under way, the file stays. In particular these stay:
+
+- files you keep, and files that are open or still being written;
+- files that a bucket doesn't have yet in their current state, or that its encrypted index doesn't name yet;
+- every file while one of the buckets is still filling, paused, limited in its [access](#remote-access) or being added or
+  removed, and while the vault's key is being rotated;
+- files whose copies in the buckets are all in an archive tier. Opening one would need a restore that takes hours and is
+  billed. `vh fs free <vault> <path> --archived-ok --yes --confirm <vault>` frees them for the path you name, after showing
+  the wait and the cost. Nothing automatic ever does;
+- files a snapshot on this server shares: deleting them would free nothing;
+- files whose object in the bucket is gone or was replaced by another program, and files whose copy here is damaged. The
+  server's log names them.
+
+Most buckets give a checksum of each object, which is compared with the file here. Where a bucket gives none, the object has
+to be downloaded once as proof. `vh fs free` says how much that would be and does it with `--yes`; the limit never downloads
+anything.
+
+Vaults with [local versioning](/vaults/recovery) keep everything here, since an earlier version is taken from this disk when
+a file is overwritten. So do vaults that another server mirrors or holds as an opaque copy, and vaults whose bucket has the
+files under their own names. With the strategies `sync` and `mirror` all files are on the disk anyway.
+
+### Files That Always Stay
+
+`vh fs keep set` keeps a file or a folder, with everything that is added to it later. The nearest setting counts, so one
+folder inside a kept folder can be let go with `--off`. A setting stays with its file or folder when that is renamed or
+moved. If files have to be downloaded for it, the command first shows how much, what it costs and whether it fits, and does
+it with `--yes`. Archived files are listed and never restored for you.
+
+A file that is kept but was freed earlier, for example moved into a kept folder, isn't downloaded in the background.
+`vh fs keep show` shows that not everything is here, and `vh fs keep set … --yes` again downloads it.
+
+### A Limit For This Server's Disk
+
+```bash
+vh vault update finance --local-limit 700G
+vh vault update finance --local-limit off
+```
+
+While the vault takes more than its limit on this disk, its sync frees the files that were used longest ago, by the same
+rules as above. This happens in the background after a sync, so the vault can be over its limit for a while, and a write or
+a download never waits for it or fails because of it.
+
+If the files that must stay take more than the limit, nothing further is freed. `vh status` and [health](/admin/health) then
+say that the limit isn't met, and `vh fs free <vault> /` lists what stays and why. No file is at risk then.
+
+The limit counts the files of the vault, not its snapshots or previews. It is about this server's disk only: the vault's
+`--quota` is separate.
+
+### What Opening A Freed File Means
+
+- **It is downloaded whole first.** The content can only be checked as a whole, so opening a freed 20 GB video downloads
+  20 GB before the first second plays, from a mount as well as from the web console, a share or the S3 gateway. The
+  provider bills the download, and the vault's [price budget](/cost-control/price-budgets) can refuse it.
+- **It needs room.** If the disk is too full, opening it fails with an error that says so, and nothing is lost.
+- **Anything that reads every file downloads every file.** A backup program, a virus scanner or `grep -r` on the mount would
+  bring the whole vault back to the disk and to the bill. Leave the mount out of such programs, or set a
+  [price budget](/cost-control/price-budgets) as a brake.
+- Previews that exist already keep working. The server makes no new video posters and photo details from freed files until
+  they have been opened.
+- Without its buckets the server can't open a freed file. Taking a bucket away is refused while it has the only copy of
+  one, and [detaching the vault](#detaching-a-bucket-from-a-vault) downloads all of them first.
 
 ## Storage Tiers
 

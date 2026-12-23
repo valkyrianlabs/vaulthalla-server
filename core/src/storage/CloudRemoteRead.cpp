@@ -373,14 +373,19 @@ std::pair<CloudEngine::Elsewhere, const Remote*> CloudEngine::elsewhere(const vh
 
 namespace cloud_remote_read_detail {
 
+void requireSpace(const std::filesystem::path& dir, const FileModel& f, const unsigned copies) {
+    const auto needed = copies * vh::vault::content::newSealedSize(f.size_bytes);
+    if (const auto space = std::filesystem::space(dir); space.available < needed + CloudEngine::MIN_FREE_SPACE)
+        throw ContentUnavailable(fmt::format("fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} "
+                                             "needed, {} available", f.path.string(), ::vh::fs::ops::bytesToSize(needed),
+                                             ::vh::fs::ops::bytesToSize(space.available)));
+}
+
 // A private directory with room for `copies` sealed copies of the file.
 void requireRoom(const std::filesystem::path& dir, const FileModel& f, const unsigned copies) {
     std::filesystem::create_directories(dir);
     std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
-    const auto needed = copies * vh::vault::content::newSealedSize(f.size_bytes);
-    if (const auto space = std::filesystem::space(dir); space.available < needed + CloudEngine::MIN_FREE_SPACE)
-        throw std::runtime_error(fmt::format("no room to fetch {} from a remote: {} bytes needed, {} available",
-                                             f.path.string(), needed, space.available));
+    requireSpace(dir, f, copies);
 }
 
 }
@@ -546,6 +551,10 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     if (!leader) return outcome.get();  // one fetch per file: share the leader's result or failure
 
     try {
+        if (std::error_code ec; !std::filesystem::exists(f->backing_path, ec)) {
+            std::filesystem::create_directories(f->backing_path.parent_path());
+            cloud_remote_read_detail::requireSpace(f->backing_path.parent_path(), *f, 1);
+        }
         promise.set_value(readFrom(std::move(sources), [&](const Remote& remote) {
             try {
                 return hydrateNow(remote, f);
@@ -587,6 +596,11 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
     auto hydrated = std::make_shared<FileModel>(*f);
     hydrated->encryption_iv = ivB64;
     hydrated->encrypted_with_key_version = keyVersion;
+    // The row is found by its path, and a file may be renamed while tens of gigabytes arrive.
+    if (const auto now = catalogCommit_ ? nullptr : db::query::fs::File::getFileById(f->id); now && now->path != f->path) {
+        hydrated->path = now->path;
+        hydrated->fuse_path = vaultPathToFusePath(now->path);
+    }
     {
         // Always conditional, even when the IV is unchanged: the row must still be the generation this hydrate
         // fetched (rotation may have re-keyed the object and moved the row on meanwhile).
@@ -598,6 +612,18 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
     // 7. Never replace a file a writer stored meanwhile: its bytes and its row win.
     const bool stored = staged->publish();
     if (!stored) return detail::currentRowOf(f);
+
+    // Renamed or moved while it was fetched: a rename moves the row alone when the file isn't on this disk, and looks for
+    // a copy at the old place once it committed (fs::Filesystem::rename). Whichever of the two comes second moves it.
+    if (const auto now = catalogCommit_ ? nullptr : db::query::fs::File::getFileById(f->id);
+        now && now->backing_path != f->backing_path) {
+        std::filesystem::create_directories(now->backing_path.parent_path(), ec);
+        std::filesystem::rename(f->backing_path, now->backing_path, ec);
+        hydrated->backing_path = now->backing_path;
+        hydrated->path = now->path;
+        if (!std::filesystem::exists(hydrated->backing_path, ec))
+            throw ContentUnavailable("File was moved while it was being fetched; retry: " + f->path.string());
+    }
 
     log::Registry::cloud()->info("[CloudStorageEngine] Hydrated {} ({} bytes) for vault {}", log::file(f->id, f->path),
                                  f->size_bytes, vault ? vault->id : 0);

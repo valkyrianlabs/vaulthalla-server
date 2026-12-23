@@ -2,8 +2,8 @@
 
 Status: slices 1a (section 2, migration 203), 1b (sections 2 "Engine" and 3 "Sync pass and jobs"), 2a (the engine,
 sync and refusals of a vault with several buckets, migration 204), 2b (the commands) and 3 (taking a bucket away,
-recovery from each) are implemented: a vault can get further buckets, and give them up, from the CLI and over the
-WebSocket API. Everything else is design. Section 1 describes v1.40.0
+recovery from each), 4 (key rotation) and 5 (section 5: keep on disk, freeing and the limit, migration 205) are
+implemented, from the CLI and over the WebSocket API. Everything else is design. Section 1 describes v1.40.0
 (688cca76, 2026-12-22) before slice 1a, with that commit's line numbers. Claims not verified by running are marked
 **(unchecked)**. The rules for equal remotes are in `design/storage/remotes.md`.
 Words: a **remote** is one bucket of a vault (key, bucket, tier, all state about that bucket). The CLI already says
@@ -473,7 +473,11 @@ Further rules:
 
 ## 5. Keep on disk, and freeing disk
 
-Today `cache` never frees a file: once fetched or written, a live file stays. A 1 TB archive therefore does not fit on a
+Implemented (slice 5). `vault::local_space::Decider` (`core/include/vault/LocalSpace.hpp`) is the one place that decides
+whether a copy may go and the only one that deletes it; `ops::fs::local` has the commands. Where it differs from what was
+planned, the text below says so.
+
+Before it `cache` never freed a file: once fetched or written, a live file stays. A 1 TB archive therefore does not fit on a
 1 TB disk. Two features are needed together: freeing space, and pins that say what must stay. Pins are useless without
 the first.
 
@@ -487,6 +491,8 @@ must say "Keep on server".
 - Setting a pin fetches what is missing, after an estimate and a disk-space check. If it does not fit, it is refused
   with the numbers. Archived-only files are listed, never restored automatically.
 - Pins apply only to `cache`. Under `sync` everything is on disk; the command says so.
+- A file that is kept but not on disk (moved into a kept folder after it was freed) is not fetched in the background; `show`
+  says so and `set --yes` fetches it. A file that replaces a kept one by a rename, as editors save, takes over its pin.
 - Pins beat the size limit. If they exceed it, the limit is reported as not met and nothing pinned is freed.
 
 ### Freeing space
@@ -495,22 +501,31 @@ must say "Keep on server".
 - Over the limit, the least recently used files go first. There is no per-file use record today
   (`cache_index.last_accessed` is for previews), so `file_local_use (file_id, last_used_at)` is added, written at most
   once an hour per file.
-- Fetching a file that would exceed the limit first frees others. If nothing may be freed and the disk has room, the
-  fetch goes ahead and the limit is reported. If the disk is full, it fails with a clear error.
+- The limit is enforced at the end of a sync pass that has the vault's maintenance in it, for at most two minutes per pass.
+  *Changed:* fetching a file that would exceed the limit does not free others first. A read or write never waits for
+  proofs that hash other files and ask every bucket; the next pass frees. If the disk is full, the fetch fails with
+  `fetch_no_space` before it starts.
+- The background never downloads anything to prove a copy. A file whose proof failed is looked at again after a day, or
+  once its content changed.
 
 ### When a local copy may go
 
 All must hold, checked again under `Filesystem::contentWriteMutex` (`core/include/fs/Filesystem.hpp:186`) just before
 the unlink:
 
-1. Strategy `cache`; not a linked server's copy; the file is not pinned.
+1. Strategy `cache`; not a linked server's copy, and not copied to one from this disk (mirror or opaque copy: the peer is
+   served from the local bytes); layout `opaque_v1` (under path-named layouts other programs change the objects, and a
+   rename needs the bytes); local versioning off (it takes the earlier version from this disk on an overwrite); the file
+   is not pinned.
 2. **Every** remote holds the current generation and has published a manifest naming it. A remote still `filling` or
-   `paused` counts as not holding it.
+   `paused`, or whose access is anything but full, counts as not holding it.
 3. **At least one of them is readable now**, not archived and not temporarily restored.
-4. A fresh HEAD on every remote (by version id on B2) gives the size and ETag computed from the bytes on disk. This
+4. A fresh HEAD on every remote (*changed:* by key also on B2, as that is what a read asks for), before and after the bytes on
+   disk were hashed, gives the size and ETag computed from the bytes on disk. This
    also proves files uploaded before this feature. Where an ETag is not an MD5, that copy must have been read back and
    checked once; if it is archived and cannot be, the file stays.
-5. The bytes on disk still match the row's hash. A damaged local file is repaired, not freed.
+5. The bytes on disk authenticate as the row's generation, whole. A damaged local file is not freed; it is kept and logged,
+   since nothing repairs it from a bucket yet.
 6. Not open, and no pending upload, rotation, conflict, version backlog, or remote being added or removed.
 
 The unlink is the last step and touches nothing in the database that a crash could leave wrong. If a snapshot hard-links
@@ -525,9 +540,9 @@ No automatic process ever uses it.
 - Opening a freed 23 GB file fetches all of it before the first byte, since the whole object is authenticated. Reading
   part of a remote file is a separate feature.
 - Anything that reads every file on the mount (a backup tool, a virus scanner, `grep -r`) fetches everything. The price
-  check is the brake. Background previews already avoid fetching whole videos for a poster
-  (`preview/render/Service.cpp:111`); the general preview queue (`preview/derive/Queue.cpp:254`) must learn to skip
-  freed files, or a preview rebuild refills the disk.
+  check is the brake. Video posters, probes and photo details, which come with looking at a folder, are never made from a
+  freed file (`preview/render/Service.cpp`, `preview/derive/Queue.cpp` `fetchFor`). A transcode or a converted model is
+  somebody opening the file, and fetches it.
 
 ### Surfaces
 
@@ -580,7 +595,7 @@ File counts are estimates from section 1, tests not included.
 | 2b (done) | `remote add`, `list`, `set`; every command about one bucket names it; pausing | A working AWS + B2 vault from the CLI | ~60 |
 | 3 (done) | `remote remove`; recovery proven from each bucket. Left out: deleting a vault with several named buckets | Can be undone | ~45 |
 | 4 (done) | Rotation through disk and across remotes, with an estimate first. Left out: key salvage with several remotes | Keys can be rotated | ~30 |
-| 5 | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
+| 5 (done) | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
 | 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
 | 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions (and B2's rule for hidden files, set by hand until then), transparent vaults | | each separate |
 
@@ -589,7 +604,10 @@ regression there has one cause. There is no honest shortcut: a second bucket sha
 the first bucket's record of what it holds. Two separate vaults with the same files avoid the work, but have different
 keys and uids, double the disk use and cannot stand in for each other.
 
-Contract fields land with the slice that fills them, so slice 6 is screens only. A small Desktop
+Contract fields land with the slice that fills them, so slice 6 is screens only, with one exception: downloading for
+`fs.keep.set` and freeing with `fs.free` still run inside the ws request, on one of the server's few connection threads. A
+request stops after 20 seconds, but not within a file, and a large one takes minutes. Before the console and Desktop offer
+them they have to become a job whose progress is asked for. A small Desktop
 "add a second bucket" sheet can move into slice 2 if the feature should be usable from there first. Slices 3 and 4 should ship with 2 or
 right after: a vault that cannot rotate its key is acceptable only briefly.
 

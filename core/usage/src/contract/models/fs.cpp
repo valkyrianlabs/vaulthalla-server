@@ -38,6 +38,14 @@ std::vector<WsField> fsModelEntryBaseFields() {
     };
 }
 
+WsField fsOnDisk() {
+    return boolean("on_disk").opt().desc("Files of an S3 vault: the content is on this server's disk. false: opening it "
+                                         "downloads it from a bucket first.");
+}
+WsField fsKept() {
+    return boolean("kept").opt().desc("S3 vaults: a setting (fs.keep.set) keeps it on this server's disk.");
+}
+
 }
 
 std::vector<WsModel> fsModels() {
@@ -73,6 +81,8 @@ std::vector<WsModel> fsModels() {
     entry.push_back(boolean("contents_missing").opt().desc(
         "Files of a vault detached from its mirror whose contents never arrived (server mirror, wave 5): listed with "
         "their size, but opening one fails (mirror_contents_missing). Sent only when true."));
+    entry.push_back(fsOnDisk());
+    entry.push_back(fsKept());
     out.push_back(model("FsEntry",
         "A directory listing's entry: fs::model::to_json(std::vector<std::shared_ptr<Entry>>) dispatches to the File, "
         "Directory or Symlink serializer (core/src/fs/model/*.cpp), so `type` says which members follow.",
@@ -98,8 +108,77 @@ std::vector<WsModel> fsModels() {
     out.push_back(model("FsEntryBase",
         "The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata): fs::model::to_json"
         "(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type, mime_type, preview or counts "
-        "(a file still carries content_version).",
-        fsModelEntryBaseFields()));
+        "(a file still carries content_version). fs.metadata adds on_disk, kept and remotes for an S3 vault.",
+        [] {
+            auto fields = fsModelEntryBaseFields();
+            fields.push_back(fsOnDisk());
+            fields.push_back(fsKept());
+            fields.push_back(objectArray("remotes", "FsRemoteCopy").opt()
+                                 .desc("fs.metadata of a file in an S3 vault: what each of the vault's buckets has of it."));
+            return fields;
+        }()));
+
+    out.push_back(model("FsRemoteCopy",
+        "A file's copy in one of the vault's buckets (ops::fs::local::BucketCopy), from what the server recorded: no "
+        "request goes to the bucket.",
+        {uinteger("id").desc("The bucket's id (VaultRemoteInfo)."), str("name"),
+         str("state").oneOf({"current", "behind", "pending", "missing"})
+             .desc("current: it has the file's content. behind: an older one. pending: nothing yet, a later pass sends it. "
+                   "missing: nothing, and the content is nowhere to send it from."),
+         boolean("verified").desc("A checksum or a read-back proved that copy."),
+         str("archive").nullable().oneOf({"readable", "archived", "restoring", "restored"}).desc("null without a copy.")}));
+
+    out.push_back(model("FsFileCount", "A number of files and their bytes as stored (sealed).",
+                        {uinteger("files"), uinteger("bytes")}));
+
+    out.push_back(model("FsKeepView",
+        "What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)).",
+        {str("path"), boolean("folder"),
+         boolean("kept").desc("What holds for the path: its files are never freed."),
+         str("from").nullable().desc("The path whose setting that is; null: nothing is set at or above it."),
+         objectArray("below", "", {str("path"), boolean("keep")}).desc("A folder: the settings under it."),
+         object("files", "FsFileCount").desc("At the path."), object("on_disk", "FsFileCount"),
+         objectArray("remotes", "FsRemoteCopy").desc("A file's; empty for a folder."),
+         str("everything_stays").nullable()
+             .desc("Why settings mean nothing in this vault: its files are all on this server's disk anyway.")}));
+
+    out.push_back(model("FsKeepSet",
+        "fs.keep.set (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.",
+        {object("view", "FsKeepView"),
+         boolean("set").desc("false: only reported, as files have to be downloaded and `fetch` was not given."),
+         object("to_fetch", "FsFileCount").desc("Files to keep that aren't on this disk and can be downloaded now."),
+         objectArray("sources", "", {str("name"), uinteger("files"), uinteger("bytes"),
+                                     str("cost").nullable().desc("At list prices; null when not known.")})
+             .desc("to_fetch by the bucket it is read from."),
+         str("currency").nullable(), str("unpriced").nullable().desc("Why a price is missing."),
+         uinteger("free_space").desc("What the vault may still store on this server."),
+         object("archived", "FsFileCount").desc("Only in archived copies: never downloaded or restored by this."),
+         strArray("archived_files").desc("The first few."),
+         object("unavailable", "FsFileCount").desc("Can't be read from any bucket now."),
+         object("fetched", "FsFileCount"), uinteger("failed"), strArray("failures").desc("The first few."),
+         str("stopped").nullable().desc("Why it ended early."),
+         object("left", "FsFileCount").desc("Still to download: send the same request again.")}));
+
+    out.push_back(model("FsFree",
+        "fs.free (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and what was "
+        "freed.",
+        {object("files", "FsFileCount").desc("At the path."), object("on_disk", "FsFileCount"),
+         object("goes", "FsFileCount").desc("May be freed as far as the server's records tell. The buckets are asked with "
+                                            "`apply`, so fewer may go."),
+         objectArray("stays", "",
+                     {str("reason").oneOf({"not_cache", "readable_names", "mirrored", "local_versioning", "buckets_changing",
+                                           "key_rotation", "kept", "unfinished_upload", "open", "conflict", "version_backlog",
+                                           "not_uploaded", "bucket_filling", "bucket_paused", "bucket_restricted",
+                                           "not_published", "archived", "changed_in_bucket", "unproven", "unreachable",
+                                           "budget", "snapshot", "damaged", "changed", "busy"}),
+                      str("text").desc("For display."), str("remote").nullable().desc("The bucket it is about."),
+                      uinteger("files"), uinteger("bytes"), strArray("paths").desc("The first few.")}),
+         object("read_back", "FsFileCount").desc("Of goes: may be downloaded once first, as no checksum proves a copy yet."),
+         str("read_back_cost").nullable().desc("At most, at list prices."), str("currency").nullable(),
+         object("archived_only", "FsFileCount").desc("Of goes, with archived_ok: only archived copies are left."),
+         strArray("archived_conditions").desc("What reading those again takes and costs."),
+         object("freed", "FsFileCount"), str("stopped").nullable().desc("Why it ended early."),
+         uinteger("left").desc("Files this request didn't get to: send it again.")}));
 
     return out;
 }

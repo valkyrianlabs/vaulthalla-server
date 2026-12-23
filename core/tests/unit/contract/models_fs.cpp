@@ -9,6 +9,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
 #include "ops/FsChanges.hpp"
+#include "ops/FsLocal.hpp"
 
 #include <memory>
 #include <vector>
@@ -78,6 +79,46 @@ void checkFsModels(Checker& c) {
     c.check(json(static_cast<const fs::model::Entry&>(*dir)), "FsEntryBase", "fs.dir.list entry (directory)");
     c.check(json(static_cast<const fs::model::Entry&>(*file)), "FsEntryBase", "fs.metadata entry (file)");
     c.check(json(static_cast<const fs::model::Entry&>(*bare)), "FsEntryBase", "fs.metadata entry (bare file)");
+
+    // An S3 vault's (ops::fs::local::Listing adds them; LocalSpaceTest.ListingsSayWhereAFileIs proves which).
+    namespace local = ops::fs::local;
+    using vault::local_space::Stay;
+    using vault::local_space::Why;
+    const local::KeepView view{.path = "/docs/report.pdf", .folder = false, .kept = true, .from = "/docs",
+                               .below = {{.path = "/docs/raw", .keep = false}}, .files = {1, 1234}, .on_disk = {1, 1234},
+                               .copies = {{.remote_id = 4, .name = "aws", .state = "current", .verified = true,
+                                           .archive = "archived"},
+                                          {.remote_id = 5, .name = "b2", .state = "pending"}}};
+    const auto viewJson = local::toJson(view);
+    c.check(viewJson, "FsKeepView", "fs.keep.show view");
+    c.check(local::toJson(local::KeepView{.path = "/", .everything_stays = "strategy sync"}), "FsKeepView",
+            "fs.keep.show view (everything stays)");
+    for (const auto& copy : viewJson.at("remotes")) c.check(copy, "FsRemoteCopy", "fs.keep.show view.remotes[]");
+    c.check(viewJson.at("on_disk"), "FsFileCount", "fs.keep.show view.on_disk");
+    auto listed = json(listing).at(0);
+    listed["on_disk"] = false;
+    listed["kept"] = true;
+    c.check(listed, "FsEntry", "fs.dir.list files[] (S3 vault)");
+    json looked = static_cast<const fs::model::Entry&>(*file);
+    looked["on_disk"] = false;
+    looked["kept"] = true;
+    looked["remotes"] = viewJson.at("remotes");
+    c.check(looked, "FsEntryBase", "fs.metadata entry (S3 vault)");
+    c.check(local::toJson(local::KeepReport{.view = view, .set = true, .wanted = {2, 20},
+                                            .sources = {{.bucket = "aws", .part = {2, 20}, .cost = "0.01"},
+                                                        {.bucket = "b2", .part = {1, 1}, .cost = {}}},
+                                            .currency = "USD", .unpriced = "no price", .free_space = 100, .archived = {1, 5},
+                                            .archived_files = {"/docs/a"}, .fetched = {1, 10}, .failed = 1,
+                                            .failures = {"/docs/b: no answer"}, .stopped = "time", .left = {1, 10}}),
+            "FsKeepSet", "fs.keep.set");
+    c.check(local::toJson(local::KeepReport{}), "FsKeepSet", "fs.keep.set (nothing to download)");
+    local::FreeReport freed{.files = {30, 300}, .here = {30, 300}, .goes = {2, 20}, .read_back = {1, 10},
+                            .read_back_cost = "0.02", .currency = "USD", .archived_only = {1, 10},
+                            .archived_conditions = {"12 to 48 hours"}, .freed = {1, 10}, .stopped = "time", .left = 1};
+    for (auto why = static_cast<int>(Why::NotCache); why <= static_cast<int>(Why::Busy); ++why)
+        freed.stays.push_back({.stay = Stay{static_cast<Why>(why), why % 2 ? "b2" : ""}, .count = {1, 10}, .files = {"/a"}});
+    c.check(local::toJson(freed), "FsFree", "fs.free");
+    c.check(local::toJson(local::FreeReport{}), "FsFree", "fs.free (nothing there)");
 
     db::query::fs::Change created{.revision = 12, .kind = "create", .vault_id = 3, .entry_id = 42, .parent_id = 7,
                                   .entry_type = "file", .name = "report.pdf", .path = "/docs/report.pdf",

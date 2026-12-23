@@ -248,6 +248,16 @@ TEST_F(LivePair, AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile) {
         EXPECT_TRUE(readOnlyFrom(remote, "/large.bin") == content) << remote;
     }
 
+    // Freed from this disk, after both providers' answers proved their copies (/large.bin by the checksum of its parts).
+    ASSERT_EQ(cli("vault sync set " + id() + " --sync-strategy cache").first, 0);
+    for (const std::string path : {"/small.txt", "/large.bin"}) {
+        const auto freed = cli("fs free " + id() + " " + path + " --yes");
+        ASSERT_EQ(freed.first, 0) << freed.second;
+        std::cout << freed.second << std::flush;
+        EXPECT_FALSE(std::filesystem::exists(row(path)->backing_path)) << path;
+        EXPECT_TRUE(fetched(path) == (path == "/small.txt" ? "small" : content)) << path;
+    }
+
     // Written and deleted afterwards: both follow, also what waited while B2 was paused.
     const auto gone = engine()->objectKeyOf(*row("/small.txt"));
     EXPECT_TRUE(inR2(gone));

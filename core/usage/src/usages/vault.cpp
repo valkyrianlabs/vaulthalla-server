@@ -160,6 +160,13 @@ static const auto s3StorageTierOpt = Optional::ManyToOne(
     {"storage-tier", "storage-class"},
     "tier");
 
+static const auto s3LocalLimitOpt = Optional::Single(
+    "s3_local_limit",
+    "How much of the vault may stay on this server's disk ('off', the default, removes the limit). Over it, sync passes free "
+    "the least recently used files that every bucket is proven to have; files kept with vh fs keep never count as free to "
+    "go. For the sync strategy cache",
+    "local-limit", "size|off");
+
 static const auto enableS3Encryption = Flag::On("enable_s3_encrypt",
                                                 "Enable upstream encryption for S3 vaults. This is the default.",
                                                 {"encrypt"});
@@ -239,6 +246,7 @@ static const GroupedOptions s3VaultChangeOpts("S3 Vault Options", {
                                                   apiKeyOpt,
                                                   s3BucketOpt,
                                                   s3StorageTierOpt,
+                                                  s3LocalLimitOpt,
                                                   syncStrategyOpt,
                                                   s3ConflictOpt,
                                                   enableS3EncryptionChange,
@@ -292,6 +300,8 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},
         {"vh vault update 42 --owner bob",
          "Give the vault with ID 42 to 'bob' (needs permission to create vaults for him)."},
+        {"vh vault update 42 --local-limit 700G",
+         "Free the least recently used files of S3 vault 42 from this server's disk while they take more than 700 GiB."},
         {"vh vault update 42 --storage-tier none",
          "Clear an S3 vault storage tier so the provider default is used."}
     };

@@ -242,6 +242,10 @@ std::vector<WsCommandUsage> vaultCommands() {
                                                                  "api_key_id, bucket or storage_tier_id than the first "
                                                                  "one's is refused (remote_required): vault.remote.set."),
                     boolean("encrypt_upstream").opt().nullable().desc("S3 vaults."),
+                    uinteger("local_limit_bytes").opt().nullable()
+                        .desc("S3 vaults with the sync strategy cache: how much may stay on this server's disk; null removes "
+                              "the limit. Over it, sync passes free the least recently used files that every bucket is "
+                              "proven to have (design/storage/several-buckets.md §5)."),
                     vaultSyncPatch(),
                     boolean("accept_encryption_waiver").opt()},
         .response = {vaultObject()},

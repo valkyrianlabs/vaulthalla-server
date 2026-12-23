@@ -64,6 +64,10 @@ struct S3Vault : Vault {
     bool encrypt_upstream{true};
     // Read-only: stored by Vault::upsertVault from encrypt_upstream, never taken from a request.
     StorageLayout storage_layout{StorageLayout::PathV0};
+    // How much of it may stay on this server's disk, and what the last check of that found there (vault/LocalSpace.hpp).
+    // Set by db::query::fs::LocalSpace alone; never taken from a request here.
+    std::optional<uint64_t> local_limit_bytes{};
+    std::optional<uint64_t> local_bytes{};
 
     S3Vault() = default;
     S3Vault(const std::string& name, uint32_t apiKeyID, std::string bucketName);

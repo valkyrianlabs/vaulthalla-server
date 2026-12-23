@@ -139,6 +139,10 @@ TEST(McpCatalog, EffectsOfKnownCommands) {
     EXPECT_EQ(byCommand.at("fs tier show"), CommandEffect::Read);
     for (const auto* verb : {"set", "clear", "apply"})
         EXPECT_EQ(byCommand.at(std::string("fs tier ") + verb), CommandEffect::Write) << verb;
+    EXPECT_EQ(byCommand.at("fs keep set"), CommandEffect::Write);
+    EXPECT_EQ(byCommand.at("fs keep clear"), CommandEffect::Write);
+    EXPECT_EQ(byCommand.at("fs keep show"), CommandEffect::Read);
+    EXPECT_EQ(byCommand.at("fs free"), CommandEffect::Destructive);
 }
 
 // ---- exclusions -------------------------------------------------------------------------------------------------

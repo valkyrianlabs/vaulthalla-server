@@ -95,6 +95,7 @@ protected:
     inline static std::shared_ptr<protocols::shell::Router> router;
     inline static std::shared_ptr<sync::Controller> previousController;
     inline static std::map<std::string, std::shared_ptr<VersionedBucket>> buckets;
+    inline static bool md5Etags = false;   // of the buckets fixture() makes: whether an ETag proves the bytes
 
     static void SetUpTestSuite() {
         if (!setUpDbSuite("test_vault_buckets")) return;
@@ -159,6 +160,7 @@ protected:
                   .bucketB = v.bucketName + "-b", .keyB = keyId};
         f.b = std::make_shared<VersionedBucket>(Versioning::Enabled, f.bucketB, key);
         f.b->backblaze();
+        f.a->md5Etags = f.b->md5Etags = md5Etags;
         buckets[f.bucketB] = f.b;
         return f;
     }
@@ -166,6 +168,10 @@ protected:
     // With bucket B in it, named b2 (A is named aws), both holding what the vault has.
     static Fixture withTwo(const std::vector<std::string>& files = {"/a.txt"}, const std::string& tierA = "") {
         const auto f = fixture();
+        fillTwo(f, files, tierA);
+        return f;
+    }
+    static void fillTwo(const Fixture& f, const std::vector<std::string>& files, const std::string& tierA) {
         if (!tierA.empty()) {
             EXPECT_EQ(cli("vault remote set " + f.id() + " aws --tier " + tierA).first, 0);
         }
@@ -175,7 +181,6 @@ protected:
         EXPECT_EQ(code, 0) << text;
         fill(f);
         forget(f);
-        return f;
     }
 
     // Ordinary passes until the bucket holds everything; how many.

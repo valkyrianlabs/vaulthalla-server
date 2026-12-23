@@ -922,6 +922,12 @@ export interface WebSocketCommandMap {
 
   'fs.entry.rename': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 
+  // What stays on the server's disk (S3 vaults).
+  'fs.keep.set': WsContract['fs.keep.set']
+  'fs.keep.clear': WsContract['fs.keep.clear']
+  'fs.keep.show': WsContract['fs.keep.show']
+  'fs.free': WsContract['fs.free']
+
   // The change journal (sync clients; the console doesn't follow it yet).
   'fs.changes.list': WsContract['fs.changes.list']
 

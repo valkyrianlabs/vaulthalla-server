@@ -213,7 +213,10 @@ json Vaults::update(const json &payload, const std::shared_ptr<Session> &session
             : std::nullopt,
         .encrypt_upstream = vaultPayloadField<bool>(payload, "encrypt_upstream"),
         .sync = syncPatchFromPayload(payload.contains("sync") ? payload.at("sync") : json::object()),
-        .accept_waiver = vaultPayloadAcceptsWaiver(payload)
+        .accept_waiver = vaultPayloadAcceptsWaiver(payload),
+        .local_limit = payload.contains("local_limit_bytes")
+            ? std::optional<std::optional<uint64_t>>(vaultPayloadField<uint64_t>(payload, "local_limit_bytes"))
+            : std::nullopt
     };
     const auto vault = vh::ops::vaults::update(session->user, req);
     return {{"vault", *vault}};

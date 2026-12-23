@@ -1753,6 +1753,17 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `active` in `finishFilling`, with the checks it shares with attach (`vault/BucketProof.hpp`). Trash:
   `trash_remote_purge` per bucket (`Local::purgeTrashIn`). Envelopes: `remote_key_envelope`, wrapped once and copied to
   the other buckets by `envelopes::copyMissing`. A paused remote's pass does nothing and records nothing.
+- **What stays on this server's disk** (migration 205; design section 5; `vault/LocalSpace.hpp`): a freed file is one whose
+  backing file isn't there; no row says so. `vault::local_space::Decider` is the only code that decides whether a live
+  file's copy may go (`Why`, with stable codes) and the only one that deletes it: `vault()` and `file()` from the database
+  and the disk (a dry run), `free()` proves each bucket's object (HEAD, the VHF1 copy verified, its ETag computed, HEAD
+  again; a read-back where the ETag is no checksum), then takes the lease of remote id 0 and
+  `Filesystem::contentWriteMutex`, asks everything again and unlinks. Never delete a backing file of a live row elsewhere.
+  `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
+  `noteUse` in `openPlaintextReader` and the working copies). Settings: `local_pin`, the nearest at or above a path
+  (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
+  (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`), `ops::vaults::update` `local_limit`. A rename of a file without local
+  bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
 - **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
   the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they
   lack. The rotation stays in progress while `vault::remotes::olderKeyUse` names any remote, whatever its state (index rows,
@@ -2034,6 +2045,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `OutputTail` it refuses is finished inline. `waitForFlightsForTesting` also waits for queued thumbnail tasks.
 - **Derive queue** (`preview::derive::Queue`, HTTP `/preview/derived`): bounded (`preview.derive.max_queue`),
   `max_concurrency` workers, deduplicated per artifact key, feeding `Runner` (below) into a `Store::Writer`.
+  Posters, probes and photo details are never made from a file whose content isn't on this disk (`fetchFor`:
+  `content_unavailable`, tried again once it is); a transcode or a converted model is somebody opening the file and fetches it.
 
 ### FUSE
 

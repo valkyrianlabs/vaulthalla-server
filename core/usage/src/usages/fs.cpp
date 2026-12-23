@@ -243,6 +243,95 @@ static std::shared_ptr<CommandUsage> tierCmd(const std::weak_ptr<CommandUsage>& 
     return cmd;
 }
 
+static const auto keepYes = Flag::Alias("yes", "Set it and download what isn't on this server's disk yet; without it a "
+                                               "command that would have to download only reports", "yes");
+static const auto keepOff = Flag::Alias("off", "Don't keep it: its files may be freed though a folder above it is kept", "off");
+
+static std::shared_ptr<CommandUsage> keepSetCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"set"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Keep a file, or everything in a folder, on this server's disk, whatever the vault's local limit says. "
+                       "The nearest setting above a file holds, new files under a kept folder stay too, and the setting "
+                       "stays with the file or folder when that is renamed or moved. When files are only in the vault's "
+                       "buckets it shows how many, how much, what downloading them costs and whether they fit; --yes sets it "
+                       "and downloads them, for up to five minutes per run (run it again for the rest). Archived files are "
+                       "listed and never restored. For vaults with the sync strategy cache. Needs the permission to edit "
+                       "the vault and, to download, the vault's sync trigger permission. Exit status: 66 not found, 77 "
+                       "permission denied, 1 it doesn't fit, stopped or a file failed.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {keepYes, keepOff};
+    cmd->examples = {{"vh fs keep set 42 /photos", "Show what keeping /photos would download, or keep it when all is here."},
+                     {"vh fs keep set 42 /photos --yes", "Keep /photos and download what is missing."},
+                     {"vh fs keep set 42 /photos/raw --off", "Let /photos/raw go, inside the kept /photos."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> keepClearCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"clear"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Remove a file's or folder's own setting: the next one above it holds again, and without one its files "
+                       "may be freed. Frees nothing itself. Needs the permission to edit the vault.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->examples = {{"vh fs keep clear 42 /photos", "Remove the setting of /photos."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> keepShowCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"show"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "Show whether a path is kept on this server's disk, by which setting, and how much of it is there now. "
+                       "For a folder it lists the settings below it; for a file, what each of the vault's buckets has of it. "
+                       "It sends no request to a bucket.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner};
+    cmd->examples = {{"vh fs keep show 42 /", "Show the vault's settings and how much of it is on this server's disk."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> keepCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"keep"};
+    cmd->description = "Choose what of an S3 vault always stays on this server's disk. This is about the server: what "
+                       "Vaulthalla Desktop keeps on a Mac is set there.";
+    cmd->subcommands = {keepSetCmd(cmd->weak_from_this()), keepClearCmd(cmd->weak_from_this()),
+                        keepShowCmd(cmd->weak_from_this())};
+    cmd->examples = {{"vh fs keep set 42 /photos --yes", "Keep /photos on this server's disk."},
+                     {"vh fs keep show 42 /", "Show what is kept."}};
+    return cmd;
+}
+
+static const auto freeYes = Flag::Alias("yes", "Free the files; without it the command only reports", "yes");
+static const auto freeArchivedOk = Flag::Alias(
+    "archived_ok", "Also free files whose other copies are all archived: opening one then needs a paid restore that takes "
+                   "hours. With --yes it also needs --confirm", "archived-ok");
+static const auto freeConfirm = Optional::Single("confirm", "The vault's name, to confirm --archived-ok", "confirm", "vault");
+
+static std::shared_ptr<CommandUsage> freeCmd(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"free"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description = "Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that "
+                       "the vault's buckets can give them back. The files stay in the vault: opening one downloads it again, "
+                       "whole. Without --yes nothing is deleted: it shows what would go, what stays and why. With --yes each "
+                       "file is checked against every bucket right before its copy goes, for up to five minutes per run (run "
+                       "it again for the rest); a copy no checksum proves is downloaded once first. For vaults with the sync "
+                       "strategy cache. Needs the permission to edit the vault. Exit status: 66 not found, 77 permission "
+                       "denied, 1 stopped, or the file has to stay.";
+    cmd->positionals = {vaultPos, pathPos};
+    cmd->optional = {owner, freeConfirm};
+    cmd->optional_flags = {freeYes, freeArchivedOk};
+    cmd->examples = {{"vh fs free 42 /tapes", "Show what could be freed in /tapes, and what stays and why."},
+                     {"vh fs free 42 /tapes --yes", "Free it."},
+                     {"vh fs free 42 /tapes --archived-ok --yes --confirm family",
+                      "Also free files whose only other copies are archived."}};
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"fs", "files"};
@@ -250,7 +339,8 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
                        "path on macOS, where the server never mounts vaults.";
     cmd->subcommands = {lsCmd(cmd->weak_from_this()), getCmd(cmd->weak_from_this()), putCmd(cmd->weak_from_this()),
                         mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this()),
-                        restoreCmd(cmd->weak_from_this()), tierCmd(cmd->weak_from_this())};
+                        restoreCmd(cmd->weak_from_this()), tierCmd(cmd->weak_from_this()),
+                        keepCmd(cmd->weak_from_this()), freeCmd(cmd->weak_from_this())};
     cmd->examples = {
         {"vh fs ls 42 /", "List the top of vault 42."},
         {"vh fs get 42 /a.txt -o a.txt", "Download a file."},

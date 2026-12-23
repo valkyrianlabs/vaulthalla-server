@@ -452,7 +452,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"several_remotes_unsupported", {"vault.remote.detach"}},
         // Taking one of them away (vault/RemoteRemoval.hpp).
         {"last_remote", {"vault.remote.remove"}}, {"only_copy", {"vault.remote.remove"}},
-        {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"vault.remote.remove"}},
+        {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"fs.keep.set", "vault.remote.remove"}},
+        {"not_releasable", {"fs.free"}},
         {"already_signed_in", {"auth.login", "auth.passkey.options", "auth.passkey.login"}},
         // #357: the pending-MFA sign-in and the enrollment commands.
         {"mfa_required", {"auth.login", "auth.mfa.verify"}},

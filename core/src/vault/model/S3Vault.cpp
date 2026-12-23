@@ -75,7 +75,9 @@ S3Vault::S3Vault(pqxx::row_ref row)
       encrypt_upstream(row["encrypt_upstream"].as<std::optional<bool>>().value_or(true)),
       storage_layout(db::encoding::try_get<std::string>(row, "storage_layout")
                          .transform([](const std::string& text) { return storageLayoutFromString(text); })
-                         .value_or(layoutFor(encrypt_upstream))) {}
+                         .value_or(layoutFor(encrypt_upstream))),
+      local_limit_bytes(db::encoding::try_get<uint64_t>(row, "local_limit_bytes")),
+      local_bytes(db::encoding::try_get<uint64_t>(row, "local_bytes")) {}
 
 std::string_view to_string(const RemoteState state) {
     switch (state) {
@@ -134,6 +136,8 @@ void to_json(nlohmann::json& j, const S3Vault& v) {
     j["remotes"] = v.remotes;
     j["encrypt_upstream"] = v.encrypt_upstream;
     j["storage_layout"] = to_string(v.storage_layout);
+    j["local_limit_bytes"] = v.local_limit_bytes ? nlohmann::json(*v.local_limit_bytes) : nlohmann::json(nullptr);
+    j["local_bytes"] = v.local_bytes ? nlohmann::json(*v.local_bytes) : nlohmann::json(nullptr);
 }
 
 void from_json(const nlohmann::json& j, S3Vault& v) {

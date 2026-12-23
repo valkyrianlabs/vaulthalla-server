@@ -94,6 +94,8 @@ struct Update {
     std::optional<bool> encrypt_upstream{};
     SyncPatch sync{};                                // needs vault sync.config.edit
     bool accept_waiver = false;
+    // What may stay on this server's disk (vault/LocalSpace.hpp); an empty inner value removes the limit.
+    std::optional<std::optional<uint64_t>> local_limit{};
 };
 
 struct Details {
