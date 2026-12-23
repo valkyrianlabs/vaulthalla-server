@@ -181,8 +181,8 @@ of what a second remote still needs:
 
 - Refused with a second remote (group D): the local version backlog, provider versions and restore, recovery cost,
   bucket events, scoped passes, attach and detach, layout migration, managed storage, several writers, read grants.
-- Left to a later slice: key rotation (4; a pass skips it and says so once), retention with bucket deletion and
-  deleting a vault with its buckets (3).
+- Refused with a second remote for now: a key salvage (see "Key rotation"), and retention with bucket deletion and
+  deleting a vault with its buckets.
 - Changing the key or bucket of one of several: not planned as a change (3 removes one, `remote add` adds one).
 
 What acts on one bucket names it through `vault::remotes::resolve`, the one place that decides which is meant: a name,
@@ -347,12 +347,36 @@ held and verified on this disk, the envelopes stay where the other buckets have 
 ### Key rotation
 
 - File on disk: today's order is kept (seal beside the file, upload, commit the row, rename). With several remotes, one
-  readable remote gets the new generation before the commit, and the rest follow in their passes.
-- File not on disk: fetch from a readable remote **to disk, not memory**, re-seal, then the same.
-- A remote that is behind stays consistent: its manifest names the old generation, and its old envelopes stay. The old
-  key is kept until no remote's index or recorded version uses it.
-- Rotation rewrites the archived AWS copy too, which can mean an early-deletion charge. Today that already happens for
-  files on disk. The rotation estimate must show the bytes.
+  remote gets the new generation before the commit (`CloudEngine::storeOrder`: one that can be read at once before an
+  archive, a full one before a filling one, then the read order), and the rest follow in their passes. If it refuses, the next
+  one is tried.
+- File not on disk: fetched from a readable remote **to disk, not memory**, re-sealed into a second file, then the same. One
+  at a time, after the files that are on disk. All `opaque_v1` vaults do this, also with one bucket; the older layouts keep
+  the way through memory.
+- If the file could be read somewhere, the new generation goes to a remote that can be read at once. With none, the file
+  waits: otherwise its only current copy would be an archived one.
+- A stop between the upload and the commit costs no second upload. The index row that is on the new key already is taken
+  up; if even that was not written, the object's own header says so. This is sound because a row on an older key means that
+  nobody wrote the file since.
+- A remote that is behind stays consistent: its manifest names the old generation **and its key version**, and its old
+  envelopes stay.
+- **The rotation of a vault with several remotes ends when no remote uses an older key** (`vault::remotes::olderKeyUse`),
+  whatever its state: by its index rows (one known only from a listing counts as old unless it is proven current), its
+  trashed files that it hasn't deleted yet, and the root of its last manifest. Until then both keys stay loaded, `remote add`
+  and a second rotation are refused, and an export carries both. With one remote the end is where it was.
+- After the end the old key row stays sealed in the database, as before. An export and the envelopes cover every version
+  that an index row or a manifest object of any remote still names (`Key::bucketKeyVersions`), since unchanged manifest
+  segments keep the key they were sealed under.
+- Pausing is allowed during a rotation and keeps it open. `remote remove` is allowed too: it counts only copies of the
+  current generation, checks this server's copies again under the exclusive lease, and removes no key. Removing a paused
+  remote is how a rotation ends that would wait for it. Adding one, and detaching the vault, wait for the end.
+- Rotation rewrites the archived AWS copy too, which can mean an early-deletion charge. `vh vault keys rotate` shows the
+  uploads and downloads per remote, the archived bytes that are replaced and what waits for a restore, and starts with
+  `--yes`. Only vaults with several remotes or archived objects are asked; others start at once.
+- A download larger than what is left of the pass's request budget waits for the next pass, where it goes first. With
+  several remotes, a file larger than the whole budget goes alone, one per pass.
+- `key salvage` stays refused with several remotes. It works with supplied keys that nothing vouches for, reads whole
+  objects into memory, and would have to decide per remote which copy such a key may open.
 
 ### Recovery
 
@@ -552,7 +576,7 @@ File counts are estimates from section 1, tests not included.
 | 2a (done) | Migration 204; fill and relay; read order; the rule in section 4; trash, envelopes, budgets and tiers per remote; upload proof; every v1 refusal | No visible change | ~70 |
 | 2b (done) | `remote add`, `list`, `set`; every command about one bucket names it; pausing | A working AWS + B2 vault from the CLI | ~60 |
 | 3 (done) | `remote remove`; recovery proven from each bucket. Left out: deleting a vault with several named buckets | Can be undone | ~45 |
-| 4 | Rotation through disk and across remotes | Until then, rotation is refused with two remotes | ~12 |
+| 4 (done) | Rotation through disk and across remotes, with an estimate first. Left out: key salvage with several remotes | Keys can be rotated | ~30 |
 | 5 | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
 | 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
 | 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions (and B2's rule for hidden files, set by hand until then), transparent vaults | | each separate |

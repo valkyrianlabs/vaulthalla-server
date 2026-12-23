@@ -342,6 +342,37 @@ The recovered vault has the one bucket it was recovered from. The other buckets 
 them again isn't possible yet: `vh vault remote add` refuses them and changes nothing there. Add an empty bucket if you want
 a second copy now.
 
+### Rotating The Key Of A Vault With Several Buckets
+
+[Rotating a vault's key](/vaults/encryption#per-vault-keys) encrypts every file again under a new key, so every bucket gets
+every file once more. For a vault with several buckets the command first only reports:
+
+```bash
+vh vault keys rotate finance          # what it would send, download and replace, and what that costs
+vh vault keys rotate finance --yes    # start
+```
+
+The report shows for each bucket what is uploaded, what is downloaded because it isn't on this server's disk (the provider
+bills that as egress), and which archived objects are replaced. AWS bills an archived object for a minimum time (180 days in
+Deep Archive), even when it is replaced sooner.
+
+The rotation then runs in the vault's ordinary syncs:
+
+- One bucket takes a file's new version first, and the others follow in their own syncs. Until then they keep the version
+  they have, and any one bucket alone is still enough to recover the vault.
+- A file that isn't on this server's disk is downloaded to it from a bucket that can be read, one file at a time, and
+  removed again afterwards. The disk needs room for the file twice.
+- **The old key stays in use until no bucket needs it any more.** A bucket that is paused, limited in its
+  [access](#remote-access) or still filling keeps the rotation open. Resume it, or
+  [take it away](#taking-a-bucket-away); the rotation ends with one of the next syncs.
+  `vh vault remote list finance` shows what each bucket still lacks, and the server's log names what the rotation waits for.
+- A file that is archived in every bucket that has it keeps its old key until you
+  [restore it](#restoring-archived-files). One that can also be read from another bucket is rotated from there.
+
+While a rotation runs, no bucket can be added and no second rotation started. Pausing a bucket or taking one away works as
+usual. [Export the keys](/vaults/secrets-and-key-export) again once a rotation has started: until the buckets are through
+with it, the export carries the old key too.
+
 ### What A Vault Needs, And What It Can't Do Yet
 
 The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
@@ -350,7 +381,7 @@ policy `keep_local`. The new bucket must be empty and used by no other vault.
 
 A vault with several buckets can't, for now:
 
-- rotate its encryption key;
+- have its keys [salvaged](/vaults/secrets-and-key-export#salvage-unverified-keys);
 - change a bucket's API key or name;
 - turn on what is listed above;
 - be deleted together with several buckets. Deleting the vault works and leaves every bucket as it is. To empty one with

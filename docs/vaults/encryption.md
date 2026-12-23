@@ -99,6 +99,8 @@ vh vault keys rotate <vault> --sync-now
 vh vault keys rotate all
 ```
 
+A vault with [several buckets](/vaults/s3-r2-vaults#rotating-the-key-of-a-vault-with-several-buckets), or with archived objects in its bucket, only gets a report first: what is uploaded, downloaded and replaced in each bucket, and what that costs. Add `--yes` to start. `vh vault keys rotate all` reports such vaults and starts the others.
+
 Use `--sync-now` when remote encrypted objects should be brought forward immediately where supported by the sync plan.
 
 ### Mirrored Vaults
