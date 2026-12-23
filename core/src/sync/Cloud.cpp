@@ -680,8 +680,12 @@ void Cloud::relay(const std::shared_ptr<File>& file) {
     const auto cloud = cloudEngine();
     const auto& budget = cloud->remote_policy()->s3_request_budget;
     const auto stored = file->size_bytes ? vh::vault::content::sealedSizeOf(file->size_bytes, file->encryption_iv) : 0;
-    if ((budget.max_get_requests && relayed_ + 1 > *budget.max_get_requests) ||
-        (budget.max_downloaded_bytes && relayedBytes_ + stored > *budget.max_downloaded_bytes))
+    const bool tooMany = budget.max_get_requests && relayed_ + 1 > *budget.max_get_requests;
+    const bool tooLarge = budget.max_downloaded_bytes && relayedBytes_ + stored > *budget.max_downloaded_bytes;
+    // While a new bucket fills, a file larger than a pass may download goes alone: the fill could never end without it,
+    // and its downloads were agreed to when the bucket was added.
+    const bool alone = relayed_ == 0 && remote().state() == vh::vault::model::RemoteState::Filling;
+    if (tooMany || (tooLarge && !alone))
         throw vh::storage::s3::RequestBudgetExceeded(fmt::format(
             "S3 request budget used up by files fetched from another remote: {} file(s) and {} bytes so far, the next one "
             "is {} bytes", relayed_, relayedBytes_, stored));

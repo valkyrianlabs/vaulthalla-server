@@ -267,6 +267,13 @@ protected:
         ASSERT_FALSE(bucket.current(key));
     }
 
+    // GETs of files' objects, not of the manifest's.
+    static std::size_t contentGets(const VersionedBucket& bucket) {
+        return static_cast<std::size_t>(std::ranges::count_if(bucket.requests(), [](const auto& r) {
+            return r.op == VersionedBucket::Op::Get && r.key.starts_with("o/");
+        }));
+    }
+
     static void write(const TwoRemotes& t, const std::string& path, const std::string& text) {
         (void)fs::Filesystem::createFile({.path = path, .fuse_path = t.first.engine->vaultPathToFusePath(path),
                                           .buffer = std::vector<uint8_t>(text.begin(), text.end()), .engine = t.first.engine,
@@ -565,6 +572,52 @@ TEST_F(SyncRemotesDb, ANewBucketIsActiveOnceItIsShownToHoldEverything) {
     t.load();
     EXPECT_EQ(t.remoteB().state(), RemoteState::Active);
     EXPECT_TRUE(t.remoteB().row().active_at);
+}
+
+TEST_F(SyncRemotesDb, AFillEndsAlthoughItsFilesAreLargerThanAPassMayDownload) {
+    using vault::model::RemoteState;
+    const auto t = twoRemotes({.stateB = RemoteState::Filling});
+    for (const auto* path : {"/a.bin", "/b.bin", "/c.bin"}) write(t, path, std::string(200'000, 'x'));
+    (void)pass(t, t.remoteA());
+    // Two of them are only in bucket A: fetched from there, each larger than a pass may download.
+    for (const auto* path : {"/b.bin", "/c.bin"}) (void)withoutLocalCopy(t, path);
+    t.engine->remote_policy()->s3_request_budget.max_downloaded_bytes = 100'000;
+    const auto run = [&] {
+        const auto before = contentGets(*t.a) + contentGets(*t.b);
+        const auto task = std::make_shared<sync::Cloud>(t.engine, t.remoteB());
+        (*task)();
+        EXPECT_NE(task->event->status, sync::model::Event::Status::ERROR) << task->event->error_message;
+        return contentGets(*t.a) + contentGets(*t.b) - before;
+    };
+    EXPECT_EQ(run(), 1u) << "one relay";
+    EXPECT_EQ(run(), 1u) << "the other";
+    EXPECT_EQ(vault::remotes::fillStatus(*t.engine, t.remoteB()).pending_files, 0u);
+    // This bucket's ETags are no checksums: each object is read back, one in a pass.
+    EXPECT_EQ(run(), 1u);
+    EXPECT_EQ(run(), 1u);
+    EXPECT_EQ(t.remoteB().state(), RemoteState::Filling);
+    EXPECT_EQ(run(), 1u);
+    EXPECT_EQ(t.remoteB().state(), RemoteState::Active);
+
+    // Once the bucket is active the limit holds for a single file too.
+    lose(t.remoteB(), *t.b, t.engine->objectKeyOf(*row(t, "/b.bin")));
+    const auto task = std::make_shared<sync::Cloud>(t.engine, t.remoteB());
+    (*task)();
+    EXPECT_EQ(task->event->status, sync::model::Event::Status::STALLED);
+}
+
+TEST_F(SyncRemotesDb, AFillReadsBackOnlyASampleOfWhatChecksumsProved) {
+    const auto t = twoRemotes({.stateB = vault::model::RemoteState::Filling});
+    t.b->md5Etags = true;
+    write(t, "/large.bin", std::string(200'000, 'x'));
+    write(t, "/small.txt", "small");
+    (void)pass(t, t.remoteA());
+    t.engine->remote_policy()->s3_request_budget.max_downloaded_bytes = 100'000;
+    (void)pass(t, t.remoteB());
+    t.b->clearRequests();
+    (void)pass(t, t.remoteB());
+    EXPECT_EQ(t.remoteB().state(), vault::model::RemoteState::Active);
+    EXPECT_EQ(contentGets(*t.b), 1u) << "the large one is proven, and doesn't fit the pass's budget";
 }
 
 TEST_F(SyncRemotesDb, ANewBucketWithADamagedObjectStaysFilling) {
@@ -1000,7 +1053,7 @@ TEST(ETagProof, OnlyAKnownChecksumProvesOrDisproves) {
     EXPECT_THROW((void)etag::proves(answer(other), single, S3Provider::AWS, "k"), storage::IntegrityError);
     EXPECT_THROW((void)etag::proves(answer(other + "-3"), parts, S3Provider::AWS, "k"), storage::IntegrityError);
     EXPECT_THROW((void)etag::proves(answer(other), single, S3Provider::BackblazeB2, "k"), storage::IntegrityError);
-    EXPECT_FALSE(etag::proves(answer(other + "-3"), parts, S3Provider::BackblazeB2, "k")) << "never measured";
+    EXPECT_THROW((void)etag::proves(answer(other + "-3"), parts, S3Provider::BackblazeB2, "k"), storage::IntegrityError);
     EXPECT_FALSE(etag::proves(answer(other), single, S3Provider::Other, "k"));
     EXPECT_FALSE(etag::proves(answer(other, false), single, S3Provider::AWS, "k")) << "SSE-KMS or a customer key";
 }

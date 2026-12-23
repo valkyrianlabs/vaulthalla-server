@@ -205,9 +205,9 @@ The file is sealed once, locally. Each remote's pass uploads those same bytes. S
 existing rows, not a new column: `current` (its index names the file's generation), `behind` (an older generation),
 `pending` (none yet). Every upload compares the provider's ETag with the MD5 of what was sent
 (`storage/s3/ETagProof.hpp`), and the result is stored as `verified` with the index row; it stays true while the ETag is
-the same. A wrong ETag fails the upload where it is known to be a checksum: AWS and R2, and Backblaze B2 for a single
-PUT, unless the object is encrypted with a KMS or customer key. Elsewhere (B2 multipart was never measured) it is
-"unproven", not a failure. Section 5 builds on it.
+the same. A wrong ETag fails the upload where it is known to be a checksum, in one PUT and in parts: AWS, R2 and
+Backblaze B2 (its multipart ETags were compared with real objects on 2026-12-22), unless the object is encrypted with a
+KMS or customer key. Elsewhere it is "unproven", not a failure. Section 5 builds on it.
 
 A large file does not hit the pass's PUT limit: multipart uploads carry their own (`storage/s3/multipart.cpp:33`).
 
@@ -278,9 +278,11 @@ sample read-back (`:953`), full listing (`:996`), manifest load-back (`:1077`).
    egress), files that are only archived. Nothing starts without confirmation.
 2. State `filling`. The ordinary passes upload, resume after a restart and respect budgets. The vault stays in use.
 3. The pass that finds nothing pending does what attach does before its cutover (`remotes::finishFilling`): the full
-   listing must show every object as it was stored and nothing foreign, what no checksum proved and a sample of the rest
-   are read back, the envelopes are there, and the manifest loads back and names every file. Then `active`. An object
-   that is missing is sent again and the remote keeps filling. A file waiting for a restore keeps it filling too.
+   listing must show every object as it was stored and nothing foreign, the envelopes are there, the manifest loads back
+   and names every file, and what no checksum proved is read back, with a sample of the rest (at most 1 GiB). Then
+   `active`. An object that is missing is sent again and the remote keeps filling. A file waiting for a restore keeps it
+   filling too. A file larger than a pass may download is fetched or read back alone in its pass, or the fill would never
+   end; its bytes were in the estimate. Afterwards the limit holds for every file.
 
 Abort deletes only the objects this job uploaded, as attach's abort does today.
 
@@ -528,7 +530,7 @@ archive classes), one B2-like (version log, `501` on conditional PUT).
 2. AWS with a small object in Deep Archive beside B2: read is served by B2, and no restore is requested. (Deep Archive
    bills at least 180 days even after deletion; a few bytes, but not zero.)
 3. Whether each provider's ETag for single and multipart uploads equals the computed one, encryption settings included
-   **(unchecked for B2 and R2 multipart)**.
+   (AWS and R2 document it; B2 measured for single PUTs and multipart; **unchecked: R2 multipart live**).
 
 Before release: the 1a migration on a copy of a real server's database, on the dev machine.
 

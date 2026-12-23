@@ -14,6 +14,7 @@
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "sync/model/RemotePolicy.hpp"
 #include "vault/BucketProof.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -22,9 +23,14 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace vh::vault::remotes {
 
@@ -173,15 +179,17 @@ bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& re
         return false;
     }
 
-    const auto dir = stagingDir(remote.ref());
-    const auto check = [&](const std::pair<FilePtr, FilePtr>& item) {
-        const auto& [f, row] = item;
-        engine.readBack(remote, *f, dir);
-        if (row->remote_verified) return;
-        row->remote_verified = true;
-        Index::upsertFile(remote.ref(), row, "manifest");
-    };
-    std::vector<std::pair<FilePtr, FilePtr>> proven;
+    if (const auto kids = db::query::vault::RecoveryGrants::missingIn(remote.ref()); !kids.empty())
+        throw std::runtime_error(fmt::format("remote {} lacks {} of the vault's recovery envelopes", name, kids.size()));
+
+    std::vector<bucket_proof::StoredObject> stored;
+    for (const auto& [f, row] : now.held)
+        stored.push_back({.file_id = f->id, .object_key = engine.objectKeyOf(*f), .generation = row->encryption_iv,
+                          .etag = row->remote_etag});
+    if (const auto mismatch = bucket_proof::manifestMismatch(remote.loadManifestFromBucket(), stored))
+        throw std::runtime_error(fmt::format("remote {}: {}", name, *mismatch));
+
+    std::vector<std::pair<FilePtr, FilePtr>> proven, unproven;
     uint64_t unreadable = 0;
     for (const auto& item : now.held) {
         if (item.first->encryption_iv.empty()) continue;   // an empty file: its object holds nothing to compare
@@ -193,23 +201,51 @@ bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& re
                     "remote {} can't be proven to hold what was sent: its provider's ETags are no checksums, and objects in "
                     "storage class {} can't be read back without a restore", name,
                     item.second->remote_storage_class.value_or("")));
-        } else if (item.second->remote_verified) {
-            proven.push_back(item);
         } else {
-            check(item);
+            (item.second->remote_verified ? proven : unproven).push_back(item);
         }
     }
-    for (const auto i : bucket_proof::sample(proven.size(), sampleMinimum)) check(proven[i]);
 
-    if (const auto kids = db::query::vault::RecoveryGrants::missingIn(remote.ref()); !kids.empty())
-        throw std::runtime_error(fmt::format("remote {} lacks {} of the vault's recovery envelopes", name, kids.size()));
-
-    std::vector<bucket_proof::StoredObject> stored;
-    for (const auto& [f, row] : now.held)
-        stored.push_back({.file_id = f->id, .object_key = engine.objectKeyOf(*f), .generation = row->encryption_iv,
-                          .etag = row->remote_etag});
-    if (const auto mismatch = bucket_proof::manifestMismatch(remote.loadManifestFromBucket(), stored))
-        throw std::runtime_error(fmt::format("remote {}: {}", name, *mismatch));
+    const auto dir = stagingDir(remote.ref());
+    const auto budget = engine.remote_policy()->s3_request_budget;
+    const auto fits = [&](const uint64_t bytes) {
+        const auto used = remote.s3RequestMetrics();
+        return (!budget.max_get_requests || used.get_requests < *budget.max_get_requests) &&
+               (!budget.max_downloaded_bytes || used.downloaded_bytes + bytes <= *budget.max_downloaded_bytes);
+    };
+    std::size_t read = 0;
+    for (const auto& [f, row] : unproven) {
+        const auto bytes = sealedSize(*f);
+        const bool alone = !fits(bytes);
+        if (alone && read > 0) break;
+        if (alone) {
+            constexpr uint64_t kErrorBody = uint64_t{1} << 20;
+            const auto used = remote.s3RequestMetrics();
+            auto raised = budget;
+            if (raised.max_get_requests) raised.max_get_requests = used.get_requests + 1;
+            if (raised.max_downloaded_bytes) raised.max_downloaded_bytes = used.downloaded_bytes + bytes + kErrorBody;
+            remote.configureS3RequestBudget(raised);
+        }
+        engine.readBack(remote, *f, dir);
+        row->remote_verified = true;
+        Index::upsertFile(remote.ref(), row, "manifest");
+        ++read;
+        if (alone) break;
+    }
+    if (read < unproven.size()) {
+        log::Registry::sync()->info("[RemoteFill] Vault {}: read back {} of the {} object(s) of remote {} that no checksum "
+                                    "proves; the next passes read the rest", vaultId, read, unproven.size(), name);
+        return false;
+    }
+    if (read == 0) {   // the sample is for a bucket whose content was never read
+        uint64_t sampled = 0;
+        for (const auto i : bucket_proof::sample(proven.size(), sampleMinimum)) {
+            const auto bytes = sealedSize(*proven[i].first);
+            if (sampled + bytes > kFillSampleBytes || !fits(bytes)) continue;
+            engine.readBack(remote, *proven[i].first, dir);
+            sampled += bytes;
+        }
+    }
 
     remote.setState(model::RemoteState::Active);
     log::Registry::audit()->info("[RemoteFill] Vault {}: remote {} holds all {} file(s) and is active ({} listing "

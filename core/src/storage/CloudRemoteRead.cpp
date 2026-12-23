@@ -402,13 +402,21 @@ void CloudEngine::readBack(const Remote& from, const vh::fs::model::File& f, con
 }
 
 void CloudEngine::noteCopyLost(const Remote& remote, const vh::fs::model::File& f, const char* why) const {
+    using Index = db::query::sync::RemoteObjectIndex;
+    using Conflict = db::query::sync::Conflict;
     if (remotes_.size() < 2) return;
-    log::Registry::cloud()->error("[CloudStorageEngine] Vault {}: remote {} no longer holds {} as it was stored ({}); its "
-                                  "next sync pass sends it again", vault->id, remote.row().name, log::file(f.id, f.path), why);
     try {
+        const auto key = objectKeyOf(f);
+        const auto row = Index::getFile(remote.ref(), key);
+        const auto base = Conflict::baseline(remote.ref(), f.id);
+        if (!row || !sync::model::holdsGeneration(f, *row, base ? &*base : nullptr))
+            return;   // the file was written again since this read began: the row is about the new object
+        log::Registry::cloud()->error("[CloudStorageEngine] Vault {}: remote {} no longer holds {} as it was stored ({}); "
+                                      "its next sync pass sends it again", vault->id, remote.row().name,
+                                      log::file(f.id, f.path), why);
         // The baseline too: a listing that shows the same ETag again would pass for the file's content.
-        db::query::sync::Conflict::dropBaseline(remote.ref(), f.id);
-        db::query::sync::RemoteObjectIndex::deleteKey(remote.ref(), objectKeyOf(f));
+        Conflict::dropBaseline(remote.ref(), f.id);
+        Index::deleteKey(remote.ref(), key);
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the index of remote {} still names {}: {}", vault->id,
                                      remote.row().name, log::file(f.id, f.path), e.what());

@@ -49,12 +49,14 @@ struct FillStatus {
 [[nodiscard]] FillStatus fillStatus(const storage::CloudEngine& engine, const storage::Remote& remote);
 
 // The end of a filling remote's pass that had nothing left to send: what an attach checks before its cutover. A complete
-// listing shows every file's object with its recorded ETag and size and nothing that isn't the vault's; what no checksum
-// proved and a sample of the rest (`sampleMinimum`, 1 %) is read back and authenticated, except in a class that needs a
-// restore; the bucket holds the vault's recovery envelopes; its manifest loads back and names every file as it was
-// stored. Then the remote is active. False: an object is missing or another one; it is sent again and the remote keeps
-// filling. Throws what stopped the checks (the request budget too); what was proven stays recorded.
+// listing shows every file's object with its recorded ETag and size and nothing that isn't the vault's; the bucket holds
+// the vault's recovery envelopes; its manifest loads back and names every file as it was stored; what no checksum proved
+// is read back and authenticated, and so is a sample of the rest (`sampleMinimum` or 1 % of them, at most kFillSampleBytes
+// and what the pass's request budget has left), except in a class that needs a restore. Then the remote is active. False:
+// an object is missing or another one and is sent again, or the budget ended before everything unproven was read (what was
+// is recorded; an object larger than the budget is read alone); the next pass goes on. Throws what stopped the checks.
 inline constexpr unsigned int kFillSampleMinimum = 100;
+inline constexpr uint64_t kFillSampleBytes = uint64_t{1} << 30;
 bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& remote,
                    unsigned int sampleMinimum = kFillSampleMinimum);
 

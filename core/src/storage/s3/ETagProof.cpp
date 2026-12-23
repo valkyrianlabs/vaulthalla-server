@@ -24,11 +24,11 @@ std::string hexOf(const std::vector<unsigned char>& digest) {
     return out;
 }
 
-// Where an ETag that is no MD5 can only mean other bytes: measured or documented for these providers. Backblaze B2's
-// multipart ETags were never measured.
-bool sendsChecksums(const vault::model::S3Provider provider, const bool multipart) {
+// Where another ETag can only mean other bytes, in one PUT and in parts: documented for AWS and Cloudflare R2, measured
+// for Backblaze B2.
+bool sendsChecksums(const vault::model::S3Provider provider) {
     using enum vault::model::S3Provider;
-    return provider == AWS || provider == CloudflareR2 || (provider == BackblazeB2 && !multipart);
+    return provider == AWS || provider == CloudflareR2 || provider == BackblazeB2;
 }
 
 }
@@ -98,8 +98,7 @@ bool proves(const PutOutcome& answer, const std::string& expected, const vault::
             const std::string& key) {
     const auto got = unquoted(answer.etag);
     if (got == expected) return true;
-    const bool multipart = expected.find('-') != std::string::npos;
-    if (got.empty() || !answer.checksum || !etag_detail::sendsChecksums(provider, multipart)) return false;
+    if (got.empty() || !answer.checksum || !etag_detail::sendsChecksums(provider)) return false;
     throw IntegrityError(fmt::format("the bucket does not hold what was sent as {}: its ETag is {}, the checksum of what "
                                      "was sent {}", key, got, expected));
 }
