@@ -463,6 +463,25 @@ TEST_F(VaultRotationTest, DownloadsKeepToTheBudgetAndALargerFileGoesAlone) {
     }
 }
 
+TEST_F(VaultRotationTest, AFileLargerThanTheBudgetDoesNotHoldUpTheOthers) {
+    const auto f = fixture();
+    write(f, "/a_large.bin", std::string(300 * 1024, 'x'));
+    write(f, "/z_small.txt", "small");
+    (void)pass(f, "aws");
+    for (const auto* path : {"/a_large.bin", "/z_small.txt"}) evict(f, path);
+    ASSERT_EQ(rotate(f).first, 0);
+    auto& budget = f.engine()->remote_policy()->s3_request_budget;
+    const auto saved = budget;
+    budget.max_downloaded_bytes = 100 * 1024;
+    (void)pass(f, "aws");
+    EXPECT_EQ(row(f, "/z_small.txt")->encrypted_with_key_version, 2u);
+    EXPECT_EQ(row(f, "/a_large.bin")->encrypted_with_key_version, 1u);
+    EXPECT_TRUE(rotating(f));
+    budget = saved;
+    (void)finish(f, {"aws"});
+    EXPECT_EQ(sealedUnder(f, f.a, "/a_large.bin"), 2u);
+}
+
 // The files row can be on the next key while the bucket still has the object before: what the bucket is recovered from
 // must name the key that opens the object.
 TEST_F(VaultRotationTest, AManifestNamesTheKeyOfTheObjectTheBucketHas) {

@@ -356,8 +356,8 @@ static std::string rotation_estimate_text(const ::vh::vault::remotes::RotationEs
         out += fmt::format("  remote {} (bucket {}, {}):\n    upload:      {}{}\n", b.name, b.bucket, b.state, counted(b.upload),
                            priced(b.upload));
         if (b.download.files)
-            out += fmt::format("    download:    {}, not on this server's disk; its provider bills it{}\n", counted(b.download),
-                               priced(b.download));
+            out += fmt::format("    download:    {} download(s) ({}) of files not on this server's disk, which its provider bills{}\n",
+                               b.download.files, ::vh::fs::ops::bytesToSize(b.download.bytes), priced(b.download));
         if (b.archived.files) out += fmt::format("    archived:    {} are replaced by new objects\n", counted(b.archived));
         for (const auto& early : b.early)
             out += fmt::format("    early:       {} in {}: objects replaced before {} days are billed for the rest of them\n",
@@ -427,7 +427,8 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
         if (!alreadyPending && ::vh::vault::remote::queueRotation(engine->vault->id))
             return "Key rotation for " + label + " is queued: a remote is being attached to this vault, and the "
                    "rotation starts once the attach has finished (vh vault remote status " +
-                   std::to_string(engine->vault->id) + ").\n";
+                   std::to_string(engine->vault->id) + "). If the bucket then holds archived objects it doesn't start by "
+                   "itself: run this command again to see what replacing them costs.\n";
         std::string estimate;
         if (!alreadyPending && cloud)
             if (const auto e = ::vh::vault::remotes::estimateRotation(*cloud); e.needs_confirmation) {

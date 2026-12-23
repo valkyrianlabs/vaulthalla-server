@@ -501,7 +501,10 @@ void Local::handleVaultKeyRotation() {
                 std::error_code ec;
                 return f && std::filesystem::is_regular_file(f->backing_path, ec);
             });
-            const std::vector<std::shared_ptr<File>> away(fetched.begin(), fetched.end());
+            std::vector<std::shared_ptr<File>> away(fetched.begin(), fetched.end());
+            // Smallest first: the pass ends at the first one that doesn't fit in its budget, and with one bucket a file larger
+            // than the whole budget would otherwise keep every one behind it from its turn.
+            std::ranges::stable_sort(away, {}, [](const auto& f) { return f ? f->size_bytes : 0; });
             files.erase(fetched.begin(), fetched.end());
             auto total = rotateFilesOnSyncPool(deps, files);
             if (!total.aborted) total.merge(rotation::rotateRange(away, 0, away.size(), *deps));

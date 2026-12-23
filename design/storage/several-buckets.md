@@ -366,15 +366,18 @@ held and verified on this disk, the envelopes stay where the other buckets have 
   and a second rotation are refused, and an export carries both. With one remote the end is where it was.
 - After the end the old key row stays sealed in the database, as before. An export and the envelopes cover every version
   that an index row or a manifest object of any remote still names (`Key::bucketKeyVersions`), since unchanged manifest
-  segments keep the key they were sealed under.
+  segments keep the key they were sealed under. Those are the ones without a rotated file: folders, links and empty files.
+  Whoever has the old key and access to the bucket can still read those names after a rotation. To end that, vl-vaultfmt's
+  publisher (`manifest/Publisher.cpp`) must reuse only segments sealed under the current key.
 - Pausing is allowed during a rotation and keeps it open. `remote remove` is allowed too: it counts only copies of the
   current generation, checks this server's copies again under the exclusive lease, and removes no key. Removing a paused
   remote is how a rotation ends that would wait for it. Adding one, and detaching the vault, wait for the end.
 - Rotation rewrites the archived AWS copy too, which can mean an early-deletion charge. `vh vault keys rotate` shows the
   uploads and downloads per remote, the archived bytes that are replaced and what waits for a restore, and starts with
   `--yes`. Only vaults with several remotes or archived objects are asked; others start at once.
-- A download larger than what is left of the pass's request budget waits for the next pass, where it goes first. With
-  several remotes, a file larger than the whole budget goes alone, one per pass.
+- Files that must be fetched go smallest first. One larger than what is left of the pass's request budget waits for the next
+  pass. With several remotes, a file larger than the whole budget goes alone, one per pass; with one remote it waits until
+  the budget is raised, and holds up no other file.
 - `key salvage` stays refused with several remotes. It works with supplied keys that nothing vouches for, reads whole
   objects into memory, and would have to decide per remote which copy such a key may open.
 

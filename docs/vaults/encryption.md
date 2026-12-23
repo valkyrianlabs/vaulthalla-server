@@ -101,6 +101,8 @@ vh vault keys rotate all
 
 A vault with [several buckets](/vaults/s3-r2-vaults#rotating-the-key-of-a-vault-with-several-buckets), or with archived objects in its bucket, only gets a report first: what is uploaded, downloaded and replaced in each bucket, and what that costs. Add `--yes` to start. `vh vault keys rotate all` reports such vaults and starts the others.
 
+A file that isn't on this server's disk is downloaded, encrypted again and uploaded, the smallest first, within the vault's request budget. In a vault with one bucket, a file larger than the whole download budget waits until you raise it; the log says so.
+
 Use `--sync-now` when remote encrypted objects should be brought forward immediately where supported by the sync plan.
 
 ### Mirrored Vaults
