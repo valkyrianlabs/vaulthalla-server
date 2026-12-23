@@ -1,4 +1,5 @@
 #include "sync/Cloud.hpp"
+#include "vault/LocalSpace.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -289,6 +290,14 @@ void Cloud::operator()() {
         log::Registry::sync()->error("[CloudSync] Vault {}: the rebuilt remote index was not published", vaultId());
     }
     clearBins();
+
+    // The vault's limit for this server's disk (vault/LocalSpace.hpp), once for every round of its buckets' passes.
+    if (scope || start != PassStart::Maintenance || paused || passEnded() || isInterrupted()) return;
+    try {
+        (void)vh::vault::local_space::enforceLimit(cloudEngine());
+    } catch (const std::exception& e) {
+        log::Registry::sync()->error("[CloudSync] Vault {}: the local limit was not checked: {}", vaultId(), e.what());
+    }
 }
 
 void Cloud::reportScopedFinish() noexcept {

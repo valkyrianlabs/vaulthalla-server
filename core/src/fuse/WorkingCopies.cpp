@@ -22,6 +22,7 @@
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/LocalSpace.hpp"
 #include "vault/model/Vault.hpp"
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
@@ -123,12 +124,25 @@ WorkingCopyHooks runtimeHooks() {
             if (file.size_bytes > 0)
                 (void)vh::mirror::contents::awaitIfPending(file, vh::mirror::contents::kOpenWait,
                                                            vh::mirror::contents::Opener::Mount);
+            const auto engine = engineFor(file);
+            vault::local_space::noteUse(*engine, file);
+            const auto sink = [&to](const std::span<const uint8_t> chunk) { to.append(chunk); };
+            if (file.size_bytes > 0 && !file.encryption_iv.empty() && std::filesystem::exists(file.backing_path)) {
+                try {
+                    engine->encryptionManager->decryptFileTo(file.backing_path, sink, file.encryption_iv,
+                                                             file.encrypted_with_key_version);
+                    return;
+                } catch (const std::exception&) {
+                    // Freed between the two (vault/LocalSpace.hpp): fetched below.
+                    if (to.size() > 0 || std::filesystem::exists(file.backing_path)) throw;
+                }
+            }
             if (!std::filesystem::exists(file.backing_path)) {
                 if (file.size_bytes == 0) return;
                 // An index-only cloud file (Cache strategy): its bytes live in the bucket. Fetch them (price-gated,
                 // verified, kept as local ciphertext) instead of presenting an empty file, whose first write would be
                 // sealed over the real content.
-                const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engineFor(file));
+                const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine);
                 if (!cloud) throw std::runtime_error("Backing bytes are missing for " + file.path.string());
                 hydrated = cloud->hydrate(std::make_shared<fs::model::File>(file));
                 if (!hydrated || !std::filesystem::exists(hydrated->backing_path))
@@ -136,7 +150,6 @@ WorkingCopyHooks runtimeHooks() {
                 source = hydrated.get();
             }
             if (std::filesystem::file_size(source->backing_path) == 0) return;
-            const auto sink = [&to](const std::span<const uint8_t> chunk) { to.append(chunk); };
             if (source->encryption_iv.empty()) {
                 fs::forEachChunk(fs::sourceOf(source->backing_path), sink);
                 return;

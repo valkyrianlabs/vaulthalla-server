@@ -11,6 +11,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/fs/Symlink.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/Entry.hpp"
@@ -1608,6 +1609,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                 } else {
                     const auto uid = user ? std::optional<unsigned int>(user->id) : std::nullopt;
                     if (keptReplaced) keptReplaced->attach(txn);
+                    if (!entry->isDirectory()) db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
                     db::query::fs::File::markFileAsTrashed(txn, uid, replaced->id, replaced->backing_path);
                 }
             }
@@ -1675,6 +1677,23 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                 log::Registry::fs()->warn("[Filesystem::rename] Renamed, but could not remove {}: {}", p.string(),
                                           ec.message());
         };
+
+        // A file that wasn't on this disk may have been fetched to its old place meanwhile (CloudEngine::hydrateNow looks at
+        // the row again after it stored one; whichever of the two comes second moves it).
+        const auto bringAlong = [](const std::filesystem::path& from, const std::filesystem::path& to) {
+            std::error_code ec;
+            if (from == to || !std::filesystem::is_regular_file(std::filesystem::symlink_status(from, ec)) ||
+                std::filesystem::exists(to, ec))
+                return;
+            std::filesystem::create_directories(to.parent_path(), ec);
+            std::filesystem::rename(from, to, ec);
+        };
+        if (std::dynamic_pointer_cast<storage::CloudEngine>(engine)) {
+            if (!entry->isDirectory()) bringAlong(entry->backing_path, moved->backing_path);
+            for (std::size_t i = 0; i < descendants.size() && i + 1 < renamed.size(); ++i)
+                if (!descendants[i]->isDirectory())
+                    bringAlong(descendants[i]->backing_path, renamed[i + 1].second->backing_path);
+        }
 
         // Whatever is left at the old place: a folder's emptied tree (a moved file or symlink is no longer there).
         if (moved->backing_path != entry->backing_path) removeBacking(entry->backing_path, true);
@@ -1752,6 +1771,12 @@ int Filesystem::handleRename(const RenameContext& ctx) {
             contentsPending = db::query::mirror::PendingContents::get(static_cast<uint32_t>(*entry->vault_id),
                                                                       *f->object_uid)
                                   .has_value();
+    // A file whose content is only in the vault's buckets (freed, or never fetched): under opaque_v1 its object isn't named
+    // after its path, so the move is the row's alone. (Where objects are named after paths, the content has to be here to
+    // be sent again under the new one, and the rename is refused below.)
+    const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ctx.engine);
+    const bool rowAlone = cloud && cloud->opaqueLayout() && !entry->isDirectory() && !entry->isSymlink();
+    if (rowAlone && !symlinkStatusExists(oldBackingPath)) contentsPending = true;
     // A directory a restore or an apply created has no backing directory until something is stored in it (the drill:
     // moving an empty restored folder failed with ENOENT); the destination's is created below.
     if (!symlinkStatusExists(oldBackingPath) && !entry->isDirectory() && !contentsPending) {
@@ -1786,8 +1811,11 @@ int Filesystem::handleRename(const RenameContext& ctx) {
     } else if (entry->isSymlink() || canFastPath(entry, ctx.engine)) {
         // Within a vault the bytes only move (see canFastPath).
         if (entry->backing_path != oldBackingPath) {
-            std::filesystem::rename(oldBackingPath, entry->backing_path);
-            ctx.journal.moved.emplace_back(oldBackingPath, entry->backing_path);
+            std::error_code ec;
+            std::filesystem::rename(oldBackingPath, entry->backing_path, ec);
+            if (!ec) ctx.journal.moved.emplace_back(oldBackingPath, entry->backing_path);
+            else if (!rowAlone || symlinkStatusExists(oldBackingPath))   // otherwise it was freed a moment ago
+                throw std::filesystem::filesystem_error("rename", oldBackingPath, entry->backing_path, ec);
         }
     } else {
         const auto f = std::static_pointer_cast<File>(entry);

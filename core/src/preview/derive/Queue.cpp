@@ -82,6 +82,12 @@ struct DeriveFailure : std::runtime_error {
     return it == kKinds.end() ? nullptr : &*it;
 }
 
+// What a person asked to be shown the file as, one file at a time: that is opening it, and may download it. A poster, a
+// probe or a photo's details come with looking at a folder, and downloading for them would fetch every freed file back.
+[[nodiscard]] storage::RemoteFetchPolicy fetchFor(const KindSpec& spec) {
+    return spec.transcode || spec.kind == "model-glb" ? storage::RemoteFetchPolicy::Hydrate : storage::RemoteFetchPolicy::Off;
+}
+
 [[nodiscard]] bool applicable(const KindSpec& spec, const fs::model::File& file) {
     const auto plan = planFor(file);
     return std::ranges::find(plan.derived, spec.kind) != plan.derived.end();
@@ -250,9 +256,9 @@ struct Queue::Impl {
         try {
             // Persisted artifacts are served as authentic for this generation, so their input must be authenticated
             // first: strict integrity (the whole GCM message verified before the helper sees a byte) and never the
-            // per-range-unauthenticated remote mode (a remote-only source is hydrated and verified instead).
+            // per-range-unauthenticated remote mode.
             const auto reader = job.engine->openPlaintextReader(
-                job.file, {.integrity = storage::IntegrityPolicy::Strict, .remote = storage::RemoteFetchPolicy::Hydrate});
+                job.file, {.integrity = storage::IntegrityPolicy::Strict, .remote = queue_impl::fetchFor(*job.spec)});
             writer.emplace(cache::Store::begin(job.engine, key, limits.maxOutputBytes));
 
             bool produced = false;

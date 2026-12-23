@@ -19,7 +19,7 @@ namespace vh::db::query::vault {
 // A vault row with its s3 row, as Vault and S3Vault read them; Remote::load adds an S3 vault's remotes. `v` and `s` name
 // the two tables.
 inline constexpr const char* kSelectVault =
-    "SELECT v.*, s.encrypt_upstream, s.storage_layout FROM vault v LEFT JOIN s3 s ON s.vault_id = v.id ";
+    "SELECT v.*, s.encrypt_upstream, s.storage_layout, s.local_limit_bytes, s.local_bytes FROM vault v LEFT JOIN s3 s ON s.vault_id = v.id ";
 
 class Remote {
 public:

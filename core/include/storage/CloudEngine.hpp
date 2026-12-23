@@ -248,7 +248,8 @@ namespace vh::storage {
         // Returns the file as it now reads locally (IV and key version of the stored copy). Throws ContentUnavailable
         // (refused by a budget, archived, missing or changed remotely, or the row changed meanwhile), IntegrityError
         // (the object failed authentication: nothing is kept), or std::runtime_error/std::system_error.
-        // The copy stays local afterwards: the Cache strategy has no eviction yet.
+        // The copy stays on this disk until it is freed (vault/LocalSpace.hpp). ContentUnavailable "fetch_no_space: …" when
+        // the disk has no room for it.
         std::shared_ptr<vh::fs::model::File> hydrate(const std::shared_ptr<vh::fs::model::File> &f) const;
 
         // Key salvage (ops::vault_keys): the whole sealed object at `objectKey` (sealed under `keyVersion`, `ivB64`),

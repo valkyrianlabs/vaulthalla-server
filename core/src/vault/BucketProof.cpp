@@ -68,21 +68,30 @@ std::vector<std::size_t> sample(const std::size_t objects, const unsigned int mi
     return order;
 }
 
+ManifestNames::ManifestNames(vl::vaultfmt::manifest::Content manifest) : manifest_(std::move(manifest)) {
+    for (std::size_t i = 0; i < manifest_.entries.size(); ++i) byUid_[manifest_.entries[i].uid] = i;
+}
+
+bool ManifestNames::knows(const StoredObject& o) const {
+    const auto uid = vl::vaultfmt::keys::uidOfContentKey(o.object_key);
+    return uid && byUid_.contains(vl::keykit::toBase32(*uid));
+}
+
+bool ManifestNames::names(const StoredObject& o) const {
+    if (!knows(o)) return false;
+    const auto& entry = manifest_.entries[byUid_.at(vl::keykit::toBase32(*vl::vaultfmt::keys::uidOfContentKey(o.object_key)))];
+    const auto generation = o.generation.empty() ? std::nullopt : std::make_optional(hexOf(o.generation));
+    return entry.generation == generation && entry.object && entry.object->etag == o.etag;
+}
+
 std::optional<std::string> manifestMismatch(const vl::vaultfmt::manifest::Content& manifest,
                                             const std::vector<StoredObject>& objects) {
-    std::map<std::string, const vl::vaultfmt::manifest::Entry*> byUid;
-    for (const auto& e : manifest.entries) byUid[e.uid] = &e;
+    const ManifestNames named(manifest);
     for (const auto& o : objects) {
-        const auto uid = vl::vaultfmt::keys::uidOfContentKey(o.object_key);
-        const auto it = uid ? byUid.find(vl::keykit::toBase32(*uid)) : byUid.end();
-        if (it == byUid.end()) {
-            if (!db::query::fs::File::getFileById(o.file_id)) continue;   // deleted since it was sent: an orphan
-            return fmt::format("the bucket's manifest does not name file {}", o.file_id);
-        }
-        const auto& entry = *it->second;
-        const auto generation = o.generation.empty() ? std::nullopt : std::make_optional(hexOf(o.generation));
-        if (entry.generation != generation || !entry.object || entry.object->etag != o.etag)
-            return fmt::format("the bucket's manifest names another object for file {}", o.file_id);
+        if (named.names(o)) continue;
+        if (named.knows(o)) return fmt::format("the bucket's manifest names another object for file {}", o.file_id);
+        if (!db::query::fs::File::getFileById(o.file_id)) continue;   // deleted since it was sent: an orphan
+        return fmt::format("the bucket's manifest does not name file {}", o.file_id);
     }
     return std::nullopt;
 }
