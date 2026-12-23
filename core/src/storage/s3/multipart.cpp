@@ -261,7 +261,9 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
 
 void Controller::abortMultipartUpload(const std::filesystem::path& key, const std::string& uploadId) const {
     enforceRequestPolicy(RequestOp::Delete, key.string());
-    recordRequest(RequestKind::Delete);
+    // Also when the remote was closed or paused midway: it only takes back the parts sent, which the provider would
+    // go on billing.
+    recordRequest(RequestKind::Delete, 1, false);
 
     CURL* curl = curl_easy_init();
     if (!curl) throw std::runtime_error("Failed to init curl for S3 abort multipart upload");

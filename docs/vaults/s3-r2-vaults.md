@@ -264,6 +264,14 @@ With `--yes` the vault's ordinary sync fills the bucket in the background while 
 `filling` until every file is there and was checked, then as `active`. Files archived in the first bucket keep it filling
 until you restore them. No storage tier is set unless you name one with `--storage-tier`.
 
+:::callout[Deleted files on Backblaze B2]{variant="warning"}
+A Backblaze bucket hides deleted files instead of removing them, and keeps billing them. For a bucket added this way
+Vaulthalla doesn't set the lifecycle rule that removes them, so set it once in the Backblaze console, under the bucket's
+lifecycle settings: prefix `o/`, delete 1 day after hiding (`daysFromHidingToDeleting`), nothing for hiding by age. Never
+use a rule that also covers `.vaulthalla/` or the whole bucket: the vault's encrypted index depends on
+[older versions there](#providers-without-conditional-writes).
+:::
+
 What can be done with each bucket:
 
 ```bash
@@ -276,7 +284,8 @@ vh vault sync finance --remote b2
 - A bucket is named by its remote's name, its ID or the bucket's name. Commands that act on one bucket refuse a vault
   with several until you name one with `--remote`, and list the names.
 - A paused bucket gets no request at all. What should be uploaded or deleted there waits, trashed files stay in the trash
-  until it has deleted them too, and `vh status` reports the server as degraded. `--resume` catches up.
+  until it has deleted them too, and `vh status` reports the server as degraded. `--resume` catches up. A large file that
+  was on its way is sent again from the start.
 - [Storage tiers](#storage-tiers) apply to the bucket whose provider has them, so `vh fs tier` needs no `--remote` on a
   vault with AWS and B2. A file archived in AWS stays readable from B2, and `vh fs restore` says so instead of asking AWS
   for a restore; `--remote aws` asks for it anyway.

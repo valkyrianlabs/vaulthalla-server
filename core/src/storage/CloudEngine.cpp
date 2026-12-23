@@ -131,8 +131,8 @@ std::vector<const Remote*> CloudEngine::readableRemotes() const {
 std::vector<const Remote*> CloudEngine::requireReadable(const char* method) const {
     auto readable = readableRemotes();
     if (readable.empty() && !remotes_.empty()) {
-        remote_access::requireRead(remotes_.front()->ref(), method);   // throws, unless it is only paused
-        throw ContentUnavailable("temporarily unavailable: the vault's remote is paused");
+        remote_access::requireRead(remotes_.front()->ref(), method);
+        throw ContentUnavailable("temporarily unavailable: try again");   // its access was opened meanwhile
     }
     return readable;
 }

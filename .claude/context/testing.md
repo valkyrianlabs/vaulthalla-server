@@ -647,7 +647,7 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
 - The full `vh_unit_tests` binary against a real DB runs about 230s (S3CostSafety plus S3GatewayDb take about 185s),
   so `meson test` hits its 120s timeout. Run `./build/core/vh_unit_tests` directly for the DB-backed run.
 
-## Live provider tests (`LiveR2.*`, `LiveB2.*`, opt-in, never CI)
+## Live provider tests (`LiveR2.*`, `LiveB2.*`, `LivePair.*`, opt-in, never CI)
 
 Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test reaches a real provider):
 
@@ -663,8 +663,8 @@ Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test
 
 - **Opt-in only:** live tests run only with `VH_LIVE_TESTS=1`, whatever credentials are in the environment. `meson test`,
   `verify.sh`, `make test` and CI never set it, so agents running the unit suite never reach R2. Credential: the R2
-  admin key `VH_R2_ADMIN_{ACCESS_KEY,SECRET_KEY,ENDPOINT,REGION}` in the gitignored repo-root `.bashrc` (Mac and dev
-  hold the same file). Source only those lines and never print them. The R2 event test also needs `VH_CF_API_TOKEN`
+  admin key `VH_R2_ADMIN_{ACCESS_KEY,SECRET_KEY,ENDPOINT,REGION}` in the gitignored repo-root `.bashrc` (Mac and dev;
+  only the Mac's also has the B2 key: pass it to a run on dev on stdin). Source only those lines and never print them. The R2 event test also needs `VH_CF_API_TOKEN`
   (a Cloudflare API token with Queues: Edit and Workers R2 Storage: Edit) and skips without it; the account id comes
   from the R2 endpoint host, so nothing else is configured. Its queue is named like the run bucket (plus
   `<queue>-dlq`). Teardown removes the bucket's rules by id, then both queues BY NAME (`QueueAdmin`, retried while the
@@ -704,6 +704,11 @@ Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test
   (us-west-004, 2026-11-14, on the code as pushed; a first run on 2026-11-12 failed on one wrong test assertion: GC
   reports keys, not sids). Run: `(eval "$(grep -E '^export VH_B2_TEST_' .bashrc)"; VH_LIVE_TESTS=1 build/core/vh_unit_tests
   --gtest_filter='LiveB2*')`.
+- **A vault in two buckets** (`test_live_pair.cpp`, `LivePair.*`): needs both credentials and uses both run buckets. A new
+  opaque vault on R2 (small, 12 MiB multipart and evicted files), `vault remote add` estimate and `--yes` for B2, ordinary
+  passes until it is active, every file read from each bucket with the other paused and nothing on disk, then a write and
+  a delete that wait while B2 is paused. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe
+  failed on R2, which answers PUT with a version id but doesn't implement ListObjectVersions.
 - **Guard:** `LiveBucketGuard.*` (no credentials, no DB; runs in CI) proves the name checks, the orphan selection and
   the guarded provider factory. A violation fails the test even if the code under test swallows the exception.
   `tools/contracts/test_live_bucket_contract.py`: the old shared-bucket variables appear nowhere but published history; only the

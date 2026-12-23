@@ -45,6 +45,10 @@ namespace vh::protocols::shell::commands::vault {
     // after a command that chose it; "" for a tier without conditions, the provider's default or an unknown key.
     std::string storageTierNotes(unsigned int apiKeyId, const std::optional<std::string> &tierId);
 
+    // storage.cpp: that the provider keeps what a further bucket's vault deletes (Backblaze B2) until a lifecycle rule
+    // drops it, which Vaulthalla doesn't set there; "" for a provider that keeps no versions unasked.
+    std::string oldVersionsNote(unsigned int apiKeyId);
+
     // lifecycle.cpp
     CommandResult handle_vault_update(const CommandCall &call);
 

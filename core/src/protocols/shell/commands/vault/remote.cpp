@@ -308,11 +308,11 @@ CommandResult addCmd(const CommandCall& call) {
         const auto syncOff = result.sync_enabled ? std::string{}
                                                  : "The vault's sync is turned off: the bucket is not filled until it is on.\n";
         if (!result.added)
-            return ok("Adding a bucket to " + subject + ":\n" + estimateText(result) + syncOff +
+            return ok("Adding a bucket to " + subject + ":\n" + estimateText(result) + oldVersionsNote(*keyId) + syncOff +
                       "Nothing was changed. Add --yes to start.\n");
         return ok(fmt::format("Added remote '{}' to {}. The vault's sync fills it in the background while the vault stays "
                               "in use.\n", result.added->remote.name, subject) +
-                  estimateText(result) + storageTierNotes(*keyId, result.storage_tier) + syncOff +
+                  estimateText(result) + storageTierNotes(*keyId, result.storage_tier) + oldVersionsNote(*keyId) + syncOff +
                   "Follow it with: vh vault remote list " + std::to_string(result.vault_id) + "\n");
     } catch (const vh::ops::Error& e) {
         return invalid(std::string(ERR) + ": " + e.what());

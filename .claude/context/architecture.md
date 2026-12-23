@@ -1733,7 +1733,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 - **Adding and changing remotes** (`ops::vault_remote::add|list|set`): `add` without `start` lists the new bucket and
   returns `vault::remotes::estimateFill`; with it, probe, keys step-up, `Remote::add` (state filling), then
   `storage::Manager::swapEngine`; the ordinary passes fill it. `set` pauses through the live `storage::Remote::setState` (no
-  engine swap); a paused remote gets no request, its pass ends stalled, and health lists it (`vault_remote_unavailable`,
+  engine swap); a paused remote gets no request (`remote_access::setPaused`: `mode()` is None, `state()` stays what was
+  set, `s3::Controller::recordRequest` refuses), its pass ends stalled, and health lists it (`vault_remote_unavailable`,
   `paused`). Read rank and tier swap the engine. Tests: `test_vault_buckets.cpp`.
 - **Several remotes in one vault** (`opaque_v1` only). Reads: `CloudEngine::readSources` (the remotes whose index names
   the current generation, `sync::model::holdsGeneration`, and that may be read; by `read_rank`, download price, age), then

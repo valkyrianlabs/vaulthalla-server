@@ -99,6 +99,21 @@ TEST(BucketProbe, AnUnversionedBucketHonouringConditionsIsStillConditional) {
     EXPECT_TRUE(bucket->keys().empty()) << "unversioned: the key itself is deleted";
 }
 
+// Cloudflare R2: a PUT answers with a version id, but versions can't be listed.
+TEST(BucketProbe, VersionIdsWithoutAVersionListingAreNoVersions) {
+    const auto bucket = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Supported);
+    bucket->versionListingUnsupported = true;
+    const auto r = storage::s3::probeBucket(*bucket);
+    EXPECT_EQ(r.capability, WriteCapability::Conditional);
+    EXPECT_FALSE(r.versioning);
+    EXPECT_EQ(r.leftover_versions, 0u);
+    EXPECT_EQ(bucket->counters().del, 1u) << "the key itself is deleted";
+
+    const auto neither = bucket_capability_test::bucketWith(Versioning::Enabled, Puts::Ignore);
+    neither->versionListingUnsupported = true;
+    EXPECT_EQ(storage::s3::probeBucket(*neither).capability, WriteCapability::Insufficient);
+}
+
 TEST(BucketProbe, ABackblazeLikeBucketRejectingConditionsIsVersionLog) {
     namespace t = bucket_capability_test;
     const auto bucket = t::bucketWith(Versioning::Enabled, Puts::Reject501);

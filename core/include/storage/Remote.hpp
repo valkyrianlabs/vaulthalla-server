@@ -79,9 +79,7 @@ public:
     // The gate allows it, and the remote isn't paused.
     [[nodiscard]] bool allowsReads() const;
     [[nodiscard]] bool allowsWrites() const;
-    // Throws remote_access::Restricted, or while the remote is paused why nothing is written: what a running pass still
-    // had to send stays pending.
-    void requireWrite(std::string_view operation) const;
+    void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
 
     // ---- request budget ----------------------------------------------------------------------------------------------
     void configureS3RequestBudget(const s3::S3RequestBudget& budget) const;

@@ -299,11 +299,14 @@ mistake can be paused.
 The same permissions as a detach, without a step-up: nothing here sends data anywhere new. The read rank is 0 to 1000 or
 "auto" (by price). A tier holds for what is uploaded from then on; `vh fs tier apply` rewrites the rest.
 
-A **paused** remote gets no request at all, not even a HEAD. The rule for everything else is that nothing is lost and
-nothing is hidden:
+A **paused** remote gets no request at all, not even a HEAD. The access gate enforces it
+(`remote_access::setPaused`; every metered request passes the gate), so it holds for whatever asks the bucket. What was
+set as its access stays as it was. The rule for everything else is that nothing is lost and nothing is hidden:
 
 - Its uploads and deletes wait. A pass that is running stops sending and ends as stalled, "the remote was paused", and
-  its manifest is not published. The other remotes' passes go on; pausing does not swap the engine under them.
+  its manifest is not published. A large file on its way stops at its next part and is sent again from the start later;
+  the one request that still goes out takes back the parts already sent, which the provider would bill. The other
+  remotes' passes go on; pausing does not swap the engine under them.
 - A trashed file stays in the trash until the paused bucket has deleted it too. What asks every bucket at once (emptying
   the trash by hand) is refused with that reason.
 - Files are read from the other buckets. One that only the paused bucket has in readable form is "temporarily
@@ -522,7 +525,7 @@ File counts are estimates from section 1, tests not included.
 | 4 | Rotation through disk and across remotes | Until then, rotation is refused with two remotes | ~12 |
 | 5 | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
 | 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
-| 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions, transparent vaults | | each separate |
+| 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions (and B2's rule for hidden files, set by hand until then), transparent vaults | | each separate |
 
 **The smallest first slice that gives a working AWS + B2 vault is 1a + 1b + 2.** 1a, 1b and 2a ship on their own, so a
 regression there has one cause. There is no honest shortcut: a second bucket sharing today's index rows would overwrite

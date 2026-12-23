@@ -86,11 +86,17 @@ std::optional<std::vector<uint8_t>> getVersion(const Controller& c, const std::s
     return out;
 }
 
-std::vector<ObjectVersionInfo> versionsOf(const Controller& c, const std::string& key) {
+// nullopt: the provider lists none. Cloudflare R2 answers a PUT with a version id all the same (measured 2026-12-22).
+std::optional<std::vector<ObjectVersionInfo>> versionsOf(const Controller& c, const std::string& key) {
     std::vector<ObjectVersionInfo> out;
     std::string keyMarker, versionMarker;
     for (unsigned page = 0; page < 8; ++page) {
-        const auto p = c.listObjectVersionsPage(key, keyMarker, versionMarker, 100);
+        ObjectVersionPage p;
+        try {
+            p = c.listObjectVersionsPage(key, keyMarker, versionMarker, 100);
+        } catch (const VersionListingUnsupported&) {
+            return std::nullopt;
+        }
         for (const auto& v : p.versions)
             if (v.key == key) out.push_back(v);
         if (!p.truncated || p.next_key_marker > key) break;
@@ -106,7 +112,13 @@ bool realVersionId(const std::optional<std::string>& id) { return id && !id->emp
 // Returns how many stayed.
 unsigned cleanUp(const Controller& c, const std::string& key, const bool versioned) {
     unsigned left = 0;
-    if (!versioned) {
+    std::optional<std::vector<ObjectVersionInfo>> listed;
+    try {
+        if (versioned) listed = versionsOf(c, key);
+    } catch (const std::exception&) {
+        return 1;
+    }
+    if (!listed) {
         try {
             c.deleteObject(key);
         } catch (const std::exception&) {
@@ -114,13 +126,7 @@ unsigned cleanUp(const Controller& c, const std::string& key, const bool version
         }
         return left;
     }
-    std::vector<ObjectVersionInfo> listed;
-    try {
-        listed = versionsOf(c, key);
-    } catch (const std::exception&) {
-        return 1;
-    }
-    for (const auto& v : listed) {
+    for (const auto& v : *listed) {
         try {
             c.deleteObjectVersion(key, v.version_id);
         } catch (const std::exception&) {
@@ -186,15 +192,16 @@ ProbeResult probeBucket(const Controller& controller) {
         versioned = std::ranges::all_of(written, [](const PutOutcome& o) { return d::realVersionId(o.version_id); });
 
         // 5: versions, newest first, readable by id.
+        const auto listed = versioned ? d::versionsOf(controller, key) : std::nullopt;
+        versioned = listed.has_value();
         if (versioned) {
-            const auto listed = d::versionsOf(controller, key);
             std::vector<std::string> ids;
-            for (const auto& v : listed)
+            for (const auto& v : *listed)
                 if (!v.delete_marker) ids.push_back(v.version_id);
             std::vector<std::string> expected;
             for (auto it = written.rbegin(); it != written.rend(); ++it) expected.push_back(*it->version_id);
             const bool distinct = std::ranges::adjacent_find(expected) == expected.end();
-            const bool ordered = ids == expected && !listed.empty() && listed.front().is_latest;
+            const bool ordered = ids == expected && !listed->empty() && listed->front().is_latest;
             note("list_versions_newest_first", d::kOk, ordered && distinct ? std::string(d::kOk) : std::string(d::kError));
             const auto oldest = d::getVersion(controller, key, *written.front().version_id);
             const bool readable = oldest && *oldest == first;

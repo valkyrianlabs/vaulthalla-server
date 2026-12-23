@@ -590,8 +590,9 @@ std::string groupText(const ::vh::ops::fs::RestoreGroup& g) { return files(g.fil
 std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::fs::RestoreAsk& ask) {
     const auto path = ask.path.string() + (r.remote ? " in remote " + *r.remote : std::string{});
     std::string out;
-    for (const auto& [name, group] : r.readable_elsewhere)
-        out += "  readable in remote " + name + ", no restore needed: " + groupText(group) + "\n";
+    for (const auto& [name, there] : r.readable_elsewhere)
+        out += "  readable in remote " + name + (there.reachable ? ", no restore needed: " : ", which can't be read now: ") +
+               groupText(there.files) + "\n";
     if (r.local) out += "  held here (no restore needed): " + files(r.local) + "\n";
     if (r.readable) out += "  not archived:                  " + files(r.readable) + "\n";
     if (r.restoring.files) out += "  restore under way:             " + groupText(r.restoring) + "\n";

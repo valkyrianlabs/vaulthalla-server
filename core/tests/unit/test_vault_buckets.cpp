@@ -35,6 +35,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Remote.hpp"
+#include "storage/RemoteAccess.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/Event.hpp"
@@ -287,6 +288,7 @@ TEST_F(VaultBucketsTest, AddingEstimatesFirstAndThenFillsThroughOrdinaryPasses) 
     EXPECT_NE(text.find("Nothing was changed. Add --yes to start."), std::string::npos) << text;
     EXPECT_NE(text.find("download:    1 file(s)"), std::string::npos) << text;
     EXPECT_NE(text.find("from remote aws"), std::string::npos) << text;
+    EXPECT_NE(text.find("prefix o/, delete 1 day after hiding"), std::string::npos) << "what B2 keeps is billed: " << text;
     const auto dry = cliJson(f.addLine());
     EXPECT_FALSE(dry.at("started").get<bool>());
     EXPECT_TRUE(dry.at("remote").is_null());
@@ -549,7 +551,12 @@ TEST_F(VaultBucketsTest, ARestoreIsNotAskedForWhileAnotherBucketHasAReadableCopy
     const auto plain = cli("fs restore " + f.id() + " /tapes.mkv --yes");
     EXPECT_EQ(plain.first, 0) << plain.second;
     EXPECT_NE(plain.second.find("b2"), std::string::npos) << plain.second;
+    EXPECT_NE(plain.second.find("no restore needed"), std::string::npos) << plain.second;
     EXPECT_TRUE(f.a->restores().empty()) << "it can be read from B2";
+    ASSERT_EQ(cli("vault remote set " + f.id() + " b2 --pause").first, 0);
+    const auto held = cli("fs restore " + f.id() + " /tapes.mkv");
+    EXPECT_NE(held.second.find("can't be read now"), std::string::npos) << held.second;
+    ASSERT_EQ(cli("vault remote set " + f.id() + " b2 --resume").first, 0);
 
     const auto asked = cli("fs restore " + f.id() + " /tapes.mkv --yes --remote aws");
     EXPECT_EQ(asked.first, 0) << asked.second;
@@ -560,6 +567,7 @@ TEST_F(VaultBucketsTest, ARestoreIsNotAskedForWhileAnotherBucketHasAReadableCopy
 TEST_F(VaultBucketsTest, APausedBucketGetsNoRequestAndCatchesUpWhenItIsResumed) {
     const auto f = withTwo({"/a.txt", "/gone.txt"});
     const auto gone = keyOf(f, "/gone.txt");
+    const auto engine = f.engine();
     const auto paused = cli("vault remote set " + f.id() + " b2 --pause");
     ASSERT_EQ(paused.first, 0) << paused.second;
     EXPECT_EQ(audited("vault.remote.set", f), 1u);
@@ -584,6 +592,11 @@ TEST_F(VaultBucketsTest, APausedBucketGetsNoRequestAndCatchesUpWhenItIsResumed) 
                                    "vault sync reconcile " + f.id() + " --allow-list-scan"})
         EXPECT_NE(cli(line + " --remote b2").second.find("paused"), std::string::npos) << line;
     EXPECT_TRUE(f.b->requests().empty());
+    // The controller is the last line, for whatever asks the bucket without looking at the remote's state.
+    EXPECT_THROW((void)f.b->listObjectKeysPage("", 10), storage::remote_access::Restricted);
+    EXPECT_THROW(f.b->deleteObject(gone), storage::remote_access::Restricted);
+    EXPECT_EQ(storage::remote_access::state(engine->s3Vault()->refOf(f.remote("b2"))).mode, storage::remote_access::Mode::Full)
+        << "its access is as it was set";
 
     // It is said: by the list and by the server's health.
     const auto listed = cli("vault remote list " + f.id()).second;

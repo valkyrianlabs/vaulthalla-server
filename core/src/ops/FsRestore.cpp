@@ -208,9 +208,10 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         }
         if (several)
             if (const auto* other = d::readableIn(*engine, *file, rows, bucket)) {
-                auto& group = report.readable_elsewhere[other->row().name];
+                auto& [group, reachable] = report.readable_elsewhere[other->row().name];
                 ++group.files;
                 group.bytes += file->size_bytes;
+                reachable = other->allowsReads();
                 if (!named) return;
             }
         const auto row = index.find(key);

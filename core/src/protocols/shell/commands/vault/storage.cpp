@@ -14,6 +14,7 @@
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
+#include <vl/vaultfmt/ObjectKeys.hpp>
 #include <nlohmann/json.hpp>
 
 #include <ctime>
@@ -30,6 +31,14 @@ std::string storageTierNotes(const unsigned int apiKeyId, const std::optional<st
     std::string out;
     for (const auto& line : storage::s3::provider::tierConditions(*tier.resolved)) out += "  " + line + "\n";
     return out.empty() ? out : "About storage tier " + tier.resolved->id + " (" + tier.resolved->display_name + "):\n" + out;
+}
+
+std::string oldVersionsNote(const unsigned int apiKeyId) {
+    const auto key = db::query::vault::APIKey::getAPIKey(apiKeyId);
+    if (!key || key->provider != ::vh::vault::model::S3Provider::BackblazeB2) return "";
+    return fmt::format("Backblaze B2 hides deleted files instead of removing them, and keeps billing them, unless the bucket has a "
+                       "lifecycle rule. Set one in the Backblaze console: prefix {}, delete 1 day after hiding. Never use one "
+                       "that also covers .vaulthalla/ or the whole bucket.\n", ::vl::vaultfmt::keys::kContentPrefix);
 }
 
 namespace storage_cli {

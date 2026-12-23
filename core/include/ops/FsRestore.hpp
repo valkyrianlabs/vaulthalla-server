@@ -54,7 +54,11 @@ struct RestoreReport {
     std::optional<std::string> restored_until;     // one file: when its copy expires, as the provider wrote it
     // A vault with several buckets: the one this is about, and the files another one has a readable copy of, by its name.
     std::optional<std::string> remote;
-    std::map<std::string, RestoreGroup> readable_elsewhere;
+    struct Elsewhere {
+        RestoreGroup files{};
+        bool reachable{};   // false: paused or without access, so its copies can't be read now
+    };
+    std::map<std::string, Elsewhere> readable_elsewhere;
     std::vector<storage::s3::provider::StorageTier> tiers;   // of the bucket's provider
 
     // Filled when `send`:

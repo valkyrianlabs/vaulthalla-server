@@ -12,6 +12,8 @@ AWS. The buckets are equal: every file goes to each, and any one alone is enough
 **What it costs.** Files on this server's disk are uploaded once more. Files that aren't are first downloaded from the
 bucket that has them, which its provider bills as egress, and archived files must be restored before they can be copied.
 The second provider bills its own storage every month. Adding the bucket while the files are still on disk is the cheapest.
+Backblaze also keeps deleted files, hidden and billed, until a lifecycle rule for the prefix `o/` removes them; the command
+says which one to set.
 
 **What such a vault can't do yet:** rotate its encryption key, give up one of its buckets, or be detached. Event-driven
 sync, replicas, read grants, provider versioning and managed storage don't work with several buckets either. The web
