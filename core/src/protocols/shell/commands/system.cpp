@@ -1,4 +1,6 @@
 #include "protocols/shell/commands/all.hpp"
+#include "db/query/fs/LocalSpace.hpp"
+#include "fs/ops/file.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
@@ -7,9 +9,11 @@
 
 #include <version.h>
 
+#include <exception>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vh::protocols::shell::commands {
 
@@ -35,6 +39,15 @@ std::string renderDepsCoreReady(const stats::model::HealthSummary& summary) {
     std::ostringstream out;
     out << summary.depsReady << "/" << summary.depsTotal << " ready";
     return out.str();
+}
+
+// Nothing when the database doesn't answer: the snapshot says that.
+std::vector<db::query::fs::LocalSpace::Unmet> localLimitsUnmet() {
+    try {
+        return db::query::fs::LocalSpace::unmet();
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 
 CommandResult handleStatus(const CommandCall& call) {
@@ -130,6 +143,15 @@ CommandResult handleStatus(const CommandCall& call) {
         }
         if (lift) out << "  lift: vh vault remote access <vault> --set full\n";
         if (resume) out << "  resume a paused one: vh vault remote set <vault> <remote> --resume\n";
+    }
+    if (const auto unmet = health.database && health.database->reachable ? localLimitsUnmet()
+                                                                          : std::vector<db::query::fs::LocalSpace::Unmet>{};
+        !unmet.empty()) {
+        out << "vaults with more on this server's disk than their limit (nothing is at risk; what stays may not be freed):\n";
+        for (const auto& v : unmet)
+            out << "  - vault " << v.vault_id << ": " << ::vh::fs::ops::bytesToSize(v.bytes) << " with a limit of "
+                << ::vh::fs::ops::bytesToSize(v.limit) << "\n";
+        out << "  see what stays and why: vh fs free <vault> /\n";
     }
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";

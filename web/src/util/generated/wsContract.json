@@ -5543,12 +5543,28 @@
           "types": [
             "boolean"
           ]
+        },
+        {
+          "description": "Files of an S3 vault: the content is on this server's disk. false: opening it downloads it from a bucket first.",
+          "name": "on_disk",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "S3 vaults: a setting (fs.keep.set) keeps it on this server's disk.",
+          "name": "kept",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
         }
       ],
       "name": "FsEntry"
     },
     {
-      "description": "The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata): fs::model::to_json(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type, mime_type, preview or counts (a file still carries content_version).",
+      "description": "The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata): fs::model::to_json(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type, mime_type, preview or counts (a file still carries content_version). fs.metadata adds on_disk, kept and remotes for an S3 vault.",
       "fields": [
         {
           "minimum": 0,
@@ -5696,9 +5712,572 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "Files of an S3 vault: the content is on this server's disk. false: opening it downloads it from a bucket first.",
+          "name": "on_disk",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "S3 vaults: a setting (fs.keep.set) keeps it on this server's disk.",
+          "name": "kept",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "fs.metadata of a file in an S3 vault: what each of the vault's buckets has of it.",
+          "items": "object",
+          "model": "FsRemoteCopy",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
+          ]
         }
       ],
       "name": "FsEntryBase"
+    },
+    {
+      "description": "A number of files and their bytes as stored (sealed).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "FsFileCount"
+    },
+    {
+      "description": "fs.free (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and what was freed.",
+      "fields": [
+        {
+          "description": "At the path.",
+          "model": "FsFileCount",
+          "name": "files",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "on_disk",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "May be freed as far as the server's records tell. The buckets are asked with `apply`, so fewer may go.",
+          "model": "FsFileCount",
+          "name": "goes",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "enum": [
+                "not_cache",
+                "readable_names",
+                "mirrored",
+                "local_versioning",
+                "buckets_changing",
+                "key_rotation",
+                "kept",
+                "unfinished_upload",
+                "open",
+                "conflict",
+                "version_backlog",
+                "not_uploaded",
+                "bucket_filling",
+                "bucket_paused",
+                "bucket_restricted",
+                "not_published",
+                "archived",
+                "changed_in_bucket",
+                "unproven",
+                "unreachable",
+                "budget",
+                "snapshot",
+                "damaged",
+                "changed",
+                "busy"
+              ],
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "For display.",
+              "name": "text",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The bucket it is about.",
+              "name": "remote",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first few.",
+              "items": "string",
+              "name": "paths",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "stays",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Of goes: may be downloaded once first, as no checksum proves a copy yet.",
+          "model": "FsFileCount",
+          "name": "read_back",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "At most, at list prices.",
+          "name": "read_back_cost",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "currency",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Of goes, with archived_ok: only archived copies are left.",
+          "model": "FsFileCount",
+          "name": "archived_only",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "What reading those again takes and costs.",
+          "items": "string",
+          "name": "archived_conditions",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "freed",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Why it ended early.",
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Files this request didn't get to: send it again.",
+          "minimum": 0,
+          "name": "left",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "FsFree"
+    },
+    {
+      "description": "fs.keep.set (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.",
+      "fields": [
+        {
+          "model": "FsKeepView",
+          "name": "view",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "false: only reported, as files have to be downloaded and `fetch` was not given.",
+          "name": "set",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Files to keep that aren't on this disk and can be downloaded now.",
+          "model": "FsFileCount",
+          "name": "to_fetch",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "to_fetch by the bucket it is read from.",
+          "fields": [
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "At list prices; null when not known.",
+              "name": "cost",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "sources",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "name": "currency",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why a price is missing.",
+          "name": "unpriced",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "What the vault may still store on this server.",
+          "minimum": 0,
+          "name": "free_space",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Only in archived copies: never downloaded or restored by this.",
+          "model": "FsFileCount",
+          "name": "archived",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The first few.",
+          "items": "string",
+          "name": "archived_files",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Can't be read from any bucket now.",
+          "model": "FsFileCount",
+          "name": "unavailable",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "fetched",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "failed",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The first few.",
+          "items": "string",
+          "name": "failures",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Why it ended early.",
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Still to download: send the same request again.",
+          "model": "FsFileCount",
+          "name": "left",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "FsKeepSet"
+    },
+    {
+      "description": "What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)).",
+      "fields": [
+        {
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "folder",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "What holds for the path: its files are never freed.",
+          "name": "kept",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The path whose setting that is; null: nothing is set at or above it.",
+          "name": "from",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "A folder: the settings under it.",
+          "fields": [
+            {
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "keep",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "below",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "At the path.",
+          "model": "FsFileCount",
+          "name": "files",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "on_disk",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "A file's; empty for a folder.",
+          "items": "object",
+          "model": "FsRemoteCopy",
+          "name": "remotes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Why settings mean nothing in this vault: its files are all on this server's disk anyway.",
+          "name": "everything_stays",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "FsKeepView"
+    },
+    {
+      "description": "A file's copy in one of the vault's buckets (ops::fs::local::BucketCopy), from what the server recorded: no request goes to the bucket.",
+      "fields": [
+        {
+          "description": "The bucket's id (VaultRemoteInfo).",
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "current: it has the file's content. behind: an older one. pending: nothing yet, a later pass sends it. missing: nothing, and the content is nowhere to send it from.",
+          "enum": [
+            "current",
+            "behind",
+            "pending",
+            "missing"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "A checksum or a read-back proved that copy.",
+          "name": "verified",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "null without a copy.",
+          "enum": [
+            "readable",
+            "archived",
+            "restoring",
+            "restored"
+          ],
+          "name": "archive",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "FsRemoteCopy"
     },
     {
       "description": "FUSE operation counters (core/src/stats/model/FuseStats.cpp to_json).",
@@ -21686,6 +22265,26 @@
           ]
         },
         {
+          "description": "S3 vaults: how much may stay on this server's disk; null: no limit.",
+          "minimum": 0,
+          "name": "local_limit_bytes",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "S3 vaults with a limit: how much there was at the last check; null: not checked.",
+          "minimum": 0,
+          "name": "local_bytes",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "S3 vaults, read-only: how objects sit in the bucket (design/encryption/01 §4.6). transparent: readable names, unencrypted objects; path_v0: encrypted objects under their file paths; opaque_v1: opaque object ids. It follows encrypt_upstream; no request sets it.",
           "enum": [
             "transparent",
@@ -29675,7 +30274,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "9c68c181339b885d87796d4884fc039e2300ac015f6935120241bced80a9da38",
+  "models_hash": "b291d19c7634bb560718d63e9da5934828dc91e0e16d7ab03567fe30ae7f3341",
   "protocol": {
     "min": 1,
     "version": 1
@@ -43211,6 +43810,654 @@
           "required": true,
           "types": [
             "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 360000,
+      "command": "fs.free",
+      "confirmations": [
+        {
+          "accept_field": "confirm",
+          "code": "archived_only",
+          "description": "The files' other copies are all archived, so opening one needs a paid restore that takes hours: resend with the vault's name in confirm once the person accepts."
+        }
+      ],
+      "description": "Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports what would go, what stays and why. archived_ok also frees files whose other copies are all archived, confirmed with the vault's name. One request works for up to five minutes. A single file that has to stay is refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on the path.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Vault-relative path (\"/docs/a.txt\").",
+          "generator": {
+            "kind": "path",
+            "pattern": "/{a}{a}{a}{9}"
+          },
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "apply",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "name": "archived_ok",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "description": "The vault's name: with archived_ok and apply.",
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid",
+        "not_releasable",
+        "archived_only"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid",
+        "not_releasable"
+      ],
+      "response": [
+        {
+          "description": "At the path.",
+          "model": "FsFileCount",
+          "name": "files",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "on_disk",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "May be freed as far as the server's records tell. The buckets are asked with `apply`, so fewer may go.",
+          "model": "FsFileCount",
+          "name": "goes",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "enum": [
+                "not_cache",
+                "readable_names",
+                "mirrored",
+                "local_versioning",
+                "buckets_changing",
+                "key_rotation",
+                "kept",
+                "unfinished_upload",
+                "open",
+                "conflict",
+                "version_backlog",
+                "not_uploaded",
+                "bucket_filling",
+                "bucket_paused",
+                "bucket_restricted",
+                "not_published",
+                "archived",
+                "changed_in_bucket",
+                "unproven",
+                "unreachable",
+                "budget",
+                "snapshot",
+                "damaged",
+                "changed",
+                "busy"
+              ],
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "For display.",
+              "name": "text",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The bucket it is about.",
+              "name": "remote",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first few.",
+              "items": "string",
+              "name": "paths",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "stays",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Of goes: may be downloaded once first, as no checksum proves a copy yet.",
+          "model": "FsFileCount",
+          "name": "read_back",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "At most, at list prices.",
+          "name": "read_back_cost",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "currency",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Of goes, with archived_ok: only archived copies are left.",
+          "model": "FsFileCount",
+          "name": "archived_only",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "What reading those again takes and costs.",
+          "items": "string",
+          "name": "archived_conditions",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "freed",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Why it ended early.",
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Files this request didn't get to: send it again.",
+          "minimum": 0,
+          "name": "left",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "response_model": "FsFree",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "fs.keep.clear",
+      "confirmations": [],
+      "description": "Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup on the path.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Vault-relative path (\"/docs/a.txt\").",
+          "generator": {
+            "kind": "path",
+            "pattern": "/{a}{a}{a}{9}"
+          },
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "response": [
+        {
+          "model": "FsKeepView",
+          "name": "view",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 360000,
+      "command": "fs.keep.set",
+      "confirmations": [],
+      "description": "Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it stays with the entry through renames and moves. When files have to be downloaded nothing changes without `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when they don't fit. Archived files are named, never restored. One request downloads for up to five minutes. Needs vault Edit and Lookup on the path, with `fetch` also vault sync Trigger.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Vault-relative path (\"/docs/a.txt\").",
+          "generator": {
+            "kind": "path",
+            "pattern": "/{a}{a}{a}{9}"
+          },
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Default true.",
+          "name": "keep",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "description": "Set it and download what is missing.",
+          "name": "fetch",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid",
+        "fetch_no_space"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid",
+        "fetch_no_space"
+      ],
+      "response": [
+        {
+          "model": "FsKeepView",
+          "name": "view",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "false: only reported, as files have to be downloaded and `fetch` was not given.",
+          "name": "set",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Files to keep that aren't on this disk and can be downloaded now.",
+          "model": "FsFileCount",
+          "name": "to_fetch",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "to_fetch by the bucket it is read from.",
+          "fields": [
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "At list prices; null when not known.",
+              "name": "cost",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "sources",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "name": "currency",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why a price is missing.",
+          "name": "unpriced",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "What the vault may still store on this server.",
+          "minimum": 0,
+          "name": "free_space",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Only in archived copies: never downloaded or restored by this.",
+          "model": "FsFileCount",
+          "name": "archived",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The first few.",
+          "items": "string",
+          "name": "archived_files",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Can't be read from any bucket now.",
+          "model": "FsFileCount",
+          "name": "unavailable",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "FsFileCount",
+          "name": "fetched",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "failed",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The first few.",
+          "items": "string",
+          "name": "failures",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Why it ended early.",
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Still to download: send the same request again.",
+          "model": "FsFileCount",
+          "name": "left",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": "FsKeepSet",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "fs.keep.show",
+      "confirmations": [],
+      "description": "Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs Lookup on the path. No request goes to a bucket.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Vault-relative path (\"/docs/a.txt\").",
+          "generator": {
+            "kind": "path",
+            "pattern": "/{a}{a}{a}{9}"
+          },
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "response": [
+        {
+          "model": "FsKeepView",
+          "name": "view",
+          "required": true,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -91290,6 +92537,16 @@
           ]
         },
         {
+          "description": "S3 vaults with the sync strategy cache: how much may stay on this server's disk; null removes the limit. Over it, sync passes free the least recently used files that every bucket is proven to have (design/storage/several-buckets.md §5).",
+          "minimum": 0,
+          "name": "local_limit_bytes",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "Sync policy patch: absent members are unchanged (handler::Vaults syncPatchFromPayload).",
           "fields": [
             {
@@ -98854,5 +100111,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "f51af09a9d9057707625a0857308250beaf799f7a9ee21d625b0ed0ec3fe6607"
+  "ws_hash": "09e9cb3c37383f07b76b567afdf66c63e7a58c8fcc59b2d05a77974889a23a6c"
 }

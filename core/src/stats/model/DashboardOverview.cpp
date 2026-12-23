@@ -601,6 +601,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
                                                                       kOpaqueCopyBehindAfter).count())));
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
+    addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
 
     return card;
 }
@@ -1355,6 +1356,20 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
                               "vaults");
     card.severity = "error";
+}
+
+void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {
+    if (vaults.empty()) return;
+    std::string list;
+    for (const auto& v : vaults)
+        list += (list.empty() ? "" : "; ") + std::string("vault ") + std::to_string(v.vault_id) + " has " +
+                dashboardOverviewFormatBytes(v.bytes) + " on this server with a limit of " +
+                dashboardOverviewFormatBytes(v.limit);
+    // Nothing is at risk: the files stay because deleting them would not be safe, or because somebody keeps them. It leaves
+    // the card's own severity alone.
+    dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
+                              "More stays on this server's disk than its limit, as nothing else may be freed: " + list +
+                                  ". vh fs free <vault> / lists what stays and why.", "vaults");
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

@@ -23,6 +23,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
+#include "ops/FsLocal.hpp"
 #include "ops/FsRestore.hpp"
 #include "ops/FsTier.hpp"
 #include "rbac/fs/Visibility.hpp"
@@ -215,21 +216,24 @@ CommandResult handleLs(const CommandCall& call) {
         return a->name < b->name;
     });
 
-    Table table({
-        {.header = "TYPE"},
-        {.header = "SIZE", .align = Align::Right},
-        {.header = "MODIFIED"},
-        {.header = "NAME", .ellipsize_middle = true},
-    });
+    // An S3 vault's files may be in its buckets only (vh fs free): whether each is on this server's disk.
+    const ::vh::ops::fs::local::Listing local(ref->vault->id);
+    std::vector<Column> columns{{.header = "TYPE"}, {.header = "SIZE", .align = Align::Right}, {.header = "MODIFIED"}};
+    if (local.applies()) columns.push_back({.header = "ON DISK"});
+    columns.push_back({.header = "NAME", .ellipsize_middle = true});
+    Table table(columns);
     // A detached vault's files whose contents never arrived say so (opening one fails).
     const auto missing = ::vh::db::query::mirror::PendingContents::missingFileIds(ref->vault->id);
     const auto isMissing = [&](const std::shared_ptr<fs::model::Entry>& e) {
         return !e->isDirectory() && !e->isSymlink() && missing.contains(e->id);
     };
-    for (const auto& e : entries)
-        table.add_row({e->isDirectory() ? "dir" : e->isSymlink() ? "link" : isMissing(e) ? "missing" : "file",
-                       e->isDirectory() ? "-" : humanSize(e->size_bytes), utc(e->updated_at),
-                       e->name + (e->isDirectory() ? "/" : "")});
+    for (const auto& e : entries) {
+        std::vector<std::string> row{e->isDirectory() ? "dir" : e->isSymlink() ? "link" : isMissing(e) ? "missing" : "file",
+                                     e->isDirectory() ? "-" : humanSize(e->size_bytes), utc(e->updated_at)};
+        if (local.applies()) row.push_back(local.word(*e).empty() ? "-" : local.word(*e));
+        row.push_back(e->name + (e->isDirectory() ? "/" : ""));
+        table.add_row(row);
+    }
     return {0, entries.empty() ? std::string{} : table.render(), ""};
 }
 
@@ -786,6 +790,159 @@ CommandResult handleTier(const CommandCall& call) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------------ keep, free ----
+
+namespace local_ops = ::vh::ops::fs::local;
+
+std::string countText(const local_ops::Count& c) { return files(c.files) + " (" + humanSize(c.bytes) + ")"; }
+
+std::string keepText(const local_ops::KeepView& v) {
+    std::string out = v.path.string() + ":\n";
+    if (v.everything_stays) {
+        out += *v.everything_stays + ".\n";
+        if (v.on_disk.files < v.files.files)
+            out += "Of its files, " + countText({.files = v.files.files - v.on_disk.files,
+                                                 .bytes = v.files.bytes - v.on_disk.bytes}) +
+                   " were freed or never downloaded before that, and are downloaded when they are opened.\n";
+        return out;
+    }
+    out += "  kept on this server:  " + std::string(v.kept ? "yes" : "no");
+    if (v.from) out += *v.from == v.path ? " (set here)" : " (set on " + v.from->string() + ")";
+    else out += " (nothing is set: it may be freed)";
+    out += "\n  on this server now:   " + countText(v.on_disk) + " of " + countText(v.files) + "\n";
+    if (!v.below.empty()) {
+        out += "  settings below:\n";
+        for (const auto& b : v.below) out += "    " + b.path.string() + ": " + (b.keep ? "kept" : "not kept") + "\n";
+    }
+    for (const auto& c : v.copies) {
+        out += "  in bucket " + c.name + ": " + c.state;
+        if (c.state == "current" && !c.verified) out += ", not proven by a checksum yet";
+        if (!c.archive.empty() && c.archive != "readable") out += ", " + c.archive;
+        out += "\n";
+    }
+    return out;
+}
+
+std::string keepReportText(const local_ops::KeepReport& r) {
+    std::string out;
+    if (r.wanted.files) {
+        out += "  to download:          " + countText(r.wanted) + "; " + humanSize(r.free_space) + " free for this vault\n";
+        for (const auto& s : r.sources)
+            out += "    from bucket " + s.bucket + ": " + countText(s.part) +
+                   (s.cost ? ", about " + *s.cost + " " + r.currency + " at list prices" : std::string(", price not known")) + "\n";
+        if (r.unpriced) out += "    (" + *r.unpriced + ")\n";
+    }
+    if (r.archived.files) {
+        out += "  archived, not downloaded: " + countText(r.archived) + "; vh fs restore makes them readable first\n";
+        for (const auto& name : r.archived_files) out += "    " + name + "\n";
+        if (r.archived.files > r.archived_files.size())
+            out += "    and " + std::to_string(r.archived.files - r.archived_files.size()) + " more\n";
+    }
+    if (r.unavailable.files) out += "  can't be downloaded now: " + countText(r.unavailable) + "\n";
+    if (r.fetched.files) out += "  downloaded:           " + countText(r.fetched) + "\n";
+    if (r.failed) out += "  failed:               " + files(r.failed) + "\n";
+    for (const auto& line : r.failures) out += "    " + line + "\n";
+    if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
+    if (r.left.files) out += countText(r.left) + " still to download: run the same command again.\n";
+    if (!r.set) out += "Nothing was changed. Add --yes to keep it and download them.\n";
+    return keepText(r.view) + out;
+}
+
+std::string freeText(const local_ops::FreeReport& r, const std::string& path, const bool sent, const bool archivedOk) {
+    std::string out = path + ":\n  on this server's disk:  " + countText(r.here) + " of " + countText(r.files) + "\n";
+    if (!sent) {
+        out += "  would be freed:         " + countText(r.goes) + "\n";
+        if (r.read_back.files)
+            out += "    of those, " + countText(r.read_back) + " aren't proven by a recorded checksum. They are compared with "
+                   "this disk first, and downloaded once where that proves nothing: at most " + humanSize(r.read_back.bytes) +
+                   " per bucket" + (r.read_back_cost ? ", about " + *r.read_back_cost + " " + r.currency + " at list prices"
+                                                     : std::string(", price not known")) + "\n";
+    } else {
+        out += "  freed:                  " + countText(r.freed) + "\n";
+    }
+    if (r.archived_only.files) {
+        out += "  " + countText(r.archived_only) + " would only be left in archived copies. Opening one needs a restore first "
+               "(vh fs restore):\n";
+        for (const auto& line : r.archived_conditions) out += "    " + line + "\n";
+    }
+    if (!r.stays.empty()) out += "  stays:\n";
+    for (const auto& g : r.stays) {
+        out += "    " + countText(g.count) + ": " + ::vh::vault::local_space::text(g.stay) + "\n";
+        for (std::size_t i = 0; i < g.files.size() && i < 5; ++i) out += "      " + g.files[i] + "\n";
+        if (g.count.files > 5) out += "      and " + std::to_string(g.count.files - 5) + " more\n";
+    }
+    if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
+    if (r.left) out += files(r.left) + " not looked at yet: run the same command again.\n";
+    if (!sent && r.goes.files)
+        out += "Nothing was deleted. Opening a freed file downloads all of it again. Add --yes" +
+               std::string(archivedOk ? " and --confirm <vault>" : "") + " to free them.\n";
+    return out;
+}
+
+// The vault and the path of a command that takes both; nullopt and `refused` when they can't be used.
+struct VaultPath {
+    VaultRef ref;
+    std::filesystem::path path;
+};
+std::optional<VaultPath> vaultAndPath(const CommandCall& call, const std::vector<std::string>& command,
+                                      const std::string& prefix, const std::string& flags, CommandResult& refused) {
+    const auto usage = resolveUsage(command);
+    if (call.positionals.size() != usage->positionals.size()) {
+        refused = fail(tx::exitcode::kUsage, prefix, "usage: vh " + prefix + " <vault> <path>" + flags);
+        return std::nullopt;
+    }
+    std::string error;
+    auto ref = vaultFor(call, usage, prefix, error);
+    if (!ref) {
+        refused = {tx::exitcode::kNoInput, "", error};
+        return std::nullopt;
+    }
+    if (!share::Scope::contains("/", call.positionals.at(1))) {
+        refused = fail(tx::exitcode::kUsage, prefix, "the path escapes the vault");
+        return std::nullopt;
+    }
+    return VaultPath{.ref = std::move(*ref), .path = share::Scope::normalizeVaultPath(call.positionals.at(1))};
+}
+
+CommandResult handleKeep(const CommandCall& call) {
+    if (call.positionals.empty()) return usage(call.constructFullArgs());
+    const auto [sub, subcall] = descend(call);
+    std::string verb;
+    for (const auto* v : {"set", "clear", "show"})
+        if (isCommandMatch({"fs", "keep", v}, sub)) verb = v;
+    if (verb.empty()) return invalid(call.constructFullArgs(), "Unknown fs keep subcommand: '" + std::string(sub) + "'");
+    const auto prefix = "fs keep " + verb;
+    CommandResult refused;
+    const auto at = vaultAndPath(subcall, {"fs", "keep", verb}, prefix, verb == "set" ? " [--off] [--yes]" : "", refused);
+    if (!at) return refused;
+    const auto vaultId = at->ref.vault->id;
+    try {
+        if (verb == "show") return {0, keepText(local_ops::show(subcall.user, vaultId, at->path)), ""};
+        if (verb == "clear") return {0, keepText(local_ops::clear(subcall.user, vaultId, at->path)), ""};
+        const auto report = local_ops::set(subcall.user, vaultId, at->path, !hasFlag(subcall, "off"), hasFlag(subcall, "yes"));
+        const auto text = keepReportText(report);
+        return report.failed || report.stopped ? CommandResult{1, "", text} : CommandResult{0, text, ""};
+    } catch (...) {
+        return opsFailure(prefix);
+    }
+}
+
+CommandResult handleFree(const CommandCall& call) {
+    const std::string prefix = "fs free";
+    CommandResult refused;
+    const auto at = vaultAndPath(call, {"fs", "free"}, prefix, " [--archived-ok --confirm <vault>] [--yes]", refused);
+    if (!at) return refused;
+    const local_ops::FreeAsk ask{.send = hasFlag(call, "yes"), .archived_ok = hasFlag(call, "archived-ok"),
+                                 .confirm = optVal(call, "confirm")};
+    try {
+        const auto report = local_ops::free(call.user, at->ref.vault->id, at->path, ask);
+        const auto text = freeText(report, at->path.string(), ask.send, ask.archived_ok);
+        return report.stopped ? CommandResult{1, "", text} : CommandResult{0, text, ""};
+    } catch (...) {
+        return opsFailure(prefix);
+    }
+}
+
 CommandResult handleFs(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
@@ -797,6 +954,8 @@ CommandResult handleFs(const CommandCall& call) {
     if (isCommandMatch({"fs", "mv"}, sub)) return handleMv(subcall);
     if (isCommandMatch({"fs", "restore"}, sub)) return handleRestore(subcall);
     if (isCommandMatch({"fs", "tier"}, sub)) return handleTier(subcall);
+    if (isCommandMatch({"fs", "keep"}, sub)) return handleKeep(subcall);
+    if (isCommandMatch({"fs", "free"}, sub)) return handleFree(subcall);
     return invalid(call.constructFullArgs(), "Unknown fs subcommand: '" + std::string(sub) + "'");
 }
 

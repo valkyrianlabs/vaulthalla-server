@@ -55,6 +55,8 @@ interface IS3 extends IVault {
   api_key_id: number
   bucket: string
   storage_tier_id?: string | null
+  local_limit_bytes?: number | null
+  local_bytes?: number | null
   encrypt_upstream: boolean
   region: string
   access_key: string

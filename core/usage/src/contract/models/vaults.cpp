@@ -45,6 +45,10 @@ std::vector<WsModel> vaultModels() {
              .desc("S3 vaults: every bucket, in the order they were added. list: what the vault records of each; get: as "
                    "vault.remote.list."),
          boolean("encrypt_upstream").opt().desc("S3 vaults: objects are encrypted with the vault key."),
+         uinteger("local_limit_bytes").opt().nullable()
+             .desc("S3 vaults: how much may stay on this server's disk; null: no limit."),
+         uinteger("local_bytes").opt().nullable()
+             .desc("S3 vaults with a limit: how much there was at the last check; null: not checked."),
          str("storage_layout").opt().oneOf({"transparent", "path_v0", "opaque_v1"})
              .desc("S3 vaults, read-only: how objects sit in the bucket (design/encryption/01 §4.6). transparent: "
                    "readable names, unencrypted objects; path_v0: encrypted objects under their file paths; "

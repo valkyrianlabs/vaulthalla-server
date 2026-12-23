@@ -42,6 +42,17 @@ CommandResult handle_vault_update(const CommandCall& call) {
         if (const auto tier = optVal(call, std::vector<std::string>{"storage-tier", "storage-class"}))
             req.storage_tier = std::optional<std::string>{*tier};
         req.encrypt_upstream = encryptFromFlags(call);
+        if (const auto limit = optVal(call, "local-limit")) {
+            if (*limit == "off" || *limit == "none") {
+                req.local_limit = std::optional<uint64_t>{};
+            } else {
+                try {
+                    req.local_limit = std::optional<uint64_t>{parseSize(*limit)};
+                } catch (const std::exception& e) {
+                    throw ops::Invalid("invalid --local-limit '" + *limit + "': " + e.what());
+                }
+            }
+        }
         req.sync = syncPatchFromOptions(call);
 
         if (hasFlag(call, "interactive") && vault->type == ::vh::vault::model::VaultType::S3) {

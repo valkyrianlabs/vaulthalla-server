@@ -139,6 +139,69 @@ std::vector<WsCommandUsage> fsCommands() {
         .client_timeout = 30s,
     });
 
+    const auto localRefusals = [](std::vector<std::string> more) {
+        std::vector<std::string> out{"unauthorized", "denied", "not_found", "invalid"};
+        out.insert(out.end(), more.begin(), more.end());
+        return out;
+    };
+
+    out.push_back({
+        .command = "fs.keep.set",
+        .description = "Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's "
+                       "disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it "
+                       "stays with the entry through renames and moves. When files have to be downloaded nothing changes "
+                       "without `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when "
+                       "they don't fit. Archived files are named, never restored. One request downloads for up to five "
+                       "minutes. Needs vault Edit and Lookup on the path, with `fetch` also vault sync Trigger.",
+        .payload = {vaultId(), vaultPath("path"), boolean("keep").opt().nullable().desc("Default true."),
+                    boolean("fetch").opt().nullable().desc("Set it and download what is missing.")},
+        .response = modelFields("FsKeepSet"),
+        .refusal_codes = localRefusals({"fetch_no_space"}),
+        .response_model = "FsKeepSet",
+        .client_timeout = 360s,
+    });
+
+    out.push_back({
+        .command = "fs.keep.clear",
+        .description = "Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup "
+                       "on the path.",
+        .payload = {vaultId(), vaultPath("path")},
+        .response = {object("view", "FsKeepView")},
+        .refusal_codes = localRefusals({}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.keep.show",
+        .description = "Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs "
+                       "Lookup on the path. No request goes to a bucket.",
+        .payload = {vaultId(), vaultPath("path")},
+        .response = {object("view", "FsKeepView")},
+        .refusal_codes = localRefusals({}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.free",
+        .description = "Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that "
+                       "the vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports "
+                       "what would go, what stays and why. archived_ok also frees files whose other copies are all archived, "
+                       "confirmed with the vault's name. One request works for up to five minutes. A single file that has to "
+                       "stay is refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and "
+                       "Lookup on the path.",
+        .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
+                    boolean("archived_ok").opt().nullable(),
+                    str("confirm").opt().nullable().desc("The vault's name: with archived_ok and apply.")},
+        .response = modelFields("FsFree"),
+        .refusal_codes = localRefusals({"not_releasable"}),
+        .confirmations = {{.code = "archived_only",
+                           .accept_field = "confirm",
+                           .description = "The files' other copies are all archived, so opening one needs a paid restore that "
+                                          "takes hours: resend with the vault's name in confirm once the person accepts."}},
+        .response_model = "FsFree",
+        .client_timeout = 360s,
+    });
+
     out.push_back({
         .command = "fs.changes.list",
         .description = "What changed in a vault since a revision (the change journal, #259), oldest first; for sync "

@@ -5,6 +5,7 @@
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/Table.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "fs/ops/file.hpp"
 #include "auth/identity/Gate.hpp"
 
 #include <nlohmann/json.hpp>
@@ -239,6 +240,10 @@ std::string vh::vault::model::to_string(const Vault& v) {
             out += "Storage Tier: " + s3->firstRemote().storage_tier_id.value_or("provider default") + "\n";
         }
         out += "Storage Layout: " + std::string(describe(s3->storage_layout)) + "\n";
+        if (s3->local_limit_bytes)
+            out += "Local Limit: " + vh::fs::ops::bytesToSize(*s3->local_limit_bytes) + " on this server's disk (" +
+                   (s3->local_bytes ? vh::fs::ops::bytesToSize(*s3->local_bytes) + " at the last check"
+                                    : std::string("not checked yet")) + ")\n";
     }
     out += "Description: " + v.description + "\n";
     out += "Mount Point: " + v.mount_point.string() + "\n";

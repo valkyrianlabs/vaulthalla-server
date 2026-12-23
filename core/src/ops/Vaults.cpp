@@ -5,6 +5,7 @@
 #include "ops/CloudStorage.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "ops/Pricing.hpp"
+#include "audit/Trail.hpp"
 #include "db/query/mirror/Detach.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "sync/vault_manifest/Replicas.hpp"
@@ -21,6 +22,7 @@
 #include "config/Registry.hpp"
 #include "config/util.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/identities/User.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "db/query/sync/Policy.hpp"
@@ -483,6 +485,19 @@ VaultPtr create(const Actor& actor, const Create& req) {
     return vault;
 }
 
+namespace {
+void requireLimitable(const vault::model::Vault& vault, const PolicyPtr& policy) {
+    const auto* s3 = dynamic_cast<const S3Vault*>(&vault);
+    const auto remote = std::dynamic_pointer_cast<sync::model::RemotePolicy>(policy);
+    if (!s3 || !remote || remote->strategy != sync::model::RemotePolicy::Strategy::Cache)
+        throw Invalid("a local limit is for S3 vaults with the sync strategy cache: every other vault keeps all of its files "
+                      "on this server's disk");
+    if (s3->storage_layout != vault::model::StorageLayout::OpaqueV1)
+        throw Invalid("a local limit needs the opaque storage layout: in this vault's bucket the files lie under their own "
+                      "names, where other programs can change or delete them, so this server keeps its copies");
+}
+}
+
 VaultPtr update(const Actor& actor, const Update& req) {
     requireActor(actor);
     const auto existing = requireVault(req.id);
@@ -585,6 +600,12 @@ VaultPtr update(const Actor& actor, const Update& req) {
         requirePolicyForRemotes(existing->id, *newPolicy);
     }
 
+    const auto limitNow = existing->type == VaultType::S3 ? db::query::fs::LocalSpace::limit(existing->id) : std::nullopt;
+    if (req.local_limit && *req.local_limit) {
+        if (**req.local_limit == 0) throw Invalid("a local limit is more than 0 bytes; \"off\" removes it");
+        requireLimitable(*existing, newPolicy ? newPolicy : currentPolicy(existing->id));
+    }
+
     // A new bucket or key is probed before the vault moves to it (spec 06 §7); the upsert clears the old verdict.
     std::optional<storage::s3::ProbeResult> probe;
     bool rebound = false;
@@ -604,6 +625,16 @@ VaultPtr update(const Actor& actor, const Update& req) {
     if (rebound) vault_capability::record(existing->id, probe);
     if (encryptionChanged) recordWaiver(actor, std::static_pointer_cast<S3Vault>(staged));
     if (newPolicy) pushSyncToEngine(existing->id, currentPolicy(existing->id));
+    if (req.local_limit && *req.local_limit != limitNow) {
+        db::query::fs::LocalSpace::setLimit(existing->id, *req.local_limit);
+        const auto text = [](const std::optional<uint64_t>& v) { return v ? std::to_string(*v) : std::string("off"); };
+        vh::audit::record({.action = "vault.local_limit.set", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                           .actor = actor->name(), .vault_id = existing->id,
+                           .details = {{"limit", text(*req.local_limit)}, {"previous", text(limitNow)}}},
+                          "[ops::vaults] " + actor->name() + " changed the local limit of vault " +
+                              std::to_string(existing->id) + ": " + text(limitNow) + " -> " + text(*req.local_limit));
+        return storedVault(existing->id);
+    }
     return requireVault(existing->id);
 }
 

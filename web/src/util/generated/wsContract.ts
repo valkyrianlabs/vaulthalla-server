@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'f51af09a9d9057707625a0857308250beaf799f7a9ee21d625b0ed0ec3fe6607'
+export const WS_CONTRACT_HASH = '09e9cb3c37383f07b76b567afdf66c63e7a58c8fcc59b2d05a77974889a23a6c'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '9c68c181339b885d87796d4884fc039e2300ac015f6935120241bced80a9da38'
+export const WS_MODELS_HASH = 'b291d19c7634bb560718d63e9da5934828dc91e0e16d7ab03567fe30ae7f3341'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -819,11 +819,14 @@ export interface WsModels {
     subdirectory_count?: number
     target?: string
     contents_missing?: boolean
+    on_disk?: boolean
+    kept?: boolean
   }
   /**
    * The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata):
    * fs::model::to_json(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type,
-   * mime_type, preview or counts (a file still carries content_version).
+   * mime_type, preview or counts (a file still carries content_version). fs.metadata adds on_disk, kept and
+   * remotes for an S3 vault.
    */
   'FsEntryBase': {
     id: number
@@ -845,6 +848,83 @@ export interface WsModels {
     mode?: number
     metadata_version: string
     content_version?: string
+    on_disk?: boolean
+    kept?: boolean
+    remotes?: WsModels['FsRemoteCopy'][]
+  }
+  /**
+   * A number of files and their bytes as stored (sealed).
+   */
+  'FsFileCount': { files: number; bytes: number }
+  /**
+   * fs.free (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and
+   * what was freed.
+   */
+  'FsFree': {
+    files: WsModels['FsFileCount']
+    on_disk: WsModels['FsFileCount']
+    goes: WsModels['FsFileCount']
+    stays: {
+      reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+      text: string
+      remote: string | null
+      files: number
+      bytes: number
+      paths: string[]
+    }[]
+    read_back: WsModels['FsFileCount']
+    read_back_cost: string | null
+    currency: string | null
+    archived_only: WsModels['FsFileCount']
+    archived_conditions: string[]
+    freed: WsModels['FsFileCount']
+    stopped: string | null
+    left: number
+  }
+  /**
+   * fs.keep.set (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.
+   */
+  'FsKeepSet': {
+    view: WsModels['FsKeepView']
+    set: boolean
+    to_fetch: WsModels['FsFileCount']
+    sources: { name: string; files: number; bytes: number; cost: string | null }[]
+    currency: string | null
+    unpriced: string | null
+    free_space: number
+    archived: WsModels['FsFileCount']
+    archived_files: string[]
+    unavailable: WsModels['FsFileCount']
+    fetched: WsModels['FsFileCount']
+    failed: number
+    failures: string[]
+    stopped: string | null
+    left: WsModels['FsFileCount']
+  }
+  /**
+   * What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)).
+   */
+  'FsKeepView': {
+    path: string
+    folder: boolean
+    kept: boolean
+    from: string | null
+    below: { path: string; keep: boolean }[]
+    files: WsModels['FsFileCount']
+    on_disk: WsModels['FsFileCount']
+    remotes: WsModels['FsRemoteCopy'][]
+    everything_stays: string | null
+  }
+  /**
+   * A file's copy in one of the vault's buckets (ops::fs::local::BucketCopy), from what the server recorded:
+   * no request goes to the bucket.
+   */
+  'FsRemoteCopy': {
+    id: number
+    name: string
+    state: 'current' | 'behind' | 'pending' | 'missing'
+    verified: boolean
+    archive: 'readable' | 'archived' | 'restoring' | 'restored' | null
   }
   /**
    * FUSE operation counters (core/src/stats/model/FuseStats.cpp to_json).
@@ -3311,6 +3391,8 @@ export interface WsModels {
     storage_tier_id?: string | null
     remotes?: WsModels['VaultRemoteInfo'][]
     encrypt_upstream?: boolean
+    local_limit_bytes?: number | null
+    local_bytes?: number | null
     storage_layout?: 'transparent' | 'path_v0' | 'opaque_v1'
     owner?: string
     remote?: string
@@ -6343,6 +6425,88 @@ export interface WsContract {
   'fs.entry.rename': {
     payload: { vault_id: number; from: string; to: string }
     response: { from: string; to: string }
+  }
+  /**
+   * Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the
+   * vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports what
+   * would go, what stays and why. archived_ok also frees files whose other copies are all archived, confirmed
+   * with the vault's name. One request works for up to five minutes. A single file that has to stay is
+   * refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on the
+   * path.
+   */
+  'fs.free': {
+    payload: {
+      vault_id: number
+      path: string
+      apply?: boolean | null
+      archived_ok?: boolean | null
+      confirm?: string | null
+    }
+    response: {
+      files: WsModels['FsFileCount']
+      on_disk: WsModels['FsFileCount']
+      goes: WsModels['FsFileCount']
+      stays: {
+        reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+        text: string
+        remote: string | null
+        files: number
+        bytes: number
+        paths: string[]
+      }[]
+      read_back: WsModels['FsFileCount']
+      read_back_cost: string | null
+      currency: string | null
+      archived_only: WsModels['FsFileCount']
+      archived_conditions: string[]
+      freed: WsModels['FsFileCount']
+      stopped: string | null
+      left: number
+    }
+  }
+  /**
+   * Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup on
+   * the path.
+   */
+  'fs.keep.clear': {
+    payload: { vault_id: number; path: string }
+    response: { view: WsModels['FsKeepView'] }
+  }
+  /**
+   * Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's
+   * disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it stays
+   * with the entry through renames and moves. When files have to be downloaded nothing changes without
+   * `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when they don't
+   * fit. Archived files are named, never restored. One request downloads for up to five minutes. Needs vault
+   * Edit and Lookup on the path, with `fetch` also vault sync Trigger.
+   */
+  'fs.keep.set': {
+    payload: { vault_id: number; path: string; keep?: boolean | null; fetch?: boolean | null }
+    response: {
+      view: WsModels['FsKeepView']
+      set: boolean
+      to_fetch: WsModels['FsFileCount']
+      sources: { name: string; files: number; bytes: number; cost: string | null }[]
+      currency: string | null
+      unpriced: string | null
+      free_space: number
+      archived: WsModels['FsFileCount']
+      archived_files: string[]
+      unavailable: WsModels['FsFileCount']
+      fetched: WsModels['FsFileCount']
+      failed: number
+      failures: string[]
+      stopped: string | null
+      left: WsModels['FsFileCount']
+    }
+  }
+  /**
+   * Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs Lookup
+   * on the path. No request goes to a bucket.
+   */
+  'fs.keep.show': {
+    payload: { vault_id: number; path: string }
+    response: { view: WsModels['FsKeepView'] }
   }
   /**
    * fs.dir.list for console sessions; in a share session the share's view of the directory.
@@ -11853,6 +12017,7 @@ export interface WsContract {
       bucket?: string | null
       storage_tier_id?: string | null
       encrypt_upstream?: boolean | null
+      local_limit_bytes?: number | null
       sync?: {
         interval?: number | string
         enabled?: boolean
@@ -12926,6 +13091,10 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.entry.duplicate.check',
   'fs.entry.move',
   'fs.entry.rename',
+  'fs.free',
+  'fs.keep.clear',
+  'fs.keep.set',
+  'fs.keep.show',
   'fs.list',
   'fs.metadata',
   'fs.upload.cancel',
@@ -13276,6 +13445,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   Partial<Record<WsContractCommand, readonly { code: string; accept_field: string | null }[]>>
 > = {
   'auth.user.delete': [{ code: 'user_delete', accept_field: 'confirm' }],
+  'fs.free': [{ code: 'archived_only', accept_field: 'confirm' }],
   'recovery.point.delete': [{ code: 'recovery_point_delete', accept_field: 'confirm' }],
   'recovery.restore': [
     { code: 'recovery_restore', accept_field: 'token' },
@@ -13443,6 +13613,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.entry.duplicate.check': 30000,
   'fs.entry.move': 180000,
   'fs.entry.rename': 60000,
+  'fs.free': 360000,
+  'fs.keep.set': 360000,
   'fs.list': 30000,
   'fs.upload.finish': 180000,
   'fs.upload.start': 30000,

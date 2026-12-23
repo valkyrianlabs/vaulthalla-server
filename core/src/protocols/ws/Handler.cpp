@@ -13,6 +13,7 @@
 #include "protocols/ws/handler/PeerPolicy.hpp"
 #include "protocols/ws/handler/Peers.hpp"
 #include "protocols/ws/handler/fs/Changes.hpp"
+#include "protocols/ws/handler/fs/Local.hpp"
 #include "protocols/ws/handler/fs/Storage.hpp"
 #include "protocols/ws/handler/rbac/Permissions.hpp"
 #include "protocols/ws/handler/Settings.hpp"
@@ -394,6 +395,10 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.entry.rename", &handler::fs::Storage::rename);
     r->registerPayload("fs.entry.copy", &handler::fs::Storage::copy);
     r->registerPayload("fs.entry.duplicate.check", &handler::fs::Storage::checkDuplicate);
+    r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
+    r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
+    r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
+    r->registerPayload("fs.free", &handler::fs::Local::free);
     r->registerPayload("fs.changes.list", &handler::fs::Changes::list);
     r->registerPayload("fs.changes.subscribe", &handler::fs::Changes::subscribe);
     r->registerPayload("fs.changes.unsubscribe", &handler::fs::Changes::unsubscribe);
