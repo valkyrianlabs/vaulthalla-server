@@ -846,6 +846,49 @@ TEST_F(MirrorFollowDbTest, AFileOpenHereMakesTheWholeGroupWait) {
     EXPECT_EQ(entryId(s.mirrorId, "/a"), 0u) << "finished once it closed";
 }
 
+// A file that is only being read through this server's mount (a read stream, fuse/WorkingCopies.hpp) keeps the
+// version it opened when new content arrives, so that applies at once. A change that takes the entry away waits for
+// the reader as it waits for a writer: without the entry the reader's next read fails.
+TEST_F(MirrorFollowDbTest, AFileOnlyBeingReadHereTakesNewContentAndHoldsBackItsRemoval) {
+    auto s = begin([&](const EnginePtr& e) {
+        write(e, "/a", "1");
+        write(e, "/b", "1");
+    });
+    step(s, [&](const EnginePtr& e) { write(e, "/b", "new content under a reader"); });
+    step(s, [&](const EnginePtr& e) { trash(e, "/a"); });
+    retireAndMirror(s);
+    Replay replay(s.rec);
+    copyOnly(replay, s);
+
+    bool reading = true;   // every file of the vault is being read, none is open for writing
+    int asked = 0;
+    const ap::Options opts{.isOpen = [](uint64_t) { return false; },
+                           .isRead = [&](uint64_t) {
+                               ++asked;
+                               return reading;
+                           }};
+    const auto settle = [&] {
+        mf::StepResult r{};
+        for (int i = 0; i < 1000; ++i) {
+            r = follow(replay, s.mirrorId, opts);
+            if (r.step != mf::Step::Progress) break;
+        }
+        return r;
+    };
+    const auto waiting = settle();
+    EXPECT_EQ(waiting.step, mf::Step::Waiting) << mf::toString(waiting.step) << " " << waiting.detail;
+    expectAt(s, s.rec.stepEnds[s.rec.stepEnds.size() - 2]);   // the new content of /b is in
+    EXPECT_NE(entryId(s.mirrorId, "/a"), 0u) << "the removal waits for the reader";
+    EXPECT_GT(asked, 0);
+    EXPECT_EQ(mirrorRow(s).state, "live");
+
+    reading = false;   // closed
+    const auto done = settle();
+    EXPECT_EQ(done.step, mf::Step::Idle) << mf::toString(done.step) << " " << done.detail;
+    expectAt(s, s.rec.stepEnds.back());
+    EXPECT_EQ(entryId(s.mirrorId, "/a"), 0u);
+}
+
 TEST_F(MirrorFollowDbTest, AKeyVersionThisServerDoesNotHoldStopsTheVault) {
     auto s = begin([&](const EnginePtr& e) { write(e, "/a", "1"); });
     retireAndMirror(s);

@@ -58,7 +58,12 @@ The daemon mounts every vault you can reach under:
 
 It is a FUSE 3 filesystem (`fuse.vaulthalla-fuse`) mounted with `allow_other` and `auto_unmount`, served by the daemon itself. A process reading or writing it is identified by its Linux uid, mapped to a Vaulthalla user, and checked against the same roles and permissions as the console and the CLI: a user sees only the vaults and paths their roles allow.
 
-Bytes stay encrypted at rest. The mount is the decrypting view: opening a file decrypts it into a private working copy (`0600`, inside the service's state directory) shared by all handles on that file, and closing, `fsync` or the last release seals it back with a fresh IV. A copy that fails to seal is kept aside rather than lost.
+Bytes stay encrypted at rest. The mount is the decrypting view:
+
+- **Opening a file to read it** copies nothing. The encrypted file is read in place, each 64 KiB chunk authenticated before a byte of it is returned, so the first byte of a large file comes at once and a seek anywhere costs one read. A reader keeps the version it opened if the file is replaced meanwhile.
+- **Opening a file to write it** decrypts it into a private working copy (`0600`, inside the service's state directory, itself encrypted under a key held only in memory) shared by all handles on that file, readers included, and closing, `fsync` or the last release seals it back with a fresh IV. A copy that fails to seal is kept aside rather than lost.
+
+[Serve A Media Library From A Vault](/vaults/media-library) has the details for programs that read large files, such as a media server.
 
 ### Check The Mount
 

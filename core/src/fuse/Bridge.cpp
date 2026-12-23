@@ -106,7 +106,7 @@ void recordCloseHandle() noexcept {
     if (const auto& stats = runtime::Deps::get().fuseStats) stats->record_close_handle();
 }
 
-WorkingCopies::Handle workingHandle(const FileHandle& fh) { return {fh.copy, fh.flags}; }
+WorkingCopies::Handle workingHandle(const FileHandle& fh) { return {fh.copy, fh.flags, fh.stream}; }
 
 int errnoFrom(const std::exception& e) {
     // A seal refused by the mirror gate (a copy of another server's vault): read-only, not an I/O error.
@@ -484,7 +484,7 @@ void create(const fuse_req_t req, const fuse_ino_t parent, const char* name, con
         return;
     }
 
-    auto* fh = new FileHandle{newEntry->backing_path.string(), handle.flags, 0, handle.copy};
+    auto* fh = new FileHandle{newEntry->backing_path.string(), handle.flags, 0, handle.copy, handle.stream};
     fi->fh = reinterpret_cast<uint64_t>(fh);
 
     fi->direct_io = 1;
@@ -589,9 +589,16 @@ void open(const fuse_req_t req, const fuse_ino_t ino, fuse_file_info* fi) {
         return;
     }
 
-    auto* fh = new FileHandle{resolved.entry->backing_path.string(), handle.flags, 0, handle.copy};
+    auto* fh = new FileHandle{resolved.entry->backing_path.string(), handle.flags, 0, handle.copy, handle.stream};
     fi->fh = reinterpret_cast<uint64_t>(fh);
 
+    // Every handle is direct_io with no kept cache, a read stream too. The kernel's page cache is shared by every
+    // uid and this mount has no default_permissions (#183): cached plaintext would be handed to any later reader of
+    // the inode without the daemon seeing the read, would outlive a revoked grant, a delete and the handle itself,
+    // and would sit in kernel memory that nothing here can wipe (#328).
+    // So each read(2) comes here, is authorized for its caller, and is answered from authenticated chunks. The price
+    // is no kernel read-ahead and no shared mmap; a read costs one round trip, which media players and scanners,
+    // reading in tens of kilobytes at tens of megabits, never notice (measured: docs/vaults/media-library.md).
     fi->direct_io = 1;
     fi->keep_cache = 0;
 
@@ -1073,7 +1080,7 @@ void flush(const fuse_req_t req, const fuse_ino_t ino, fuse_file_info* fi) {
 
     // close(2) waits for flush: encrypt what changed now, so the file is complete on disk (and in the console)
     // when close returns. Flush can come several times per handle; an unchanged copy is not re-sealed.
-    if (const auto* fh = reinterpret_cast<FileHandle*>(fi->fh); fh && fh->copy) {
+    if (const auto* fh = reinterpret_cast<FileHandle*>(fi->fh)) {
         try {
             WorkingCopies::instance().persist(workingHandle(*fh));
         } catch (const std::exception& e) {

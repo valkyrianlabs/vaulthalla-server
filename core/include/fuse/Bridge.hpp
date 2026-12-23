@@ -9,13 +9,16 @@
 
 namespace vh::fuse {
     struct WorkingCopy;
+    struct ReadStream;
 
-    // An open file: the open(2) flags on the inode's working copy (see WorkingCopies), never the backing file.
+    // An open file: the open(2) flags on the inode's working copy, or on a read stream of its sealed bytes (see
+    // WorkingCopies), never the backing file itself.
     struct FileHandle {
         std::filesystem::path path;
         int flags;
         size_t size = 0;
         std::shared_ptr<WorkingCopy> copy;
+        std::shared_ptr<ReadStream> stream;
     };
 
     void getattr(fuse_req_t req, fuse_ino_t ino, fuse_file_info *fi);

@@ -21,6 +21,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/LocalSpace.hpp"
 #include "vault/model/Vault.hpp"
@@ -221,7 +222,47 @@ WorkingCopyHooks runtimeHooks() {
             }
             throw std::runtime_error("its name and the fallback name are both taken");
         },
+        .stream = [](const fs::model::File& file) -> std::unique_ptr<storage::PlaintextReader> {
+            // Only a format that authenticates ranges is read in place. A file older than VHF1 (one AES-256-GCM
+            // message, or plaintext left by an old build) keeps the working copy: vouching for any byte of it takes
+            // the whole file anyway, and the copy's close is what seals legacy plaintext.
+            if (file.size_bytes > 0 && !vault::content::isVhf1(file.encryption_iv)) return nullptr;
+            // A row that says "empty" over bytes that are there (left by an old build, until the vault's first sync
+            // pass repairs the row): the working copy reads what is on the disk, as it always did.
+            if (file.size_bytes == 0) {
+                std::error_code ec;
+                if (const auto onDisk = std::filesystem::file_size(file.backing_path, ec); !ec && onDisk > 0)
+                    return nullptr;
+            }
+            // A mirror's file whose contents have not arrived: as materialize, with the open's errno.
+            if (file.size_bytes > 0)
+                (void)vh::mirror::contents::awaitIfPending(file, vh::mirror::contents::kOpenWait,
+                                                           vh::mirror::contents::Opener::Mount);
+            // A file that isn't on this disk is fetched whole first, as materialize does it (price-gated, verified,
+            // kept as local ciphertext; an archived object is ContentArchived). Strict: should the fetch bring a
+            // generation in the old format, nothing of it is released before the whole message is verified.
+            return engineFor(file)->openPlaintextReader(
+                std::make_shared<fs::model::File>(file),
+                {.integrity = storage::IntegrityPolicy::Strict, .remote = storage::RemoteFetchPolicy::Hydrate});
+        },
     };
+}
+
+// Whether a failed open of a stream is one a writer replacing the file at that moment can cause: the bytes then fail
+// the entry's check, or a download finds the row moved on. An archived object, a refused download and a mirror's
+// contents still on their way are none of that, and are answered at once.
+bool replacementMayExplain(const std::exception& failure) {
+    if (dynamic_cast<const storage::IntegrityError*>(&failure)) return true;
+    if (dynamic_cast<const storage::ContentArchived*>(&failure)) return false;
+    if (dynamic_cast<const storage::FetchRefused*>(&failure)) return false;
+    return dynamic_cast<const storage::ContentUnavailable*>(&failure) != nullptr;
+}
+
+// The working copy a handle reads and writes: its own, or the one its stream joined.
+std::shared_ptr<WorkingCopy> copyOf(const WorkingCopies::Handle& handle) {
+    if (handle.copy) return handle.copy;
+    if (handle.stream && handle.stream->joined.load(std::memory_order_acquire)) return handle.stream->copy;
+    return nullptr;
 }
 
 }
@@ -281,12 +322,132 @@ void WorkingCopies::materialize(WorkingCopy& copy) const {
     copy.ready = true;
 }
 
+std::shared_ptr<ReadStream> WorkingCopies::openStream(const uint64_t ino, const std::shared_ptr<fs::model::File>& file,
+                                                      std::shared_ptr<WorkingCopy>& joined) {
+    const auto stream = std::make_shared<ReadStream>();
+    stream->ino = ino;
+    // The entry as it is now. A seal updates the live entry in place, under the registry mutex (seal): a copy taken
+    // under it is never half of one.
+    std::shared_ptr<fs::model::File> entry;
+    {
+        std::scoped_lock lock(mutex_);
+        // A working copy the streams have joined (open for writing, or unsaved): this handle shares it too.
+        if (const auto it = copies_.find(ino); it != copies_.end() && it->second->live) {
+            joined = it->second;
+            ++joined->refs;
+            return nullptr;
+        }
+        entry = std::make_shared<fs::model::File>(*file);
+        // Registered before the reader opens: a copy that becomes ready meanwhile takes this stream along.
+        streams_[ino].push_back(stream);
+    }
+    stream->fileId = entry->id;
+    stream->path = entry->fuse_path;
+
+    const auto asked = storage::generationOf(*entry).sourceId();
+    std::unique_ptr<storage::PlaintextReader> reader;
+    try {
+        try {
+            reader = hooks_.stream(*entry);
+        } catch (const std::exception& failure) {
+            // A writer may have replaced the file while it was being opened: each records the row, renames or unlinks
+            // the bytes, then updates the entry, so for a moment the entry is behind the bytes. If it names another
+            // version now, or does within kReplacedWait, that version is opened instead, once; otherwise the failure
+            // stands (damage, or whatever else it says).
+            // No lock is taken to find out. The file's content lock is held for the whole of an overwrite, and an
+            // HTTP upload's overwrite reads its staged bytes back through this mount: a FUSE worker waiting for that
+            // lock could be the worker the upload needs, and neither would ever finish.
+            const auto wait = replacementMayExplain(failure) ? std::chrono::milliseconds(kReplacedWait)
+                                                             : std::chrono::milliseconds::zero();
+            const auto now = replacedSince(ino, asked, wait);
+            if (!now) throw;
+            reader = hooks_.stream(*now);
+        }
+    } catch (...) {
+        dropStream(stream, joined);
+        if (joined) {
+            Handle taken{std::move(joined), O_RDONLY, nullptr};
+            joined.reset();
+            try {
+                release(taken);
+            } catch (const std::exception& e) {
+                log::Registry::fuse()->warn("[WorkingCopies] Inode {}: {}", ino, e.what());
+            }
+        }
+        throw;
+    }
+    if (!reader) {
+        dropStream(stream, joined);
+        return nullptr;
+    }
+    {
+        // From here on only a working copy of this version takes the stream along (adoptStreams). One that took it
+        // while it was being opened keeps it: it has served nothing yet.
+        std::scoped_lock lock(mutex_);
+        if (!stream->joined.load(std::memory_order_acquire)) stream->generation = reader->generation().sourceId();
+    }
+    std::scoped_lock lock(stream->mutex);
+    stream->reader = std::move(reader);
+    return stream;
+}
+
+std::shared_ptr<fs::model::File> WorkingCopies::replacedSince(const uint64_t ino, const std::string& asked,
+                                                              const std::chrono::milliseconds wait) const {
+    if (!hooks_.current) return nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    for (;;) {
+        const auto live = hooks_.current(ino);
+        if (!live) return nullptr;
+        {
+            std::scoped_lock lock(mutex_);  // against a seal's update of the entry, as in openStream
+            if (storage::generationOf(*live).sourceId() != asked) return std::make_shared<fs::model::File>(*live);
+        }
+        if (std::chrono::steady_clock::now() >= deadline) return nullptr;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
+void WorkingCopies::dropStream(const std::shared_ptr<ReadStream>& stream, std::shared_ptr<WorkingCopy>& joined) {
+    std::scoped_lock lock(mutex_);
+    if (stream->joined.load(std::memory_order_acquire)) {
+        joined = stream->copy;  // the reference adoptStreams took for it is the caller's now
+        return;
+    }
+    const auto it = streams_.find(stream->ino);
+    if (it == streams_.end()) return;
+    std::erase(it->second, stream);
+    if (it->second.empty()) streams_.erase(it);
+}
+
+void WorkingCopies::adoptStreams(const std::shared_ptr<WorkingCopy>& copy) {
+    std::scoped_lock lock(mutex_);
+    copy->live = true;
+    const auto it = streams_.find(copy->ino);
+    if (it == streams_.end()) return;
+    std::erase_if(it->second, [&](const std::shared_ptr<ReadStream>& stream) {
+        // A stream that reads another version than the copy was made from (the file was replaced after it opened)
+        // stays on that version, to its end. One still being opened has served nothing and reads the copy.
+        if (!stream->generation.empty() && stream->generation != copy->source) return false;
+        stream->copy = copy;
+        ++copy->refs;
+        stream->joined.store(true, std::memory_order_release);
+        return true;
+    });
+    if (it->second.empty()) streams_.erase(it);
+}
+
 WorkingCopies::Handle WorkingCopies::open(const uint64_t ino, const std::shared_ptr<fs::model::File>& file,
                                           const int flags, const std::optional<int32_t> userId) {
     if (!file) throw std::system_error(ENOENT, std::generic_category(), "open working copy");
+    const int access = flags & O_ACCMODE;
 
+    // Reading only (O_TRUNC changes nothing on a read-only open, see below): the sealed bytes in place, unless the
+    // inode has a working copy or the file can't be served that way.
     std::shared_ptr<WorkingCopy> copy;
-    {
+    if (access == O_RDONLY && hooks_.stream)
+        if (auto stream = openStream(ino, file, copy)) return {nullptr, access, std::move(stream)};
+
+    if (!copy) {
         std::scoped_lock lock(mutex_);
         auto& slot = copies_[ino];
         if (!slot) {
@@ -300,9 +461,9 @@ WorkingCopies::Handle WorkingCopies::open(const uint64_t ino, const std::shared_
 
     try {
         std::scoped_lock lock(copy->mutex);
-        const int access = flags & O_ACCMODE;
         const bool truncating = (flags & O_TRUNC) && access != O_RDONLY;
         if (!copy->ready) {
+            copy->source = storage::generationOf(*copy->opened).sourceId();
             copy->file = std::make_unique<crypto::ScratchFile>(scratchPathFor(root_, ino));
             if (truncating) {
                 // The content is about to be discarded: don't decrypt (or, for a remote-only file, download) it.
@@ -321,7 +482,10 @@ WorkingCopies::Handle WorkingCopies::open(const uint64_t ino, const std::shared_
         }
         if (userId && (access != O_RDONLY || truncating)) copy->lastWriter = userId;
 
-        return {copy, access | (flags & O_APPEND)};
+        // The copy is what the inode's handles read from now on: the read streams of its version join it here, all
+        // at once.
+        adoptStreams(copy);
+        return {copy, access | (flags & O_APPEND), nullptr};
     } catch (...) {
         std::scoped_lock lock(mutex_);
         if (--copy->refs == 0 && !copy->unsaved) {
@@ -335,8 +499,29 @@ ssize_t WorkingCopies::read(const Handle& handle, char* buf, const size_t size, 
     if (handle.flags < 0 || (handle.flags & O_ACCMODE) == O_WRONLY)
         throw std::system_error(EBADF, std::generic_category(), "read working copy");
     if (off < 0) throw std::system_error(EINVAL, std::generic_category(), "read working copy");
-    const auto n = handle.copy->file->read(static_cast<uint64_t>(off), {reinterpret_cast<uint8_t*>(buf), size});
-    return static_cast<ssize_t>(n);
+    const std::span<uint8_t> out{reinterpret_cast<uint8_t*>(buf), size};
+    auto* copy = handle.copy.get();
+    if (const auto& stream = handle.stream) {
+        std::unique_lock lock(stream->mutex);
+        if (!stream->joined.load(std::memory_order_acquire)) {
+            if (!stream->reader) throw std::system_error(EBADF, std::generic_category(), "read stream");
+            try {
+                return static_cast<ssize_t>(stream->reader->read(static_cast<uint64_t>(off), out));
+            } catch (const std::exception& e) {
+                // The caller gets the errno (EIO for bytes that fail authentication) and nothing of the read. Said
+                // once per open file: a player retries the read many times.
+                if (!stream->failed.exchange(true))
+                    log::Registry::fuse()->error("[WorkingCopies] A read of {} at offset {} failed and returned nothing: {}",
+                                                 log::file(stream->fileId, stream->path), off, e.what());
+                throw;
+            }
+        }
+        // A working copy took over: the sealed bytes, and the key they were opened with, are not needed any more.
+        stream->reader.reset();
+        copy = stream->copy.get();
+    }
+    if (!copy) throw std::system_error(EBADF, std::generic_category(), "read working copy");
+    return static_cast<ssize_t>(copy->file->read(static_cast<uint64_t>(off), out));
 }
 
 ssize_t WorkingCopies::write(const Handle& handle, const char* buf, const size_t size, const off_t off,
@@ -344,6 +529,7 @@ ssize_t WorkingCopies::write(const Handle& handle, const char* buf, const size_t
     if (handle.flags < 0 || (handle.flags & O_ACCMODE) == O_RDONLY)
         throw std::system_error(EBADF, std::generic_category(), "write working copy");
     if (off < 0) throw std::system_error(EINVAL, std::generic_category(), "write working copy");
+    if (!handle.copy) throw std::system_error(EBADF, std::generic_category(), "write working copy");
     std::scoped_lock lock(handle.copy->mutex);
     auto& file = *handle.copy->file;
     // O_APPEND writes at the end whatever the offset, as pwrite(2) on an O_APPEND descriptor does on Linux.
@@ -356,6 +542,7 @@ ssize_t WorkingCopies::write(const Handle& handle, const char* buf, const size_t
 
 void WorkingCopies::truncate(const Handle& handle, const off_t size, const std::optional<int32_t> userId) const {
     if (size < 0) throw std::system_error(EINVAL, std::generic_category(), "truncate working copy");
+    if (!handle.copy) throw std::system_error(EBADF, std::generic_category(), "truncate working copy");
     std::scoped_lock lock(handle.copy->mutex);
     handle.copy->file->truncate(static_cast<uint64_t>(size));
     handle.copy->dirty = true;
@@ -463,13 +650,18 @@ void WorkingCopies::seal(WorkingCopy& copy) const {
         std::filesystem::rename(sealed, entry->backing_path);
         fs::ops::fsyncDirectory(entry->backing_path.parent_path());
 
-        entry->encryption_iv = staged->encryption_iv;
-        entry->encrypted_with_key_version = staged->encrypted_with_key_version;
-        entry->size_bytes = staged->size_bytes;
-        entry->content_hash = staged->content_hash;
-        entry->mime_type = staged->mime_type;
-        entry->last_modified_by = staged->last_modified_by;
-        entry->updated_at = staged->updated_at;
+        {
+            // A read stream being opened copies the entry under the registry mutex (openStream): it never sees half
+            // of this.
+            std::scoped_lock registry(mutex_);
+            entry->encryption_iv = staged->encryption_iv;
+            entry->encrypted_with_key_version = staged->encrypted_with_key_version;
+            entry->size_bytes = staged->size_bytes;
+            entry->content_hash = staged->content_hash;
+            entry->mime_type = staged->mime_type;
+            entry->last_modified_by = staged->last_modified_by;
+            entry->updated_at = staged->updated_at;
+        }
         hooks_.saved(entry);
         markSaved(copy);
         if (pending) pending->content(*entry);
@@ -514,15 +706,24 @@ void WorkingCopies::keepUnsaved(WorkingCopy& copy) const {
 }
 
 void WorkingCopies::persist(const Handle& handle) const {
-    std::scoped_lock lock(handle.copy->mutex);
-    seal(*handle.copy);
+    const auto copy = copyOf(handle);
+    if (!copy) return;  // a read stream: nothing of it is ever written back
+    std::scoped_lock lock(copy->mutex);
+    seal(*copy);
 }
 
 void WorkingCopies::release(Handle& handle) {
-    if (!handle.copy) return;
     handle.flags = -1;
 
-    const auto copy = std::move(handle.copy);
+    auto copy = std::move(handle.copy);
+    handle.copy.reset();
+    if (const auto stream = std::move(handle.stream)) {
+        handle.stream.reset();
+        dropStream(stream, copy);  // joined a working copy: its reference there goes like any handle's, below
+        std::scoped_lock lock(stream->mutex);
+        stream->reader.reset();
+    }
+    if (!copy) return;
     bool last = false;
     {
         std::scoped_lock lock(mutex_);
@@ -649,6 +850,18 @@ std::size_t WorkingCopies::shutdown() {
 bool WorkingCopies::isOpen(const uint64_t ino) const {
     std::scoped_lock lock(mutex_);
     return copies_.contains(ino);
+}
+
+bool WorkingCopies::isStreaming(const uint64_t ino) const {
+    std::scoped_lock lock(mutex_);
+    return streams_.contains(ino);
+}
+
+std::size_t WorkingCopies::streamCount() const {
+    std::scoped_lock lock(mutex_);
+    std::size_t n = 0;
+    for (const auto& [_, streams] : streams_) n += streams.size();
+    return n;
 }
 
 std::optional<uintmax_t> WorkingCopies::openSize(const uint64_t ino) const {

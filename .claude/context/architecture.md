@@ -1763,7 +1763,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   again; a read-back where the ETag is no checksum), then takes the lease of remote id 0 and
   `Filesystem::contentWriteMutex`, asks everything again and unlinks. Never delete a backing file of a live row elsewhere.
   `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
-  `noteUse` in `openPlaintextReader` and the working copies). Settings: `local_pin`, the nearest at or above a path
+  `noteUse` in `openPlaintextReader` and the working copies). "Open" there is a working copy or a read stream
+  (`WorkingCopies::isOpen || isStreaming`). Settings: `local_pin`, the nearest at or above a path
   (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
   (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`, `fs.local.*`), `ops::vaults::update` `local_limit`. Downloading and freeing
   are runs of `ops::fs::local::Jobs` (`FsLocalJobs.hpp`, the runtime service `LocalSpaceJobs`), one per vault: `vh` waits for
@@ -2094,8 +2095,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   generation id and key version in `files`, and
   `files.size_bytes` is the *plaintext* size. Derived preview artifacts are encrypted too (`VHDERIV1`, see
   "Byte-serving spine"); the legacy plaintext `<cacheRoot>/thumbnails` and `<cacheRoot>/files` trees are deleted by
-  `preview::cache::Store::sweep` at startup. The HTTP lanes never write plaintext. FUSE `open` decrypts into a
-  per-inode working copy
+  `preview::cache::Store::sweep` at startup. The HTTP lanes never write plaintext. A FUSE `open` for writing (and
+  `create`, a size change, or any open of a file that isn't VHF1) decrypts into a per-inode working copy
   (`fuse/WorkingCopies`, a `crypto::ScratchFile` under `<backing>/.fuse-working`, shared by every handle on the
   inode); reads and writes go to it; `flush` (so `close(2)` returns with the change on disk), `fsync` and the last
   `release` seal it back (new IV, fsynced temp + rename). `setattr` size works on the copy. A copy whose last seal
@@ -2106,6 +2107,61 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   mount (`clearStale`, logging how many unsaved changes a crash lost); the pre-#328 `.fuse-plaintext/unsaved/`
   plaintext is kept for the operator with a warning, the rest of that directory is deleted. A same-vault rename only
   moves the bytes (no re-encryption).
+- **A read-only FUSE open is a read stream, not a working copy** (`fuse::ReadStream` in `fuse/WorkingCopies.hpp`,
+  hook `WorkingCopyHooks::stream`): `Engine::openPlaintextReader` (`Strict`, `Hydrate`) on the entry as opened, so a
+  `Vhf1FileReader` holding the backing file open: positioned reads, whole 64 KiB chunks authenticated before a byte
+  leaves, nothing written, one header read to open whatever the size. Rules, each pinned by
+  `test_fuse_working_copies.cpp` (`ReadStreamsTest`, runs in CI) and `test_fuse_read_streams.cpp` (the daemon's hooks
+  on real VHF1, DB-backed):
+  - *Only VHF1 (and empty files) stream.* A GCM0 or legacy-plaintext file gets a working copy as before (the hook
+    returns null): vouching for a byte of one takes the whole message, and the copy's close is what seals plaintext.
+  - *A working copy wins, for every handle of its version at once.* `open` checks the registry under its mutex: a copy
+    that is `live` (ready; open for writing or unsaved) is joined; otherwise the stream is registered *before* its
+    reader opens. When a copy becomes ready (`adoptStreams`, at the end of every successful copy open, copy mutex
+    held, registry mutex inside it: the only nesting, never the other way round) every registered stream of the
+    version the copy was made from (`WorkingCopy::source` == `ReadStream::generation`, both `Generation::sourceId`),
+    and every stream still being opened (it has served nothing), gets a reference on it and reads it from then on;
+    its reader is dropped at its next read. So a reader sees a mount writer's bytes as on any filesystem, and never
+    by timing of its reads. A reader that opens while a writer's open is still decrypting streams (it is not made to
+    wait) and joins with the rest. A stream of an *older* version (the file was replaced after it opened, which
+    streams allow) is left on it: the copy holds another file, and joining would splice the two.
+  - *Otherwise a stream reads the version it opened, to its end.* Every content writer outside the mount renames
+    new bytes over the backing file or unlinks it, so the open fd keeps the old inode (and the reader its key
+    snapshot, as an HTTP download in flight does). `getattr` knows only the entry: after a replacement `stat` and
+    `SEEK_END` give the new version's size while the old reader still ends at its own (reads are `direct_io`, the
+    kernel does not clamp them to the size).
+  - *`WorkingCopies::isOpen` does not count streams.* It means "a later seal may write over you": conditional
+    uploads (`If-Match`, `expected_source_id`), restores (`adoptIndexOnly`), new content from the manifest and mirror
+    appliers and key rotation (`catalog.busy`) go ahead under a stream. `isStreaming` is asked where the bytes or the
+    entry would be taken from under a reader: `vault::local_space` (a streamed file stays, `open`: unlinking bytes
+    held open frees nothing and the next read would be a download) and the *removals* of the manifest and mirror
+    appliers (trash, delete: deferred as for an open file, `ApplyOptions::isRead` / `apply::Options::isRead`), since
+    a read resolves the entry first and would fail without it. A local delete never asked and does not.
+  - *An open that fails looks whether the file was replaced, without a lock.* Writers record the row, rename or
+    unlink the bytes, then update the cached entry (after a directory fsync), all under
+    `Filesystem::contentWriteMutex`; an open in between fails the header check (`IntegrityError`), and a hydrate
+    overtaken by a writer ends with `ContentUnavailable`. `openStream` then polls `hooks.current` for an entry that
+    names another version than the one it asked for (`replacedSince`, at most `kReplacedWait` = 200 ms for those two
+    failures, one look for any other) and opens that one, once; else the failure stands (damage: EIO). It must
+    never wait for the content lock: an HTTP upload's overwrite holds it while it reads its staged `.part` back
+    through this mount, so a FUSE worker blocked on it could be the worker that read needs (two workers on four
+    cores), and neither would finish.
+  - *The entry is copied under the registry mutex* (`openStream`, `replacedSince`), and `seal` updates the live
+    entry's fields under it: a stream open is no longer serialized with a seal by the copy mutex, as every open was.
+  - *A row that says empty over stored bytes is not streamed* (the hook returns null when `size_bytes` is 0 and the
+    backing file is not): the working copy reads the disk, as it did, until `repairAtRest` has fixed the row.
+  - *Not on this disk:* fetched whole first (`CloudEngine::hydrate`: price-gated, verified, kept), as the working
+    copy's materialize did; `ContentArchived` is ENODATA and nothing is restored. A mirror's file whose contents have
+    not arrived waits as `Opener::Mount` (ENOLINK | ETIMEDOUT | ENODATA).
+  - *Handles stay `direct_io`, `keep_cache` 0.* The page cache is shared by every uid and the mount has no
+    `default_permissions`: cached plaintext would be served without the daemon (no per-read authorization, #183),
+    would outlive a revoked grant, a delete and the handle, and can't be wiped (#328). No kernel read-ahead and no
+    shared mmap (ENODEV; a private mapping works and is the one thing that does put pages of a file in the page
+    cache, as it did before streams); a read is one round trip (measured for #628: 2 to 5 ms for a seek + 1 MiB on a quiet machine, 270 to 570 MiB/s sequential).
+  - *`read` still resolves per call*, as for every handle: a delete (or a rename over the file through the mount)
+    ends a stream at its next read (EINVAL: the inode no longer resolves; hence the deferred removals above), a
+    revoked role with ENOENT until it is back. A failed read of the sealed bytes is EIO with nothing returned, logged once per stream (the reader's
+    failure is sticky, and so is the open of that generation through `crypto::IntegrityRegistry`).
 - **Plaintext in use is never on disk (#328).** FUSE working copies, private HTTP upload staging
   (`<backing>/.upload-staging`) and `vh fs put` staging (`.cli-staging`) are `crypto::ScratchFile`s: 64 KiB blocks,
   each `nonce(24, fresh per write) ‖ XChaCha20-Poly1305 ciphertext ‖ tag(16)` at `i * (64 KiB + 40)`, AAD = a random
@@ -2208,7 +2264,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   index row or its own header (opaque_v1), else from its metadata. The rotation finishes (old key
   dropped) only when no file failed, no sidecar is unresolved and re-querying `getFilesOlderThanKeyVersion` (rows
   with an IV only: empty/legacy-plaintext files are excluded) is empty; otherwise both keys stay loaded and the next
-  pass retries. Files open in FUSE are deferred. `fs::ops::replaceFileAtomic`/`writeFileAtomic` (temp + fsync +
+  pass retries. Files with a FUSE working copy are deferred (a read stream is not one: it keeps the bytes and
+  the key it opened with). `fs::ops::replaceFileAtomic`/`writeFileAtomic` (temp + fsync +
   rename + dir fsync) back `Filesystem::createFile`'s overwrite branch. A copy (ws `fs.entry.copy`) copies the sealed
   bytes with their IV under the same content lock (see "Delete keeps folders; copy is deep" below).
 - No writeback cache (`FUSE_CAP_WRITEBACK_CACHE` off): with it the kernel owns `i_size` and ignores getattr sizes,

@@ -302,12 +302,26 @@ TEST_F(LocalSpaceTest, NeverAnUploadThatIsNotFinished) {
     EXPECT_EQ(freeOne(f, "/a.txt"), "");
 }
 
-TEST_F(LocalSpaceTest, NeverAnOpenFile) {
+// A reader through the mount is a stream over the sealed bytes (no working copy): unlinking them would free nothing
+// until it closes, and its next open would be a download.
+TEST_F(LocalSpaceTest, NeverAFileThatIsBeingRead) {
     const auto f = two();
     const auto file = row(f, "/a.txt");
     ASSERT_TRUE(file->inode);
     auto& copies = fuse::WorkingCopies::instance();
     auto handle = copies.open(*file->inode, file, O_RDONLY);
+    ASSERT_TRUE(copies.isStreaming(*file->inode));
+    ASSERT_FALSE(copies.isOpen(*file->inode)) << "a reader has no working copy";
+    keptOnlyBy(f, "/a.txt", "open", [&] { copies.release(handle); });
+}
+
+TEST_F(LocalSpaceTest, NeverAFileOpenForWriting) {
+    const auto f = two();
+    const auto file = row(f, "/a.txt");
+    ASSERT_TRUE(file->inode);
+    auto& copies = fuse::WorkingCopies::instance();
+    auto handle = copies.open(*file->inode, file, O_RDWR);
+    ASSERT_TRUE(copies.isOpen(*file->inode));
     keptOnlyBy(f, "/a.txt", "open", [&] { copies.release(handle); });
 }
 

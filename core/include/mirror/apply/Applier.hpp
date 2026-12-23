@@ -103,6 +103,9 @@ struct Result {
 struct Options {
     // Whether a file is open on this server's mount (default: fuse::WorkingCopies).
     std::function<bool(uint64_t inode)> isOpen{};
+    // Whether a file is only being read through this server's mount (default: fuse::WorkingCopies::isStreaming;
+    // never, where isOpen is given and this is not). A change that takes the entry away waits for that too.
+    std::function<bool(uint64_t inode)> isRead{};
 };
 
 // The next page of the first copy (its items must start right after the copy's cursor).

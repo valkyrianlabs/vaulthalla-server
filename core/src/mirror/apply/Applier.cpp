@@ -1101,14 +1101,19 @@ std::vector<vh::recovery::local::versions::Pending> keepVersions(const Run& r,
     return kept;
 }
 
-bool openNow(const Options& options, const ta::Target& target, const Before& b) {
+// `removes`: the change takes the entry away. New content leaves a reader of the mount on the version it opened (a
+// read stream, fuse/WorkingCopies.hpp), so only a working copy holds a replacement back; without the entry its next
+// read fails, so a removal waits for readers too.
+bool openNow(const Options& options, const ta::Target& target, const Before& b, const bool removes) {
     if (!b.located || b.located->trashed || b.located->kind != ta::Located::Kind::File) return false;
     std::optional<uint64_t> inode = b.located->inode;
     if (!inode && target.cache)
         if (const auto cached = target.cache->getEntryById(b.located->id); cached && cached->inode) inode = cached->inode;
     if (!inode) return false;
-    if (options.isOpen) return options.isOpen(*inode);
-    return vh::fuse::WorkingCopies::instance().isOpen(*inode);
+    if (options.isOpen ? options.isOpen(*inode) : vh::fuse::WorkingCopies::instance().isOpen(*inode)) return true;
+    if (!removes) return false;
+    if (options.isRead) return options.isRead(*inode);
+    return !options.isOpen && vh::fuse::WorkingCopies::instance().isStreaming(*inode);
 }
 
 Result run(const uint32_t vaultId, const TreePage* page, const LogGroup* group, const Options& options,
@@ -1150,9 +1155,10 @@ Result run(const uint32_t vaultId, const TreePage* page, const LogGroup* group, 
         Before b;
         b.located = ta::locate(vaultId, c.uid);
         if (b.located && !b.located->trashed) b.entry = db::query::fs::Entry::getFSEntryById(b.located->id);
-        const bool replaces = c.outcome != Outcome::Live ||
+        const bool removes = c.outcome != Outcome::Live;
+        const bool replaces = removes ||
                               (c.type == "file" && b.located && b.located->generation != text(c.state, "generation").value_or(""));
-        if (replaces && openNow(options, r.target, b))
+        if (replaces && openNow(options, r.target, b, removes))
             return {.status = Status::Deferred, .reason = "mirror_file_open",
                     .detail = {{"uid", c.uid}, {"path", b.located->path}}};
         r.before.emplace(c.uid, std::move(b));
