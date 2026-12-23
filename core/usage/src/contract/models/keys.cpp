@@ -69,6 +69,16 @@ std::vector<WsModel> vaultKeyModels() {
         "§4.5).",
         {uinteger("epoch").min(1), str("root_sha256").desc("64 lowercase hex digits: SHA-256 of the root object.")}));
 
+    out.push_back(model("VaultKeyBucketCheckpoint",
+        "The manifest v2 chain position of one of the vault's buckets, and which bucket that is: an entry of a recovery "
+        "kit's bucket_checkpoints (spec 03 §5.3), which takes every member but remote.",
+        {str("remote").desc("The bucket's name in the vault (vault.remote.list)."),
+         str("bucket").desc("The bucket's name at its provider."),
+         str("endpoint").desc("The host of the S3 endpoint it is reached at (lower case, a port only when it isn't the "
+                              "scheme's own): two providers may each have a bucket of that name."),
+         uinteger("epoch").min(1), str("root_sha256").desc("64 lowercase hex digits: SHA-256 of the root object."),
+         str("at").nullable().desc("When this server recorded it (ISO 8601).")}));
+
     out.push_back(model("VaultRecoveryMaterial",
         "D2 (spec 03 §5.5): whether the vault has recovery material independent of this host. "
         "ops::vault_keys::toJson(RecoveryMaterial) (core/src/ops/VaultKeys.cpp).",
@@ -664,7 +674,11 @@ std::vector<WsModel> vaultKeyModels() {
          objectArray("attestation_public_keys", "VaultKeyAttestationKey").opt()
              .desc("Every attestation signing key this node has had: what a recovery kit pins."),
          object("checkpoint", "VaultKeyCheckpoint").nullable().opt()
-             .desc("The last manifest root this node recorded (opaque_v1 vaults), else null."),
+             .desc("The last manifest root this node recorded in the vault's bucket (opaque_v1 vaults), else null. Null too "
+                   "for a vault with several buckets, each of which has a position of its own: bucket_checkpoints."),
+         objectArray("bucket_checkpoints", "VaultKeyBucketCheckpoint").opt()
+             .desc("The last manifest root this node recorded in each of the vault's buckets, in the order they were added; "
+                   "a bucket without a manifest yet is left out. Absent from servers before several buckets."),
          object("recovery", "VaultRecoveryMaterial").opt().desc("D2: the vault's recovery material.")}));
 
     out.push_back(model("VaultKeyExport",
@@ -812,7 +826,10 @@ std::vector<WsModel> vaultKeyModels() {
              .desc("When that root was published (ISO 8601): later changes are not in it. A bucket that fell behind "
                    "another one of the vault's gives an older state."),
          str("freshness").oneOf({"unverified", "verified", "rollback_accepted"}),
-         str("freshness_report").desc("\"freshness unverified: no checkpoint supplied\" without a kit checkpoint."),
+         str("freshness_report").desc("What the bucket was compared with, for a person: \"freshness unverified: no "
+                                      "checkpoint supplied\" without a kit checkpoint; unverified too when the kit has "
+                                      "checkpoints of the vault's other buckets only, or one that doesn't say which bucket "
+                                      "it is of and can't be found in this bucket's history."),
          strArray("issues").desc("Manifest fallbacks and adjustments (segments from versions or older roots, ...)."),
          object("counts", "",
                 {uinteger("files"), uinteger("folders"), uinteger("symlinks"), uinteger("trashed"),

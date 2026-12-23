@@ -442,8 +442,8 @@ generation, not file uid): the recovery checks content against the manifest itse
 - **The flow** (`recoverFromCopy`): authorize (`requireKeyMaterialAccess` as for a bucket: agents and the console
   refused; the link source super admins only; owner/name like `create`; step-up `vault.recover:opaque:<link|dump>`) →
   `vault_uid_exists` → `choose` (replay check against the link's record, then the generation: `--generation`, default
-  the head; `opaque_copy_empty`, `opaque_generation_not_held`) → the kit's (and a cloud's) checkpoint stripped: it is a
-  position on the bucket chain (`remote_manifest_state`), never the opaque chain → `plan` (a read the loader fell back
+  the head; `opaque_copy_empty`, `opaque_generation_not_held`) → the kit's (and a cloud's) checkpoints stripped: they are
+  positions on the buckets' chains (`remote_manifest_state`), never the opaque chain → `plan` (a read the loader fell back
   from is rethrown: `CopyStore::rethrowIfFailed`; blind or any plan issue is `opaque_manifest_damaged`) →
   `verifyManifest` (epoch = generation, every segment present and as pinned) → `contentFiles`/`missing` before any
   content is downloaded: any file whose object the copy lacks (or holds damaged) refuses with

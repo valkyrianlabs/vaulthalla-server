@@ -423,7 +423,8 @@ protected:
         return o;
     }
 
-    static json kitOf(const Origin& o, const bool pinKeys = true, const bool checkpoint = true) {
+    // `named`: the checkpoint says which bucket it is of, as in a kit made since kits hold one per bucket.
+    static json kitOf(const Origin& o, const bool pinKeys = true, const bool checkpoint = true, const bool named = false) {
         const auto status = keys::status(superUser, o.id).front();
         vl::keykit::KitVault v;
         v.vault_uid = o.uid;
@@ -435,6 +436,9 @@ protected:
         if (checkpoint && status.checkpoint)
             v.checkpoint = vl::keykit::KitCheckpoint{status.checkpoint->epoch, status.checkpoint->root_sha256,
                                                            std::nullopt};
+        if (named)
+            for (const auto& b : status.bucket_checkpoints)
+                v.bucket_checkpoints.push_back({b.bucket, b.endpoint, {b.epoch, b.root_sha256, b.at}});
         return vl::keykit::toJson(vl::keykit::Kit{vl::keykit::RecoverySeed::parse(o.seed), {v}});
     }
 
@@ -937,6 +941,32 @@ TEST_F(VaultRecoverDb, ARollbackIsRefusedAgainstTheKitsCheckpointUnlessAccepted)
     r = recover(o, &noCheckpoint, nullptr, req);
     EXPECT_EQ(r.report.at("freshness"), "unverified");
     EXPECT_EQ(r.report.at("freshness_report"), std::string(mf::kFreshnessUnverified));
+}
+
+// A bucket that keeps no earlier roots can't show that the checkpoint is in its history. Then only the checkpoint's name
+// tells whether the epochs compare.
+TEST_F(VaultRecoverDb, AcrossAGapOnlyACheckpointOfThisBucketVerifies) {
+    auto o = origin(Versioning::Unversioned);
+    write(o, "/a.txt", bytes("one"));
+    pass(o.engine);
+    enroll(o);
+    pass(o.engine);
+    const auto kit = kitOf(o);
+    const auto named = kitOf(o, true, true, true);
+    for (const auto* path : {"/b.txt", "/c.txt", "/d.txt"}) {
+        write(o, path, bytes("later"));
+        pass(o.engine);
+    }
+    becomeAnotherNode(o.id);
+    ops::vault_recover::Request req;
+    req.dry_run = true;
+    auto r = recover(o, &kit, nullptr, req);
+    EXPECT_EQ(r.report.at("freshness"), "unverified");
+    EXPECT_NE(r.report.at("freshness_report").get<std::string>().find("doesn't say which bucket"), std::string::npos)
+        << r.report.at("freshness_report");
+    r = recover(o, &named, nullptr, req);
+    EXPECT_EQ(r.report.at("freshness"), "verified") << r.report.at("freshness_report");
+    EXPECT_NE(r.report.at("issues").dump().find("gap"), std::string::npos) << r.report.at("issues");
 }
 
 TEST_F(VaultRecoverDb, AWrongSeedOrAnotherVaultsKitIsRefused) {

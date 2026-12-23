@@ -5,6 +5,8 @@
 
 #include "../helpers/vault_buckets.hpp"
 
+#include <vl/vaultfmt/manifest/Objects.hpp>
+
 namespace vh::test_vault_buckets {
 
 using namespace vh::test_buckets;
@@ -728,49 +730,172 @@ TEST_F(VaultBucketsRecoveryTest, ABucketThatWasBehindGivesItsLastPublishAndArchi
     EXPECT_THROW((void)read(back, "/a.txt"), storage::ContentArchived);
 }
 
-// A kit has room for one chain position, the first bucket's. Against the other bucket it is about nothing: refused, and
-// the refusal says what that can mean and what works.
-TEST_F(VaultBucketsRecoveryTest, AKitsCheckpointIsAboutTheFirstBucketOnly) {
-    const auto f = withTwo({"/a.txt"});
-    const auto status = ops::vault_keys::status(superUser, f.vault).front();
-    const auto epochOf = [&](const char* remote) {
-        return *db::query::sync::Manifest::state(f.engine()->s3Vault()->refOf(f.remote(remote))).epoch;
+// What a recovery from each bucket makes of a kit, nothing written.
+class VaultBucketsKitTest : public VaultBucketsRecoveryTest {
+protected:
+    struct Two {
+        Fixture f;
+        json exported, kit;
+        unsigned int keyA{};
+        uint64_t aws{}, b2{};   // the epochs the buckets are at
     };
-    ASSERT_TRUE(status.checkpoint);
-    ASSERT_EQ(status.checkpoint->epoch, epochOf("aws"));
-    const auto keyA = f.remote("aws").api_key_id;
-    vl::keykit::KitVault entry;
-    entry.vault_uid = *db::query::vault::Vault::getVault(f.vault)->uid;
-    entry.origin_node_id = status.node_id;
-    entry.origin_vault_id = f.vault;
-    for (const auto& k : status.attestation_public_keys)
-        entry.attestation_public_keys.push_back({k.key_id, crypto::util::b64_decode(k.public_key)});
-    const auto b2 = epochOf("b2");
-    entry.checkpoint = vl::keykit::KitCheckpoint{b2, status.checkpoint->root_sha256, std::nullopt};   // the same epoch there
-    const auto seed = vl::keykit::RecoverySeed::generate().text();
-    const auto exported = exportOf(f);
-    const auto kitWith = [&](const std::optional<vl::keykit::KitCheckpoint>& checkpoint) {
-        auto e = entry;
-        e.checkpoint = checkpoint;
-        return vl::keykit::toJson(vl::keykit::Kit{vl::keykit::RecoverySeed::parse(seed), {e}});
-    };
-    const auto same = kitWith(entry.checkpoint);
-    const auto own = kitWith(vl::keykit::KitCheckpoint{status.checkpoint->epoch, status.checkpoint->root_sha256, std::nullopt});
-    const auto without = kitWith(std::nullopt);
-    lose(f.vault);
-    std::string text;
-    try {
-        (void)recover(f.bucketB, f.b, f.keyB, &exported, &same);
-        ADD_FAILURE() << "accepted another bucket's chain position";
-    } catch (const ops::Refused& e) {
-        EXPECT_EQ(e.code, "fork");
-        text = e.what();
+    // A vault with two buckets, its kit and export, and then its server is gone. `more`: with another root published in
+    // each bucket before that.
+    static Two lost(const bool more = false) {
+        Two t{.f = withTwo({"/a.txt"}), .exported = {}, .kit = {}};
+        if (more) {
+            write(t.f, "/later.txt", "later");
+            for (const auto* remote : {"aws", "b2"}) (void)pass(t.f, remote);
+        }
+        t.keyA = t.f.remote("aws").api_key_id;
+        t.aws = *db::query::sync::Manifest::state(t.f.engine()->s3Vault()->refOf(t.f.remote("aws"))).epoch;
+        t.b2 = *db::query::sync::Manifest::state(t.f.engine()->s3Vault()->refOf(t.f.remote("b2"))).epoch;
+        t.exported = exportOf(t.f);
+        t.kit = kitOf(t.f);
+        lose(t.f.vault);
+        return t;
     }
-    EXPECT_NE(text.find("about the first of them only"), std::string::npos) << text;
-    EXPECT_TRUE(recover(f.bucketB, f.b, f.keyB, &exported, &without).written);
-    lose(static_cast<uint32_t>(count("SELECT vault_id FROM vault_remote WHERE bucket = $1", pqxx::params{f.bucketB})));
-    const auto r = recover(f.bucketA, f.a, keyA, &exported, &own);
-    EXPECT_EQ(r.report.at("freshness"), "verified") << "it is this bucket's";
+    static void dropNewestRoot(const std::shared_ptr<VersionedBucket>& bucket) {
+        const auto key = std::string(vl::vaultfmt::manifest::kRootKey);
+        const auto newest = bucket->current(key);
+        ASSERT_TRUE(newest);
+        bucket->purgeVersion(key, newest->version_id);
+        ASSERT_TRUE(bucket->current(key)) << "an older root is left";
+    }
+    static json& entryOf(json& kit) { return kit.at("vaults").at(0); }
+    // The kit of a server that knew one position, of whichever bucket.
+    static json unnamed(json kit, const uint64_t epoch, const std::string& root) {
+        entryOf(kit).erase("bucket_checkpoints");
+        entryOf(kit)["checkpoint"] = {{"epoch", epoch}, {"root_sha256", root}};
+        return kit;
+    }
+    struct Answer {
+        std::string outcome;   // the freshness, or the refusal's code
+        std::string text;
+    };
+    static Answer from(const Two& t, const bool first, const json& kit, const bool accept = false) {
+        ops::vault_recover::Request request;
+        request.dry_run = true;
+        request.accept_rollback = accept;
+        try {
+            const auto r = recover(first ? t.f.bucketA : t.f.bucketB, first ? t.f.a : t.f.b, first ? t.keyA : t.f.keyB,
+                                   &t.exported, &kit, request);
+            return {r.report.at("freshness"), r.report.at("freshness_report")};
+        } catch (const ops::Refused& e) {
+            return {e.code, e.what()};
+        }
+    }
+};
+
+TEST_F(VaultBucketsKitTest, KeyStatusGivesEveryBucketsPositionAndOneWithoutANameOnlyWhileThereIsOneBucket) {
+    const auto f = fixture();
+    write(f, "/a.txt", "alpha");
+    (void)pass(f, "aws");
+    const auto statusOf = [&] { return cliJson("vault keys status " + f.id()).at("vaults").at(0); };
+    const auto one = statusOf();
+    ASSERT_EQ(one.at("bucket_checkpoints").size(), 1u);
+    const auto& only = one.at("bucket_checkpoints").at(0);
+    EXPECT_EQ(only.at("remote"), "aws");
+    EXPECT_EQ(only.at("bucket"), f.bucketA);
+    EXPECT_EQ(only.at("endpoint"), "s3.example.com");
+    EXPECT_TRUE(only.at("at").is_string());
+    EXPECT_EQ(one.at("checkpoint"), (json{{"epoch", only.at("epoch")}, {"root_sha256", only.at("root_sha256")}}));
+    // The kit of such a vault: `checkpoint` as ever, and beside it which bucket it is of.
+    const auto kit = kitOf(f).at("vaults").at(0);
+    EXPECT_EQ(kit.at("checkpoint"), one.at("checkpoint"));
+    EXPECT_EQ(kit.at("bucket_checkpoints").size(), 1u);
+    EXPECT_FALSE(kit.at("bucket_checkpoints").at(0).contains("remote"));
+
+    // A second bucket: no position without a name any more, also before there is a manifest in it.
+    ASSERT_EQ(cli(f.addLine(" --name b2 --yes")).first, 0);
+    EXPECT_TRUE(statusOf().at("checkpoint").is_null());
+    EXPECT_EQ(statusOf().at("bucket_checkpoints").size(), 1u);
+    fill(f);
+    const auto two = statusOf();
+    EXPECT_TRUE(two.at("checkpoint").is_null());
+    ASSERT_EQ(two.at("bucket_checkpoints").size(), 2u);
+    for (const std::size_t i : {0u, 1u}) {
+        const auto& c = two.at("bucket_checkpoints").at(i);
+        const auto state = db::query::sync::Manifest::state(f.engine()->s3Vault()->refOf(f.remote(c.at("remote"))));
+        EXPECT_EQ(c.at("epoch"), *state.epoch);
+        EXPECT_EQ(c.at("root_sha256"), *state.root_sha256);
+    }
+    EXPECT_EQ(two.at("bucket_checkpoints").at(1).at("endpoint"), "s3.us-west-004.backblazeb2.com");
+    const auto text = cli("vault keys status " + f.id()).second;
+    EXPECT_NE(text.find("in aws (bucket " + f.bucketA + " at s3.example.com)"), std::string::npos) << text;
+    EXPECT_NE(text.find("in b2 (bucket " + f.bucketB + " at s3.us-west-004.backblazeb2.com)"), std::string::npos) << text;
+}
+
+TEST_F(VaultBucketsKitTest, AKitBoundsRollbackForEveryBucket) {
+    const auto t = lost(true);
+    for (const bool first : {true, false}) {
+        SCOPED_TRACE(first ? "AWS-like" : "B2-like");
+        EXPECT_EQ(from(t, first, t.kit).outcome, "verified");
+        // A contradiction in this bucket's own chain is never accepted.
+        auto forked = t.kit;
+        entryOf(forked).at("bucket_checkpoints").at(first ? 0 : 1)["root_sha256"] = std::string(64, '7');
+        EXPECT_EQ(from(t, first, forked).outcome, "fork");
+        EXPECT_EQ(from(t, first, forked, true).outcome, "fork");
+        EXPECT_EQ(from(t, !first, forked).outcome, first ? "verified" : "rollback") << "it is about one bucket only";
+        // The bucket goes back to the state before the one the kit knows.
+        dropNewestRoot(first ? t.f.a : t.f.b);
+        const auto refused = from(t, first, t.kit);
+        EXPECT_EQ(refused.outcome, "rollback") << refused.text;
+        EXPECT_EQ(refused.text.find("another one's"), std::string::npos) << refused.text;
+        EXPECT_EQ(from(t, first, t.kit, true).outcome, "rollback_accepted");
+        if (first) {
+            EXPECT_EQ(from(t, false, t.kit).outcome, "verified") << "the other bucket is as it was";
+        }
+    }
+}
+
+TEST_F(VaultBucketsKitTest, ABucketTheKitDoesNotListIsUnverifiedAndNeverRefused) {
+    auto t = lost();
+    // Made before b2 was added: by its server then, whose only position came with the bucket's name.
+    auto before = t.kit;
+    auto& entry = entryOf(before);
+    entry.at("bucket_checkpoints").erase(std::size_t{1});
+    entry["checkpoint"] = {{"epoch", entry.at("bucket_checkpoints").at(0).at("epoch")},
+                           {"root_sha256", entry.at("bucket_checkpoints").at(0).at("root_sha256")}};
+    EXPECT_EQ(from(t, true, before).outcome, "verified");
+    const auto other = from(t, false, before);
+    EXPECT_EQ(other.outcome, "unverified");
+    EXPECT_NE(other.text.find("no checkpoint for this bucket, only for '" + t.f.bucketA + "' at s3.example.com"),
+              std::string::npos) << other.text;
+    // The same name at another provider is another bucket.
+    auto moved = t.kit;
+    entryOf(moved).at("bucket_checkpoints").at(1)["endpoint"] = "s3.eu-central-003.backblazeb2.com";
+    EXPECT_EQ(from(t, false, moved).outcome, "unverified");
+    // It is written like any other.
+    EXPECT_TRUE(recover(t.f.bucketB, t.f.b, t.f.keyB, &t.exported, &before).written);
+}
+
+// A kit from before, or a checkpoint the cloud keeps: nothing says which bucket it is of.
+TEST_F(VaultBucketsKitTest, ACheckpointWithoutANameVerifiesOnlyTheBucketWhoseHistoryHoldsIt) {
+    auto t = lost();
+    const auto root = [&](const std::size_t i) {
+        return entryOf(t.kit).at("bucket_checkpoints").at(i).at("root_sha256").get<std::string>();
+    };
+    EXPECT_EQ(from(t, true, unnamed(t.kit, t.aws, root(0))).outcome, "verified");
+    EXPECT_EQ(from(t, false, unnamed(t.kit, t.b2, root(1))).outcome, "verified");
+
+    // Of the other bucket, at the same epoch: a contradiction, which may be nothing. Refused until accepted, and then it
+    // isn't called verified.
+    const auto same = unnamed(t.kit, t.b2, root(0));
+    const auto refused = from(t, false, same);
+    EXPECT_EQ(refused.outcome, "fork");
+    EXPECT_NE(refused.text.find("doesn't say which bucket"), std::string::npos) << refused.text;
+    EXPECT_NE(refused.text.find("--accept-rollback"), std::string::npos) << refused.text;
+    const auto accepted = from(t, false, same, true);
+    EXPECT_EQ(accepted.outcome, "unverified");
+    EXPECT_NE(accepted.text.find("accepted on request"), std::string::npos) << accepted.text;
+
+    // Ahead of this bucket: a rollback, or another bucket's.
+    const auto ahead = unnamed(t.kit, t.b2 + 5, root(0));
+    const auto older = from(t, false, ahead);
+    EXPECT_EQ(older.outcome, "rollback");
+    EXPECT_NE(older.text.find("another one's"), std::string::npos) << older.text;
+    EXPECT_EQ(from(t, false, ahead, true).outcome, "rollback_accepted");
 }
 
 }

@@ -275,6 +275,27 @@ Freshness therefore needs state outside the bucket. Vaulthalla keeps it in two p
   confirmation (1Password item, `key-backup.md` D6) and in the recovery kit (§5.3). A restore warns when the root is
   older than the newest checkpoint supplied, and refuses without `--accept-rollback`.
 
+**Which bucket a checkpoint is of (amended 2026-12-23).** Every bucket of a vault has a chain of its own, so a checkpoint
+bounds rollback for one bucket and says nothing about another. Nothing in a root says which bucket it is in. A checkpoint
+in a kit's `bucket_checkpoints` names its bucket; `checkpoint`, and the one the cloud keeps, don't: it may be of a bucket
+the vault had before or got later. A restore from bucket *B*:
+
+| The kit has | The root of *B* against it | Result |
+|---|---|---|
+| a checkpoint of *B* | the chain rules (§4.1), as with one bucket | `verified`; `rollback` (`--accept-rollback`: `rollback_accepted`); `fork`, always refused |
+| checkpoints of other buckets only | not compared | restored, `unverified`; the report names the buckets the kit knows |
+| only one without a name | its root is in *B*'s history (the same root, its successor, or the walk back reaches it) | `verified`: the hash shows it is of this chain |
+| | newer epoch, and *B* keeps no roots to walk back to it | restored, `unverified`: the epochs compare only if it is of *B* |
+| | older epoch | `rollback` (`--accept-rollback`: `rollback_accepted`) |
+| | contradicts it | `fork`; with `--accept-rollback` restored, `unverified` |
+| none | not compared | restored, `unverified` |
+
+The last-but-one row is the one place where a fork can be accepted. Refusing it for good would lock out the honest case (the
+position is the other bucket's), and until then the way around it was to edit the kit by hand. It gives an attacker nothing:
+whoever can only write to the bucket can't make a root, so what is restored is some authentic state of the vault, which is what
+a restore without a checkpoint gives too, and the report doesn't call it verified. Refusing first is what makes a person look
+at which bucket was named.
+
 Signing roots with the node's attestation key would add provenance, not freshness, and that key dies with the TPM;
 the AEAD under the vault key already excludes everyone who lacks the key. Not in v1.
 
@@ -332,7 +353,9 @@ server. One kit can serve many vaults.
  "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
  "vaults": [{"vault_uid": "…", "origin": {"node_id": "…", "vault_id": 42},
              "attestation_public_keys": [{"key_id": 3, "public_key": "<b64>"}],
-             "checkpoint": {"epoch": 812, "root_sha256": "<hex>", "at": "…"}}]}
+             "checkpoint": {"epoch": 812, "root_sha256": "<hex>", "at": "…"},
+             "bucket_checkpoints": [{"bucket": "photos", "endpoint": "s3.us-west-004.backblazeb2.com",
+                                     "epoch": 812, "root_sha256": "<hex>", "at": "…"}]}]}
 ```
 
 - `recovery_seed` is 16 random bytes, written as its 26-symbol base32 form plus one check symbol
@@ -345,7 +368,24 @@ server. One kit can serve many vaults.
 - `attestation_public_keys` pin the original node's attestation keys (`key_attestation_keys`), so a restore can
   verify that each recovered key version was minted by the node that owned the vault (§6.2). Desktop refreshes them
   whenever `vault.keys.status` shows a new signing key.
-- `checkpoint` bounds rollback (§4.5).
+- `checkpoint` bounds rollback (§4.5). It names no bucket, so it is written only for a vault with one bucket.
+- `bucket_checkpoints` (amended 2026-12-23; optional, the kit stays version 1) has one entry per bucket with a manifest and
+  says which bucket: its name, and the host of the S3 endpoint it is reached at (`vl::keykit::endpointHost`: lower case, no
+  scheme or path, a port only when it isn't the scheme's own), since two providers may each have a bucket of that name. It is
+  the same bucket when the name and the host are the same; any two hosts of one AWS partition count as one, because a bucket
+  name exists once in a partition (`sameBucket`). Any other host is another bucket. A reader that has the list goes by it
+  and ignores `checkpoint`. An entry that isn't well formed, or a bucket listed twice, makes the kit `bad_kit`.
+  - A vault with one bucket gets both: `checkpoint` exactly as before, for readers that know nothing else, and a list of
+    one. Without the list a restore could never call the usual case verified (a bucket that keeps no earlier roots, several
+    publishes after the kit was made), and the kit would be ambiguous as soon as the vault gets a second bucket.
+  - A vault with several buckets has no `checkpoint`: an older reader would hold whatever bucket it reads to it. Without one
+    it restores from each and says "freshness unverified".
+  - Readers before the member ignore it (vl-keykit 0.1.0 to 0.5.0 and Desktop 0.15.1, checked against the vectors). Their
+    writers drop it when they rewrite a kit: an older `vh-recovery kit add-vault` loses the list of every vault in the file.
+  - The kit is a plain document with the recovery seed in it, so whoever reads the bucket names there can already open the
+    vault. The names go nowhere else: not to Vaulthalla Cloud, whose enrollment gets the `checkpoint` of a vault with one
+    bucket and nothing for one with several. `vault.keys.status` shows them to people with the encryption-key View permission.
+  - Vectors: `vectors/recovery_kit.json` (the text, refusals, and which checkpoint applies to which bucket).
 - Storage: the vault's 1Password item (D6) holds the kit; printing it is the offline alternative.
 
 ### 5.4 Key material a restore can use
@@ -448,7 +488,8 @@ sent to Valkyrian Labs until such a service is designed, approved and explicitly
   only; audit `vault.keys.import.recovery_kit`. A kit that lists vaults but not this one is refused.
 - **Kit tool.** `vh-recovery kit create|public-key|add-vault|show` (`core/main/recovery.cpp`, shipped as
   `/usr/bin/vh-recovery`): offline, writes kits with mode 0600 and never over a file; `add-vault` pins a vault from
-  `vh vault keys status --json` (which now reports `vault_uid`, `node_id`, `attestation_public_keys`, `checkpoint`).
+  `vh vault keys status --json` (which now reports `vault_uid`, `node_id`, `attestation_public_keys`, `checkpoint` and
+  `bucket_checkpoints`).
 - **Tests.** `RecoveryRecipient.*`, `RecoveryRequirement.*`, `RecoveryNoSilentCustody.*`, `KeysImportFromKit.*`,
   `VaultKeyExportProvenance.*` (`test_recovery_recipients.cpp`, DB), `SqlDeployerHistoryDb.RecoveryRecipients*`,
   `recovery_tool` (meson). `vh vault recover` on a fresh node with the kit's pinned keys as the anchor: §6.4 (#371).
@@ -674,7 +715,8 @@ command (key material never travels through browser sessions, D4).
 1. Read `.vaulthalla/layout.json` as a hint; list `.vaulthalla/key/`.
 2. Derive the recipient key from the seed; unwrap every envelope addressed to it for the kit's `vault_uid`
    (`recipient_mismatch`, `bad_purpose` and `unsupported_recipient_class` envelopes are skipped, never fatal). Add versions from `--export` if given.
-3. Open the root with the held versions; apply the chain rules with the kit's checkpoint as `known` (§4.1).
+3. Open the root with the held versions; apply the chain rules with the kit's checkpoint of this bucket as `known` (§4.1,
+   §4.5).
 4. **Provenance (the key-import rule, carried to a new node).** A version becomes canonical in the new vault only if
    its `key_check` (recomputed from the bytes, with the *origin* vault id) matches the root's and its attestation
    verifies under an attestation key pinned in the kit, over the origin node id and origin vault id
@@ -715,7 +757,7 @@ verification (spec 01 §6.3) is the same code.
   else the kit's, else the bucket's hint; a hint the kit doesn't list is `kit_vault_mismatch`), every KEV1 envelope
   (`kid` → recipient id and version; the kit's seed unwraps those addressed to it, `recovery_material_mismatch` when
   none is), the export's versions (`parseExport`; exports now carry `node_id` and `vault_uid`), `loadForRestore` with
-  the kit's checkpoint (`rollback` refused unless `accept_rollback`, `fork` always), else a blind rebuild. Per version
+  the kit's checkpoint of this bucket (`boundFor`, `loadBounded`: the table in §4.5), else a blind rebuild. Per version
   one key: the root's key check picks among candidates (planted keys lose), the export's first without a root.
   Reconciliation: one LIST of `o/`; objects no entry names are read by their 120-byte header and placed under
   `/Recovered/<uid>` (empty plaintext needs no key); an object whose ETag or size moved since the manifest is read by

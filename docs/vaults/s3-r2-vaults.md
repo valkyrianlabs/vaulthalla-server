@@ -269,6 +269,8 @@ In the web console, open **Vault › Settings › Bucket** and choose **Add a bu
 bucket. The console shows the same estimate and warnings first, and nothing is sent until you choose **Add bucket** and
 confirm that it's you. The panel then lists every bucket: what it holds, its access, its last sync and what went wrong.
 
+If you use a recovery kit, [refresh it](/vaults/secrets-and-key-export#pin-the-vault-in-the-kit) once the bucket is filled.
+
 :::callout[Deleted files on Backblaze B2]{variant="warning"}
 A Backblaze bucket hides deleted files instead of removing them, and keeps billing them. For a bucket added this way
 Vaulthalla doesn't set the lifecycle rule that removes them, so set it once in the Backblaze console, under the bucket's
@@ -344,11 +346,17 @@ the others aren't needed. Each bucket has its own encrypted index of what it hol
 bucket's index was last published, and the command says when that was: use the bucket that was up to date. Files that are
 archived in the bucket come back as archived files.
 
-A recovery kit holds the index position of the vault's first bucket only. Recovering from another bucket with that kit is
-refused as a rollback or a contradiction, although nothing is wrong; or, when that bucket's index has a higher number, it
-says "freshness verified", which means nothing there. Use a key export instead (`--export`), or a copy of the kit without its
-`"checkpoint"`. The restore then can't tell whether someone put the bucket back to an older state, and says "freshness
-unverified".
+A recovery kit holds the index position of each bucket the vault had when you last
+[pinned the vault in it](/vaults/secrets-and-key-export#pin-the-vault-in-the-kit), and a restore compares the bucket it reads
+from with that bucket's position. So it notices when someone put any of them back to an older state. A bucket the kit doesn't
+know, because you added it later or copied the files there yourself, is restored too, but the report says "freshness
+unverified": nothing shows whether its state is the latest. The same goes for a bucket that you now reach under another
+address, for example through a proxy.
+
+A kit made by an older version has one position that doesn't say which bucket it is of. If it is another bucket's, the restore
+may refuse yours as a rollback or a contradiction (`rollback`, `fork`) although nothing is wrong. Check that you
+name the bucket you mean, then pass `--accept-rollback`. Pin the vault in the kit again while the server is still running, and
+this doesn't happen.
 
 The recovered vault has the one bucket it was recovered from. The other buckets still hold the vault too, and connecting
 them again isn't possible yet: `vh vault remote add` refuses them and changes nothing there. Add an empty bucket if you want

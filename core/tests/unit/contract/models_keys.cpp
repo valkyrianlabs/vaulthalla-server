@@ -88,6 +88,8 @@ keys::KeyStatus unavailableStatus() {
             .attestation_public_keys = {{.key_id = 1, .public_key = std::string(43, 'B') + "=", .retired_at = 1760000000},
                                         {.key_id = 2, .public_key = std::string(43, 'C') + "=", .retired_at = std::nullopt}},
             .checkpoint = keys::ManifestCheckpoint{.epoch = 812, .root_sha256 = std::string(64, 'a')},
+            .bucket_checkpoints = {{.remote = "aws", .bucket = "finance", .endpoint = "s3.us-east-1.amazonaws.com",
+                                    .epoch = 812, .root_sha256 = std::string(64, 'a'), .at = "2026-12-23T09:00:00Z"}},
             .recovery = missingMaterial()};
 }
 
@@ -103,6 +105,10 @@ keys::KeyStatus freshStatus() {
                                                                .recovered_at = 1770000000}}},
             .missing_versions = {},
             .vault_uid = "as4f38nkrkaydxr834n3pk2xdr",
+            .bucket_checkpoints = {{.remote = "aws", .bucket = "photos", .endpoint = "s3.us-east-1.amazonaws.com",
+                                    .epoch = 812, .root_sha256 = std::string(64, 'a'), .at = std::nullopt},
+                                   {.remote = "b2", .bucket = "photos", .endpoint = "s3.us-west-004.backblazeb2.com",
+                                    .epoch = 97, .root_sha256 = std::string(64, 'b'), .at = "2026-12-23T09:00:00Z"}},
             .recovery = {.required = true, .state = "recipient", .recipients = 1}};
 }
 

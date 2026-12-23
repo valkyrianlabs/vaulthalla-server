@@ -476,6 +476,86 @@ std::vector<uint32_t> Plan::salvageable() const {
     return out;
 }
 
+namespace recover_detail {
+
+// What the material knows about how far this bucket's own manifest chain had got.
+struct Bound {
+    std::optional<mf::Checkpoint> checkpoint;
+    bool named{false};      // the checkpoint says it is this bucket's; otherwise it may be another one's
+    std::string others;     // no checkpoint: the kit has them for these buckets, which say nothing about this one
+};
+
+Bound boundFor(const Material& material, const Uid& uid, const std::optional<BucketAt>& source) {
+    const auto of = [](const vl::keykit::KitCheckpoint& c) { return mf::Checkpoint{c.epoch, c.root_sha256, c.at}; };
+    const auto* entry = material.kit ? material.kit->find(uid) : nullptr;
+    if (entry && !entry->bucket_checkpoints.empty()) {
+        if (const auto* own = source ? entry->checkpointFor(source->bucket, source->endpoint) : nullptr)
+            return {.checkpoint = of(own->position), .named = true, .others = {}};
+        Bound out;
+        for (const auto& c : entry->bucket_checkpoints)
+            out.others += fmt::format("{}'{}' at {}", out.others.empty() ? "" : ", ", c.bucket, c.endpoint);
+        return out;
+    }
+    if (entry && entry->checkpoint) return {.checkpoint = of(*entry->checkpoint), .named = false, .others = {}};
+    if (material.checkpoint) return {.checkpoint = of(*material.checkpoint), .named = false, .others = {}};
+    return {};
+}
+
+// loadForRestore, held to what `bound` can say. "verified" only when a checkpoint of this bucket was compared: its own by
+// name, or one without a name whose root this bucket's history leads back to. Refusal rollback or fork (Options).
+mf::RestoreLoad loadBounded(mf::ObjectStore& store, const Uid& uid, const vl::vaultfmt::vhf1::KeyLookup& lookup,
+                            const Bound& bound, const bool accept) {
+    if (!bound.checkpoint) {
+        auto out = mf::loadForRestore(store, uid, lookup, std::nullopt);
+        if (!bound.others.empty())
+            out.report = fmt::format("freshness unverified: the recovery kit has no checkpoint for this bucket, only for {}",
+                                     bound.others);
+        return out;
+    }
+    const auto known = bound.checkpoint->epoch;
+    try {
+        auto out = mf::loadForRestore(store, uid, lookup, bound.checkpoint, accept);
+        if (bound.named) return out;
+        if (out.freshness == mf::Freshness::RollbackAccepted) {
+            out.report += ". The checkpoint doesn't say which bucket it is of: it may be another one's";
+        } else if (out.loaded.acceptance.gap) {
+            out.freshness = mf::Freshness::Unverified;
+            out.report = fmt::format("freshness unverified: the checkpoint (epoch {}) doesn't say which bucket it is of, and "
+                                     "this bucket's history doesn't reach back to it. If the vault never had another "
+                                     "bucket, this state (epoch {}) is newer than the checkpoint",
+                                     known, out.loaded.acceptance.epoch);
+        }
+        return out;
+    } catch (const mf::ChainRejected& e) {
+        if (e.code() == mf::ChainError::Rollback)
+            throw Refusal("rollback",
+                          fmt::format("the bucket's manifest root (epoch {}) is older than your checkpoint (epoch {}): the "
+                                      "bucket may have been rolled back to an earlier state{}. Nothing was written; "
+                                      "--accept-rollback restores this state as it is",
+                                      e.epoch(), known,
+                                      bound.named ? "" : ", or the checkpoint, which doesn't say which bucket it is of, is "
+                                                         "another one's"));
+        if (bound.named || e.code() != mf::ChainError::Fork)
+            throw Refusal("fork", fmt::format("the bucket's manifest root (epoch {}) contradicts your checkpoint of epoch {} "
+                                              "({}): refused; nothing was written. A key export (--export) without the kit "
+                                              "restores it without the comparison",
+                                              e.epoch(), known, mf::chainErrorName(e.code())));
+        if (!accept)
+            throw Refusal("fork", fmt::format("the bucket's manifest root (epoch {}) isn't in the history your checkpoint "
+                                              "(epoch {}) belongs to. The checkpoint doesn't say which bucket it is of: "
+                                              "either it is another one's, or this bucket was written by somebody else who "
+                                              "has the vault's key. Nothing was written; --accept-rollback restores this "
+                                              "state as it is",
+                                              e.epoch(), known));
+    }
+    auto out = mf::loadForRestore(store, uid, lookup, std::nullopt);
+    out.report = fmt::format("freshness unverified: the bucket's history contradicts the checkpoint (epoch {}), which doesn't "
+                             "say which bucket it is of; accepted on request", known);
+    return out;
+}
+
+}  // namespace recover_detail
+
 Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, const Options& options) {
     using namespace recover_detail;
     MeteredStore store(std::shared_ptr<vl::vaultfmt::manifest::ObjectStore>(&inner, [](auto*) {}));
@@ -606,32 +686,10 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
             }
         }
 
-    // 3. The manifest (chain rules against the kit's checkpoint, else the one supplied with the material), or the blind
-    // floor.
-    std::optional<mf::Checkpoint> checkpoint;
-    if (material.kit)
-        if (const auto* kv = material.kit->find(*uid); kv && kv->checkpoint)
-            checkpoint = mf::Checkpoint{kv->checkpoint->epoch, kv->checkpoint->root_sha256, kv->checkpoint->at};
-    if (!checkpoint && material.checkpoint)
-        checkpoint = mf::Checkpoint{material.checkpoint->epoch, material.checkpoint->root_sha256, material.checkpoint->at};
+    // 3. The manifest (chain rules against the checkpoint that is about this bucket), or the blind floor.
     std::optional<mf::RestoreLoad> loaded;
     try {
-        loaded = mf::loadForRestore(store, *uid, lookup, checkpoint, options.accept_rollback);
-    } catch (const mf::ChainRejected& e) {
-        // Every bucket of a vault with several has a chain of its own, and a kit pins the first one's
-        // (ops::vault_keys::KeyStatus::checkpoint): against another bucket it says nothing, and looks like this.
-        constexpr std::string_view kOtherBucket =
-            ". If the vault had several buckets, a kit's checkpoint is about the first of them only: another one is restored "
-            "with a key export (--export) alone, or a copy of the kit without its \"checkpoint\", and then nothing shows "
-            "whether that bucket was rolled back";
-        if (e.code() == mf::ChainError::Rollback)
-            throw Refusal("rollback", fmt::format(
-                "the bucket's manifest root (epoch {}) is older than your checkpoint (epoch {}): the bucket may have been "
-                "rolled back to an earlier state. Nothing was written; --accept-rollback restores that older state{}",
-                e.epoch(), checkpoint ? checkpoint->epoch : 0, kOtherBucket));
-        throw Refusal("fork", fmt::format("the bucket's manifest root (epoch {}) contradicts your checkpoint ({}): "
-                                          "refused; nothing was written{}", e.epoch(), mf::chainErrorName(e.code()),
-                                          kOtherBucket));
+        loaded = loadBounded(store, *uid, lookup, boundFor(material, *uid, options.source), options.accept_rollback);
     } catch (const mf::NoUsableRoot& e) {
         out.blind = true;
         out.issues.push_back(std::string("no usable manifest root (") + e.what() +
@@ -663,7 +721,8 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         if (loaded->loaded.source == mf::RootSource::ProviderVersion)
             out.issues.push_back("the current manifest root was missing or did not authenticate: restored from a retained "
                                  "provider version of it");
-        if (loaded->loaded.acceptance.gap) out.issues.push_back("the chain has a gap since the checkpoint");
+        if (loaded->loaded.acceptance.gap && loaded->freshness == mf::Freshness::Verified)
+            out.issues.push_back("the chain has a gap since the checkpoint");
         for (const auto& i : loaded->loaded.issues)
             out.issues.push_back(fmt::format("segment {}: {} ({})", i.sid, i.problem, mf::to_string(i.resolution)));
         out.content = loaded->loaded.content;

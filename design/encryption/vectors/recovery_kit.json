@@ -1,0 +1,504 @@
+{
+  "positive": [
+    {
+      "name": "one_bucket",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"checkpoint\":{\"epoch\":812,\"root_sha256\":\"abababababababababababababababababababababababababababababababab\"},\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "unnamed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-west-004.backblazeb2.com",
+          "checkpoint": "unnamed",
+          "epoch": 812
+        }
+      ]
+    },
+    {
+      "name": "one_bucket_listed",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"bucket_checkpoints\":[{\"at\":\"2026-12-23T09:00:00Z\",\"bucket\":\"photos\",\"endpoint\":\"s3.us-east-1.amazonaws.com\",\"epoch\":812,\"root_sha256\":\"abababababababababababababababababababababababababababababababab\"}],\"checkpoint\":{\"epoch\":812,\"root_sha256\":\"abababababababababababababababababababababababababababababababab\"},\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "listed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-west-004.backblazeb2.com",
+          "checkpoint": "unlisted",
+          "epoch": null
+        }
+      ]
+    },
+    {
+      "name": "several_buckets",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"bucket_checkpoints\":[{\"at\":\"2026-12-23T09:00:00Z\",\"bucket\":\"photos\",\"endpoint\":\"s3.us-east-1.amazonaws.com\",\"epoch\":812,\"root_sha256\":\"abababababababababababababababababababababababababababababababab\"},{\"bucket\":\"photos\",\"endpoint\":\"s3.us-west-004.backblazeb2.com\",\"epoch\":97,\"root_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"},{\"bucket\":\"photos\",\"endpoint\":\"minio.lan:9000\",\"epoch\":3,\"root_sha256\":\"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef\"}],\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "listed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-west-004.backblazeb2.com",
+          "checkpoint": "listed",
+          "epoch": 97
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://S3.dualstack.US-EAST-1.amazonaws.com:443/",
+          "checkpoint": "listed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.amazonaws.com",
+          "checkpoint": "listed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-gov-west-1.amazonaws.com",
+          "checkpoint": "unlisted",
+          "epoch": null
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.cn-north-1.amazonaws.com.cn",
+          "checkpoint": "unlisted",
+          "epoch": null
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.eu-central-003.backblazeb2.com",
+          "checkpoint": "unlisted",
+          "epoch": null
+        },
+        {
+          "bucket": "photos-copy",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "unlisted",
+          "epoch": null
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "http://minio.lan:9000",
+          "checkpoint": "listed",
+          "epoch": 3
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "http://minio.lan",
+          "checkpoint": "unlisted",
+          "epoch": null
+        }
+      ]
+    },
+    {
+      "name": "no_checkpoint",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "none",
+          "epoch": null
+        }
+      ]
+    },
+    {
+      "name": "an_empty_list_is_none",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "none",
+          "epoch": null
+        }
+      ],
+      "source": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [],
+            "checkpoint": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_members_are_ignored",
+      "text": "{\"recovery_seed\":\"148hr6b6azfczjm7b2hs4x7hn0j\",\"type\":\"vh.recovery-kit\",\"v\":1,\"vaults\":[{\"attestation_public_keys\":[{\"key_id\":3,\"public_key\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg=\"}],\"bucket_checkpoints\":[{\"at\":\"2026-12-23T09:00:00Z\",\"bucket\":\"photos\",\"endpoint\":\"s3.us-east-1.amazonaws.com\",\"epoch\":812,\"root_sha256\":\"abababababababababababababababababababababababababababababababab\"}],\"origin\":{\"node_id\":\"00000000-0000-4000-8000-000000000001\",\"vault_id\":42},\"vault_uid\":\"as4f38nkrkaydxr834n3pk2xdr\"}]}",
+      "choice": [
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-east-1.amazonaws.com",
+          "checkpoint": "listed",
+          "epoch": 812
+        },
+        {
+          "bucket": "photos",
+          "endpoint": "https://s3.us-west-004.backblazeb2.com",
+          "checkpoint": "unlisted",
+          "epoch": null
+        }
+      ],
+      "source": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z",
+                "remote": "aws"
+              }
+            ],
+            "future_member": true
+          }
+        ]
+      }
+    }
+  ],
+  "negative": [
+    {
+      "name": "list_not_an_array",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": {
+              "bucket": "photos",
+              "endpoint": "s3.us-east-1.amazonaws.com",
+              "epoch": 812,
+              "root_sha256": "abababababababababababababababababababababababababababababababab",
+              "at": "2026-12-23T09:00:00Z"
+            }
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "entry_without_bucket",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "entry_without_endpoint",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "entry_with_an_empty_bucket",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "entry_with_an_upper_case_hash",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "entry_with_a_negative_epoch",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": -1,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "a_bucket_twice",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              },
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 813,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "a_bucket_twice_through_two_aws_hosts",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "bucket_checkpoints": [
+              {
+                "bucket": "photos",
+                "endpoint": "s3.us-east-1.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              },
+              {
+                "bucket": "photos",
+                "endpoint": "s3.amazonaws.com",
+                "epoch": 812,
+                "root_sha256": "abababababababababababababababababababababababababababababababab",
+                "at": "2026-12-23T09:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "error": "bad_kit"
+    },
+    {
+      "name": "checkpoint_without_epoch",
+      "document": {
+        "type": "vh.recovery-kit",
+        "v": 1,
+        "recovery_seed": "148hr6b6azfczjm7b2hs4x7hn0j",
+        "vaults": [
+          {
+            "vault_uid": "as4f38nkrkaydxr834n3pk2xdr",
+            "origin": {
+              "node_id": "00000000-0000-4000-8000-000000000001",
+              "vault_id": 42
+            },
+            "attestation_public_keys": [
+              {
+                "key_id": 3,
+                "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHd2GZBJVMbg="
+              }
+            ],
+            "checkpoint": {
+              "root_sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          }
+        ]
+      },
+      "error": "bad_kit"
+    }
+  ]
+}

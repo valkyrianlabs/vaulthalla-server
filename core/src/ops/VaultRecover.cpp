@@ -47,6 +47,7 @@
 #include "vault/Master.hpp"
 #include "vault/Recover.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
+#include "vault/model/APIKey.hpp"
 #include "vault/opaque/Store.hpp"
 
 #include <fmt/format.h>
@@ -524,6 +525,10 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
     options.accept_rollback = req.accept_rollback;
     options.self_keys = selfKeys();
     options.join = req.join;
+    // Which of the kit's checkpoints is about this bucket.
+    if (const auto& keys = runtime::Deps::get().apiKeyManager)
+        if (const auto key = keys->getAPIKey(req.api_key_id))
+            options.source = rec::BucketAt{.bucket = req.bucket, .endpoint = key->endpoint};
     if (req.vault_uid) {
         options.vault_uid = vl::keykit::fromBase32(*req.vault_uid);
         if (!options.vault_uid) throw Invalid("vault uid is not a vault uid (26 base32 symbols)");
@@ -833,11 +838,14 @@ Result recoverFromCopy(const Actor& actor, const Request& req, const vault_keys:
                                       head, generation));
     }
 
-    // A kit's (or the cloud's) checkpoint is a position on the vault's bucket chain (remote_manifest_state), never on
-    // its opaque chain: applied here it would refuse every copy of a vault that also has a bucket. The copy is held to
-    // this server's own record of it instead (choose()).
+    // A kit's (or the cloud's) checkpoints are positions on the chains of the vault's buckets (remote_manifest_state),
+    // never on its opaque chain: applied here they would refuse every copy of a vault that also has a bucket. The copy is
+    // held to this server's own record of it instead (choose()).
     if (material.kit)
-        for (auto& v : material.kit->vaults) v.checkpoint.reset();
+        for (auto& v : material.kit->vaults) {
+            v.checkpoint.reset();
+            v.bucket_checkpoints.clear();
+        }
     material.checkpoint.reset();
     rec::Options options;
     options.self_keys = selfKeys();

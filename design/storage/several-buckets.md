@@ -388,13 +388,11 @@ holds. If the bucket used was behind, the result is the vault as of that bucket'
 when that was (`published_at`). Where the chosen bucket's content is archived, recovery restores the tree and marks those
 files archived. Proven from the AWS-like and the B2-like bucket alone (`VaultBucketsRecoveryTest.*`).
 
-**Open: a kit's checkpoint.** A recovery kit pins one chain position per vault, and `vault.keys.status` gives the first
-bucket's. Against another bucket it means nothing: a lower epoch reads as `rollback` (`--accept-rollback` passes), the same
-or the next epoch as `fork` (nothing passes), and a higher one as "verified", although nothing was compared. An export
-carries no checkpoint and always works. Nothing in an authenticated root says which bucket it belongs to, so a verifier
-can't tell. The refusal names this case and what works. The fix is one checkpoint per bucket in the kit, a format
-change, and is a decision of its own; so is leaving the checkpoint out for a vault with several buckets, which would give up
-replay detection for the first one too.
+**A kit's checkpoints.** A chain position is of one bucket. `vault.keys.status` gives every bucket's (`bucket_checkpoints`),
+and a kit pins them all, each with its bucket's name and provider host. A recovery compares the bucket it reads from with that
+bucket's position only; a bucket the kit doesn't list is recovered as "freshness unverified". The position without a bucket's
+name (`checkpoint`, all that older kits have) is given only while the vault has one bucket. What a recovery makes of each kind
+of kit, and why, is in `design/encryption/03-metadata-recovery.md` §4.5 and §5.3 (`VaultBucketsKitTest.*`).
 
 After recovering from B2, reconnecting the AWS bucket that already holds this vault's objects needs "rejoin": match its
 objects by uid and ETag instead of uploading 1 TB again. `add` refuses a non-empty bucket, so nothing is overwritten

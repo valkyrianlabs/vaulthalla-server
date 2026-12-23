@@ -22,6 +22,8 @@ REFERENCE = VECTORS_DIR / "vh_crypto_vectors.py"
 WRITER_FLOOR_REFERENCE = VECTORS_DIR / "writer_floor_vectors.py"
 # Key provenance (spec 03 §6.5), copied verbatim to vl-keykit, which implements it for this server and Desktop.
 KEY_PROVENANCE_REFERENCE = VECTORS_DIR / "key_provenance_vectors.py"
+# The recovery kit document (spec 03 §5.3), copied verbatim to vl-keykit too. Standard library only.
+RECOVERY_KIT_REFERENCE = VECTORS_DIR / "recovery_kit_vectors.py"
 CPP_COPY_TEST = REPO / "core" / "tests" / "unit" / "test_vaultfmt_vectors.cpp"
 CPP_VECTORS_HELPER = REPO / "core" / "tests" / "helpers" / "bytes.hpp"
 MESON = REPO / "core" / "meson.build"
@@ -54,6 +56,11 @@ class Vhf1VectorsContract(unittest.TestCase):
             self.skipTest("python cryptography is not installed (CI runs this)")
         result = subprocess.run([sys.executable, str(KEY_PROVENANCE_REFERENCE), "--check"], capture_output=True,
                                 text=True, timeout=300, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_recovery_kit_reference_check_passes(self) -> None:
+        result = subprocess.run([sys.executable, str(RECOVERY_KIT_REFERENCE), "--check"], capture_output=True, text=True,
+                                timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_format_librarys_copy_is_required_identical(self) -> None:

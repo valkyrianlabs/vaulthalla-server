@@ -408,9 +408,14 @@ KeyStatus statusOf(const Source& s, Unsealer& unsealer) {
     if (!s.deleted) {
         if (const auto vault = db::query::vault::Vault::getVault(s.vault_id); vault && vault->uid)
             out.vault_uid = vl::keykit::toBase32(*vault->uid);
-        if (const auto remotes = db::query::vault::Remote::list(s.vault_id); !remotes.empty())
-            if (const auto state = db::query::sync::Manifest::state(remotes.front()); state.epoch && state.root_sha256)
-                out.checkpoint = ManifestCheckpoint{.epoch = *state.epoch, .root_sha256 = *state.root_sha256};
+        for (auto& p : db::query::sync::Manifest::positions(s.vault_id))
+            out.bucket_checkpoints.push_back({.remote = std::move(p.remote), .bucket = std::move(p.bucket),
+                                              .endpoint = vl::keykit::endpointHost(p.endpoint), .epoch = p.epoch,
+                                              .root_sha256 = std::move(p.root_sha256), .at = std::move(p.recorded_at)});
+        // Counted by the buckets, not the positions: one that was just added has no manifest yet.
+        if (!out.bucket_checkpoints.empty() && db::query::vault::Remote::list(s.vault_id).size() == 1)
+            out.checkpoint = ManifestCheckpoint{.epoch = out.bucket_checkpoints.front().epoch,
+                                                .root_sha256 = out.bucket_checkpoints.front().root_sha256};
         std::vector<unsigned int> needed;
         for (const auto& n : out.needed_versions) needed.push_back(n.version);
         out.recovery = recoveryMaterialOf(s.vault_id, needed, s.current);
@@ -554,6 +559,10 @@ nlohmann::json toJson(const KeyStatus& s) {
     auto keys = nlohmann::json::array();
     for (const auto& k : s.attestation_public_keys)
         keys.push_back({{"key_id", k.key_id}, {"public_key", k.public_key}, {"retired_at", time(k.retired_at)}});
+    auto buckets = nlohmann::json::array();
+    for (const auto& b : s.bucket_checkpoints)
+        buckets.push_back({{"remote", b.remote}, {"bucket", b.bucket}, {"endpoint", b.endpoint}, {"epoch", b.epoch},
+                           {"root_sha256", b.root_sha256}, {"at", b.at ? nlohmann::json(*b.at) : nlohmann::json(nullptr)}});
     return {{"vault_id", s.vault_id},
             {"vault_name", s.vault_name},
             {"deleted", s.deleted},
@@ -576,6 +585,7 @@ nlohmann::json toJson(const KeyStatus& s) {
             {"checkpoint", s.checkpoint ? nlohmann::json{{"epoch", s.checkpoint->epoch},
                                                          {"root_sha256", s.checkpoint->root_sha256}}
                                         : nlohmann::json(nullptr)},
+            {"bucket_checkpoints", std::move(buckets)},
             {"recovery", toJson(s.recovery)}};
 }
 

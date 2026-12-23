@@ -396,8 +396,10 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
         "export pins; anything else stops the restore with salvage_required (--dry-run shows why per version), and "
         "--salvage then re-encrypts what the supplied keys decrypt under a fresh key this node creates, never storing "
         "the supplied keys. Nothing is downloaded beyond headers, the manifest and envelopes until a file is read (the "
-        "vault starts in the cache strategy). The kit's checkpoint bounds rollback: an older root is refused unless "
-        "--accept-rollback. Files are read by vh on your side (- for standard input). Writes nothing with --dry-run. "
+        "vault starts in the cache strategy). The kit's checkpoint of this bucket bounds rollback: an older root is "
+        "refused unless --accept-rollback. A checkpoint that doesn't say which bucket it is of (an older kit) may be "
+        "another bucket's: the report then says verified only when this bucket's history leads back to it. Files are "
+        "read by vh on your side (- for standard input). Writes nothing with --dry-run. "
         "From an opaque copy instead of a bucket (--from-copy <link> over the link to the server holding it, while "
         "this server is still the copy's key owner; or --from-dump <archive>, a `vh vault opaque dump` made on that "
         "server and carried here by hand, which needs no link): the vault comes back as a local vault on this server. "
@@ -487,7 +489,8 @@ static std::shared_ptr<CommandUsage> recover(const std::weak_ptr<CommandUsage>& 
                            Flag::Alias("dry_run", "Read the bucket and report what a restore would do; write nothing",
                                        "dry-run"),
                            Flag::Alias("accept_rollback",
-                                       "Restore a manifest older than the kit's checkpoint (a possible rollback)",
+                                       "Restore a manifest older than the kit's checkpoint (a possible rollback), or one "
+                                       "that contradicts a checkpoint which doesn't say which bucket it is of",
                                        "accept-rollback"),
                            Flag::Alias("salvage",
                                        "Versions that can't be proven: re-encrypt what their keys decrypt under a fresh "

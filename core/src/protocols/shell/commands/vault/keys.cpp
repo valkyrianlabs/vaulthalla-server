@@ -279,6 +279,9 @@ static std::string status_text(const keys_ops::KeyStatus& s) {
     for (const auto& n : s.needed_versions)
         out += fmt::format("  needed:        version {} ({}) {}\n", n.version, keys_ops::to_string(n.reason),
                            n.key_check.value_or("MISSING"));
+    for (const auto& b : s.bucket_checkpoints)
+        out += fmt::format("  manifest:      epoch {} in {} (bucket {} at {}){}\n", b.epoch, b.remote, b.bucket, b.endpoint,
+                           b.at ? ", " + *b.at : std::string{});
     if (s.key_retain_until)
         out += "  key kept until " + db::encoding::timestampToString(*s.key_retain_until) + "\n";
     if (s.recovery.state != ::vh::vault::envelopes::kMaterialNotRequired || s.recovery.recipients > 0)

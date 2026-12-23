@@ -58,12 +58,21 @@ struct AttestationPublicKey {
     std::optional<std::time_t> retired_at{};
 };
 
-// The vault's manifest v2 chain position (opaque_v1 vaults): a recovery kit's checkpoint (spec 03 §4.5). Every bucket has a
-// chain of its own and a kit has room for one position, so with several this is the first bucket's
-// (design/storage/several-buckets.md, "Recovery").
+// A manifest v2 chain position (opaque_v1 vaults): a recovery kit's checkpoint (spec 03 §4.5).
 struct ManifestCheckpoint {
     uint64_t epoch{};
     std::string root_sha256{};
+};
+
+// The position of one of the vault's buckets, each of which has a chain of its own (a kit's bucket_checkpoints, spec 03
+// §5.3).
+struct BucketCheckpoint {
+    std::string remote{};             // its name in the vault (vh vault remote list)
+    std::string bucket{};
+    std::string endpoint{};           // vl::keykit::endpointHost of its API key's endpoint
+    uint64_t epoch{};
+    std::string root_sha256{};
+    std::optional<std::string> at{};  // ISO 8601: when this server recorded it
 };
 
 // D2 (spec 03 §5.5): whether the vault has recovery material independent of this host (vault::envelopes::material).
@@ -136,11 +145,14 @@ struct KeyStatus {
     std::optional<KeyAttestationInfo> attestation{};  // the current version's
     std::optional<SalvageReport> last_salvage{};
     // What a recovery kit records about the vault (spec 03 §5.3): its uid, this node, this node's attestation keys and
-    // the manifest checkpoint. Public, like the key checks.
+    // the manifest checkpoints. Public values, like the key checks; the checkpoints also say where the vault is stored.
     std::optional<std::string> vault_uid{};  // base32
     std::string node_id{};
     std::vector<AttestationPublicKey> attestation_public_keys{};
+    // Only of a vault with one bucket: it doesn't say which bucket it is of, and a reader that knows nothing else would
+    // hold another bucket to it.
     std::optional<ManifestCheckpoint> checkpoint{};
+    std::vector<BucketCheckpoint> bucket_checkpoints{};  // every bucket with a recorded manifest
     RecoveryMaterial recovery{};
 };
 

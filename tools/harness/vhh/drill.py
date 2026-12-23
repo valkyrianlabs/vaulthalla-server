@@ -553,7 +553,8 @@ def negatives(c: Node, bucket: Bucket, private: Path, admin: str, kit_path: Path
     code, j = recover("--accept-rollback")
     report.check("negative: rollback accepted explicitly → restorable, reported", code == 0 and
                  j.get("freshness") == "rollback_accepted", j.get("freshness_report", "")[:300])
-    no_checkpoint = kit_variant("kit-no-checkpoint.json", lambda k: k["vaults"][0].pop("checkpoint", None))
+    no_checkpoint = kit_variant("kit-no-checkpoint.json", lambda k: [k["vaults"][0].pop(m, None) for m in
+                                                                     ("checkpoint", "bucket_checkpoints")])
     code, j = recover(kit_file=no_checkpoint)
     report.check("negative: rollback without a checkpoint → accepted, \"freshness unverified\"", code == 0 and
                  j.get("freshness") == "unverified" and "freshness unverified" in j.get("freshness_report", ""),
