@@ -600,7 +600,7 @@ VaultPtr update(const Actor& actor, const Update& req) {
         requirePolicyForRemotes(existing->id, *newPolicy);
     }
 
-    const auto limitNow = existing->type == VaultType::S3 ? db::query::fs::LocalSpace::limit(existing->id) : std::nullopt;
+    const auto limitNow = db::query::fs::LocalSpace::limit(existing->id);   // none for a vault without a bucket
     if (req.local_limit && *req.local_limit) {
         if (**req.local_limit == 0) throw Invalid("a local limit is more than 0 bytes; \"off\" removes it");
         requireLimitable(*existing, newPolicy ? newPolicy : currentPolicy(existing->id));

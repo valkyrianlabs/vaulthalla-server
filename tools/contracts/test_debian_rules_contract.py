@@ -32,6 +32,18 @@ class DebianRulesContractTests(unittest.TestCase):
         self.assertNotIn("c_args", default_options)
         self.assertIn("'buildtype=debug'", default_options)
 
+    def test_the_compile_before_a_release_uses_the_flags_of_the_package(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        rules = (repo_root / "debian" / "rules").read_text(encoding="utf-8")
+        script = (repo_root / "tools/dev/release-compile.sh").read_text(encoding="utf-8")
+        for name in ("DEB_BUILD_MAINT_OPTIONS", "DEB_CXXFLAGS_MAINT_STRIP"):
+            value = next(line.split("=", 1)[1].strip() for line in rules.splitlines() if line.startswith(f"export {name} ="))
+            self.assertIn(value, script, name)
+        options = rules.split("dh_auto_configure -- ", 1)[1].split("\n\n", 1)[0].replace("\\\n", " ").split()
+        for option in options:
+            if option != "-Dmanpage=true":
+                self.assertIn(option.split("$(", 1)[0], script)
+
     def test_build_flag_checker_rejects_unoptimized_and_noisy_builds(self) -> None:
         import importlib.util
 
