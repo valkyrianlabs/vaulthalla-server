@@ -3,6 +3,7 @@
 #include "config/Fwd.hpp"
 #include "ops/Actor.hpp"
 #include "ops/Upstream.hpp"
+#include "ops/VaultRemote.hpp"
 #include "db/model/ListQueryParams.hpp"
 #include "vault/Fwd.hpp"
 #include "vault/model/Vault.hpp"
@@ -104,6 +105,7 @@ struct Details {
     std::string remote{"none"};
     // opaque_v1 vaults: the encrypted manifest's status (db::query::sync::ManifestApply::status).
     std::optional<nlohmann::json> manifest{};
+    std::vector<vault_remote::RemoteInfo> remotes{};   // an S3 vault's buckets
 };
 
 enum class SyncStart { Started, RerunQueued };
@@ -141,7 +143,7 @@ struct Remove {
 // What deleting this vault would do, for the delete dialogs. Nothing changes.
 struct RemovalPlan {
     VaultPtr vault;
-    std::string provider;                      // S3: the API key's provider, else empty
+    std::string provider;                      // S3: the API key's provider, else empty; several with commas
     std::string bucket;
     bool encrypted_upstream = false;           // S3 objects are encrypted with the vault key
     unsigned int key_version = 0;
@@ -189,7 +191,8 @@ void requireRemovable(const Actor& actor, unsigned int vaultId);
 [[nodiscard]] std::vector<VaultPtr> list(const Actor& actor, db::model::ListQueryParams params = {},
                                          std::optional<vault::model::VaultType> type = std::nullopt);
 [[nodiscard]] PolicyPtr updateSync(const Actor& actor, unsigned int vaultId, const SyncPatch& patch);
-SyncStart triggerSync(const Actor& actor, unsigned int vaultId);
+// Without a remote every bucket's pass; Conflict for one that is paused.
+SyncStart triggerSync(const Actor& actor, unsigned int vaultId, const vault::remotes::Selector& remote = {});
 
 // ---- vaults the actor can reach (Vaulthalla Desktop's file browser) ----
 //

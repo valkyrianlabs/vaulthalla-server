@@ -144,11 +144,14 @@ struct RemoteAttachFailedHealth {
     std::string detail;   // the attach's last error
 };
 
-// An S3 vault whose remote access gate (storage/RemoteAccess.hpp) is not full: read_only (no writes reach its bucket;
-// local changes wait) or none (no request at all; remote-only files are unavailable). As the database records it.
+// A bucket of an S3 vault whose remote access gate (storage/RemoteAccess.hpp) is not full: read_only (no writes reach
+// it; local changes wait) or none (no request at all; files only it has are unavailable), which a paused remote is too.
+// As the database records it.
 struct VaultRemoteAccessHealth {
     unsigned int vaultId = 0;
     std::string vaultName;
+    std::string remote{};     // its name, for a vault with several; "" otherwise
+    bool paused = false;      // resumed with `vh vault remote set`, not by its access
     std::string reason;       // "" when none was given
     std::string setBy;
     std::time_t since = 0;
@@ -214,7 +217,7 @@ struct SystemHealth {
     std::vector<RemoteAttachFailedHealth> remoteDetachFailed;       // degraded
     std::vector<unsigned int> remoteDetachesUnfinished;             // informational: detaches still running
     std::vector<VaultRemoteAccessHealth> vaultsRemoteRestricted;    // degraded: access read_only
-    std::vector<VaultRemoteAccessHealth> vaultsRemoteUnavailable;   // degraded: access none
+    std::vector<VaultRemoteAccessHealth> vaultsRemoteUnavailable;   // degraded: access none, or paused
     std::optional<CloudAccountKeyHealth> cloudAccountKey;           // degraded when set
     std::vector<CloudStorageHealth> cloudStorage;                   // degraded unless every one is info
     HealthSummary summary;

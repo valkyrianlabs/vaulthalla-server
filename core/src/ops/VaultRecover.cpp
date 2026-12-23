@@ -1,6 +1,7 @@
 #include "ops/VaultRecover.hpp"
 
 #include "cloud/AccountPin.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "ops/CloudKeys.hpp"
 
 #include "audit/Trail.hpp"
@@ -632,7 +633,7 @@ Result recover(const Actor& actor, const Request& req, const vault_keys::Channel
     // that can't run leaves it to the first sync pass; a bucket without conditional writes still restores (the files
     // are readable), and its first publish says why the manifest isn't written.
     try {
-        (void)storage::bucket_capability::probeVault(vaultId);
+        (void)storage::bucket_capability::probeRemote(db::query::vault::Remote::only(vaultId));
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn("[ops::vault_recover] vault {}: the bucket could not be probed ({}); the first "
                                      "sync pass probes it", vaultId, e.what());

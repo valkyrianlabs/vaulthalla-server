@@ -2,6 +2,7 @@
 
 #include "ops/Actor.hpp"
 #include "storage/s3/Capability.hpp"
+#include "vault/Remotes.hpp"
 
 #include <optional>
 #include <string>
@@ -22,6 +23,9 @@ struct ProbeAnswer {
     unsigned int vault_id{};
     std::string vault_name;
     std::string layout;                          // transparent | path_v0 | opaque_v1
+    unsigned int remote_id{};                    // the bucket probed
+    std::string remote{};                         // its name; shown when the vault has several
+    bool several{false};
     vl::vaultfmt::manifest::WriteCapability previous{};     // what was stored before this probe
     bool previously_changed{false};              // the stored verdict was marked changed (bucket_capability_changed)
     storage::s3::ProbeResult probe;
@@ -31,8 +35,9 @@ struct ProbeAnswer {
 };
 
 // Probes the vault's bucket now and stores the verdict (replacing a changed one). Refusals: Denied, NotFound,
-// Invalid (not an S3 vault), Refused{"bucket_probe_failed"} when the probe could not reach a verdict.
-[[nodiscard]] ProbeAnswer probe(const Actor& actor, unsigned int vaultId);
+// Invalid (not an S3 vault), Conflict (the remote is paused), Refused{"bucket_probe_failed"} when the probe could not
+// reach a verdict, and vault::remotes::resolve's.
+[[nodiscard]] ProbeAnswer probe(const Actor& actor, unsigned int vaultId, const vault::remotes::Selector& remote = {});
 
 [[nodiscard]] nlohmann::json toJson(const ProbeAnswer& answer);
 

@@ -3,6 +3,7 @@
 #include "ops/Actor.hpp"
 #include "ops/FsRestore.hpp"
 #include "storage/s3/provider/StorageTier.hpp"
+#include "vault/Remotes.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -39,13 +40,18 @@ struct View {
         std::string tier{};
     };
     std::vector<Below> below{};                                 // a folder: those under it with a tier of their own
+    std::optional<std::string> remote{};                        // of a vault with several: whose tier this is
 };
 
 // Throw ops::Error types: NotFound, Denied, Invalid (a vault without a bucket, a file, a tier the provider doesn't
-// offer), ReadOnly (a held copy).
-[[nodiscard]] View show(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
-View set(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, const std::string& tier);
-View clear(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
+// offer), ReadOnly (a held copy). A directory has a tier per remote: `remote` names it, by default the only one whose
+// provider has tiers (vault::remotes::resolveForTiers, and its refusals).
+[[nodiscard]] View show(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
+                        const vault::remotes::Selector& remote = {});
+View set(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, const std::string& tier,
+         const vault::remotes::Selector& remote = {});
+View clear(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
+           const vault::remotes::Selector& remote = {});
 
 struct ApplyReport {
     uint64_t files{};                              // files at the path
@@ -61,6 +67,8 @@ struct ApplyReport {
     };
     std::map<std::string, Early> early;
     bool keeps_versions{false};                    // the bucket keeps (and bills) the objects a rewrite replaces
+    std::vector<storage::s3::provider::StorageTier> tiers{};   // the provider's
+    std::optional<std::string> remote{};           // of a vault with several: which bucket
 
     // Filled when `send`:
     RestoreGroup rewritten{};
@@ -77,6 +85,7 @@ struct ApplyReport {
 // Without `send` it only reports, from the index. What was rewritten is recorded object by object, so stopping it
 // loses nothing and the next run goes on. Also throws Conflict (the bucket is out of reach, a sync pass is running)
 // and Refused "price_budget".
-[[nodiscard]] ApplyReport apply(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool send);
+[[nodiscard]] ApplyReport apply(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool send,
+                                const vault::remotes::Selector& remote = {});
 
 }

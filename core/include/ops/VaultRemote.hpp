@@ -1,10 +1,14 @@
 #pragma once
 
 #include "config/Fwd.hpp"
+#include "db/query/sync/Event.hpp"
 #include "ops/Actor.hpp"
-#include "vault/RemoteAttach.hpp"
 #include "storage/RemoteAccess.hpp"
+#include "vault/RemoteAttach.hpp"
 #include "vault/RemoteDetach.hpp"
+#include "vault/RemoteFill.hpp"
+#include "vault/Remotes.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -30,6 +34,10 @@
 // probe's own object (which the probe deletes): then it records the attach and hands it to the RemoteAttachService.
 // A vault's type never changes through storage.vault.update: attach is the one path from local to S3, detach the one
 // path back.
+//
+// The further buckets of a vault that has one (design/storage/several-buckets.md §3): `vh vault remote add | list | set`,
+// ws vault.remote.add | .list | .set. Who and step-up: add as attach ("vault.remote.add:<id>"), set as detach without a
+// step-up, list as status. Audited vault.remote.add and vault.remote.set.
 namespace vh::ops::vault_remote {
 
 struct ItemCounts {
@@ -52,12 +60,19 @@ struct Status {
     ItemCounts items;
     DetachCounts detach_items;
     // An S3 vault's remote access gate (storage/RemoteAccess.hpp), as the daemon enforces it now; nullopt for a local
-    // vault.
+    // vault. With several remotes the first one's; `remotes` has each.
     std::optional<storage::remote_access::State> access;
+    struct RemoteAccess {
+        vault::model::VaultRemote remote;
+        storage::remote_access::State access;
+    };
+    std::vector<RemoteAccess> remotes;
 };
 
-// One vault, or with nullopt every live vault that has (or had) an attach and that the caller may view.
-[[nodiscard]] std::vector<Status> status(const Actor& actor, std::optional<unsigned int> vaultId = std::nullopt);
+// One vault, or with nullopt every live vault that has (or had) an attach and that the caller may view. `remote` narrows
+// one vault's `access` and `remotes` to that one.
+[[nodiscard]] std::vector<Status> status(const Actor& actor, std::optional<unsigned int> vaultId = std::nullopt,
+                                         const vault::remotes::Selector& remote = {});
 [[nodiscard]] nlohmann::json toJson(const Status& status);
 
 // "none" | "attaching:<state>" | "attached" | "detaching:<state>", for storage.vault.get and vault lists: what the
@@ -96,6 +111,8 @@ struct AccessRequest {
     unsigned int vault_id{};
     storage::remote_access::Mode mode{storage::remote_access::Mode::Full};
     std::optional<std::string> reason;
+    vault::remotes::Selector remote{};
+    bool all{false};           // every remote of the vault, instead of naming one
 };
 // Sets an S3 vault's remote access gate by hand (`vh vault remote access`): read_only stops every write to the bucket
 // (sync passes are skipped, local changes wait), none every request; full lifts it. The same permissions as detach,
@@ -111,6 +128,69 @@ struct AbortRequest {
 // the bucket (state aborted), retrying deletes the provider refuses; a detach's abort leaves the vault an S3 vault (the
 // local copies it fetched stay). Records the request; the service carries it out.
 [[nodiscard]] Status abort(const Actor& actor, const AbortRequest& request);
+
+// ---- several buckets ----------------------------------------------------------------------------------------------------
+
+// One remote as lists and vault info show it.
+struct RemoteInfo {
+    vault::model::VaultRemote remote;                       // its state as the running engine has it
+    std::string provider{};                                 // the API key's; empty when the key is gone
+    std::optional<std::string> publish{};                   // conditional | version_log | insufficient; none: not probed
+    storage::remote_access::State access{};
+    std::optional<db::query::sync::Event::LastPass> last_pass{};
+    // What it still lacks. Only for a vault with several remotes whose engine runs.
+    std::optional<vault::remotes::FillStatus> fill{};
+};
+[[nodiscard]] nlohmann::json toJson(const RemoteInfo& info);
+// Every remote in the order they were added; no request to any bucket. Without permission checks: for ops that have
+// checked the admin View permission on the vault.
+[[nodiscard]] std::vector<RemoteInfo> remotesOf(const vault::model::S3Vault& vault);
+
+struct RemoteList {
+    unsigned int vault_id{};
+    std::string vault_name;
+    std::vector<RemoteInfo> remotes;                        // empty for a local vault
+};
+[[nodiscard]] RemoteList list(const Actor& actor, unsigned int vaultId);
+[[nodiscard]] nlohmann::json toJson(const RemoteList& list);
+
+struct AddRequest {
+    unsigned int vault_id{};
+    unsigned int api_key_id{};
+    std::string bucket;
+    std::optional<std::string> name;           // default: the provider's short name
+    std::optional<std::string> storage_tier;   // none unless asked for
+    bool start{false};                         // otherwise only the estimate
+};
+struct AddResult {
+    unsigned int vault_id{};
+    std::string vault_name;
+    std::string bucket;
+    std::string provider;                      // its display name
+    std::optional<std::string> storage_tier;
+    vault::remotes::FillEstimate estimate;
+    bool sync_enabled{true};                   // the vault's sync, which fills the bucket
+    std::optional<RemoteInfo> added;           // when started
+};
+// Gives a vault that has a bucket another one, filled by the ordinary sync passes. Every check but the capability probe
+// runs without `start` too, and nothing is written then: only the new bucket is listed. Refusals: Denied, NotFound,
+// Invalid, Conflict (the name is taken, the vault isn't loaded) and Refused with vault::remotes::addBlockers' and
+// requireAddable's codes, or attach's for the bucket (bucket_listing_failed, bucket_not_empty, bucket_holds_this_vault,
+// bucket_probe_failed, bucket_capability_insufficient).
+[[nodiscard]] AddResult add(const Actor& actor, const AddRequest& request);
+[[nodiscard]] nlohmann::json toJson(const AddResult& result);
+
+struct SetRequest {
+    unsigned int vault_id{};
+    vault::remotes::Selector remote{};
+    std::optional<std::optional<int>> read_rank;   // an inner nullopt: by price again
+    std::optional<bool> paused;
+    std::optional<std::string> storage_tier;       // "default" clears it; for what is uploaded from now on
+};
+// Changes one remote's settings. A paused bucket gets no request at all: its uploads, deletes and its part of the trash
+// wait, reads go to the other buckets, and health reports it. Resuming starts its pass. Refusals: Denied, NotFound,
+// Invalid, Conflict (being removed), Refused (remote_required, remote_not_found, managed_storage).
+[[nodiscard]] RemoteInfo set(const Actor& actor, const SetRequest& request);
 
 // ---- managed storage (ops::cloud_storage only) -------------------------------------------------------------------------
 // The managed-storage service's own path (design/cloud/managed-remotes.md): no actor, permission or step-up, because
