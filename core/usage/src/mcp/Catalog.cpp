@@ -73,6 +73,7 @@ const std::vector<Exclusion>& exclusions() {
         {{"vault", "remote", "attach"}, "where a vault's data is stored is decided by a human"},
         {{"vault", "remote", "detach"}, "where a vault's data is stored is decided by a human"},
         {{"vault", "remote", "add"}, "where a vault's data is stored is decided by a human"},
+        {{"vault", "remote", "remove"}, "where a vault's data is stored is decided by a human"},
         {{"vault", "remote", "set"}, "whether and how a vault uses its buckets is decided by a human"},
         {{"vault", "remote", "access"}, "whether a vault may use its bucket is decided by a human"},
         {{"pricing", "source", "set"},

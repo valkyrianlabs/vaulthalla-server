@@ -58,7 +58,9 @@ struct AttestationPublicKey {
     std::optional<std::time_t> retired_at{};
 };
 
-// The vault's manifest v2 chain position (opaque_v1 vaults): a recovery kit's checkpoint (spec 03 §4.5).
+// The vault's manifest v2 chain position (opaque_v1 vaults): a recovery kit's checkpoint (spec 03 §4.5). Every bucket has a
+// chain of its own and a kit has room for one position, so with several this is the first bucket's
+// (design/storage/several-buckets.md, "Recovery").
 struct ManifestCheckpoint {
     uint64_t epoch{};
     std::string root_sha256{};

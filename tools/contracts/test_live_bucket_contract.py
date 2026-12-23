@@ -111,7 +111,7 @@ TOOLING_FORBIDDEN = re.compile(
 )
 
 LIVE_ENV_VARS = {"VH_LIVE_TESTS", "VH_R2_ADMIN_ACCESS_KEY", "VH_R2_ADMIN_SECRET_KEY", "VH_R2_ADMIN_ENDPOINT",
-                 "VH_R2_ADMIN_REGION", "VH_CF_API_TOKEN", "VH_B2_TEST_KEY_ID", "VH_B2_TEST_APP_KEY"}
+                 "VH_R2_ADMIN_REGION", "VH_CF_API_TOKEN", "VH_B2_TEST_KEY_ID", "VH_B2_TEST_APP_KEY", "VH_AWS_TEST"}
 
 NOT_TEST_BUCKETS = ["vh-test", "vh-test-", "vaulthalla", "vaulthalla-database-backups", "portfolio",
                     "docs-valkyrian-labs", "vh-test-foo", "vh-test-host-1-170000000", "VH-TEST-host-1-1700000000",

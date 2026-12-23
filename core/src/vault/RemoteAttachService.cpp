@@ -96,7 +96,7 @@ void RemoteAttachService::runOnce() {
         try {
             if (row.abort_requested_at && rd::beforeCutover(row.state)) {
                 const auto result = rd::runAbort(row.vault_id);
-                log::Registry::cloud()->info("[RemoteDetach] Vault {}: aborted; the vault is still an S3 vault ({} "
+                log::Registry::cloud()->info("[RemoteDetach] Vault {}: aborted; the vault keeps its bucket ({} "
                                              "copied envelope(s) cleared, {} kept)", row.vault_id,
                                              result.envelopes_cleared, result.envelopes_kept);
                 continue;
@@ -106,8 +106,9 @@ void RemoteAttachService::runOnce() {
             deps.stop = stop;
             const auto result = rd::run(row.vault_id, deps);
             if (result.state == rd::State::Failed)
-                log::Registry::cloud()->error("[RemoteDetach] Vault {}: detaching the remote failed; the vault is still "
-                                              "an S3 vault: {}", row.vault_id, result.error.value_or("?"));
+                log::Registry::cloud()->error("[RemoteDetach] Vault {}: {} the remote failed; the vault keeps its "
+                                              "bucket: {}", row.vault_id, row.removal() ? "removing" : "detaching",
+                                              result.error.value_or("?"));
         } catch (const std::exception& e) {
             log::Registry::cloud()->warn("[RemoteDetach] Vault {}: {}", row.vault_id, e.what());
             try {

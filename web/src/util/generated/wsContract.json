@@ -19255,7 +19255,7 @@
           ]
         },
         {
-          "description": "S3 vaults whose remote detach failed before its cutover (vault.remote.status): the vault is still an S3 vault and syncs as before; an operator resumes or aborts the detach. Any entry makes the node at least degraded.",
+          "description": "S3 vaults whose remote detach, or the removal of one of whose buckets, failed before its cutover (vault.remote.status): the vault keeps the bucket and syncs as before; an operator resumes or aborts it. Any entry makes the node at least degraded.",
           "fields": [
             {
               "minimum": 0,
@@ -19289,7 +19289,7 @@
           ]
         },
         {
-          "description": "Vaults whose remote detach is still running. Never degrades health by itself.",
+          "description": "Vaults whose remote detach or bucket removal is still running. Never degrades health by itself.",
           "items": "integer",
           "name": "remote_detaches_unfinished",
           "required": false,
@@ -24936,6 +24936,15 @@
           ]
         },
         {
+          "description": "When that root was published (ISO 8601): later changes are not in it. A bucket that fell behind another one of the vault's gives an older state.",
+          "name": "published_at",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "enum": [
             "unverified",
             "verified",
@@ -26750,7 +26759,7 @@
       "name": "VaultRemoteAttach"
     },
     {
-      "description": "A vault's remote detach (vault_remote_detach).",
+      "description": "A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).",
       "fields": [
         {
           "description": "preparing to verifying: the vault is an S3 vault and in use while every file is held and verified locally; cutover: the vault is local and its engine is switched; done; failed: something failed before the cutover, the vault is still an S3 vault (start the detach again to resume); aborted.",
@@ -26779,6 +26788,47 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "Set when one of several buckets is removed (vault.remote.remove): the vault stays an S3 vault on the others, and only the files none of them has are held locally. null: the vault's only bucket is detached.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "remote_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Files only this bucket had are fetched first.",
+              "name": "fetch_first",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "archived_ok",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "removal",
+          "required": false,
+          "types": [
+            "object",
+            "null"
           ]
         },
         {
@@ -27561,6 +27611,316 @@
       "name": "VaultRemoteProgress"
     },
     {
+      "description": "ops::vault_remote::toJson(RemoveResult): what taking one of a vault's buckets away means, and whether it started.",
+      "fields": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its name.",
+          "name": "remote",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Left as it is.",
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "What is in the way of the request as it was made; empty: it can start.",
+          "fields": [
+            {
+              "enum": [
+                "only_copy",
+                "only_archived_copies",
+                "fetch_no_space"
+              ],
+              "name": "code",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "message",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "blockers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "description": "The vault's files.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Of those, the bucket has.",
+              "minimum": 0,
+              "name": "held",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "In no other bucket, but on the server's disk.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "disk_only",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Nowhere else: fetch_first downloads them.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "only_copy",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Of only_copy, can't be downloaded now (archived, or access is closed).",
+              "minimum": 0,
+              "name": "unreadable",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk, and only archived in the other buckets.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "only_archived",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Files in the trash whose content is nowhere else.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "trash",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Earlier versions only this bucket's history holds.",
+              "minimum": 0,
+              "name": "versions",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Of downloading only_copy, at list prices.",
+              "name": "fetch_cost",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "currency",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Why the price is missing.",
+              "name": "unpriced",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "plan",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "VaultRemoteRemoval"
+    },
+    {
       "description": "ops::vault_remote::toJson(Status): a vault's remote storage, its access, its attach and its detach.",
       "fields": [
         {
@@ -27599,7 +27959,7 @@
           ]
         },
         {
-          "description": "none, attaching:<state>, attached or detaching:<state>.",
+          "description": "none, attaching:<state>, attached, detaching:<state>, or removing:<state> while one of several buckets is taken away.",
           "name": "remote",
           "required": true,
           "types": [
@@ -29315,7 +29675,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "0bf792275c28d40cfc3f066b98a62c487599b19dcfdd292579f081e4d5ffd38d",
+  "models_hash": "9c68c181339b885d87796d4884fc039e2300ac015f6935120241bced80a9da38",
   "protocol": {
     "min": 1,
     "version": 1
@@ -95042,6 +95402,15 @@
           ]
         },
         {
+          "description": "When that root was published (ISO 8601): later changes are not in it. A bucket that fell behind another one of the vault's gives an older state.",
+          "name": "published_at",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "enum": [
             "unverified",
             "verified",
@@ -96262,7 +96631,7 @@
       "client_timeout_ms": 60000,
       "command": "vault.remote.abort",
       "confirmations": [],
-      "description": "Abort an attach or a detach before its cutover. An attach's abort deletes everything it uploaded from the bucket, each object by the version the attach recorded, in the background, and releases the bucket (state aborted); nothing the attach did not write is deleted, the vault itself was never changed, and a delete the provider refuses is retried and stays listed. A detach's abort leaves the vault an S3 vault; the local copies it fetched stay. confirm must be the vault's name. With a keys step-up bound to the vault (#359); the same permissions as vault.remote.attach, without the API key's.",
+      "description": "Abort an attach, a detach or a bucket's removal before its cutover. An attach's abort deletes everything it uploaded from the bucket, each object by the version the attach recorded, in the background, and releases the bucket (state aborted); nothing the attach did not write is deleted, the vault itself was never changed, and a delete the provider refuses is retried and stays listed. A detach's or removal's abort leaves the vault its bucket; the local copies it fetched stay. confirm must be the vault's name. With a keys step-up bound to the vault (#359); the same permissions as vault.remote.attach, without the API key's.",
       "effect": "destructive",
       "input": "payload",
       "operation": null,
@@ -96356,7 +96725,7 @@
           ]
         },
         {
-          "description": "none, attaching:<state>, attached or detaching:<state>.",
+          "description": "none, attaching:<state>, attached, detaching:<state>, or removing:<state> while one of several buckets is taken away.",
           "name": "remote",
           "required": true,
           "types": [
@@ -97116,7 +97485,7 @@
           ]
         },
         {
-          "description": "none, attaching:<state>, attached or detaching:<state>.",
+          "description": "none, attaching:<state>, attached, detaching:<state>, or removing:<state> while one of several buckets is taken away.",
           "name": "remote",
           "required": true,
           "types": [
@@ -97286,7 +97655,7 @@
       "client_timeout_ms": 60000,
       "command": "vault.remote.detach",
       "confirmations": [],
-      "description": "Detach the remote of an S3 vault (design/storage/attach-remote.md, \"The reverse\"): the vault keeps its id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no content in a legacy format, every key version its files use held, no event-driven sync, no open sync conflict); then in the background every file without a local copy is fetched, every local copy is authenticated, and every recovery envelope is copied from the bucket into the database, before the vault switches in one transaction. The bucket and its objects are left in place. vault.remote.status follows it; a failed detach started again resumes. confirm must be the vault's name. With a keys step-up bound to the vault (#359); the vault's admin Edit and sync config Edit permissions and the encryption-key Rotate permission.",
+      "description": "Detach the remote of an S3 vault (design/storage/attach-remote.md, \"The reverse\"): the vault keeps its id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no content in a legacy format, every key version its files use held, no event-driven sync, no open sync conflict); then in the background every file without a local copy is fetched, every local copy is authenticated, and every recovery envelope is copied from the bucket into the database, before the vault switches in one transaction. The bucket and its objects are left in place. vault.remote.status follows it; a failed detach started again resumes. confirm must be the vault's name. A vault with several buckets is refused until all but one are removed (vault.remote.remove). With a keys step-up bound to the vault (#359); the vault's admin Edit and sync config Edit permissions and the encryption-key Rotate permission.",
       "effect": "destructive",
       "input": "payload",
       "operation": null,
@@ -97339,6 +97708,7 @@
         "key_version_missing",
         "event_sync_active",
         "sync_conflicts_open",
+        "several_remotes_unsupported",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -97356,6 +97726,7 @@
         "key_version_missing",
         "event_sync_active",
         "sync_conflicts_open",
+        "several_remotes_unsupported",
         "step_up_required",
         "recovery_cooldown"
       ],
@@ -97396,7 +97767,7 @@
           ]
         },
         {
-          "description": "none, attaching:<state>, attached or detaching:<state>.",
+          "description": "none, attaching:<state>, attached, detaching:<state>, or removing:<state> while one of several buckets is taken away.",
           "name": "remote",
           "required": true,
           "types": [
@@ -97637,6 +98008,420 @@
         }
       ],
       "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "vault.remote.remove",
+      "confirmations": [],
+      "description": "Take one of a vault's several buckets away (design/storage/several-buckets.md, \"Removing a remote\"). Without confirm it only reports what that would mean and what is in the way. With confirm (the vault's name) the bucket's sync passes stop, files no other bucket has are checked on the server's disk, and then what the server recorded about the bucket is forgotten, in the background; vault.remote.status follows it and vault.remote.abort ends it. The bucket and everything in it stay as they are: nothing is written or deleted there. Refused (only_copy) while a file, a file in the trash or an earlier version has its only copy there; fetch_first first downloads such files to the server's disk. Refused (only_archived_copies) while files that are not on disk would be left only in archived copies, unless archived_ok. The last bucket is detached instead (last_remote). With a keys step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "One of the vault's remotes (vault.remote.list).",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The vault's name: starts it. Absent: only the report.",
+          "generator": {
+            "attrs": [
+              "name"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Download files only this bucket has to the server's disk first.",
+          "name": "fetch_first",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Accept files whose other bucket copies are all archived.",
+          "name": "archived_ok",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "last_remote",
+        "only_copy",
+        "only_archived_copies",
+        "fetch_no_space",
+        "managed_storage",
+        "remote_required",
+        "remote_not_found",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "last_remote",
+        "only_copy",
+        "only_archived_copies",
+        "fetch_no_space",
+        "managed_storage",
+        "remote_required",
+        "remote_not_found",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its name.",
+          "name": "remote",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Left as it is.",
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "What is in the way of the request as it was made; empty: it can start.",
+          "fields": [
+            {
+              "enum": [
+                "only_copy",
+                "only_archived_copies",
+                "fetch_no_space"
+              ],
+              "name": "code",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "message",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "blockers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "description": "The vault's files.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Of those, the bucket has.",
+              "minimum": 0,
+              "name": "held",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "In no other bucket, but on the server's disk.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "disk_only",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Nowhere else: fetch_first downloads them.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "only_copy",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Of only_copy, can't be downloaded now (archived, or access is closed).",
+              "minimum": 0,
+              "name": "unreadable",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk, and only archived in the other buckets.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "only_archived",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Files in the trash whose content is nowhere else.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "The first few.",
+                  "items": "string",
+                  "name": "paths",
+                  "required": true,
+                  "types": [
+                    "array"
+                  ]
+                }
+              ],
+              "name": "trash",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Earlier versions only this bucket's history holds.",
+              "minimum": 0,
+              "name": "versions",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Of downloading only_copy, at list prices.",
+              "name": "fetch_cost",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "currency",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Why the price is missing.",
+              "name": "unpriced",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "plan",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": "VaultRemoteRemoval",
+      "step_up": "keys",
       "untyped_refusals": [],
       "variants": []
     },
@@ -98069,5 +98854,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "8b881b6e0f1b753b6194985d1232e9cffc1b8d35b9fd39b224a3346e1de6c8b0"
+  "ws_hash": "f51af09a9d9057707625a0857308250beaf799f7a9ee21d625b0ed0ec3fe6607"
 }

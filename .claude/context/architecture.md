@@ -1733,9 +1733,16 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 - **Adding and changing remotes** (`ops::vault_remote::add|list|set`): `add` without `start` lists the new bucket and
   returns `vault::remotes::estimateFill`; with it, probe, keys step-up, `Remote::add` (state filling), then
   `storage::Manager::swapEngine`; the ordinary passes fill it. `set` pauses through the live `storage::Remote::setState` (no
-  engine swap); a paused remote gets no request (`remote_access::setPaused`: `mode()` is None, `state()` stays what was
+  engine swap); a paused remote gets no request (`remote_access::follow` the state: `mode()` is None, `state()` stays what was
   set, `s3::Controller::recordRequest` refuses), its pass ends stalled, and health lists it (`vault_remote_unavailable`,
   `paused`). Read rank and tier swap the engine. Tests: `test_vault_buckets.cpp`.
+- **Taking a remote away** (`ops::vault_remote::remove`, `vault/RemoteRemoval.hpp`): `planRemoval` (no request) finds what
+  only that bucket holds; `removalBlockers` → `only_copy`, `only_archived_copies`, `fetch_no_space`. It then runs as a
+  detach of that remote (`detach::Row::removal`, kept in the row's `estimate`; state Removing, gate read-only), whose cutover is
+  `RemoteDetach::cutoverRemoval`: the `vault_remote` row and all that cascades from it, and
+  `remote_access::close` for whatever still holds the old `storage::Remote`. The bucket gets no write or delete.
+- **Checkpoints and several buckets:** `vault.keys.status` (hence a kit) carries the first bucket's chain position only;
+  recovery from another bucket with it is refused as rollback or fork. Known, see several-buckets.md "Recovery".
 - **Several remotes in one vault** (`opaque_v1` only). Reads: `CloudEngine::readSources` (the remotes whose index names
   the current generation, `sync::model::holdsGeneration`, and that may be read; by `read_rank`, download price, age), then
   `readFrom` (next remote when one fails; hydrate backs off per file and remote). The one place that decides "archived"
@@ -1912,7 +1919,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   goes through `pricing::PriceSubject` (no engine), operation `remote_attach`. Pre-attach local versions keep
   `upstream_state = 'none'`. Not built: re-attaching the vault's own earlier bucket, an `OperationSpec` (so no Tier B
   oracle entry). Health `remote_attach_failed` (degraded), `remote_attaches_unfinished`; `storage.vault.get` adds
-  `remote` (`ops::vault_remote::remoteSummary`: none, attaching:<state>, attached, detaching:<state>). Tests
+  `remote` (`ops::vault_remote::remoteSummary`: none, attaching:<state>, attached, detaching:<state>, removing:<state>). Tests
   `RemoteAttach*` (`test_remote_attach.cpp`), parity `VaultRemoteParityTest.*`.
 - **Detach a remote from a vault** (attach-remote.md "The reverse"; `vault::remote::detach`, `vault/RemoteDetach.hpp`,
   migration 139 `vault_remote_detach` + `vault_remote_detach_item`, catalog `db::query::vault::RemoteDetach`). States

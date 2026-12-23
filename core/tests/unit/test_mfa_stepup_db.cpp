@@ -258,6 +258,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                              "with start (VaultBucketsTest)"},
         {"vault.remote.detach", "needs an S3 vault that meets the detach's preconditions and the vault's name; the ops "
                                 "gate runs after those checks (RemoteDetachTest)"},
+        {"vault.remote.remove", "needs a vault with two buckets and its name; the ops gate runs after the checks, only with "
+                                "confirm (VaultBucketsTest)"},
         {"vault.remote.abort", "needs an attach before its cutover and the vault's name; the gate runs after those "
                                "checks (RemoteAttachTest)"},
     };

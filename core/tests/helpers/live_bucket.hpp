@@ -23,6 +23,7 @@
 //  - A guard violation is recorded as well as thrown, so it fails the test even when the code under test swallows it.
 //  - tools/contracts/test_live_bucket_contract.py keeps provider administration in tests behind this helper.
 
+#include "aws/RolesAnywhere.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/curl/Http.hpp"
@@ -774,6 +775,35 @@ inline B2Target b2Target() {
     };
     read("VH_B2_TEST_KEY_ID", t.key_id);
     read("VH_B2_TEST_APP_KEY", t.app_key);
+    return t;
+}
+
+// ---- AWS --------------------------------------------------------------------------------------------------------------
+
+// AWS, reached the way the product does: IAM Roles Anywhere, no access key. No credential is kept for it. Whoever runs the
+// test creates a bucket named like a run bucket, a trust anchor, a profile and a role that reaches that bucket only, hands
+// them over in VH_AWS_TEST, and deletes all of it afterwards (testing.md):
+//   {"bucket": …, "region": …, "roles_anywhere": {the three ARNs, "certificate_source": "files", the two PEM paths}}
+struct AwsTarget {
+    std::string bucket, region;
+    aws::RolesAnywhere sign_in;
+    [[nodiscard]] std::shared_ptr<vault::model::APIKey> s3Key() const {
+        auto key = std::make_shared<vault::model::APIKey>(0, "live-aws", vault::model::S3Provider::AWS, "", "", region,
+                                                          "https://s3." + region + ".amazonaws.com");
+        key->auth = aws::AuthMode::RolesAnywhere;
+        key->roles_anywhere = sign_in;
+        return key;
+    }
+};
+
+// nullopt when VH_AWS_TEST isn't set. Refuses a bucket that isn't named as a run bucket.
+inline std::optional<AwsTarget> awsTarget() {
+    const auto text = env("VH_AWS_TEST");
+    if (text.empty()) return std::nullopt;
+    const auto j = nlohmann::json::parse(text);
+    AwsTarget t{.bucket = j.at("bucket"), .region = j.at("region"), .sign_in = j.at("roles_anywhere").get<aws::RolesAnywhere>()};
+    if (!isRunBucketName(t.bucket)) throw std::invalid_argument("VH_AWS_TEST names a bucket that isn't a test bucket: " + t.bucket);
+    if (const auto problem = aws::problemWith(t.sign_in)) throw std::invalid_argument("VH_AWS_TEST: " + *problem);
     return t;
 }
 

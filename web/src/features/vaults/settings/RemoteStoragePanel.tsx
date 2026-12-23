@@ -84,7 +84,7 @@ const OperationBadge = ({ status }: { status: VaultRemoteStatus }) => {
   const failed = state === 'failed'
   return (
     <Badge tone={failed ? 'danger' : 'info'} dot pulse={!failed}>
-      {op === 'detach' ? 'Detaching' : 'Attaching'} · {failed ? 'stopped' : phaseLabel(state).toLowerCase()}
+      {op === 'attach' ? 'Attaching' : status.detach?.removal ? 'Removing a bucket' : 'Detaching'} · {failed ? 'stopped' : phaseLabel(state).toLowerCase()}
     </Badge>
   )
 }
@@ -120,12 +120,17 @@ const LastOutcome = ({ status }: { status: VaultRemoteStatus | null }) => {
   if (detach?.state === 'done')
     return (
       <p className="text-sm text-fg-subtle">
-        Detached {formatDateTime(detach.done_at)}. Bucket <span className="font-mono text-xs">{detach.bucket}</span> was left as
+        {detach.removal ? 'Taken out of the vault' : 'Detached'} {formatDateTime(detach.done_at)}. Bucket <span className="font-mono text-xs">{detach.bucket}</span> was left as
         it was.
       </p>
     )
   if (detach?.state === 'aborted')
-    return <p className="text-sm text-fg-subtle">A detach was aborted {formatDateTime(detach.aborted_at)}; the vault kept its bucket.</p>
+    return (
+      <p className="text-sm text-fg-subtle">
+        {detach.removal ? 'Taking a bucket away' : 'A detach'} was aborted {formatDateTime(detach.aborted_at)}; the vault kept its
+        bucket.
+      </p>
+    )
   if (attach?.state === 'done') return <p className="text-sm text-fg-subtle">Attached {formatDateTime(attach.done_at)}.</p>
   if (attach?.state === 'aborted')
     return (
@@ -147,6 +152,7 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
   const abortAsked = (op === 'detach' ? status.detach?.abort_requested_at : status.attach?.abort_requested_at) !== null
   const bucket = op === 'detach' ? status.detach?.bucket : status.attach?.bucket
   const error_ = lastError(status)
+  const removal = op === 'detach' ? status.detach?.removal : null // one of several buckets, taken away from the CLI
 
   const run = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>, done: string) => {
     setBusy(kind)
@@ -164,9 +170,13 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
 
   const abort = async () => {
     const ok = await confirm({
-      title: op === 'detach' ? 'Abort the detach?' : 'Abort the attach?',
+      title:
+        removal ? 'Keep the bucket?'
+        : op === 'detach' ? 'Abort the detach?'
+        : 'Abort the attach?',
       description:
-        op === 'detach' ?
+        removal ? 'The vault keeps the bucket and syncs with it again. Files fetched so far stay on this server.'
+        : op === 'detach' ?
           'The vault stays an S3 vault and keeps syncing with its bucket. Files fetched so far stay on this server.'
         : 'Everything the attach uploaded is deleted from the bucket; nothing else in it is touched. The vault stays local.',
       confirmLabel: 'Abort',
@@ -181,7 +191,15 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
     run(
       'resume',
       () =>
-        op === 'detach' ?
+        removal ?
+          api.send('vault.remote.remove', {
+            vault_id: vault.id,
+            remote_id: removal.remote_id,
+            confirm: vault.name,
+            fetch_first: removal.fetch_first,
+            archived_ok: removal.archived_ok,
+          })
+        : op === 'detach' ?
           api.send('vault.remote.detach', { vault_id: vault.id, confirm: vault.name })
         : api.send('vault.remote.attach', {
             vault_id: vault.id,
@@ -190,7 +208,9 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
             storage_tier: status.attach!.storage_tier,
             accept_unpriced: status.attach!.accept_unpriced,
           }),
-      op === 'detach' ? 'Detach resumed' : 'Attach resumed',
+      removal ? 'Removal resumed'
+      : op === 'detach' ? 'Detach resumed'
+      : 'Attach resumed',
     )
 
   const files = p ? `${formatInt(p.files_done)} of ${formatInt(p.files_total)}` : DASH
@@ -248,11 +268,14 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
       : null}
       <p className="text-xs text-fg-subtle">
         {failed ?
-          op === 'detach' ?
+          removal ? 'The vault still uses the bucket and syncs with it as before. Resume to pick up where it stopped, or abort it.'
+          : op === 'detach' ?
             'The vault is still an S3 vault and syncs as before. Resume to pick up where it stopped, or abort it.'
           : 'The vault is still local and untouched. Resume with the same bucket, or abort to delete what was uploaded.'
         : abortAsked ?
           'Abort requested: the server is ending it.'
+        : removal ?
+          'Nothing more is sent to the bucket. The vault stays in use; the bucket is forgotten once every file only it has is held and verified here, and is left as it is.'
         : op === 'detach' ?
           'The vault stays in use and keeps syncing until every file is held and verified here; then it switches in one step.'
         : 'The vault stays local and in use until every upload is verified; then it switches in one step.'}

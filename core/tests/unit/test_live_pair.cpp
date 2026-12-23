@@ -1,8 +1,9 @@
 // A vault with buckets at two real providers (design/storage/several-buckets.md), from `vh vault remote add` down:
-// Cloudflare R2, whose manifest is published with conditional writes, and Backblaze B2, whose is a log of versions.
+// Cloudflare R2 or AWS S3, whose manifest is published with conditional writes, and Backblaze B2, whose is a log of versions.
 //
-// Opt-in (testing.md, "Live provider tests"): the two run buckets of tests/helpers/live_bucket.hpp and a database. The vault
-// uses both buckets whole, as the product does, so the test empties them when it ends; the run then deletes them.
+// Opt-in (testing.md, "Live provider tests"): the run buckets of tests/helpers/live_bucket.hpp and a database. The vault
+// uses its buckets whole, as the product does, so the test empties them when it ends; the run then deletes them. The AWS
+// bucket belongs to whoever set VH_AWS_TEST, who deletes it.
 //
 // Run: (eval "$(grep -E '^export VH_(R2_ADMIN|B2_TEST)_' <repo>/.bashrc)"; VH_LIVE_TESTS=1 bin/tests/run_unit.sh
 //       --build-dir <build> -j 1 -- --gtest_filter='LivePair.*')
@@ -31,6 +32,7 @@
 #include "sync/model/Event.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "vault/RemoteDetach.hpp"
 #include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -56,7 +58,7 @@ protected:
     inline static std::shared_ptr<sync::Controller> previousController;
 
     static void SetUpTestSuite() {
-        if (!live::optedIn() || !live::target().configured() || !live::b2Target().configured()) return;
+        if (!live::optedIn() || !live::b2Target().configured()) return;
         if (!setUpDbSuite("test_live_pair")) return;
         concurrency::ThreadPoolManager::instance().shutdown();
         concurrency::ThreadPoolManager::instance().init();
@@ -75,13 +77,11 @@ protected:
 
     void SetUp() override {
         if (!live::optedIn()) GTEST_SKIP() << "live tests are opt-in: set VH_LIVE_TESTS=1 (and both providers' credentials)";
-        if (!live::target().configured() || !live::b2Target().configured())
-            GTEST_SKIP() << "the credentials of R2 and of B2 are needed";
+        if (!live::b2Target().configured()) GTEST_SKIP() << "VH_B2_TEST_* are not set";
         Suite::SetUp();
         if (IsSkipped()) return;
         (void)live::takeViolations();
         try {
-            r2Bucket = live::RunBucket::get().ensure();
             b2Bucket = live::RunB2Bucket::get().ensure();
         } catch (const std::exception& e) {
             FAIL() << e.what();
@@ -92,12 +92,37 @@ protected:
         storage::bucket_capability::setControllerFactoryForTesting([](const uint32_t keyId, const std::string& bucket) {
             return vault::remote::controllerFor(0, keyId, bucket);
         });
-        const auto store = [](std::shared_ptr<vault::model::APIKey> key) {
-            key->user_id = superUser->id;
-            return runtime::Deps::get().apiKeyManager->addAPIKey(key);
-        };
-        r2Key = store(live::apiKey(live::target()));
         b2Key = store(live::RunB2Bucket::get().b2().s3Key());
+    }
+
+    static unsigned int store(std::shared_ptr<vault::model::APIKey> key) {
+        key->user_id = superUser->id;
+        return runtime::Deps::get().apiKeyManager->addAPIKey(key);
+    }
+
+    // A new vault whose only bucket is `name`'s.
+    void createVault(const std::string& name, const std::shared_ptr<vault::model::APIKey>& key, const std::string& bucket) {
+        first = name;
+        const auto created = ops::vaults::create(superUser, {.name = "live_pair", .type = vault::model::VaultType::S3,
+                                                             .s3 = ops::vaults::S3Spec{.api_key_id = store(key), .bucket = bucket}});
+        vault = created->id;
+        ASSERT_EQ(std::static_pointer_cast<vault::model::S3Vault>(created)->storage_layout,
+                  vault::model::StorageLayout::OpaqueV1);
+        ASSERT_EQ(stored(first).bucket, bucket);
+    }
+
+    // `vh vault remote add`: the estimate, then the bucket, filled by ordinary passes until it is checked and active.
+    void addB2() const {
+        const auto add = "vault remote add " + id() + " --api-key " + std::to_string(b2Key) + " --bucket " + b2Bucket + " --name b2";
+        const auto estimate = cli(add);
+        ASSERT_EQ(estimate.first, 0) << estimate.second;
+        std::cout << estimate.second << std::flush;
+        EXPECT_NE(estimate.second.find("Nothing was changed"), std::string::npos);
+        const auto started = cli(add + " --yes");
+        ASSERT_EQ(started.first, 0) << started.second;
+        for (int i = 0; i < 4 && stored("b2").state == RemoteState::Filling; ++i) ASSERT_NO_FATAL_FAILURE(pass("b2"));
+        std::cout << cli("vault remote list " + id()).second << std::flush;
+        ASSERT_EQ(stored("b2").state, RemoteState::Active);
     }
 
     void TearDown() override {
@@ -106,9 +131,12 @@ protected:
         vault::model::setNewEncryptingLayoutForTesting(vault::model::StorageLayout::PathV0);
         if (vault) runtime::Deps::get().storageManager->removeVault(vault);
         try {
-            const auto r2 = live::emptyUnder(live::RunBucket::get().admin(), live::RunBucket::get().key(), r2Bucket, "");
-            const auto b2 = live::emptyB2Under(live::RunB2Bucket::get().b2(), b2Bucket, "");
-            std::cout << "[live] removed " << r2 << " object(s) from R2 and " << b2 << " version(s) from B2" << std::endl;
+            if (first == "r2")
+                std::cout << "[live] removed " << live::emptyUnder(live::RunBucket::get().admin(), live::RunBucket::get().key(),
+                                                                   live::RunBucket::get().ensure(), "")
+                          << " object(s) from R2" << std::endl;
+            std::cout << "[live] removed " << live::emptyB2Under(live::RunB2Bucket::get().b2(), b2Bucket, "")
+                      << " version(s) from B2" << std::endl;
         } catch (const std::exception& e) {
             ADD_FAILURE() << "[live] cleanup failed: " << e.what();
         }
@@ -154,16 +182,25 @@ protected:
             << remote << ": " << task->event->error_message << task->event->stall_reason;
     }
 
-    // The file's content, fetched from this bucket while the other one is paused, with nothing on disk.
-    [[nodiscard]] std::string readOnlyFrom(const std::string& remote, const std::string& path) const {
-        const std::string other = remote == "r2" ? "b2" : "r2";
-        EXPECT_EQ(cli("vault remote set " + id() + " " + other + " --pause").first, 0);
+    void evict(const std::string& path) const {
         std::error_code ec;
         std::filesystem::remove(row(path)->backing_path, ec);
+    }
+
+    // The file's content, fetched from a bucket: nothing is on disk.
+    [[nodiscard]] std::string fetched(const std::string& path) const {
+        evict(path);
+        const auto bytes = storage::readAll(*engine()->openPlaintextReader(row(path)), 64u << 20);
+        return {bytes.begin(), bytes.end()};
+    }
+
+    // The same from this bucket alone: the other one is paused.
+    [[nodiscard]] std::string readOnlyFrom(const std::string& remote, const std::string& path) const {
+        const auto other = remote == "b2" ? first : std::string("b2");
+        EXPECT_EQ(cli("vault remote set " + id() + " " + other + " --pause").first, 0);
         std::string text;
         try {
-            const auto bytes = storage::readAll(*engine()->openPlaintextReader(row(path)), 64u << 20);
-            text.assign(bytes.begin(), bytes.end());
+            text = fetched(path);
         } catch (const std::exception& e) {
             ADD_FAILURE() << path << " from " << remote << ": " << e.what();
         }
@@ -180,44 +217,34 @@ protected:
         return !versions.empty() && versions.front().action == "upload";   // newest first
     }
 
+    // 12 MiB: three parts.
+    [[nodiscard]] static std::string large() {
+        std::string out(12u << 20, '\0');
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] = static_cast<char>((i * 31 + (i >> 11)) & 0xff);
+        return out;
+    }
+
     bool active = false;
-    std::string r2Bucket, b2Bucket;
-    unsigned int r2Key{}, b2Key{};
+    std::string first, b2Bucket;   // the name of the vault's first bucket
+    unsigned int b2Key{};
     uint32_t vault{};
 };
 
 TEST_F(LivePair, AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile) {
-    const auto created = ops::vaults::create(superUser, {.name = "live_pair", .type = vault::model::VaultType::S3,
-                                                         .s3 = ops::vaults::S3Spec{.api_key_id = r2Key, .bucket = r2Bucket}});
-    vault = created->id;
-    ASSERT_EQ(std::static_pointer_cast<vault::model::S3Vault>(created)->storage_layout, vault::model::StorageLayout::OpaqueV1);
-    const auto named = cli("vault remote list " + id());
-    ASSERT_NE(named.second.find("r2"), std::string::npos) << named.second;
-
-    std::string large(12u << 20, '\0');   // three parts
-    for (std::size_t i = 0; i < large.size(); ++i) large[i] = static_cast<char>((i * 31 + (i >> 11)) & 0xff);
+    if (!live::target().configured()) GTEST_SKIP() << "VH_R2_ADMIN_* are not set";
+    ASSERT_NO_FATAL_FAILURE(createVault("r2", live::apiKey(live::target()), live::RunBucket::get().ensure()));
+    const auto content = large();
     write("/small.txt", "small");
-    write("/large.bin", large);
+    write("/large.bin", content);
     write("/relayed.txt", "only R2 has it when B2 is added");
     ASSERT_NO_FATAL_FAILURE(pass("r2"));
-    std::filesystem::remove(row("/relayed.txt")->backing_path);
-
-    // The estimate, then the bucket, filled by ordinary passes until it is checked and active.
-    const auto add = "vault remote add " + id() + " --api-key " + std::to_string(b2Key) + " --bucket " + b2Bucket + " --name b2";
-    const auto estimate = cli(add);
-    ASSERT_EQ(estimate.first, 0) << estimate.second;
-    std::cout << estimate.second << std::flush;
-    EXPECT_NE(estimate.second.find("Nothing was changed"), std::string::npos);
-    const auto started = cli(add + " --yes");
-    ASSERT_EQ(started.first, 0) << started.second;
-    for (int i = 0; i < 4 && stored("b2").state == RemoteState::Filling; ++i) ASSERT_NO_FATAL_FAILURE(pass("b2"));
-    std::cout << cli("vault remote list " + id()).second << std::flush;
-    ASSERT_EQ(stored("b2").state, RemoteState::Active);
+    evict("/relayed.txt");
+    ASSERT_NO_FATAL_FAILURE(addB2());
 
     for (const auto* remote : {"r2", "b2"}) {
         EXPECT_EQ(readOnlyFrom(remote, "/small.txt"), "small") << remote;
         EXPECT_EQ(readOnlyFrom(remote, "/relayed.txt"), "only R2 has it when B2 is added") << remote;
-        EXPECT_TRUE(readOnlyFrom(remote, "/large.bin") == large) << remote;
+        EXPECT_TRUE(readOnlyFrom(remote, "/large.bin") == content) << remote;
     }
 
     // Written and deleted afterwards: both follow, also what waited while B2 was paused.
@@ -238,6 +265,70 @@ TEST_F(LivePair, AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile) {
     EXPECT_TRUE(inB2(later));
     EXPECT_FALSE(inB2(gone));
     EXPECT_EQ(readOnlyFrom("b2", "/later.txt"), "written while B2 was paused");
+
+    // R2 is taken away: it keeps every object, and B2 goes on alone.
+    auto& r2 = live::RunBucket::get().admin();
+    const auto kept = r2.objectsUnder(live::RunBucket::get().ensure(), "").size();
+    const auto removed = cli("vault remote remove " + id() + " r2 --confirm live_pair");
+    ASSERT_EQ(removed.first, 0) << removed.second;
+    std::cout << removed.second << std::flush;
+    const auto run = vault::remote::detach::run(vault, vault::remote::detach::runtimeRunDeps());
+    ASSERT_EQ(run.state, vault::remote::detach::State::Done) << run.error.value_or("");
+    write("/last.txt", "in B2 alone");
+    ASSERT_NO_FATAL_FAILURE(pass("b2"));
+    EXPECT_EQ(fetched("/last.txt"), "in B2 alone");
+    EXPECT_TRUE(fetched("/large.bin") == content);
+    EXPECT_GT(kept, 0u);
+    EXPECT_EQ(r2.objectsUnder(live::RunBucket::get().ensure(), "").size(), kept);
+}
+
+// AWS archives one directory, by IAM Roles Anywhere without an access key. (AWS bills an archived object for 180 days even
+// when it is deleted: a few bytes here.)
+TEST_F(LivePair, WhatAwsArchivesIsReadFromBackblazeWithoutARestore) {
+    const auto aws = live::awsTarget();
+    if (!aws) GTEST_SKIP() << "VH_AWS_TEST is not set";
+    ASSERT_NO_FATAL_FAILURE(createVault("aws", aws->s3Key(), aws->bucket));
+    const auto content = large();
+    ASSERT_EQ(cli("fs mkdir " + id() + " /tapes").first, 0);
+    const auto tier = cli("fs tier set " + id() + " /tapes deep_archive");
+    ASSERT_EQ(tier.first, 0) << tier.second;
+    write("/tapes/small.txt", "a tape");
+    write("/large.bin", content);
+    ASSERT_NO_FATAL_FAILURE(pass("aws"));
+
+    const auto inAws = [&](const std::string& key) {
+        const auto page = engine()->remotes().front()->controller()->listObjectKeysPage("", 1000);
+        const auto it = std::ranges::find(page.objects, key, &storage::s3::ObjectVersionInfo::key);
+        return it == page.objects.end() ? std::string("absent") : it->storage_class.value_or("STANDARD");
+    };
+    const auto tape = engine()->objectKeyOf(*row("/tapes/small.txt"));
+    EXPECT_EQ(inAws(tape), "DEEP_ARCHIVE");
+    EXPECT_EQ(inAws(engine()->objectKeyOf(*row("/large.bin"))), "STANDARD");
+    ASSERT_NO_FATAL_FAILURE(addB2());
+
+    EXPECT_TRUE(readOnlyFrom("aws", "/large.bin") == content);
+    EXPECT_TRUE(readOnlyFrom("b2", "/large.bin") == content);
+    EXPECT_EQ(fetched("/tapes/small.txt"), "a tape") << "AWS can't serve it, B2 can";
+    evict("/tapes/small.txt");
+    const auto restore = cli("fs restore " + id() + " /tapes/small.txt --yes");
+    EXPECT_NE(restore.second.find("no restore needed"), std::string::npos) << restore.second;
+
+    // B2 has it but can't be asked now: that is a wait, not an archive.
+    ASSERT_EQ(cli("vault remote set " + id() + " b2 --pause").first, 0);
+    try {
+        ADD_FAILURE() << "read from an archive: " << fetched("/tapes/small.txt");
+    } catch (const storage::ContentArchived& e) {
+        ADD_FAILURE() << "called archived while B2 has it: " << e.what();
+    } catch (const storage::ContentUnavailable& e) {
+        std::cout << "[live] with B2 paused: " << e.what() << std::endl;
+    }
+    ASSERT_EQ(cli("vault remote set " + id() + " b2 --resume").first, 0);
+
+    ASSERT_EQ(cli("fs rm " + id() + " /tapes/small.txt").first, 0);
+    for (int i = 0; i < 2; ++i)
+        for (const auto* remote : {"aws", "b2"}) ASSERT_NO_FATAL_FAILURE(pass(remote));
+    EXPECT_EQ(inAws(tape), "absent");
+    EXPECT_FALSE(inB2(tape));
 }
 
 }

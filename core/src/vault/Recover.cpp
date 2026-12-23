@@ -618,13 +618,20 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
     try {
         loaded = mf::loadForRestore(store, *uid, lookup, checkpoint, options.accept_rollback);
     } catch (const mf::ChainRejected& e) {
+        // Every bucket of a vault with several has a chain of its own, and a kit pins the first one's
+        // (ops::vault_keys::KeyStatus::checkpoint): against another bucket it says nothing, and looks like this.
+        constexpr std::string_view kOtherBucket =
+            ". If the vault had several buckets, a kit's checkpoint is about the first of them only: another one is restored "
+            "with a key export (--export) alone, or a copy of the kit without its \"checkpoint\", and then nothing shows "
+            "whether that bucket was rolled back";
         if (e.code() == mf::ChainError::Rollback)
             throw Refusal("rollback", fmt::format(
                 "the bucket's manifest root (epoch {}) is older than your checkpoint (epoch {}): the bucket may have been "
-                "rolled back to an earlier state. Nothing was written; --accept-rollback restores that older state",
-                e.epoch(), checkpoint ? checkpoint->epoch : 0));
+                "rolled back to an earlier state. Nothing was written; --accept-rollback restores that older state{}",
+                e.epoch(), checkpoint ? checkpoint->epoch : 0, kOtherBucket));
         throw Refusal("fork", fmt::format("the bucket's manifest root (epoch {}) contradicts your checkpoint ({}): "
-                                          "refused; nothing was written", e.epoch(), mf::chainErrorName(e.code())));
+                                          "refused; nothing was written{}", e.epoch(), mf::chainErrorName(e.code()),
+                                          kOtherBucket));
     } catch (const mf::NoUsableRoot& e) {
         out.blind = true;
         out.issues.push_back(std::string("no usable manifest root (") + e.what() +
@@ -646,6 +653,7 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         out.root_version_id = loaded->loaded.version_id;
         out.writers = root.writers;
         out.publish_mode = root.publish;
+        if (!root.published_at.empty()) out.published_at = root.published_at;
         out.freshness = loaded->freshness;
         out.freshness_report = loaded->report;
         out.origin_node_id = root.producer.node_id;
@@ -986,6 +994,7 @@ nlohmann::json toJson(const Plan& p) {
         {"blind", p.blind},
         {"epoch", p.epoch ? nlohmann::json(*p.epoch) : nlohmann::json(nullptr)},
         {"root_sha256", p.root_sha256 ? nlohmann::json(*p.root_sha256) : nlohmann::json(nullptr)},
+        {"published_at", p.published_at ? nlohmann::json(*p.published_at) : nlohmann::json(nullptr)},
         {"freshness", std::string(mf::to_string(p.freshness))},
         {"freshness_report", p.freshness_report},
         {"issues", p.issues},

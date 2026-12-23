@@ -600,7 +600,7 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   the Store seam; CLI ↔ ws:
   `VaultStorageParityTest.*` (`test_ops_parity_vault_storage.cpp`, db-only); attach-remote CLI ↔ ws:
   `VaultRemoteParityTest.*` (`test_ops_parity_vault_remote.cpp`, db-only; attach, detach, abort). Several buckets, from
-  the commands down to ordinary passes: `VaultBucketsTest.*` (`test_vault_buckets.cpp`; `Fixture::engine()` puts the fake
+  the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*` (`test_vault_buckets.cpp`; `Fixture::engine()` puts the fake
   buckets behind the storage manager's engine again after an engine swap); the engine and sync: `SyncRemotesDb.*`.
 - opaque_v1 data plane (#369, `test_opaque_layout.cpp`): `OpaqueObjectKeys.*`, `OpaqueRequestPolicy.*` and
   `OpaqueMultipart.*` are DB-free (the 60 GiB object is a sparse file behind a part-counting controller: ~20 s);
@@ -704,11 +704,17 @@ Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test
   (us-west-004, 2026-11-14, on the code as pushed; a first run on 2026-11-12 failed on one wrong test assertion: GC
   reports keys, not sids). Run: `(eval "$(grep -E '^export VH_B2_TEST_' .bashrc)"; VH_LIVE_TESTS=1 build/core/vh_unit_tests
   --gtest_filter='LiveB2*')`.
-- **A vault in two buckets** (`test_live_pair.cpp`, `LivePair.*`): needs both credentials and uses both run buckets. A new
-  opaque vault on R2 (small, 12 MiB multipart and evicted files), `vault remote add` estimate and `--yes` for B2, ordinary
-  passes until it is active, every file read from each bucket with the other paused and nothing on disk, then a write and
-  a delete that wait while B2 is paused. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe
-  failed on R2, which answers PUT with a version id but doesn't implement ListObjectVersions.
+- **A vault in two buckets** (`test_live_pair.cpp`, `LivePair.*`): needs the B2 credential, and uses the B2 run bucket beside
+  - **R2** (`AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile`; the R2 run bucket): a new opaque vault (small, 12 MiB
+    multipart and evicted files), `vault remote add` estimate and `--yes`, ordinary passes until B2 is active, every file
+    read from each bucket with the other paused and nothing on disk, a write and a delete that wait while B2 is
+    paused, then R2 taken away again with everything in it. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe failed on R2, which answers PUT
+    with a version id but doesn't implement ListObjectVersions.
+  - **AWS** (`WhatAwsArchivesIsReadFromBackblazeWithoutARestore`): one directory in Deep Archive is read from B2, no restore
+    is asked for, and with B2 paused it is unavailable, not archived. No AWS credential is kept: whoever runs it makes a
+    bucket named like a run bucket (`vh-test-aws-<n>-<epoch>`), a trust anchor for a throwaway CA, a profile, and a role with
+    the product's own policy (`aws::setup::s3Policy`) on that bucket, passes them in `VH_AWS_TEST` (`live::awsTarget`), and
+    deletes all of it and the bucket afterwards. **Not run yet.**
 - **Guard:** `LiveBucketGuard.*` (no credentials, no DB; runs in CI) proves the name checks, the orphan selection and
   the guarded provider factory. A violation fails the test even if the code under test swallows the exception.
   `tools/contracts/test_live_bucket_contract.py`: the old shared-bucket variables appear nowhere but published history; only the

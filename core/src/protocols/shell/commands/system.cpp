@@ -112,11 +112,10 @@ CommandResult handleStatus(const CommandCall& call) {
     if (!health.remoteAttachesUnfinished.empty())
         out << "remote attaches running: " << health.remoteAttachesUnfinished.size() << " (vh vault remote status all)\n";
     if (!health.remoteDetachFailed.empty()) {
-        out << "vaults whose remote detach failed (still S3 vaults, syncing as before):\n";
+        out << "vaults whose remote detach, or the removal of a bucket, failed (they keep the bucket and sync as before):\n";
         for (const auto& v : health.remoteDetachFailed)
             out << "  - " << v.vaultName << " (ID " << v.vaultId << "): " << v.detail << "\n";
-        out << "  resume: vh vault remote detach <vault> --confirm <name>, or vh vault remote abort <vault> --confirm "
-               "<name>\n";
+        out << "  resume: the same vh vault remote detach or remove again, or vh vault remote abort <vault> --confirm <name>\n";
     }
     for (const auto* list : {&health.vaultsRemoteRestricted, &health.vaultsRemoteUnavailable}) {
         if (list->empty()) continue;
@@ -135,7 +134,7 @@ CommandResult handleStatus(const CommandCall& call) {
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";
     if (!health.remoteDetachesUnfinished.empty())
-        out << "remote detaches running: " << health.remoteDetachesUnfinished.size() << " (vh vault remote status all)\n";
+        out << "remote detaches or removals running: " << health.remoteDetachesUnfinished.size() << " (vh vault remote status all)\n";
 
     if (health.database) {
         const auto& pool = *health.database;

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '8b881b6e0f1b753b6194985d1232e9cffc1b8d35b9fd39b224a3346e1de6c8b0'
+export const WS_CONTRACT_HASH = 'f51af09a9d9057707625a0857308250beaf799f7a9ee21d625b0ed0ec3fe6607'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '0bf792275c28d40cfc3f066b98a62c487599b19dcfdd292579f081e4d5ffd38d'
+export const WS_MODELS_HASH = '9c68c181339b885d87796d4884fc039e2300ac015f6935120241bced80a9da38'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3787,6 +3787,7 @@ export interface WsModels {
     blind: boolean
     epoch: number | null
     root_sha256: string | null
+    published_at?: string | null
     freshness: 'unverified' | 'verified' | 'rollback_accepted'
     freshness_report: string
     issues: string[]
@@ -4021,11 +4022,12 @@ export interface WsModels {
     last_error: string | null
   }
   /**
-   * A vault's remote detach (vault_remote_detach).
+   * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
    */
   'VaultRemoteDetach': {
     state: 'preparing' | 'hydrating' | 'verifying' | 'cutover' | 'done' | 'failed' | 'aborted'
     mode: 'hydrate' | 'in_place'
+    removal?: { remote_id: number; name: string; fetch_first: boolean; archived_ok: boolean } | null
     lost: { files: { file_id: number; path: string; size_bytes: number }[]; envelopes_left_in_bucket?: number } | null
     api_key_id: number | null
     bucket: string
@@ -4126,6 +4128,33 @@ export interface WsModels {
     eta_seconds: number | null
     passes: number
     updated_at: number
+  }
+  /**
+   * ops::vault_remote::toJson(RemoveResult): what taking one of a vault's buckets away means, and whether it
+   * started.
+   */
+  'VaultRemoteRemoval': {
+    vault_id: number
+    vault_name: string
+    remote_id: number
+    remote: string
+    bucket: string
+    started: boolean
+    blockers: { code: 'only_copy' | 'only_archived_copies' | 'fetch_no_space'; message: string }[]
+    plan: {
+      files: number
+      bytes: number
+      held: number
+      disk_only: { files: number; bytes: number; paths: string[] }
+      only_copy: { files: number; bytes: number; paths: string[] }
+      unreadable: number
+      only_archived: { files: number; bytes: number; paths: string[] }
+      trash: { files: number; bytes: number; paths: string[] }
+      versions: number
+      fetch_cost: string | null
+      currency: string | null
+      unpriced: string | null
+    }
   }
   /**
    * ops::vault_remote::toJson(Status): a vault's remote storage, its access, its attach and its detach.
@@ -12350,6 +12379,7 @@ export interface WsContract {
       blind: boolean
       epoch: number | null
       root_sha256: string | null
+      published_at?: string | null
       freshness: 'unverified' | 'verified' | 'rollback_accepted'
       freshness_report: string
       issues: string[]
@@ -12487,12 +12517,13 @@ export interface WsContract {
     response: { status: WsModels['RecoveryStatus'] }
   }
   /**
-   * Abort an attach or a detach before its cutover. An attach's abort deletes everything it uploaded from the
-   * bucket, each object by the version the attach recorded, in the background, and releases the bucket (state
-   * aborted); nothing the attach did not write is deleted, the vault itself was never changed, and a delete
-   * the provider refuses is retried and stays listed. A detach's abort leaves the vault an S3 vault; the
-   * local copies it fetched stay. confirm must be the vault's name. With a keys step-up bound to the vault
-   * (#359); the same permissions as vault.remote.attach, without the API key's.
+   * Abort an attach, a detach or a bucket's removal before its cutover. An attach's abort deletes everything
+   * it uploaded from the bucket, each object by the version the attach recorded, in the background, and
+   * releases the bucket (state aborted); nothing the attach did not write is deleted, the vault itself was
+   * never changed, and a delete the provider refuses is retried and stays listed. A detach's or removal's
+   * abort leaves the vault its bucket; the local copies it fetched stay. confirm must be the vault's name.
+   * With a keys step-up bound to the vault (#359); the same permissions as vault.remote.attach, without the
+   * API key's.
    */
   'vault.remote.abort': {
     payload: { vault_id: number; confirm: string }
@@ -12628,9 +12659,9 @@ export interface WsContract {
    * conflict); then in the background every file without a local copy is fetched, every local copy is
    * authenticated, and every recovery envelope is copied from the bucket into the database, before the vault
    * switches in one transaction. The bucket and its objects are left in place. vault.remote.status follows
-   * it; a failed detach started again resumes. confirm must be the vault's name. With a keys step-up bound to
-   * the vault (#359); the vault's admin Edit and sync config Edit permissions and the encryption-key Rotate
-   * permission.
+   * it; a failed detach started again resumes. confirm must be the vault's name. A vault with several buckets
+   * is refused until all but one are removed (vault.remote.remove). With a keys step-up bound to the vault
+   * (#359); the vault's admin Edit and sync config Edit permissions and the encryption-key Rotate permission.
    */
   'vault.remote.detach': {
     payload: { vault_id: number; confirm: string }
@@ -12668,6 +12699,50 @@ export interface WsContract {
   'vault.remote.list': {
     payload: { vault_id: number }
     response: { vault_id: number; vault_name: string; remotes: WsModels['VaultRemoteInfo'][] }
+  }
+  /**
+   * Take one of a vault's several buckets away (design/storage/several-buckets.md, "Removing a remote").
+   * Without confirm it only reports what that would mean and what is in the way. With confirm (the vault's
+   * name) the bucket's sync passes stop, files no other bucket has are checked on the server's disk, and then
+   * what the server recorded about the bucket is forgotten, in the background; vault.remote.status follows it
+   * and vault.remote.abort ends it. The bucket and everything in it stay as they are: nothing is written or
+   * deleted there. Refused (only_copy) while a file, a file in the trash or an earlier version has its only
+   * copy there; fetch_first first downloads such files to the server's disk. Refused (only_archived_copies)
+   * while files that are not on disk would be left only in archived copies, unless archived_ok. The last
+   * bucket is detached instead (last_remote). With a keys step-up bound to the vault (#359) to start. The
+   * permissions of vault.remote.detach.
+   */
+  'vault.remote.remove': {
+    payload: {
+      vault_id: number
+      remote_id?: number | null
+      confirm?: string | null
+      fetch_first?: boolean
+      archived_ok?: boolean
+    }
+    response: {
+      vault_id: number
+      vault_name: string
+      remote_id: number
+      remote: string
+      bucket: string
+      started: boolean
+      blockers: { code: 'only_copy' | 'only_archived_copies' | 'fetch_no_space'; message: string }[]
+      plan: {
+        files: number
+        bytes: number
+        held: number
+        disk_only: { files: number; bytes: number; paths: string[] }
+        only_copy: { files: number; bytes: number; paths: string[] }
+        unreadable: number
+        only_archived: { files: number; bytes: number; paths: string[] }
+        trash: { files: number; bytes: number; paths: string[] }
+        versions: number
+        fetch_cost: string | null
+        currency: string | null
+        unpriced: string | null
+      }
+    }
   }
   /**
    * Change one remote's settings; absent fields stay. A paused remote gets no request at all: its uploads and
@@ -13189,6 +13264,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.attach',
   'vault.remote.detach',
   'vault.remote.list',
+  'vault.remote.remove',
   'vault.remote.set',
   'vault.remote.status',
   'vault.storage.probe',
@@ -13343,6 +13419,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
   'vault.remote.detach': 'keys',
+  'vault.remote.remove': 'keys',
 }
 
 // Client timeouts the server declares per command (a timeout means "no answer yet", never "failed"): the
@@ -13421,5 +13498,6 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
   'vault.remote.detach': 60000,
+  'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,
 }

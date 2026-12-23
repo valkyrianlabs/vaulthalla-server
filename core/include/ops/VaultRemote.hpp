@@ -7,6 +7,7 @@
 #include "vault/RemoteAttach.hpp"
 #include "vault/RemoteDetach.hpp"
 #include "vault/RemoteFill.hpp"
+#include "vault/RemoteRemoval.hpp"
 #include "vault/Remotes.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -35,9 +36,10 @@
 // A vault's type never changes through storage.vault.update: attach is the one path from local to S3, detach the one
 // path back.
 //
-// The further buckets of a vault that has one (design/storage/several-buckets.md §3): `vh vault remote add | list | set`,
-// ws vault.remote.add | .list | .set. Who and step-up: add as attach ("vault.remote.add:<id>"), set as detach without a
-// step-up, list as status. Audited vault.remote.add and vault.remote.set.
+// The further buckets of a vault that has one (design/storage/several-buckets.md §3): `vh vault remote add | list | set |
+// remove`, ws vault.remote.add | .list | .set | .remove. Who and step-up: add as attach ("vault.remote.add:<id>"), remove as
+// detach ("vault.remote.remove:<id>"), set as detach without a step-up, list as status. Audited vault.remote.add,
+// vault.remote.set and vault.remote.remove.
 namespace vh::ops::vault_remote {
 
 struct ItemCounts {
@@ -52,9 +54,10 @@ struct Status {
     unsigned int vault_id{};
     std::string vault_name;
     std::string type;                               // local | s3
-    std::string remote;                             // none | attaching:<state> | attached | detaching:<state>
+    std::string remote;                             // none | attaching:<state> | attached | detaching:<state> |
+                                                    // removing:<state> (one of several buckets)
     std::optional<vault::remote::Row> attach;       // none until an operator starts one
-    std::optional<vault::remote::detach::Row> detach;
+    std::optional<vault::remote::detach::Row> detach;   // or the removal of one bucket (Row::removal)
     // The running (or failed) operation's progress: the detach's while one is unfinished, else the attach's.
     std::optional<vault::remote::Progress> progress;
     ItemCounts items;
@@ -75,8 +78,8 @@ struct Status {
                                          const vault::remotes::Selector& remote = {});
 [[nodiscard]] nlohmann::json toJson(const Status& status);
 
-// "none" | "attaching:<state>" | "attached" | "detaching:<state>", for storage.vault.get and vault lists: what the
-// vault's type and its attach and detach rows (if any) say together.
+// "none" | "attaching:<state>" | "attached" | "detaching:<state>" | "removing:<state>", for storage.vault.get and vault
+// lists: what the vault's type and its attach and detach rows (if any) say together.
 [[nodiscard]] std::string remoteSummary(unsigned int vaultId, bool s3Vault);
 
 struct AttachRequest {
@@ -103,8 +106,9 @@ struct DetachRequest {
 // and authenticated, recovery envelopes are copied from the bucket into the database, and then in one transaction the
 // vault switches (vault/RemoteDetach.hpp). The bucket and its objects are left in place. Refusals: Denied, NotFound,
 // Invalid (confirm), Conflict (not an S3 vault, a detach already runs, the vault isn't loaded), and Refused with one
-// of: attach_running, layout_migration_running, key_rotation_running, key_salvage_running, legacy_content,
-// key_version_missing, event_sync_active, sync_conflicts_open. A failed detach started again resumes.
+// of: several_remotes_unsupported (all but one are removed first), attach_running, layout_migration_running,
+// key_rotation_running, key_salvage_running, legacy_content, key_version_missing, event_sync_active, sync_conflicts_open. A
+// failed detach started again resumes.
 [[nodiscard]] Status detach(const Actor& actor, const DetachRequest& request);
 
 struct AccessRequest {
@@ -125,8 +129,8 @@ struct AbortRequest {
     std::string confirm;       // the vault's name, typed
 };
 // Before the cutover only, of whichever runs: an attach's abort deletes exactly what the attach recorded and releases
-// the bucket (state aborted), retrying deletes the provider refuses; a detach's abort leaves the vault an S3 vault (the
-// local copies it fetched stay). Records the request; the service carries it out.
+// the bucket (state aborted), retrying deletes the provider refuses; a detach's abort, or a removal's, leaves the vault its
+// bucket (the local copies it fetched stay). Records the request; the service carries it out.
 [[nodiscard]] Status abort(const Actor& actor, const AbortRequest& request);
 
 // ---- several buckets ----------------------------------------------------------------------------------------------------
@@ -191,6 +195,31 @@ struct SetRequest {
 // wait, reads go to the other buckets, and health reports it. Resuming starts its pass. Refusals: Denied, NotFound,
 // Invalid, Conflict (being removed), Refused (remote_required, remote_not_found, managed_storage).
 [[nodiscard]] RemoteInfo set(const Actor& actor, const SetRequest& request);
+
+struct RemoveRequest {
+    unsigned int vault_id{};
+    vault::remotes::Selector remote{};
+    bool fetch_first{false};                   // files that are only in it are brought to this server's disk first
+    bool archived_ok{false};                   // files whose other bucket copies are all archived may stay like that
+    std::optional<std::string> confirm{};      // the vault's name, typed; none: only what it would mean
+};
+struct RemoveResult {
+    unsigned int vault_id{};
+    std::string vault_name;
+    vault::model::VaultRemote remote;
+    vault::remotes::RemovalPlan plan;
+    std::vector<vault::remotes::Blocker> blockers{};   // of the request as it was made
+    bool started{false};
+};
+// Takes one of a vault's several buckets away: its passes stop, and what this server recorded about it is forgotten. The
+// bucket stays as it is; nothing is written or deleted there. Files that no other bucket has are checked on this server's
+// disk first. The RemoteAttachService carries it out (vault/RemoteDetach.hpp, Row::removal); status and abort follow it,
+// and started again after a failure it resumes. Works for a filling, paused or restricted bucket, and asks it nothing but
+// the files that `fetch_first` fetches. Without `confirm` nothing changes. Refusals: Denied, NotFound, Invalid (confirm),
+// Conflict (a local vault, one runs already, the vault isn't loaded) and Refused with last_remote (detach it), only_copy,
+// only_archived_copies, fetch_no_space, remote_required, remote_not_found or managed_storage.
+[[nodiscard]] RemoveResult remove(const Actor& actor, const RemoveRequest& request);
+[[nodiscard]] nlohmann::json toJson(const RemoveResult& result);
 
 // ---- managed storage (ops::cloud_storage only) -------------------------------------------------------------------------
 // The managed-storage service's own path (design/cloud/managed-remotes.md): no actor, permission or step-up, because

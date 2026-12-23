@@ -52,6 +52,13 @@
 // bytes only the bucket held are wrapped again into the database (every usable grant, every held version) before the
 // switch, so recovery coverage is never smaller here than it was.
 //
+// Removing one of several buckets (Row::removal, design/storage/several-buckets.md "Removing a remote", `vh vault remote
+// remove`) is the same run for that bucket alone. The vault stays an S3 vault on the others, so what has to be held here
+// is only what none of them has (vault/RemoteRemoval.hpp): it is authenticated on disk, and fetched first only when that
+// was asked for. No envelope is copied: the next pass writes new ones where the others lack them. The bucket's passes stop
+// at the start (its state is removing; a paused one stays paused) and go on after a failure or an abort. The cutover
+// forgets the bucket's rows. The run sends the bucket no request but the GETs of those files.
+//
 // Refusals (remote::Refusal codes): not_s3, vault_unavailable, attach_running, layout_migration_running,
 // key_rotation_running, key_salvage_running, legacy_content, key_version_missing, event_sync_active,
 // sync_conflicts_open.
@@ -104,6 +111,15 @@ struct Estimate {
 [[nodiscard]] nlohmann::json toJson(const Estimate& estimate);
 [[nodiscard]] Estimate estimateFromJson(const nlohmann::json& j);
 
+// Which of several buckets goes, and what the operator accepted. Kept in the row's estimate (`removal`).
+struct Removal {
+    uint32_t remote_id{};
+    std::string name;
+    bool fetch_first{};
+    bool archived_ok{};
+};
+[[nodiscard]] nlohmann::json toJson(const Removal& removal);
+
 struct Row {
     uint32_t vault_id{};
     std::optional<uint32_t> api_key_id;
@@ -121,6 +137,8 @@ struct Row {
     std::optional<nlohmann::json> estimate;
     std::optional<std::string> last_error;
     std::time_t updated_at{};
+
+    [[nodiscard]] std::optional<Removal> removal() const;   // nullopt: the vault's only bucket is detached
 };
 
 // Progress as the attach renders it (phase "hydrating" while files are fetched and verified).
@@ -140,8 +158,8 @@ struct RunDeps {
     // Test seam, optional: called after each named step ("prepared", "item:<id>", "envelope:<kid>", "pass:<n>",
     // "hydrated", "checked", "cutover", "swapped"); throwing from it leaves the state a crash there would.
     std::function<void(std::string_view step)> afterStep;
-    // After the cutover committed: the vault's engine rebuilt from its row (a local Engine now) and the sync task
-    // replaced. Default: storage::Manager::reloadEngine + sync::Controller::refreshEngines.
+    // After the cutover committed: the vault's engine rebuilt from its row (a local Engine now, unless buckets remain)
+    // and the sync task replaced. Default: storage::Manager::reloadEngine + sync::Controller::refreshEngines.
     std::function<void(uint32_t)> swapEngine;
     unsigned int maxPasses{3};                                    // vaults.remote_attach.max_passes
 };
@@ -166,11 +184,13 @@ struct AbortResult {
 };
 
 // Before the cutover only. Nothing in the bucket is touched; the local copies fetched stay (cached copies of an S3
-// vault). Envelope bytes this detach copied into the database are cleared again only where the bucket's copy reads back
-// byte for byte (kept otherwise: an envelope is never dropped without a verified copy). Then the row is aborted.
+// vault). A removal's bucket syncs again. Envelope bytes this detach copied into the database are cleared again only where
+// the bucket's copy reads back byte for byte (kept otherwise: an envelope is never dropped without a verified copy). Then
+// the row is aborted.
 AbortResult runAbort(uint32_t vaultId);
 
-// A detach of the vault is between its start and its end (not failed, aborted or done).
+// A detach of the vault, or the removal of one of its buckets, is between its start and its end (not failed, aborted or
+// done).
 [[nodiscard]] bool inProgress(uint32_t vaultId);
 
 }

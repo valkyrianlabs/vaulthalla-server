@@ -193,8 +193,13 @@ void applySync(sync::model::Policy& policy, const VaultType type, const SyncPatc
 }
 
 void requirePolicyForRemotes(const unsigned int vaultId, const sync::model::Policy& policy) {
-    if (!vault::remotes::policyAllowsSeveral(policy))
-        vault::remotes::requireSingle(vaultId, "a mirror with another conflict policy than keep_local");
+    if (vault::remotes::policyAllowsSeveral(policy)) return;
+    vault::remotes::requireSingle(vaultId, "a mirror with another conflict policy than keep_local");
+    // The same for a bucket that was added later and is the only one now: until it is full it lacks files.
+    const auto s3 = std::dynamic_pointer_cast<S3Vault>(db::query::vault::Vault::getVault(vaultId));
+    if (s3 && !s3->remotes.empty() && !s3->remotes.front().active_at)
+        throw Conflict("the vault's bucket is still being filled, and a mirror whose bucket wins deletes the files it lacks: "
+                       "choose keep_local, or wait until it is active (vh vault remote list)");
 }
 
 // A new vault's policy before the caller's settings: S3 vaults start from the operator's vaults.s3.* defaults, so
@@ -776,7 +781,10 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
     const bool isS3 = live->type == VaultType::S3;
     if (req.delete_upstream && *req.delete_upstream && !isS3) throw Invalid("only S3 vaults have upstream data to delete");
     const bool deleteUpstream = isS3 && req.delete_upstream.value_or(false);
-    if (deleteUpstream) vault::remotes::requireSingle(*live, "deleting the vault together with its bucket");
+    if (const auto s3 = std::dynamic_pointer_cast<S3Vault>(live); deleteUpstream && s3 && s3->remotes.size() > 1)
+        throw Refused(std::string(vault::remotes::kSeveralCode),
+                      "vault '" + live->name + "' has several remotes (" + s3->bucketNames() + "), and only one can be emptied "
+                      "with it: take away those to keep first (vh vault remote remove), or delete the vault and leave them all");
     refuseUpstreamDeleteOfAdoptedBucket(req.id, deleteUpstream);
 
     if (isS3) {

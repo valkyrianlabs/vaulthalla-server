@@ -180,7 +180,7 @@ vh vault keys status photos --json > photos-status.json
 vh-recovery kit add-vault vaulthalla-recovery-kit.json --status photos-status.json
 ```
 
-This records the vault's uid, this server's id, its attestation public keys and the manifest checkpoint. It is public information; the status never contains key material.
+This records the vault's uid, this server's id, its attestation public keys and the manifest checkpoint. It is public information; the status never contains key material. For a vault with several buckets the checkpoint is the first bucket's: see [Recovering From One Of Several Buckets](/vaults/s3-r2-vaults#recovering-from-one-of-several-buckets).
 
 :::
 
@@ -305,7 +305,7 @@ The vault comes back with its name (`--into` picks another), in the cache strate
 
 **Only keys your material proves are restored.** The kit's seed unwraps the vault's envelopes, but anyone who can write to the bucket could plant an envelope, so an envelope proves nothing about where a key came from. A key version is restored only when the original server's [attestation](#key-attestations) of it verifies against an attestation key your kit pins (step 3 of [Recovery Recipients](#recovery-recipients)), or that a key export carries (`--export <file>`, alone or with the kit). The new server's own signing keys never count. Every version that can't be proven stops the restore with `salvage_required`; the dry run says why for each. `--salvage` then re-encrypts every file the supplied keys decrypt under a fresh key the new server creates, and never stores the supplied keys (it asks you to type the vault's name).
 
-**Freshness.** The bucket can present an older, but authentic, state of the vault. The checkpoint `vh-recovery kit add-vault` pins bounds that: a manifest older than it is refused unless you pass `--accept-rollback`. Without a checkpoint the report says "freshness unverified: no checkpoint supplied". Refresh the kit (`kit add-vault` again) after you add files you can't afford to lose to a rollback.
+**Freshness.** The bucket can present an older, but authentic, state of the vault. The checkpoint `vh-recovery kit add-vault` pins bounds that: a manifest older than it is refused unless you pass `--accept-rollback`. Without a checkpoint the report says "freshness unverified: no checkpoint supplied". Either way it says when the manifest was published: changes made after that aren't in it. Refresh the kit (`kit add-vault` again) after you add files you can't afford to lose to a rollback.
 
 **When the manifest is damaged.** A missing or unreadable manifest root falls back to an older one the provider kept (versioned buckets); with none, the restore rebuilds blind: every object that authenticates comes back under `/Recovered/<id>` without its name. A damaged part of the manifest is reported, and its files land under `/Recovered` the same way. Objects the manifest doesn't name (an interrupted upload) are recovered there too; files whose object is gone are restored with their names and reported as missing.
 

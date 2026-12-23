@@ -1558,7 +1558,10 @@ void requireBucketEmpty(const uint32_t vaultId, const model::APIKey& key, const 
     const auto listed = d::listCompletely(controller, listsVersions(key), pages);
     const auto held = std::ranges::count_if(listed, [](const auto& v) { return !d::isProbeKey(v.key); });
     if (held == 0) return;
-    if (holdsThisVault(vaultId, controller)) d::refuseOwnCopy();
+    if (holdsThisVault(vaultId, controller))
+        throw Refusal("bucket_holds_this_vault",
+                      "the bucket already holds this vault's files (its manifest opens with this vault's keys). Connecting "
+                      "such a bucket again isn't possible yet, only adding an empty one; nothing in it was changed");
     throw Refusal("bucket_not_empty", fmt::format("the bucket is not empty ({} object version(s) and delete marker(s)); "
                                                   "a vault only gets an empty bucket", held));
 }

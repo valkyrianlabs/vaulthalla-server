@@ -446,7 +446,7 @@ std::vector<WsModel> vaultKeyModels() {
                                                    "bucket.")}));
 
     out.push_back(model("VaultRemoteDetach",
-        "A vault's remote detach (vault_remote_detach).",
+        "A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).",
         {str("state").oneOf({"preparing", "hydrating", "verifying", "cutover", "done", "failed", "aborted"})
              .desc("preparing to verifying: the vault is an S3 vault and in use while every file is held and verified "
                    "locally; cutover: the vault is local and its engine is switched; done; failed: something failed "
@@ -454,6 +454,13 @@ std::vector<WsModel> vaultKeyModels() {
          str("mode").oneOf({"hydrate", "in_place"})
              .desc("hydrate: every file is fetched and verified first; in_place (managed storage, the bucket out of "
                    "reach): no request to the bucket, files held only there are listed in lost."),
+         object("removal", "", {uinteger("remote_id"), str("name"),
+                                boolean("fetch_first").desc("Files only this bucket had are fetched first."),
+                                boolean("archived_ok")})
+             .opt().nullable()
+             .desc("Set when one of several buckets is removed (vault.remote.remove): the vault stays an S3 vault on the "
+                   "others, and only the files none of them has are held locally. null: the vault's only bucket is "
+                   "detached."),
          object("lost", "", {objectArray("files", "", {uinteger("file_id"), str("path"), uinteger("size_bytes")}),
                              uinteger("envelopes_left_in_bucket").opt()})
              .nullable()
@@ -483,7 +490,8 @@ std::vector<WsModel> vaultKeyModels() {
     out.push_back(model("VaultRemoteStatus",
         "ops::vault_remote::toJson(Status): a vault's remote storage, its access, its attach and its detach.",
         {vaultId(), str("vault_name"), str("type").oneOf({"local", "s3"}),
-         str("remote").desc("none, attaching:<state>, attached or detaching:<state>."),
+         str("remote").desc("none, attaching:<state>, attached, detaching:<state>, or removing:<state> while one "
+                            "of several buckets is taken away."),
          object("access", "VaultRemoteAccess").nullable().desc("null for a local vault. With several remotes the first "
                                                                "one's: see remotes."),
          objectArray("remotes", "",
@@ -542,6 +550,28 @@ std::vector<WsModel> vaultKeyModels() {
                  str("currency").nullable(), str("unpriced").nullable().desc("Why a price is missing.")})
              .desc("List prices without any free tier; monthly storage is not included."),
          object("remote", "VaultRemoteInfo").nullable().desc("null until started.")}));
+
+    const auto removalPart = [](const std::string& name) {
+        return object(name, "", {uinteger("files"), uinteger("bytes"), strArray("paths").desc("The first few.")});
+    };
+    out.push_back(model("VaultRemoteRemoval",
+        "ops::vault_remote::toJson(RemoveResult): what taking one of a vault's buckets away means, and whether it started.",
+        {vaultId(), str("vault_name"), uinteger("remote_id"), str("remote").desc("Its name."),
+         str("bucket").desc("Left as it is."), boolean("started"),
+         objectArray("blockers", "",
+                     {str("code").oneOf({"only_copy", "only_archived_copies", "fetch_no_space"}), str("message")})
+             .desc("What is in the way of the request as it was made; empty: it can start."),
+         object("plan", "",
+                {uinteger("files").desc("The vault's files."), uinteger("bytes"),
+                 uinteger("held").desc("Of those, the bucket has."),
+                 removalPart("disk_only").desc("In no other bucket, but on the server's disk."),
+                 removalPart("only_copy").desc("Nowhere else: fetch_first downloads them."),
+                 uinteger("unreadable").desc("Of only_copy, can't be downloaded now (archived, or access is closed)."),
+                 removalPart("only_archived").desc("Not on disk, and only archived in the other buckets."),
+                 removalPart("trash").desc("Files in the trash whose content is nowhere else."),
+                 uinteger("versions").desc("Earlier versions only this bucket's history holds."),
+                 str("fetch_cost").nullable().desc("Of downloading only_copy, at list prices."),
+                 str("currency").nullable(), str("unpriced").nullable().desc("Why the price is missing.")})}));
 
     out.push_back(model("VaultStorageProbe",
         "ops::vault_storage::toJson(ProbeAnswer): what the vault's bucket supports for writes that must never overwrite "
@@ -778,6 +808,9 @@ std::vector<WsModel> vaultKeyModels() {
          boolean("blind").desc("No usable manifest root: content recovered under /Recovered without names (§4.3)."),
          uinteger("epoch").nullable().desc("The loaded root's epoch."),
          str("root_sha256").nullable(),
+         str("published_at").opt().nullable()
+             .desc("When that root was published (ISO 8601): later changes are not in it. A bucket that fell behind "
+                   "another one of the vault's gives an older state."),
          str("freshness").oneOf({"unverified", "verified", "rollback_accepted"}),
          str("freshness_report").desc("\"freshness unverified: no checkpoint supplied\" without a kit checkpoint."),
          strArray("issues").desc("Manifest fallbacks and adjustments (segments from versions or older roots, ...)."),

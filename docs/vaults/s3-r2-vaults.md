@@ -208,7 +208,8 @@ vh vault remote status finance
 The detach checks first and refuses otherwise, with the vault unchanged: no attach, bucket layout migration, key
 rotation or key salvage may be running, the vault holds no content in the legacy format, this server holds every key
 version its files use, event-driven sync is off, and no sync conflict is open (resolve them first, so no version in
-the bucket is left undecided).
+the bucket is left undecided). A vault with [several buckets](#several-buckets-for-one-vault) first
+[gives up all but one](#taking-a-bucket-away).
 
 Then, in the background and while the vault stays an S3 vault that syncs as before:
 
@@ -292,6 +293,55 @@ vh vault sync finance --remote b2
 - Deleting a file deletes it from every bucket. A second bucket is no protection against that:
   [snapshots](/vaults/recovery) are.
 
+### Taking A Bucket Away
+
+A bucket you no longer want, or added by mistake, is taken out of the vault with:
+
+```bash
+vh vault remote remove finance b2                      # what it would mean
+vh vault remote remove finance b2 --confirm finance    # do it
+vh vault remote status finance
+```
+
+The first command changes nothing. It shows what only this bucket holds and whether anything is in the way. With
+`--confirm` nothing more is uploaded or deleted there, this server checks its own copy of every file that no other bucket
+has yet, and then forgets the bucket, in the background. **The bucket and everything in it are left as they are**: nothing
+is written or deleted there. It keeps costing storage until you empty it at its provider.
+
+It works whether the bucket is still filling, active, paused, limited in its [access](#remote-access) or out of reach, and
+for the first bucket as well as for a later one. It is refused:
+
+- while a file, a file in the trash or an earlier version has its only copy in that bucket. Wait until the others have it,
+  or add `--fetch-first`: such files are downloaded to this server's disk first, which the provider bills as egress and
+  which is checked against the [price budget](/cost-control/price-budgets);
+- when files that aren't on this server's disk would be left only in archived copies, so that opening one would need a
+  restore first. `--archived-ok` accepts that;
+- for the last bucket: [detach it](#detaching-a-bucket-from-a-vault) instead.
+
+If it fails, the vault keeps the bucket and syncs with it as before. Run the command again to resume, or stop it with
+`vh vault remote abort finance --confirm finance`. A large upload that was on its way when you confirmed is taken back, so
+its parts aren't billed. If you use a recovery kit, [refresh it](/vaults/secrets-and-key-export#pin-the-vault-in-the-kit)
+afterwards.
+
+The bucket can't be connected to the vault again later, only an empty one can.
+
+### Recovering From One Of Several Buckets
+
+[`vh vault recover`](/vaults/secrets-and-key-export#restore-a-vault-from-its-bucket) works from any one of the buckets, and
+the others aren't needed. Each bucket has its own encrypted index of what it holds. The vault comes back as it was when that
+bucket's index was last published, and the command says when that was: use the bucket that was up to date. Files that are
+archived in the bucket come back as archived files.
+
+A recovery kit holds the index position of the vault's first bucket only. Recovering from another bucket with that kit is
+refused as a rollback or a contradiction, although nothing is wrong; or, when that bucket's index has a higher number, it
+says "freshness verified", which means nothing there. Use a key export instead (`--export`), or a copy of the kit without its
+`"checkpoint"`. The restore then can't tell whether someone put the bucket back to an older state, and says "freshness
+unverified".
+
+The recovered vault has the one bucket it was recovered from. The other buckets still hold the vault too, and connecting
+them again isn't possible yet: `vh vault remote add` refuses them and changes nothing there. Add an empty bucket if you want
+a second copy now.
+
 ### What A Vault Needs, And What It Can't Do Yet
 
 The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
@@ -301,12 +351,14 @@ policy `keep_local`. The new bucket must be empty and used by no other vault.
 A vault with several buckets can't, for now:
 
 - rotate its encryption key;
-- give up one of its buckets, change a bucket's API key or name, or be detached;
+- change a bucket's API key or name;
 - turn on what is listed above;
-- be deleted together with its buckets. Deleting the vault works and leaves every bucket as it is.
+- be deleted together with several buckets. Deleting the vault works and leaves every bucket as it is. To empty one with
+  it, take the others away first.
 
-Add a second bucket only if you can do without these. Adding and changing buckets is decided by a person: it isn't
-available to agents, and over the web API adding one needs a step-up confirmation.
+Add a second bucket only if you can do without these, or take it away again when you need one of them. Adding, changing and
+removing buckets is decided by a person: it isn't available to agents, and over the web API adding or removing one needs a
+step-up confirmation.
 
 ## Remote Access
 
