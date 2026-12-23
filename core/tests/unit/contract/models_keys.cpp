@@ -598,6 +598,46 @@ void checkVaultKeyModels(Checker& c) {
     untouched.type = "local";
     untouched.remote = "none";
     c.check(vr::toJson(untouched), "VaultRemoteStatus", "vault.remote.status (no attach)");
+
+    // design/storage/several-buckets.md: the buckets of a vault that has two.
+    vr::RemoteInfo b2;
+    b2.remote = {.id = 8, .api_key_id = 3, .bucket = "photos-b2", .storage_tier_id = std::nullopt, .name = "b2",
+                 .state = vault::model::RemoteState::Filling, .added_at = 1'766'000'000};
+    c.check(vr::toJson(b2), "VaultRemoteInfo", "vault.remote.list row (just added, its key gone, not probed)");
+    vr::RemoteInfo aws;
+    aws.remote = {.id = 7, .api_key_id = 2, .bucket = "photos-vault", .storage_tier_id = "deep_archive", .name = "aws",
+                  .read_rank = 0, .state = vault::model::RemoteState::Active, .added_at = 1'762'000'000,
+                  .active_at = 1'762'000'000};
+    aws.provider = "AWS";
+    aws.publish = "conditional";
+    aws.access = {.vault_id = 4, .mode = storage::remote_access::Mode::ReadOnly, .reason = "maintenance",
+                  .set_by = "user:admin", .set_at = 1'766'000'000};
+    aws.last_pass = {.status = "error", .started_at = 1'766'000'000, .finished_at = 1'766'000'060, .error = "503"};
+    aws.fill = {.files = 4, .bytes = 400, .pending_files = 1, .pending_bytes = 100, .waiting_for_restore = 1,
+                .waiting_bytes = 100, .last_error = "503"};
+    c.check(vr::toJson(aws), "VaultRemoteInfo", "vault.remote.list row (active, read-only, one file missing)");
+    c.check(json{{"remote", vr::toJson(aws)}}.at("remote"), "VaultRemoteInfo", "vault.remote.set");
+    vr::AddResult estimated{.vault_id = 4, .vault_name = "photos", .bucket = "photos-b2", .provider = "Backblaze B2",
+                            .storage_tier = std::nullopt, .estimate = {}, .sync_enabled = true, .added = std::nullopt};
+    estimated.estimate = {.files = 4, .bytes = 400, .disk = {.files = 2, .bytes = 200},
+                          .fetched = {{.remote_id = 7, .name = "aws", .bucket = "photos-vault",
+                                       .part = {.files = 1, .bytes = 100, .cost = "0.01"}}},
+                          .upload = {.files = 3, .bytes = 300, .cost = "0.00"}, .check = {.files = 3, .bytes = 300},
+                          .waiting_for_restore = {.files = 1, .bytes = 100}, .currency = "USD"};
+    c.check(vr::toJson(estimated), "VaultRemoteAdd", "vault.remote.add (estimate)");
+    auto added = estimated;
+    added.estimate.currency.clear();
+    added.estimate.unpriced = "no price for this provider";
+    added.added = b2;
+    added.storage_tier = "glacier_ir";
+    c.check(vr::toJson(added), "VaultRemoteAdd", "vault.remote.add (started, not priced)");
+    vr::Status two = untouched;
+    two.type = "s3";
+    two.remote = "attached";
+    two.access = aws.access;
+    two.remotes = {{.remote = aws.remote, .access = aws.access}, {.remote = b2.remote, .access = b2.access}};
+    c.check(vr::toJson(two), "VaultRemoteStatus", "vault.remote.status (two buckets)");
+
     ra::Row attaching;
     attaching.vault_id = 4;
     attaching.api_key_id = 2;

@@ -311,6 +311,7 @@ TEST(DeviceApprovalGrants, StepUpForTheThreeOpaqueCopyActionsOnAFullAccessDirect
         {F::Keys, "vault.keys.export:12"},
         {F::Keys, "vault.keys.import:12"},
         {F::Keys, "vault.remote.attach:12"},
+        {F::Keys, "vault.remote.add:12"},
         {F::Keys, "vault.recover:opaque:34"},
         {F::DataDestroy, "mirror.cancel:12"},
         {F::DataDestroy, "mirror.takeover:12"},

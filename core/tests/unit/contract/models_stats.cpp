@@ -358,6 +358,8 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
                                              .setBy = "system:storage", .since = 1'763'000'000});
     health.vaultsRemoteUnavailable.push_back({.vaultId = 22, .vaultName = "old", .reason = "",
                                               .setBy = "user:admin", .since = 1'763'000'100});
+    health.vaultsRemoteUnavailable.push_back({.vaultId = 23, .vaultName = "photos", .remote = "b2", .paused = true,
+                                              .reason = "paused", .setBy = "", .since = 0});
     health.cloudAccountKey = sm::CloudAccountKeyHealth{.issue = "cloud_account_key_change_pending",
                                                           .detail = "the account recovery key was replaced"};
     health.cloudStorage.push_back({.code = "vault_cloud_moved", .severity = "degraded", .vault_id = 22,

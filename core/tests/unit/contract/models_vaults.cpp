@@ -107,6 +107,9 @@ void checkVaultModels(Checker& c) {
         c.check(row, "Vault", "storage.vault.list row (before the handler adds owner)");
     c.check(Vaults::detailsJson({.vault = s3, .sync = remotePolicy(true), .owner_name = "alice", .remote = "attached"}), "Vault",
             "storage.vault.get of an S3 vault with request limits");
+    c.check(Vaults::detailsJson({.vault = s3, .sync = remotePolicy(false), .owner_name = "alice", .remote = "attached",
+                                 .remotes = {{.remote = s3->firstRemote()}, {.remote = s3->firstRemote()}}}), "Vault",
+            "storage.vault.get of an S3 vault with two buckets");
     c.check(Vaults::detailsJson({.vault = s3, .sync = remotePolicy(false), .owner_name = "alice",
                                  .remote = "attaching:cutover"}), "Vault",
             "storage.vault.get of an S3 vault, unlimited");
