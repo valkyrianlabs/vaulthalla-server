@@ -309,6 +309,9 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"dev", c.dev},
             {"transfer", c.transfer}
         };
+        // Not a setting of its own (it is ignored on the way in): clients of protocol 1 require the member, so it says
+        // what holds for every upload.
+        j["websocket_server"]["max_upload_size_bytes"] = c.transfer.maxFileBytes();
     }
 
     void from_json(const nlohmann::json &j, Config &c) {
@@ -354,7 +357,6 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"host", c.host},
             {"port", c.port},
             {"max_connections", c.max_connections},
-            {"max_upload_size_bytes", c.max_upload_size_bytes},
             {"allowed_origins", c.allowed_origins}
         };
     }
@@ -364,7 +366,6 @@ Config& Config::operator=(Config&&) noexcept = default;
         c.host = j.value("host", "127.0.0.1");
         c.port = j.value("port", 33369);
         c.max_connections = j.value("max_connections", 1024u);
-        c.max_upload_size_bytes = j.value("max_upload_size_bytes", MAX_UPLOAD_SIZE_BYTES);
         c.allowed_origins = j.value("allowed_origins", std::vector<std::string>{});
     }
 

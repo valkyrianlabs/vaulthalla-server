@@ -73,8 +73,6 @@ using Response = model::preview::Response;
 using FsAction = rbac::permission::vault::FilesystemAction;
 namespace q = vh::db::query::upload;
 
-// AES-GCM's single-message limit, (2^32 - 2) blocks: the largest file the vault format can hold.
-constexpr uint64_t kFormatMaxBytes = (uint64_t{1} << 36) - 32;
 constexpr std::size_t kIoChunk = 1u << 20;
 // The sealed prefix is flushed and recorded at least this often while a cursor runs (and at the end of every pass).
 constexpr uint64_t kSealCheckpointBytes = 256ull << 20;
@@ -1630,7 +1628,7 @@ struct NewFile {
         if (!sizeNode.is_number_unsigned() && !(sizeNode.is_number_integer() && sizeNode.get<int64_t>() >= 0))
             throw HttpError(status::bad_request, "bad_request", "size is required", fileRef);
         row.size_bytes = sizeNode.get<uint64_t>();
-        if (row.size_bytes > kFormatMaxBytes || (c.max_file_bytes > 0 && row.size_bytes > c.max_file_bytes))
+        if (row.size_bytes > c.maxFileBytes())
             throw HttpError(status::payload_too_large, "file_too_large", "The file exceeds the maximum upload size", fileRef);
         if (item.contains("mime_type") && item.at("mime_type").is_string()) row.mime_type = item.at("mime_type").get<std::string>();
 

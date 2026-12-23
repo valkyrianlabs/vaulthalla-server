@@ -384,7 +384,7 @@ private:
         const auto id = idOf(vault);
         try {
             if (const auto refusal = takeInjected(op)) return refusedChange(*refusal);
-            if (data.size() > config::Registry::get().websocket.max_upload_size_bytes)
+            if (data.size() > config::Registry::get().transfer.maxFileBytes())
                 return refusedChange(Refusal::TooLarge);
             if (engineOf(id)->freeSpace() < data.size()) return refusedChange(Refusal::NoSpace);
             if (const auto& hook = beforeWriteCommit()) hook();

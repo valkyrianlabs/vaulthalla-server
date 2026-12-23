@@ -13,7 +13,6 @@ export interface WebsocketServerSettings extends SettingsSection {
   host: string
   port: number
   max_connections: number
-  max_upload_size_bytes: number
 }
 
 export interface HttpPreviewServerSettings extends SettingsSection {

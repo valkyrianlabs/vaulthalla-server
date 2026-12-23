@@ -5,7 +5,26 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 #include <yaml-cpp/yaml.h>
+
+namespace vh::config {
+
+// A size is `<key>_mb` in the file, as shipped and documented; one that isn't whole MiB is `<key>_bytes`, which wins
+// when the file has it (files saved before 1.42 do).
+inline void encodeSize(YAML::Node& node, const std::string& key, const uintmax_t bytes) {
+    constexpr uintmax_t kMiB = 1024 * 1024;
+    if (bytes % kMiB == 0) node[key + "_mb"] = bytes / kMiB;
+    else node[key + "_bytes"] = bytes;
+}
+
+inline uintmax_t decodeSize(const YAML::Node& node, const std::string& key, const uintmax_t fallback) {
+    if (const auto bytes = node[key + "_bytes"]) return bytes.as<uintmax_t>();
+    const auto mb = node[key + "_mb"];
+    return mb ? mb.as<uintmax_t>() * 1024 * 1024 : fallback;
+}
+
+}
 
 namespace YAML {
 
@@ -19,7 +38,6 @@ struct convert<WebsocketConfig> {
         node["host"] = rhs.host;
         node["port"] = rhs.port;
         node["max_connections"] = rhs.max_connections;
-        node["max_upload_size_bytes"] = rhs.max_upload_size_bytes;
         if (!rhs.allowed_origins.empty()) node["allowed_origins"] = rhs.allowed_origins;
         return node;
     }
@@ -30,7 +48,6 @@ struct convert<WebsocketConfig> {
         rhs.host = node["host"].as<std::string>("127.0.0.1");
         rhs.port = node["port"].as<uint16_t>(8080);
         rhs.max_connections = node["max_connections"].as<unsigned int>(1024);
-        rhs.max_upload_size_bytes = node["max_upload_size_mb"].as<uintmax_t>(2048) * 1024 * 1024; // Default 2GB
         rhs.allowed_origins = node["allowed_origins"] ? node["allowed_origins"].as<std::vector<std::string>>()
                                                       : std::vector<std::string>{};
         return true;
@@ -45,7 +62,7 @@ struct convert<HttpPreviewConfig> {
         node["host"] = rhs.host;
         node["port"] = rhs.port;
         node["max_connections"] = rhs.max_connections;
-        node["max_preview_size_bytes"] = rhs.max_preview_size_bytes;
+        vh::config::encodeSize(node, "max_preview_size", rhs.max_preview_size_bytes);
         return node;
     }
 
@@ -55,7 +72,7 @@ struct convert<HttpPreviewConfig> {
         rhs.host = node["host"].as<std::string>("127.0.0.1");
         rhs.port = node["port"].as<uint16_t>(8081);
         rhs.max_connections = node["max_connections"].as<unsigned int>(512);
-        rhs.max_preview_size_bytes = node["max_preview_size_mb"].as<uintmax_t>(100) * 1024 * 1024; // Default 100MB
+        rhs.max_preview_size_bytes = vh::config::decodeSize(node, "max_preview_size", MAX_PREVIEW_SIZE_BYTES);
         return true;
     }
 };
@@ -194,7 +211,7 @@ struct convert<S3GatewayConfig> {
         node["host"] = rhs.host;
         node["port"] = rhs.port;
         node["max_connections"] = rhs.max_connections;
-        node["max_body_size_mb"] = rhs.max_body_size_bytes / (1024 * 1024);
+        vh::config::encodeSize(node, "max_body_size", rhs.max_body_size_bytes);
         node["require_sigv4"] = rhs.require_sigv4;
         node["allow_path_style"] = rhs.allow_path_style;
         node["allow_virtual_hosted_style"] = rhs.allow_virtual_hosted_style;
@@ -213,8 +230,7 @@ struct convert<S3GatewayConfig> {
         rhs.host = node["host"].as<std::string>("127.0.0.1");
         rhs.port = node["port"].as<uint16_t>(39000);
         rhs.max_connections = node["max_connections"].as<unsigned int>(1024);
-        if (node["max_body_size_bytes"]) rhs.max_body_size_bytes = node["max_body_size_bytes"].as<uintmax_t>();
-        else rhs.max_body_size_bytes = node["max_body_size_mb"].as<uintmax_t>(5120) * 1024ull * 1024ull;
+        rhs.max_body_size_bytes = vh::config::decodeSize(node, "max_body_size", 5120ull * 1024 * 1024);
         rhs.require_sigv4 = node["require_sigv4"].as<bool>(true);
         rhs.allow_path_style = node["allow_path_style"].as<bool>(true);
         rhs.allow_virtual_hosted_style = node["allow_virtual_hosted_style"].as<bool>(true);

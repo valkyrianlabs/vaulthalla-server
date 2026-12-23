@@ -348,7 +348,7 @@ CommandResult handlePut(const CommandCall& call) {
         return fail(tx::exitcode::kUsage, prefix, "the vault path must name a file, not a directory");
 
     const auto size = *call.transfer->putSize;
-    const auto limit = config::Registry::get().websocket.max_upload_size_bytes;
+    const auto limit = config::Registry::get().transfer.maxFileBytes();
     if (size > limit)
         return fail(1, prefix, "the file is " + std::to_string(size) + " bytes; the upload limit is " + std::to_string(limit));
 

@@ -115,7 +115,7 @@ keep their state across restarts and resume at the byte:
 | `transfer.part_min_bytes` | `1048576` | Smallest part but a file's last (1 MiB). |
 | `transfer.max_part_bytes` | `536870912` | Largest part on the device listener (512 MiB; at most 4 GiB). |
 | `transfer.max_parts_in_flight` | `4` | Concurrent part requests per session, 1 to 16; more get `429`. |
-| `transfer.max_file_bytes` | `0` | Largest file; `0` means only the format limit, 68719476704 bytes (the AES-GCM limit of the vault format). |
+| `transfer.max_file_bytes` | `0` | Largest file any upload may have: the web console, Vaulthalla Desktop, `vh fs put` and AI apps. `0` means only the format limit, 68719476704 bytes (the AES-GCM limit of the vault format). |
 | `transfer.max_session_files` | `4096` | Files per upload session. |
 | `transfer.commit_workers` | `2` | Workers that seal and commit uploaded files, 1 to 8. |
 | `transfer.session_idle_ttl_hours` | `24` | A session expires this long after its last part. |

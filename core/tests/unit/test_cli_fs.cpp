@@ -3,6 +3,7 @@
 // oracle), overwrite policy, malformed/cancelled/oversized transfers, revocation mid-stream, and staging hygiene.
 #include "../helpers/db_suite.hpp"
 
+#include "config/Registry.hpp"
 #include "crypto/ScratchFile.hpp"
 #include "db/Transactions.hpp"
 #include "fs/Filesystem.hpp"
@@ -303,13 +304,14 @@ protected:
     enum class Send { Normal, BadSeq, Abort, HangUp, Extra, Oversized, Short };
 
     static Outcome put(const UserPtr& user, const std::string& line, const std::vector<uint8_t>& bytes,
-                       const Send how = Send::Normal, const std::function<void()>& onReady = {}) {
+                       const Send how = Send::Normal, const std::function<void()>& onReady = {},
+                       const std::optional<uint64_t> announced = {}) {
         SocketPair pair;
         auto handler = std::async(std::launch::async, [&] {
             CommandResult r;
             try {
                 r = router->executeLine(line, user, nullptr,
-                                        TransferPeer{.fd = pair.daemon, .putSize = bytes.size()});
+                                        TransferPeer{.fd = pair.daemon, .putSize = announced.value_or(bytes.size())});
             } catch (const std::exception& e) {
                 r = {-1, "", e.what()};
             }
@@ -438,6 +440,27 @@ TEST_F(CliFsDbTest, PutOverwritePolicy) {
     EXPECT_EQ(put(admin, "fs put " + a("x /docs --overwrite"), first).exit, tx::exitcode::kUsage);
     EXPECT_EQ(put(admin, "fs put " + a("x /"), first).exit, tx::exitcode::kUsage);
     EXPECT_EQ(put(admin, "fs put " + a("x /../escape.bin"), first).exit, tx::exitcode::kUsage);
+}
+
+// One limit for every upload: transfer.max_file_bytes, else what the format holds (it was the websocket's 2 GiB).
+TEST_F(CliFsDbTest, PutTakesFilesUpToTheTransferLimit) {
+    const auto bytes = randomBytes(2 * tx::kChunkBytes, 41);
+    const auto announce = [&](const uint64_t size) {
+        return put(writer, "fs put " + a("x /large.bin"), bytes, Send::Abort, {}, size);
+    };
+    EXPECT_TRUE(announce(3ull << 30).sawTransfer);
+    EXPECT_FALSE(announce(config::TransferConfig::kFormatMaxBytes + 1).sawTransfer);
+
+    const auto before = config::Registry::get();
+    auto limited = before;
+    limited.transfer.max_file_bytes = bytes.size();
+    config::Registry::set(limited);
+    const auto over = announce(bytes.size() + 1);
+    const auto fits = put(writer, "fs put " + a("x /fits.bin"), bytes);
+    config::Registry::set(before);
+    EXPECT_FALSE(over.sawTransfer);
+    EXPECT_NE(over.err.find("the upload limit is " + std::to_string(bytes.size())), std::string::npos) << over.err;
+    EXPECT_EQ(fits.exit, 0) << fits.err;
 }
 
 TEST_F(CliFsDbTest, PutDeniedWithoutWrite) {

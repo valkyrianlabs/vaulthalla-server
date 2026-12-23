@@ -90,7 +90,6 @@ export const SECTIONS: SectionDef[] = [
         hint: 'Open console and share sockets; more are refused until one closes.',
         type: int(undefined, 1, 1_000_000),
       },
-      { key: 'max_upload_size_bytes', label: 'Max upload size', type: { kind: 'bytes' }, restart: true },
     ],
   },
   {
