@@ -138,7 +138,7 @@ People who open a share link see the same file browser, limited to the operation
 | **Gateway** | S3 gateway bucket bindings for this vault. |
 | **Settings** | Name, description, quota, owner, slug and FUSE name, and deleting the vault (see below). |
 
-In **Settings**, **Remote storage** gives a local vault a bucket, follows the upload, aborts or resumes it, and detaches the bucket from an S3/R2 vault again ([Attaching A Bucket To A Local Vault](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault), [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault)). Attaching, detaching and aborting ask for a step-up confirmation. Deleting a vault removes it from Vaulthalla; the data on disk or in the bucket is left in place.
+In **Settings**, **Bucket** gives a local vault a bucket, follows the upload, aborts or resumes it, and detaches the bucket from an S3/R2 vault again. An encrypted vault can get more buckets there, each with a full copy of its files: the panel shows the cost before anything is sent, follows how each bucket fills, and pauses, changes or removes one ([Attaching A Bucket To A Local Vault](/vaults/s3-r2-vaults#attaching-a-bucket-to-a-local-vault), [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault), [Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault)). Attaching, detaching, adding, removing and aborting ask for a step-up confirmation. Deleting a vault removes it from Vaulthalla; the data on disk or in the bucket is left in place.
 
 For S3-compatible vaults, creation asks for:
 
