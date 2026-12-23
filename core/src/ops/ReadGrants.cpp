@@ -1,5 +1,6 @@
 #include "ops/ReadGrants.hpp"
 
+#include "vault/Remotes.hpp"
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
@@ -308,6 +309,7 @@ Issued issue(const Actor& actor, const IssueRequest& req) {
     const auto vault = db::query::vault::Vault::getVault(req.vault_id);
     if (!vault) throw NotFound("vault not found: " + std::to_string(req.vault_id));
     requireManage(actor, vault->id);
+    vault::remotes::requireSingle(*vault, "a read grant");
     // A grant never reaches further than its issuer: the gateway credential acts as the issuer.
     if (!canFs(actor, vault->id, FsAction::List) || !canFs(actor, vault->id, FsAction::Read))
         throw Denied("you can't list and read vault " + std::to_string(vault->id) +

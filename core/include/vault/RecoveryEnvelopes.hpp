@@ -3,6 +3,7 @@
 #include "crypto/SecretKey.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "sync/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -33,11 +34,13 @@
 // A vault without a usable grant makes no request at all.
 namespace vh::vault::envelopes {
 
-// Where a vault's envelopes go: an S3 vault's bucket, through its API key (tests replace that), or for a local vault
-// the database. Throws std::runtime_error for an S3 vault without a bucket.
-using StoreFactory = std::function<std::shared_ptr<vl::vaultfmt::manifest::ObjectStore>(uint32_t vaultId)>;
+// Where a vault's envelopes are: an S3 vault's bucket, through its API key (tests replace that), or for a local vault
+// the database. Throws std::runtime_error for an S3 vault without a bucket. With several buckets the store of the vault
+// is for reading: each request goes to the first bucket that may be read and answers it.
+using StoreFactory = std::function<std::shared_ptr<vl::vaultfmt::manifest::ObjectStore>(model::RemoteRef bucket)>;
 void setStoreFactoryForTesting(StoreFactory factory);
 [[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(uint32_t vaultId);
+[[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(model::RemoteRef bucket);
 
 // Envelopes PUT for one version and not yet recorded.
 struct Pending {
@@ -45,13 +48,16 @@ struct Pending {
     uint32_t version{};
     std::vector<db::query::vault::KeyEnvelope> envelopes;
     std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store;
+    std::optional<model::RemoteRef> bucket;   // the one `store` writes; empty: the database
     [[nodiscard]] bool empty() const { return envelopes.empty(); }
 };
 
 // Wraps `key` (vault version `version`) to every usable grant that has no envelope for that version and PUTs each one.
 // Empty (and no request) when no grant needs one. Throws when an envelope can't be written (the ones already PUT are
-// removed, best effort).
-[[nodiscard]] Pending put(uint32_t vaultId, uint32_t version, const crypto::SecretKey& key);
+// removed, best effort). They go into `bucket`; without one, into the vault's only bucket, or of several into the first
+// that takes them: the others get copies in their next sync pass (copyMissing).
+[[nodiscard]] Pending put(uint32_t vaultId, uint32_t version, const crypto::SecretKey& key,
+                          std::optional<model::RemoteRef> bucket = std::nullopt);
 // Records what put() wrote (vault_key_envelope).
 void record(const Pending& pending);
 // The version never came to be: removes the objects put() wrote, best effort (never throws).
@@ -61,12 +67,18 @@ void discard(const Pending& pending) noexcept;
 // bytes, whatever the bucket holds. No request to any bucket. Returns the number written.
 unsigned wrapIntoDatabase(uint32_t vaultId, uint32_t version, const crypto::SecretKey& key);
 // put() then record(); returns the number written.
-unsigned writeFor(uint32_t vaultId, uint32_t version, const crypto::SecretKey& key);
+unsigned writeFor(uint32_t vaultId, uint32_t version, const crypto::SecretKey& key,
+                  std::optional<model::RemoteRef> bucket = std::nullopt);
 
 // Every missing envelope for `versions` (keyOf returns nullptr for a version it can't produce: skipped). Returns the
 // number written; throws on a failed PUT (what was written before is recorded).
 unsigned ensure(uint32_t vaultId, const std::vector<uint32_t>& versions,
-                const std::function<crypto::SecretKeyPtr(uint32_t)>& keyOf);
+                const std::function<crypto::SecretKeyPtr(uint32_t)>& keyOf,
+                std::optional<model::RemoteRef> bucket = std::nullopt);
+
+// Copies into `bucket` the envelopes the vault's other buckets hold and it lacks, byte for byte and each checked against
+// its name. No request when it lacks none. Returns the number copied; throws when one can't be.
+unsigned copyMissing(model::RemoteRef bucket);
 
 // ---- D2 (spec 03 §5.5): does the vault have recovery material independent of this host?
 //

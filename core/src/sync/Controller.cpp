@@ -6,6 +6,7 @@
 #include "sync/model/Policy.hpp"
 #include "concurrency/ThreadPool.hpp"
 #include "storage/CloudEngine.hpp"
+#include "vault/Remotes.hpp"
 #include "vault/model/Vault.hpp"
 #include "runtime/Deps.hpp"
 #include "log/Registry.hpp"
@@ -190,6 +191,8 @@ Controller::ScopedResult Controller::runScoped(const unsigned int vaultId, std::
         std::shared_lock lock(engine->mutex);
         if (!engine->sync || !engine->sync->enabled) return ScopedResult::Disabled;
     }
+    vault::remotes::requireAtMostOne(vaultId, std::static_pointer_cast<storage::CloudEngine>(engine)->remotes().size(),
+                                     "a sync pass limited to some files");
     if (!tryAcquirePass(vaultId)) return ScopedResult::Busy;
 
     try {

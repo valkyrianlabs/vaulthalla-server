@@ -1,4 +1,5 @@
 #include "mirror/start/Guard.hpp"
+#include "vault/Remotes.hpp"
 #include "ops/Vaults.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/CloudStorage.hpp"
@@ -495,8 +496,11 @@ VaultPtr update(const Actor& actor, const Update& req) {
     if (existing->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(staged);
         const auto before = std::static_pointer_cast<S3Vault>(existing);
-        auto& remote = s3->onlyRemote();
-        const auto& was = before->onlyRemote();
+        if (req.api_key_id || req.bucket || req.storage_tier)
+            vault::remotes::requireSingle(*existing, "changing the API key, bucket or tier without naming a remote");
+        if (s3->remotes.empty()) throw Conflict("vault '" + existing->name + "' has no remote");
+        auto& remote = s3->remotes.front();   // the only one wherever this changes it
+        const auto& was = before->firstRemote();
         if (req.api_key_id && *req.api_key_id != was.api_key_id) {
             requireConsume(actor, *req.api_key_id);
             remote.api_key_id = *req.api_key_id;
@@ -563,8 +567,8 @@ VaultPtr update(const Actor& actor, const Update& req) {
     if (existing->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(staged);
         const auto before = std::static_pointer_cast<S3Vault>(existing);
-        const auto& remote = s3->onlyRemote();
-        const auto& was = before->onlyRemote();
+        const auto& remote = s3->firstRemote();
+        const auto& was = before->firstRemote();
         rebound = remote.api_key_id != was.api_key_id || remote.bucket != was.bucket;
         if (rebound)
             probe = vault_capability::probeBinding(remote.api_key_id, remote.bucket,
@@ -753,13 +757,14 @@ DeletionPtr remove(const Actor& actor, const Remove& req) {
     const bool isS3 = live->type == VaultType::S3;
     if (req.delete_upstream && *req.delete_upstream && !isS3) throw Invalid("only S3 vaults have upstream data to delete");
     const bool deleteUpstream = isS3 && req.delete_upstream.value_or(false);
+    if (deleteUpstream) vault::remotes::requireSingle(*live, "deleting the vault together with its bucket");
     refuseUpstreamDeleteOfAdoptedBucket(req.id, deleteUpstream);
 
     if (isS3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(live);
         requireKeyLossAccepted(s3->encrypt_upstream && !deleteUpstream &&
                                    !db::query::vault::Key::currentKeyExportedAt(req.id).has_value(),
-                               req.accept_key_loss, live->name, s3->onlyRemote().bucket,
+                               req.accept_key_loss, live->name, s3->firstRemote().bucket,
                                    vault::model::keyExportCommand(req.id),
                                vault::retention::windowsFor(live->type).key_retention_window);
     }
@@ -803,9 +808,9 @@ RemovalPlan removalPlan(const Actor& actor, const unsigned int vaultId) {
     if (const auto key = db::query::vault::Key::getVaultKey(vaultId)) plan.key_version = key->version;
     if (vault->type == VaultType::S3) {
         const auto s3 = std::static_pointer_cast<S3Vault>(vault);
-        plan.bucket = s3->onlyRemote().bucket;
+        plan.bucket = s3->firstRemote().bucket;
         plan.encrypted_upstream = s3->encrypt_upstream;
-        if (const auto key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id))
+        if (const auto key = db::query::vault::APIKey::getAPIKey(s3->firstRemote().api_key_id))
             plan.provider = vault::model::to_string(key->provider);
     }
     return plan;
@@ -853,8 +858,8 @@ Details get(const Actor& actor, const unsigned int vaultId) {
     if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(out.vault);
         s3 && s3->storage_layout == vault::model::StorageLayout::OpaqueV1)
         out.manifest = out.vault->uid ? cloud_storage::describeReplicas(vl::keykit::toBase32(*out.vault->uid),
-                                                                        db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote())))
-                                      : db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote()));
+                                                                        db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote())))
+                                      : db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote()));
     if (const auto owner = vh::identities::manager().user(out.vault->owner_id)) out.owner_name = owner->name();
     return out;
 }
@@ -994,6 +999,8 @@ PolicyPtr updateSync(const Actor& actor, const unsigned int vaultId, const SyncP
     auto policy = copyPolicy(currentPolicy(vaultId), vault->type);
     refuseMirrorOnReplica(vaultId, patch);
     applySync(*policy, vault->type, patch);
+    if (!vault::remotes::policyAllowsSeveral(*policy))
+        vault::remotes::requireSingle(vaultId, "a mirror with another conflict policy than keep_local");
     db::query::vault::Vault::updateVaultSync(policy, vault->type);
     pushSyncToEngine(vaultId, policy);
     return policy;

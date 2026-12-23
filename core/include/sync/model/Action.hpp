@@ -22,6 +22,7 @@ struct Action {
     std::shared_ptr<fs::model::File> local{};
     std::shared_ptr<fs::model::File> remote{};
     bool freeAfterDownload = false; // cache mode hint
+    bool relay = false;             // Upload: not on disk, fetched from another of the vault's buckets first
 };
 
 struct S3CostEstimate {

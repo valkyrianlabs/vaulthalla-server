@@ -70,7 +70,9 @@ class Conflict {
 public:
     // What a file and its object in one bucket last agreed on, by file id.
     [[nodiscard]] static std::unordered_map<uint32_t, vh::sync::model::Baseline> baselines(RemoteRef remote);
+    [[nodiscard]] static std::optional<vh::sync::model::Baseline> baseline(RemoteRef remote, uint32_t fileId);
     static void upsertBaseline(RemoteRef remote, const vh::sync::model::Baseline& baseline);
+    static void dropBaseline(RemoteRef remote, uint32_t fileId);
 
     // Open conflicts of one vault, keyed by file id.
     [[nodiscard]] static std::unordered_map<uint32_t, ConflictRecord> openForVault(uint32_t vaultId);

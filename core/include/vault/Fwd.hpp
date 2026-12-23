@@ -21,4 +21,5 @@ namespace vh::vault::model {
     struct Deletion;
     enum class DeletionState;
     enum class StorageLayout;
+    enum class RemoteState;
 }

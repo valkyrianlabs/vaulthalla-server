@@ -255,7 +255,8 @@ std::vector<RecoveryPoint> list(const Actor& actor, const uint32_t vaultId, cons
     const auto path = query.path ? std::optional(rpNormalize(*query.path)) : std::nullopt;
     const auto target = path.value_or("/");
     Visibility gate(actor, engine);
-    const auto cloud = query.include_provider ? rpCloud(engine) : nullptr;
+    auto cloud = query.include_provider ? rpCloud(engine) : nullptr;
+    if (cloud && cloud->remotes().size() > 1) cloud = nullptr;   // several buckets: snapshots and local versions only
 
     // Nothing is fetched, and no provider request is sent, for someone who can't see the path: as it is, or (gone)
     // as the file or folder it was.

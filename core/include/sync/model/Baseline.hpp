@@ -58,6 +58,13 @@ enum class Divergence {
     Unknown      // no baseline (never synced by this version, or first sight): treated as a conflict
 };
 
+// opaque_v1: both sides are the same sealing. The remote row names the local generation (salt and key version), or both
+// are empty (an empty file is stored as nothing locally and as one 136-byte object upstream).
+[[nodiscard]] bool sameOpaqueGeneration(const fs::model::File& local, const fs::model::File& remote);
+// opaque_v1: the indexed object is the file's current generation. A row Vaulthalla wrote names its generation. One from a
+// LIST names none: it is current while the object and the file are both what they were when they last agreed.
+[[nodiscard]] bool holdsGeneration(const fs::model::File& local, const fs::model::File& indexed, const Baseline* base);
+
 [[nodiscard]] Divergence classify(const fs::model::File& local, const fs::model::File& remote, const Baseline* base);
 [[nodiscard]] const char* toString(Divergence d);
 

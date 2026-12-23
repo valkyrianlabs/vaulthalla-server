@@ -237,7 +237,11 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
                                   std::string(vh::vault::model::to_string(s3Vault->storage_layout))});
             if (s3Vault->remotes.empty()) throw std::invalid_argument("an S3 vault needs an API key and a bucket");
             for (auto& remote : s3Vault->remotes)
-                remote.id = Remote::bind(txn, vaultId, remote.api_key_id, remote.bucket, remote.storage_tier_id).id;
+                if (remote.id)
+                    Remote::update(txn, {.vault_id = vaultId, .id = remote.id}, remote.api_key_id, remote.bucket,
+                                   remote.storage_tier_id);
+                else
+                    remote.id = Remote::bind(txn, vaultId, remote.api_key_id, remote.bucket, remote.storage_tier_id).id;
         }
 
         txn.commit();

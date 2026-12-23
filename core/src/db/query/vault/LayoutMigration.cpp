@@ -1,5 +1,6 @@
 #include "db/query/vault/LayoutMigration.hpp"
 
+#include "db/query/sync/RemoteObjectIndex.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Transactions.hpp"
 #include "db/encoding/timestamp.hpp"
@@ -448,17 +449,7 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const RemoteRef remote,
             indexed->encrypted_with_key_version = f.empty_object ? 0 : f.key_version;
             indexed->updated_at = std::time(nullptr);
             const ::vh::sync::model::RemoteObject object(vaultId, indexed, "manifest");
-            txn.exec(pqxx::prepped{"remote_object_index.upsert"},
-                     pqxx::params{object.vault_id, encoding::to_utf8_string(object.object_key.u8string()),
-                                  object.size_bytes, encoding::timestampToString(object.last_modified), object.etag,
-                                  object.storage_class, object.restore_status, object.version_id,
-                                  object.event_sequencer, object.content_hash, object.encrypted,
-                                  object.encryption_iv.empty() ? std::optional<std::string>{}
-                                                               : std::make_optional(object.encryption_iv),
-                                  object.encrypted_with_key_version == 0
-                                      ? std::optional<unsigned int>{}
-                                      : std::make_optional(object.encrypted_with_key_version),
-                                  object.source, remote.id});
+            sync::RemoteObjectIndex::upsert(txn, remote, object);
             txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, "
                      "  remote_size_bytes, remote_content_hash, remote_id, synced_at) "
                      "SELECT $1, $2, $3, $4, $5, $4, $3, $6, now() WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1) "

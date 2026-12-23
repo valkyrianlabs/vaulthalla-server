@@ -1,8 +1,12 @@
 #pragma once
 
-#include <memory>
-#include <vector>
 #include "sync/Fwd.hpp"
+#include "vault/model/RemoteRef.hpp"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace vh::db::query::sync {
 
@@ -15,6 +19,8 @@ public:
     static void create(const EventPtr& event);
     static void upsert(const EventPtr& event);
     static EventPtr getLatest(unsigned int vaultId);
+    // Why the last pass of a remote that ended did not succeed; nullopt when it did, or none ended.
+    [[nodiscard]] static std::optional<std::string> lastFailure(::vh::vault::model::RemoteRef remote);
     static std::vector<EventPtr> getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset);
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);

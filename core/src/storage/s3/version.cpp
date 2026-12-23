@@ -148,6 +148,7 @@ PutOutcome Controller::lastPutOutcome() noexcept { return version_detail::lastPu
 void Controller::resetLastPutOutcome() noexcept {
     version_detail::lastPut.etag.clear();
     version_detail::lastPut.version_id.reset();
+    version_detail::lastPut.checksum = false;
 }
 
 void Controller::recordPutOutcomeForTesting(PutOutcome outcome) noexcept { version_detail::lastPut = std::move(outcome); }
@@ -157,6 +158,9 @@ void Controller::recordPutResponse(const std::string& rawHeaders, const std::opt
     if (bodyEtag) outcome.etag = *bodyEtag;
     else if (auto etag = curl::lastHeaderValue(rawHeaders, "etag")) outcome.etag = std::move(*etag);
     outcome.version_id = curl::lastHeaderValue(rawHeaders, "x-amz-version-id");
+    const auto encryption = curl::lastHeaderValue(rawHeaders, "x-amz-server-side-encryption");
+    outcome.checksum = (!encryption || *encryption == "AES256") &&
+                       !curl::lastHeaderValue(rawHeaders, "x-amz-server-side-encryption-customer-algorithm");
     version_detail::lastPut = std::move(outcome);
 }
 

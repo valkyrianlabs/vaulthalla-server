@@ -1,5 +1,6 @@
 #include "recovery/provider/Versions.hpp"
 
+#include "vault/Remotes.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/recovery/ObjectVersion.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
@@ -114,6 +115,7 @@ db::query::recovery::ObjectVersionRow observedRow(const db::query::RemoteRef rem
 RefreshResult refresh(const std::shared_ptr<storage::CloudEngine>& engine, const std::string& prefix,
                       const RefreshOptions& options) {
     if (!engine || !engine->vault) throw std::invalid_argument("listing provider versions needs a cloud vault engine");
+    vault::remotes::requireAtMostOne(engine->vault->id, engine->remotes().size(), "listing provider versions");
     const auto vaultId = engine->vault->id;
     const auto maxRequests = std::max(1u, options.max_requests);
     RefreshResult out;

@@ -14,20 +14,14 @@ void vh::db::Connection::initPreparedVaults() const {
                    "ON CONFLICT (vault_id) DO UPDATE SET encrypt_upstream = EXCLUDED.encrypt_upstream, "
                    "storage_layout = EXCLUDED.storage_layout");
 
-    // db::query::vault::Remote::bind. The vault's own row (one per vault): a key or bucket change edits it in place.
-    // Another vault's (api_key_id, bucket) fails the unique constraint; ops refuse it first.
-    conn_->prepare("bind_vault_remote",
-                   "INSERT INTO vault_remote (vault_id, api_key_id, bucket, storage_tier_id) VALUES ($1, $2, $3, $4) "
+    // db::query::vault::Remote::update.
+    conn_->prepare("update_vault_remote",
+                   "UPDATE vault_remote SET api_key_id = $3, bucket = $4, storage_tier_id = $5, "
                    // A new bucket or key is another bucket's capability: both probe columns go, and the next use
                    // probes it (design/encryption/06-publish-without-preconditions.md §7, migration 136).
-                   "ON CONFLICT (vault_id) DO UPDATE "
-                   "SET bucket = EXCLUDED.bucket, api_key_id = EXCLUDED.api_key_id, "
-                   "storage_tier_id = EXCLUDED.storage_tier_id, "
-                   "manifest_publish = CASE WHEN vault_remote.bucket = EXCLUDED.bucket "
-                   "  AND vault_remote.api_key_id = EXCLUDED.api_key_id THEN vault_remote.manifest_publish END, "
-                   "bucket_probe = CASE WHEN vault_remote.bucket = EXCLUDED.bucket "
-                   "  AND vault_remote.api_key_id = EXCLUDED.api_key_id THEN vault_remote.bucket_probe END "
-                   "RETURNING id");
+                   "manifest_publish = CASE WHEN bucket = $4 AND api_key_id = $3 THEN manifest_publish END, "
+                   "bucket_probe = CASE WHEN bucket = $4 AND api_key_id = $3 THEN bucket_probe END "
+                   "WHERE vault_id = $1 AND id = $2");
 
     conn_->prepare("vault_root_exists",
                    "SELECT EXISTS(SELECT 1 FROM fs_entry WHERE vault_id = $1 AND path = '/') AS exists");

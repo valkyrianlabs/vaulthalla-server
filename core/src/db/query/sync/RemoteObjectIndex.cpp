@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
+#include <string>
+#include <unordered_map>
 
 using namespace vh::db::encoding;
 
@@ -114,44 +117,59 @@ void RemoteObjectIndex::replaceFromManifest(const RemoteRef remote, const std::v
 
 void RemoteObjectIndex::replace(const RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source) {
     Transactions::exec("RemoteObjectIndex::replace", [&](pqxx::work& txn) {
-        // A listing doesn't say which archived objects are being restored: the same object (same ETag) keeps what the
-        // index knew.
-        const auto restores = txn.exec("SELECT object_key, etag, restore_status FROM remote_object_index "
-                                       "WHERE remote_id = $1 AND restore_status IS NOT NULL AND etag IS NOT NULL",
-                                       pqxx::params{remote.id});
+        // A listing doesn't say which archived objects are being restored, or which ones were proven to be what was
+        // sent: the same object (same ETag) keeps what the index knew.
+        struct Known {
+            std::string etag;
+            std::optional<std::string> restore_status;
+            bool verified{};
+        };
+        std::unordered_map<std::string, Known> known;
+        for (const auto& row : txn.exec("SELECT object_key, etag, restore_status, verified FROM remote_object_index "
+                                        "WHERE remote_id = $1 AND (restore_status IS NOT NULL OR verified) "
+                                        "AND etag IS NOT NULL",
+                                        pqxx::params{remote.id}))
+            known[row["object_key"].as<std::string>()] = {row["etag"].as<std::string>(),
+                                                          row["restore_status"].as<std::optional<std::string>>(),
+                                                          row["verified"].as<bool>()};
         txn.exec(pqxx::prepped{"remote_object_index.delete_all"}, remote.id);
 
         for (const auto& file : files) {
             if (!file) continue;
             if (vh::sync::model::remote_manifest::isVaulthallaManifestKey(file->path)) continue;
-            const vh::sync::model::RemoteObject object(remote.vault_id, file, source);
-            const pqxx::params params{
-                object.vault_id,
-                to_utf8_string(object.object_key.u8string()),
-                object.size_bytes,
-                timestampToString(object.last_modified),
-                object.etag,
-                object.storage_class,
-                object.restore_status,
-                object.version_id,
-                object.event_sequencer,
-                object.content_hash,
-                object.encrypted,
-                object.encryption_iv.empty() ? std::optional<std::string>{} : std::make_optional(object.encryption_iv),
-                object.encrypted_with_key_version == 0
-                    ? std::optional<unsigned int>{}
-                    : std::make_optional(object.encrypted_with_key_version),
-                object.source,
-                remote.id
-            };
-            txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
+            vh::sync::model::RemoteObject object(remote.vault_id, file, source);
+            const auto before = known.find(to_utf8_string(object.object_key.u8string()));
+            if (before != known.end() && object.etag == before->second.etag) {
+                if (!object.restore_status) object.restore_status = before->second.restore_status;
+                object.verified = object.verified || before->second.verified;
+            }
+            upsert(txn, remote, object);
         }
-        for (const auto& row : restores)
-            txn.exec("UPDATE remote_object_index SET restore_status = $4 "
-                     "WHERE remote_id = $1 AND object_key = $2 AND etag = $3 AND restore_status IS NULL",
-                     pqxx::params{remote.id, row["object_key"].as<std::string>(), row["etag"].as<std::string>(),
-                                  row["restore_status"].as<std::string>()});
     });
+}
+
+void RemoteObjectIndex::upsert(pqxx::work& txn, const RemoteRef remote, const vh::sync::model::RemoteObject& object) {
+    const pqxx::params params{
+        object.vault_id,
+        to_utf8_string(object.object_key.u8string()),
+        object.size_bytes,
+        timestampToString(object.last_modified),
+        object.etag,
+        object.storage_class,
+        object.restore_status,
+        object.version_id,
+        object.event_sequencer,
+        object.content_hash,
+        object.encrypted,
+        object.encryption_iv.empty() ? std::optional<std::string>{} : std::make_optional(object.encryption_iv),
+        object.encrypted_with_key_version == 0
+            ? std::optional<unsigned int>{}
+            : std::make_optional(object.encrypted_with_key_version),
+        object.source,
+        remote.id,
+        object.verified
+    };
+    txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
 }
 
 void RemoteObjectIndex::upsertFile(const RemoteRef remote, const FilePtr& file, const std::string& source) {
@@ -159,26 +177,7 @@ void RemoteObjectIndex::upsertFile(const RemoteRef remote, const FilePtr& file, 
 
     Transactions::exec("RemoteObjectIndex::upsertFile", [&](pqxx::work& txn) {
         const vh::sync::model::RemoteObject object(remote.vault_id, file, source);
-        const pqxx::params params{
-            object.vault_id,
-            to_utf8_string(object.object_key.u8string()),
-            object.size_bytes,
-            timestampToString(object.last_modified),
-            object.etag,
-            object.storage_class,
-            object.restore_status,
-            object.version_id,
-            object.event_sequencer,
-            object.content_hash,
-            object.encrypted,
-            object.encryption_iv.empty() ? std::optional<std::string>{} : std::make_optional(object.encryption_iv),
-            object.encrypted_with_key_version == 0
-                ? std::optional<unsigned int>{}
-                : std::make_optional(object.encrypted_with_key_version),
-            object.source,
-            remote.id
-        };
-        txn.exec(pqxx::prepped{"remote_object_index.upsert"}, params);
+        upsert(txn, remote, object);
     });
 }
 

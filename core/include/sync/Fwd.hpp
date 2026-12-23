@@ -27,4 +27,5 @@ namespace vh::sync::model {
     struct S3CostEstimate;
     struct Action;
     struct PassScope;
+    struct RemoteObject;
 }

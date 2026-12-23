@@ -10,6 +10,7 @@
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/BucketCapability.hpp"
+#include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
 #include <vl/vaultfmt/manifest/Store.hpp>
 #include "vault/APIKeyManager.hpp"
@@ -18,9 +19,15 @@
 #include "vault/model/Vault.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace vh::vault::envelopes {
 
@@ -110,6 +117,72 @@ bool wrapAllowed(const db::query::vault::RecoveryGrant& g) {
     return true;
 }
 
+// The envelopes of a vault with several buckets, read from the first one that answers.
+class AnyBucketStore final : public vl::vaultfmt::manifest::ObjectStore {
+    // The first bucket's answer that has something; else the first failure; else an answer that has nothing.
+    template <typename Ask, typename Has>
+    auto first(const Ask& ask, const Has& has) {
+        using Answer = std::invoke_result_t<const Ask&, ObjectStore&>;
+        std::exception_ptr failure;
+        std::optional<Answer> nothing;
+        for (const auto& bucket : buckets_) {
+            if (!storage::remote_access::allowsReads(storage::remote_access::mode(bucket))) continue;
+            try {
+                auto answer = ask(*storeFor(bucket));
+                if (has(answer)) return answer;
+                nothing = std::move(answer);
+            } catch (const std::exception&) {
+                if (!failure) failure = std::current_exception();
+            }
+        }
+        if (failure) std::rethrow_exception(failure);
+        if (!nothing) throw std::runtime_error("none of the vault's buckets can be read now");
+        return *std::move(nothing);
+    }
+
+public:
+    explicit AnyBucketStore(std::vector<model::RemoteRef> buckets) : buckets_(std::move(buckets)) {}
+
+    [[nodiscard]] std::optional<vl::vaultfmt::manifest::StoredObject> get(
+        const std::string& key, const std::optional<std::string>& versionId) override {
+        return first([&](ObjectStore& s) { return s.get(key, versionId); },
+                     [](const auto& found) { return found.has_value(); });
+    }
+    [[nodiscard]] std::optional<std::vector<uint8_t>> getRange(const std::string& key, const uint64_t offset,
+                                                               const uint64_t length) override {
+        return first([&](ObjectStore& s) { return s.getRange(key, offset, length); },
+                     [](const auto& found) { return found.has_value(); });
+    }
+    [[nodiscard]] std::vector<vl::vaultfmt::manifest::ListedObject> list(const std::string& prefix) override {
+        return first([&](ObjectStore& s) { return s.list(prefix); }, [](const auto& found) { return !found.empty(); });
+    }
+    [[nodiscard]] std::vector<vl::vaultfmt::manifest::StoredVersion> versions(const std::string& key) override {
+        return first([&](ObjectStore& s) { return s.versions(key); }, [](const auto& found) { return !found.empty(); });
+    }
+    std::string putIfAbsent(const std::string& key, const std::vector<uint8_t>&) override { refuse(key); }
+    std::string putIfMatch(const std::string& key, const std::vector<uint8_t>&, const std::string&) override { refuse(key); }
+    void remove(const std::string& key) override { refuse(key); }
+    [[nodiscard]] vl::vaultfmt::manifest::WriteCapability mode() const override {
+        return vl::vaultfmt::manifest::WriteCapability::Insufficient;
+    }
+
+private:
+    [[noreturn]] static void refuse(const std::string& key) {
+        throw std::logic_error("an envelope is written to one bucket, never to any: " + key);
+    }
+
+    std::vector<model::RemoteRef> buckets_;
+};
+
+// Where put() writes: the bucket named, else the vault's own, in the order it has them. Empty: the database.
+std::vector<model::RemoteRef> targetsOf(const uint32_t vaultId, const std::optional<model::RemoteRef> bucket) {
+    if (bucket) return {*bucket};
+    if (const auto vault = db::query::vault::Vault::getVault(vaultId); vault && vault->type == model::VaultType::Local) return {};
+    auto all = db::query::vault::Remote::list(vaultId);
+    if (all.empty()) all.push_back({.vault_id = vaultId, .id = 0});
+    return all;
+}
+
 vl::keykit::kev1::VaultUid vaultUidOf(const uint32_t vaultId) {
     const auto vault = db::query::vault::Vault::getVault(vaultId);
     if (!vault || !vault->uid) throw std::runtime_error("vault " + std::to_string(vaultId) + " has no uid");
@@ -126,14 +199,23 @@ void setStoreFactoryForTesting(StoreFactory f) {
 std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(const uint32_t vaultId) {
     const auto vault = db::query::vault::Vault::getVault(vaultId);
     if (vault && vault->type == model::VaultType::Local) return std::make_shared<envelopes_detail::DatabaseStore>(vaultId);
+    const auto buckets = db::query::vault::Remote::list(vaultId);
+    if (buckets.size() > 1) return std::make_shared<envelopes_detail::AnyBucketStore>(buckets);
+    return storeFor(buckets.empty() ? model::RemoteRef{.vault_id = vaultId, .id = 0} : buckets.front());
+}
+
+std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(const model::RemoteRef bucket) {
+    const auto vaultId = bucket.vault_id;
     {
         std::scoped_lock lock(envelopes_detail::factoryMutex);
-        if (envelopes_detail::factory) return envelopes_detail::factory(vaultId);
+        if (envelopes_detail::factory) return envelopes_detail::factory(bucket);
     }
-    const auto s3 = std::dynamic_pointer_cast<model::S3Vault>(vault);
-    if (!s3 || s3->firstRemote().bucket.empty() || s3->firstRemote().api_key_id == 0)
+    const auto s3 = std::dynamic_pointer_cast<model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
+    const auto found = s3 ? std::ranges::find(s3->remotes, bucket.id, &model::VaultRemote::id)
+                          : std::vector<model::VaultRemote>::iterator{};
+    if (!s3 || found == s3->remotes.end() || found->bucket.empty() || found->api_key_id == 0)
         throw std::runtime_error("vault " + std::to_string(vaultId) + " has no bucket to hold recovery envelopes");
-    const auto& remote = s3->onlyRemote();
+    const auto& remote = *found;
     const auto& keys = runtime::Deps::get().apiKeyManager;
     if (!keys) throw std::runtime_error("the API key manager is not available");
     const auto key = keys->getAPIKey(remote.api_key_id);
@@ -152,15 +234,16 @@ std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> storeFor(const uint32_t vau
     return std::make_shared<storage::s3::ManifestStore>(std::move(controller), capability.capability);
 }
 
-Pending put(const uint32_t vaultId, const uint32_t version, const crypto::SecretKey& key) {
+namespace envelopes_detail {
+
+Pending putInto(const uint32_t vaultId, const uint32_t version, const crypto::SecretKey& key,
+                const std::vector<db::query::vault::RecoveryGrant>& grants, const std::optional<model::RemoteRef> bucket) {
     Pending out;
     out.vault_id = vaultId;
     out.version = version;
-    auto grants = db::query::vault::RecoveryGrants::missingFor(vaultId, version);
-    std::erase_if(grants, [](const db::query::vault::RecoveryGrant& g) { return !envelopes_detail::wrapAllowed(g); });
-    if (grants.empty()) return out;
-    const auto uid = envelopes_detail::vaultUidOf(vaultId);
-    out.store = storeFor(vaultId);
+    out.bucket = bucket;
+    const auto uid = vaultUidOf(vaultId);
+    out.store = bucket ? storeFor(*bucket) : storeFor(vaultId);
     try {
         for (const auto& g : grants) {
             if (!g.usable() || g.suite != static_cast<uint16_t>(vl::keykit::kev1::Suite::X25519)) continue;
@@ -171,12 +254,11 @@ Pending put(const uint32_t vaultId, const uint32_t version, const crypto::Secret
             } catch (const vl::vaultfmt::manifest::PreconditionFailed&) {
                 // kid is the envelope's hash: an object under it already holds these exact bytes.
             } catch (const vl::vaultfmt::manifest::ConditionsUnsupported& e) {
-                throw std::runtime_error(storage::bucket_capability::noteChanged(
-                    db::query::vault::Remote::only(vaultId), e.what()));
+                if (!bucket) throw;
+                throw std::runtime_error(storage::bucket_capability::noteChanged(*bucket, e.what()));
             }
             // A local vault's envelope travels with its record (the database is where it lives).
-            const bool held = dynamic_cast<const envelopes_detail::DatabaseStore*>(out.store.get()) != nullptr;
-            out.envelopes.push_back({g.grant_id, version, kid, held ? env : std::vector<uint8_t>{}});
+            out.envelopes.push_back({g.grant_id, version, kid, bucket ? std::vector<uint8_t>{} : env});
         }
     } catch (...) {
         discard(out);
@@ -185,9 +267,61 @@ Pending put(const uint32_t vaultId, const uint32_t version, const crypto::Secret
     return out;
 }
 
+}
+
+Pending put(const uint32_t vaultId, const uint32_t version, const crypto::SecretKey& key,
+            const std::optional<model::RemoteRef> bucket) {
+    auto grants = db::query::vault::RecoveryGrants::missingFor(vaultId, version);
+    std::erase_if(grants, [](const db::query::vault::RecoveryGrant& g) { return !envelopes_detail::wrapAllowed(g); });
+    if (grants.empty()) {
+        Pending none;
+        none.vault_id = vaultId;
+        none.version = version;
+        return none;
+    }
+    const auto targets = envelopes_detail::targetsOf(vaultId, bucket);
+    if (targets.empty()) return envelopes_detail::putInto(vaultId, version, key, grants, std::nullopt);
+    std::exception_ptr failure;
+    for (const auto& target : targets) {
+        try {
+            if (targets.size() > 1) storage::remote_access::requireWrite(target, "recovery envelope PUT");
+            return envelopes_detail::putInto(vaultId, version, key, grants, target);
+        } catch (const std::exception&) {
+            if (!failure) failure = std::current_exception();
+        }
+    }
+    std::rethrow_exception(failure);
+}
+
+unsigned copyMissing(const model::RemoteRef bucket) {
+    using db::query::vault::RecoveryGrants;
+    const auto kids = RecoveryGrants::missingIn(bucket);
+    if (kids.empty()) return 0;
+    const auto into = storeFor(bucket);
+    for (const auto& kid : kids) {
+        const auto key = vl::keykit::kev1::objectKey(kid);
+        const auto found = envelopes_detail::AnyBucketStore(RecoveryGrants::holdersOf(bucket.vault_id, kid)).get(key, std::nullopt);
+        if (!found || vl::keykit::kev1::kid(found->bytes) != kid)
+            throw std::runtime_error("no other bucket of vault " + std::to_string(bucket.vault_id) +
+                                     " holds the recovery envelope " + kid + " as it was written");
+        try {
+            (void)into->putOnce(key, found->bytes);
+        } catch (const vl::vaultfmt::manifest::PreconditionFailed&) {
+            // There already: its name is its hash.
+        } catch (const vl::vaultfmt::manifest::ConditionsUnsupported& e) {
+            throw std::runtime_error(storage::bucket_capability::noteChanged(bucket, e.what()));
+        }
+        RecoveryGrants::noteStored(bucket, kid);
+    }
+    log::Registry::crypto()->info("[vault::envelopes] Vault {}: copied {} recovery envelope(s) into another of its buckets",
+                                  bucket.vault_id, kids.size());
+    return static_cast<unsigned>(kids.size());
+}
+
 void record(const Pending& pending) {
     if (pending.empty()) return;
-    db::query::vault::RecoveryGrants::recordEnvelopes(pending.vault_id, pending.version, pending.envelopes);
+    db::query::vault::RecoveryGrants::recordEnvelopes(pending.vault_id, pending.version, pending.envelopes,
+                                                      pending.bucket);
     log::Registry::crypto()->info("[vault::envelopes] Vault {}: wrote {} recovery envelope(s) for key version {}",
                                   pending.vault_id, pending.envelopes.size(), pending.version);
 }
@@ -225,14 +359,16 @@ unsigned wrapIntoDatabase(const uint32_t vaultId, const uint32_t version, const 
     return static_cast<unsigned>(written.size());
 }
 
-unsigned writeFor(const uint32_t vaultId, const uint32_t version, const crypto::SecretKey& key) {
-    const auto pending = put(vaultId, version, key);
+unsigned writeFor(const uint32_t vaultId, const uint32_t version, const crypto::SecretKey& key,
+                  const std::optional<model::RemoteRef> bucket) {
+    const auto pending = put(vaultId, version, key, bucket);
     record(pending);
     return static_cast<unsigned>(pending.envelopes.size());
 }
 
 unsigned ensure(const uint32_t vaultId, const std::vector<uint32_t>& versions,
-                const std::function<crypto::SecretKeyPtr(uint32_t)>& keyOf) {
+                const std::function<crypto::SecretKeyPtr(uint32_t)>& keyOf,
+                const std::optional<model::RemoteRef> bucket) {
     if (db::query::vault::RecoveryGrants::usable(vaultId).empty()) return 0;
     unsigned written = 0;
     for (const auto v : versions) {
@@ -242,7 +378,7 @@ unsigned ensure(const uint32_t vaultId, const std::vector<uint32_t>& versions,
         if (missing.empty()) continue;
         const auto key = keyOf(v);
         if (!key) continue;
-        written += writeFor(vaultId, v, *key);
+        written += writeFor(vaultId, v, *key, bucket);
     }
     return written;
 }

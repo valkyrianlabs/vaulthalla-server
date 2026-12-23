@@ -10,23 +10,25 @@
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
 #include "storage/CloudEngine.hpp"
+#include "vault/RemoteFill.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/Remote.hpp"
+#include "fs/model/Path.hpp"
+
+#include <algorithm>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace vh::sync;
 using namespace vh::sync::model;
 using namespace vh::fs::model;
 
 namespace {
-
-// Both sides are the same sealing: the remote row names the local generation (salt and key version), or both are
-// empty (an empty file is stored as nothing locally and as one 136-byte object upstream).
-bool sameOpaqueGeneration(const File& local, const File& remote) {
-    if (local.size_bytes == 0 && remote.size_bytes == 0) return true;
-    return !local.encryption_iv.empty() && local.encryption_iv == remote.encryption_iv &&
-           local.encrypted_with_key_version == remote.encrypted_with_key_version &&
-           local.size_bytes == remote.size_bytes;
-}
 
 // An archived object is never downloaded by itself: AWS charges for the restore, so a person asks for it (vh fs
 // restore). True when the object can't be read now; it is counted and stays remote. Once a restore was requested the
@@ -53,6 +55,62 @@ bool skippedAsArchived(const std::shared_ptr<Cloud>& ctx, const std::shared_ptr<
     return true;
 }
 
+// The pass of one of several buckets (design/storage/several-buckets.md §3): the catalogue here is the truth, and what the
+// bucket lacks, or holds in another generation, is sent: from disk, else from another bucket. Nothing is ever downloaded
+// into the vault or deleted here because of what one bucket holds, and there are no conflicts to decide.
+std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3CostEstimate* planningNotes) {
+    using Elsewhere = vh::storage::CloudEngine::Elsewhere;
+    const auto& remote = ctx->remote();
+    ctx->fillTally = {};
+
+    vh::vault::remotes::LackingQuery query;
+    for (const auto& k : ctx->allKeysSorted())   // a row without a file: a trashed file's object, or an orphan
+        if (const auto it = ctx->localMap.find(k.rel); it != ctx->localMap.end()) query.files.push_back(it->second);
+    query.indexed = [&](const std::string& key) {
+        const auto it = ctx->s3Map.find(vh::fs::model::makeAbsolute(key).u8string());
+        return it == ctx->s3Map.end() ? nullptr : it->second;
+    };
+    query.baseline = [&](const uint32_t id) { return ctx->baselineFor(id); };
+    query.held = [&](const File& local, const File& indexed) { ctx->noteInSync(local, indexed); };
+
+    std::vector<Action> plan, relays;
+    uint64_t damaged = 0;
+    const auto engine = ctx->cloudEngine();
+    for (auto& [L, R, onDisk, elsewhere] : vh::vault::remotes::lackingIn(*engine, remote, query)) {
+        // It had this content and no longer does.
+        if (const auto* base = ctx->baselineFor(L->id); base && base->remote_etag && !localChangedSince(*L, *base)) ++damaged;
+
+        const EntryKey k{vh::fs::model::makeAbsolute(engine->objectKeyOf(*L)).u8string()};
+        if (onDisk) {
+            plan.push_back({ActionType::Upload, k, L, R});
+            continue;
+        }
+        switch (elsewhere) {
+        case Elsewhere::Readable: relays.push_back({ActionType::Upload, k, L, R, false, true}); break;
+        case Elsewhere::HeldBack: ++ctx->fillTally.source_unavailable; break;
+        case Elsewhere::Archived: ++ctx->fillTally.waiting_for_restore; break;
+        case Elsewhere::Nowhere: ++ctx->fillTally.missing; break;
+        }
+    }
+    // The small ones first, so a file larger than what a pass may download holds up nothing but itself.
+    std::ranges::stable_sort(relays, {}, [](const Action& a) { return a.local->size_bytes; });
+    plan.insert(plan.end(), std::make_move_iterator(relays.begin()), std::make_move_iterator(relays.end()));
+
+    const auto& tally = ctx->fillTally;
+    if (planningNotes) planningNotes->archive_tier_downloads_skipped += tally.waiting_for_restore;
+    if (damaged)
+        vh::log::Registry::sync()->warn("[SyncPlanner] Vault {}: remote {} lacks {} object(s) it held; they are sent again",
+                                        ctx->vaultId(), remote.row().name, damaged);
+    if (tally.source_unavailable)
+        vh::log::Registry::sync()->warn("[SyncPlanner] Vault {}: {} file(s) for remote {} are not on disk, and the remote "
+                                        "that has them can't be read now", ctx->vaultId(), tally.source_unavailable,
+                                        remote.row().name);
+    if (tally.missing)
+        vh::log::Registry::sync()->error("[SyncPlanner] Vault {}: {} file(s) are neither on disk nor in any of the vault's "
+                                         "buckets as this server knows them", ctx->vaultId(), tally.missing);
+    return plan;
+}
+
 }
 
 std::vector<Action> Planner::build(
@@ -60,6 +118,9 @@ std::vector<Action> Planner::build(
     const std::shared_ptr<RemotePolicy>& policy,
     S3CostEstimate* planningNotes)
 {
+    if (const auto engine = ctx->cloudEngine(); engine && engine->remotes().size() > 1)
+        return planForOneOfSeveral(ctx, planningNotes);
+
     std::vector<Action> plan;
 
     // opaque_v1: the tree is the database's (and the manifest's); object keys name no folders.

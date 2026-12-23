@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vault/model/RemoteRef.hpp"
+
 #include <cstdint>
 #include <ctime>
 #include <optional>
@@ -60,8 +62,15 @@ public:
 
     // Envelopes of the vault, by key version then grant.
     [[nodiscard]] static std::vector<KeyEnvelope> envelopes(uint32_t vaultId);
-    // Records the envelopes written for keyVersion, with their bytes where `written` carries them (a local vault).
-    static void recordEnvelopes(uint32_t vaultId, uint32_t keyVersion, const std::vector<KeyEnvelope>& written);
+    // Records the envelopes written for keyVersion: in `bucket`, or with their bytes where `written` carries them (a
+    // local vault).
+    static void recordEnvelopes(uint32_t vaultId, uint32_t keyVersion, const std::vector<KeyEnvelope>& written,
+                                std::optional<::vh::vault::model::RemoteRef> bucket);
+    // Which bucket holds which envelope (remote_key_envelope): the kids `bucket` lacks and another one has, who has one,
+    // and that a bucket has got one.
+    [[nodiscard]] static std::vector<std::string> missingIn(::vh::vault::model::RemoteRef bucket);
+    [[nodiscard]] static std::vector<::vh::vault::model::RemoteRef> holdersOf(uint32_t vaultId, const std::string& kid);
+    static void noteStored(::vh::vault::model::RemoteRef bucket, const std::string& kid);
     // A database-held envelope for the grant and version: recorded, or replacing a record whose bytes only a bucket
     // held (an in-place detach; vault/RecoveryEnvelopes.hpp wrapIntoDatabase). A record that holds bytes is kept.
     static void holdEnvelope(uint32_t vaultId, const KeyEnvelope& envelope);

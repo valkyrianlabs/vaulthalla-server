@@ -241,6 +241,9 @@ namespace vh::storage::s3 {
     struct PutOutcome {
         std::string etag;
         std::optional<std::string> version_id;
+        // Nothing in the answer says the ETag is something else than a checksum of the bytes (s3::etag::proves): with a
+        // KMS or customer key it is as long as an MD5 and is none.
+        bool checksum{};
     };
 
     // ---- the opaque_v1 request rules (design/encryption/01-provider-blind-storage.md §4.3) --------------------------

@@ -26,6 +26,7 @@ struct RemoteObject {
     std::optional<bool> encrypted;
     std::string encryption_iv;
     unsigned int encrypted_with_key_version{};
+    bool verified{};
     std::string source{"list_objects_v2"};
 
     RemoteObject() = default;

@@ -6,6 +6,9 @@
 #include "runtime/TestInstance.hpp"
 #include <paths.h>
 
+#include <pqxx/pqxx>
+
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -39,6 +42,15 @@ inline void requireTestDatabase(const char* what) {
 // funcs, triggers, policies, indexes, everything), then rebuild schema.
 inline void nuke_and_recreate_schema_public() {
     requireTestDatabase("nuke_and_recreate_schema_public");
+    // The tables first, a few at a time: one DROP SCHEMA takes 4,800 of the server's 6,400 locks, so two test processes
+    // doing it at once would run out of them.
+    while (Transactions::exec("reset_db::drop_tables", [](pqxx::work& txn) {
+        const auto tables = txn.exec("SELECT string_agg(format('%I.%I', schemaname, tablename), ', ') FROM "
+                                     "(SELECT schemaname, tablename FROM pg_tables WHERE schemaname = 'public' LIMIT 20) t")
+                                .one_field_ref().as<std::optional<std::string>>();
+        if (tables) txn.exec("DROP TABLE " + *tables + " CASCADE");
+        return tables.has_value();
+    })) {}
     // Drop + recreate schema in its own transaction
     Transactions::exec("reset_db::nuke_and_recreate_schema_public", [&](pqxx::work& txn) {
         txn.exec(R"(

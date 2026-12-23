@@ -1,4 +1,6 @@
 #include "sync/Cloud.hpp"
+#include "vault/RemoteFill.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include "storage/CloudEngine.hpp"
@@ -6,6 +8,7 @@
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/tasks/Download.hpp"
+#include "sync/tasks/Relay.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "sync/tasks/Delete.hpp"
 #include "sync/Executor.hpp"
@@ -41,7 +44,11 @@
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "db/encoding/u8.hpp"
 
+#include "vault/Content.hpp"
+
+#include <filesystem>
 #include <mutex>
+#include <system_error>
 
 #include <optional>
 #include <utility>
@@ -144,6 +151,14 @@ void Cloud::operator()() {
     // scoped pass is never interrupted; one dropped unrun reports through ~Cloud.)
     if (!scope && isInterrupted()) return;
 
+    // Paused, or being removed: no request, no lease and no event; it looks again after the vault's interval.
+    if (const auto* bucket = passRemote(); !scope && bucket && !bucket->syncs()) {
+        next_run = system_clock::now() + Policy::clampInterval(engine->sync ? engine->sync->interval
+                                                                            : Policy::DEFAULT_SYNC_INTERVAL);
+        requeue();
+        return;
+    }
+
     // One pass per remote at a time, and none beside the vault's exclusive lease (sync::Controller, "Pass leases"): a
     // regular pass waits while an event-scoped pass runs, and the reverse (#96). runScoped() takes the exclusive lease
     // before it submits a scoped pass; a regular pass takes its lease here. A regular pass that has to wait says so,
@@ -211,6 +226,11 @@ void Cloud::operator()() {
         if (scope) runStages(scopedStages);
         else if (start == PassStart::Maintenance) runStages(maintainingStages);
         else runStages(regularStages);
+
+        // A new bucket that lacks nothing any more: checked as an attach checks, then active.
+        if (!scope && bucket->state() == vh::vault::model::RemoteState::Filling && lastPlanned_ == 0 &&
+            fillTally.total() == 0 && event->num_failed_ops == 0)
+            (void)vh::vault::remotes::finishFilling(*cloudEngine(), *bucket);
 
         const auto s3Metrics = s3Budget.metrics();
         event->applyS3RequestMetrics(s3Metrics);
@@ -293,8 +313,10 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
 void Cloud::sync() {
     const auto self = std::static_pointer_cast<Cloud>(shared_from_this());
     completedActions.clear();
+    relayed_ = relayedBytes_ = 0;
     S3CostEstimate planningNotes;
     const auto plan = planPass(&planningNotes);
+    lastPlanned_ = plan.size();
     const auto cloud = cloudEngine();
     auto estimate = Planner::estimateS3Cost(plan, opaque, cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
@@ -457,6 +479,8 @@ void Cloud::sync() {
 void Cloud::initBins() {
     const auto cloud = cloudEngine();
     opaque = cloud->opaqueLayout();
+    if (cloud->remotes().size() > 1 && !opaque)
+        throw SyncStalled("several_remotes_unsupported: only a vault with opaque object names can have several remotes");
     askTwoSided = opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions();
     opaqueTally = {};
     const auto policy = cloud->remote_policy();
@@ -650,6 +674,32 @@ void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemot
     }
     push(std::make_shared<tasks::Upload>(
         cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag)));
+}
+
+void Cloud::relay(const std::shared_ptr<File>& file) {
+    const auto cloud = cloudEngine();
+    const auto& budget = cloud->remote_policy()->s3_request_budget;
+    const auto stored = file->size_bytes ? vh::vault::content::sealedSizeOf(file->size_bytes, file->encryption_iv) : 0;
+    const bool tooMany = budget.max_get_requests && relayed_ + 1 > *budget.max_get_requests;
+    const bool tooLarge = budget.max_downloaded_bytes && relayedBytes_ + stored > *budget.max_downloaded_bytes;
+    // While a new bucket fills, a file larger than a pass may download goes alone: the fill could never end without it,
+    // and its downloads were agreed to when the bucket was added.
+    const bool alone = relayed_ == 0 && remote().state() == vh::vault::model::RemoteState::Filling;
+    if (tooMany || (tooLarge && !alone))
+        throw vh::storage::s3::RequestBudgetExceeded(fmt::format(
+            "S3 request budget used up by files fetched from another remote: {} file(s) and {} bytes so far, the next one "
+            "is {} bytes", relayed_, relayedBytes_, stored));
+
+    const auto dir = vh::vault::remotes::stagingDir(remote().ref());
+    if (relayed_ == 0) {   // what an interrupted pass left there
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    ++relayed_;
+    relayedBytes_ += stored;
+    const auto task = std::make_shared<tasks::Relay>(cloud, remote(), file, dir, op(Throughput::Metric::UPLOAD));
+    futures.push_back(task->getFuture().value());
+    (*task)();
 }
 
 void Cloud::download(const std::shared_ptr<File>& file, const bool freeAfterDownload) {

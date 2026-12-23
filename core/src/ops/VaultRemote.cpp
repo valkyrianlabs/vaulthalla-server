@@ -1,5 +1,6 @@
 #include "ops/VaultRemote.hpp"
 
+#include "vault/Remotes.hpp"
 #include "audit/Trail.hpp"
 #include "mirror/access/Access.hpp"
 #include "auth/stepup/StepUp.hpp"
@@ -99,7 +100,9 @@ Status statusOf(const vault::model::Vault& v) {
              .detach = DQ::get(v.id), .progress = std::nullopt, .items = {}, .detach_items = {},
              .access = std::nullopt};
     s.remote = summaryOf(s3, s.attach, s.detach);
-    if (s3) s.access = storage::remote_access::state(db::query::vault::Remote::only(v.id));
+    // With several remotes this shows the first; each has its own.
+    if (const auto remotes = s3 ? db::query::vault::Remote::list(v.id) : std::vector<vault::model::RemoteRef>{}; !remotes.empty())
+        s.access = storage::remote_access::state(remotes.front());
     if (s.detach) {
         const auto detachItems = DQ::items(v.id);
         for (const auto& it : detachItems) {
@@ -348,6 +351,7 @@ Status detach(const Actor& actor, const DetachRequest& request) {
     d::refuseManaged(*vault);
     if (vault->type != vault::model::VaultType::S3)
         throw Conflict("vault '" + vault->name + "' is a local vault: only an S3 vault detaches its remote");
+    vault::remotes::requireSingle(*vault, "a detach");
     if (const auto existing = d::DQ::get(vault->id); existing && d::rd::running(existing->state))
         throw Conflict(fmt::format("vault '{}' already has a remote detach ({})", vault->name,
                                    d::rd::to_string(existing->state)));
@@ -391,6 +395,7 @@ Status setAccess(const Actor& actor, const AccessRequest& request) {
     d::refuseManaged(*vault);
     if (vault->type != vault::model::VaultType::S3)
         throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote storage whose access to set");
+    vault::remotes::requireSingle(*vault, "setting its storage's access without naming a remote");
     if (request.reason && request.reason->size() > 500) throw Invalid("the reason is longer than 500 characters");
     (void)storage::remote_access::set(db::query::vault::Remote::only(vault->id), request.mode, request.reason,
                                       "user:" + actor->name());
@@ -482,6 +487,7 @@ void detachForCloud(const unsigned int vaultId, const bool inPlace) {
     namespace d = vault_remote_detail;
     const auto vault = d::liveVault(vaultId);
     if (vault->type != vault::model::VaultType::S3) throw Conflict("vault '" + vault->name + "' is a local vault");
+    vault::remotes::requireSingle(*vault, "a detach");
     if (const auto existing = d::DQ::get(vault->id); existing && d::rd::running(existing->state)) return;   // runs
     const auto& manager = runtime::Deps::get().storageManager;
     const auto engine = manager ? manager->getEngine(vault->id) : nullptr;

@@ -8,7 +8,9 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <pqxx/transaction>
 #include "fs/Fwd.hpp"
+#include "sync/Fwd.hpp"
 #include "vault/model/RemoteRef.hpp"
 
 namespace vh::db::query::sync {
@@ -46,6 +48,7 @@ public:
     static void replaceFromListObjects(RemoteRef remote, const std::vector<FilePtr>& files);
     static void replaceFromManifest(RemoteRef remote, const std::vector<FilePtr>& files);
     static void replace(RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source);
+    static void upsert(pqxx::work& txn, RemoteRef remote, const vh::sync::model::RemoteObject& object);
     static void upsertFile(RemoteRef remote, const FilePtr& file, const std::string& source = "manifest");
     static void upsertEventFile(RemoteRef remote, const FilePtr& file);
     static void deleteKey(RemoteRef remote, const std::filesystem::path& key);

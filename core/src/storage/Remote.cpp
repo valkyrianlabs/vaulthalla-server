@@ -8,6 +8,7 @@
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/upstream/WriteIntent.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "log/Registry.hpp"
@@ -16,6 +17,7 @@
 #include "storage/BucketCapability.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ObjectHeaders.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ManifestStore.hpp"
 #include "storage/s3/provider/Registry.hpp"
@@ -43,13 +45,14 @@ namespace {
     constexpr int REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS = 3;
 }
 
-Remote::Remote(const CloudEngine& engine, const std::size_t position) : engine_(engine), position_(position) {}
+Remote::Remote(const CloudEngine& engine, const std::size_t position)
+    : engine_(engine), position_(position), state_(row().state) {}
 
 Remote::Remote(const CloudEngine& engine, const std::size_t position, std::shared_ptr<s3::Controller> controller)
     : engine_(engine), position_(position),
       key_(runtime::Deps::get().apiKeyManager->getAPIKey(row().api_key_id)),
       controller_(controller ? std::move(controller) : std::make_shared<s3::Controller>(key_, row().bucket)),
-      profile_(s3::provider::resolve(key_ ? key_->provider : vault::model::S3Provider::Other)) {
+      profile_(s3::provider::resolve(key_ ? key_->provider : vault::model::S3Provider::Other)), state_(row().state) {
     resolveStorageTier();
     controller_->setUsageRemote(ref());   // feeds the local usage ledger (recovery cost estimates)
     applyLayout();
@@ -70,7 +73,19 @@ vault::model::RemoteRef Remote::ref() const { return {.vault_id = vaultId(), .id
 
 remote_access::State Remote::access() const { return remote_access::state(ref()); }
 
-bool Remote::allowsReads() const { return remote_access::allowsReads(remote_access::mode(ref())); }
+void Remote::setState(const vault::model::RemoteState state) const {
+    db::query::vault::Remote::setState(ref(), state);
+    state_.store(state);
+}
+
+bool Remote::syncs() const {
+    const auto now = state();
+    return now == vault::model::RemoteState::Filling || now == vault::model::RemoteState::Active;
+}
+
+bool Remote::allowsReads() const {
+    return state() != vault::model::RemoteState::Paused && remote_access::allowsReads(remote_access::mode(ref()));
+}
 
 bool Remote::allowsWrites() const { return remote_access::allowsWrites(remote_access::mode(ref())); }
 
@@ -743,6 +758,27 @@ void Remote::setS3ProviderProfileForTesting(s3::provider::ProfilePtr profile) {
 void noteReadFailed(const Remote& remote, const char* why) {
     log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: a read from remote {} failed ({}); trying the next one",
                                  remote.ref().vault_id, remote.ref().id, why);
+}
+
+void throwUnread(const ReadSources& sources) {
+    std::exception_ptr archived;
+    for (const auto& failure : sources.failures) {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const ContentArchived&) {
+            if (!archived) archived = failure;
+        } catch (const ContentUnavailable&) {
+            throw;
+        } catch (const IntegrityError&) {
+            throw;
+        } catch (const std::exception& e) {
+            throw ContentUnavailable(std::string("temporarily unavailable: ") + e.what());
+        }
+    }
+    if (sources.held_back)
+        throw ContentUnavailable("temporarily unavailable: the bucket that has a readable copy can't be read now");
+    if (archived) std::rethrow_exception(archived);
+    throw ContentUnavailable("no bucket of the vault holds the file's current content");
 }
 
 }

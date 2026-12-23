@@ -57,7 +57,7 @@ public:
     Remote& operator=(const Remote&) = delete;
 
     [[nodiscard]] vault::model::RemoteRef ref() const;
-    // Its key, bucket and tier as the vault's model has them.
+    // Its key, bucket, tier, name and read rank as the vault's model has them (the state it had when the engine was built).
     [[nodiscard]] const vault::model::VaultRemote& row() const;
 
     // Every request to the bucket goes through it (metered, budgeted and protection-locked).
@@ -65,8 +65,16 @@ public:
     [[nodiscard]] const std::shared_ptr<vault::model::APIKey>& apiKey() const { return key_; }
     [[nodiscard]] const s3::provider::ProfilePtr& providerProfile() const { return profile_; }
 
+    // Where the remote is in its life (filling, active, paused, removing).
+    [[nodiscard]] vault::model::RemoteState state() const { return state_.load(); }
+    // Records it in the database, then here.
+    void setState(vault::model::RemoteState state) const;
+    // Whether sync passes run on it: not while it is paused or being removed.
+    [[nodiscard]] bool syncs() const;
+
     // ---- access gate (storage/RemoteAccess.hpp) ----------------------------------------------------------------------
     [[nodiscard]] remote_access::State access() const;
+    // The gate allows it, and the remote isn't paused.
     [[nodiscard]] bool allowsReads() const;
     [[nodiscard]] bool allowsWrites() const;
     void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
@@ -228,6 +236,7 @@ private:
     std::shared_ptr<s3::Controller> controller_;
     s3::provider::ProfilePtr profile_;
     std::optional<s3::provider::StorageTier> storageTier_;
+    mutable std::atomic<vault::model::RemoteState> state_;
 
     struct DirectoryTiers {
         struct Entry {
@@ -263,8 +272,7 @@ private:
 
 void noteReadFailed(const Remote& remote, const char* why);   // logs that the next remote is tried
 
-// The one way content is read from a vault's buckets: `read` is tried on each remote in the given order until one
-// succeeds. When all fail, the first one's failure is thrown.
+// `read` is tried on each remote in the given order until one succeeds. When all fail, the first one's failure is thrown.
 template <class Read>
 auto readFrom(const std::span<const Remote* const> remotes, const Read& read) {
     std::exception_ptr first;
@@ -278,6 +286,34 @@ auto readFrom(const std::span<const Remote* const> remotes, const Read& read) {
     }
     if (first) std::rethrow_exception(first);
     throw std::runtime_error("Cloud engine has no S3 controller");
+}
+
+// The buckets one file's content can be read from (CloudEngine::readSources decides them).
+struct ReadSources {
+    std::vector<const Remote*> remotes;          // in the order they are tried
+    // Of a vault with several remotes: when none of them could be read, what that means is one answer for all.
+    bool several{};
+    bool held_back{};                            // another bucket has a readable copy too and can't be asked now
+    std::vector<std::exception_ptr> failures;    // of buckets that hold the file and aren't tried
+};
+
+// Of a vault with several remotes: archived (ContentArchived) only when nothing but archived copies was found, else why
+// the content is unavailable now (IntegrityError when a copy failed authentication).
+[[noreturn]] void throwUnread(const ReadSources& sources);
+
+// The one way content is read from a vault's buckets.
+template <class Read>
+auto readFrom(ReadSources sources, const Read& read) {
+    if (!sources.several) return readFrom(std::span<const Remote* const>(sources.remotes), read);
+    for (const auto* remote : sources.remotes) {
+        try {
+            return read(*remote);
+        } catch (const std::exception& e) {
+            sources.failures.push_back(std::current_exception());
+            if (remote != sources.remotes.back()) noteReadFailed(*remote, e.what());
+        }
+    }
+    throwUnread(sources);
 }
 
 }

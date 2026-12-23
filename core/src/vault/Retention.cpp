@@ -1,4 +1,5 @@
 #include "vault/Retention.hpp"
+#include "vault/Remotes.hpp"
 #include "mirror/leave/Leave.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "crypto/secrets/Dependents.hpp"
@@ -88,6 +89,7 @@ std::optional<std::string> upstreamBlocker(const model::Deletion& d, std::shared
     s3 = std::dynamic_pointer_cast<model::S3Vault>(DeletionQuery::getDeletedVault(d.vault_id));
     if (!s3 || s3->firstRemote().api_key_id == 0 ||
         s3->firstRemote().bucket.empty()) return "the vault's bucket binding is gone";
+    if (s3->remotes.size() > 1) return remotes::Several(d.vault_id, "deleting the vault together with its bucket").what();
     const auto& remote = s3->onlyRemote();
     // A protected bucket (#237) is never emptied, by a retention purge or anything else.
     if (const auto key = db::query::vault::APIKey::getAPIKey(remote.api_key_id);

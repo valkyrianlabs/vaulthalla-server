@@ -1,6 +1,7 @@
 #pragma once
 
 #include "concurrency/Task.hpp"
+#include "fs/Fwd.hpp"
 #include "sync/model/Throughput.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
@@ -89,6 +90,8 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
 
     void handleVaultKeyRotation();
     void removeTrashedFiles();
+    void purgeTrashIn(const storage::Remote& remote, const std::vector<std::shared_ptr<vh::fs::model::file::Trashed>>& files,
+                      bool shared);
 
     void startTask();
     void processSharedOps();

@@ -3,6 +3,7 @@
 // primitives beneath (recovery::provider::policy, recovery::cost, db::query) never authorize.
 
 #include "ops/Recovery.hpp"
+#include "vault/Remotes.hpp"
 #include "mirror/access/Access.hpp"
 #include "auth/stepup/StepUp.hpp"
 
@@ -526,6 +527,11 @@ Status polBuildStatus(const Actor& actor, const uint32_t vaultId, const bool ref
                   .last_error = backlog.last_error};
     st.retained_key_versions = db::query::vault::Key::recoveryReferencedKeyVersions(vaultId);
 
+    if (vault::remotes::several(vaultId)) {
+        st.provider.supported = false;
+        st.provider.unsupported_reason = vault::remotes::Several(vaultId, "provider versioning").what();
+        return st;
+    }
     auto vb = pol::bucketForVault(vaultId);
     if (!vb) {
         st.provider.supported = false;
@@ -628,6 +634,7 @@ struct PolHistoryOff {
 // is written, never a protected one, and only by someone who could change its lifecycle rule. No request is made.
 std::optional<PolHistoryOff> polPlanHistoryOff(const Actor& actor, const uint32_t vaultId, const Update& req,
                                                std::vector<std::string>& warnings) {
+    if (vault::remotes::several(vaultId)) return std::nullopt;
     const auto vb = pol::bucketForVault(vaultId);
     if (!vb || !vb->key || !polIsB2(*vb) || polKeepsOnlyLatest(*vb)) return std::nullopt;
     const auto skip = [&](const std::string& why) -> std::optional<PolHistoryOff> {
@@ -1012,6 +1019,9 @@ MultipartCleanupPass reconcileMultipartCleanup(const std::time_t now) {
         std::optional<pol::VaultBucket> vb;
         try {
             vb = pol::bucketForVault(c.vault_id);
+        } catch (const vault::remotes::Several&) {
+            ++pass.skipped;
+            continue;
         } catch (const std::exception& e) {
             log::Registry::storage()->warn("[ops::recovery] vault {}: unfinished upload cleanup skipped: {}", c.vault_id,
                                            e.what());

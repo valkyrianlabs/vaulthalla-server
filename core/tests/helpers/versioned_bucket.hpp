@@ -218,6 +218,7 @@ public:
     mutable std::atomic<bool> headEntered{false};
     std::atomic<bool> failPuts{false};     // uploads throw before metering
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
+    mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
     std::atomic<bool> refuseDeletes{false};  // every DELETE answers 403 AccessDenied
     // How a PUT carrying If-Match / If-None-Match is answered (design/encryption/06-publish-without-preconditions.md):
     // Supported evaluates it (412 when it doesn't hold, as S3), Reject501 refuses to evaluate it and writes nothing
@@ -550,7 +551,8 @@ public:
         v.storage_class = storageClassOf(it->second.options);
         uploads_.erase(it);
         const auto& written = writeLocked(key.string(), std::move(v));
-        recordPutOutcomeForTesting({.etag = written.etag, .version_id = outcomeIdLocked(written)});
+        recordPutOutcomeForTesting({.etag = written.etag, .version_id = outcomeIdLocked(written),
+                                     .checksum = md5Etags.load()});
         loseResponseIfAsked();
     }
 
@@ -1211,6 +1213,7 @@ private:
         }
         Version v;
         v.body = std::move(body);
+        if (corruptNextPut.exchange(false) && !v.body.empty()) v.body.back() ^= 1;
         v.etag = etagOf(v.body);
         v.meta = options.metadata;
         v.storage_class = storageClassOf(options);
@@ -1223,7 +1226,8 @@ private:
                 throw std::runtime_error("S3 request failed: the reply was lost; the upload is still in flight (test)");
             }
         const auto& written = writeLocked(key, std::move(v));
-        recordPutOutcomeForTesting({.etag = written.etag, .version_id = outcomeIdLocked(written)});
+        recordPutOutcomeForTesting({.etag = written.etag, .version_id = outcomeIdLocked(written),
+                                     .checksum = md5Etags.load()});
         loseResponseIfAsked();
     }
 

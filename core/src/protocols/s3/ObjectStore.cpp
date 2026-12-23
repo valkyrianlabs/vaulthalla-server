@@ -499,8 +499,10 @@ bool ObjectStore::remoteIndexStale(const ResolvedBucket& bucket) const {
         const auto cloud = cloudEngine(bucket);
         if (!cloud) return false;
         const auto policy = cloud->remote_policy();
-        const auto summary = db::query::sync::RemoteObjectIndex::summary(cloud->onlyRemote().ref());
-        return summary.isStale(policy ? policy->max_remote_index_age : std::nullopt);
+        const auto maxAge = policy ? policy->max_remote_index_age : std::nullopt;
+        return std::ranges::any_of(cloud->remotes(), [&](const auto& remote) {
+            return db::query::sync::RemoteObjectIndex::summary(remote->ref()).isStale(maxAge);
+        });
     } catch (const std::exception& e) {
         log::Registry::cloud()->warn(
             "[S3Gateway] Failed to evaluate remote index freshness for vault {}: {}",

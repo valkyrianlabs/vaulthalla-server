@@ -40,6 +40,7 @@
 #include "vault/Master.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Deletion.hpp"
 #include "vault/model/Key.hpp"
@@ -1297,6 +1298,7 @@ namespace {
 SalvageReport runSalvage(const Actor& actor, const ImportTarget& target, std::map<unsigned int, crypto::SecretKeyPtr> supplied,
                          Unsealer& unsealer, const Channel channel) {
     const SalvageGuard guard(target.vault_id);
+    vault::remotes::requireSingle(target.vault_id, "a key salvage");
     sync::replicas::refuseIfReplicated(target.vault_id, "a key salvage (it mints a key version)", sync::replicas::kRotateHow);
     // Never on a mirrored vault (either server): only a rotation goes over the link (mirror/rotate).
     vh::mirror::start::refuseIfMirrored(target.vault_id, "a key salvage (it mints a key version)");

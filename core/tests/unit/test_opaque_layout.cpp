@@ -404,7 +404,7 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
     const auto v = opaqueVault(/*localVersioning=*/true);
     // A recovery recipient (#370): its KEV1 envelopes go to the same bucket (.vaulthalla/key/<kid>), under the same
     // request rules, at enrollment and at every rotation.
-    vault::envelopes::setStoreFactoryForTesting([bucket = v.bucket](uint32_t) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
+    vault::envelopes::setStoreFactoryForTesting([bucket = v.bucket](vault::model::RemoteRef) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
         return std::make_shared<storage::s3::ManifestStore>(bucket);
     });
     struct ResetEnvelopeStore {

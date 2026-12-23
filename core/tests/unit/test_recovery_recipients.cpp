@@ -210,7 +210,8 @@ protected:
     }
 
     static void installStores() {
-        vault::envelopes::setStoreFactoryForTesting([](const uint32_t vaultId) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
+        vault::envelopes::setStoreFactoryForTesting([](const vault::model::RemoteRef bucket) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
+            const auto vaultId = bucket.vault_id;
             std::scoped_lock lock(storesMutex);
             storeRequests.push_back(vaultId);
             auto& s = stores[vaultId];

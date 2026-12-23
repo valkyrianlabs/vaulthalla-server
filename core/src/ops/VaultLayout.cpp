@@ -1,5 +1,6 @@
 #include "ops/VaultLayout.hpp"
 
+#include "vault/Remotes.hpp"
 #include "audit/Trail.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
@@ -182,6 +183,7 @@ Status start(const Actor& actor, const StartRequest& request) {
     namespace d = vault_layout_detail;
     d::requireMigrate(actor);
     const auto vault = d::liveVault(request.vault_id);
+    vault::remotes::requireSingle(*vault, "a layout migration");
     const auto engine = d::cloudEngineFor(vault->id);
     if (!engine) throw Conflict("vault '" + vault->name + "' is not an S3 or R2 vault loaded on this host");
     sync::replicas::refuseIfReplicated(vault->id, "a layout migration",
@@ -216,6 +218,7 @@ CleanupAnswer cleanup(const Actor& actor, const CleanupRequest& request) {
     using vault::layout::State;
     d::requireMigrate(actor);
     const auto vault = d::liveVault(request.vault_id);
+    vault::remotes::requireSingle(*vault, "a layout migration's cleanup");
     const auto engine = d::cloudEngineFor(vault->id);
     if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
     const auto row = d::Q::get(vault->id);

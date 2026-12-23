@@ -566,8 +566,8 @@ struct GatewayBudgetReservation {
 
 using GatewayUsage = storage::s3::S3GatewayUpstreamUsage;
 
-std::pair<std::string, bool> providerBudgetIdentity(const std::shared_ptr<storage::CloudEngine>& cloud) {
-    const auto profile = cloud && !cloud->remotes().empty() ? cloud->onlyRemote().providerProfile() : nullptr;
+std::pair<std::string, bool> providerBudgetIdentity(const storage::Remote* remote) {
+    const auto profile = remote ? remote->providerProfile() : nullptr;
     const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
     return {
         costProfileId ? *costProfileId : (profile ? profile->id() : std::string{"unknown"}),
@@ -730,6 +730,29 @@ storage::s3::pricing::PriceEstimateReport estimateGatewayUsage(
         options);
 }
 
+struct PricedUsage {
+    const storage::Remote* remote{};
+    storage::s3::pricing::PriceEstimateReport estimate;
+};
+
+// The price of a request's upstream usage. Any of a vault's buckets may serve it, so of several it is the dearest one's
+// that is known.
+PricedUsage priceGatewayUsage(
+    const storage::CloudEngine& cloud,
+    const GatewayUsage& usage,
+    const std::optional<std::string>& storageClass) {
+    std::optional<PricedUsage> dearest;
+    const auto cost = [](const PricedUsage& p) {
+        return p.estimate.available ? std::strtod(p.estimate.estimated_cost.c_str(), nullptr) : -1.0;
+    };
+    for (const auto& remote : cloud.remotes()) {
+        PricedUsage priced{.remote = remote.get(), .estimate = estimateGatewayUsage(*remote, usage, storageClass)};
+        if (!dearest || cost(priced) > cost(*dearest)) dearest = std::move(priced);
+    }
+    if (dearest) return *std::move(dearest);
+    return {.remote = nullptr, .estimate = storage::s3::pricing::PriceEstimateReport::unsupported("the vault has no remote")};
+}
+
 std::string localUsageSource(const ResolvedBucket& bucket) {
     return ObjectStore::isRemoteBacked(bucket) ? "local_cache" : "local_file";
 }
@@ -779,8 +802,9 @@ std::optional<GatewayBudgetReservation> preflightGatewayBudget(
         const auto cloud = ObjectStore::cloudEngine(bucket);
         if (!cloud) throw invalidArgument("Bucket is not backed by a CloudEngine", bucket.bucket_name);
 
-        std::tie(providerKey, providerSupported) = providerBudgetIdentity(cloud);
-        estimate = estimateGatewayUsage(cloud->onlyRemote(), usage, storageClass);
+        const auto priced = priceGatewayUsage(*cloud, usage, storageClass);
+        std::tie(providerKey, providerSupported) = providerBudgetIdentity(priced.remote);
+        estimate = priced.estimate;
     } else {
         return std::nullopt;
     }
@@ -876,7 +900,7 @@ std::optional<std::string> estimatedCostForGatewayUsage(
     if (!ObjectStore::isRemoteBacked(bucket) || usage.empty()) return std::nullopt;
     const auto cloud = ObjectStore::cloudEngine(bucket);
     if (!cloud) return std::nullopt;
-    const auto estimate = estimateGatewayUsage(cloud->onlyRemote(), usage, storageClass);
+    const auto estimate = priceGatewayUsage(*cloud, usage, storageClass).estimate;
     if (!estimate.available) return std::nullopt;
     return estimate.estimated_cost;
 }
@@ -896,7 +920,8 @@ S3Error requestBudgetExceededForGateway(
     const std::string& rid,
     const storage::s3::pricing::S3GatewayOperation operation) {
     const auto cloud = ObjectStore::cloudEngine(bucket);
-    const auto [providerKey, providerSupported] = providerBudgetIdentity(cloud);
+    const auto [providerKey, providerSupported] =
+        providerBudgetIdentity(cloud && !cloud->remotes().empty() ? cloud->remotes().front().get() : nullptr);
     (void)providerSupported;
     return S3Error{
         "SlowDown",

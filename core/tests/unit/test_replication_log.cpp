@@ -20,6 +20,8 @@
 #include "db/query/mirror/Log.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "db/query/sync/TrashPurge.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Symlink.hpp"
@@ -36,6 +38,7 @@
 #include "vault/APIKeyManager.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/APIKey.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <gtest/gtest.h>
@@ -455,6 +458,35 @@ TEST_F(MirrorReplicationLogDbTest, TheDatabaseHashesStatesAsTheHeaderSays) {
                 ++seen;
             }
     EXPECT_GE(seen, 4u);
+}
+
+// Trash that several buckets hold ends once, when the last of them has deleted it.
+TEST_F(MirrorReplicationLogDbTest, TrashOfSeveralBucketsIsPurgedOnceWhenTheLastBucketDeletedIt) {
+    using Purge = db::query::sync::TrashPurge;
+    const auto engine = s3Vault();
+    Cursor cursor;
+    mirror(engine);
+    const auto first = db::query::vault::Remote::only(vid(engine));
+    const auto second = db::Transactions::exec("rl second remote", [&](pqxx::work& txn) {
+        auto r = std::static_pointer_cast<vault::model::S3Vault>(engine->vault)->remotes.at(0);
+        r.bucket += "-b";
+        r.name.clear();
+        return db::query::vault::Remote::insert(txn, vid(engine), r);
+    });
+    write(engine, "/p.txt", "to purge");
+    engine->remove("/p.txt", superUser->id);
+    (void)drain(engine, cursor);
+
+    const auto id = trashId(engine, "/p.txt");
+    for (const auto remote : {first, second}) {
+        Purge::finish(vid(engine));
+        EXPECT_EQ(drainLines(engine, cursor), Lines{}) << "a bucket still holds it";
+        Purge::noteDeleted(remote, id);
+        Purge::notePublished(remote);
+    }
+    Purge::finish(vid(engine));
+    EXPECT_EQ(drainLines(engine, cursor), (Lines{"purge file /p.txt"}));
+    expectDigestHolds(engine);
 }
 
 // ---------------------------------------------------------------------------------------------------- ops and states

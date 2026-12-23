@@ -330,7 +330,7 @@ protected:
     static void useBucket(const std::shared_ptr<VersionedBucket>& bucket,
                           const vl::vaultfmt::manifest::WriteCapability mode = vl::vaultfmt::manifest::WriteCapability::Unknown) {
         vault::envelopes::setStoreFactoryForTesting(
-            [bucket, mode](uint32_t) { return std::make_shared<storage::s3::ManifestStore>(bucket, mode); });
+            [bucket, mode](vault::model::RemoteRef) { return std::make_shared<storage::s3::ManifestStore>(bucket, mode); });
         ops::vault_recover::setStoreFactoryForTesting(
             [bucket](unsigned, const std::string&) { return std::make_shared<storage::s3::ManifestStore>(bucket); });
         ops::vault_recover::setEngineHookForTesting([bucket](const std::shared_ptr<storage::Engine>& engine) {

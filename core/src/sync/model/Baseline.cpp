@@ -78,6 +78,20 @@ bool remoteChangedSince(const fs::model::File& remote, const Baseline& base) {
     return remote.size_bytes != base.size_bytes;
 }
 
+bool sameOpaqueGeneration(const fs::model::File& local, const fs::model::File& remote) {
+    if (local.size_bytes == 0 && remote.size_bytes == 0) return true;
+    return !local.encryption_iv.empty() && local.encryption_iv == remote.encryption_iv &&
+           local.encrypted_with_key_version == remote.encrypted_with_key_version &&
+           local.size_bytes == remote.size_bytes;
+}
+
+bool holdsGeneration(const fs::model::File& local, const fs::model::File& indexed, const Baseline* base) {
+    if (!indexed.encryption_iv.empty()) return sameOpaqueGeneration(local, indexed);
+    return base && base->remote_etag && indexed.remote_etag &&
+           baselineUnquoted(*base->remote_etag) == baselineUnquoted(*indexed.remote_etag) &&
+           !localChangedSince(local, *base);
+}
+
 Divergence classify(const fs::model::File& local, const fs::model::File& remote, const Baseline* base) {
     if (!base) return Divergence::Unknown;
     const bool localMoved = localChangedSince(local, *base);

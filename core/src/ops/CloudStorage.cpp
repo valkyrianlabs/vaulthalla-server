@@ -156,11 +156,11 @@ bool storageAvailable(const std::optional<db::query::cloud::StorageAccountRow>& 
     return a && a->storage_access && *a->storage_access != "none";
 }
 
-// The vault's bucket, for the access gate (managed storage works with one bucket); without an id once it has none.
+// The vault's bucket, for the access gate; without an id once it has none. Managed storage works with one bucket; of a
+// vault on its own storage with several it is the first.
 vault::model::RemoteRef remoteOf(const unsigned int vaultId) {
     const auto remotes = db::query::vault::Remote::list(vaultId);
-    return remotes.empty() ? vault::model::RemoteRef{.vault_id = vaultId, .id = 0}
-                           : db::query::vault::Remote::only(vaultId);
+    return remotes.empty() ? vault::model::RemoteRef{.vault_id = vaultId, .id = 0} : remotes.front();
 }
 
 std::string accessName(const storage::remote_access::Mode m) { return std::string(storage::remote_access::to_string(m)); }

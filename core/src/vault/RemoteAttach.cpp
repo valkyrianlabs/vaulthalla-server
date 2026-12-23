@@ -1,6 +1,7 @@
 // Attaching a remote to a local vault: see vault/RemoteAttach.hpp for the protocol (design/storage/attach-remote.md).
 
 #include "vault/RemoteAttach.hpp"
+#include "vault/BucketProof.hpp"
 
 #include <vl/keykit/kev1.hpp>
 #include "audit/Trail.hpp"
@@ -31,6 +32,7 @@
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/ManifestStore.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/provider/Registry.hpp"
@@ -211,18 +213,9 @@ struct Interrupted : std::runtime_error {
 std::mutex factoryMutex;
 ControllerFactory factory;
 
-std::string unquoted(std::string etag) {
-    if (etag.size() >= 2 && etag.front() == '"' && etag.back() == '"') etag = etag.substr(1, etag.size() - 2);
-    return etag;
-}
+using storage::s3::etag::unquoted;
 
 bool sameEtag(const std::optional<std::string>& a, const std::string& b) { return a && unquoted(*a) == unquoted(b); }
-
-std::string hexOfGeneration(const std::string& generation) {
-    std::string hex;
-    for (const auto b : crypto::util::b64_decode(generation)) hex += fmt::format("{:02x}", b);
-    return hex;
-}
 
 bool isR2(const storage::s3::provider::ProfilePtr& profile) { return profile && profile->id() == "cloudflare-r2"; }
 
@@ -340,10 +333,6 @@ uint64_t putRequestsFor(const uint64_t size) {
     return keys::partCountFor(size, keys::partSizeFor(size)) + 2;   // initiate + parts + complete
 }
 
-uint64_t sampleSize(const uint64_t puts, const unsigned int minimum) {
-    return std::min<uint64_t>(puts, std::max<uint64_t>(minimum, (puts + 99) / 100));
-}
-
 // ---- the run's context --------------------------------------------------------------------------------------------------
 
 struct Ctx {
@@ -418,35 +407,6 @@ std::filesystem::path backingOf(const storage::Engine& engine, const fs::model::
 std::shared_ptr<model::APIKey> apiKeyOf(const uint32_t apiKeyId) {
     const auto& manager = runtime::Deps::get().apiKeyManager;
     return manager ? manager->getAPIKey(apiKeyId) : nullptr;
-}
-
-// A complete listing of the bucket: every page or an exception. R2 has no ListObjectVersions: ListObjectsV2.
-std::vector<storage::s3::ObjectVersionInfo> listAll(const storage::s3::Controller& ctl, const bool versioned,
-                                                    uint64_t& pages) {
-    std::vector<storage::s3::ObjectVersionInfo> out;
-    if (!versioned) {
-        std::string token;
-        do {
-            const auto page = ctl.listObjectKeysPage(token, 1000);
-            ++pages;
-            for (auto info : page.objects) {
-                info.version_id.clear();
-                out.push_back(std::move(info));
-            }
-            token = page.next_continuation_token;
-        } while (!token.empty());
-        return out;
-    }
-    std::string keyMarker, versionMarker;
-    for (;;) {
-        const auto page = ctl.listObjectVersionsPage("", keyMarker, versionMarker, 1000);
-        ++pages;
-        out.insert(out.end(), page.versions.begin(), page.versions.end());
-        if (!page.truncated) break;
-        keyMarker = page.next_key_marker;
-        versionMarker = page.next_version_id_marker;
-    }
-    return out;
 }
 
 bool isProbeKey(const std::string& key) { return key.starts_with(storage::s3::kProbePrefix); }
@@ -794,7 +754,7 @@ Estimate estimateOf(const Ctx& ctx, const std::vector<Item>& items, const unsign
         e.put_requests += putRequestsFor(it.size.value_or(0));
         e.upload_bytes += it.size.value_or(0);
     }
-    e.sample = ctx.canReadBack() ? sampleSize(total, sampleMin) : 0;
+    e.sample = ctx.canReadBack() ? bucket_proof::sampleSize(total, sampleMin) : 0;
     std::ranges::sort(sizes, std::greater<>());
     for (uint64_t i = 0; i < e.sample && i < sizes.size(); ++i) e.download_bytes += sizes[i];
     e.get_requests = e.sample + e.envelopes + 4;   // the sample, each envelope's inspection, the manifest's load
@@ -984,18 +944,13 @@ void verifySample(Ctx& ctx, const unsigned int minimum) {
                                      "can't be read back", ctx.vaultId, proven.size(), ctx.tier->id);
         return;
     }
-    const auto n = sampleSize(proven.size(), minimum);
-    std::vector<std::size_t> order(proven.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-    for (std::size_t i = order.size(); i > 1; --i)   // Fisher-Yates with libsodium's uniform draw
-        std::swap(order[i - 1], order[randombytes_uniform(static_cast<uint32_t>(i))]);
-    for (uint64_t i = 0; i < n; ++i) check(proven[order[i]]);
+    for (const auto i : bucket_proof::sample(proven.size(), minimum)) check(proven[i]);
 }
 
 // The second complete listing: exactly the items, nothing foreign, nothing missing. False when the bucket moved under
 // the attach (a stray, a missing object): the caller goes around again.
 bool verifyListing(Ctx& ctx) {
-    const auto listed = listAll(*ctx.ctl, ctx.versioned, ctx.listPages);
+    const auto listed = bucket_proof::listAll(*ctx.ctl, ctx.versioned, ctx.listPages);
     const auto r = reconcile(ctx.vaultId, listed, ctx.versioned);
     if (r.strays || r.missing) {
         log::Registry::cloud()->info("[RemoteAttach] Vault {}: the bucket differs from the items ({} stray version(s), {} "
@@ -1130,28 +1085,20 @@ void publishAndVerifyManifest(Ctx& ctx) {
         throw RunFailed("the bucket's manifest root is not the one that was just published");
     if (!loaded.issues.empty() || !loaded.blind_ranges.empty())
         throw RunFailed("the bucket's manifest does not load completely (a segment is missing or unreadable)");
-    std::map<std::string, const mf::Entry*> byUid;
-    for (const auto& e : loaded.content.entries) byUid[e.uid] = &e;
-    for (const auto& f : files) {
-        const auto uid = keys::uidOfContentKey(f.object_key);
-        const auto it = uid ? byUid.find(vl::keykit::toBase32(*uid)) : byUid.end();
-        if (it == byUid.end()) {
-            if (!db::query::fs::File::getFileById(f.file_id)) continue;   // deleted since it was sent: an orphan
-            throw RunFailed(fmt::format("the bucket's manifest does not name file {}", f.file_id));
-        }
-        const auto& entry = *it->second;
-        if (entry.generation != std::optional<std::string>(hexOfGeneration(f.generation)) || !entry.object ||
-            entry.object->etag != f.etag)
-            throw RunFailed(fmt::format("the bucket's manifest names another object for file {}", f.file_id));
-    }
+    std::vector<bucket_proof::StoredObject> stored;
+    for (const auto& f : files)
+        stored.push_back({.file_id = f.file_id, .object_key = f.object_key, .generation = f.generation, .etag = f.etag});
+    if (const auto mismatch = bucket_proof::manifestMismatch(loaded.content, stored)) throw RunFailed(*mismatch);
+    std::set<std::string> named;
+    for (const auto& e : loaded.content.entries) named.insert(e.uid);
     for (const auto& f : Q::liveFiles(ctx.vaultId))
-        if (f->object_uid && !byUid.contains(vl::keykit::toBase32(*f->object_uid)) &&
+        if (f->object_uid && !named.contains(vl::keykit::toBase32(*f->object_uid)) &&
             db::query::fs::File::getFileById(f->id))
             throw RunFailed(fmt::format("the bucket's manifest does not name file {} (created while it was published); "
                                         "start the attach again", f->id));
 
     // What the publish wrote (layout hint, segments, root) becomes items: an abort deletes exactly these.
-    const auto listed = listAll(*ctx.ctl, ctx.versioned, ctx.listPages);
+    const auto listed = bucket_proof::listAll(*ctx.ctl, ctx.versioned, ctx.listPages);
     (void)reconcile(ctx.vaultId, listed, ctx.versioned);
 }
 
@@ -1568,7 +1515,7 @@ BucketCheck requireBucketUsable(const uint32_t vaultId, const uint32_t apiKeyId,
     out.versioned = !d::isR2(storage::s3::provider::resolve(key->provider));
     std::vector<storage::s3::ObjectVersionInfo> listed;
     try {
-        listed = d::listAll(controller, out.versioned, out.list_pages);
+        listed = vh::vault::bucket_proof::listAll(controller, out.versioned, out.list_pages);
     } catch (const storage::upstream::BucketProtected& e) {
         throw Refusal("bucket_protected", e.what());
     } catch (const std::exception& e) {
@@ -1835,7 +1782,7 @@ AbortResult runAbort(const uint32_t vaultId, const std::function<bool()>& stop) 
         // Strays of interrupted PUTs and the objects of an interrupted publish sit at keys the attach recorded: they
         // become items first, so that everything deleted below is something the attach recorded.
         uint64_t pages = 0;
-        (void)d::reconcile(vaultId, d::listAll(*ctl, versioned, pages), versioned);
+        (void)d::reconcile(vaultId, vh::vault::bucket_proof::listAll(*ctl, versioned, pages), versioned);
     } catch (const std::exception& e) {
         blocked = e.what();
     }

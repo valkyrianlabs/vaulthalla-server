@@ -54,6 +54,15 @@ namespace vh::sync {
         // "Content edit/edit across replicas"): a two-sided content change is never decided by the policy (the loser's
         // bytes would be lost); it stays an open conflict, both sides kept, as under `ask`.
         bool askTwoSided = false;
+        // A vault with several buckets (design/storage/several-buckets.md): this server's catalogue is the truth, and the
+        // pass only brings its bucket up to it. What the planner found it can't send in this pass:
+        struct FillTally {
+            uint64_t waiting_for_restore{};   // not on disk, and archived in every bucket that has it
+            uint64_t source_unavailable{};    // not on disk, and the bucket that has it can't be read now
+            uint64_t missing{};               // not on disk and in no bucket: damage nothing here can repair
+            [[nodiscard]] uint64_t total() const { return waiting_for_restore + source_unavailable + missing; }
+        } fillTally;
+
         struct OpaqueTally {
             uint64_t orphans{};
             uint64_t foreign_ignored{};
@@ -96,6 +105,9 @@ namespace vh::sync {
 
     private:
         bool passLeaseAdopted_ = false;
+        uint64_t relayedBytes_{};   // fetched from other buckets by this pass
+        uint64_t relayed_{};
+        std::size_t lastPlanned_{};  // actions of the last plan
         bool ran_ = false;
 
     public:
@@ -130,6 +142,10 @@ namespace vh::sync {
         // ##########################################
 
         void upload(const std::shared_ptr<fs::model::File> &file, bool absentFromRemoteIndex = false);
+
+        // The upload of a file that is not on disk, from another bucket, done before it returns (one at a time). Throws
+        // RequestBudgetExceeded once the pass has downloaded what its budget allows.
+        void relay(const std::shared_ptr<fs::model::File> &file);
 
         void download(const std::shared_ptr<fs::model::File> &file, bool freeAfterDownload = false);
 

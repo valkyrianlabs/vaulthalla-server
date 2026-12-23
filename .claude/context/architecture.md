@@ -1707,28 +1707,43 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   settled one, else load from the settled anchor, record, repair. Tests: `ManifestPublishVersionLog*`,
   `ManifestChainVersionLog*` (test_manifest.cpp), `ManifestVersionLog*` (test_manifest_interleavings.cpp: scheduler,
   faults, broken order), DB `BucketCapabilityDbTest`, `VaultRecoverDb.OnABackblazeLike*`, live `LiveB2.*`.
-- **Remotes** (migration 203; `design/storage/several-buckets.md`): a vault's buckets are rows of `vault_remote` (key,
-  bucket, tier, publish mode, probe); `s3` keeps `encrypt_upstream` and `storage_layout`. At most one per vault for now
-  (unique index `vault_remote_one_per_vault`, to be dropped alone). Everything recorded about a bucket has a `remote_id`
+- **Remotes** (migrations 203, 204; `design/storage/several-buckets.md`): a vault's buckets are rows of `vault_remote` (key,
+  bucket, tier, publish mode, probe); `s3` keeps `encrypt_upstream` and `storage_layout`. Each has a
+  `name` (unique in the vault), `read_rank`, `state` (`filling|active|paused|removing`), `added_at`, `active_at`. The
+  schema allows several, but no command adds a second one yet (slice 2b). Everything recorded about a bucket has a `remote_id`
   beside its `vault_id` (foreign key on both) and is keyed by it: `remote_object_index`,
   `remote_manifest_{state,root,gc,base,pending}`, `sync_file_baseline`, `vault_remote_access`, `directory_storage_tier`
   go with the remote; `upstream_object_version`, `vault_upstream_usage_daily` and `sync_event` are the vault's history
   and stay with `remote_id` NULL. Queries on a bucket's state take a `RemoteRef{vault_id, id}`
   (`vault/model/RemoteRef.hpp`), so a vault id where a bucket is meant doesn't compile; whole-vault questions ("is this
-  key version still used?") keep the vault id. `db::query::vault::Remote`: `bind` (a changed key or bucket edits the same
+  key version still used?") keep the vault id. `db::query::vault::Remote`: `insert` (another remote), `bind` (a changed key or bucket edits the same
   row and clears the probe), `remove` (hands the history to the vault first: deleting the row alone is refused), `list`,
   and `only`, which throws unless there is exactly one.
 - **Engine and remotes** (`storage/Remote.hpp`): `CloudEngine` keeps what is the vault's (sealing, local files, one
   hydrate per file); each `storage::Remote` holds one bucket's key, controller, provider profile, tier, directory tiers,
   probe, request budget, access gate, manifest service and "publish pending". `remotes()` (order of `S3Vault::remotes`),
   `remote(id)`; engine methods that need both take a `const Remote&`. `onlyRemote()` throws unless there is exactly one:
-  its callers are the list of what a second remote still needs, so never use it as "the default". Content reads go
-  through `readFrom(readableRemotes(), …)` (next remote when one fails; hydrate backs off per file and remote).
+  its callers are the list of what a second remote still needs, so never use it as "the default". An operation that works
+  with one bucket only starts with `vault::remotes::requireSingle(vault, what)` (`vault/Remotes.hpp`): `Several`, an
+  `ops::Refused` with code `several_remotes_unsupported`. `requireAddable` refuses the other way around.
+- **Several remotes in one vault** (`opaque_v1` only). Reads: `CloudEngine::readSources` (the remotes whose index names
+  the current generation, `sync::model::holdsGeneration`, and that may be read; by `read_rank`, download price, age), then
+  `readFrom` (next remote when one fails; hydrate backs off per file and remote). The one place that decides "archived"
+  is `readSources`/`firstArchived`: `ContentArchived` only when no remote has or should have a readable copy, else
+  `ContentUnavailable`. Planning: `planForOneOfSeveral` through `vault::remotes::lackingIn` (`vault/RemoteFill.hpp`): what
+  a remote lacks is an upload, from disk or relayed from another bucket (`Cloud::relay`, `<store>/.vh-relay/`), never a
+  delete; `Cloud::fillTally` counts the rest, `fillStatus` reads the same from the database. A `filling` remote turns
+  `active` in `finishFilling`, with the checks it shares with attach (`vault/BucketProof.hpp`). Trash:
+  `trash_remote_purge` per bucket (`Local::purgeTrashIn`). Envelopes: `remote_key_envelope`, wrapped once and copied to
+  the other buckets by `envelopes::copyMissing`. A paused remote's pass does nothing and records nothing.
+- **Upload proof** (`storage/s3/ETagProof.hpp`): every upload compares the provider's ETag with the MD5 of what was
+  sent; the result is `remote_object_index.verified`, kept while the ETag is the same. A mismatch fails the upload only
+  where the ETag is known to be a checksum (`PutOutcome::checksum`, provider, multipart).
 - **Pass leases** (`sync/Controller.hpp`, the comment "Pass leases" is the lock order): a cloud vault has one
   `sync::Cloud` task, `sync_event` row, request budget, access check and price check per remote. A remote's pass holds
   that remote's lease; the vault's exclusive lease (`tryAcquirePass(vaultId)`) is for what runs once per vault. A
   regular pass that finds the vault's maintenance due takes the exclusive lease, runs `processSharedOps`, then
-  `sharePass`. Tests: `PassLeases.*`, `SyncRemotesDb.*` (`test_sync_remotes.cpp`, two remotes by dropping the index).
+  `sharePass`. Tests: `PassLeases.*`, `SyncRemotesDb.*` (`test_sync_remotes.cpp`).
 - **Manifest applier, items 1-3** (`design/sync/manifest-applier.md`, "As built"; migration 145): snapshot records
   are named by `uid` (`recovery_snapshot.uid`, assigned at insert like `directories.uid` since migration 158, kept by a
   restore);
@@ -1868,7 +1883,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   rules from the first request, the vault's usage ledger; `setControllerFactoryForTesting`) and the vault's live local
   `Engine`, so FUSE, the console, shares and the gateway are untouched. Content = a hard link of the backing file
   (already VHF1: a byte copy, never a re-seal), the generation read from the linked bytes' header and authenticated
-  against the vault and the file's uid, PUT to `o/<uid>`, proof = MD5 ETag (`layout::s3EtagOf`) else read-back.
+  against the vault and the file's uid, PUT to `o/<uid>`, proof = MD5 ETag (`storage/s3/ETagProof.hpp`) else read-back.
   Every item row is written before its PUT, so any unrecorded version at a recorded key is a stray of an interrupted
   PUT (`reconcile`: recorded as stale, then deleted by version id); anything else in the bucket refuses
   (`bucket_not_empty`). `versioned` (ListObjectVersions and deletes by version id) is false only for Cloudflare R2
@@ -1928,7 +1943,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   service is to call `remote_access::set` with `system:<service>`). Status: `vault.remote.status` `access`; health
   `vault_remote_restricted` / `vault_remote_unavailable` (degraded). A detach deletes the row (`forget`). Tests
   `RemoteAccess*` (`test_remote_access.cpp`).
-- **Local-vault recovery envelopes** (attach-remote open question 2): `vault::envelopes::storeFor` returns a
+- **Local-vault recovery envelopes** (attach-remote open question 2): `vault::envelopes::storeFor(vaultId)` returns a
   database-backed `ObjectStore` for a local vault (bytes in `vault_key_envelope.envelope`, written in the transaction
   that records the envelope; `KeyEnvelope::envelope`), so `ops::recovery_recipients::add`, rotation, salvage and
   `vh vault keys import --recovery-kit` work for local vaults, and `ops::cloud_recovery::enroll` sends a local

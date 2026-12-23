@@ -46,6 +46,7 @@ RemoteObject::RemoteObject(pqxx::row_ref row)
       encrypted_with_key_version(row["encrypted_with_key_version"].is_null()
           ? 0
           : row["encrypted_with_key_version"].as<unsigned int>()),
+      verified(row["verified"].as<bool>()),
       source(row["source"].as<std::string>()) {
     if (!row["last_modified"].is_null())
         last_modified = parsePostgresTimestamp(row["last_modified"].as<std::string>());
@@ -67,6 +68,7 @@ RemoteObject::RemoteObject(const uint32_t vaultId, const std::shared_ptr<fs::mod
       encrypted_with_key_version(file && file->remote_encrypted.value_or(false)
           ? file->encrypted_with_key_version
           : 0),
+      verified(file && file->remote_verified),
       source(std::move(src)) {}
 
 std::shared_ptr<vh::fs::model::File> RemoteObject::toFile() const {
@@ -83,5 +85,6 @@ std::shared_ptr<vh::fs::model::File> RemoteObject::toFile() const {
     file->remote_encrypted = encrypted;
     file->encryption_iv = encryption_iv;
     file->encrypted_with_key_version = encrypted_with_key_version;
+    file->remote_verified = verified;
     return file;
 }
