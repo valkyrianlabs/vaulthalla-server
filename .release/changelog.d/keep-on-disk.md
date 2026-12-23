@@ -18,3 +18,5 @@
   vaults with opaque object names.
 - Fix: a file that was renamed while its content was being downloaded kept that download at its old place, where it wasn't
   found again.
+- Nginx sites that the package or `vh setup nginx` writes allow an hour without an answer on `/download` (`proxy_read_timeout`),
+  for files that have to be downloaded from a bucket first.

@@ -22,7 +22,9 @@ large one, and says why when it can't be: no room on the disk, a cost limit, or 
 least one can give it back at once. If a bucket is paused, filling, out of reach or was changed by another program, the file
 stays. Files whose only other copies are archived stay too, unless you name them with `--archived-ok --confirm <vault>`.
 
-**What opening a freed file means.** The whole file is downloaded before the first byte, and the provider bills it. A backup
+**What opening a freed file means.** The whole file is downloaded before the first byte, and the provider bills it. New Nginx
+sites wait up to an hour for that on `/download`. An existing site gives up after a minute, which breaks off share links and
+zipped folders with large freed files: add `proxy_read_timeout 3600s;` to its `location /download` block. A backup
 program or virus scanner that reads the whole mount downloads everything again.
 
 Vaults with local versioning, vaults that another server mirrors, and vaults whose bucket has the files under their own names

@@ -384,6 +384,13 @@ class HttpsByDefaultTests(unittest.TestCase):
         self.assertIn('add_header Strict-Transport-Security "max-age=31536000" always;', rendered)
         self.assertIn("ssl_certificate /etc/letsencrypt/live/vault.example.com/fullchain.pem;", rendered)
 
+    def test_download_waits_for_a_file_that_comes_from_a_bucket_first(self) -> None:
+        shipped = (Path(main.__file__).resolve().parents[1] / "nginx" / "vaulthalla.conf").read_text(encoding="utf-8")
+        for name, text in (("generated", main.render_managed_nginx_config(PROJECTION, None)), ("shipped", shipped)):
+            with self.subTest(name):
+                block = text.split("location /download {", 1)[1].split("}", 1)[0]
+                self.assertIn("proxy_read_timeout 3600s;", block)
+
     def test_plain_http_still_sends_headers(self) -> None:
         rendered = main.render_managed_nginx_config(PROJECTION, None)
         self.assertNotIn("ssl_certificate", rendered)
