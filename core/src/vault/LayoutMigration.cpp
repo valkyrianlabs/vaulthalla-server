@@ -1,6 +1,7 @@
 // The bucket layout migration path_v0 -> opaque_v1 (#373): see vault/LayoutMigration.hpp for the protocol.
 
 #include "vault/LayoutMigration.hpp"
+#include "vault/BucketProof.hpp"
 
 #include "audit/Trail.hpp"
 #include "crypto/SecretKey.hpp"
@@ -25,6 +26,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "sync/Controller.hpp"
@@ -41,7 +43,6 @@
 #include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
-#include <openssl/evp.h>
 #include <sodium.h>
 
 #include <algorithm>
@@ -187,11 +188,6 @@ struct RunFailed : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-std::string unquoted(std::string etag) {
-    if (etag.size() >= 2 && etag.front() == '"' && etag.back() == '"') etag = etag.substr(1, etag.size() - 2);
-    return etag;
-}
-
 std::string lowered(std::string s) {
     std::ranges::transform(s, s.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
@@ -301,92 +297,6 @@ public:
 private:
     int fd_{-1};
 };
-
-// ---- MD5 of what was PUT (S3's ETag of a single PUT, or of a multipart upload at partSize) -------------------------
-
-class Md5 {
-public:
-    Md5() : ctx_(EVP_MD_CTX_new()) {
-        if (!ctx_ || EVP_DigestInit_ex(ctx_, EVP_md5(), nullptr) != 1) throw std::runtime_error("MD5 init failed");
-    }
-    ~Md5() { EVP_MD_CTX_free(ctx_); }
-    Md5(const Md5&) = delete;
-    Md5& operator=(const Md5&) = delete;
-    void update(const uint8_t* p, const std::size_t n) {
-        if (n && EVP_DigestUpdate(ctx_, p, n) != 1) throw std::runtime_error("MD5 update failed");
-    }
-    std::array<uint8_t, 16> finish() {
-        std::array<uint8_t, 16> out{};
-        unsigned int n = 0;
-        if (EVP_DigestFinal_ex(ctx_, out.data(), &n) != 1 || n != out.size()) throw std::runtime_error("MD5 failed");
-        return out;
-    }
-
-private:
-    EVP_MD_CTX* ctx_;
-};
-
-std::string hexOf(const std::array<uint8_t, 16>& d) {
-    std::string out;
-    for (const auto b : d) out += fmt::format("{:02x}", b);
-    return out;
-}
-
-// The ETag S3 computes for these bytes uploaded the way putMigratedObject uploads them.
-std::string expectedEtag(const std::filesystem::path& path, const uint64_t size) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) throw std::system_error(errno, std::generic_category(), "open " + path.string());
-    std::vector<uint8_t> buf(1 << 20);
-    const bool single = size < storage::s3::Controller::MIN_PART_SIZE;
-    const uint64_t partSize = single ? size : keys::partSizeFor(size);
-    Md5 whole;
-    std::vector<uint8_t> partDigests;
-    std::optional<Md5> part;
-    uint64_t inPart = 0, parts = 0;
-    try {
-        for (;;) {
-            const auto n = ::read(fd, buf.data(), buf.size());
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                throw std::system_error(errno, std::generic_category(), "read");
-            }
-            if (n == 0) break;
-            std::size_t off = 0;
-            while (off < static_cast<std::size_t>(n)) {
-                if (single) {
-                    whole.update(buf.data(), static_cast<std::size_t>(n));
-                    off = static_cast<std::size_t>(n);
-                    break;
-                }
-                if (!part) part.emplace();
-                const auto take = std::min<uint64_t>(partSize - inPart, static_cast<uint64_t>(n) - off);
-                part->update(buf.data() + off, take);
-                off += take;
-                inPart += take;
-                if (inPart == partSize) {
-                    const auto d = part->finish();
-                    partDigests.insert(partDigests.end(), d.begin(), d.end());
-                    part.reset();
-                    inPart = 0;
-                    ++parts;
-                }
-            }
-        }
-    } catch (...) {
-        ::close(fd);
-        throw;
-    }
-    ::close(fd);
-    if (single) return hexOf(whole.finish());
-    if (part) {
-        const auto d = part->finish();
-        partDigests.insert(partDigests.end(), d.begin(), d.end());
-        ++parts;
-    }
-    Md5 over;
-    over.update(partDigests.data(), partDigests.size());
-    return hexOf(over.finish()) + "-" + std::to_string(parts);
-}
 
 uint64_t putRequestsFor(const uint64_t size) {
     if (size < storage::s3::Controller::MIN_PART_SIZE) return 1;
@@ -800,10 +710,6 @@ void markBacklogSent(const Ctx& ctx) {
 
 // ---- the estimate (LayoutMigrationCost) ------------------------------------------------------------------------------
 
-uint64_t sampleSize(const uint64_t puts, const unsigned int minimum) {
-    return std::min<uint64_t>(puts, std::max<uint64_t>(minimum, (puts + 99) / 100));
-}
-
 Estimate estimateOf(const Ctx& ctx, const std::vector<Item>& items, const uint64_t heads, const unsigned int sampleMin) {
     Estimate e;
     e.list_requests = ctx.listPages * 2;   // the inventory (sent) and the verification's listing
@@ -851,7 +757,7 @@ Estimate estimateOf(const Ctx& ctx, const std::vector<Item>& items, const uint64
         if (it.object_uid) objects.insert(*it.object_uid);
     }
     e.objects = objects.size();
-    e.sample = canReadBack(*ctx.engine) ? sampleSize(puts, sampleMin) : 0;
+    e.sample = canReadBack(*ctx.engine) ? bucket_proof::sampleSize(puts, sampleMin) : 0;
     // The sample read-back: the largest objects bound the bytes.
     std::ranges::sort(putSizes, std::greater<>());
     for (uint64_t i = 0; i < e.sample && i < putSizes.size(); ++i) sampleBytes += putSizes[i];
@@ -955,7 +861,7 @@ void putAndProve(const Ctx& ctx, Item& it, const std::filesystem::path& sealed, 
     it.target_etag = put.etag;
     it.target_version_id = put.version_id && *put.version_id != "null" ? put.version_id : std::nullopt;
     it.target_size = size;
-    if (unquoted(put.etag) != expectedEtag(sealed, size)) readBack(ctx, it);
+    if (storage::s3::etag::unquoted(put.etag) != s3EtagOf(sealed, size)) readBack(ctx, it);
     it.state = ItemState::Verified;
     it.error.reset();
 }
@@ -1215,13 +1121,8 @@ void verifySample(const Ctx& ctx, const unsigned int minimum) {
                                      "{} can't be read back", ctx.vaultId, put.size(), archiveTierOf(*ctx.engine));
         return;
     }
-    const auto n = sampleSize(put.size(), minimum);
-    std::vector<std::size_t> order(put.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-    for (std::size_t i = order.size(); i > 1; --i)   // Fisher-Yates with libsodium's uniform draw
-        std::swap(order[i - 1], order[randombytes_uniform(static_cast<uint32_t>(i))]);
-    for (uint64_t i = 0; i < n; ++i) {
-        auto& it = put[order[i]];
+    for (const auto i : bucket_proof::sample(put.size(), minimum)) {
+        auto& it = put[i];
         try {
             readBack(ctx, it);
         } catch (const std::exception& e) {
@@ -1340,7 +1241,8 @@ void requireCutoverReady(const std::vector<Item>& items) {
 }
 
 std::string s3EtagOf(const std::filesystem::path& sealed, const uint64_t size) {
-    return layout_detail::expectedEtag(sealed, size);
+    return storage::s3::etag::of(sealed, size < storage::s3::Controller::MIN_PART_SIZE
+                                             ? 0 : vl::vaultfmt::keys::partSizeFor(size));
 }
 
 // ---- preconditions --------------------------------------------------------------------------------------------------
@@ -1677,7 +1579,7 @@ CleanupResult runCleanup(const storage::CloudEngine& engine, const CleanupDeps& 
                 ctl->deleteObjectVersion(e.key, *e.version_id);
             } else {
                 const auto head = engine.onlyRemote().headObjectKeyStrict(e.key);
-                if (head && d::unquoted(head->etag) != d::unquoted(item.legacy_etag.value_or(""))) {
+                if (head && storage::s3::etag::unquoted(head->etag) != storage::s3::etag::unquoted(item.legacy_etag.value_or(""))) {
                     item.cleanup_state = "blocked";
                     item.cleanup_reason = kNotInventoried;
                     d::Q::updateItem(item);

@@ -173,6 +173,7 @@ void ManifestApply::upsertIndex(pqxx::work& txn, const RemoteRef remote, const v
              "VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'manifest', $8, true, $9, $10, $11) "
              "ON CONFLICT (remote_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, "
              "  last_modified = EXCLUDED.last_modified, etag = EXCLUDED.etag, storage_class = EXCLUDED.storage_class, "
+             "  verified = remote_object_index.verified AND COALESCE(EXCLUDED.etag = remote_object_index.etag, false), "
              "  version_id = EXCLUDED.version_id, source = 'manifest', content_hash = EXCLUDED.content_hash, "
              "  encrypted = true, encryption_iv = EXCLUDED.encryption_iv, "
              "  encrypted_with_key_version = EXCLUDED.encrypted_with_key_version",

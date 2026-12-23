@@ -11,6 +11,7 @@ namespace vh::fs::model {
         std::optional<std::string> remote_storage_class, remote_etag, remote_restore_status;
         std::optional<std::string> remote_version_id, remote_sequencer;
         std::optional<bool> remote_encrypted;
+        bool remote_verified{};   // the bucket's checksum of the object was compared with what was sent (s3::etag::proves)
         unsigned int encrypted_with_key_version{};
         // files.object_uid (spec 01 §4.1): the file's identity in the bucket under opaque_v1. Drawn by
         // db::query::fs::File::upsertFile when the row is created; rename, move, overwrite and key rotation keep it. A
