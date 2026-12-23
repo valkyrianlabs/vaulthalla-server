@@ -18,6 +18,7 @@ import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { useCan } from '@/lib/permissions'
 import { MIRROR_COPY } from '@/features/mirrors/copy'
 import { ChoiceCards } from '@/features/mirrors/parts'
+import { splitBucketNames } from '@/models/vaultBuckets'
 import { copiesToDecide } from '@/features/mirrors/opaque/links'
 
 // Safe deletion (#162), one dialog: what happens and for how long, the upstream choice for S3 vaults, the key
@@ -169,7 +170,10 @@ export const DeleteVaultDialog = ({
 
   const p = plan.data
   const isS3 = p?.type === 's3'
-  const keyAtRisk = Boolean(p && isS3 && p.encrypted_upstream && !deleteUpstream && !p.key_exported)
+  // Only the vault's one bucket can be emptied with it (the server refuses more): with several there is no choice.
+  const bucketNames = splitBucketNames(p?.bucket)
+  const several = bucketNames.length > 1
+  const keyAtRisk = Boolean(p && isS3 && p.encrypted_upstream && (!deleteUpstream || several) && !p.key_exported)
   const role = mirror.data?.role
   const mirrorPeer = mirror.data?.peer?.name || null
   const needsMirrorChoice = role === 'core' || choiceRequired
@@ -187,7 +191,7 @@ export const DeleteVaultDialog = ({
         id: vault.id,
         now,
         confirm_now: now,
-        ...(isS3 ? { delete_upstream: deleteUpstream } : {}),
+        ...(isS3 ? { delete_upstream: deleteUpstream && !several } : {}),
         ...(keyAtRisk ? { accept_key_loss: acceptKeyLoss } : {}),
         ...(needsMirrorChoice && mirrorCopy ? { mirror_copy: mirrorCopy } : {}),
         ...(needsOpaqueChoice && opaqueCopies ? { opaque_copies: opaqueCopies } : {}),
@@ -208,7 +212,8 @@ export const DeleteVaultDialog = ({
         void mirror.refetch()
       }
       if (isWsError(e) && e.code === OPAQUE_CHOICE_REQUIRED) setOpaqueRequired(true)
-      setError(e)
+      // It got another bucket since the plan was read (refetched above): the dialog now says what happens to them.
+      setError(isWsError(e) && e.code === 'several_remotes_unsupported' ? new Error('This vault is in several buckets now. Check again what happens to them.') : e)
       if (now) setStep('choose')
     } finally {
       setBusy(null)
@@ -261,7 +266,7 @@ export const DeleteVaultDialog = ({
         : step === 'now' ?
           <div className="space-y-4">
             <p className="text-danger text-sm">
-              Delete “{vault.name}” now? Its data is removed within moments{deleteUpstream ? ', including the objects in the bucket,' : ''} and it can’t be
+              Delete “{vault.name}” now? Its data is removed within moments{deleteUpstream && !several ? ', including the objects in the bucket,' : ''} and it can’t be
               restored. Its encryption key is still kept for {p.key_retention_window}.
             </p>
             <Field label={`Type “${vault.name}” to confirm`} htmlFor={`${ids}-typed`}>
@@ -275,7 +280,18 @@ export const DeleteVaultDialog = ({
               kept for <span className="text-fg tabular">{p.key_retention_window}</span> either way.
             </p>
 
-            {isS3 ? <UpstreamChoice plan={p} deleteUpstream={deleteUpstream} onChange={setDeleteUpstream} /> : null}
+            {several ?
+              <div className="border-line mt-4 rounded-control border px-3 py-2.5 text-sm" data-testid="vault-delete-several-buckets">
+                <p className="text-fg">
+                  The data in {bucketNames.length} buckets stays as it is: <span className="font-mono text-xs break-words">{bucketNames.join(', ')}</span>
+                </p>
+                <p className="text-fg-subtle mt-1 text-xs">
+                  To delete the data in one of them with the vault, remove the other buckets from the vault first (Settings › Buckets).
+                </p>
+              </div>
+            : isS3 ?
+              <UpstreamChoice plan={p} deleteUpstream={deleteUpstream} onChange={setDeleteUpstream} />
+            : null}
 
             {heldCopy ?
               <div className="border-warn-line bg-warn-soft mt-4 rounded-control border p-3 text-sm" role="alert" data-testid="vault-delete-mirror-held">
@@ -306,7 +322,7 @@ export const DeleteVaultDialog = ({
                 <CommandCopy command={p.export_command} label="Copy key export command" />
                 <label className="text-fg mt-3 flex items-start gap-2.5 text-sm">
                   <Checkbox className="mt-0.5" checked={acceptKeyLoss} onCheckedChange={setAcceptKeyLoss} data-testid="vault-delete-accept-key-loss" />
-                  <span>I understand the data in this bucket can never be decrypted without the key.</span>
+                  <span>I understand the data in {several ? 'these buckets' : 'this bucket'} can never be decrypted without the key.</span>
                 </label>
               </div>
             : !p.key_exported ?

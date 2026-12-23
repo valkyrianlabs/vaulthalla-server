@@ -166,18 +166,29 @@
   to read capabilities, cached 10 min, from the lazy upload chunk (`features/files/upload/resumable.ts`). Share
   sessions may not say hello.
 
-## Remote storage (attach / detach)
+## Buckets of a vault (settings `#remote-storage`)
 
-`features/vaults/settings/RemoteStoragePanel.tsx` (`next/dynamic` from `VaultSettings`, anchor `#remote-storage`):
-`vault.remote.status {vault_id}` polled every 3 s only while an operation runs (`models/vaultRemote.ts` `isRunning`;
-pure helpers unit-tested in `vaultRemote.test.ts`). A local vault without an operation shows the attach form
-(credential from `storage.apiKey.list`, bucket, storage tier, accept-unpriced, then `confirm()`); an S3 vault shows
-"Detach bucket…" (`confirm()` with the vault's name typed; refused for a vault with several buckets, which the console
-doesn't show yet: `vault.remote.list` and `Vault.remotes[]`). While one runs: phase, `Meter` (null ratio while
-unknown), files/bytes/rate, last error, Abort (typed name) and, when failed, Resume (resends attach with the row's
-key and bucket, or detach). The keys step-up is the client's usual flow. When an operation ends the vault queries are
-invalidated (the type changed). A restricted vault (`access.mode` read_only/none) shows `accessNotice`. No copy
-mentions the managed service (claims lint).
+`features/vaults/settings/RemoteStoragePanel.tsx` (`next/dynamic` from `VaultSettings`) is the shell; its pieces are in
+`features/vaults/buckets/`, the pure rules in `models/bucketRules.ts` (unit-tested;
+`models/vaultBuckets.ts` is the small part every vault page loads). People read "bucket", never "remote".
+- `vault.remote.list` (`useBuckets`: 5 s while a bucket fills or is removed, else 30 s) feeds one `BucketCard` per bucket. One
+  bucket: Pause/Resume, "Add a bucket…" and "Detach bucket…" (`vault.remote.detach`, typed name). Several: also Sync now
+  (`storage.vault.sync {remote_id}`), Settings (tier, read order: `vault.remote.set`) and Remove…; no detach, no
+  single-bucket form (`BucketForm`), no event-sync panel.
+- `AddBucketDialog`: `knownAddRefusal` first, then `vault.remote.add` without `start` (estimate) and with it.
+  `RemoveBucketDialog`: `vault.remote.remove` without `confirm` is a query keyed by the two choices, `removalProblems` puts
+  its blockers in words. `BucketPicker` (shared with attach) lists `upstream.bucket.list` for admin credentials, else takes a
+  name; "add a credential" goes to `/credentials/new?vault=<id>`, which returns with `?add_bucket=1&api_key_id&bucket`.
+- `BucketRefusal` maps codes with `bucketRefusal`; its unit test fails when the contract gets a code of `vault.remote.add`,
+  `set` or `remove` without words here.
+- Changing anything needs vault edit plus `admin.keys.encryption.rotate` (`useCanManageBuckets`). Access is shown with the
+  command that lifts it: there is no ws command for it, nor for renaming a bucket.
+- Attach, detach and removal run in the daemon: `vault.remote.status` is polled every 3 s only while one runs
+  (`models/vaultRemote.ts` `isRunning`). A removal is a `detach` row with `removal`. While one is unfinished: phase, `Meter`
+  (null ratio while unknown), last error, abort (typed name), Resume when failed; add and remove are off.
+- Elsewhere use `vaultBuckets(vault)` / `hasSeveralBuckets(vault)`, not `vault.bucket`: rows of `storage.vault.list` carry
+  `remotes` without provider, access or fill. `BucketSyncList` shows each bucket's sync on the overview and sync page.
+- No copy mentions the managed service (claims lint). `tests/e2e/buckets.spec.ts` scripts all of it offline.
 
 ## Managed storage (`/managed-storage`)
 

@@ -33,6 +33,7 @@ import {
   timeText,
 } from '@/features/recovery/shared'
 import { refreshRecovery, sendRecoveryUpdate } from '@/features/recovery/update'
+import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
 const DisclosureDialog = dynamic(() => import('@/features/recovery/DisclosureDialog'), { ssr: false })
 
@@ -48,13 +49,15 @@ const currentRetention = (s: RecoveryStatus) =>
   : s.provider.retention_mode === 'days' && s.provider.retention_days ? `${s.provider.retention_days}d`
   : ''
 
+// What depends on the bucket keeping versions works with one bucket only.
+const hasOneBucket = (vault: VaultDetail) => vault.type === 's3' && !hasSeveralBuckets(vault)
+
 // Vault settings → Recovery (lazy). Everything shown is vault.recovery.status; every change goes through
 // vault.recovery.update, which the daemon authorizes (vault sync settings; provider versioning also needs
 // admin.upstream.configure).
 const RecoveryPanel = ({ vault }: { vault: VaultDetail }) => {
   const status = useWs('vault.recovery.status', { vault_id: vault.id }, { retry: false, select: d => d.status })
   const [checking, setChecking] = useState(false)
-  const isS3 = vault.type === 's3'
 
   const recheck = async () => {
     setChecking(true)
@@ -74,7 +77,7 @@ const RecoveryPanel = ({ vault }: { vault: VaultDetail }) => {
       title="Recovery"
       description="Snapshots and earlier versions of files, kept on this server or by the bucket’s provider."
       actions={
-        isS3 && status.data ?
+        hasOneBucket(vault) && status.data ?
           <Button size="sm" variant="ghost" loading={checking} onClick={() => void recheck()}>
             {checking ? null : <ArrowsRotateIcon aria-hidden />}
             Re-check bucket
@@ -98,7 +101,7 @@ const RecoveryPanel = ({ vault }: { vault: VaultDetail }) => {
 }
 
 const RecoveryBody = ({ vault, status }: { vault: VaultDetail; status: RecoveryStatus }) => {
-  const isS3 = vault.type === 's3'
+  const oneBucket = hasOneBucket(vault)
   return (
     <div className="space-y-6" data-testid="recovery-panel">
       {status.warnings.length ?
@@ -107,12 +110,12 @@ const RecoveryBody = ({ vault, status }: { vault: VaultDetail; status: RecoveryS
         </Notice>
       : null}
       <ModeSection vault={vault} status={status} />
-      {isS3 ?
+      {oneBucket ?
         <ProviderSection status={status} />
       : null}
       <SnapshotSection vault={vault} status={status} />
       <LocalVersioningSection vault={vault} status={status} />
-      {isS3 ?
+      {oneBucket ?
         <BacklogSection status={status} />
       : null}
       <section>
@@ -127,7 +130,7 @@ const RecoveryBody = ({ vault, status }: { vault: VaultDetail; status: RecoveryS
           in key exports.
         </p>
       </section>
-      {isS3 ?
+      {oneBucket ?
         <AlertSection vault={vault} status={status} />
       : null}
     </div>
@@ -153,7 +156,8 @@ const ModeSection = ({ vault, status }: { vault: VaultDetail; status: RecoverySt
 
   const provider = status.provider
   const providerDisabledReason =
-    !provider.supported ? provider.unsupported_reason || 'This provider doesn’t support versioning.'
+    hasSeveralBuckets(vault) ? 'Works with one bucket only, and this vault has several. Use local snapshots.'
+    : !provider.supported ? provider.unsupported_reason || 'This provider doesn’t support versioning.'
     : !perms.configure ? 'Needs the admin.upstream.configure permission.'
     : null
 

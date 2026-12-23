@@ -2,6 +2,7 @@
 // the query layer, so nothing here relies on their methods or defaults).
 
 import type { WsModels } from '@/util/generated/wsContract'
+import { vaultBuckets, type Bucket } from '@/models/vaultBuckets'
 
 export type VaultType = 'local' | 's3'
 export type SyncStrategy = 'cache' | 'sync' | 'mirror'
@@ -49,10 +50,13 @@ export interface VaultRow {
   created_at: string
   mount_point?: string
   allow_fs_write?: boolean
+  // The first bucket's; `remotes` has every one (rows of the list without what only the live engine knows).
   api_key_id?: number
   bucket?: string
   storage_tier_id?: string | null
+  remotes?: Bucket[]
   encrypt_upstream?: boolean
+  storage_layout?: 'transparent' | 'path_v0' | 'opaque_v1'
   identity_check?: VaultIdentityCheck
 }
 
@@ -105,11 +109,14 @@ export const parseCredentials = (keys: unknown): ProviderCredential[] => {
 
 export const vaultTypeLabel = (type: string | undefined) => (type === 's3' ? 'S3' : type === 'local' ? 'Local disk' : 'Unknown')
 
-// What the vault stores on: "Local disk", or the S3 credential's provider ("Cloudflare R2") when we can see it.
-export const providerLabel = (vault: Pick<VaultRow, 'type' | 'api_key_id'>, credentials?: ProviderCredential[]) => {
+// What the vault stores on: "Local disk", or the providers of its buckets ("AWS + Backblaze B2") when we can see them.
+export const providerLabel = (
+  vault: Pick<VaultRow, 'type' | 'api_key_id' | 'bucket' | 'remotes'>,
+  credentials?: ProviderCredential[],
+) => {
   if (vault.type !== 's3') return 'Local disk'
-  const credential = credentials?.find(c => c.api_key_id === vault.api_key_id)
-  return credential?.provider ?? 'S3'
+  const providers = vaultBuckets(vault).map(b => b.provider || credentials?.find(c => c.api_key_id === b.api_key_id)?.provider || 'S3')
+  return [...new Set(providers)].join(' + ') || 'S3'
 }
 
 // The daemon reports never-run sync timestamps as the epoch.

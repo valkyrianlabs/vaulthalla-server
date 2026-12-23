@@ -3,7 +3,7 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -75,7 +75,7 @@ const CredentialFields = ({
 }: {
   initial: ProviderCredential | null
   usedBy: VaultRef[] | null
-  // `added`: the new credential and the bucket its AWS setup named.
+  // `added`: the new credential and the bucket its AWS setup named (empty: none).
   onDone: (added?: { id: number; bucket: string }) => void
 }) => {
   const editing = Boolean(initial)
@@ -152,7 +152,7 @@ const CredentialFields = ({
         })
         await invalidate('storage.apiKey.list')
         notify.success('Credential added', values.name.trim())
-        if (roles && bucket.trim()) return onDone({ id: added.api_key_id, bucket: bucket.trim() })
+        return onDone({ id: added.api_key_id, bucket: roles ? bucket.trim() : '' })
       }
       onDone()
     } catch (err) {
@@ -395,6 +395,13 @@ const UsagePanel = ({ credential, usedBy }: { credential: ProviderCredential; us
 export const NewCredentialPage = () => {
   const router = useRouter()
   const can = useCredentialPerms()
+  // ?vault=<id>: asked for while choosing a bucket for that vault, which goes on where it was.
+  const vault = Number(useSearchParams()?.get('vault')) || null
+  const next = (added?: { id: number; bucket: string }) => {
+    const bucket = added?.bucket ? `&bucket=${encodeURIComponent(added.bucket)}` : ''
+    if (vault && added) return `/vaults/${vault}/settings?add_bucket=1&api_key_id=${added.id}${bucket}#remote-storage`
+    return added && bucket ? `/vaults/new?type=s3&api_key_id=${added.id}${bucket}` : '/credentials'
+  }
   return (
     <div className="mx-auto max-w-3xl">
       <BackLink />
@@ -406,13 +413,7 @@ export const NewCredentialPage = () => {
         <CredentialFields
           initial={null}
           usedBy={null}
-          onDone={added =>
-            router.push(
-              added ?
-                `/vaults/new?type=s3&api_key_id=${added.id}&bucket=${encodeURIComponent(added.bucket)}`
-              : '/credentials',
-            )
-          }
+          onDone={added => router.push(next(added))}
         />
       : <Panel>
           <p className="text-fg-subtle text-sm">You don&apos;t have permission to add provider credentials.</p>
