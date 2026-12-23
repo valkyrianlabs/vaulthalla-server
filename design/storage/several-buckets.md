@@ -548,7 +548,7 @@ No automatic process ever uses it.
 
 - CLI: `vh fs keep set|clear|show <vault> <path>`, `vh fs free <vault> <path> [--yes]` (a dry run without `--yes`),
   `vh vault update <vault> --local-limit 700G|off`.
-- Console and Desktop: per item, "On server" or "In buckets only", a state per bucket, and "Keep on server" and "Free
+- Console (6a) and Desktop: per item, a mark for "In the buckets only" and "Kept on this server", a state per bucket, and "Keep on server" and "Free
   server space". Per vault: a disk-use bar with kept, freeable and not freeable (with the reason).
 - Permission: pins, freeing and limits need what changing a tier needs (vault Edit). A fetch also needs sync Trigger.
   All audited.
@@ -562,9 +562,9 @@ documented as "see `remotes`". New fields are optional.
 | --- | --- |
 | `Vault` | `remotes[]`: id, name, api_key_id, provider, bucket, storage_tier, publish, state, read_rank, access, last pass, pending files and bytes, last error. `local_limit_bytes`, `local_bytes` |
 | File entry | `on_disk`, `kept`, `remotes[]` with id, state (`current`, `behind`, `pending`, `missing`), `verified`, `archive` |
-| ws commands | `vault.remote.add`, `.list`, `.set` (2b), `.remove` (3); `fs.keep.set`, `.clear`, `.show`; `fs.free` |
+| ws commands | `vault.remote.add`, `.list`, `.set` (2b), `.remove` (3); `fs.keep.set`, `.clear`, `.show`; `fs.free`; `fs.local.status`, `fs.local.job.get`, `.stop` |
 | Optional `remote_id` | `storage.vault.sync`, `vault.remote.status`, `vault.storage.probe`, `pricing.budget.preflight`. The access gate, tiers and restores have no ws command |
-| New codes | `remote_required`, `remote_not_found`, `several_remotes_unsupported`, `last_remote`, `only_copy`, `only_archived_copies`, `fetch_no_space`, `not_releasable` (with reasons) |
+| New codes | `remote_required`, `remote_not_found`, `several_remotes_unsupported`, `last_remote`, `only_copy`, `only_archived_copies`, `fetch_no_space`, `fetch_budget`, `not_releasable` (with reasons), `local_job_running`, `local_job_not_running` |
 | Step-up | `vault.remote.add` and `.remove` as `attach` and `detach` have today (`ws/stepup.cpp:29-31`) |
 
 ```
@@ -596,7 +596,7 @@ File counts are estimates from section 1, tests not included.
 | 3 (done) | `remote remove`; recovery proven from each bucket. Left out: deleting a vault with several named buckets | Can be undone | ~45 |
 | 4 (done) | Rotation through disk and across remotes, with an estimate first. Left out: key salvage with several remotes | Keys can be rotated | ~30 |
 | 5 (done) | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
-| 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
+| 6 | Console panes (6a done: what stays on this disk), then Desktop | Usable without the CLI | ~25 and ~15 |
 | 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions (and B2's rule for hidden files, set by hand until then), transparent vaults | | each separate |
 
 **The smallest first slice that gives a working AWS + B2 vault is 1a + 1b + 2.** 1a, 1b and 2a ship on their own, so a
@@ -605,10 +605,11 @@ the first bucket's record of what it holds. Two separate vaults with the same fi
 keys and uids, double the disk use and cannot stand in for each other.
 
 Contract fields land with the slice that fills them, so slice 6 is screens only, with one exception: downloading for
-`fs.keep.set` and freeing with `fs.free` still run inside the ws request, on one of the server's few connection threads. A
-request stops after 20 seconds, but not within a file, and a large one takes minutes. Before the console and Desktop offer
-them they have to become a job whose progress is asked for. A small Desktop
-"add a second bucket" sheet can move into slice 2 if the feature should be usable from there first. Slices 3 and 4 should ship with 2 or
+`fs.keep.set` and freeing with `fs.free` ran inside the ws request, on one of the server's few connection threads. Since 6a
+they are jobs (`ops/FsLocalJobs.hpp`): the request answers at once, `fs.local.job.get` says how far the vault's job is, and
+`fs.local.job.stop` ends it after the file it is at. A vault has one at a time, a run of `vh` included. The job is in memory
+only: a restart ends it, leaves nothing half done, and whoever wants the rest starts it again. A shutdown waits for no
+download. A small Desktop "add a second bucket" sheet can move into slice 2 if the feature should be usable from there first. Slices 3 and 4 should ship with 2 or
 right after: a vault that cannot rotate its key is acceptable only briefly.
 
 ## 8. Tests

@@ -528,6 +528,21 @@ vh fs keep show finance /               # what is kept, and how much is on the d
 vh fs ls finance /tapes                 # the ON DISK column: yes, kept or no
 ```
 
+In the web console, open the item's menu in the file browser, or select several items and choose **On server**:
+
+- **Free server space** shows what can go, what stays and why, and frees it when you confirm.
+- **Keep on server** shows what has to be downloaded for it, from which bucket and at what price, and whether it fits. It
+  sets nothing until you confirm. **Stop keeping on server** takes that back and deletes nothing.
+
+A cloud beside a name means that the file is in the buckets only, a disk that it is kept on this server. The details of a
+file show what each bucket has of it. These actions need the permission to change the vault, and downloading also needs the
+one to start a sync.
+
+Freeing and downloading go on in the background, so you can close the window. A vault does one such thing at a time,
+whether it was started in the console or with `vh`. The vault's **Settings**, under **Space on this server**, show how far
+it is and can stop it after the file it is at. If the server restarts meanwhile, what was done stays done; start it again
+for the rest.
+
 ### What Goes, And What Never Does
 
 A copy is deleted only when this server has just proven that every bucket of the vault can give the file back. If anything
@@ -569,6 +584,9 @@ vh vault update finance --local-limit 700G
 vh vault update finance --local-limit off
 ```
 
+In the web console the limit is in the vault's **Settings** under **Space on this server**, with how much of the vault is on
+this disk now and what came of the last check.
+
 While the vault takes more than its limit on this disk, its sync frees the files that were used longest ago, by the same
 rules as above. This happens in the background after a sync, so the vault can be over its limit for a while, and a write or
 a download never waits for it or fails because of it.
@@ -583,7 +601,10 @@ The limit counts the files of the vault, not its snapshots or previews. It is ab
 
 - **It is downloaded whole first.** The content can only be checked as a whole, so opening a freed 20 GB video downloads
   20 GB before the first second plays, from a mount as well as from the web console, a share or the S3 gateway. The
-  provider bills the download, and the vault's [price budget](/cost-control/price-budgets) can refuse it.
+  provider bills the download, and the vault's [price budget](/cost-control/price-budgets) can refuse it. The web console says
+  so while you wait, and asks first when the file is larger than 100 MB.
+- **A zip of a folder waits for each file.** Downloading a folder with large freed files can break off while the server gets
+  one of them, since browsers and proxies give up on a silent download. Keep the folder on the server first.
 - **It needs room.** If the disk is too full, opening it fails with an error that says so, and nothing is lost.
 - **Anything that reads every file downloads every file.** A backup program, a virus scanner or `grep -r` on the mount would
   bring the whole vault back to the disk and to the bill. Leave the mount out of such programs, or set a
