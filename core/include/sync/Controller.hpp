@@ -39,6 +39,8 @@ public:
     };
 
     RunNowResult runNow(unsigned int vaultId, uint8_t trigger = 3); // Event::Trigger::WEBHOOK
+    // The pass of one of its remotes only.
+    RunNowResult runNow(vault::model::RemoteRef remote, uint8_t trigger = 3);
 
     // Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion.
     enum class Write { Change, OpenBatch };
@@ -122,6 +124,7 @@ private:
     std::map<vault::model::RemoteRef, Scheduled> tasks_;
     // The vault's entries of tasks_. Caller holds scheduleMutex_.
     [[nodiscard]] std::vector<Scheduled*> tasksOf(unsigned int vaultId);
+    RunNowResult runNow(unsigned int vaultId, std::optional<unsigned int> remoteId, uint8_t trigger);
     std::mutex refreshMutex_;
 
     mutable std::mutex passMutex_;

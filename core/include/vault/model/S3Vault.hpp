@@ -45,7 +45,7 @@ enum class RemoteState { Filling, Active, Paused, Removing };
 
 // One bucket of a vault: its vault_remote row (migrations 203 and 204).
 struct VaultRemote {
-    // Set from the row and by Vault::upsertVault, never taken from a request or shown. 0: not stored yet.
+    // Set from the row and by Vault::upsertVault, never taken from a request. 0: not stored yet.
     uint32_t id{};
     uint32_t api_key_id{};
     std::string bucket{};
@@ -72,6 +72,7 @@ struct S3Vault : Vault {
     // What the single api_key_id, bucket and storage_tier_id of the contract, the CLI and the console show: the remote
     // that was there first; an empty one for a vault without any.
     [[nodiscard]] const VaultRemote& firstRemote() const noexcept;
+    [[nodiscard]] std::string bucketNames() const;   // of every remote, with commas, for a sentence
     // For what works with one bucket only (design/storage/several-buckets.md, group D) and for a request that can't say
     // which bucket it means: throws (remotes::requireSingle, vault/Remotes.hpp) unless the vault has exactly one.
     [[nodiscard]] const VaultRemote& onlyRemote() const;
@@ -80,6 +81,7 @@ struct S3Vault : Vault {
                                                                                       .id = remote.id}; }
 };
 
+void to_json(nlohmann::json& j, const VaultRemote& r);
 void to_json(nlohmann::json& j, const S3Vault& v);
 void from_json(const nlohmann::json& j, S3Vault& v);
 

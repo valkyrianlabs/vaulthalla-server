@@ -39,8 +39,8 @@ s3::ProbeResult probeAndRecord(vault::model::RemoteRef remote, const s3::Control
 [[nodiscard]] std::optional<s3::ProbeResult> probeBinding(uint32_t apiKeyId, const std::string& bucket,
                                                           bool opaqueLayout);
 
-// The same for a vault's current binding (its key and bucket), stored. nullopt as above.
-[[nodiscard]] std::optional<s3::ProbeResult> probeVault(uint32_t vaultId);
+// The same for a remote's current binding (its key and bucket), stored. nullopt as above.
+[[nodiscard]] std::optional<s3::ProbeResult> probeRemote(vault::model::RemoteRef remote);
 
 // The bucket refused to evaluate a condition (PreconditionsUnsupported). Stored as conditional: recorded once with
 // `detail` (changed_at), logged and, the first time, sent to the operators (operator_notification
@@ -54,7 +54,7 @@ s3::ProbeResult probeAndRecord(vault::model::RemoteRef remote, const s3::Control
 
 // ---- test seams (test mode only) -------------------------------------------------------------------------------------
 void setLazyProbingForTesting(std::optional<bool> enabled);
-// The controller probeBinding / probeVault use instead of a network one.
+// The controller probeBinding / probeRemote use instead of a network one.
 using ControllerFactory = std::function<std::shared_ptr<s3::Controller>(uint32_t apiKeyId, const std::string& bucket)>;
 void setControllerFactoryForTesting(ControllerFactory factory);
 

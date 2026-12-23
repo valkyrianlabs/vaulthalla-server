@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ops/Error.hpp"
+#include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 // Vaults with several buckets (design/storage/several-buckets.md): the one refusal of everything that works with one
@@ -30,6 +32,20 @@ void requireSingle(uint32_t vaultId, std::string_view what);   // as the databas
 
 // For what only shows one bucket, or keeps working without its one-bucket part.
 [[nodiscard]] bool several(uint32_t vaultId);
+
+// Which of a vault's remotes a request means: nothing, an id, or what a person typed (a name, else an id, else a bucket).
+using Selector = std::variant<std::monostate, uint32_t, std::string>;
+
+// The one rule every command follows. Named: that remote, else ops::Refused "remote_not_found". Not named: the vault's
+// only one, and with several ops::Refused "remote_required", which lists their names; so does a bucket name two remotes
+// share. ops::Invalid for a vault without any.
+[[nodiscard]] const model::VaultRemote& resolve(const model::S3Vault& vault, const Selector& which);
+// The same on a loaded engine.
+[[nodiscard]] const storage::Remote& resolve(const storage::CloudEngine& engine, const Selector& which);
+// For storage tiers (§4): not named, the only remote whose provider has any; with several of those "remote_required".
+[[nodiscard]] const storage::Remote& resolveForTiers(const storage::CloudEngine& engine, const Selector& which);
+// ops::Refused "remote_required" for a request that can't name one of the vault's remotes. `hint` says what does.
+[[noreturn]] void refuseUnnamed(const model::S3Vault& vault, std::string_view hint);
 
 // Whether a vault with several remotes may sync that way: a mirror that lets the bucket win deletes local files a bucket
 // lacks, and a new one lacks them all.

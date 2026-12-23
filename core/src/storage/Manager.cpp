@@ -297,6 +297,11 @@ void Manager::reloadEngine(const unsigned int vaultId) {
     log::Registry::storage()->info("[StorageManager] Reloaded engine for vault with ID: {}", vaultId);
 }
 
+void Manager::swapEngine(const unsigned int vaultId) {
+    reloadEngine(vaultId);
+    if (const auto& sync = runtime::Deps::get().syncController) sync->refreshEngines();
+}
+
 void Manager::removeVault(const unsigned int vaultId) {
     std::shared_ptr<Engine> removed;
     {

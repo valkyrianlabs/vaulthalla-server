@@ -94,7 +94,8 @@ namespace vh::storage {
         // requested is asked about (one HEAD), so a plan over many archived files makes no requests.
         enum class Elsewhere { Readable, HeldBack, Archived, Nowhere };
         // `ask` false: no request at all, a restore under way counts as archived.
-        [[nodiscard]] Elsewhere elsewhere(const vh::fs::model::File &f, const Remote &except,
+        // `except` null: in any of them. With the bucket the answer is about, which for Readable is the one it is read from.
+        [[nodiscard]] std::pair<Elsewhere, const Remote *> elsewhere(const vh::fs::model::File &f, const Remote *except,
                                           const IndexLookup &indexed = {}, bool ask = true) const;
         // The catalogue price of downloading 1 GiB from a remote (tests; default: the price catalogue).
         using DownloadPrice = std::function<std::optional<double>(const Remote &)>;

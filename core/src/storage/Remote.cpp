@@ -78,6 +78,13 @@ void Remote::setState(const vault::model::RemoteState state) const {
     state_.store(state);
 }
 
+bool Remote::finishFilling() const {
+    if (!db::query::vault::Remote::finishFilling(ref())) return false;
+    auto filling = vault::model::RemoteState::Filling;
+    state_.compare_exchange_strong(filling, vault::model::RemoteState::Active);
+    return true;
+}
+
 bool Remote::syncs() const {
     const auto now = state();
     return now == vault::model::RemoteState::Filling || now == vault::model::RemoteState::Active;
@@ -87,9 +94,16 @@ bool Remote::allowsReads() const {
     return state() != vault::model::RemoteState::Paused && remote_access::allowsReads(remote_access::mode(ref()));
 }
 
-bool Remote::allowsWrites() const { return remote_access::allowsWrites(remote_access::mode(ref())); }
+bool Remote::allowsWrites() const {
+    return state() != vault::model::RemoteState::Paused && remote_access::allowsWrites(remote_access::mode(ref()));
+}
 
-void Remote::requireWrite(const std::string_view operation) const { remote_access::requireWrite(ref(), operation); }
+void Remote::requireWrite(const std::string_view operation) const {
+    if (state() == vault::model::RemoteState::Paused)
+        throw std::runtime_error(fmt::format("remote {} of vault {} is paused ({} refused before any request)", row().name,
+                                             ref().vault_id, operation));
+    remote_access::requireWrite(ref(), operation);
+}
 
 void Remote::resolveStorageTier() {
     storageTier_.reset();

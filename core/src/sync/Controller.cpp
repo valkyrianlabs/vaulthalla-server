@@ -130,10 +130,20 @@ void Controller::runLoop() {
 }
 
 Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const uint8_t trigger) {
+    return runNow(vaultId, std::nullopt, trigger);
+}
+
+Controller::RunNowResult Controller::runNow(const vault::model::RemoteRef remote, const uint8_t trigger) {
+    return runNow(remote.vault_id, remote.id, trigger);
+}
+
+Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const std::optional<unsigned int> remoteId,
+                                            const uint8_t trigger) {
     const auto request = [&]() -> RunNowResult {
         std::scoped_lock lock(scheduleMutex_);
         auto result = RunNowResult::NoTask;
         for (auto* entry : tasksOf(vaultId)) {
+            if (remoteId && entry->task->remoteRef().id != *remoteId) continue;
             entry->immediate = trigger;
             if (entry->periodic) result = RunNowResult::Started;
             else if (result == RunNowResult::NoTask) result = RunNowResult::Rerun;

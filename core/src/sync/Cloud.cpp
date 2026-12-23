@@ -268,10 +268,19 @@ void Cloud::operator()() {
         handleError("[CloudSync] Unknown exception");
     }
 
+    // Paused while it ran: what was left is refused (Remote::requireWrite) and waits, which is no failure.
+    const bool paused = !scope && bucket && !bucket->syncs();
+    if (paused && (event->num_failed_ops > 0 || event->status == Event::Status::ERROR)) {
+        event->status = Event::Status::STALLED;
+        event->stall_reason = "stopped: the remote was paused";
+        event->error_code.clear();
+        event->error_message.clear();
+    }
+
     // A full LIST rebuilt the index but the pass stopped before publishing it (failed operations, an error or a stall
     // after initBins): publish it now, as the post-LIST publish did. No-op otherwise.
     try {
-        if (bucket) bucket->publishPendingRemoteIndexManifest();
+        if (bucket && !paused) bucket->publishPendingRemoteIndexManifest();
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[CloudSync] Vault {}: the rebuilt remote index was not published: {}", vaultId(),
                                      e.what());
@@ -528,13 +537,22 @@ void Cloud::initBins() {
         if (hooks.baselineListed) hooks.baselineListed(vaultId, listStartedAt);
     }
     s3Files = uMap2Vector(s3Map);
+    loadLocalBins();
+    event->heartbeat();
+}
 
+void Cloud::initPreviewBins() {
+    opaque = cloudEngine()->opaqueLayout();
+    s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
+    s3Files = uMap2Vector(s3Map);
+    loadLocalBins();
+}
+
+void Cloud::loadLocalBins() {
     localFiles = db::query::fs::File::listFilesInDir(engine->vault->id);
     localMap = groupEntriesByPath(localFiles);
     if (opaque) keyByObjectUid();
     loadConflictState();
-
-    event->heartbeat();
 }
 
 void Cloud::initScopedBins() {

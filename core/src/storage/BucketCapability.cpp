@@ -7,6 +7,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/s3/Controller.hpp"
 #include "vault/APIKeyManager.hpp"
+#include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -112,15 +113,16 @@ std::optional<s3::ProbeResult> probeBinding(const uint32_t apiKeyId, const std::
     return s3::probeBucket(*controller);
 }
 
-std::optional<s3::ProbeResult> probeVault(const uint32_t vaultId) {
-    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
-    if (!s3) throw s3::ProbeFailed("vault " + std::to_string(vaultId) + " has no bucket");
-    const auto controller =
-        bucket_capability_detail::controllerFor(s3->onlyRemote().api_key_id, s3->onlyRemote().bucket);
+std::optional<s3::ProbeResult> probeRemote(const vault::model::RemoteRef remote) {
+    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(remote.vault_id));
+    if (!s3) throw s3::ProbeFailed("vault " + std::to_string(remote.vault_id) + " has no bucket");
+    const vault::remotes::Selector which{remote.id};
+    const auto& row = vault::remotes::resolve(*s3, which);
+    const auto controller = bucket_capability_detail::controllerFor(row.api_key_id, row.bucket);
     if (!controller) return std::nullopt;
-    controller->setUsageRemote(s3->refOf(s3->onlyRemote()));
+    controller->setUsageRemote(remote);
     controller->setOpaqueLayout(s3->storage_layout == vault::model::StorageLayout::OpaqueV1);
-    return probeAndRecord(s3->refOf(s3->onlyRemote()), *controller);
+    return probeAndRecord(remote, *controller);
 }
 
 std::string noteChanged(const vault::model::RemoteRef remote, const std::string& detail) {

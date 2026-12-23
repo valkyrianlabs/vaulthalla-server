@@ -708,8 +708,7 @@ RunDeps runtimeRunDeps() {
     deps.swapEngine = [](const uint32_t vaultId) {
         const auto& manager = runtime::Deps::get().storageManager;
         if (!manager) throw std::runtime_error("the storage manager is not available");
-        manager->reloadEngine(vaultId);
-        if (const auto& controller = runtime::Deps::get().syncController) controller->refreshEngines();
+        manager->swapEngine(vaultId);
     };
     deps.maxPasses = config::Registry::get().vaults.remote_attach.max_passes;
     return deps;

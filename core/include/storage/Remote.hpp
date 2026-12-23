@@ -69,6 +69,8 @@ public:
     [[nodiscard]] vault::model::RemoteState state() const { return state_.load(); }
     // Records it in the database, then here.
     void setState(vault::model::RemoteState state) const;
+    // Filling is over. False: it was paused meanwhile, which stands.
+    [[nodiscard]] bool finishFilling() const;
     // Whether sync passes run on it: not while it is paused or being removed.
     [[nodiscard]] bool syncs() const;
 
@@ -77,7 +79,9 @@ public:
     // The gate allows it, and the remote isn't paused.
     [[nodiscard]] bool allowsReads() const;
     [[nodiscard]] bool allowsWrites() const;
-    void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
+    // Throws remote_access::Restricted, or while the remote is paused why nothing is written: what a running pass still
+    // had to send stays pending.
+    void requireWrite(std::string_view operation) const;
 
     // ---- request budget ----------------------------------------------------------------------------------------------
     void configureS3RequestBudget(const s3::S3RequestBudget& budget) const;

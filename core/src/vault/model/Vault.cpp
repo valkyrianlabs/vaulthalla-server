@@ -228,9 +228,16 @@ std::string vh::vault::model::to_string(const Vault& v) {
     out += "Type: " + to_string(v.type) + "\n";
     if (v.uid) out += "Vault UID: " + vl::keykit::toBase32(*v.uid) + "\n";
     if (const auto* s3 = dynamic_cast<const S3Vault*>(&v)) {
-        out += "API Key ID: " + std::to_string(s3->firstRemote().api_key_id) + "\n";
-        out += "Bucket: " + s3->firstRemote().bucket + "\n";
-        out += "Storage Tier: " + s3->firstRemote().storage_tier_id.value_or("provider default") + "\n";
+        if (s3->remotes.size() > 1) {
+            out += "Remotes:\n";   // what each still lacks: vh vault remote list
+            for (const auto& r : s3->remotes)
+                out += fmt::format("  {}: bucket {}, API key ID {}, storage tier {}, {}\n", r.name, r.bucket, r.api_key_id,
+                                   r.storage_tier_id.value_or("provider default"), to_string(r.state));
+        } else {
+            out += "API Key ID: " + std::to_string(s3->firstRemote().api_key_id) + "\n";
+            out += "Bucket: " + s3->firstRemote().bucket + "\n";
+            out += "Storage Tier: " + s3->firstRemote().storage_tier_id.value_or("provider default") + "\n";
+        }
         out += "Storage Layout: " + std::string(describe(s3->storage_layout)) + "\n";
     }
     out += "Description: " + v.description + "\n";
@@ -249,6 +256,13 @@ std::string vh::vault::model::to_string(const std::shared_ptr<Vault>& v) {
     return to_string(*v);
 }
 
+
+namespace {
+std::string typeOf(const Vault& v) {
+    const auto* s3 = dynamic_cast<const S3Vault*>(&v);
+    return to_string(v.type) + (s3 && s3->remotes.size() > 1 ? fmt::format(" ({} buckets)", s3->remotes.size()) : "");
+}
+}
 
 std::string vh::vault::model::to_string(const std::vector<std::shared_ptr<Vault>>& vaults) {
 
@@ -284,7 +298,7 @@ std::string vh::vault::model::to_string(const std::vector<std::shared_ptr<Vault>
             std::to_string(v.id),
             owner,
             v.name,
-            to_string(v.type),
+            typeOf(v),
             quota,
             v.description
         });

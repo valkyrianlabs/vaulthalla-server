@@ -53,10 +53,26 @@ std::optional<RemoteAccess::State> RemoteAccess::set(const RemoteRef remote, con
 std::vector<RemoteAccess::Restricted> RemoteAccess::restricted() {
     return Transactions::read("RemoteAccess::restricted", [&](pqxx::transaction_base& txn) {
         std::vector<Restricted> out;
-        for (const auto r : txn.exec(std::string("SELECT ") + racKColumns + ", v.name FROM vault_remote_access a "
-                                     "JOIN vault v ON v.id = a.vault_id WHERE v.deleted_at IS NULL AND v.type = 's3' "
-                                     "AND a.access <> 'full' ORDER BY a.vault_id"))
-            out.push_back({.state = racStateFrom(r), .vault_name = r["name"].as<std::string>()});
+        const std::string of = "v.name, r.name AS remote_name, (SELECT count(*) > 1 FROM vault_remote o "
+                               "WHERE o.vault_id = v.id) AS several FROM vault_remote r JOIN vault v ON v.id = r.vault_id ";
+        const auto restricted = [](const pqxx::row_ref r) {
+            return Restricted{.state = {}, .vault_name = r["name"].as<std::string>(),
+                              .remote_name = r["remote_name"].as<std::string>(), .several = r["several"].as<bool>(),
+                              .paused = false};
+        };
+        for (const auto r : txn.exec(std::string("SELECT ") + racKColumns + ", " + of +
+                                     "JOIN vault_remote_access a ON a.remote_id = r.id WHERE v.deleted_at IS NULL "
+                                     "AND v.type = 's3' AND a.access <> 'full' AND r.state <> 'paused' ORDER BY v.id, r.id")) {
+            out.push_back(restricted(r));
+            out.back().state = racStateFrom(r);
+        }
+        for (const auto r : txn.exec("SELECT v.id AS vault_id, " + of + "WHERE v.deleted_at IS NULL AND v.type = 's3' "
+                                     "AND r.state = 'paused' ORDER BY v.id, r.id")) {
+            out.push_back(restricted(r));
+            out.back().paused = true;
+            out.back().state.vault_id = r["vault_id"].as<uint32_t>();
+            out.back().state.mode = rac::Mode::None;
+        }
         return out;
     });
 }

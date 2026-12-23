@@ -4,6 +4,7 @@
 #include "vault/model/RemoteRef.hpp"
 
 #include <memory>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,6 +22,14 @@ public:
     static EventPtr getLatest(unsigned int vaultId);
     // Why the last pass of a remote that ended did not succeed; nullopt when it did, or none ended.
     [[nodiscard]] static std::optional<std::string> lastFailure(::vh::vault::model::RemoteRef remote);
+    // The last pass of a remote, whether it has ended or not.
+    struct LastPass {
+        std::string status;                      // as sync_event has it
+        std::time_t started_at{};
+        std::optional<std::time_t> finished_at;
+        std::optional<std::string> error;        // or why it stalled
+    };
+    [[nodiscard]] static std::optional<LastPass> lastPass(::vh::vault::model::RemoteRef remote);
     static std::vector<EventPtr> getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset);
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);

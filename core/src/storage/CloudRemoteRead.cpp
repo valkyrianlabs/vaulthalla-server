@@ -335,17 +335,17 @@ ReadSources CloudEngine::readSources(const vh::fs::model::File& f, const char* m
     return out;
 }
 
-CloudEngine::Elsewhere CloudEngine::elsewhere(const vh::fs::model::File& f, const Remote& except,
-                                              const IndexLookup& indexed, const bool ask) const {
+std::pair<CloudEngine::Elsewhere, const Remote*> CloudEngine::elsewhere(const vh::fs::model::File& f, const Remote* except,
+                                                                        const IndexLookup& indexed, const bool ask) const {
     using enum s3::archive::State;
-    auto found = Elsewhere::Nowhere;
+    std::pair<Elsewhere, const Remote*> found{Elsewhere::Nowhere, nullptr};
     for (const auto& copy : currentCopies(f, indexed)) {
-        if (copy.remote == &except) continue;
+        if (copy.remote == except) continue;
         const bool readable = copy.archive.state == Readable || (!ask && copy.archive.state == Restored) ||
                               (ask && copy.archive.state != Archived && !stillArchived(copy, f));
-        if (readable && copy.remote->allowsReads()) return Elsewhere::Readable;
-        if (readable) found = Elsewhere::HeldBack;
-        else if (found == Elsewhere::Nowhere) found = Elsewhere::Archived;
+        if (readable && copy.remote->allowsReads()) return {Elsewhere::Readable, copy.remote};
+        if (readable) found = {Elsewhere::HeldBack, copy.remote};
+        else if (found.first == Elsewhere::Nowhere) found = {Elsewhere::Archived, copy.remote};
     }
     return found;
 }

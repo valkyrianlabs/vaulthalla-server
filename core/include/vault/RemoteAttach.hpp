@@ -2,6 +2,7 @@
 
 #include "storage/Fwd.hpp"
 #include "storage/s3/Capability.hpp"
+#include "vault/Fwd.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -174,6 +175,12 @@ struct BucketCheck {
 [[nodiscard]] BucketCheck requireBucketUsable(uint32_t vaultId, uint32_t apiKeyId, const std::string& bucket,
                                               const storage::s3::Controller& controller,
                                               const std::optional<storage::s3::ProbeResult>& storedProbe);
+// The parts of it for a further bucket, which starts with nothing recorded (ops::vault_remote::add). Whether a provider
+// lists object versions (Cloudflare R2 can't); no version, delete marker or object at all; the probe's verdict, or a
+// refusal. The same codes.
+[[nodiscard]] bool listsVersions(const model::APIKey& key);
+void requireBucketEmpty(uint32_t vaultId, const model::APIKey& key, const storage::s3::Controller& controller);
+[[nodiscard]] storage::s3::ProbeResult requireCapable(const storage::s3::Controller& controller);
 
 // ---- the run -----------------------------------------------------------------------------------------------------------
 

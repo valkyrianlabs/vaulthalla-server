@@ -104,11 +104,12 @@ State set(const vault::model::RemoteRef remote, const Mode newMode, const std::o
     remote_access_detail::remember(remote, *stored);
     vh::audit::record({.action = "vault.remote.access", .outcome = vh::audit::Outcome::Success, .actor_id = std::nullopt,
                        .actor = setBy, .vault_id = vaultId, .entry_id = std::nullopt,
-                       .details = {{"from", std::string(to_string(before))},
+                       .details = {{"remote_id", static_cast<int64_t>(remote.id)},
+                                   {"from", std::string(to_string(before))},
                                    {"to", std::string(to_string(newMode))},
                                    {"cause", reason.value_or("")}}},
-                      fmt::format("[RemoteAccess] Vault {}: remote access {} -> {} by {}{}", vaultId, to_string(before),
-                                  to_string(newMode), setBy, reason ? " (" + *reason + ")" : std::string{}));
+                      fmt::format("[RemoteAccess] Vault {}: access of remote {} {} -> {} by {}{}", vaultId, remote.id,
+                                  to_string(before), to_string(newMode), setBy, reason ? " (" + *reason + ")" : std::string{}));
     // Back to full: the pass a restricted vault skipped runs now and uploads what waited (a skipped pass, like any
     // stalled one, is not rescheduled by itself).
     if (newMode == Mode::Full && before != Mode::Full) {

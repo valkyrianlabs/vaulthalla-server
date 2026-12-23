@@ -3,6 +3,7 @@
 #include "fs/Fwd.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Fwd.hpp"
+#include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/model/Baseline.hpp"
 #include "vault/model/RemoteRef.hpp"
 
@@ -23,6 +24,7 @@ struct Lacking {
     std::shared_ptr<fs::model::File> indexed;   // what the bucket has under its key: another generation, or nothing
     bool on_disk{};
     storage::CloudEngine::Elsewhere elsewhere{storage::CloudEngine::Elsewhere::Nowhere};   // when it isn't on disk
+    const storage::Remote* from{};                                                         // the bucket that is about
 };
 struct LackingQuery {
     std::vector<std::shared_ptr<fs::model::File>> files;   // the vault's live files
@@ -31,8 +33,12 @@ struct LackingQuery {
     std::function<void(const fs::model::File& file, const fs::model::File& indexed)> held;   // optional: it does
     bool ask{true};   // false: no request (CloudEngine::elsewhere)
 };
-[[nodiscard]] std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage::Remote& remote,
+// `remote` null: a bucket the vault doesn't have yet.
+[[nodiscard]] std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage::Remote* remote,
                                              const LackingQuery& query);
+
+// Answers from the buckets' index rows, each bucket's read once, when it is first asked for.
+[[nodiscard]] storage::CloudEngine::IndexLookup indexReadOnce();
 
 // Where a remote's pass keeps the sealed object it is copying or reading back, one at a time.
 [[nodiscard]] std::filesystem::path stagingDir(model::RemoteRef remote);
@@ -47,6 +53,33 @@ struct FillStatus {
     std::optional<std::string> last_error;                   // the last pass that ended did not succeed
 };
 [[nodiscard]] FillStatus fillStatus(const storage::CloudEngine& engine, const storage::Remote& remote);
+
+// What filling a bucket the vault doesn't have yet will send, fetch and cost, from the database, the disk and the price
+// catalogue: no request. A price is the list price without any free tier; none when it isn't known.
+struct FillEstimate {
+    struct Part {
+        uint64_t files{}, bytes{};
+        std::optional<std::string> cost{};
+    };
+    struct Source {
+        uint32_t remote_id{};
+        std::string name;
+        std::string bucket;
+        Part part;
+    };
+    uint64_t files{}, bytes{};            // the vault's files, sealed
+    Part disk;                            // sent from this server's disk (its price: `upload`'s)
+    std::vector<Source> fetched;          // not on disk: downloaded from another bucket first, which its provider bills
+    Part upload;                          // disk and fetched together, into the new bucket
+    Part check;                           // read back from the new bucket at the end, at most (priced with the upload)
+    Part waiting_for_restore;             // archived wherever there is a copy: sent once restored
+    uint64_t source_unavailable{};        // the bucket that has it can't be read now
+    uint64_t missing{};                   // not on disk and in no bucket
+    std::string currency;                 // of every price; empty without any
+    std::optional<std::string> unpriced{};   // why a price is missing
+};
+[[nodiscard]] FillEstimate estimateFill(const storage::CloudEngine& engine,
+                                        const storage::s3::pricing::PriceSubject& bucket);
 
 // The end of a filling remote's pass that had nothing left to send: what an attach checks before its cutover. A complete
 // listing shows every file's object with its recorded ETag and size and nothing that isn't the vault's; the bucket holds
