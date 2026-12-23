@@ -82,6 +82,7 @@ Controller::TransportResponse Controller::transportGet(
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
+    abortWhenCancelled(handle);
 
     const auto res = curl_easy_perform(handle);
     curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.http_status);

@@ -5,7 +5,7 @@
 
 #include <memory>
 
-// fs.keep.* and fs.free: thin adapters over ops::fs::local.
+// fs.keep.*, fs.free and fs.local.*: thin adapters over ops::fs::local.
 namespace vh::protocols::ws::handler::fs {
 
 using json = nlohmann::json;
@@ -15,6 +15,9 @@ struct Local {
     static json keepClear(const json& payload, const std::shared_ptr<Session>& session);
     static json keepShow(const json& payload, const std::shared_ptr<Session>& session);
     static json free(const json& payload, const std::shared_ptr<Session>& session);
+    static json status(const json& payload, const std::shared_ptr<Session>& session);
+    static json job(const json& payload, const std::shared_ptr<Session>& session);
+    static json jobStop(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

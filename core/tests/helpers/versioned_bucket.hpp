@@ -216,6 +216,7 @@ public:
     std::atomic<bool> failHeads{false};    // getHeadObject answers like an outage (HTTP 503, nullopt)
     std::atomic<bool> blockHeads{false};   // getHeadObject blocks until released or the thread's HTTP cancellation
     mutable std::atomic<bool> headEntered{false};
+    std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
     mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
@@ -959,6 +960,13 @@ protected:
             if (!onBody(status, {bytes.data() + off, n})) {
                 response.transport_ok = false;
                 response.transport_error = "aborted";
+                break;
+            }
+            while (blockBodies.load() && !storage::s3::curl::http::cancellationRequested())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (storage::s3::curl::http::cancellationRequested()) {
+                response.transport_ok = false;
+                response.transport_error = "aborted by a callback";
                 break;
             }
         }

@@ -376,9 +376,9 @@ namespace cloud_remote_read_detail {
 void requireSpace(const std::filesystem::path& dir, const FileModel& f, const unsigned copies) {
     const auto needed = copies * vh::vault::content::newSealedSize(f.size_bytes);
     if (const auto space = std::filesystem::space(dir); space.available < needed + CloudEngine::MIN_FREE_SPACE)
-        throw ContentUnavailable(fmt::format("fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} "
-                                             "needed, {} available", f.path.string(), ::vh::fs::ops::bytesToSize(needed),
-                                             ::vh::fs::ops::bytesToSize(space.available)));
+        throw FetchRefused("fetch_no_space", fmt::format(
+            "fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} needed, {} available",
+            f.path.string(), ::vh::fs::ops::bytesToSize(needed), ::vh::fs::ops::bytesToSize(space.available)));
 }
 
 // A private directory with room for `copies` sealed copies of the file.
@@ -499,6 +499,14 @@ void CloudEngine::rememberFailure(const Remote& remote, const vh::fs::model::Fil
         .object_key = std::move(objectKey)};
 }
 
+CloudEngine::Presence CloudEngine::presence(const std::shared_ptr<vh::fs::model::File>& f) const {
+    if (f->size_bytes == 0 || onDisk(f) ||
+        resolveRemotePolicy(RemoteFetchPolicy::FromConfig) != RemoteFetchPolicy::Hydrate)
+        return Presence::Here;
+    std::scoped_lock lock(hydrateMutex_);
+    return hydrating_.contains(f->backing_path.lexically_normal().string()) ? Presence::Arriving : Presence::Absent;
+}
+
 std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<vh::fs::model::File>& f) const {
     if (!f) throw std::invalid_argument("Cannot hydrate a null file");
     if (f->backing_path.empty()) throw std::runtime_error("File has no backing path: " + f->path.string());
@@ -548,7 +556,12 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
             leader = true;
         }
     }
-    if (!leader) return outcome.get();  // one fetch per file: share the leader's result or failure
+    if (!leader) {  // one fetch per file: share the leader's result or failure
+        if (s3::curl::http::cancellationActive())
+            while (outcome.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+                s3::curl::http::throwIfCancelled();
+        return outcome.get();
+    }
 
     try {
         if (std::error_code ec; !std::filesystem::exists(f->backing_path, ec)) {
@@ -749,7 +762,8 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
                 return vh::vault::content::verifyFd(fd, f.size_bytes,
                                                     {.vaultUid = encryptionManager->vaultUid(), .generation = ivB64,
                                                      .keyVersion = keyVersion,
-                                                     .objectUid = opaque ? f.object_uid : std::nullopt}, with);
+                                                     .objectUid = opaque ? f.object_uid : std::nullopt}, with,
+                                                    s3::curl::http::throwIfCancelled);
             };
             bool ok = authentic(*key);
             if (const auto current = encryptionManager->currentKey();
@@ -767,7 +781,8 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
         return {std::move(ivB64), keyVersion};
     } catch (const s3::RequestBudgetExceeded& e) {
         settle();
-        throw ContentUnavailable(fmt::format("S3 request budget refused hydrating {}: {}", f.path.string(), e.what()));
+        throw FetchRefused("fetch_budget",
+                           fmt::format("S3 request budget refused hydrating {}: {}", f.path.string(), e.what()));
     } catch (const s3::ConditionalRequestFailed&) {
         settle();
         throw ContentUnavailable("Remote object changed while it was being fetched; sync the vault: " + f.path.string());

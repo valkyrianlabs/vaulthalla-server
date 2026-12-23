@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -58,6 +59,12 @@ private:
 };
 
 [[nodiscard]] bool cancellationRequested();
+// Between the pieces of long work on the thread's own disk, such as hashing a large file.
+class Cancelled : public std::runtime_error {
+public:
+    Cancelled() : std::runtime_error("cancelled") {}
+};
+void throwIfCancelled();
 // A ScopedCancellation is installed on this thread (the data-path curl handles only add their abort hook then).
 [[nodiscard]] bool cancellationActive();
 // CURLOPT_XFERINFOFUNCTION for handles that don't go through perform(): aborts once cancellation is requested.

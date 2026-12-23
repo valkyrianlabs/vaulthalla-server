@@ -14,12 +14,16 @@
 #include "health/Catalog.hpp"
 #include "ops/Fs.hpp"
 #include "ops/FsLocal.hpp"
+#include "ops/FsLocalJobs.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/Roles.hpp"
 #include "preview/derive/Queue.hpp"
+#include "protocols/http/handler/Common.hpp"
 #include "protocols/ws/handler/fs/Local.hpp"
 #include "protocols/ws/handler/fs/Storage.hpp"
 #include "recovery/Store.hpp"
+#include "storage/PlaintextReader.hpp"
+#include "storage/RemoteFetch.hpp"
 #include "recovery/local/Versions.hpp"
 #include "rbac/identities/User.hpp"
 #include "stats/model/DashboardOverview.hpp"
@@ -43,6 +47,8 @@ using namespace vh::test_buckets;
 namespace space = vault::local_space;
 namespace local_ops = ops::fs::local;
 using space::Why;
+using Presence = storage::CloudEngine::Presence;
+using WsLocal = protocols::ws::handler::fs::Local;
 using Settings = db::query::fs::LocalSpace;
 using Strategy = sync::model::RemotePolicy::Strategy;
 
@@ -58,6 +64,7 @@ protected:
     }
     void TearDown() override {
         md5Etags = false;
+        if (!skipTests) local_ops::Jobs::instance()->resetForTesting();
         space::Decider::setStepForTesting({});
         VaultBucketsRecoveryTest::TearDown();
     }
@@ -128,6 +135,56 @@ protected:
     static local_ops::FreeReport freeAt(const Fixture& f, const std::string& path, const local_ops::FreeAsk& ask = {.send = true}) {
         (void)f.engine();   // the fakes behind the engine the operation uses
         return local_ops::free(superUser, f.vault, path, ask);
+    }
+    static json ask(const Fixture& f, const std::string& path) { return {{"vault_id", f.vault}, {"path", path}}; }
+    static std::shared_ptr<protocols::ws::Session> ws(const UserPtr& user = superUser) { return test::parity::ws(user); }
+    // fs.keep.set and fs.free with apply, as a console sends them; the job.
+    static json keepJob(const Fixture& f, const std::string& path, const UserPtr& user = superUser) {
+        (void)f.engine();
+        auto payload = ask(f, path);
+        payload["apply"] = true;
+        return WsLocal::keepSet(payload, ws(user)).at("job");
+    }
+    static json freeJob(const Fixture& f, const std::string& path, const UserPtr& user = superUser) {
+        (void)f.engine();
+        auto payload = ask(f, path);
+        payload["apply"] = true;
+        return WsLocal::free(payload, ws(user)).at("job");
+    }
+    static json jobOf(const Fixture& f, const UserPtr& user = superUser) {
+        return WsLocal::job({{"vault_id", f.vault}}, ws(user)).at("job");
+    }
+    // Asked for until it is so.
+    static json until(const Fixture& f, const std::function<bool(const json&)>& so) {
+        json job;
+        for (int i = 0; i < 5000; ++i) {
+            job = jobOf(f);
+            if (so(job)) return job;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        ADD_FAILURE() << "it never was: " << job.dump();
+        return job;
+    }
+    static json ended(const Fixture& f) {
+        return until(f, [](const json& job) { return !job.at("finished_at").is_null(); });
+    }
+    // "" or the refusal's code.
+    static std::string refused(const std::function<void()>& call) {
+        try {
+            call();
+        } catch (const ops::Refused& e) {
+            return e.code;
+        }
+        return "";
+    }
+    static UserPtr member(const Fixture& f, const std::string& vaultRole) {
+        const auto roles = db::query::rbac::role::Admin::list();
+        const auto none = std::ranges::find(roles, std::string("unprivileged"), [](const auto& r) { return r->name; });
+        const auto user = test::identities::createUser("ls_member_" + tag(), *none, tag() + "@vaulthalla.test");
+        if (!vaultRole.empty())
+            (void)ops::roles::assignVaultRole(superUser, {.target = {.vault_id = f.vault, .subject = {.type = "user", .id = user->id}},
+                                                          .role = vaultRole});
+        return identities::manager().user(user->id);
     }
     static int rename(const Fixture& f, const std::string& from, const std::string& to, const bool replace = false) {
         const auto engine = f.engine();
@@ -987,14 +1044,8 @@ TEST_F(LocalSpaceTest, ArchivedCopiesAreAcceptedForOnePathByTheVaultsName) {
 
 TEST_F(LocalSpaceTest, OnlyWhoMayChangeTheVaultSetsOrFrees) {
     const auto f = two();
-    const auto roles = db::query::rbac::role::Admin::list();
-    const auto none = std::ranges::find(roles, std::string("unprivileged"), [](const auto& r) { return r->name; });
-    ASSERT_NE(none, roles.end());
-    const auto member = test::identities::createUser("ls_member_" + tag(), *none, tag() + "@vaulthalla.test");
-    EXPECT_THROW((void)local_ops::show(member, f.vault, "/a.txt"), ops::Error);
-    (void)ops::roles::assignVaultRole(superUser, {.target = {.vault_id = f.vault, .subject = {.type = "user", .id = member->id}},
-                                                  .role = "power_user"});
-    const auto now = identities::manager().user(member->id);
+    EXPECT_THROW((void)local_ops::show(member(f, ""), f.vault, "/a.txt"), ops::Error);
+    const auto now = member(f, "power_user");
     EXPECT_NO_THROW((void)local_ops::show(now, f.vault, "/a.txt"));
     EXPECT_THROW((void)local_ops::set(now, f.vault, "/a.txt", true, false), ops::Denied);
     EXPECT_THROW((void)local_ops::clear(now, f.vault, "/a.txt"), ops::Denied);
@@ -1004,14 +1055,17 @@ TEST_F(LocalSpaceTest, OnlyWhoMayChangeTheVaultSetsOrFrees) {
 }
 
 TEST_F(LocalSpaceTest, ListingsSayWhereAFileIs) {
-    using protocols::ws::handler::fs::Local;
     using protocols::ws::handler::fs::Storage;
     const auto f = two({"/a.txt", "/b.txt", "/c.txt"});
     const auto session = test::parity::ws(superUser);
-    ASSERT_TRUE(Local::keepSet({{"vault_id", f.vault}, {"path", "/b.txt"}}, session).at("set").get<bool>());
-    (void)f.engine();
-    const auto freed = Local::free({{"vault_id", f.vault}, {"path", "/a.txt"}, {"apply", true}}, session);
-    EXPECT_EQ(freed.at("freed").at("files"), 1);
+    EXPECT_FALSE(WsLocal::keepSet(ask(f, "/b.txt"), session).at("report").at("set").get<bool>()) << "only asked";
+    auto keep = ask(f, "/b.txt");
+    keep["apply"] = true;
+    const auto kept = WsLocal::keepSet(keep, session);
+    EXPECT_TRUE(kept.at("report").at("set").get<bool>());
+    EXPECT_TRUE(kept.at("job").is_null()) << "it is here: there is nothing to download";
+    ASSERT_TRUE(freeJob(f, "/a.txt").is_object());
+    EXPECT_EQ(ended(f).at("free").at("freed").at("files"), 1);
     std::map<std::string, std::pair<bool, bool>> seen;
     const auto listed = Storage::listDir({{"vault_id", f.vault}, {"path", "/"}}, session);
     for (const auto& e : listed.at("files"))
@@ -1027,8 +1081,280 @@ TEST_F(LocalSpaceTest, ListingsSayWhereAFileIs) {
     const auto table = cli("fs ls " + f.id() + " /").second;
     EXPECT_NE(table.find("ON DISK"), std::string::npos) << table;
     EXPECT_NE(table.find("kept"), std::string::npos) << table;
-    EXPECT_THROW((void)Local::free({{"vault_id", f.vault}, {"path", "/../x"}}, session), ops::Invalid);
-    EXPECT_FALSE(Local::keepClear({{"vault_id", f.vault}, {"path", "/b.txt"}}, session).at("view").at("kept").get<bool>());
+    EXPECT_THROW((void)WsLocal::free({{"vault_id", f.vault}, {"path", "/../x"}}, session), ops::Invalid);
+    EXPECT_FALSE(WsLocal::keepClear({{"vault_id", f.vault}, {"path", "/b.txt"}}, session).at("view").at("kept").get<bool>());
+}
+
+// What somebody reads who opens a freed file that can't be downloaded: which of the two it is, and no path (a share's visitor
+// gets the same answer).
+TEST_F(LocalSpaceTest, OpeningAFreedFileSaysWhyItCantBeDownloaded) {
+    const auto f = one({"/box/a.txt"});
+    EXPECT_EQ(f.engine()->presence(row(f, "/box/a.txt")), Presence::Here);
+    ASSERT_EQ(freeOne(f, "/box/a.txt"), "");
+    EXPECT_EQ(f.engine()->presence(row(f, "/box/a.txt")), Presence::Absent);
+    const auto engine = f.engine();
+    engine->setRemoteFetchGate([](const auto&, const auto&) -> std::unique_ptr<storage::RemoteFetchReservation> {
+        throw storage::FetchRefused("fetch_budget", "S3 price budget refused hydrate of /box/a.txt");
+    });
+    namespace http = boost::beast::http;
+    const auto answer = [](const std::exception& e) {
+        const auto res = protocols::http::handler::errorFor(
+            protocols::http::request{http::verb::get, "/download/content?vault_id=1", 11}, e);
+        const auto& r = std::get<http::response<http::string_body>>(res);
+        EXPECT_EQ(r.body().find("/box"), std::string::npos) << r.body();
+        return std::pair(r.result(), json::parse(r.body()).at("code").get<std::string>());
+    };
+    try {
+        (void)engine->hydrate(row(f, "/box/a.txt"));
+        ADD_FAILURE() << "it was downloaded";
+    } catch (const storage::ContentUnavailable& e) {
+        EXPECT_EQ(answer(e), std::pair(http::status::service_unavailable, std::string("fetch_budget")));
+    }
+    EXPECT_EQ(answer(storage::FetchRefused("fetch_no_space", "fetch_no_space: no room to fetch /box/a.txt")),
+              std::pair(http::status::insufficient_storage, std::string("fetch_no_space")));
+}
+
+// ---- the jobs of the console ------------------------------------------------------------------------------------------
+
+TEST_F(LocalSpaceTest, AJobAnswersAtOnceSaysHowFarItIsAndIsTheVaultsOnlyOne) {
+    const auto f = one({"/d/1.bin"});
+    const std::string big(40'000, 'x');
+    write(f, "/d/2.bin", big);
+    (void)pass(f, "aws");
+    for (const std::string path : {"/d/1.bin", "/d/2.bin"}) ASSERT_EQ(freeOne(f, path), "");
+    EXPECT_TRUE(jobOf(f).is_null());
+
+    f.a->blockBodies = true;
+    const auto job = keepJob(f, "/d");
+    EXPECT_EQ(job.at("kind"), "keep");
+    EXPECT_EQ(job.at("path"), "/d");
+    EXPECT_EQ(job.at("started_by"), superUser->name());
+    EXPECT_TRUE(job.at("finished_at").is_null() && job.at("keep").is_null());
+    EXPECT_EQ(job.at("total").at("files"), 2);
+    EXPECT_TRUE(kept(f, "/d/2.bin")) << "set at once";
+    // What has arrived of the first file counts before the file is done.
+    const auto now = until(f, [](const json& j) { return j.at("done").at("bytes").get<uint64_t>() > 0; });
+    EXPECT_EQ(now.at("done").at("files"), 0);
+    const auto presence = [&](const std::string& path) { return f.engine()->presence(row(f, path)); };
+    EXPECT_TRUE(presence("/d/1.bin") == Presence::Arriving || presence("/d/2.bin") == Presence::Arriving);
+
+    EXPECT_EQ(refused([&] { (void)freeJob(f, "/d"); }), "") << "nothing of it is here: nothing to do";
+    write(f, "/new.txt", "x");
+    EXPECT_EQ(refused([&] { (void)keepJob(f, "/d"); }), "local_job_running");
+    const auto [code, text] = cli("fs keep set " + f.id() + " /d --yes");
+    EXPECT_NE(code, 0);
+    EXPECT_NE(text.find("downloading files to keep /d"), std::string::npos) << text;
+    EXPECT_EQ(local_ops::set(superUser, f.vault, "/new.txt", true, true).set, true) << "a setting alone needs no job";
+
+    f.a->blockBodies = false;
+    const auto done = ended(f);
+    EXPECT_EQ(presence("/d/1.bin"), Presence::Here);
+    EXPECT_EQ(done.at("id"), job.at("id"));
+    EXPECT_EQ(done.at("done"), done.at("total"));
+    EXPECT_EQ(done.at("keep").at("fetched").at("files"), 2);
+    EXPECT_EQ(done.at("keep").at("view").at("on_disk").at("files"), 2);
+    EXPECT_TRUE(done.at("keep").at("stopped").is_null());
+    EXPECT_EQ(read(f, "/d/2.bin"), big);
+    EXPECT_EQ(audited("fs.keep.set", f), 2u);
+}
+
+TEST_F(LocalSpaceTest, AStoppedJobEndsAfterTheFileItIsAt) {
+    const auto f = two({"/d/1.txt", "/d/2.txt", "/d/3.txt"});
+    std::promise<void> atFirst, go;
+    int files = 0;
+    space::Decider::setStepForTesting([&](const std::string_view step) {
+        if (step != "proven" || files++) return;
+        atFirst.set_value();
+        go.get_future().wait();
+    });
+    const auto id = freeJob(f, "/d").at("id").get<uint64_t>();
+    atFirst.get_future().wait();
+    const auto stop = [&](const uint64_t which, const UserPtr& user) {
+        return WsLocal::jobStop({{"vault_id", f.vault}, {"id", which}}, ws(user)).at("job");
+    };
+    EXPECT_EQ(refused([&] { (void)stop(id + 1, superUser); }), "local_job_not_running");
+    EXPECT_THROW((void)stop(id, member(f, "power_user")), ops::Denied) << "who may not start one";
+    EXPECT_EQ(refused([&] { (void)stop(id, member(f, "")); }), "local_job_not_running") << "who can't see it";
+    EXPECT_TRUE(stop(id, superUser).at("stopping").get<bool>());
+    EXPECT_TRUE(jobOf(f).at("finished_at").is_null());
+    go.set_value();
+    const auto done = ended(f);
+    EXPECT_EQ(done.at("free").at("freed").at("files"), 1);
+    EXPECT_EQ(done.at("free").at("left"), 2);
+    EXPECT_NE(done.at("free").at("stopped").get<std::string>().find("stopped it"), std::string::npos);
+    EXPECT_EQ(done.at("done").at("files"), 1);
+    EXPECT_EQ(refused([&] { (void)stop(id, superUser); }), "local_job_not_running");
+    EXPECT_EQ(audited("fs.free", f), 1u);
+    EXPECT_EQ(audited("fs.local.stop", f), 1u);
+
+    ASSERT_TRUE(freeJob(f, "/d").is_object()) << "and it can go on";
+    EXPECT_EQ(ended(f).at("free").at("freed").at("files"), 2);
+}
+
+// `vh` runs its own on its connection, and the console sees it and is refused beside it.
+TEST_F(LocalSpaceTest, ARunOfTheShellIsTheVaultsOnlyOneToo) {
+    const auto f = two({"/a.txt", "/b.txt"});
+    std::string beside;
+    json seen;
+    space::Decider::setStepForTesting([&](const std::string_view step) {
+        if (step != "proven" || !beside.empty()) return;
+        beside = refused([&] { (void)freeJob(f, "/b.txt"); });
+        seen = jobOf(f);
+    });
+    ASSERT_EQ(cli("fs free " + f.id() + " /a.txt --yes").first, 0);
+    EXPECT_EQ(beside, "local_job_running");
+    EXPECT_EQ(seen.at("path"), "/a.txt");
+    EXPECT_TRUE(here(f, "/b.txt"));
+    EXPECT_FALSE(jobOf(f).at("finished_at").is_null());
+}
+
+TEST_F(LocalSpaceTest, WhoCantSeeAPathSeesNeitherItsJobNorItsName) {
+    const auto f = two({"/box/a.txt", "/box/secret/s.txt", "/box/secret/t.txt"});
+    const auto user = member(f, "power_user");
+    ops::roles::PermissionEdit deny;
+    for (const auto* permission : {"vault.fs.files.preview", "vault.fs.files.download", "vault.fs.directories.list"})
+        deny.changes.emplace_back(permission, false);
+    (void)ops::roles::addVaultRoleOverrides(superUser, {.target = {.vault_id = f.vault, .subject = {.type = "user", .id = user->id}},
+                                                        .permissions = deny, .pattern = "/box/secret/**"});
+    const auto now = identities::manager().user(user->id);
+
+    ASSERT_TRUE(freeJob(f, "/box/secret/t.txt").is_object());
+    EXPECT_EQ(ended(f).at("free").at("freed").at("files"), 1);
+    EXPECT_TRUE(jobOf(f, now).is_null());
+    EXPECT_TRUE(jobOf(f, member(f, "")).is_null());
+
+    // The object is gone behind the server's back, so the file is named among what stayed.
+    const auto key = keyOf(f, "/box/secret/s.txt");
+    ASSERT_TRUE(f.b->purgeVersion(key, f.b->current(key)->version_id));
+    ASSERT_TRUE(freeJob(f, "/box").is_object());
+    EXPECT_NE(ended(f).dump().find("s.txt"), std::string::npos) << "to who started it";
+    const auto seen = jobOf(f, now);
+    ASSERT_TRUE(seen.is_object());
+    EXPECT_EQ(seen.at("free").at("freed").at("files"), 1);
+    EXPECT_EQ(seen.dump().find("secret"), std::string::npos) << seen.dump();
+    EXPECT_NE(seen.dump().find("can't see"), std::string::npos);
+}
+
+// Every change of a vault's settings replaces its engine, and a job may run for hours.
+TEST_F(LocalSpaceTest, AJobGoesOnWhenTheVaultIsEditedAndEndsWhenItMayNotGoOn) {
+    const auto f = two({"/d/1.txt", "/d/2.txt", "/d/3.txt"});
+    int files = 0;
+    space::Decider::setStepForTesting([&](const std::string_view step) {
+        if (step != "proven" || ++files != 1) return;
+        (void)ops::vaults::update(superUser, {.id = f.vault, .description = std::string("edited meanwhile")});
+        (void)f.engine();
+    });
+    ASSERT_TRUE(freeJob(f, "/d").is_object());
+    const auto done = ended(f);
+    EXPECT_EQ(done.at("free").at("freed").at("files"), 3) << done.dump();
+    EXPECT_EQ(done.at("free").at("left"), 0);
+
+    // No longer to be kept: the rest isn't downloaded.
+    files = 0;
+    f.a->blockBodies = f.b->blockBodies = true;
+    ASSERT_TRUE(keepJob(f, "/d").is_object());
+    (void)until(f, [](const json& j) { return j.at("done").at("bytes").get<uint64_t>() > 0; });
+    (void)local_ops::clear(superUser, f.vault, "/d");
+    f.a->blockBodies = f.b->blockBodies = false;
+    const auto ends = ended(f).at("keep");
+    EXPECT_EQ(ends.at("fetched").at("files"), 1);
+    EXPECT_EQ(ends.at("left").at("files"), 2);
+    EXPECT_NE(ends.at("stopped").get<std::string>().find("setting"), std::string::npos);
+}
+
+TEST_F(LocalSpaceTest, AFileWrittenOrDeletedSinceTheJobBeganIsLeftAlone) {
+    const auto f = two({"/d/1.txt", "/d/2.txt", "/d/3.txt"});
+    std::string first;
+    space::Decider::setStepForTesting([&](const std::string_view step) {
+        if (step != "unlinked" || !first.empty()) return;
+        for (const std::string path : {"/d/1.txt", "/d/2.txt", "/d/3.txt"})
+            if (!here(f, path)) first = path;
+        forget(f);
+        for (const std::string path : {"/d/1.txt", "/d/2.txt", "/d/3.txt"})
+            if (path != first) write(f, path, "written meanwhile");
+        forget(f);
+    });
+    ASSERT_TRUE(freeJob(f, "/d").is_object());
+    const auto report = ended(f).at("free");
+    EXPECT_EQ(report.at("freed").at("files"), 1);
+    ASSERT_EQ(report.at("stays").size(), 1u);
+    EXPECT_EQ(report.at("stays").at(0).at("reason"), "changed");
+    EXPECT_TRUE(f.a->requests().empty()) << "nobody asks the buckets about what isn't there any more";
+}
+
+// A stop of the server waits for no download, no bucket and nobody else's download; and nothing is half done.
+TEST_F(LocalSpaceTest, ShuttingDownEndsAJobWithinAFile) {
+    const auto f = one({"/d/1.txt", "/d/2.txt"});
+    const auto& jobs = local_ops::Jobs::instance();
+    const auto shutdownEndsIt = [&](const std::string& what) {
+        const auto begun = std::chrono::steady_clock::now();
+        jobs->stop();
+        EXPECT_LT(std::chrono::steady_clock::now() - begun, std::chrono::seconds(5)) << what;
+        const auto job = jobOf(f);
+        EXPECT_FALSE(job.at("finished_at").is_null()) << what;
+        EXPECT_THROW({ (void)freeJob(f, "/d"); (void)keepJob(f, "/d"); }, ops::Conflict) << what;
+        jobs->resetForTesting();
+        jobs->start();
+        return job;
+    };
+    jobs->start();
+
+    f.a->blockHeads = true;
+    f.a->headEntered = false;
+    ASSERT_TRUE(freeJob(f, "/d").is_object());
+    while (!f.a->headEntered) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(shutdownEndsIt("a bucket that is being asked").at("free").at("freed").at("files"), 0);
+    f.a->blockHeads = false;
+    EXPECT_TRUE(here(f, "/d/1.txt") && here(f, "/d/2.txt"));
+
+    for (const std::string path : {"/d/1.txt", "/d/2.txt"}) ASSERT_EQ(freeOne(f, path), "");
+    f.a->blockBodies = true;
+    ASSERT_TRUE(keepJob(f, "/d").is_object());
+    (void)until(f, [](const json& j) { return j.at("done").at("bytes").get<uint64_t>() > 0; });
+    const auto cut = shutdownEndsIt("a download").at("keep");
+    EXPECT_NE(cut.at("stopped").get<std::string>().find("shutting down"), std::string::npos) << cut.dump();
+    EXPECT_EQ(cut.at("failed"), 0);
+    EXPECT_EQ(cut.at("left").at("files"), 2);
+    EXPECT_FALSE(here(f, "/d/1.txt") || here(f, "/d/2.txt")) << "never half a file";
+    EXPECT_TRUE(kept(f, "/d/1.txt"));
+
+    // Somebody opened the file: the job waits for that download, and the shutdown doesn't.
+    runtime::Deps::get().storageManager->swapEngine(f.vault);   // what just failed isn't asked for again for a while
+    (void)f.engine();
+    auto opened = std::async(std::launch::async, [&] { return read(f, "/d/1.txt"); });
+    while (!bodies(f)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_TRUE(keepJob(f, "/d/1.txt").is_object());
+    (void)shutdownEndsIt("somebody else's download");
+    f.a->blockBodies = false;
+    EXPECT_EQ(opened.get(), "content of /d/1.txt");
+    jobs->stop();
+}
+
+TEST_F(LocalSpaceTest, TheVaultSaysWhatItTakesAndWhyNothingMayGo) {
+    const auto f = two({"/a.txt", "/b.txt", "/c.txt"});
+    ASSERT_EQ(freeOne(f, "/a.txt"), "");
+    ASSERT_TRUE(Settings::setPin(f.vault, row(f, "/b.txt")->id, true));
+    const auto status = [&] { return WsLocal::status({{"vault_id", f.vault}}, ws()).at("status"); };
+    auto now = status();
+    EXPECT_TRUE(now.at("cannot").is_null());
+    EXPECT_EQ(now.at("files").at("files"), 3);
+    EXPECT_EQ(now.at("on_disk").at("files"), 2);
+    EXPECT_EQ(now.at("kept").at("files"), 1);
+    EXPECT_TRUE(now.at("limit_bytes").is_null() && now.at("checked").is_null());
+
+    Settings::setLimit(f.vault, 1);
+    EXPECT_TRUE(status().at("checked").is_null()) << "not checked yet";
+    (void)space::enforceLimit(f.engine());
+    now = status();
+    EXPECT_EQ(now.at("limit_bytes"), 1);
+    EXPECT_EQ(now.at("on_disk").at("files"), 1);
+    ASSERT_EQ(now.at("checked").at("stays").size(), 1u) << now.dump();
+    EXPECT_EQ(now.at("checked").at("stays").at(0).at("reason"), "kept");
+    EXPECT_EQ(now.at("checked").at("on_disk_bytes"), now.at("on_disk").at("bytes"));
+
+    strategy(f, "sync");
+    EXPECT_EQ(status().at("cannot").at("reason"), "not_cache");
+    EXPECT_THROW((void)WsLocal::status({{"vault_id", f.vault}}, ws(member(f, ""))), ops::Error);
 }
 
 }

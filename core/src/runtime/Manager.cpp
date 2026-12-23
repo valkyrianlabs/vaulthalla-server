@@ -17,6 +17,7 @@
 #include "rbac/Mirrored.hpp"
 #include "audit/Trail.hpp"
 #include "notifications/OperatorEmailService.hpp"
+#include "ops/FsLocalJobs.hpp"
 #include "protocols/ProtocolService.hpp"
 #include "protocols/device/Service.hpp"
 #include "protocols/s3/GatewayService.hpp"
@@ -63,6 +64,7 @@ constexpr std::array kBaseStartOrder{
     "FormatConversionService",
     "LayoutMigrationService",
     "RemoteAttachService",
+    "LocalSpaceJobs",
     "CloudStorageService",
     "PriceCatalogService",
     "PriceBotSupervisor",
@@ -104,6 +106,7 @@ constexpr std::array kBaseStopOrder{
     "PriceBotSupervisor",
     "PriceCatalogService",
     "CloudStorageService",
+    "LocalSpaceJobs",
     "RemoteAttachService",
     "LayoutMigrationService",
     "FormatConversionService",
@@ -163,6 +166,7 @@ Manager::Manager()
     services_["FormatConversionService"] = formatConversionService;
     services_["LayoutMigrationService"] = layoutMigrationService;
     services_["RemoteAttachService"] = remoteAttachService;
+    services_["LocalSpaceJobs"] = vh::ops::fs::local::Jobs::instance();
     services_["CloudStorageService"] = cloudStorageService;
     services_["CloudRelayService"] = cloudRelayService;
     services_["PeerLinks"] = peerLinkService;

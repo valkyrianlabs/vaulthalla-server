@@ -76,6 +76,18 @@ void LocalSpace::recordMeasured(const uint32_t vaultId, const uint64_t bytes, co
     });
 }
 
+std::optional<LocalSpace::Measured> LocalSpace::measured(const uint32_t vaultId) {
+    return Transactions::read("LocalSpace::measured", [&](pqxx::transaction_base& txn) -> std::optional<Measured> {
+        const auto res = txn.exec("SELECT local_bytes, EXTRACT(EPOCH FROM local_measured_at)::bigint, local_stays FROM s3 "
+                                  "WHERE vault_id = $1 AND local_bytes IS NOT NULL AND local_measured_at IS NOT NULL",
+                                  pqxx::params{vaultId});
+        if (res.empty()) return std::nullopt;
+        const auto& r = res[0];
+        return Measured{.bytes = r[0].as<uint64_t>(), .at = static_cast<std::time_t>(r[1].as<int64_t>()),
+                        .stays = r[2].is_null() ? nlohmann::json(nullptr) : nlohmann::json::parse(r[2].as<std::string>())};
+    });
+}
+
 std::vector<LocalSpace::Unmet> LocalSpace::unmet() {
     return Transactions::read("LocalSpace::unmet", [&](pqxx::transaction_base& txn) {
         std::vector<Unmet> out;
