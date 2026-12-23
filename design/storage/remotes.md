@@ -2,8 +2,8 @@
 
 Status: the principles and rules for a vault with more than one bucket (track M of the server mirror plan, 2026-11-25).
 The schema, behaviour, contract, slices and tests are in [`several-buckets.md`](several-buckets.md); where a detail is
-in both, that document decides. Its slice 1a is implemented: a vault's bucket is a `vault_remote` row (migration 203),
-and a vault still has at most one. This document does not cover managed storage's provisioning of a remote
+in both, that document decides. Its slices 1a, 1b and 2a are implemented: a vault's buckets are `vault_remote` rows
+(migrations 203 and 204) and the engine and sync work with several, but no command adds a second one yet. This document does not cover managed storage's provisioning of a remote
 (`design/cloud/managed-remotes.md`) or the server mirror (`design/peers/`).
 
 ## Decided and given
