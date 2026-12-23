@@ -1054,7 +1054,8 @@ enrollment (spec 05 §3.2; key-backup.md "Recovery recipients"): the bucket's en
 `ops::cloud_restore` (`vh vault recover --from-cloud`) is the receiving side of the cloud's restore relay: a temporary
 X25519 secret in process memory (by restore id), a signed request, polling, the bundle opened into an export document
 (records' key checks and attestations, anchors' public keys) that `ops::vault_recover` proves like any export, with
-the records' checkpoint as the rollback bound (`rec::Material::checkpoint`, used when no kit entry has one; a malformed
+the records' checkpoint as the rollback bound (`rec::Material::checkpoint`, used when no kit entry has one, and judged like a
+kit's `checkpoint`: it doesn't say which bucket it is of; a vault with several buckets enrolls without one; a malformed
 one refuses the restore); complete on success, cancel on every other way out. Tests: `VaultRecoverFromCloud` in `test_vault_recover.cpp`.
 The account recovery key (`design/cloud/key-manager.md`, "As built"; migration 141): `ops::cloud_keys` fetches
 `GET /v1/keys/account`, verifies the chain and the signed recovery policy with vl-keykit 0.2.0 (`verifyChain`,
@@ -1741,8 +1742,10 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   detach of that remote (`detach::Row::removal`, kept in the row's `estimate`; state Removing, gate read-only), whose cutover is
   `RemoteDetach::cutoverRemoval`: the `vault_remote` row and all that cascades from it, and
   `remote_access::close` for whatever still holds the old `storage::Remote`. The bucket gets no write or delete.
-- **Checkpoints and several buckets:** `vault.keys.status` (hence a kit) carries the first bucket's chain position only;
-  recovery from another bucket with it is refused as rollback or fork. Known, see several-buckets.md "Recovery".
+- **Checkpoints and several buckets:** `vault.keys.status` carries every bucket's chain position (`bucket_checkpoints`,
+  `db::query::sync::Manifest::positions`), and `checkpoint` only while the vault has one `vault_remote` row. A kit takes
+  both. `vault::recover` picks the entry of the bucket it reads (`Options::source`, `vl::keykit::sameBucket`); spec 03 §4.5
+  has the table of results. A position without a bucket's name never makes a gap "verified".
 - **Several remotes in one vault** (`opaque_v1` only). Reads: `CloudEngine::readSources` (the remotes whose index names
   the current generation, `sync::model::holdsGeneration`, and that may be read; by `read_rank`, download price, age), then
   `readFrom` (next remote when one fails; hydrate backs off per file and remote). The one place that decides "archived"
@@ -1849,8 +1852,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `removedAtCloud` (leave after the owner's removal is local only), `refreshSoon` (a cloud restore or join drops the
   cached overview). A join leaves objects no live entry names alone (`vault::recover::Options::join`).
 - **`vh vault recover`** (#371, spec 03 §6.4): `vault::recover` (plan: envelopes, export, `loadForRestore` with the
-  kit's checkpoint or blind, D1 `prove` against the customer's pinned attestation keys, reconciliation, `MeteredStore`
-  download budget), `db::query::vault::Recover` (one transaction: vault, tree with inodes, trash, index, provider
+  kit's checkpoint of that bucket or blind, D1 `prove` against the customer's pinned attestation keys, reconciliation,
+  `MeteredStore` download budget), `db::query::vault::Recover` (one transaction: vault, tree with inodes, trash, index, provider
   versions, snapshot records, keys re-sealed and re-attested with `vault_key_origin`, migration 131, grants, envelope
   rows, chain position), `ops::vault_recover` (permission/channel/step-up, `salvage_required` /
   `vault_recover_salvage`, salvage via `ops::vault_keys::salvageRecoveredVault`, reinstate, publish epoch + 1), CLI

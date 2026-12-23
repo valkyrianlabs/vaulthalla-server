@@ -82,7 +82,9 @@ vh vault recover --api-key r2-main --bucket finance-vault --vault-uid <uid> --fr
    every key version must match the bucket's own manifest records and the original server's attestation, so keys
    anyone made up are refused and nothing is written. The manifest checkpoint this server's predecessor sent at
    enrollment bounds rollback, as a recovery kit's checkpoint does: a bucket showing an older state than the last
-   enrollment is refused unless you pass `--accept-rollback`. Then it tells the cloud, which deletes the delivered copy.
+   enrollment is refused unless you pass `--accept-rollback`. That checkpoint doesn't say which bucket it is of, so a vault
+   with several buckets sends none, and one sent before is judged like an older kit's (design/encryption/
+   03-metadata-recovery.md §4.5). Then it tells the cloud, which deletes the delivered copy.
 
 Ctrl-C (or any failure) cancels the restore. The vault uid is in `vh cloud recovery status` on the original server,
 or on vaulthalla.cloud.

@@ -310,7 +310,10 @@ MAC-verified pin agrees, and a policy grant is revoked only by the policy (`reco
 | kit import | `vh vault keys import <vault> --recovery-kit <file\|->` | (none) | as import | CLI (import's channels) |
 
 - A revocation stops new envelopes; `recovery.rotation_needed` says when a rotation is needed to cut the recipient off.
-- Status gains `recovery` (D2), `vault_uid`, `node_id`, `attestation_public_keys`, `checkpoint`; exports' attestations
+- Status gains `recovery` (D2), `vault_uid`, `node_id`, `attestation_public_keys`, `checkpoint` and `bucket_checkpoints`
+  (every bucket's chain position with the bucket's name and host; `checkpoint` is null for a vault with several buckets);
+  a kit pins both (vl-keykit 0.6.0; spec 03 §5.3), and nothing but a recovery compares them: whether a backup is current
+  (`exported_version`, `recovery.state`, health) goes by key versions, for all buckets at once. Exports' attestations
   gain `public_key` (an import checks it against this node's key of that id). Health gains
   `vaults_recovery_material_missing`. "Verified export" = `exported_version` is the current version.
 - Kit import: envelopes are untrusted (anyone with bucket write can wrap to a public key), so they only supply bytes;
