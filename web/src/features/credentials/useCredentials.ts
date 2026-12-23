@@ -7,6 +7,8 @@ import { useCan } from '@/lib/permissions'
 import { WsError, isWsError } from '@/lib/ws/errors'
 import type { Payload } from '@/lib/ws/client'
 import { parseApiKeyList, toCredential } from '@/features/credentials/types'
+import type { VaultRow } from '@/features/vaults/model'
+import { vaultBuckets } from '@/models/vaultBuckets'
 
 export const KEY_PERMS = {
   view: ['admin.keys.api.self.view', 'admin.keys.api.user.view', 'admin.keys.api.admin.view'],
@@ -41,9 +43,9 @@ export const useCredentialUsage = (enabled = true) => {
     if (!vaults.data) return null
     const map = new Map<number, VaultRef[]>()
     for (const vault of vaults.data.vaults ?? []) {
-      const keyId = (vault as unknown as { api_key_id?: unknown }).api_key_id
-      if (typeof keyId !== 'number' || keyId <= 0) continue
-      map.set(keyId, [...(map.get(keyId) ?? []), { id: vault.id, name: vault.name }])
+      // Each of a vault's buckets has its own credential.
+      const keyIds = new Set(vaultBuckets(vault as unknown as VaultRow).map(b => b.api_key_id))
+      for (const keyId of keyIds) if (keyId > 0) map.set(keyId, [...(map.get(keyId) ?? []), { id: vault.id, name: vault.name }])
     }
     return map
   }, [vaults.data])

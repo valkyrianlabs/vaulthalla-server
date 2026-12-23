@@ -20,6 +20,7 @@ import { useCredentials, useUserNames, VAULT_EDIT, VAULT_REMOVE } from '@/featur
 import { vaultTypeLabel, type VaultDetail } from '@/features/vaults/model'
 import { QuotaInput, quotaBytes, quotaDefaults, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
+import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { UPSTREAM_ENCRYPTION_OFF, UPSTREAM_ENCRYPTION_ON } from '@/features/vaults/encryptionCopy'
 
 const DeleteVaultDialog = dynamic(() => import('@/features/vaults/DeleteVaultDialog'), { ssr: false })
@@ -34,7 +35,7 @@ export const VaultSettings = () => {
     <div className="max-w-3xl space-y-4">
       <GeneralForm vault={vault} />
       <IdentityCheckPanel vault={vault} />
-      {vault.type === 's3' ? <BucketForm vault={vault} /> : null}
+      {vault.type === 's3' && !hasSeveralBuckets(vault) ? <BucketForm vault={vault} /> : null}
       <RemoteStoragePanel vault={vault} />
       {vault.type === 's3' ? <EventSyncPanel vault={vault} /> : null}
       <RecoveryPanel vault={vault} />
@@ -170,7 +171,7 @@ const GeneralForm = ({ vault }: { vault: VaultDetail }) => {
             </div>
             <div className="grid gap-1 text-xs text-fg-subtle sm:col-span-2">
               <span>
-                Storage type: <span className="text-fg-muted">{vaultTypeLabel(vault.type)}</span> — changed under Remote storage.
+                Storage type: <span className="text-fg-muted">{vaultTypeLabel(vault.type)}</span> — changed under Bucket.
               </span>
             </div>
           </fieldset>
@@ -252,7 +253,7 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate>
-      <Panel title="Bucket" description="Where this vault’s objects live. Changing these points the vault at different storage; existing objects don’t move.">
+      <Panel title="Bucket settings" description="Which bucket this vault uses. Changing these points the vault at different storage; existing objects don’t move.">
         <fieldset disabled={!canEdit || formState.isSubmitting} className="grid gap-4 sm:grid-cols-2">
           <Field label="Provider credential" htmlFor={`${ids}-key`} required error={errors.api_key_id?.message}>
             <Select id={`${ids}-key`} {...register('api_key_id', { validate: v => Boolean(v) || 'Choose a credential' })}>

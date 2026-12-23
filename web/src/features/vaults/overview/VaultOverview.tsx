@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
 import { Segmented } from '@/components/ui/Tabs'
 import {
@@ -14,6 +15,7 @@ import {
 } from '@/lib/format'
 import { STATS_POLL_MS, useCurrentVault, useVaultBackend } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
+import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { Metric, MetricGrid, MiniList, NA, Note, StatPanel, yesNo } from '@/features/vaults/overview/blocks'
 import { ProportionBar, SplitBar, TrendChart } from '@/features/vaults/overview/charts'
 import type {
@@ -28,6 +30,8 @@ import type {
   TrendsStats,
   VaultStatsPayload,
 } from '@/features/vaults/overview/types'
+
+const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 
 // The vault's health at a glance. One cached query per stats command, polled every 15 s while this tab is mounted
 // and visible (TanStack pauses hidden tabs and stops when the tab unmounts). Severities are the backend's.
@@ -83,6 +87,11 @@ export const VaultOverview = () => {
             {s.last_error_message ? <Note tone="danger">{s.last_error_code ? `${s.last_error_code}: ` : ''}{s.last_error_message}</Note> : null}
             {s.last_stall_reason ? <Note tone="danger">Stalled: {s.last_stall_reason}</Note> : null}
             {s.s3_budget_warning ? <Note tone="warn">{s.s3_budget_warning}</Note> : null}
+            {hasSeveralBuckets(vault) ? (
+              <div className="mt-5">
+                <BucketSyncList vaultId={vault_id} />
+              </div>
+            ) : null}
           </>
         )}
       </StatPanel>

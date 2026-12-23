@@ -192,8 +192,8 @@ What to know:
 - A vault's recovery recipients carry over: their key envelopes are copied into the bucket before the switch.
 - An S3 gateway bucket bound to the vault keeps working and serves the vault as a cached remote from then on.
 - Attaching a bucket is decided by a person: it isn't available to agents.
-- The web console has the same flow under **Vault › Settings › Remote storage**: choose a credential and an empty
-  bucket, follow the progress, and abort or resume from there.
+- The web console has the same flow under **Vault › Settings › Bucket**: choose a credential and an empty bucket,
+  follow the progress, and abort or resume from there.
 
 ## Detaching A Bucket From A Vault
 
@@ -237,7 +237,7 @@ What to know:
   dropped (the versions stay local recovery points).
 - An S3 gateway bucket bound to the vault serves it as a local bucket from then on.
 - Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault › Settings
-  › Remote storage**, with a step-up confirmation.
+  › Bucket**, with a step-up confirmation.
 
 ## Several Buckets For One Vault
 
@@ -264,6 +264,10 @@ can be copied at all. Every bucket's provider also bills its own storage every m
 With `--yes` the vault's ordinary sync fills the bucket in the background while the vault stays in use. `list` shows it as
 `filling` until every file is there and was checked, then as `active`. Files archived in the first bucket keep it filling
 until you restore them. No storage tier is set unless you name one with `--storage-tier`.
+
+In the web console, open **Vault › Settings › Bucket** and choose **Add a bucket…**. Pick a provider credential and an empty
+bucket. The console shows the same estimate and warnings first, and nothing is sent until you choose **Add bucket** and
+confirm that it's you. The panel then lists every bucket: what it holds, its access, its last sync and what went wrong.
 
 If you use a recovery kit, [refresh it](/vaults/secrets-and-key-export#pin-the-vault-in-the-kit) once the bucket is filled.
 
@@ -295,6 +299,10 @@ vh vault sync finance --remote b2
 - Deleting a file deletes it from every bucket. A second bucket is no protection against that:
   [snapshots](/vaults/recovery) are.
 
+In the web console, each bucket under **Vault › Settings › Buckets** has **Sync now**, **Pause** or **Resume**, and
+**Settings** for its storage tier and which bucket is read first. Tiers by folder are set with `vh fs tier`, and a bucket's
+[access](#remote-access) with `vh vault remote access`: the console shows the access and who limited it.
+
 ### Taking A Bucket Away
 
 A bucket you no longer want, or added by mistake, is taken out of the vault with:
@@ -319,6 +327,10 @@ for the first bucket as well as for a later one. It is refused:
 - when files that aren't on this server's disk would be left only in archived copies, so that opening one would need a
   restore first. `--archived-ok` accepts that;
 - for the last bucket: [detach it](#detaching-a-bucket-from-a-vault) instead.
+
+In the web console, choose **Remove…** on the bucket under **Vault › Settings › Buckets**. It shows the same report, offers
+both choices where they help, and asks for the vault's name. Its progress is shown there too, with **Keep the bucket…** to
+stop it and **Resume** if it failed.
 
 If it fails, the vault keeps the bucket and syncs with it as before. Run the command again to resume, or stop it with
 `vh vault remote abort finance --confirm finance`. A large upload that was on its way when you confirmed is taken back, so
@@ -748,6 +760,9 @@ The Vaults page exposes the same major upstream S3/R2 settings:
 - Request budget preset or custom limits.
 - Maximum remote-index age.
 - Sync enabled state.
+
+The vault's **Settings** also list its [buckets](#several-buckets-for-one-vault): add one, change, pause or remove it, and
+follow what each still lacks. Sync settings apply to every bucket.
 
 Use the web console for interactive setup and `vh vault sync info <vault>` for a scriptable view of the resulting policy.
 
