@@ -102,6 +102,9 @@ static const auto roleId = Positional::Alias("role_id", "ID of the role to overr
                                              contract::gen::ref("role.vault", {"id", "name"}));
 
 static const auto bitPosition = Positional::Same("bit_position", "Bit position of the permission override to update");
+static const auto remoteOpt = Optional::Single(
+    "remote", "Which of the vault's buckets, by its remote's name or ID or the bucket's name (vh vault remote list); needed "
+              "only with several", "remote", "remote");
 static const auto inventoryFileOpt = Option::Single("file", "Path to a local S3 Inventory CSV file.", "file", "path");
 static const auto inventorySchemaOpt = Optional::ManyToOne("schema",
                                                            "Comma-separated CSV columns when the inventory file has no header.",
@@ -1101,7 +1104,7 @@ static std::shared_ptr<CommandUsage> storage_probe(const std::weak_ptr<CommandUs
         "moved to it, and an older binding on its first use; run this after the endpoint or the provider changed, "
         "or when a vault reports bucket_capability_changed. Refused on a protected bucket.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {
         {"vh vault storage probe finance", "Probe the bucket of vault 'finance' and show what it supports."},
@@ -1196,13 +1199,14 @@ static std::shared_ptr<CommandUsage> remote_access(const std::weak_ptr<CommandUs
         "\"skipped: remote read-only\") and changes made here wait, to go up on the first pass once access is full "
         "again; a key rotation waits too. none: no request goes to the bucket at all; files with a copy on this "
         "server keep working, files without one fail as unavailable. full lifts either. vh vault remote status and "
-        "vh status show the vault's access and why.";
+        "vh status show the vault's access and why. A vault with several buckets needs --remote or --all, and reads what "
+        "one bucket may not serve from another.";
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("access_mode", "full, read-only or none", "set", "mode")
                          .withGen("mode", contract::gen::oneOf({"full", "read-only", "none"}))};
     cmd->optional = {owner, Optional::Single("access_reason", "Why (shown in the status and the audit trail)", "reason",
-                                           "text")};
-    cmd->optional_flags = {jsonFlag};
+                                           "text"), remoteOpt};
+    cmd->optional_flags = {jsonFlag, Flag::Alias("all_remotes", "Every bucket of the vault, instead of --remote", "all")};
     cmd->examples = {
         {"vh vault remote access finance --set read-only --reason \"provider maintenance\"",
          "Stop every write to the bucket of vault 'finance' until access is set back to full."},
@@ -1222,9 +1226,10 @@ static std::shared_ptr<CommandUsage> remote_status(const std::weak_ptr<CommandUs
         "actually sent, the last error, and after the switch the result of the vault's first sync pass. A failed "
         "attach left the vault local and untouched. For a detach: its state (preparing, hydrating, verifying, cutover, "
         "done, failed or aborted), the files held and verified locally, those fetched from the bucket, the recovery "
-        "envelopes copied into the database, and what stays only in the bucket.";
+        "envelopes copied into the database, and what stays only in the bucket. With several buckets it shows the access "
+        "of each (vh vault remote list says how full each is).";
     cmd->positionals = {vaultOrAll};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {
         {"vh vault remote status finance", "Where the attach of vault 'finance' stands."},
@@ -1255,12 +1260,98 @@ static std::shared_ptr<CommandUsage> remote_abort(const std::weak_ptr<CommandUsa
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> remote_add(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"add"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description =
+        "Give a vault that already has a bucket another one, for example Backblaze B2 beside AWS, so that every file is "
+        "kept in both. Only an operator starts it. Without --yes nothing is changed: it checks the vault and the bucket "
+        "and shows how many files and bytes would be uploaded from this server's disk, how many must first be "
+        "downloaded from a bucket the vault has (which that provider bills), what is archived and has to be restored "
+        "first, and the list prices. With --yes the bucket is probed (vh vault storage probe describes it) and the "
+        "vault's ordinary sync passes fill it in the background; it counts as filling until every file is there and was "
+        "checked, then as active. The vault stays in use, and files changed meanwhile go to every bucket. The vault must "
+        "encrypt under opaque names, sync alone (no replicas, no event-driven sync, no read grants) and have no key "
+        "rotation, migration or open conflict; a mirror vault needs the conflict policy keep_local. The bucket must be "
+        "empty and used by no vault. No storage tier is set unless you name one. A vault with several buckets can't yet "
+        "rotate its key, give up a bucket, be detached, or use event-driven sync; at most four buckets.";
+    cmd->positionals = {vaultPos};
+    cmd->required = {Option::OneToMany("s3_api_key", "Name or ID of the API key that reaches the bucket", "api-key",
+                                       {"name", "id"})
+                         .withGen("name", contract::gen::ref("api_key", {"name"}))
+                         .withGen("id", contract::gen::ref("api_key", {"id"})),
+                     Option::Single("s3_bucket", "The empty bucket to add", "bucket", "name")
+                         .withGen("name", contract::gen::pattern("vh-test-{a}{a}{a}{9}{9}"))};
+    cmd->optional = {owner,
+                     Optional::Single("remote_name", "What to call it in later commands: lowercase letters, digits, - and _ "
+                                                     "(default: from the provider, for example b2)", "name", "name"),
+                     s3StorageTierOpt};
+    cmd->optional_flags = {jsonFlag, Flag::Alias("yes", "Start; without it the command only reports", "yes")};
+    cmd->examples = {
+        {"vh vault remote add finance --api-key b2-main --bucket finance-b2",
+         "Show what keeping vault 'finance' in the empty bucket 'finance-b2' too would send and cost."},
+        {"vh vault remote add finance --api-key b2-main --bucket finance-b2 --name b2 --yes",
+         "Do it, and call the bucket 'b2'."}
+    };
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> remote_list(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"list", "ls"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description =
+        "Show a vault's buckets: the name, provider, bucket, storage tier and state (filling, active or paused) of each, in "
+        "which order it is read, and with several how many files it holds, what is still to be sent and why something "
+        "waits. It sends no request to any bucket.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {
+        {"vh vault remote list finance", "The buckets of vault 'finance' and how full each is."},
+        {"vh vault remote list 42 --json", "The same for the vault with ID 42, as JSON."}
+    };
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> remote_set(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"set"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description =
+        "Change the settings of one of a vault's buckets. --read-rank: files not on this server are read from the bucket "
+        "with the lowest rank; without ranks (auto) from the one whose provider charges least. --pause: no request goes to "
+        "the bucket; its uploads and deletes wait, the trash keeps what it could not delete there, files are read from the "
+        "other buckets, and vh status reports it. --resume: it catches up. --tier: the storage tier of what is uploaded "
+        "from now on; default is the provider's own.";
+    cmd->positionals = {vaultPos, Positional::Alias("remote", "The remote's name or ID, or the bucket's name", "remote",
+                                                    contract::gen::ref("vault.remote", {"name"}))};
+    cmd->optional = {owner,
+                     Optional::Single("read_rank", "0 to 1000, the lowest is read first; auto: by price", "read-rank",
+                                      "rank"),
+                     Optional::Single("remote_tier", "Storage tier for new uploads to this bucket; default clears it", "tier",
+                                      "tier")};
+    cmd->optional_flags = {jsonFlag, Flag::Alias("pause", "Send no request to the bucket until it is resumed", "pause"),
+                           Flag::Alias("resume", "Use a paused bucket again", "resume")};
+    cmd->examples = {
+        {"vh vault remote set finance b2 --read-rank 0", "Read files of vault 'finance' from its bucket 'b2' first."},
+        {"vh vault remote set finance b2 --pause", "Stop using that bucket for now."},
+        {"vh vault remote set finance b2 --resume", "Use it again; it catches up on what waited."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> vault_remote(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"remote"};
-    cmd->description = "Attach an S3 or R2 bucket to an existing local vault, or detach it again.";
-    cmd->examples = {{"vh vault remote status all", "Every vault with an attach or detach."}};
+    cmd->description = "Attach a bucket to an existing local vault, or detach it again; add further buckets to a vault that "
+                       "has one, list them and change their settings.";
+    cmd->examples = {{"vh vault remote status all", "Every vault with an attach or detach."},
+                     {"vh vault remote list finance", "The buckets of vault 'finance'."}};
     cmd->subcommands = {remote_attach(cmd->weak_from_this()), remote_detach(cmd->weak_from_this()),
+                        remote_add(cmd->weak_from_this()), remote_list(cmd->weak_from_this()),
+                        remote_set(cmd->weak_from_this()),
                         remote_access(cmd->weak_from_this()), remote_status(cmd->weak_from_this()),
                         remote_abort(cmd->weak_from_this())};
     return cmd;
@@ -1307,7 +1398,8 @@ static std::shared_ptr<CommandUsage> sync_info(const std::weak_ptr<CommandUsage>
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"info", "show", "get"};
     cmd->effect = CommandEffect::Read;
-    cmd->description = "Display the current synchronization settings for a specific vault.";
+    cmd->description = "Display the current synchronization settings for a specific vault, and what is recorded of its "
+                       "bucket (of each, with several).";
     cmd->positionals = {vaultPos};
     cmd->optional = {owner};
     cmd->examples = {
@@ -1358,7 +1450,7 @@ static std::shared_ptr<CommandUsage> sync_reconcile(const std::weak_ptr<CommandU
     cmd->effect = CommandEffect::Write;
     cmd->description = "Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {allowListScanFlag};
     cmd->examples = {
         {"vh vault sync reconcile 42",
@@ -1371,9 +1463,9 @@ static std::shared_ptr<CommandUsage> sync_dry_run(const std::weak_ptr<CommandUsa
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"dry-run", "dryrun", "plan"};
     cmd->effect = CommandEffect::Read;
-    cmd->description = "Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index.";
+    cmd->description = "Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index. With several buckets: one plan each, or that of --remote.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {refreshIndexFlag, refreshPricingFlag, noPricingFlag};
     cmd->examples = {
         {"vh vault sync dry-run 42",
@@ -1393,7 +1485,7 @@ static std::shared_ptr<CommandUsage> sync_inventory(const std::weak_ptr<CommandU
     cmd->description = "Import a local S3 Inventory CSV into the remote object index without downloading object bodies.";
     cmd->positionals = {vaultPos};
     cmd->required = {inventoryFileOpt};
-    cmd->optional = {owner, inventorySchemaOpt};
+    cmd->optional = {owner, remoteOpt, inventorySchemaOpt};
     cmd->optional_flags = {inventoryHeaderFlag};
     cmd->examples = {
         {"vh vault sync inventory 42 --file inventory.csv",
@@ -1424,9 +1516,10 @@ static std::shared_ptr<CommandUsage> sync_events(const std::weak_ptr<CommandUsag
 static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"sync", "s"};
-    cmd->description = "Manage vault synchronization settings and operations.";
+    cmd->description = "Manage vault synchronization settings and operations. vh vault sync <vault> syncs every bucket of the "
+                       "vault, or only that of --remote.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->examples = {
         {"vh vault sync 42", "Manually trigger a sync for the vault with ID 42."},
         {"vh vault sync myvault --owner alice", "Manually trigger a sync for the vault named 'myvault' owned by 'alice'."},

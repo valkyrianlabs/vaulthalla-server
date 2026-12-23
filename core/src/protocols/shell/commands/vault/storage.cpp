@@ -14,6 +14,7 @@
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
+#include <vl/vaultfmt/ObjectKeys.hpp>
 #include <nlohmann/json.hpp>
 
 #include <ctime>
@@ -32,6 +33,14 @@ std::string storageTierNotes(const unsigned int apiKeyId, const std::optional<st
     return out.empty() ? out : "About storage tier " + tier.resolved->id + " (" + tier.resolved->display_name + "):\n" + out;
 }
 
+std::string oldVersionsNote(const unsigned int apiKeyId) {
+    const auto key = db::query::vault::APIKey::getAPIKey(apiKeyId);
+    if (!key || key->provider != ::vh::vault::model::S3Provider::BackblazeB2) return "";
+    return fmt::format("Backblaze B2 hides deleted files instead of removing them, and keeps billing them, unless the bucket has a "
+                       "lifecycle rule. Set one in the Backblaze console: prefix {}, delete 1 day after hiding. Never use one "
+                       "that also covers .vaulthalla/ or the whole bucket.\n", ::vl::vaultfmt::keys::kContentPrefix);
+}
+
 namespace storage_cli {
 
 namespace vsops = vh::ops::vault_storage;
@@ -46,7 +55,8 @@ std::string when(const std::time_t t) {
 
 std::string probeText(const vsops::ProbeAnswer& a) {
     const auto& p = a.probe;
-    std::string out = fmt::format("vault {} ({}): layout {}\n", a.vault_id, a.vault_name, a.layout);
+    std::string out = fmt::format("vault {} ({}){}: layout {}\n", a.vault_id, a.vault_name,
+                                  a.several ? ", remote " + a.remote : std::string{}, a.layout);
     out += fmt::format("  capability:        {}{}\n", vl::vaultfmt::manifest::to_string(p.capability),
                        a.previous != p.capability || a.previously_changed
                            ? fmt::format(" (was {}{})", vl::vaultfmt::manifest::to_string(a.previous),
@@ -86,7 +96,7 @@ CommandResult handle_vault_storage(const CommandCall& call) {
     try {
         const auto lookup = resolveVault(subcall, subcall.positionals[0], book, "vault storage probe");
         if (!lookup || !lookup.ptr) return invalid(lookup.error);
-        const auto answer = d::vsops::probe(subcall.user, lookup.ptr->id);
+        const auto answer = d::vsops::probe(subcall.user, lookup.ptr->id, remoteFromOption(subcall));
         if (json) return ok(d::vsops::toJson(answer).dump(4));
         return ok(d::probeText(answer));
     } catch (const vh::ops::Error& e) {

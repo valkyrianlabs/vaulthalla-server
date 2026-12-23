@@ -72,6 +72,8 @@ const std::vector<Exclusion>& exclusions() {
          "which OpenPGP keys may receive vault read grants is decided by a human (a step-up of family secrets)"},
         {{"vault", "remote", "attach"}, "where a vault's data is stored is decided by a human"},
         {{"vault", "remote", "detach"}, "where a vault's data is stored is decided by a human"},
+        {{"vault", "remote", "add"}, "where a vault's data is stored is decided by a human"},
+        {{"vault", "remote", "set"}, "whether and how a vault uses its buckets is decided by a human"},
         {{"vault", "remote", "access"}, "whether a vault may use its bucket is decided by a human"},
         {{"pricing", "source", "set"},
          "where the server may get storage prices from (its trust boundary for pricing) is decided by a human"},

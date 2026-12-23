@@ -295,7 +295,8 @@ SystemHealth SystemHealth::snapshot() {
         try {
             for (const auto& r : db::query::vault::RemoteAccess::restricted()) {
                 const VaultRemoteAccessHealth h{.vaultId = r.state.vault_id, .vaultName = r.vault_name,
-                                                .reason = r.state.reason.value_or(""),
+                                                .remote = r.several ? r.remote_name : "", .paused = r.paused,
+                                                .reason = r.state.reason.value_or(r.paused ? "paused" : ""),
                                                 .setBy = r.state.set_by.value_or(""),
                                                 .since = r.state.set_at.value_or(0)};
                 (r.state.mode == storage::remote_access::Mode::None ? out.vaultsRemoteUnavailable
@@ -497,6 +498,8 @@ void to_json(nlohmann::json& j, const VaultRemoteAccessHealth& health) {
     j = nlohmann::json{
         {"vault_id", health.vaultId},
         {"vault_name", health.vaultName},
+        {"remote", health.remote},
+        {"paused", health.paused},
         {"reason", health.reason},
         {"set_by", health.setBy},
         {"since", health.since},

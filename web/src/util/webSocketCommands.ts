@@ -345,7 +345,7 @@ export interface WebSocketCommandMap {
 
   'storage.vault.get': { payload: { id: number }; response: { vault: LocalDiskVault | S3Vault } }
 
-  'storage.vault.sync': { payload: { id: number }; response: { status: 'started' | 'rerun_queued' } }
+  'storage.vault.sync': { payload: { id: number; remote_id?: number | null }; response: { status: 'started' | 'rerun_queued' } }
 
   // Sync conflicts (#187): open conflicts recorded under the `ask` policy, only in vaults where the caller holds
   // vault.sync.action.resolve_conflicts. Resolving is per item (one failure never aborts the batch).
@@ -1300,6 +1300,10 @@ export interface WebSocketCommandMap {
   'vault.remote.detach': WsContract['vault.remote.detach']
   'vault.remote.status': WsContract['vault.remote.status']
   'vault.remote.abort': WsContract['vault.remote.abort']
+  // The further buckets of a vault that has one: add estimates until `start` (a keys step-up).
+  'vault.remote.add': WsContract['vault.remote.add']
+  'vault.remote.list': WsContract['vault.remote.list']
+  'vault.remote.set': WsContract['vault.remote.set']
   // The linked account's recovery key (design/cloud/key-manager.md), behind the cloud.account_key capability. Status and
   // link status read the server's database; confirm answers only a paired device's session (cloud_key_requires_device
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.

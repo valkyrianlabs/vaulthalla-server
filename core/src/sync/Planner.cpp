@@ -76,7 +76,7 @@ std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3Cos
     std::vector<Action> plan, relays;
     uint64_t damaged = 0;
     const auto engine = ctx->cloudEngine();
-    for (auto& [L, R, onDisk, elsewhere] : vh::vault::remotes::lackingIn(*engine, remote, query)) {
+    for (auto& [L, R, onDisk, elsewhere, _] : vh::vault::remotes::lackingIn(*engine, &remote, query)) {
         // It had this content and no longer does.
         if (const auto* base = ctx->baselineFor(L->id); base && base->remote_etag && !localChangedSince(*L, *base)) ++damaged;
 

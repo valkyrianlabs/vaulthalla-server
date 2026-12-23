@@ -69,6 +69,8 @@ public:
     [[nodiscard]] vault::model::RemoteState state() const { return state_.load(); }
     // Records it in the database, then here.
     void setState(vault::model::RemoteState state) const;
+    // Filling is over. False: it was paused meanwhile, which stands.
+    [[nodiscard]] bool finishFilling() const;
     // Whether sync passes run on it: not while it is paused or being removed.
     [[nodiscard]] bool syncs() const;
 

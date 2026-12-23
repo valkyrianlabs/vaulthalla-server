@@ -36,7 +36,7 @@ bool publishable(const vault::model::StorageLayout layout, const WriteCapability
 
 }
 
-ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
+ProbeAnswer probe(const Actor& actor, const unsigned int vaultId, const vault::remotes::Selector& remote) {
     namespace d = vault_storage_detail;
     requireActor(actor);
     if (vaultId == 0) throw Invalid("vault ID must be a positive integer");
@@ -47,14 +47,19 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
         throw Denied("you do not have permission to edit vault " + vault->name);
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
     if (!s3) throw Invalid("vault '" + vault->name + "' is a local vault: it has no bucket to probe");
-    if (const auto key = db::query::vault::APIKey::getAPIKey(s3->onlyRemote().api_key_id);
-        key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, s3->onlyRemote().bucket)))
-        throw Denied("bucket '" + s3->onlyRemote().bucket + "' is protected: Vaulthalla sends it no request until it is unprotected");
+    const auto& row = vault::remotes::resolve(*s3, remote);
+    const auto ref = s3->refOf(row);
+    if (const auto key = db::query::vault::APIKey::getAPIKey(row.api_key_id);
+        key && storage::upstream::guard::isProtected(storage::upstream::identityFor(*key, row.bucket)))
+        throw Denied("bucket '" + row.bucket + "' is protected: Vaulthalla sends it no request until it is unprotected");
+    if (row.state == vault::model::RemoteState::Paused)
+        throw Conflict("remote " + row.name + " is paused: it gets no request until it is resumed (vh vault remote set)");
 
     ProbeAnswer answer{.vault_id = vaultId, .vault_name = vault->name,
-                       .layout = std::string(vault::model::to_string(s3->storage_layout)), .previous = {},
+                       .layout = std::string(vault::model::to_string(s3->storage_layout)), .remote_id = row.id,
+                       .remote = row.name, .several = s3->remotes.size() > 1, .previous = {},
                        .previously_changed = false, .probe = {}, .manifest_publishable = false};
-    const auto before = db::query::vault::BucketCapability::get(s3->refOf(s3->onlyRemote()));
+    const auto before = db::query::vault::BucketCapability::get(ref);
     answer.previous = before.capability;
     answer.previously_changed = before.changed_at.has_value();
 
@@ -64,10 +69,10 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
         const auto& manager = runtime::Deps::get().storageManager;
         const auto engine = manager ? std::dynamic_pointer_cast<storage::CloudEngine>(manager->getEngine(vaultId))
                                     : nullptr;
-        if (engine && engine->onlyRemote().controller()) {
-            answer.probe = storage::bucket_capability::probeAndRecord(s3->refOf(s3->onlyRemote()),
-                                                                      *engine->onlyRemote().controller());
-        } else if (auto probed = storage::bucket_capability::probeVault(vaultId)) {
+        const auto live = engine ? vault::remotes::resolve(*engine, ref.id).controller() : nullptr;
+        if (live) {
+            answer.probe = storage::bucket_capability::probeAndRecord(ref, *live);
+        } else if (auto probed = storage::bucket_capability::probeRemote(ref)) {
             answer.probe = std::move(*probed);
         } else {
             throw storage::s3::ProbeFailed("no controller for the vault's bucket (test mode)");
@@ -79,7 +84,8 @@ ProbeAnswer probe(const Actor& actor, const unsigned int vaultId) {
 
     vh::audit::record({.action = "vault.storage.probe", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                        .actor = actor->name(), .vault_id = vaultId,
-                       .details = {{"capability", std::string(vl::vaultfmt::manifest::to_string(answer.probe.capability))},
+                       .details = {{"remote_id", static_cast<int64_t>(ref.id)},
+                                   {"capability", std::string(vl::vaultfmt::manifest::to_string(answer.probe.capability))},
                                    {"previous", std::string(vl::vaultfmt::manifest::to_string(answer.previous))},
                                    {"previously_changed", answer.previously_changed},
                                    {"conditional_put", answer.probe.conditional_put},
@@ -96,6 +102,8 @@ nlohmann::json toJson(const ProbeAnswer& a) {
     return {{"vault_id", a.vault_id},
             {"vault_name", a.vault_name},
             {"layout", a.layout},
+            {"remote_id", a.remote_id},
+            {"remote", a.remote},
             {"previous", std::string(vl::vaultfmt::manifest::to_string(a.previous))},
             {"previously_changed", a.previously_changed},
             {"manifest_publishable", a.manifest_publishable},

@@ -1,8 +1,8 @@
 # One vault, several buckets (AWS S3 and Backblaze B2), tiers beside it, and keep on disk
 
-Status: slices 1a (section 2, migration 203), 1b (sections 2 "Engine" and 3 "Sync pass and jobs") and 2a (the engine,
-sync and refusals of a vault with several buckets, migration 204) are implemented; everything else is design. Until 2b
-adds the commands no vault can get a second bucket. Section 1 describes v1.40.0
+Status: slices 1a (section 2, migration 203), 1b (sections 2 "Engine" and 3 "Sync pass and jobs"), 2a (the engine,
+sync and refusals of a vault with several buckets, migration 204) and 2b (the commands) are implemented: a vault can
+get further buckets from the CLI and over the WebSocket API. Everything else is design. Section 1 describes v1.40.0
 (688cca76, 2026-12-22) before slice 1a, with that commit's line numbers. Claims not verified by running are marked
 **(unchecked)**. The rules for equal remotes are in `design/storage/remotes.md`.
 Words: a **remote** is one bucket of a vault (key, bucket, tier, all state about that bucket). The CLI already says
@@ -182,8 +182,11 @@ of what a second remote still needs:
   bucket events, scoped passes, attach and detach, layout migration, managed storage, several writers, read grants.
 - Left to a later slice: key rotation (4; a pass skips it and says so once), retention with bucket deletion and
   deleting a vault with its buckets (3).
-- Can't name a remote yet (2b): changing a vault's key or bucket, the storage probe, access and tier commands,
-  `vault sync` reconcile, inventory, info and dry run, the cost estimate.
+- Changing the key or bucket of one of several: not planned as a change (3 removes one, `remote add` adds one).
+
+What acts on one bucket names it through `vault::remotes::resolve`, the one place that decides which is meant: a name,
+an id, or a bucket. Without one the only remote is taken, and several are refused with `remote_required` and their
+names; nothing falls back to the first.
 
 The other way around, `vault::remotes::requireAddable` refuses a second remote to a vault that uses one of them.
 
@@ -284,7 +287,36 @@ sample read-back (`:953`), full listing (`:996`), manifest load-back (`:1077`).
    filling too. A file larger than a pass may download is fetched or read back alone in its pass, or the fill would never
    end; its bytes were in the estimate. Afterwards the limit holds for every file.
 
-Abort deletes only the objects this job uploaded, as attach's abort does today.
+Without `--yes` (ws: `start`) step 1 is all that happens: the new bucket is listed, and nothing is written in it or in
+the database. The capability probe writes, so it runs after the confirmation, and the step-up is asked for then. Prices
+are list prices without any free tier, and monthly storage is not in them.
+
+Undoing an add comes with `remote remove` (slice 3), which leaves the bucket as it is. Until then a bucket added by
+mistake can be paused.
+
+### Settings and pausing: `vh vault remote set`
+
+The same permissions as a detach, without a step-up: nothing here sends data anywhere new. The read rank is 0 to 1000 or
+"auto" (by price). A tier holds for what is uploaded from then on; `vh fs tier apply` rewrites the rest.
+
+A **paused** remote gets no request at all, not even a HEAD. The access gate enforces it
+(`remote_access::setPaused`; every metered request passes the gate), so it holds for whatever asks the bucket. What was
+set as its access stays as it was. The rule for everything else is that nothing is lost and nothing is hidden:
+
+- Its uploads and deletes wait. A pass that is running stops sending and ends as stalled, "the remote was paused", and
+  its manifest is not published. A large file on its way stops at its next part and is sent again from the start later;
+  the one request that still goes out takes back the parts already sent, which the provider would bill. The other
+  remotes' passes go on; pausing does not swap the engine under them.
+- A trashed file stays in the trash until the paused bucket has deleted it too. What asks every bucket at once (emptying
+  the trash by hand) is refused with that reason.
+- Files are read from the other buckets. One that only the paused bucket has in readable form is "temporarily
+  unavailable", never "archived" (the rule in section 4).
+- It counts as not holding a file (section 5).
+- `vh status` names it with the restricted remotes, and the server is `degraded` for as long as it is paused: a second
+  copy that no longer follows is something an operator must see.
+- Resuming brings it back to `filling` or `active`, whichever it was, and starts its pass.
+
+The only remote of a vault may be paused too. A pass that ends after its remote was paused never makes it active.
 
 ### Removing a remote: `vh vault remote remove`
 
@@ -324,7 +356,10 @@ upload on the other.
 | Area | With several remotes |
 | --- | --- |
 | S3 gateway on the vault | Works. Writes land locally; reads use the read order |
-| Read-only or no-access gate | Per remote. With two remotes the command must name one or say `--all` |
+| Read-only or no-access gate | Per remote. With two remotes the command must name one or say `--all`; the status shows each |
+| `vault sync` | Every remote's pass, or that of `--remote`. `info` and `dry-run` show every remote (`dry-run --remote` one), `reconcile` and `inventory` need a name |
+| Storage probe, cost estimate over ws | One remote, which must be named |
+| Deleting the vault | Leaves every bucket, and the plan names them all |
 | Linked servers | The core runs all remotes; the linked server never touches a bucket. No change |
 | Opaque copies on another server | Already refused for `cache` vaults (`mirror/opaque/Offer.cpp:159`) |
 | Bucket protection | Per bucket already |
@@ -372,7 +407,7 @@ If B2 should have the file but is down, column two becomes "temporarily unavaila
 Further rules:
 
 - `vh fs restore` acts on the remote that holds the archived copy. If a readable copy exists, it says so and asks for no
-  restore unless `--remote` is given.
+  restore unless `--remote` is given. If files at the path are archived in different buckets, it asks for a name.
 - A restored copy is readable only until its restore expires. It serves reads, and never counts as the readable copy
   that allows freeing disk.
 - `vh fs tier apply` rewrites on one remote, keeps its 1,000-object limit (`ops/FsTier.hpp`) and shows the cost first.
@@ -455,22 +490,26 @@ documented as "see `remotes`". New fields are optional.
 | --- | --- |
 | `Vault` | `remotes[]`: id, name, api_key_id, provider, bucket, storage_tier, publish, state, read_rank, access, last pass, pending files and bytes, last error. `local_limit_bytes`, `local_bytes` |
 | File entry | `on_disk`, `kept`, `remotes[]` with id, state (`current`, `behind`, `pending`, `missing`), `verified`, `archive` |
-| ws commands | `vault.remote.add`, `.remove`, `.list`, `.set`; `fs.keep.set`, `.clear`, `.show`; `fs.free` |
-| Optional `remote_id` | `storage.vault.sync`, `vault.remote.status`, `.access`, `.abort`; tier and restore commands |
+| ws commands | `vault.remote.add`, `.list`, `.set` (2b), `.remove` (3); `fs.keep.set`, `.clear`, `.show`; `fs.free` |
+| Optional `remote_id` | `storage.vault.sync`, `vault.remote.status`, `vault.storage.probe`, `pricing.budget.preflight`. The access gate, tiers and restores have no ws command |
 | New codes | `remote_required`, `remote_not_found`, `several_remotes_unsupported`, `only_copy`, `not_releasable` (with reasons) |
 | Step-up | `vault.remote.add` and `.remove` as `attach` and `detach` have today (`ws/stepup.cpp:29-31`) |
 
 ```
-vh vault remote add <vault> --api-key b2-main --bucket family-b2 --name b2
+vh vault remote add <vault> --api-key b2-main --bucket family-b2 [--name b2] [--storage-tier <tier>] [--yes]
 vh vault remote list <vault>
-vh vault remote set <vault> b2 --read-rank 1 | --pause | --resume | --tier <tier>
+vh vault remote set <vault> b2 --read-rank 1|auto | --pause | --resume | --tier <tier>
+vh vault remote access <vault> --set <mode> [--remote b2 | --all]
 vh vault remote remove <vault> b2 [--fetch-first] --confirm <vault>
 vh vault sync <vault> [--remote b2]
 vh fs tier set <vault> <path> <tier> [--remote aws]
+vh fs restore <vault> <path> [--remote aws]
 ```
 
-`--remote` takes a name, id or bucket and is never needed with one remote. An old client that changes the bucket of a
-vault with two remotes gets `remote_required`, not a guess.
+`--remote` takes a name, id or bucket, in that order, and is never needed with one remote. A name of digits only is
+refused, since it would read as an id. Over ws a remote is named by id alone. An old client that changes the bucket of a
+vault with two remotes gets `remote_required`, not a guess; one that sends the first bucket's values unchanged is not
+refused.
 
 ## 7. Slices
 
@@ -481,12 +520,12 @@ File counts are estimates from section 1, tests not included.
 | 1a (done) | Migration 203 and queries take a remote. One remote enforced | No visible change | ~45 |
 | 1b (done) | `storage::Remote`; accessors removed; pass per remote; exclusive vault lease | No visible change | ~60 |
 | 2a (done) | Migration 204; fill and relay; read order; the rule in section 4; trash, envelopes, budgets and tiers per remote; upload proof; every v1 refusal | No visible change | ~70 |
-| **2b** | **`remote add`, `list`, `set`; access and tier commands that name a remote** | **A working AWS + B2 vault from the CLI** | |
+| 2b (done) | `remote add`, `list`, `set`; every command about one bucket names it; pausing | A working AWS + B2 vault from the CLI | ~60 |
 | 3 | `remote remove`; recovery drill from each bucket; deleting a vault with named buckets | Can be undone | ~20 |
 | 4 | Rotation through disk and across remotes | Until then, rotation is refused with two remotes | ~12 |
 | 5 | Pins, freeing, limit, use record, previews respect freed files | The archive can exceed the disk | ~30 |
 | 6 | Console panes, then Desktop | Usable without the CLI | ~25 and ~15 |
-| 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions, transparent vaults | | each separate |
+| 7 | As needed: rejoin a bucket, folders that skip a bucket, events, provider versions (and B2's rule for hidden files, set by hand until then), transparent vaults | | each separate |
 
 **The smallest first slice that gives a working AWS + B2 vault is 1a + 1b + 2.** 1a, 1b and 2a ship on their own, so a
 regression there has one cause. There is no honest shortcut: a second bucket sharing today's index rows would overwrite

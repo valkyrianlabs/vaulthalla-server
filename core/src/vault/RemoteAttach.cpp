@@ -1119,9 +1119,29 @@ std::optional<storage::s3::ProbeResult> storedProbeOf(const Row& row) {
     }
 }
 
+[[noreturn]] void refuseOwnCopy() {
+    throw Refusal("bucket_holds_this_vault",
+                  "the bucket holds this vault's own earlier copy (its manifest opens with this vault's keys), "
+                  "which is never written over: restore the vault from it (`vh vault recover`), or empty "
+                  "the bucket first (for managed storage: the account holder deletes it in the portal, and the "
+                  "next switch on gets a new one)");
+}
+
 void requireUnprotected(const model::APIKey& key, const std::string& bucket) {
     if (storage::upstream::guard::isProtected(storage::upstream::identityFor(key, bucket)))
         throw Refusal("bucket_protected", "bucket '" + bucket + "' has a protection lock; unprotect it to attach it");
+}
+
+std::vector<storage::s3::ObjectVersionInfo> listCompletely(const storage::s3::Controller& controller, const bool versioned,
+                                                           uint64_t& pages) {
+    try {
+        return bucket_proof::listAll(controller, versioned, pages);
+    } catch (const storage::upstream::BucketProtected& e) {
+        throw Refusal("bucket_protected", e.what());
+    } catch (const std::exception& e) {
+        throw Refusal("bucket_listing_failed",
+                      std::string("the bucket could not be listed completely, so it can't be shown to be empty: ") + e.what());
+    }
 }
 
 Ctx makeCtx(const Row& row, const RunDeps& deps) {
@@ -1512,45 +1532,50 @@ BucketCheck requireBucketUsable(const uint32_t vaultId, const uint32_t apiKeyId,
                                                    "attach) with this API key", bucket, *holder));
 
     BucketCheck out;
-    out.versioned = !d::isR2(storage::s3::provider::resolve(key->provider));
-    std::vector<storage::s3::ObjectVersionInfo> listed;
-    try {
-        listed = vh::vault::bucket_proof::listAll(controller, out.versioned, out.list_pages);
-    } catch (const storage::upstream::BucketProtected& e) {
-        throw Refusal("bucket_protected", e.what());
-    } catch (const std::exception& e) {
-        throw Refusal("bucket_listing_failed",
-                      std::string("the bucket could not be listed completely, so it can't be shown to be empty: ") + e.what());
-    }
+    out.versioned = listsVersions(*key);
+    const auto listed = d::listCompletely(controller, out.versioned, out.list_pages);
     try {
         (void)d::reconcile(vaultId, listed, out.versioned);
     } catch (const Refusal& e) {
         // The vault's own earlier bucket (switched off, then on again): recognised, never attached over. Rejoining it
         // means reconciling what only the bucket holds, which is a restore; nothing in it is deleted to make room.
-        if (e.code() == "bucket_not_empty" && holdsThisVault(vaultId, controller))
-            throw Refusal("bucket_holds_this_vault",
-                          "the bucket holds this vault's own earlier copy (its manifest opens with this vault's keys), "
-                          "which an attach never writes over: restore the vault from it (`vh vault recover`), or empty "
-                          "the bucket first (for managed storage: the account holder deletes it in the portal, and the "
-                          "next switch on gets a new one)");
+        if (e.code() == "bucket_not_empty" && holdsThisVault(vaultId, controller)) d::refuseOwnCopy();
         throw;
     }
+    out.probe = storedProbe && storedProbe->capability != vl::vaultfmt::manifest::WriteCapability::Unknown
+                    ? *storedProbe
+                    : requireCapable(controller);
+    return out;
+}
 
-    if (storedProbe && storedProbe->capability != vl::vaultfmt::manifest::WriteCapability::Unknown) {
-        out.probe = *storedProbe;
-    } else {
-        try {
-            out.probe = storage::s3::probeBucket(controller);
-        } catch (const storage::s3::ProbeFailed& e) {
-            throw Refusal("bucket_probe_failed", std::string("the bucket's write capability could not be probed: ") + e.what());
-        }
+bool listsVersions(const model::APIKey& key) {
+    return !remote_detail::isR2(storage::s3::provider::resolve(key.provider));
+}
+
+void requireBucketEmpty(const uint32_t vaultId, const model::APIKey& key, const storage::s3::Controller& controller) {
+    namespace d = remote_detail;
+    uint64_t pages = 0;
+    const auto listed = d::listCompletely(controller, listsVersions(key), pages);
+    const auto held = std::ranges::count_if(listed, [](const auto& v) { return !d::isProbeKey(v.key); });
+    if (held == 0) return;
+    if (holdsThisVault(vaultId, controller)) d::refuseOwnCopy();
+    throw Refusal("bucket_not_empty", fmt::format("the bucket is not empty ({} object version(s) and delete marker(s)); "
+                                                  "a vault only gets an empty bucket", held));
+}
+
+storage::s3::ProbeResult requireCapable(const storage::s3::Controller& controller) {
+    using enum vl::vaultfmt::manifest::WriteCapability;
+    storage::s3::ProbeResult probe;
+    try {
+        probe = storage::s3::probeBucket(controller);
+    } catch (const storage::s3::ProbeFailed& e) {
+        throw Refusal("bucket_probe_failed", std::string("the bucket's write capability could not be probed: ") + e.what());
     }
-    if (out.probe.capability != vl::vaultfmt::manifest::WriteCapability::Conditional &&
-        out.probe.capability != vl::vaultfmt::manifest::WriteCapability::VersionLog)
+    if (probe.capability != Conditional && probe.capability != VersionLog)
         throw Refusal("bucket_capability_insufficient",
                       "the bucket neither honours conditional writes nor keeps object versions (or not If-Match on "
-                      "GET), so the vault's encrypted manifest can't be published on it: " + out.probe.reason);
-    return out;
+                      "GET), so the vault's encrypted manifest can't be published on it: " + probe.reason);
+    return probe;
 }
 
 // ---- progress -----------------------------------------------------------------------------------------------------------
@@ -1737,8 +1762,7 @@ RunDeps runtimeRunDeps() {
     deps.swapEngine = [](const uint32_t vaultId) {
         const auto& manager = runtime::Deps::get().storageManager;
         if (!manager) throw std::runtime_error("the storage manager is not available");
-        manager->reloadEngine(vaultId);
-        if (const auto& controller = runtime::Deps::get().syncController) controller->refreshEngines();
+        manager->swapEngine(vaultId);
     };
     deps.firstPass = [](const uint32_t vaultId, const std::time_t cutoverAt) -> std::optional<nlohmann::json> {
         using Event = sync::model::Event;

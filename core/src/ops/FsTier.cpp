@@ -35,6 +35,7 @@
 #include "sync/tasks/Baseline.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/Vault.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -82,7 +83,8 @@ struct Target {
 };
 
 // The cloud vault's engine and the entry at the path, for an actor who can see it.
-Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
+Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path,
+              const vh::vault::remotes::Selector& which) {
     requireActor(actor);
     const auto& deps = vh::runtime::Deps::get();
     const auto any = deps.storageManager ? deps.storageManager->getEngine(vaultId) : nullptr;
@@ -96,9 +98,10 @@ Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     if (!entry) throw NotFound("no such entry: " + path.string());
     if (entry->isSymlink()) throw Invalid("a link has no storage tier: " + path.string());
     auto engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(any);
-    if (!engine || engine->remotes().empty() || !engine->onlyRemote().providerProfile())
+    const auto* remote = engine && !engine->remotes().empty() ? &vh::vault::remotes::resolveForTiers(*engine, which)
+                                                              : nullptr;
+    if (!remote || !remote->providerProfile())
         throw Invalid("this vault has no S3 bucket on this server: storage tiers apply to S3 vaults only");
-    const auto* remote = &engine->onlyRemote();
     return {.engine = std::move(engine), .remote = remote, .entry = std::move(entry)};
 }
 
@@ -109,8 +112,12 @@ void requireEdit(const Actor& actor, const uint32_t vaultId) {
         throw Denied("you do not have permission to edit this vault");
 }
 
+std::optional<std::string> nameIfSeveral(const Target& t) {
+    return t.engine->remotes().size() > 1 ? std::make_optional(t.remote->row().name) : std::nullopt;
+}
+
 View viewOf(const Actor& actor, const Target& t, const std::filesystem::path& path) {
-    View view{.path = path, .folder = t.entry->isDirectory()};
+    View view{.path = path, .folder = t.entry->isDirectory(), .remote = nameIfSeveral(t)};
     try {
         const auto found = t.remote->contentTierAt(path);
         view.tier = found.tier;
@@ -243,13 +250,15 @@ RestoreGroup ApplyReport::toRewrite() const {
     return all;
 }
 
-View show(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
-    return fs_tier_detail::viewOf(actor, fs_tier_detail::target(actor, vaultId, path), path);
+View show(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path,
+          const vault::remotes::Selector& remote) {
+    return fs_tier_detail::viewOf(actor, fs_tier_detail::target(actor, vaultId, path, remote), path);
 }
 
-View set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const std::string& tier) {
+View set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const std::string& tier,
+         const vault::remotes::Selector& remote) {
     namespace d = fs_tier_detail;
-    const auto t = d::target(actor, vaultId, path);
+    const auto t = d::target(actor, vaultId, path, remote);
     d::requireEdit(actor, vaultId);
     if (!t.entry->isDirectory()) throw Invalid("a storage tier is set on a directory, not on a file: " + path.string());
     const auto resolution = t.remote->providerProfile()->normalizeStorageTier(tier);
@@ -262,9 +271,10 @@ View set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path
     return d::viewOf(actor, t, path);
 }
 
-View clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
+View clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path,
+           const vault::remotes::Selector& remote) {
     namespace d = fs_tier_detail;
-    const auto t = d::target(actor, vaultId, path);
+    const auto t = d::target(actor, vaultId, path, remote);
     d::requireEdit(actor, vaultId);
     if (!t.entry->isDirectory()) throw Invalid("a storage tier is set on a directory, not on a file: " + path.string());
     if (const auto before = d::settingOf(t)) {
@@ -274,9 +284,10 @@ View clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::pa
     return d::viewOf(actor, t, path);
 }
 
-ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool send) {
+ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool send,
+                  const vault::remotes::Selector& which) {
     namespace d = fs_tier_detail;
-    const auto t = d::target(actor, vaultId, path);
+    const auto t = d::target(actor, vaultId, path, which);
     d::requireEdit(actor, vaultId);
     if (send && !vh::rbac::resolver::Vault::has<d::SyncPerm>(
                     {.user = actor, .permission = d::SyncPerm::Trigger, .vault_id = vaultId}))
@@ -289,7 +300,9 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
     std::optional<d::Pass> pass;
     if (send) {
         if (!remote.controller() || !remote.allowsWrites())
-            throw Conflict("the vault's remote storage can't be written now");
+            throw Conflict(remote.state() == vault::model::RemoteState::Paused
+                               ? "remote " + remote.row().name + " is paused: it gets no request until it is resumed"
+                               : std::string("the vault's remote storage can't be written now"));
         pass.emplace(vaultId);   // before the index is read: no pass changes it below
     }
 
@@ -307,6 +320,8 @@ ApplyReport apply(const Actor& actor, const uint32_t vaultId, const std::filesys
 
     ApplyReport report;
     report.keeps_versions = remote.keepsVersions();
+    report.tiers = tiers;
+    report.remote = d::nameIfSeveral(t);
     std::vector<d::Candidate> candidates;
     for (const auto& file : files) {
         if (!file) continue;

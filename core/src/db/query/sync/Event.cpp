@@ -183,6 +183,21 @@ std::optional<std::string> Event::lastFailure(const ::vh::vault::model::RemoteRe
     });
 }
 
+std::optional<Event::LastPass> Event::lastPass(const ::vh::vault::model::RemoteRef remote) {
+    return Transactions::exec("SyncQueries::lastPass", [&](pqxx::work& txn) -> std::optional<LastPass> {
+        const auto res = txn.exec("SELECT status, EXTRACT(EPOCH FROM timestamp_begin)::bigint, "
+                                  "       EXTRACT(EPOCH FROM timestamp_end)::bigint, "
+                                  "       COALESCE(NULLIF(error_message, ''), NULLIF(stall_reason, '')) FROM sync_event "
+                                  "WHERE vault_id = $1 AND remote_id = $2 AND timestamp_begin IS NOT NULL "
+                                  "ORDER BY timestamp_begin DESC, id DESC LIMIT 1",
+                                  pqxx::params{remote.vault_id, remote.id});
+        if (res.empty()) return std::nullopt;
+        return LastPass{.status = res[0][0].as<std::string>(), .started_at = res[0][1].as<std::time_t>(),
+                        .finished_at = res[0][2].as<std::optional<std::time_t>>(),
+                        .error = res[0][3].as<std::optional<std::string>>()};
+    });
+}
+
 void Event::heartbeat(const EventPtr& event) {
     requireRecordedEvent(event);
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {

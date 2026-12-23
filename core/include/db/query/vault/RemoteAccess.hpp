@@ -26,6 +26,9 @@ public:
     struct Restricted {
         State state;
         std::string vault_name;
+        std::string remote_name;
+        bool several{};   // the vault has other remotes
+        bool paused{};    // the remote's state, whatever the access; `state` has no reason or author then
     };
     [[nodiscard]] static std::vector<Restricted> restricted();
 };

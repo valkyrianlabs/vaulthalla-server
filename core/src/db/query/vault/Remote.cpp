@@ -83,6 +83,16 @@ RemoteRef Remote::insert(pqxx::work& txn, const uint32_t vaultId, const ::vh::va
     return {.vault_id = vaultId, .id = res.one_field_ref().as<uint32_t>()};
 }
 
+std::optional<RemoteRef> Remote::add(const uint32_t vaultId, const ::vh::vault::model::VaultRemote& remote,
+                                     const std::size_t most) {
+    return Transactions::exec("Remote::add", [&](pqxx::work& txn) -> std::optional<RemoteRef> {
+        txn.exec("SELECT 1 FROM vault WHERE id = $1 FOR UPDATE", pqxx::params{vaultId});
+        const auto held = list(txn, vaultId).size();
+        if (held == 0 || held >= most) return std::nullopt;
+        return insert(txn, vaultId, remote);
+    });
+}
+
 void Remote::update(pqxx::work& txn, const RemoteRef remote, const uint32_t apiKeyId, const std::string& bucket,
                     const std::optional<std::string>& storageTierId) {
     const auto res = txn.exec(pqxx::prepped{"update_vault_remote"},
@@ -122,6 +132,13 @@ void Remote::setState(const RemoteRef remote, const ::vh::vault::model::RemoteSt
                  "active_at = CASE WHEN $2 = 'active' THEN COALESCE(active_at, CURRENT_TIMESTAMP) ELSE active_at END "
                  "WHERE id = $1",
                  pqxx::params{remote.id, std::string(::vh::vault::model::to_string(state))});
+    });
+}
+
+bool Remote::finishFilling(const RemoteRef remote) {
+    return Transactions::exec("Remote::finishFilling", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE vault_remote SET state = 'active', active_at = COALESCE(active_at, CURRENT_TIMESTAMP) "
+                        "WHERE id = $1 AND state = 'filling'", pqxx::params{remote.id}).affected_rows() > 0;
     });
 }
 

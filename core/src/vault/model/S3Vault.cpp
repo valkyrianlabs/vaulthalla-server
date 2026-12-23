@@ -98,6 +98,12 @@ const VaultRemote& S3Vault::firstRemote() const noexcept {
     return remotes.empty() ? none : remotes.front();
 }
 
+std::string S3Vault::bucketNames() const {
+    std::string out;
+    for (const auto& remote : remotes) out += (out.empty() ? "" : ", ") + remote.bucket;
+    return out;
+}
+
 const VaultRemote& S3Vault::onlyRemote() const {
     if (remotes.size() == 1) return remotes.front();
     vault::remotes::requireAtMostOne(id, remotes.size());
@@ -106,12 +112,26 @@ const VaultRemote& S3Vault::onlyRemote() const {
 
 VaultRemote& S3Vault::onlyRemote() { return const_cast<VaultRemote&>(std::as_const(*this).onlyRemote()); }
 
+void to_json(nlohmann::json& j, const VaultRemote& r) {
+    const auto orNull = [](const auto& v) { return v ? nlohmann::json(*v) : nlohmann::json(nullptr); };
+    j = {{"id", r.id},
+         {"name", r.name},
+         {"api_key_id", r.api_key_id},
+         {"bucket", r.bucket},
+         {"storage_tier", orNull(r.storage_tier_id)},
+         {"state", std::string(to_string(r.state))},
+         {"read_rank", orNull(r.read_rank)},
+         {"added_at", r.added_at},
+         {"active_at", orNull(r.active_at)}};
+}
+
 void to_json(nlohmann::json& j, const S3Vault& v) {
     to_json(j, static_cast<const Vault&>(v));
     const auto& remote = v.firstRemote();
     j["api_key_id"] = remote.api_key_id;
     j["bucket"] = remote.bucket;
     j["storage_tier_id"] = remote.storage_tier_id ? nlohmann::json(*remote.storage_tier_id) : nlohmann::json(nullptr);
+    j["remotes"] = v.remotes;
     j["encrypt_upstream"] = v.encrypt_upstream;
     j["storage_layout"] = to_string(v.storage_layout);
 }

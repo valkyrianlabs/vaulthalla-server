@@ -935,9 +935,6 @@ TEST_F(SyncRemotesDb, WhatWorksWithOneBucketRefusesTheVaultWithOneCodeAndSentenc
     });
     refused("layout migration", [&] { (void)ops::vault_layout::start(superUser, {.vault_id = id}); });
     refused("detach", [&] { (void)ops::vault_remote::detach(superUser, {.vault_id = id, .confirm = name}); });
-    refused("access", [&] {
-        (void)ops::vault_remote::setAccess(superUser, {.vault_id = id, .mode = storage::remote_access::Mode::None, .reason = {}});
-    });
     refused("events", [&] { (void)ops::upstream::enableEvents(superUser, id, {}); });
     refused("read grant", [&] { (void)ops::read_grants::issue(superUser, {.vault_id = id}); });
     refused("provider versioning", [&] { (void)ops::recovery::versioningDisclosure(superUser, id, std::nullopt); });
@@ -945,7 +942,6 @@ TEST_F(SyncRemotesDb, WhatWorksWithOneBucketRefusesTheVaultWithOneCodeAndSentenc
     refused("version listing", [&] { (void)recovery::provider::versions::refresh(t.engine, "", {}); });
     refused("provider restore", [&] { (void)recovery::provider::planOne(t.engine, 1, std::nullopt); });
     refused("point in time", [&] { (void)recovery::provider::planAt(t.engine, "/", 1, std::nullopt, false); });
-    refused("new bucket", [&] { (void)ops::vaults::update(superUser, {.id = id, .bucket = "another-bucket"}); });
     refused("delete with bucket", [&] {
         (void)ops::vaults::remove(superUser, {.id = id, .delete_upstream = true});
     });

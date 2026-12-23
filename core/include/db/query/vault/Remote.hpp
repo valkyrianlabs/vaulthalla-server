@@ -5,6 +5,7 @@
 
 #include <pqxx/transaction>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -36,6 +37,9 @@ public:
     // short one ("b2"; "b2-2" when the vault has a b2). A bucket another remote is bound to with the same key fails the
     // unique constraint; whoever adds one refuses it first, also through another key (vault::remotes::requireAddable).
     static RemoteRef insert(pqxx::work& txn, uint32_t vaultId, const ::vh::vault::model::VaultRemote& remote);
+    // insert, for a vault that has remotes. nullopt: it has `most` of them already, or none any more.
+    [[nodiscard]] static std::optional<RemoteRef> add(uint32_t vaultId, const ::vh::vault::model::VaultRemote& remote,
+                                                      std::size_t most);
     // A key, bucket or tier change of an existing remote. It keeps its row and everything recorded for it, except the
     // capability probe when the key or bucket changed: that was another bucket's.
     static void update(pqxx::work& txn, RemoteRef remote, uint32_t apiKeyId, const std::string& bucket,
@@ -49,6 +53,8 @@ public:
 
     // Active also records when it became so, the first time.
     static void setState(RemoteRef remote, ::vh::vault::model::RemoteState state);
+    // From filling to active. False: it isn't filling (any more), and nothing changed.
+    [[nodiscard]] static bool finishFilling(RemoteRef remote);
     static void setReadRank(RemoteRef remote, std::optional<int> rank);
 
     // Removes a remote with everything that describes its bucket: index, manifest state, baselines, access, directory

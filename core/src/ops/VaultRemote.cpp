@@ -4,9 +4,12 @@
 #include "audit/Trail.hpp"
 #include "mirror/access/Access.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "db/Transactions.hpp"
 #include "db/query/cloud/Storage.hpp"
+#include "db/query/sync/Policy.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "db/query/vault/APIKey.hpp"
+#include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -18,12 +21,16 @@
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "storage/Remote.hpp"
 #include "storage/s3/Controller.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "storage/upstream/Names.hpp"
+#include "sync/Controller.hpp"
+#include "sync/model/Policy.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -31,6 +38,7 @@
 #include <nlohmann/json.hpp>
 #include <pqxx/except>
 
+#include <algorithm>
 #include <set>
 
 namespace vh::ops::vault_remote {
@@ -94,15 +102,19 @@ std::string summaryOf(const bool s3Vault, const std::optional<ra::Row>& row, con
     return s3Vault ? "attached" : "none";
 }
 
-Status statusOf(const vault::model::Vault& v) {
+Status statusOf(const vault::model::Vault& v, const vault::remotes::Selector& which = {}) {
     const bool s3 = v.type == vault::model::VaultType::S3;
     Status s{.vault_id = v.id, .vault_name = v.name, .type = s3 ? "s3" : "local", .remote = {}, .attach = Q::get(v.id),
              .detach = DQ::get(v.id), .progress = std::nullopt, .items = {}, .detach_items = {},
-             .access = std::nullopt};
+             .access = std::nullopt, .remotes = {}};
     s.remote = summaryOf(s3, s.attach, s.detach);
-    // With several remotes this shows the first; each has its own.
-    if (const auto remotes = s3 ? db::query::vault::Remote::list(v.id) : std::vector<vault::model::RemoteRef>{}; !remotes.empty())
-        s.access = storage::remote_access::state(remotes.front());
+    if (const auto* vault = dynamic_cast<const vault::model::S3Vault*>(&v)) {
+        const auto* only = std::holds_alternative<std::monostate>(which) ? nullptr : &vault::remotes::resolve(*vault, which);
+        for (const auto& r : vault->remotes)
+            if (!only || only->id == r.id)
+                s.remotes.push_back({.remote = r, .access = storage::remote_access::state(vault->refOf(r))});
+        if (!s.remotes.empty()) s.access = s.remotes.front().access;
+    }
     if (s.detach) {
         const auto detachItems = DQ::items(v.id);
         for (const auto& it : detachItems) {
@@ -144,9 +156,20 @@ nlohmann::json opt(const std::optional<T>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
 
+nlohmann::json accessJson(const storage::remote_access::State& access) {
+    return {{"mode", std::string(storage::remote_access::to_string(access.mode))},
+            {"reason", opt(access.reason)},
+            {"set_by", opt(access.set_by)},
+            {"set_at", optTime(access.set_at)}};
+}
+
+nlohmann::json partJson(const vault::remotes::FillEstimate::Part& part) {
+    return {{"files", part.files}, {"bytes", part.bytes}, {"estimated_cost", opt(part.cost)}};
+}
+
 // An engine refusal as the ops error a client acts on: its own code where the caller can do something about it.
-[[noreturn]] void rethrow(const ra::Refusal& e, const std::string& vaultName) {
-    const auto text = fmt::format("vault '{}' can't attach a remote now: {}", vaultName, e.what());
+[[noreturn]] void rethrow(const ra::Refusal& e, const std::string& vaultName, const std::string_view what = "attach a remote") {
+    const auto text = fmt::format("vault '{}' can't {} now: {}", vaultName, what, e.what());
     const auto& code = e.code();
     if (code == "bucket_protected") throw Denied(e.what());
     if (code == "api_key_missing") throw NotFound(e.what());
@@ -161,16 +184,18 @@ std::string remoteSummary(const unsigned int vaultId, const bool s3Vault) {
     return d::summaryOf(s3Vault, d::Q::get(vaultId), d::DQ::get(vaultId));
 }
 
-std::vector<Status> status(const Actor& actor, const std::optional<unsigned int> vaultId) {
+std::vector<Status> status(const Actor& actor, const std::optional<unsigned int> vaultId,
+                           const vault::remotes::Selector& remote) {
     namespace d = vault_remote_detail;
     requireActor(actor);
     std::vector<Status> out;
     if (vaultId) {
         const auto vault = d::liveVault(*vaultId);
         if (!d::canView(actor, vault)) throw Denied("you do not have permission to view vault " + vault->name);
-        out.push_back(d::statusOf(*vault));
+        out.push_back(d::statusOf(*vault, remote));
         return out;
     }
+    if (!std::holds_alternative<std::monostate>(remote)) throw Invalid("a remote is one vault's: name the vault too");
     std::set<unsigned int> withRow;
     for (const auto& [id, state] : d::Q::states()) withRow.insert(id);
     for (const auto& [id, state] : d::DQ::states()) withRow.insert(id);
@@ -233,17 +258,19 @@ nlohmann::json toJson(const Status& s) {
                              {"envelopes_copied", s.detach_items.envelopes_copied}}},
                   {"last_error", d::opt(r.last_error)}};
     }
-    nlohmann::json access = nullptr;
-    if (s.access)
-        access = {{"mode", std::string(storage::remote_access::to_string(s.access->mode))},
-                  {"reason", d::opt(s.access->reason)},
-                  {"set_by", d::opt(s.access->set_by)},
-                  {"set_at", d::optTime(s.access->set_at)}};
+    auto remotes = nlohmann::json::array();
+    for (const auto& r : s.remotes)
+        remotes.push_back({{"id", r.remote.id},
+                           {"name", r.remote.name},
+                           {"bucket", r.remote.bucket},
+                           {"state", std::string(vault::model::to_string(r.remote.state))},
+                           {"access", d::accessJson(r.access)}});
     return {{"vault_id", s.vault_id},
             {"vault_name", s.vault_name},
             {"type", s.type},
             {"remote", s.remote},
-            {"access", access},
+            {"access", s.access ? d::accessJson(*s.access) : nlohmann::json(nullptr)},
+            {"remotes", std::move(remotes)},
             {"attach", attach},
             {"detach", detach},
             {"progress", s.progress ? vault::remote::toJson(*s.progress) : nlohmann::json(nullptr)},
@@ -395,11 +422,17 @@ Status setAccess(const Actor& actor, const AccessRequest& request) {
     d::refuseManaged(*vault);
     if (vault->type != vault::model::VaultType::S3)
         throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote storage whose access to set");
-    vault::remotes::requireSingle(*vault, "setting its storage's access without naming a remote");
     if (request.reason && request.reason->size() > 500) throw Invalid("the reason is longer than 500 characters");
-    (void)storage::remote_access::set(db::query::vault::Remote::only(vault->id), request.mode, request.reason,
-                                      "user:" + actor->name());
-    return d::statusOf(*vault);
+    const auto& s3 = static_cast<const vault::model::S3Vault&>(*vault);
+    const bool named = !std::holds_alternative<std::monostate>(request.remote);
+    if (request.all && named) throw Invalid("name one remote or all of them, not both");
+    if (!request.all && !named && s3.remotes.size() > 1)
+        vault::remotes::refuseUnnamed(s3, "Name one (--remote) or set it for every one (--all)");
+    std::vector<vault::model::RemoteRef> refs;
+    if (!request.all) refs.push_back(s3.refOf(vault::remotes::resolve(s3, request.remote)));
+    else for (const auto& remote : s3.remotes) refs.push_back(s3.refOf(remote));
+    for (const auto& ref : refs) (void)storage::remote_access::set(ref, request.mode, request.reason, "user:" + actor->name());
+    return d::statusOf(*vault, request.remote);
 }
 
 Status abort(const Actor& actor, const AbortRequest& request) {
@@ -445,6 +478,265 @@ Status abort(const Actor& actor, const AbortRequest& request) {
                                   "objects it recorded are deleted from the bucket, the vault was never changed",
                                   actor->name(), vault->id, ra::to_string(row->state)));
     return d::statusOf(*vault);
+}
+
+// ---- several buckets ----------------------------------------------------------------------------------------------------
+
+namespace vault_remote_detail {
+
+using RemoteQ = db::query::vault::Remote;
+
+RemoteInfo infoOf(const vault::model::S3Vault& vault, const vault::model::VaultRemote& remote,
+                  const storage::CloudEngine* engine) {
+    const auto ref = vault.refOf(remote);
+    RemoteInfo out{.remote = remote, .provider = {}, .publish = {}, .access = storage::remote_access::state(ref),
+                   .last_pass = db::query::sync::Event::lastPass(ref), .fill = {}};
+    if (const auto key = db::query::vault::APIKey::getAPIKey(remote.api_key_id))
+        out.provider = vault::model::to_string(key->provider);
+    using vl::vaultfmt::manifest::WriteCapability;
+    if (const auto stored = db::query::vault::BucketCapability::get(ref); stored.capability != WriteCapability::Unknown)
+        out.publish = vl::vaultfmt::manifest::to_string(stored.capability);
+    if (!engine || engine->remotes().size() < 2) return out;
+    for (const auto& live : engine->remotes())
+        if (live->ref() == ref) {
+            out.remote.state = live->state();
+            out.fill = vault::remotes::fillStatus(*engine, *live);
+        }
+    return out;
+}
+
+std::shared_ptr<storage::CloudEngine> engineOf(const unsigned int vaultId) {
+    const auto& manager = runtime::Deps::get().storageManager;
+    return manager ? std::dynamic_pointer_cast<storage::CloudEngine>(manager->getEngine(vaultId)) : nullptr;
+}
+
+// Lower-case letters, digits, '-' and '_' (vault_remote's CHECK), and never a number: a remote is named by its id too.
+void requireRemoteName(const std::string& name) {
+    const auto plain = [](const char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+    if (name.empty() || name.size() > 32 || !plain(name.front()) ||
+        !std::ranges::all_of(name, [&](const char c) { return plain(c) || c == '-' || c == '_'; }) ||
+        std::ranges::all_of(name, [](const char c) { return c >= '0' && c <= '9'; }))
+        throw Invalid("a remote's name is 1 to 32 lower-case letters, digits, '-' or '_', starts with a letter or digit "
+                      "and is no number: '" + name + "'");
+}
+
+}
+
+nlohmann::json toJson(const RemoteInfo& info) {
+    namespace d = vault_remote_detail;
+    nlohmann::json pass = nullptr, fill = nullptr;
+    if (const auto& p = info.last_pass)
+        pass = {{"status", p->status}, {"started_at", p->started_at}, {"finished_at", d::optTime(p->finished_at)},
+                {"error", d::opt(p->error)}};
+    if (const auto& f = info.fill)
+        fill = {{"files", f->files}, {"bytes", f->bytes}, {"pending_files", f->pending_files},
+                {"pending_bytes", f->pending_bytes}, {"waiting_for_restore", f->waiting_for_restore},
+                {"waiting_bytes", f->waiting_bytes}, {"source_unavailable", f->source_unavailable},
+                {"missing", f->missing}};
+    nlohmann::json out = info.remote;
+    out.update({{"provider", info.provider},
+                {"publish", d::opt(info.publish)},
+                {"access", d::accessJson(info.access)},
+                {"last_pass", std::move(pass)},
+                {"fill", std::move(fill)},
+                {"last_error", d::opt(info.fill ? info.fill->last_error : std::nullopt)}});
+    return out;
+}
+
+std::vector<RemoteInfo> remotesOf(const vault::model::S3Vault& vault) {
+    const auto engine = vault_remote_detail::engineOf(vault.id);
+    std::vector<RemoteInfo> out;
+    for (const auto& remote : vault.remotes) out.push_back(vault_remote_detail::infoOf(vault, remote, engine.get()));
+    return out;
+}
+
+RemoteList list(const Actor& actor, const unsigned int vaultId) {
+    namespace d = vault_remote_detail;
+    requireActor(actor);
+    const auto vault = d::liveVault(vaultId);
+    if (!d::canView(actor, vault)) throw Denied("you do not have permission to view vault " + vault->name);
+    RemoteList out{.vault_id = vault->id, .vault_name = vault->name, .remotes = {}};
+    if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault)) out.remotes = remotesOf(*s3);
+    return out;
+}
+
+nlohmann::json toJson(const RemoteList& list) {
+    auto remotes = nlohmann::json::array();
+    for (const auto& r : list.remotes) remotes.push_back(toJson(r));
+    return {{"vault_id", list.vault_id}, {"vault_name", list.vault_name}, {"remotes", std::move(remotes)}};
+}
+
+AddResult add(const Actor& actor, const AddRequest& request) {
+    namespace d = vault_remote_detail;
+    namespace ra = vault::remote;
+    requireActor(actor);
+    const auto vault = d::liveVault(request.vault_id);
+    if (request.api_key_id == 0) throw Invalid("an API key is required (--api-key)");
+    if (request.bucket.empty()) throw Invalid("a bucket is required (--bucket)");
+    d::requireAttach(actor, vault, request.api_key_id);
+    vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.add");
+    d::refuseManaged(*vault);
+    std::string why;
+    if (!storage::upstream::validBucketName(request.bucket, why))
+        throw Invalid("invalid bucket name '" + request.bucket + "': " + why);
+    const auto key = db::query::vault::APIKey::getAPIKey(request.api_key_id);
+    if (!key) throw NotFound("API key not found: " + std::to_string(request.api_key_id));
+    const auto profile = storage::s3::provider::resolve(key->provider);
+    const auto tier = profile->normalizeStorageTier(request.storage_tier);
+    if (!tier.ok) throw Invalid(tier.error);
+    if (request.name) {
+        d::requireRemoteName(*request.name);
+        if (const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+            s3 && std::ranges::contains(s3->remotes, *request.name, &vault::model::VaultRemote::name))
+            throw Conflict(fmt::format("vault '{}' already has a remote named '{}'", vault->name, *request.name));
+    }
+
+    vault::remotes::requireAddable(vault->id, *key, request.bucket);
+    const auto engine = d::engineOf(vault->id);
+    if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
+    const auto controller = ra::controllerFor(vault->id, request.api_key_id, request.bucket);
+    try {
+        ra::requireBucketEmpty(vault->id, *key, *controller);
+    } catch (const ra::Refusal& e) {
+        d::rethrow(e, vault->name, "add this bucket");
+    }
+
+    const auto policy = db::query::sync::Policy::getSync(vault->id);
+    AddResult out{.vault_id = vault->id, .vault_name = vault->name, .bucket = request.bucket,
+                  .provider = profile->displayName(), .storage_tier = tier.normalized_id,
+                  .estimate = vault::remotes::estimateFill(*engine, {.profile = profile, .key = key, .tier = tier.resolved}),
+                  .sync_enabled = policy && policy->enabled, .added = std::nullopt};
+    if (!request.start) return out;
+
+    storage::s3::ProbeResult probe;
+    try {
+        probe = ra::requireCapable(*controller);
+    } catch (const ra::Refusal& e) {
+        d::rethrow(e, vault->name, "add this bucket");
+    }
+    auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.add:" + std::to_string(vault->id));
+
+    vault::remotes::requireAddable(vault->id, *key, request.bucket);   // the listing and the probe took their time
+    std::optional<vault::model::RemoteRef> ref;
+    try {
+        ref = d::RemoteQ::add(vault->id, {.id = 0, .api_key_id = request.api_key_id, .bucket = request.bucket,
+                                          .storage_tier_id = tier.normalized_id, .name = request.name.value_or(""),
+                                          .state = vault::model::RemoteState::Filling},
+                              vault::remotes::kMaxRemotes);
+    } catch (const pqxx::unique_violation&) {
+        throw Conflict("the bucket or the remote's name was taken meanwhile");
+    }
+    if (!ref) throw Conflict("the vault's remotes changed meanwhile; try again");
+    db::query::vault::BucketCapability::record(*ref, probe);
+    runtime::Deps::get().storageManager->swapEngine(vault->id);
+    if (const auto& sync = runtime::Deps::get().syncController) (void)sync->runNow(*ref);
+
+    const auto now = std::static_pointer_cast<vault::model::S3Vault>(d::liveVault(vault->id));
+    const vault::remotes::Selector added{ref->id};
+    out.added = d::infoOf(*now, vault::remotes::resolve(*now, added), d::engineOf(vault->id).get());
+    vh::audit::record({.action = "vault.remote.add", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = vault->id,
+                       .details = {{"remote_id", static_cast<int64_t>(ref->id)},
+                                   {"api_key_id", static_cast<int64_t>(request.api_key_id)},
+                                   {"publish", out.added->publish.value_or("")}}},
+                      fmt::format("[ops::vault_remote] {} added remote {} (API key {}, manifest publish {}) to vault {}; its "
+                                  "sync passes fill it", actor->name(), ref->id, request.api_key_id,
+                                  out.added->publish.value_or("?"), vault->id));
+    return out;
+}
+
+nlohmann::json toJson(const AddResult& r) {
+    namespace d = vault_remote_detail;
+    const auto& e = r.estimate;
+    auto fetched = nlohmann::json::array();
+    for (const auto& s : e.fetched) {
+        auto from = d::partJson(s.part);
+        from["remote_id"] = s.remote_id;
+        from["remote"] = s.name;
+        from["bucket"] = s.bucket;
+        fetched.push_back(std::move(from));
+    }
+    return {{"vault_id", r.vault_id},
+            {"vault_name", r.vault_name},
+            {"bucket", r.bucket},
+            {"provider", r.provider},
+            {"storage_tier", d::opt(r.storage_tier)},
+            {"started", r.added.has_value()},
+            {"sync_enabled", r.sync_enabled},
+            {"estimate", {{"files", e.files}, {"bytes", e.bytes},
+                          {"disk_files", e.disk.files}, {"disk_bytes", e.disk.bytes},
+                          {"fetched", std::move(fetched)},
+                          {"upload", d::partJson(e.upload)},
+                          {"check_files", e.check.files}, {"check_bytes", e.check.bytes},
+                          {"waiting_for_restore", e.waiting_for_restore.files},
+                          {"waiting_bytes", e.waiting_for_restore.bytes},
+                          {"source_unavailable", e.source_unavailable}, {"missing", e.missing},
+                          {"currency", e.currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(e.currency)},
+                          {"unpriced", d::opt(e.unpriced)}}},
+            {"remote", r.added ? toJson(*r.added) : nlohmann::json(nullptr)}};
+}
+
+RemoteInfo set(const Actor& actor, const SetRequest& request) {
+    namespace d = vault_remote_detail;
+    using vault::model::RemoteState;
+    requireActor(actor);
+    const auto vault = d::liveVault(request.vault_id);
+    d::requireAttach(actor, vault, std::nullopt);
+    vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.set");
+    d::refuseManaged(*vault);
+    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+    if (!s3) throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote");
+    if (!request.read_rank && !request.paused && !request.storage_tier) throw Invalid("no setting to change");
+    const auto& remote = vault::remotes::resolve(*s3, request.remote);
+    const auto ref = s3->refOf(remote);
+    if (remote.state == RemoteState::Removing) throw Conflict("remote " + remote.name + " is being removed");
+
+    // Everything is checked before the first change.
+    if (request.read_rank && *request.read_rank && (**request.read_rank < 0 || **request.read_rank > 1000))
+        throw Invalid("a read rank is 0 to 1000, the lowest read first");
+    storage::s3::provider::TierResolution tier;
+    if (request.storage_tier) {
+        const auto key = db::query::vault::APIKey::getAPIKey(remote.api_key_id);
+        if (!key) throw NotFound("API key not found: " + std::to_string(remote.api_key_id));
+        tier = storage::s3::provider::resolve(key->provider)->normalizeStorageTier(request.storage_tier);
+        if (!tier.ok) throw Invalid(tier.error);
+    }
+
+    if (request.paused) {
+        const auto wanted = *request.paused       ? RemoteState::Paused
+                            : remote.active_at    ? RemoteState::Active
+                                                  : RemoteState::Filling;
+        const bool changes = *request.paused != (remote.state == RemoteState::Paused);
+        // On the running engine first: a pass under way stops asking the bucket.
+        const auto engine = d::engineOf(vault->id);
+        if (changes && engine) vault::remotes::resolve(*engine, ref.id).setState(wanted);
+        else if (changes) d::RemoteQ::setState(ref, wanted);
+    }
+    if (request.read_rank) d::RemoteQ::setReadRank(ref, *request.read_rank);
+    if (request.storage_tier)
+        db::Transactions::exec("ops::vault_remote::set", [&](pqxx::work& txn) {
+            d::RemoteQ::update(txn, ref, remote.api_key_id, remote.bucket, tier.normalized_id);
+        });
+    if (request.read_rank || request.storage_tier) runtime::Deps::get().storageManager->swapEngine(vault->id);
+    if (request.paused && !*request.paused)
+        if (const auto& sync = runtime::Deps::get().syncController) (void)sync->runNow(ref);
+
+    const auto now = std::static_pointer_cast<vault::model::S3Vault>(d::liveVault(vault->id));
+    const vault::remotes::Selector which{ref.id};
+    const auto& after = vault::remotes::resolve(*now, which);
+    const auto rankOf = [](const vault::model::VaultRemote& r) {
+        return r.read_rank ? std::to_string(*r.read_rank) : std::string("by price");
+    };
+    vh::audit::record({.action = "vault.remote.set", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = vault->id,
+                       .details = {{"remote_id", static_cast<int64_t>(ref.id)},
+                                   {"state", std::string(vault::model::to_string(after.state))},
+                                   {"read_rank", rankOf(after)},
+                                   {"storage_tier", after.storage_tier_id.value_or("default")}}},
+                      fmt::format("[ops::vault_remote] {} changed remote {} of vault {}: state {}, read rank {}, storage "
+                                  "tier {}", actor->name(), ref.id, vault->id, vault::model::to_string(after.state),
+                                  rankOf(after), after.storage_tier_id.value_or("default")));
+    return d::infoOf(*now, after, d::engineOf(vault->id).get());
 }
 
 void attachForCloud(const unsigned int vaultId, const unsigned int apiKeyId, const std::string& bucket) {

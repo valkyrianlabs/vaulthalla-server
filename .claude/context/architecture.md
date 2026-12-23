@@ -1710,7 +1710,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 - **Remotes** (migrations 203, 204; `design/storage/several-buckets.md`): a vault's buckets are rows of `vault_remote` (key,
   bucket, tier, publish mode, probe); `s3` keeps `encrypt_upstream` and `storage_layout`. Each has a
   `name` (unique in the vault), `read_rank`, `state` (`filling|active|paused|removing`), `added_at`, `active_at`. The
-  schema allows several, but no command adds a second one yet (slice 2b). Everything recorded about a bucket has a `remote_id`
+  vault may have up to four (`vault::remotes::kMaxRemotes`; `vh vault remote add`). Everything recorded about a bucket has a `remote_id`
   beside its `vault_id` (foreign key on both) and is keyed by it: `remote_object_index`,
   `remote_manifest_{state,root,gc,base,pending}`, `sync_file_baseline`, `vault_remote_access`, `directory_storage_tier`
   go with the remote; `upstream_object_version`, `vault_upstream_usage_daily` and `sync_event` are the vault's history
@@ -1726,6 +1726,16 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   its callers are the list of what a second remote still needs, so never use it as "the default". An operation that works
   with one bucket only starts with `vault::remotes::requireSingle(vault, what)` (`vault/Remotes.hpp`): `Several`, an
   `ops::Refused` with code `several_remotes_unsupported`. `requireAddable` refuses the other way around.
+- **Naming a remote:** `vault::remotes::resolve(engine or vault, Selector)` is the one rule for every command that acts on
+  one bucket: a name, else an id, else a bucket; unnamed the only one, with several `remote_required` (lists the names);
+  unknown `remote_not_found`. CLI `--remote` = `remoteFromOption`, ws `remote_id` = `handler::remoteFromPayload`;
+  `resolveForTiers` takes the only remote whose provider has tiers. Never fall back to the first.
+- **Adding and changing remotes** (`ops::vault_remote::add|list|set`): `add` without `start` lists the new bucket and
+  returns `vault::remotes::estimateFill`; with it, probe, keys step-up, `Remote::add` (state filling), then
+  `storage::Manager::swapEngine`; the ordinary passes fill it. `set` pauses through the live `storage::Remote::setState` (no
+  engine swap); a paused remote gets no request (`remote_access::setPaused`: `mode()` is None, `state()` stays what was
+  set, `s3::Controller::recordRequest` refuses), its pass ends stalled, and health lists it (`vault_remote_unavailable`,
+  `paused`). Read rank and tier swap the engine. Tests: `test_vault_buckets.cpp`.
 - **Several remotes in one vault** (`opaque_v1` only). Reads: `CloudEngine::readSources` (the remotes whose index names
   the current generation, `sync::model::holdsGeneration`, and that may be read; by `read_rank`, download price, age), then
   `readFrom` (next remote when one fails; hydrate backs off per file and remote). The one place that decides "archived"
@@ -2440,11 +2450,11 @@ status|export|import`; key material only through the CLI or a paired device, D4;
 (the bucket write-capability probe, spec 06 §7: ws `vault.storage.probe`, `vh vault storage probe`; the vault's admin
 Edit permission; audited `vault.storage.probe`; agent-available (effect write: it writes and deletes only its own
 `.vaulthalla/probe/` versions, no key material); see `upstream-control-plane.md`), `vault_remote` (attach a remote
-to a local vault and detach it again: ws `vault.remote.attach|detach|status|abort`, `vh vault remote
-attach|detach|status|abort`; attach, detach and abort need the vault's admin Edit + sync config Edit + the
-encryption-key Rotate permission (attach also the API key's Consume) and a keys step-up; status the vault's admin
-View; audited `vault.remote.attach|detach|abort`; `vault remote attach|detach` are MCP-excluded and refuse under
-`AgentCallScope`). Still per-surface: the ws-only
+to a local vault and detach it again, and a vault's further buckets: ws `vault.remote.attach|detach|status|abort|add|list|set`,
+`vh vault remote attach|detach|status|abort|add|list|set|access`; attach, detach, abort, add and set need the vault's admin Edit + sync config Edit + the
+encryption-key Rotate permission (attach and add also the API key's Consume) and, but for set, a keys step-up (add only
+when it starts); status and list the vault's admin View; audited `vault.remote.attach|detach|abort|add|set`; `vault remote
+attach|detach|add|set|access` are MCP-excluded and refuse under `AgentCallScope`). Still per-surface: the ws-only
 pricing preflight/override/notification endpoints, email test-send/history, `vh vault keys inspect|rotate`, sync
 diagnostics, and lifecycle commands (`setup`, `teardown`, `secrets`).
 

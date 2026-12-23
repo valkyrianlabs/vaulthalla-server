@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'cebe6570cba354e502d7342ad433d475341c51660dd96881afbd674f11bcb5d0'
+export const WS_CONTRACT_HASH = '8b881b6e0f1b753b6194985d1232e9cffc1b8d35b9fd39b224a3346e1de6c8b0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '3452e742c2aaabf946cb953a2dca571bfb13587d7e49411f1eb3267170a2a3e4'
+export const WS_MODELS_HASH = '0bf792275c28d40cfc3f066b98a62c487599b19dcfdd292579f081e4d5ffd38d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2930,8 +2930,24 @@ export interface WsModels {
     remote_attaches_unfinished?: number[]
     remote_detach_failed?: { vault_id: number; vault_name: string; detail: string }[]
     remote_detaches_unfinished?: number[]
-    vault_remote_restricted?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
-    vault_remote_unavailable?: { vault_id: number; vault_name: string; reason: string; set_by: string; since: number }[]
+    vault_remote_restricted?: {
+      vault_id: number
+      vault_name: string
+      remote?: string
+      paused?: boolean
+      reason: string
+      set_by: string
+      since: number
+    }[]
+    vault_remote_unavailable?: {
+      vault_id: number
+      vault_name: string
+      remote?: string
+      paused?: boolean
+      reason: string
+      set_by: string
+      since: number
+    }[]
     cloud_account_key?: {
       issue: 'cloud_account_key_tampered' | 'cloud_account_key_change_pending' | 'cloud_recovery_policy_pending'
       detail: string
@@ -3293,6 +3309,7 @@ export interface WsModels {
     api_key_id?: number
     bucket?: string
     storage_tier_id?: string | null
+    remotes?: WsModels['VaultRemoteInfo'][]
     encrypt_upstream?: boolean
     storage_layout?: 'transparent' | 'path_v0' | 'opaque_v1'
     owner?: string
@@ -3933,6 +3950,43 @@ export interface WsModels {
    */
   'VaultRemoteAccess': { mode: 'full' | 'read_only' | 'none'; reason: string | null; set_by: string | null; set_at: number | null }
   /**
+   * ops::vault_remote::toJson(AddResult): what filling another bucket sends and costs, and the remote once
+   * started.
+   */
+  'VaultRemoteAdd': {
+    vault_id: number
+    vault_name: string
+    bucket: string
+    provider: string
+    storage_tier: string | null
+    started: boolean
+    sync_enabled: boolean
+    estimate: {
+      files: number
+      bytes: number
+      disk_files: number
+      disk_bytes: number
+      fetched: {
+        remote_id: number
+        remote: string
+        bucket: string
+        files: number
+        bytes: number
+        estimated_cost: string | null
+      }[]
+      upload: { files: number; bytes: number; estimated_cost: string | null }
+      check_files: number
+      check_bytes: number
+      waiting_for_restore: number
+      waiting_bytes: number
+      source_unavailable: number
+      missing: number
+      currency: string | null
+      unpriced: string | null
+    }
+    remote: WsModels['VaultRemoteInfo'] | null
+  }
+  /**
    * A vault's remote attach (vault_remote_attach).
    */
   'VaultRemoteAttach': {
@@ -4029,6 +4083,36 @@ export interface WsModels {
     estimated_cost: string | null
   }
   /**
+   * One of a vault's buckets (design/storage/several-buckets.md): ops::vault_remote::toJson(RemoteInfo). Rows
+   * of storage.vault.list have the fields up to active_at that the vault itself records.
+   */
+  'VaultRemoteInfo': {
+    id: number
+    name: string
+    api_key_id: number
+    bucket: string
+    storage_tier: string | null
+    state: 'filling' | 'active' | 'paused' | 'removing'
+    read_rank: number | null
+    added_at: number
+    active_at: number | null
+    provider?: string
+    publish?: 'conditional' | 'version_log' | 'insufficient' | null
+    access?: WsModels['VaultRemoteAccess']
+    last_pass?: { status: string; started_at: number; finished_at: number | null; error: string | null } | null
+    fill?: {
+      files: number
+      bytes: number
+      pending_files: number
+      pending_bytes: number
+      waiting_for_restore: number
+      waiting_bytes: number
+      source_unavailable: number
+      missing: number
+    } | null
+    last_error?: string | null
+  }
+  /**
    * vault::remote::toJson(Progress): rendered as is by clients, for the attach or, while one is unfinished,
    * the detach.
    */
@@ -4052,6 +4136,13 @@ export interface WsModels {
     type: 'local' | 's3'
     remote: string
     access: WsModels['VaultRemoteAccess'] | null
+    remotes?: {
+      id: number
+      name: string
+      bucket: string
+      state: 'filling' | 'active' | 'paused' | 'removing'
+      access: WsModels['VaultRemoteAccess']
+    }[]
     attach: WsModels['VaultRemoteAttach'] | null
     detach: WsModels['VaultRemoteDetach'] | null
     progress: WsModels['VaultRemoteProgress'] | null
@@ -4181,6 +4272,8 @@ export interface WsModels {
   'VaultStorageProbe': {
     vault_id: number
     vault_name: string
+    remote_id?: number
+    remote?: string
     layout: 'transparent' | 'path_v0' | 'opaque_v1'
     previous: 'unknown' | 'conditional' | 'version_log' | 'insufficient'
     previously_changed: boolean
@@ -9956,10 +10049,11 @@ export interface WsContract {
   }
   /**
    * Dry-run budget decision for the next sync of an S3 vault: plans the sync from the remote index (refused
-   * when it is missing or stale) and prices it. Needs view access to the vault's budgets.
+   * when it is missing or stale) and prices it. With several buckets for the sync of remote_id's. Needs view
+   * access to the vault's budgets.
    */
   'pricing.budget.preflight': {
-    payload: { vault_id: number; run_uuid?: string }
+    payload: { vault_id: number; remote_id?: number | null; run_uuid?: string }
     response: {
       decision: WsModels['PriceBudgetDecision']
       estimate: WsModels['PriceEstimateReport']
@@ -11701,10 +11795,11 @@ export interface WsContract {
     response: { vault: WsModels['Vault'] }
   }
   /**
-   * Run the vault's sync now, or queue a rerun when one is already running.
+   * Run the vault's sync now, or queue a rerun when one is already running. With several buckets: every one's
+   * pass, or that of remote_id.
    */
   'storage.vault.sync': {
-    payload: { id: number }
+    payload: { id: number; remote_id?: number | null }
     response: { status: 'started' | 'rerun_queued' }
   }
   /**
@@ -12407,6 +12502,13 @@ export interface WsContract {
       type: 'local' | 's3'
       remote: string
       access: WsModels['VaultRemoteAccess'] | null
+      remotes?: {
+        id: number
+        name: string
+        bucket: string
+        state: 'filling' | 'active' | 'paused' | 'removing'
+        access: WsModels['VaultRemoteAccess']
+      }[]
       attach: WsModels['VaultRemoteAttach'] | null
       detach: WsModels['VaultRemoteDetach'] | null
       progress: WsModels['VaultRemoteProgress'] | null
@@ -12418,6 +12520,58 @@ export interface WsContract {
         metadata_objects: number
         orphans: number
       }
+    }
+  }
+  /**
+   * Give a vault that has a bucket another one (design/storage/several-buckets.md §3). Without start it only
+   * checks and estimates: files and bytes to upload from the server's disk, what must be downloaded from
+   * another bucket first (its provider bills that), what is archived and waits until it is restored, and list
+   * prices; the new bucket is listed and nothing is written. With start the bucket is probed and added, and
+   * the vault's ordinary sync passes fill it while the vault stays in use (vault.remote.list follows them).
+   * With a keys step-up bound to the vault (#359) to start. The permissions of vault.remote.attach. A refusal
+   * names the first thing in the way.
+   */
+  'vault.remote.add': {
+    payload: {
+      vault_id: number
+      api_key_id: number
+      bucket: string
+      name?: string | null
+      storage_tier?: string | null
+      start?: boolean
+    }
+    response: {
+      vault_id: number
+      vault_name: string
+      bucket: string
+      provider: string
+      storage_tier: string | null
+      started: boolean
+      sync_enabled: boolean
+      estimate: {
+        files: number
+        bytes: number
+        disk_files: number
+        disk_bytes: number
+        fetched: {
+          remote_id: number
+          remote: string
+          bucket: string
+          files: number
+          bytes: number
+          estimated_cost: string | null
+        }[]
+        upload: { files: number; bytes: number; estimated_cost: string | null }
+        check_files: number
+        check_bytes: number
+        waiting_for_restore: number
+        waiting_bytes: number
+        source_unavailable: number
+        missing: number
+        currency: string | null
+        unpriced: string | null
+      }
+      remote: WsModels['VaultRemoteInfo'] | null
     }
   }
   /**
@@ -12446,6 +12600,13 @@ export interface WsContract {
       type: 'local' | 's3'
       remote: string
       access: WsModels['VaultRemoteAccess'] | null
+      remotes?: {
+        id: number
+        name: string
+        bucket: string
+        state: 'filling' | 'active' | 'paused' | 'removing'
+        access: WsModels['VaultRemoteAccess']
+      }[]
       attach: WsModels['VaultRemoteAttach'] | null
       detach: WsModels['VaultRemoteDetach'] | null
       progress: WsModels['VaultRemoteProgress'] | null
@@ -12479,6 +12640,13 @@ export interface WsContract {
       type: 'local' | 's3'
       remote: string
       access: WsModels['VaultRemoteAccess'] | null
+      remotes?: {
+        id: number
+        name: string
+        bucket: string
+        state: 'filling' | 'active' | 'paused' | 'removing'
+        access: WsModels['VaultRemoteAccess']
+      }[]
       attach: WsModels['VaultRemoteAttach'] | null
       detach: WsModels['VaultRemoteDetach'] | null
       progress: WsModels['VaultRemoteProgress'] | null
@@ -12493,13 +12661,37 @@ export interface WsContract {
     }
   }
   /**
+   * A vault's buckets in the order they were added: state, settings, access, the last sync pass and, with
+   * several, what each still lacks. Sends no request to any bucket. The vault's admin View permission. Empty
+   * for a local vault.
+   */
+  'vault.remote.list': {
+    payload: { vault_id: number }
+    response: { vault_id: number; vault_name: string; remotes: WsModels['VaultRemoteInfo'][] }
+  }
+  /**
+   * Change one remote's settings; absent fields stay. A paused remote gets no request at all: its uploads and
+   * deletes wait, the trash keeps what it could not delete there, reads go to the vault's other buckets, and
+   * health reports it. Resuming starts its pass. The permissions of vault.remote.detach, without a step-up.
+   */
+  'vault.remote.set': {
+    payload: {
+      vault_id: number
+      remote_id?: number | null
+      read_rank?: number | null
+      paused?: boolean | null
+      storage_tier?: string | null
+    }
+    response: { remote: WsModels['VaultRemoteInfo'] }
+  }
+  /**
    * Where attaching (or detaching) a remote stands for vault_id, or for every vault with an attach or detach
    * the caller may view: state, bucket, publish mode, progress (files and bytes, rate, time left), the
    * estimate and usage, the last error, and after an attach's cutover the first sync pass's result. The
    * vault's admin View permission. Read-only; safe for any session.
    */
   'vault.remote.status': {
-    payload: { vault_id?: number | null }
+    payload: { vault_id?: number | null; remote_id?: number | null }
     response: { vaults: WsModels['VaultRemoteStatus'][] }
   }
   /**
@@ -12508,13 +12700,15 @@ export interface WsContract {
    * ignored, object versions, GET If-Match. About ten requests under .vaulthalla/probe/, whose versions are
    * deleted by id afterwards. Records the verdict, which replaces a bucket_capability_changed mark. The
    * vault's admin Edit permission; refused (denied) on a protected bucket, bucket_probe_failed when the
-   * bucket can't be reached.
+   * bucket can't be reached, conflict while the remote is paused.
    */
   'vault.storage.probe': {
-    payload: { vault_id: number }
+    payload: { vault_id: number; remote_id?: number | null }
     response: {
       vault_id: number
       vault_name: string
+      remote_id?: number
+      remote?: string
       layout: 'transparent' | 'path_v0' | 'opaque_v1'
       previous: 'unknown' | 'conditional' | 'version_log' | 'insufficient'
       previously_changed: boolean
@@ -12991,8 +13185,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.recovery.suspend',
   'vault.recovery.update',
   'vault.remote.abort',
+  'vault.remote.add',
   'vault.remote.attach',
   'vault.remote.detach',
+  'vault.remote.list',
+  'vault.remote.set',
   'vault.remote.status',
   'vault.storage.probe',
 ]
@@ -13143,6 +13340,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.recovery.suspend': 'data.destroy',
   'vault.recovery.update': 'data.destroy',
   'vault.remote.abort': 'keys',
+  'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
   'vault.remote.detach': 'keys',
 }
@@ -13220,6 +13418,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.recovery.suspend': 60000,
   'vault.recovery.update': 180000,
   'vault.remote.abort': 60000,
+  'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
   'vault.remote.detach': 60000,
   'vault.storage.probe': 60000,

@@ -23,12 +23,15 @@
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "sync/model/Action.hpp"
-#include "vault/model/Vault.hpp"
+#include "vault/RemoteFill.hpp"
+#include "vault/Remotes.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <system_error>
 #include <unordered_map>
@@ -80,6 +83,34 @@ void add(RestoreGroup& group, const Candidate& c) {
     group.bytes += c.bytes;
 }
 
+// Another bucket than `except` whose copy of the file needs no restore.
+const vh::storage::Remote* readableIn(const vh::storage::CloudEngine& engine, const File& file,
+                                      const vh::storage::CloudEngine::IndexLookup& rows,
+                                      const vh::storage::Remote* except) {
+    for (const auto& copy : engine.currentCopies(file, rows))
+        if (copy.remote != except && copy.archive.state == archive::State::Readable) return copy.remote;
+    return nullptr;
+}
+
+// Which bucket an ask that names none is about: the one that holds the archived copies of the files no bucket has a
+// readable copy of. Null: there are none.
+const vh::storage::Remote* bucketFor(const vh::storage::CloudEngine& engine,
+                                     const std::vector<std::shared_ptr<File>>& files,
+                                     const vh::storage::CloudEngine::IndexLookup& rows,
+                                     const std::function<bool(const std::filesystem::path&)>& mayRead) {
+    const vh::storage::Remote* out = nullptr;
+    for (const auto& file : files) {
+        if (!file || !mayRead(file->path) || heldHere(engine, *file) || readableIn(engine, *file, rows, nullptr)) continue;
+        for (const auto& copy : engine.currentCopies(*file, rows)) {
+            if (out && out != copy.remote)
+                vh::vault::remotes::refuseUnnamed(*engine.s3Vault(), "The files are archived in more than one: name the "
+                                                                     "one to restore in (--remote)");
+            out = copy.remote;
+        }
+    }
+    return out;
+}
+
 // Asks the provider about one object and keeps the answer in the index. False: no usable answer.
 bool ask(const vh::storage::CloudEngine& engine, const vh::storage::Remote& remote, Candidate& c) {
     try {
@@ -128,19 +159,12 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
                      "sync trigger permission");
 
     const auto engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(any);
-    if (!engine || engine->remotes().empty() || !engine->onlyRemote().controller())
+    if (!engine || engine->remotes().empty())
         throw Invalid("this vault has no S3 bucket on this server: nothing in it is archived");
-    const auto& bucket = engine->onlyRemote();
-    if (!bucket.allowsReads())
-        throw Conflict("the vault's remote storage is unavailable: nothing can be restored now");
 
     const auto entry = access == Access::Missing ? nullptr
                                                  : deps.fsCache->getEntry(any->vaultPathToFusePath(request.path));
     const bool isFile = entry && !entry->isDirectory();
-
-    std::unordered_map<std::string, std::shared_ptr<d::File>> index;
-    for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFiles(bucket.ref()))
-        if (row) index.emplace(d::keyOf(row->path), row);
 
     RestoreReport report;
     const auto judge = vh::rbac::fs::cache_tree::forAccount(actor, request.vault_id);
@@ -148,6 +172,27 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         const auto path = vh::rbac::fs::cache_tree::pathOf(vaultPath);
         return judge.allows(d::Action::Lookup, path, true, false) && judge.allows(d::Action::Read, path, true, false);
     };
+
+    std::vector<std::shared_ptr<d::File>> files;
+    if (isFile) files.push_back(vh::db::query::fs::File::getFileByPath(request.vault_id, request.path));
+    else if (entry) files = vh::db::query::fs::File::listFilesInDir(request.vault_id, request.path, true);
+
+    const bool several = engine->remotes().size() > 1;
+    const bool named = !std::holds_alternative<std::monostate>(request.remote);
+    const auto rows = vh::vault::remotes::indexReadOnce();
+    const auto* bucket = several && !named ? d::bucketFor(*engine, files, rows, mayRead)
+                                           : &vh::vault::remotes::resolve(*engine, request.remote);
+    std::unordered_map<std::string, std::shared_ptr<d::File>> index;
+    if (bucket) {
+        if (!bucket->controller())
+            throw Invalid("this vault has no S3 bucket on this server: nothing in it is archived");
+        if (!bucket->allowsReads())
+            throw Conflict("the vault's remote storage is unavailable: nothing can be restored now");
+        if (several) report.remote = bucket->row().name;
+        if (bucket->providerProfile()) report.tiers = bucket->providerProfile()->storageTiers();
+        for (auto& row : vh::db::query::sync::RemoteObjectIndex::listFiles(bucket->ref()))
+            if (row) index.emplace(d::keyOf(row->path), row);
+    }
 
     std::vector<d::Candidate> remote;
     std::unordered_set<std::string> listed;   // keys a file of the vault stands for
@@ -161,6 +206,14 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
             ++report.local;
             return;
         }
+        if (several)
+            if (const auto* other = d::readableIn(*engine, *file, rows, bucket)) {
+                auto& [group, reachable] = report.readable_elsewhere[other->row().name];
+                ++group.files;
+                group.bytes += file->size_bytes;
+                reachable = other->allowsReads();
+                if (!named) return;
+            }
         const auto row = index.find(key);
         d::Candidate c{.path = file->path, .key = key, .bytes = file->size_bytes, .status = {}};
         if (row != index.end()) {
@@ -170,12 +223,8 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         remote.push_back(std::move(c));
     };
 
-    if (isFile) {
-        consider(vh::db::query::fs::File::getFileByPath(request.vault_id, request.path));
-    } else {
-        if (entry)
-            for (const auto& file : vh::db::query::fs::File::listFilesInDir(request.vault_id, request.path, true))
-                consider(file);
+    for (const auto& file : files) consider(file);
+    if (!isFile) {
         // path_v0 keys are paths: archived objects no sync pass has downloaded are in the index only.
         if (!engine->opaqueLayout())
             for (const auto& [key, row] : index) {
@@ -195,6 +244,10 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
 
     // One file is always asked about. In a folder, only those with a restore under way or done, which the index can't
     // vouch for: everything else stands as the index has it.
+    if (!bucket) {   // nothing here is archived without a readable copy; what is left has no copy at all
+        report.unknown = remote.size();
+        return report;
+    }
     std::vector<d::Candidate> toSend;
     std::size_t asked = 0;
     for (auto& c : remote) {
@@ -202,7 +255,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         const bool pending = c.status.state == Restoring || c.status.state == Restored;
         if (!report.folder || (pending && asked < kMaxRestoresPerCall)) {
             ++asked;
-            if (!d::ask(*engine, bucket, c)) {
+            if (!d::ask(*engine, *bucket, c)) {
                 ++report.unknown;
                 continue;
             }
@@ -230,7 +283,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
     planned.put_requests = batch;
     std::optional<vh::recovery::provider::metering::PriceReservation> reservation;
     try {
-        reservation.emplace(bucket, planned, "fs.restore", request.path.string());
+        reservation.emplace(*bucket, planned, "fs.restore", request.path.string());
     } catch (const vh::storage::ContentUnavailable& e) {
         throw Refused("price_budget", e.what());
     }
@@ -245,7 +298,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
         };
         try {
             const bool tiering = c.status.storage_class == "INTELLIGENT_TIERING";
-            const auto answer = bucket.controller()->restoreObject(
+            const auto answer = bucket->controller()->restoreObject(
                 c.key, {.days = tiering ? std::nullopt : std::make_optional(request.days), .bulk = request.bulk});
             if (answer == vh::storage::s3::RestoreAnswer::NotArchived) {
                 ++report.readable;
@@ -257,7 +310,7 @@ RestoreReport restore(const Actor& actor, const RestoreAsk& request) {
                                                                                     : d::archive::State::Restoring;
             }
             --report.left;
-            engine->noteArchiveState(bucket, c.key, c.status);
+            engine->noteArchiveState(*bucket, c.key, c.status);
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             report.stopped = e.what();
         } catch (const vh::storage::s3::RestoreRefused& e) {

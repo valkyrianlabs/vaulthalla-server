@@ -114,14 +114,14 @@ namespace vh::storage::s3 {
         metrics_.put_requests += amount;
     }
 
-    void Controller::recordRequest(const RequestKind kind, const uint64_t amount) const {
+    void Controller::recordRequest(const RequestKind kind, const uint64_t amount, const bool gated) const {
         // Hard protection (#237): every metered request of a bucket controller passes here before it is sent, so a
         // lock set while a sync pass, hydrate, purge or retry is in flight stops its next request. Bytes of a GET
         // already granted are not re-checked mid-stream.
         if (kind != RequestKind::DownloadBytes) upstream::guard::require(identity_);
         // The remote's access gate (storage/RemoteAccess.hpp), the last line behind the sync pass, upload,
         // delete, publish and hydrate checks: no write leaves a read-only vault, no request at all one without access.
-        if (const auto remote = usageRemote(); remote.vault_id != 0 && kind != RequestKind::DownloadBytes) {
+        if (const auto remote = usageRemote(); gated && remote.vault_id != 0 && kind != RequestKind::DownloadBytes) {
             if (kind == RequestKind::Put || kind == RequestKind::MultipartPut ||
                 kind == RequestKind::Copy || kind == RequestKind::Delete)
                 remote_access::requireWrite(remote, kind == RequestKind::Delete ? "DELETE"

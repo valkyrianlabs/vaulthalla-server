@@ -341,7 +341,7 @@ UserPtr remove(const Actor& actor, const Remove& req) {
                 for (const auto& v : owned) {
                     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(v);
                     if (s3 && s3->encrypt_upstream && !db::query::vault::Key::currentKeyExportedAt(v->id))
-                        text += "\nWARNING: " + v->name + " keeps encrypted data in bucket '" + s3->firstRemote().bucket +
+                        text += "\nWARNING: " + v->name + " keeps encrypted data in bucket '" + s3->bucketNames() +
                                 "' and its key was never exported; without it that data can never be decrypted. Export "
                                 "it first: " + vault::model::keyExportCommand(v->id);
                 }

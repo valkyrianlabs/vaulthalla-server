@@ -238,6 +238,76 @@ What to know:
 - Detaching is decided by a person: it isn't available to agents. The web console offers it under **Vault › Settings
   › Remote storage**, with a step-up confirmation.
 
+## Several Buckets For One Vault
+
+A vault that has a bucket can keep a full copy of its files in further ones, up to four in all: for example Backblaze B2
+beside AWS. The buckets are equal. Every file goes to each of them, encrypted once, and any one of them alone is enough to
+recover the vault. Reads that this server can't serve from its own disk go to the bucket whose provider charges least for
+a download, and to the next one when that fails.
+
+```bash
+vh vault remote add finance --api-key b2-main --bucket finance-b2         # what it would send and cost
+vh vault remote add finance --api-key b2-main --bucket finance-b2 --yes   # do it
+vh vault remote list finance
+```
+
+The first command changes nothing. It shows how many files and bytes would be uploaded from this server's disk, how many
+have to be downloaded from a bucket the vault already has first, and list prices for both.
+
+:::callout[Adding a bucket later costs more]{variant="warning"}
+Files that are still on this server's disk cost only their upload. Files that aren't are downloaded from the first bucket,
+which its provider bills as egress, and files in an archive storage tier have to be [restored](#storage-tiers) before they
+can be copied at all. Every bucket's provider also bills its own storage every month.
+:::
+
+With `--yes` the vault's ordinary sync fills the bucket in the background while the vault stays in use. `list` shows it as
+`filling` until every file is there and was checked, then as `active`. Files archived in the first bucket keep it filling
+until you restore them. No storage tier is set unless you name one with `--storage-tier`.
+
+:::callout[Deleted files on Backblaze B2]{variant="warning"}
+A Backblaze bucket hides deleted files instead of removing them, and keeps billing them. For a bucket added this way
+Vaulthalla doesn't set the lifecycle rule that removes them, so set it once in the Backblaze console, under the bucket's
+lifecycle settings: prefix `o/`, delete 1 day after hiding (`daysFromHidingToDeleting`), nothing for hiding by age. Never
+use a rule that also covers `.vaulthalla/` or the whole bucket: the vault's encrypted index depends on
+[older versions there](#providers-without-conditional-writes).
+:::
+
+What can be done with each bucket:
+
+```bash
+vh vault remote set finance b2 --read-rank 0     # read from it first; auto: by price
+vh vault remote set finance b2 --pause           # and --resume
+vh vault remote set finance aws --tier glacier_ir
+vh vault sync finance --remote b2
+```
+
+- A bucket is named by its remote's name, its ID or the bucket's name. Commands that act on one bucket refuse a vault
+  with several until you name one with `--remote`, and list the names.
+- A paused bucket gets no request at all. What should be uploaded or deleted there waits, trashed files stay in the trash
+  until it has deleted them too, and `vh status` reports the server as degraded. `--resume` catches up. A large file that
+  was on its way is sent again from the start.
+- [Storage tiers](#storage-tiers) apply to the bucket whose provider has them, so `vh fs tier` needs no `--remote` on a
+  vault with AWS and B2. A file archived in AWS stays readable from B2, and `vh fs restore` says so instead of asking AWS
+  for a restore; `--remote aws` asks for it anyway.
+- Deleting a file deletes it from every bucket. A second bucket is no protection against that:
+  [snapshots](/vaults/recovery) are.
+
+### What A Vault Needs, And What It Can't Do Yet
+
+The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
+grants, no provider versioning as its recovery mode, and not in managed storage. A `mirror` vault needs the conflict
+policy `keep_local`. The new bucket must be empty and used by no other vault.
+
+A vault with several buckets can't, for now:
+
+- rotate its encryption key;
+- give up one of its buckets, change a bucket's API key or name, or be detached;
+- turn on what is listed above;
+- be deleted together with its buckets. Deleting the vault works and leaves every bucket as it is.
+
+Add a second bucket only if you can do without these. Adding and changing buckets is decided by a person: it isn't
+available to agents, and over the web API adding one needs a step-up confirmation.
+
 ## Remote Access
 
 An S3/R2 vault's access to its bucket can be limited, for example while the provider is in maintenance or while an
@@ -259,7 +329,8 @@ vh vault remote access finance --set full
 `vh vault remote status <vault>` shows the vault's access, why and who set it; `vh status` and the health page show
 a read-only or unavailable remote as degraded. Setting it needs the same permissions as attaching a bucket, and it
 isn't available to agents. A vault keeps its access across restarts. Detaching a read-only vault works (a detach only
-reads the bucket), and the setting goes with the vault's bucket.
+reads the bucket), and the setting goes with the vault's bucket. On a vault with several buckets each has its own access:
+name one with `--remote <remote>`, or set them together with `--all`.
 
 ## Upstream Encryption
 

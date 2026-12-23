@@ -35,6 +35,8 @@ public:
     // Rebuilds a vault's engine from its stored row, e.g. after the credentials of the API key it uses changed.
     // No-op for an unknown vault.
     void reloadEngine(unsigned int vaultId);
+    // reloadEngine, and the vault's sync tasks replaced by the new engine's.
+    void swapEngine(unsigned int vaultId);
 
     // Immediate hard delete (rollbacks, empty S3-gateway buckets): rows, engine, cache and the backing directories.
     // User-initiated deletes go through vault::retention instead.

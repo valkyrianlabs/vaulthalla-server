@@ -14,6 +14,7 @@
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "sync/model/Action.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "vault/BucketProof.hpp"
 #include "vault/Content.hpp"
@@ -26,8 +27,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -68,12 +72,13 @@ struct Survey {
     std::vector<std::pair<FilePtr, FilePtr>> held;
     std::vector<Lacking> lacking;
 };
-Survey survey(const storage::CloudEngine& engine, const storage::Remote& remote) {
+Survey survey(const storage::CloudEngine& engine, const storage::Remote* remote) {
     Survey out;
-    for (auto& f : db::query::fs::File::listFilesInDir(remote.ref().vault_id))
+    for (auto& f : db::query::fs::File::listFilesInDir(engine.vault->id))
         if (f && f->object_uid && !vh::fs::isUploadStagingName(f->name)) out.files.push_back(std::move(f));
-    const auto rows = rowsOf(remote.ref());
-    const auto baselines = db::query::sync::Conflict::baselines(remote.ref());
+    const auto rows = remote ? rowsOf(remote->ref()) : Rows{};
+    const auto baselines = remote ? db::query::sync::Conflict::baselines(remote->ref())
+                                  : std::unordered_map<uint32_t, sync::model::Baseline>{};
     std::unordered_map<const fs::model::File*, FilePtr> byAddress;
     for (const auto& f : out.files) byAddress.emplace(f.get(), f);
     out.lacking = lackingIn(engine, remote, {
@@ -93,16 +98,18 @@ Survey survey(const storage::CloudEngine& engine, const storage::Remote& remote)
 
 }
 
-std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage::Remote& remote,
-                               const LackingQuery& query) {
-    // The other buckets' indexes, read once, when the first file isn't on disk.
-    std::unordered_map<uint32_t, Rows> others;
-    const storage::CloudEngine::IndexLookup indexed = [&](const storage::Remote& other, const std::string& key) {
-        auto [it, unread] = others.try_emplace(other.ref().id);
-        if (unread) it->second = rowsOf(other.ref());
+storage::CloudEngine::IndexLookup indexReadOnce() {
+    return [rows = std::make_shared<std::unordered_map<uint32_t, Rows>>()](const storage::Remote& remote,
+                                                                           const std::string& key) {
+        auto [it, unread] = rows->try_emplace(remote.ref().id);
+        if (unread) it->second = rowsOf(remote.ref());
         return rowIn(it->second, key);
     };
+}
 
+std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage::Remote* remote,
+                               const LackingQuery& query) {
+    const auto indexed = indexReadOnce();
     std::vector<Lacking> out;
     for (const auto& f : query.files) {
         if (!f || vh::fs::isUploadStagingName(f->name)) continue;
@@ -112,7 +119,7 @@ std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage
             continue;
         }
         Lacking lacking{.file = f, .indexed = std::move(row), .on_disk = engine.onDisk(f)};
-        if (!lacking.on_disk) lacking.elsewhere = engine.elsewhere(*f, remote, indexed, query.ask);
+        if (!lacking.on_disk) std::tie(lacking.elsewhere, lacking.from) = engine.elsewhere(*f, remote, indexed, query.ask);
         out.push_back(std::move(lacking));
     }
     return out;
@@ -125,7 +132,7 @@ std::filesystem::path stagingDir(const model::RemoteRef remote) {
 FillStatus fillStatus(const storage::CloudEngine& engine, const storage::Remote& remote) {
     using Elsewhere = storage::CloudEngine::Elsewhere;
     FillStatus out;
-    const auto now = survey(engine, remote);
+    const auto now = survey(engine, &remote);
     for (const auto& f : now.files) {
         ++out.files;
         out.bytes += sealedSize(*f);
@@ -147,10 +154,76 @@ FillStatus fillStatus(const storage::CloudEngine& engine, const storage::Remote&
     return out;
 }
 
+FillEstimate estimateFill(const storage::CloudEngine& engine, const storage::s3::pricing::PriceSubject& bucket) {
+    using Elsewhere = storage::CloudEngine::Elsewhere;
+    using sync::model::S3CostEstimate;
+    namespace pricing = storage::s3::pricing;
+    FillEstimate out;
+    const auto add = [](FillEstimate::Part& part, const uint64_t bytes) {
+        ++part.files;
+        part.bytes += bytes;
+    };
+
+    const auto now = survey(engine, nullptr);
+    std::map<const storage::Remote*, FillEstimate::Part> fetched;
+    std::vector<uint64_t> sent;
+    S3CostEstimate into;
+    for (const auto& l : now.lacking) {
+        const auto bytes = sealedSize(*l.file);
+        if (!l.on_disk && l.elsewhere != Elsewhere::Readable) {
+            if (l.elsewhere == Elsewhere::Archived) add(out.waiting_for_restore, bytes);
+            else if (l.elsewhere == Elsewhere::HeldBack) ++out.source_unavailable;
+            else ++out.missing;
+            continue;
+        }
+        add(l.on_disk ? out.disk : fetched[l.from], bytes);
+        add(out.upload, bytes);
+        sent.push_back(bytes);
+        into.put_requests += storage::CloudEngine::uploadPutRequests(bytes, true);
+    }
+    for (const auto& f : now.files) {
+        ++out.files;
+        out.bytes += sealedSize(*f);
+    }
+    if (!bucket.tier || bucket.tier->immediate_read) {
+        std::ranges::sort(sent, std::greater<>());
+        const auto sample = bucket_proof::sampleSize(sent.size(), kFillSampleMinimum);
+        for (uint64_t i = 0; i < sample; ++i)
+            if (out.check.bytes + sent[i] <= kFillSampleBytes) add(out.check, sent[i]);
+    }
+
+    const auto priced = [&](const pricing::PriceEstimateReport& report) -> std::optional<std::string> {
+        if (!report.available) {
+            if (!out.unpriced) out.unpriced = report.unavailable_reason;
+            return std::nullopt;
+        }
+        out.currency = report.currency;
+        return report.estimated_cost;
+    };
+    constexpr pricing::PriceEstimateOptions kListPrice{.mode = pricing::PriceEstimateMode::BudgetConservative};
+    into.list_requests = 2 * (1 + out.upload.files / 1000);   // the first pass's listing and the last one's
+    into.get_requests = out.check.files + 4;                  // and the manifest's load
+    into.put_requests += 3 + out.upload.files / 8192;         // the manifest: layout hint, root, segments
+    into.planned_upload_bytes = out.upload.bytes;
+    into.planned_body_download_bytes = out.check.bytes;
+    into.remote_index_objects = out.upload.files;
+    out.upload.cost = priced(pricing::estimatePlannedS3Sync(bucket, into, kListPrice));
+    for (auto& [remote, part] : fetched) {
+        S3CostEstimate egress;
+        egress.get_requests = part.files;
+        egress.planned_body_download_bytes = part.bytes;
+        part.cost = priced(pricing::estimatePlannedS3Sync(*remote, egress, kListPrice));
+        out.fetched.push_back({.remote_id = remote->ref().id, .name = remote->row().name, .bucket = remote->row().bucket,
+                               .part = part});
+    }
+    std::ranges::sort(out.fetched, {}, &FillEstimate::Source::remote_id);
+    return out;
+}
+
 bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& remote, const unsigned int sampleMinimum) {
     const auto& name = remote.row().name;
     const auto vaultId = remote.ref().vault_id;
-    const auto now = survey(engine, remote);
+    const auto now = survey(engine, &remote);
     if (!now.lacking.empty()) return false;   // written while the pass ran
 
     uint64_t pages = 0;
@@ -247,7 +320,7 @@ bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& re
         }
     }
 
-    remote.setState(model::RemoteState::Active);
+    if (!remote.finishFilling()) return false;
     log::Registry::audit()->info("[RemoteFill] Vault {}: remote {} holds all {} file(s) and is active ({} listing "
                                  "request(s), {} object(s) in a class that can't be read back)", vaultId, name,
                                  now.files.size(), pages, unreadable);

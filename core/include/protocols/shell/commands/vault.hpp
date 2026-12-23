@@ -10,6 +10,7 @@
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
+#include "vault/Remotes.hpp"
 
 #include <functional>
 #include <string_view>
@@ -43,6 +44,10 @@ namespace vh::protocols::shell::commands::vault {
     // storage.cpp: what a storage tier means for the vault (retrieval delay, minimum duration, fees), as lines to print
     // after a command that chose it; "" for a tier without conditions, the provider's default or an unknown key.
     std::string storageTierNotes(unsigned int apiKeyId, const std::optional<std::string> &tierId);
+
+    // storage.cpp: that the provider keeps what a further bucket's vault deletes (Backblaze B2) until a lifecycle rule
+    // drops it, which Vaulthalla doesn't set there; "" for a provider that keeps no versions unasked.
+    std::string oldVersionsNote(unsigned int apiKeyId);
 
     // lifecycle.cpp
     CommandResult handle_vault_update(const CommandCall &call);
@@ -131,6 +136,9 @@ namespace vh::protocols::shell::commands::vault {
 
     // --api-key by name or id.
     std::optional<unsigned int> apiKeyIdFromOption(const CommandCall &call);
+
+    // --remote, by name, id or bucket (vault::remotes::resolve); empty without it.
+    ::vh::vault::remotes::Selector remoteFromOption(const CommandCall &call);
 
     // --encrypt / --no-encrypt (mutually exclusive).
     std::optional<bool> encryptFromFlags(const CommandCall &call);

@@ -1,4 +1,5 @@
 #include "protocols/ws/handler/vault/Keys.hpp"
+#include "protocols/ws/handler/vault/RemoteId.hpp"
 #include "ops/Pricing.hpp"
 
 #include "ops/Cloud.hpp"
@@ -38,6 +39,35 @@ unsigned int requiredVaultId(const json& payload) {
         payload.at("vault_id").get<uint64_t>() == 0 || payload.at("vault_id").get<uint64_t>() > UINT32_MAX)
         throw ops::Invalid("vault_id is required (a positive integer)");
     return payload.at("vault_id").get<unsigned int>();
+}
+
+// The API key and bucket of vault.remote.attach and .add, and the optional members they share.
+struct BucketPayload {
+    unsigned int api_key_id{};
+    std::string bucket;
+    std::optional<std::string> storage_tier;
+};
+
+std::optional<std::string> optionalText(const json& payload, const char* key) {
+    if (!payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
+    if (!payload.at(key).is_string()) throw ops::Invalid(std::string(key) + " must be a string");
+    return payload.at(key).get<std::string>();
+}
+
+bool optionalFlag(const json& payload, const char* key) {
+    if (!payload.contains(key) || payload.at(key).is_null()) return false;
+    if (!payload.at(key).is_boolean()) throw ops::Invalid(std::string(key) + " must be a boolean");
+    return payload.at(key).get<bool>();
+}
+
+BucketPayload bucketFromPayload(const json& payload) {
+    if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
+        payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
+        throw ops::Invalid("api_key_id is required (a positive integer)");
+    if (!payload.contains("bucket") || !payload.at("bucket").is_string())
+        throw ops::Invalid("bucket is required (a bucket name)");
+    return {.api_key_id = payload.at("api_key_id").get<unsigned int>(), .bucket = payload.at("bucket").get<std::string>(),
+            .storage_tier = optionalText(payload, "storage_tier")};
 }
 
 }
@@ -227,35 +257,46 @@ json VaultKeys::recover(const json& payload, const std::shared_ptr<Session>& ses
 }
 
 json VaultKeys::storageProbe(const json& payload, const std::shared_ptr<Session>& session) {
-    return ops::vault_storage::toJson(ops::vault_storage::probe(actorOf(session), requiredVaultId(payload)));
+    return ops::vault_storage::toJson(ops::vault_storage::probe(actorOf(session), requiredVaultId(payload),
+                                                                remoteFromPayload(payload)));
 }
 
 json VaultKeys::remoteAttach(const json& payload, const std::shared_ptr<Session>& session) {
     const auto vaultId = requiredVaultId(payload);
-    if (!payload.contains("api_key_id") || !payload.at("api_key_id").is_number_unsigned() ||
-        payload.at("api_key_id").get<uint64_t>() == 0 || payload.at("api_key_id").get<uint64_t>() > UINT32_MAX)
-        throw ops::Invalid("api_key_id is required (a positive integer)");
-    if (!payload.contains("bucket") || !payload.at("bucket").is_string())
-        throw ops::Invalid("bucket is required (a bucket name)");
-    std::optional<std::string> tier;
-    if (payload.contains("storage_tier") && !payload.at("storage_tier").is_null()) {
-        if (!payload.at("storage_tier").is_string()) throw ops::Invalid("storage_tier must be a string");
-        tier = payload.at("storage_tier").get<std::string>();
-    }
-    bool acceptUnpriced = false;
-    if (payload.contains("accept_unpriced") && !payload.at("accept_unpriced").is_null()) {
-        if (!payload.at("accept_unpriced").is_boolean()) throw ops::Invalid("accept_unpriced must be a boolean");
-        acceptUnpriced = payload.at("accept_unpriced").get<bool>();
-    }
+    const auto to = bucketFromPayload(payload);
+    const bool acceptUnpriced = optionalFlag(payload, "accept_unpriced");
     std::optional<vh::config::PricingSourcePolicy> pricingSource;
-    if (payload.contains("pricing_source") && !payload.at("pricing_source").is_null()) {
-        if (!payload.at("pricing_source").is_string()) throw ops::Invalid("pricing_source must be a string");
-        pricingSource = ops::pricing::policyChoice(payload.at("pricing_source").get<std::string>());
-    }
+    if (const auto answer = optionalText(payload, "pricing_source")) pricingSource = ops::pricing::policyChoice(*answer);
     return ops::vault_remote::toJson(ops::vault_remote::attach(
-        actorOf(session), {.vault_id = vaultId, .api_key_id = payload.at("api_key_id").get<unsigned int>(),
-                           .bucket = payload.at("bucket").get<std::string>(), .storage_tier = tier,
-                           .accept_unpriced = acceptUnpriced, .pricing_source = pricingSource}));
+        actorOf(session), {.vault_id = vaultId, .api_key_id = to.api_key_id, .bucket = to.bucket,
+                           .storage_tier = to.storage_tier, .accept_unpriced = acceptUnpriced,
+                           .pricing_source = pricingSource}));
+}
+
+json VaultKeys::remoteAdd(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto vaultId = requiredVaultId(payload);
+    const auto to = bucketFromPayload(payload);
+    return ops::vault_remote::toJson(ops::vault_remote::add(
+        actorOf(session), {.vault_id = vaultId, .api_key_id = to.api_key_id, .bucket = to.bucket,
+                           .name = optionalText(payload, "name"), .storage_tier = to.storage_tier,
+                           .start = optionalFlag(payload, "start")}));
+}
+
+json VaultKeys::remoteList(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::vault_remote::toJson(ops::vault_remote::list(actorOf(session), requiredVaultId(payload)));
+}
+
+json VaultKeys::remoteSet(const json& payload, const std::shared_ptr<Session>& session) {
+    ops::vault_remote::SetRequest request{.vault_id = requiredVaultId(payload), .remote = remoteFromPayload(payload),
+                                          .read_rank = {}, .paused = {}, .storage_tier = optionalText(payload, "storage_tier")};
+    if (payload.contains("read_rank")) {
+        const auto& rank = payload.at("read_rank");
+        if (!rank.is_null() && (!rank.is_number_integer() || rank.get<int64_t>() < 0 || rank.get<int64_t>() > 1000))
+            throw ops::Invalid("read_rank must be 0 to 1000, or null for the price order");
+        request.read_rank = rank.is_null() ? std::optional<int>{} : std::make_optional(rank.get<int>());
+    }
+    if (payload.contains("paused") && !payload.at("paused").is_null()) request.paused = optionalFlag(payload, "paused");
+    return {{"remote", ops::vault_remote::toJson(ops::vault_remote::set(actorOf(session), request))}};
 }
 
 json VaultKeys::remoteDetach(const json& payload, const std::shared_ptr<Session>& session) {
@@ -271,7 +312,7 @@ json VaultKeys::remoteStatus(const json& payload, const std::shared_ptr<Session>
     if (payload.is_object() && payload.contains("vault_id") && !payload.at("vault_id").is_null())
         vaultId = requiredVaultId(payload);
     json vaults = json::array();
-    for (const auto& s : ops::vault_remote::status(actorOf(session), vaultId)) vaults.push_back(ops::vault_remote::toJson(s));
+    for (const auto& s : ops::vault_remote::status(actorOf(session), vaultId, remoteFromPayload(payload))) vaults.push_back(ops::vault_remote::toJson(s));
     return {{"vaults", std::move(vaults)}};
 }
 

@@ -257,10 +257,12 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                        "rejected or ignored, object versions, GET If-Match. About ten requests under "
                        ".vaulthalla/probe/, whose versions are deleted by id afterwards. Records the verdict, which "
                        "replaces a bucket_capability_changed mark. The vault's admin Edit permission; refused (denied) "
-                       "on a protected bucket, bucket_probe_failed when the bucket can't be reached.",
-        .payload = {vaultId()},
+                       "on a protected bucket, bucket_probe_failed when the bucket can't be reached, conflict while the "
+                       "remote is paused.",
+        .payload = {vaultId(), remoteId()},
         .response = modelFields("VaultStorageProbe"),
-        .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "bucket_probe_failed"},
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "bucket_probe_failed",
+                          "remote_required", "remote_not_found"},
         .response_model = "VaultStorageProbe",
         .client_timeout = std::chrono::milliseconds(60'000),
     });
@@ -367,9 +369,66 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                            "bytes, rate, time left), the estimate and usage, the last error, and after an attach's "
                            "cutover the first sync pass's result. The vault's admin View permission. Read-only; safe "
                            "for any session.",
-            .payload = {vaultId().opt().nullable().desc("One vault; absent for all.")},
+            .payload = {vaultId().opt().nullable().desc("One vault; absent for all."),
+                        remoteId().desc("With vault_id: the access of this remote only. Absent: every one's.")},
             .response = {objectArray("vaults", "VaultRemoteStatus")},
+            .refusal_codes = {"denied", "invalid", "not_found", "unauthorized", "remote_not_found"},
+            .client_timeout = kDefaultTimeout,
+        });
+
+        out.push_back({
+            .command = "vault.remote.add",
+            .description = "Give a vault that has a bucket another one (design/storage/several-buckets.md §3). Without "
+                           "start it only checks and estimates: files and bytes to upload from the server's disk, what "
+                           "must be downloaded from another bucket first (its provider bills that), what is archived and "
+                           "waits until it is restored, and list prices; the new bucket is listed and nothing is "
+                           "written. With start the bucket is probed and added, and the vault's ordinary sync passes "
+                           "fill it while the vault stays in use (vault.remote.list follows them). With a keys step-up "
+                           "bound to the vault (#359) to start. The permissions of vault.remote.attach. A refusal names "
+                           "the first thing in the way.",
+            .payload = {vaultId(),
+                        uinteger("api_key_id").min(1).gen(gen::ref("api_key", {"id"})).desc("The API key that reaches the bucket."),
+                        str("bucket").gen(gen::pattern("vh-test-{a}{a}{a}{9}{9}")).desc("An empty bucket no vault holds."),
+                        str("name").opt().nullable().desc("What to call the remote: ^[a-z0-9][a-z0-9_-]{0,31}$ and not "
+                                                          "only digits. Default: the provider's short name (b2, b2-2)."),
+                        str("storage_tier").opt().nullable().desc("Provider-local storage tier for the uploads. None is "
+                                                                  "set by default."),
+                        boolean("start").opt().desc("Add the bucket. Default false: only the estimate.")},
+            .response = modelFields("VaultRemoteAdd"),
+            .refusal_codes = remoteRefusals({"no_remote", "layout_not_opaque", "too_many_remotes", "mirror_not_local",
+                                             "key_rotation_running", "key_salvage_running", "layout_migration_running",
+                                             "attach_running", "detach_running", "vault_replicated", "event_sync_active",
+                                             "provider_versioning", "version_backlog", "managed_storage", "read_grants",
+                                             "sync_conflicts_open", "bucket_protected", "bucket_in_use",
+                                             "bucket_listing_failed", "bucket_not_empty", "bucket_holds_this_vault",
+                                             "bucket_probe_failed", "bucket_capability_insufficient"}),
+            .response_model = "VaultRemoteAdd",
+            .client_timeout = std::chrono::milliseconds(120'000),
+        });
+
+        out.push_back({
+            .command = "vault.remote.list",
+            .description = "A vault's buckets in the order they were added: state, settings, access, the last sync pass "
+                           "and, with several, what each still lacks. Sends no request to any bucket. The vault's admin "
+                           "View permission. Empty for a local vault.",
+            .payload = {vaultId()},
+            .response = {vaultId(), str("vault_name"), objectArray("remotes", "VaultRemoteInfo")},
             .refusal_codes = {"denied", "invalid", "not_found", "unauthorized"},
+            .client_timeout = kDefaultTimeout,
+        });
+
+        out.push_back({
+            .command = "vault.remote.set",
+            .description = "Change one remote's settings; absent fields stay. A paused remote gets no request at all: its "
+                           "uploads and deletes wait, the trash keeps what it could not delete there, reads go to the "
+                           "vault's other buckets, and health reports it. Resuming starts its pass. The permissions of "
+                           "vault.remote.detach, without a step-up.",
+            .payload = {vaultId(), remoteId(),
+                        integer("read_rank").opt().nullable().desc("0 to 1000, the lowest is read first; null: by price."),
+                        boolean("paused").opt().nullable(),
+                        str("storage_tier").opt().nullable().desc("For what is uploaded from now on; \"default\" clears it.")},
+            .response = {object("remote", "VaultRemoteInfo")},
+            .refusal_codes = remoteRefusals({"managed_storage", "remote_required", "remote_not_found"}),
             .client_timeout = kDefaultTimeout,
         });
 

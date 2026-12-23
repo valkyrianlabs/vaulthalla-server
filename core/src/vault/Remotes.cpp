@@ -12,6 +12,9 @@
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "recovery/Model.hpp"
+#include "storage/CloudEngine.hpp"
+#include "storage/Remote.hpp"
+#include "storage/s3/provider/Provider.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/vault_manifest/Replicas.hpp"
@@ -23,6 +26,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <charconv>
 #include <memory>
 #include <optional>
 
@@ -37,6 +41,57 @@ bool sameBucket(const storage::upstream::BucketIdentity& a, const storage::upstr
     if (a.provider != b.provider || a.bucket != b.bucket) return false;
     // An account that isn't known yet could be the other one's: taken as the same bucket.
     return globalBucketNames(a.provider) || !a.account_ref || !b.account_ref || *a.account_ref == *b.account_ref;
+}
+
+std::string namesOf(const std::vector<const model::VaultRemote*>& remotes) {
+    std::string out;
+    for (const auto* r : remotes) out += (out.empty() ? "" : ", ") + fmt::format("{} (bucket {})", r->name, r->bucket);
+    return out;
+}
+
+std::vector<const model::VaultRemote*> remotesOf(const model::S3Vault& vault) {
+    std::vector<const model::VaultRemote*> out;
+    for (const auto& r : vault.remotes) out.push_back(&r);
+    return out;
+}
+
+[[noreturn]] void refuseUnnamedAmong(const uint32_t vaultId, const std::vector<const model::VaultRemote*>& among,
+                                     const std::string_view hint) {
+    throw ops::Refused("remote_required", fmt::format("vault {} has several remotes: {}. {}", vaultId, namesOf(among), hint));
+}
+
+constexpr std::string_view kNameOne = "Name one (--remote)";
+
+const model::VaultRemote& named(const model::S3Vault& vault, const Selector& which) {
+    std::string shown;
+    if (const auto* id = std::get_if<uint32_t>(&which)) {
+        for (const auto& r : vault.remotes)
+            if (r.id == *id) return r;
+        shown = std::to_string(*id);
+    } else {
+        const auto& text = std::get<std::string>(which);
+        for (const auto& r : vault.remotes)
+            if (r.name == text) return r;
+        uint32_t number{};
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+        if (error == std::errc{} && end == text.data() + text.size())
+            for (const auto& r : vault.remotes)
+                if (r.id == number) return r;
+        std::vector<const model::VaultRemote*> same;
+        for (const auto& r : vault.remotes)
+            if (r.bucket == text) same.push_back(&r);
+        if (same.size() == 1) return *same.front();
+        if (same.size() > 1) refuseUnnamedAmong(vault.id, same, "Name one, not the bucket (--remote)");
+        shown = text;
+    }
+    throw ops::Refused("remote_not_found", fmt::format("vault {} has no remote '{}'; it has: {}", vault.id, shown,
+                                                       namesOf(remotesOf(vault))));
+}
+
+const storage::Remote& ofEngine(const storage::CloudEngine& engine, const uint32_t remoteId) {
+    for (const auto& remote : engine.remotes())
+        if (remote->ref().id == remoteId) return *remote;
+    throw ops::Conflict("the vault's remotes just changed; try again");
 }
 
 }
@@ -58,6 +113,35 @@ void requireSingle(const uint32_t vaultId, const std::string_view what) {
 }
 
 bool several(const uint32_t vaultId) { return db::query::vault::Remote::list(vaultId).size() > 1; }
+
+const model::VaultRemote& resolve(const model::S3Vault& vault, const Selector& which) {
+    if (vault.remotes.empty()) throw ops::Invalid("vault " + std::to_string(vault.id) + " has no remote");
+    if (!std::holds_alternative<std::monostate>(which)) return named(vault, which);
+    if (vault.remotes.size() > 1) refuseUnnamed(vault, kNameOne);
+    return vault.remotes.front();
+}
+
+const storage::Remote& resolve(const storage::CloudEngine& engine, const Selector& which) {
+    return ofEngine(engine, resolve(*engine.s3Vault(), which).id);
+}
+
+const storage::Remote& resolveForTiers(const storage::CloudEngine& engine, const Selector& which) {
+    if (!std::holds_alternative<std::monostate>(which) || engine.remotes().size() < 2) return resolve(engine, which);
+    const storage::Remote* only = nullptr;
+    std::vector<const model::VaultRemote*> tiered;
+    for (const auto& remote : engine.remotes()) {
+        if (!remote->providerProfile() || remote->providerProfile()->storageTiers().empty()) continue;
+        only = remote.get();
+        tiered.push_back(&remote->row());
+    }
+    if (tiered.empty()) throw ops::Invalid("none of the vault's remotes has storage tiers");
+    if (tiered.size() > 1) refuseUnnamedAmong(engine.vault->id, tiered, kNameOne);
+    return *only;
+}
+
+void refuseUnnamed(const model::S3Vault& vault, const std::string_view hint) {
+    refuseUnnamedAmong(vault.id, remotesOf(vault), hint);
+}
 
 bool policyAllowsSeveral(const sync::model::Policy& policy) {
     using Remote = sync::model::RemotePolicy;

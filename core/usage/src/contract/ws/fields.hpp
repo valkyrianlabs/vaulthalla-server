@@ -57,6 +57,11 @@ inline WsField intArray(std::string name) { return {.name = std::move(name), .ty
 // Common shapes.
 inline WsField vaultId() { return uinteger("vault_id").gen(gen::ref("vault", {"id"})).desc("Vault id."); }
 
+// Which of a vault's buckets (vault::remotes::resolve). Never needed with one.
+inline WsField remoteId() {
+    return uinteger("remote_id").opt().nullable().desc("One of the vault's remotes (vault.remote.list).");
+}
+
 inline WsField vaultPath(std::string name) {
     return str(std::move(name)).gen(gen::path("/{a}{a}{a}{9}")).desc("Vault-relative path (\"/docs/a.txt\").");
 }

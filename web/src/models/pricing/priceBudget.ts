@@ -292,6 +292,7 @@ export class PriceBudgetTrendStats {
 
 // What pricing.budget.preflight reads: the vault and an optional run id (the daemon plans the sync itself).
 export interface PriceBudgetPreflightPayload {
+  remote_id?: number | null
   vault_id: number
   run_uuid?: string
 }

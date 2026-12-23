@@ -143,7 +143,7 @@ trash, and one that isn't empty needs `--recursive`.
 
 ## `vh fs restore`
 
-::usage[vh fs restore <vault> <path> [--owner id|name] [--days <n>] [--tier standard|bulk] [--yes]]
+::usage[vh fs restore <vault> <path> [--owner id|name] [--remote <remote>] [--days <n>] [--tier standard|bulk] [--yes]]
 
 Asks the provider to make archived files readable again: files whose only copy is in the bucket in an archive storage
 class (AWS `GLACIER` or `DEEP_ARCHIVE`). Without `--yes` nothing is requested; the command shows how many files at the
@@ -155,6 +155,10 @@ twice. It needs Read on each file (files you can't read are left out) and, with 
 permission; the bucket's credential needs `s3:RestoreObject`. See
 [Archive tiers](/vaults/s3-r2-vaults#archive-tiers).
 
+On a vault with [several buckets](/vaults/s3-r2-vaults#several-buckets-for-one-vault) a file that another bucket still has
+in readable form needs no restore: the command counts it and requests nothing for it, unless you name the bucket to
+restore in with `--remote`.
+
 ::docs-table[vh fs restore]{kind="options" from="cli:fs restore" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
@@ -162,6 +166,7 @@ permission; the bucket's credential needs `s3:RestoreObject`. See
 | `--days` |  | `n` |  | How many days the readable copy stays, 1 to 365 (default: 7). |
 | `--tier` |  | `standard\|bulk` |  | Retrieval speed: standard (default) or bulk (slower and cheaper). |
 | `--yes` |  | `flag` |  | Request the restore; without it the command only reports. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ## `vh fs tier`
 
@@ -174,11 +179,13 @@ permission; the bucket's credential needs `s3:RestoreObject`. See
 | `apply` | `<vault> <path>` |  | write | Rewrite the files already stored under a path to the storage tier each has now, with one copy inside the bucket per file. |
 
 What a directory's tier does, and what moving a file or attaching another bucket means for it, is in
-[Storage tiers by directory](/vaults/s3-r2-vaults#storage-tiers-by-directory).
+[Storage tiers by directory](/vaults/s3-r2-vaults#storage-tiers-by-directory). A directory's tier belongs to one bucket.
+On a vault with several, `--remote` names it; it can be left out when only one of the providers has storage tiers, as with
+AWS and Backblaze B2.
 
 ### `vh fs tier set`
 
-::usage[vh fs tier set <vault> <path> <tier> [--owner id|name]]
+::usage[vh fs tier set <vault> <path> <tier> [--owner id|name] [--remote <remote>]]
 
 Only a tier the vault's provider offers is accepted; the command prints its conditions, such as the minimum billing
 period. The path must be a directory; `/` stands for the whole vault. Needs the permission to edit the vault, like the
@@ -188,19 +195,21 @@ vault's own tier.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh fs tier clear`
 
-::usage[vh fs tier clear <vault> <path> [--owner id|name]]
+::usage[vh fs tier clear <vault> <path> [--owner id|name] [--remote <remote>]]
 
 ::docs-table[vh fs tier clear]{kind="options" from="cli:fs tier clear" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh fs tier show`
 
-::usage[vh fs tier show <vault> <path> [--owner id|name]]
+::usage[vh fs tier show <vault> <path> [--owner id|name] [--remote <remote>]]
 
 For a directory it also lists those below with a tier of their own. For a file it shows the storage class its object has
 now, and says when that isn't the one its tier asks for. It reads this server's records and sends no request.
@@ -209,10 +218,11 @@ now, and says when that isn't the one its tier asks for. It reads this server's 
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh fs tier apply`
 
-::usage[vh fs tier apply <vault> <path> [--owner id|name] [--yes]]
+::usage[vh fs tier apply <vault> <path> [--owner id|name] [--remote <remote>] [--yes]]
 
 Without `--yes` nothing is rewritten: the command shows how many files and bytes would be, and which of them are in a
 storage class with a minimum billing period, which the provider charges for in full when a file is replaced early. With
@@ -229,3 +239,4 @@ files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the pro
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--yes` |  | `flag` |  | Rewrite the objects; without it the command only reports. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |

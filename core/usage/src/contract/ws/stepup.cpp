@@ -27,6 +27,7 @@ std::vector<WsStepUp> stepUpTable() {
          "of an orphan claimed over the link; the console is refused recover_requires_device first)"},
         {"vault.layout.migrate", "keys", kTarget, ""},
         {"vault.remote.attach", "keys", kTarget, ""},
+        {"vault.remote.add", "keys", kTarget, "when it starts (start: true), not for the estimate"},
         {"vault.remote.detach", "keys", kTarget, ""},
         {"vault.remote.abort", "keys", kTarget, ""},
         {"mirror.add", "keys", kTarget, "in the web console (bound to the vault): its keys go to another server"},

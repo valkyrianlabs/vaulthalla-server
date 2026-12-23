@@ -187,6 +187,13 @@ std::optional<unsigned int> apiKeyIdFromOption(const CommandCall& call) {
     return key->id;
 }
 
+::vh::vault::remotes::Selector remoteFromOption(const CommandCall& call) {
+    const auto value = optVal(call, "remote");
+    if (!value) return {};
+    if (value->empty()) throw ops::Invalid("--remote takes a remote's name, id or bucket");
+    return *value;
+}
+
 std::optional<bool> encryptFromFlags(const CommandCall& call) {
     const bool on = hasFlag(call, "encrypt"), off = hasFlag(call, "no-encrypt");
     if (on && off) throw ops::Invalid("--encrypt and --no-encrypt are mutually exclusive");

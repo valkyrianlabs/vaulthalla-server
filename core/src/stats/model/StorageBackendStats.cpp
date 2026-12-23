@@ -57,7 +57,7 @@ StorageVaultBackendStats snapshotVault(const std::shared_ptr<storage::Engine>& e
         const auto s3Vault = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(vault);
         if (s3Vault) {
             out.upstreamEncryptionEnabled = s3Vault->encrypt_upstream;
-            if (const auto& bucket = s3Vault->firstRemote().bucket; !bucket.empty()) out.bucket = bucket;
+            if (const auto buckets = s3Vault->bucketNames(); !buckets.empty()) out.bucket = buckets;
         }
     }
 

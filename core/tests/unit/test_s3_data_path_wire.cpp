@@ -15,6 +15,8 @@
 // compared byte for byte (the vl-sigv4 data-path migration was checked that way against the code before it).
 
 #include "../helpers/aws_sessions.hpp"
+#include "recovery/usage/Ledger.hpp"
+#include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ManifestStore.hpp"
 #include "storage/s3/curl/helpers.hpp"
@@ -612,4 +614,36 @@ TEST(S3MultipartCancelledByProvider, ANoSuchUploadFailsTheAttemptAndTheNextStart
         }));
         vh::storage::upstream::guard::clearForTesting();
     }
+}
+
+// Pausing a remote (or closing its access) stops an upload at its next part, and the parts already sent are taken back:
+// left in the bucket, the provider would go on billing them.
+TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
+    using namespace s3wire;
+    namespace access = vh::storage::remote_access;
+    constexpr vh::vault::model::RemoteRef kRemote{.vault_id = 987'001, .id = 987'002};
+    CaptureServer server([&](const Captured& r) {
+        if (r.method == "PUT") access::setPaused(kRemote, true);   // while the first part is on its way
+        return answerLikeS3(r);
+    });
+    vh::storage::upstream::guard::setForTesting({});
+    const auto key = std::make_shared<vh::vault::model::APIKey>(
+        7, "pause-unit", vh::vault::model::S3Provider::AWS, "AKIAPAUSEUNIT0000000", "pause+secret=000000000000000000000",
+        "us-east-2", "http://127.0.0.1:" + std::to_string(server.port()));
+    s3::Controller controller{key, "vh-pause-bucket"};
+    controller.setUsageRemote(kRemote);
+    const s3::RequestOptions options;
+
+    EXPECT_THROW(controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options), std::runtime_error);
+    std::vector<std::string> methods;
+    for (const auto& r : server.take()) methods.push_back(r.method);
+    EXPECT_EQ(methods, (std::vector<std::string>{"POST", "PUT", "DELETE"})) << "begun, one part, taken back";
+    EXPECT_THROW(controller.deleteObject("big.bin"), access::Restricted);
+    EXPECT_TRUE(server.take().empty());
+
+    access::setPaused(kRemote, false);
+    EXPECT_NO_THROW(controller.deleteObject("big.bin"));
+    EXPECT_EQ(server.take().size(), 1u);
+    vh::recovery::usage::resetForTesting();
+    vh::storage::upstream::guard::clearForTesting();
 }

@@ -58,6 +58,7 @@ RETIRED = re.compile(r"\b(VH_LIVE_UPSTREAM|VH_R2_EVENTS_\w*|VH_AWS_ADMIN_\w*)\b"
 LIVE_CREDENTIALS = re.compile(r"\b(VH_R2_ADMIN_\w+|VH_CF_API_TOKEN|VH_B2_TEST_\w+|VH_LIVE_TESTS)\b")
 LIVE_CREDENTIAL_READERS = {
     "core/tests/helpers/live_bucket.hpp", "core/tests/unit/test_live_r2.cpp", "core/tests/unit/test_live_b2.cpp",
+    "core/tests/unit/test_live_pair.cpp",
     "bin/tests/run_unit.sh",
     "tools/lab/providers.env.example", "tools/lab/test_providers.sh",
     # The remote gateway smoke hands the key to the daemon under test as its upstream API key; its bucket is created
@@ -99,6 +100,7 @@ LIVE_FILE_EXCEPTIONS: dict[tuple[str, str], tuple[int, str]] = {
     ("core/tests/unit/test_live_b2.cpp", "createBucket"): (
         3, "LiveB2Guard over a recording transport: a refused name, and a forwarded run bucket name (nothing sent); "
            "the 409 collision check on the run's existing bucket through the guarded B2Admin"),
+    ("core/tests/unit/test_live_pair.cpp", "controller"): (1, "a sync::Controller that doesn't run, no bucket's"),
     ("core/tests/helpers/live_bucket_tool.cpp", "createBucket"): (
         1, "vh_live_bucket creates a fixed tooling bucket after isFixedTestBucket() accepted the name"),
 }

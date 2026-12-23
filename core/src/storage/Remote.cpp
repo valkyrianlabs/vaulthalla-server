@@ -46,7 +46,9 @@ namespace {
 }
 
 Remote::Remote(const CloudEngine& engine, const std::size_t position)
-    : engine_(engine), position_(position), state_(row().state) {}
+    : engine_(engine), position_(position), state_(row().state) {
+    remote_access::setPaused(ref(), state() == vault::model::RemoteState::Paused);
+}
 
 Remote::Remote(const CloudEngine& engine, const std::size_t position, std::shared_ptr<s3::Controller> controller)
     : engine_(engine), position_(position),
@@ -57,6 +59,7 @@ Remote::Remote(const CloudEngine& engine, const std::size_t position, std::share
     controller_->setUsageRemote(ref());   // feeds the local usage ledger (recovery cost estimates)
     applyLayout();
     remote_access::refresh(ref());        // the access gate as the database says (storage/RemoteAccess.hpp)
+    remote_access::setPaused(ref(), state() == vault::model::RemoteState::Paused);
 }
 
 Remote::~Remote() = default;
@@ -76,6 +79,14 @@ remote_access::State Remote::access() const { return remote_access::state(ref())
 void Remote::setState(const vault::model::RemoteState state) const {
     db::query::vault::Remote::setState(ref(), state);
     state_.store(state);
+    remote_access::setPaused(ref(), state == vault::model::RemoteState::Paused);
+}
+
+bool Remote::finishFilling() const {
+    if (!db::query::vault::Remote::finishFilling(ref())) return false;
+    auto filling = vault::model::RemoteState::Filling;
+    state_.compare_exchange_strong(filling, vault::model::RemoteState::Active);
+    return true;
 }
 
 bool Remote::syncs() const {
@@ -83,9 +94,7 @@ bool Remote::syncs() const {
     return now == vault::model::RemoteState::Filling || now == vault::model::RemoteState::Active;
 }
 
-bool Remote::allowsReads() const {
-    return state() != vault::model::RemoteState::Paused && remote_access::allowsReads(remote_access::mode(ref()));
-}
+bool Remote::allowsReads() const { return remote_access::allowsReads(remote_access::mode(ref())); }
 
 bool Remote::allowsWrites() const { return remote_access::allowsWrites(remote_access::mode(ref())); }
 

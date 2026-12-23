@@ -128,6 +128,10 @@ namespace vh::sync {
 
         void initBins();
         void initScopedBins();
+        // The bins of a plan that is only shown: from the recorded index, without a request.
+        void initPreviewBins();
+        // The live files beside s3Map, keyed as the vault's layout asks, and the conflict state.
+        void loadLocalBins();
         // removedKeys from the pending-removals provider (and the scope's own removals).
         void loadRemovedKeys();
         // opaque_v1: re-keys localMap and s3Map by object key and binds remote rows to their files (see `opaque`).
