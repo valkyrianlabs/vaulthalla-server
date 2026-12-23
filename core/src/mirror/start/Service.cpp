@@ -129,13 +129,14 @@ void Service::resetForTesting() {
 }
 
 void Service::runLoop() {
+    constexpr auto look = std::chrono::milliseconds(100);
     while (!shouldStop()) {
         try {
             tick();
         } catch (const std::exception& e) {
             log::Registry::sync()->warn("[MirrorStarter] {}", e.what());
         }
-        for (int i = 0; i < 10 && !shouldStop(); ++i) {
+        for (auto waited = std::chrono::milliseconds(0); waited < kInterval && !shouldStop(); waited += look) {
             {
                 std::scoped_lock lock(mutex_);
                 if (woken_) {
@@ -143,7 +144,7 @@ void Service::runLoop() {
                     break;
                 }
             }
-            lazySleep(kInterval / 10);
+            lazySleep(look);
         }
     }
 }
