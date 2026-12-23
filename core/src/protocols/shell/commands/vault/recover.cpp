@@ -73,8 +73,9 @@ std::string text(const recover_ops::Result& r) {
                            j.contains("opaque") ? "its opaque copy" : "the bucket", r.mode,
                            r.key_available ? "" : " [not started]");
     const auto& c = j["counts"];
-    out += fmt::format("  manifest: {}; {}\n", j.value("blind", false) ? "none usable (blind rebuild)" : "epoch " +
-                                               (j["epoch"].is_null() ? std::string("?") : j["epoch"].dump()),
+    out += fmt::format("  manifest: {}{}; {}\n", j.value("blind", false) ? "none usable (blind rebuild)" : "epoch " +
+                                                 (j["epoch"].is_null() ? std::string("?") : j["epoch"].dump()),
+                       j["published_at"].is_null() ? "" : ", published " + j["published_at"].get<std::string>(),
                        j.value("freshness_report", ""));
     out += fmt::format("  {} file(s), {} folder(s), {} symlink(s), {} in the trash, {} provider version(s), {} snapshot(s) "
                        "({} of {} member(s) restorable from the bucket)\n",

@@ -188,6 +188,7 @@ struct Plan {
     bool blind{false};                             // no usable root: names and the tree are lost (§4.3)
     std::optional<uint64_t> epoch;
     std::optional<std::string> root_sha256;
+    std::optional<std::string> published_at;       // when that root was published: what the restore brings back
     std::optional<std::string> root_etag;
     std::optional<std::string> root_version_id;   // version_log buckets: the canonical head's provider version
     std::optional<std::vector<std::string>> writers;  // the loaded root's writers (a join adds this node to them)

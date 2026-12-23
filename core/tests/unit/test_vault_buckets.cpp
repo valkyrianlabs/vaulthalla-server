@@ -13,9 +13,12 @@
 #include "auth/model/TokenPair.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "concurrency/ThreadPoolManager.hpp"
+#include "crypto/secrets/KeyProvider.hpp"
+#include "crypto/util/encrypt.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/rbac/role/Admin.hpp"
+#include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -23,6 +26,8 @@
 #include "fs/model/File.hpp"
 #include "identities/Manager.hpp"
 #include "ops/Error.hpp"
+#include "ops/VaultKeys.hpp"
+#include "ops/VaultRecover.hpp"
 #include "ops/VaultRemote.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/shell/Router.hpp"
@@ -34,15 +39,19 @@
 #include "rbac/role/Admin.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/SystemHealth.hpp"
+#include "storage/BucketCapability.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
+#include "storage/s3/ManifestStore.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/Event.hpp"
 #include "vault/APIKeyManager.hpp"
+#include "vault/KeyAttestation.hpp"
+#include "vault/RecoveryEnvelopes.hpp"
 #include "vault/RemoteAttach.hpp"
 #include "vault/RemoteDetach.hpp"
 #include "vault/Remotes.hpp"
@@ -52,6 +61,8 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
+#include <vl/keykit/kit.hpp>
+#include <vl/keykit/seed.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -923,6 +934,164 @@ TEST_F(VaultBucketsTest, ARemovalWaitsForPassesAndGoesOnAfterACrashOrAFailure) {
     EXPECT_EQ(removal(f).state, rd::State::Done);
     EXPECT_EQ(rows(f), 1u);
     EXPECT_EQ(f.engine()->remotes().size(), 1u);
+}
+
+// ---- each bucket alone gives the vault back -------------------------------------------------------------------------
+
+class VaultBucketsRecoveryTest : public VaultBucketsTest {
+protected:
+    void TearDown() override {
+        if (skipTests) return;
+        ops::vault_recover::setStoreFactoryForTesting({});
+        ops::vault_recover::setEngineHookForTesting({});
+        vault::envelopes::setStoreFactoryForTesting({});
+        storage::bucket_capability::setControllerFactoryForTesting({});
+    }
+
+    // The server is gone: its vault, its disk, its signing keys and its id. The buckets are left.
+    static void lose(const uint32_t vaultId) {
+        runtime::Deps::get().storageManager->removeVault(vaultId);
+        storage::remote_access::clear();
+        db::Transactions::exec("test_vault_buckets::lose", [](pqxx::work& txn) {
+            for (const auto* t : {"vault_keys", "vault_keys_trashed", "vault_deletion_key"})
+                txn.exec(std::string("UPDATE ") + t + " SET attestation_key_id = NULL, attestation = NULL");
+            txn.exec("DELETE FROM key_attestation_keys");
+            txn.exec("UPDATE device_node SET node_id = gen_random_uuid()::text");
+        });
+        crypto::secrets::KeyProvider provider(paths::testMode ? "test_key_attest" : "key_attest");
+        provider.updateMasterKey(vl::keykit::SecretBytes::random(32).bytes());
+        vault::attestation::resetForTesting();
+    }
+
+    static json exportOf(const Fixture& f) {
+        return ops::vault_keys::toJson(ops::vault_keys::exportVault(superUser, f.vault, ops::vault_keys::Channel::Cli), "admin");
+    }
+
+    // Through `vh vault recover`'s operation, from one bucket.
+    static ops::vault_recover::Result recover(const std::string& bucketName, const std::shared_ptr<VersionedBucket>& bucket,
+                                              const unsigned int apiKey, const json* exported, const json* kit = nullptr) {
+        storage::bucket_capability::setControllerFactoryForTesting(
+            [bucket](unsigned int, const std::string&) -> std::shared_ptr<storage::s3::Controller> { return bucket; });
+        ops::vault_recover::setStoreFactoryForTesting(
+            [bucket](unsigned, const std::string&) { return std::make_shared<storage::s3::ManifestStore>(bucket); });
+        vault::envelopes::setStoreFactoryForTesting(
+            [bucket](vault::model::RemoteRef) { return std::make_shared<storage::s3::ManifestStore>(bucket); });
+        ops::vault_recover::setEngineHookForTesting([bucket](const std::shared_ptr<storage::Engine>& engine) {
+            const auto cloud = std::static_pointer_cast<storage::CloudEngine>(engine);
+            cloud->setS3ControllerForTesting(bucket);
+            cloud->setRemoteFetchGate([](const storage::CloudEngine&, const storage::RemoteFetchRequest&) {
+                return std::unique_ptr<storage::RemoteFetchReservation>{};
+            });
+        });
+        ops::vault_recover::Request request;
+        request.api_key_id = apiKey;
+        request.bucket = bucketName;
+        request.exported = exported;
+        request.kit = kit;
+        return ops::vault_recover::recover(superUser, request, ops::vault_keys::Channel::Cli);
+    }
+};
+
+TEST_F(VaultBucketsRecoveryTest, EitherBucketAloneGivesTheWholeVaultBack) {
+    for (const bool first : {true, false}) {
+        SCOPED_TRACE(first ? "AWS-like" : "B2-like");
+        const auto f = withTwo({"/a.txt", "/b.txt"});
+        const auto uid = db::query::vault::Vault::getVault(f.vault)->uid;
+        const auto keyA = f.remote("aws").api_key_id;
+        const auto exported = exportOf(f);
+        lose(f.vault);
+        const auto r = recover(first ? f.bucketA : f.bucketB, first ? f.a : f.b, first ? keyA : f.keyB, &exported);
+        ASSERT_TRUE(r.written) << r.report.dump(2);
+        EXPECT_EQ(r.mode, "canonical") << r.report.dump(2);
+        EXPECT_FALSE(r.report.at("published_at").is_null());
+        Fixture back = f;
+        back.vault = *r.vault_id;
+        EXPECT_EQ(db::query::vault::Vault::getVault(back.vault)->uid, uid);
+        EXPECT_EQ(rows(back), 1u);
+        forget(f);
+        for (const auto* path : {"/a.txt", "/b.txt"}) EXPECT_EQ(read(back, path), std::string("content of ") + path);
+        EXPECT_TRUE((first ? f.b : f.a)->requests().empty()) << "the other bucket isn't needed";
+
+        // The other one still holds the vault: it isn't added over, and nothing in it changes.
+        const auto& other = first ? f.b : f.a;
+        const auto kept = other->keys();
+        buckets[f.bucketA] = f.a;
+        const auto [code, text] = cli("vault remote add " + back.id() + " --api-key " + std::to_string(first ? f.keyB : keyA) +
+                                      " --bucket " + (first ? f.bucketB : f.bucketA) + " --yes");
+        EXPECT_NE(code, 0);
+        EXPECT_NE(text.find("already holds this vault's files"), std::string::npos) << text;
+        EXPECT_NE(text.find("isn't possible yet"), std::string::npos) << text;
+        EXPECT_EQ(other->keys(), kept);
+        EXPECT_EQ(rows(back), 1u);
+    }
+}
+
+TEST_F(VaultBucketsRecoveryTest, ABucketThatWasBehindGivesItsLastPublishAndArchivedFilesStayArchived) {
+    const auto f = withTwo({"/a.txt"}, "deep_archive");
+    ASSERT_EQ(cli("vault remote set " + f.id() + " aws --pause").first, 0);
+    write(f, "/later.txt", "after the first bucket stopped");
+    (void)pass(f, "b2");
+    const auto published = db::query::sync::Manifest::state(f.engine()->s3Vault()->refOf(f.remote("aws")));
+    const auto keyA = f.remote("aws").api_key_id;
+    const auto exported = exportOf(f);
+    lose(f.vault);
+    forget(f);
+    const auto r = recover(f.bucketA, f.a, keyA, &exported);
+    ASSERT_TRUE(r.written) << r.report.dump(2);
+    EXPECT_EQ(r.report.at("epoch"), *published.epoch);
+    EXPECT_FALSE(r.report.at("published_at").is_null());
+    Fixture back = f;
+    back.vault = *r.vault_id;
+    ASSERT_TRUE(row(back, "/a.txt"));
+    EXPECT_FALSE(row(back, "/later.txt")) << "never reached this bucket";
+    const auto archived = cli("fs restore " + back.id() + " /a.txt").second;
+    EXPECT_NE(archived.find("DEEP_ARCHIVE"), std::string::npos) << archived;
+    EXPECT_THROW((void)read(back, "/a.txt"), storage::ContentArchived);
+}
+
+// A kit has room for one chain position, the first bucket's. Against the other bucket it is about nothing: refused, and
+// the refusal says what that can mean and what works.
+TEST_F(VaultBucketsRecoveryTest, AKitsCheckpointIsAboutTheFirstBucketOnly) {
+    const auto f = withTwo({"/a.txt"});
+    const auto status = ops::vault_keys::status(superUser, f.vault).front();
+    const auto epochOf = [&](const char* remote) {
+        return *db::query::sync::Manifest::state(f.engine()->s3Vault()->refOf(f.remote(remote))).epoch;
+    };
+    ASSERT_TRUE(status.checkpoint);
+    ASSERT_EQ(status.checkpoint->epoch, epochOf("aws"));
+    const auto keyA = f.remote("aws").api_key_id;
+    vl::keykit::KitVault entry;
+    entry.vault_uid = *db::query::vault::Vault::getVault(f.vault)->uid;
+    entry.origin_node_id = status.node_id;
+    entry.origin_vault_id = f.vault;
+    for (const auto& k : status.attestation_public_keys)
+        entry.attestation_public_keys.push_back({k.key_id, crypto::util::b64_decode(k.public_key)});
+    const auto b2 = epochOf("b2");
+    entry.checkpoint = vl::keykit::KitCheckpoint{b2, status.checkpoint->root_sha256, std::nullopt};   // the same epoch there
+    const auto seed = vl::keykit::RecoverySeed::generate().text();
+    const auto exported = exportOf(f);
+    const auto kitWith = [&](const std::optional<vl::keykit::KitCheckpoint>& checkpoint) {
+        auto e = entry;
+        e.checkpoint = checkpoint;
+        return vl::keykit::toJson(vl::keykit::Kit{vl::keykit::RecoverySeed::parse(seed), {e}});
+    };
+    const auto same = kitWith(entry.checkpoint);
+    const auto own = kitWith(vl::keykit::KitCheckpoint{status.checkpoint->epoch, status.checkpoint->root_sha256, std::nullopt});
+    const auto without = kitWith(std::nullopt);
+    lose(f.vault);
+    std::string text;
+    try {
+        (void)recover(f.bucketB, f.b, f.keyB, &exported, &same);
+        ADD_FAILURE() << "accepted another bucket's chain position";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, "fork");
+        text = e.what();
+    }
+    EXPECT_NE(text.find("about the first of them only"), std::string::npos) << text;
+    EXPECT_TRUE(recover(f.bucketB, f.b, f.keyB, &exported, &without).written);
+    lose(static_cast<uint32_t>(count("SELECT vault_id FROM vault_remote WHERE bucket = $1", pqxx::params{f.bucketB})));
+    const auto r = recover(f.bucketA, f.a, keyA, &exported, &own);
+    EXPECT_EQ(r.report.at("freshness"), "verified") << "it is this bucket's";
 }
 
 }
