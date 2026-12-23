@@ -444,10 +444,14 @@ Aliases include `vh vault keys`.
 
 ```bash
 vh vault keys export <vault-or-all> --recipient <gpg-fingerprint> --output /var/lib/vaulthalla/vault-keys.json.gpg
-vh vault keys rotate <vault-or-all> [--sync-now]
+vh vault keys rotate <vault-or-all> [--sync-now] [--yes]
 vh vault keys import <vault> --file <export>|--recovery-kit <kit> [--salvage]
 vh vault keys recipient add <vault> --public-key <key> [--label <text>]
 ```
+
+`rotate` starts at once, except for a vault with several buckets or with archived objects: there it first reports what each
+bucket would be sent, what is downloaded and what that costs, and starts with `--yes`
+([Rotating The Key Of A Vault With Several Buckets](/vaults/s3-r2-vaults#rotating-the-key-of-a-vault-with-several-buckets)).
 
 `--output` is written by the daemon, so it is an absolute path on the server. Unencrypted key exports are dangerous:
 prefer `--recipient`.
@@ -503,13 +507,14 @@ vault's bucket; `import --recovery-kit` restores keys with that kit after the ho
 
 ### `vh vault key rotate`
 
-::usage[vh vault key rotate <vault> [--owner id|name] [--now]]
+::usage[vh vault key rotate <vault> [--owner id|name] [--now] [--yes]]
 
 ::docs-table[vh vault key rotate]{kind="options" from="cli:vault key rotate" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--now` | `--sync-now, --sync` | `flag` |  | Immediately synchronize the vault after key rotation. |
+| `--yes` |  | `flag` |  | Start; without it, a rotation in a vault with several buckets or archived objects is only reported. |
 
 ### `vh vault key inspect`
 

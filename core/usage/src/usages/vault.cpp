@@ -1021,10 +1021,14 @@ static std::shared_ptr<CommandUsage> key_rotate(const std::weak_ptr<CommandUsage
     cmd->aliases = {"rotate", "renew"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Start an encryption key rotation for a vault (or 'all'). Existing data is re-encrypted by "
-                       "the next sync; a vault whose rotation is already pending is reported, not rotated again.";
+                       "the next sync; a vault whose rotation is already pending is reported, not rotated again. For a "
+                       "vault with several buckets or with archived objects it first only reports what would be uploaded, "
+                       "downloaded and rewritten in each bucket and what that costs: --yes starts it.";
     cmd->positionals = {vaultOrAll};
     cmd->optional = {owner};
-    cmd->optional_flags = {syncNowFlag};
+    cmd->optional_flags = {syncNowFlag,
+                           Flag::Alias("yes", "Start; without it, a rotation in a vault with several buckets or archived "
+                                              "objects is only reported", "yes")};
     cmd->examples = {
         {"vh vault keys rotate 42 --sync-now",
          "Rotate the encryption key for the vault with ID 42 and immediately sync."},
