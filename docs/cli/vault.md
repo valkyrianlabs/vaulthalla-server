@@ -281,7 +281,7 @@ vh-recovery kit show kit.json
 | `--generation` |  | `number` |  | With an opaque copy: the manifest generation to restore (default: the copy's head, always whole). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--dry-run` |  | `flag` |  | Read the bucket and report what a restore would do; write nothing. |
-| `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback). |
+| `--accept-rollback` |  | `flag` |  | Restore a manifest older than the kit's checkpoint (a possible rollback), or one that contradicts a checkpoint which doesn't say which bucket it is of. |
 | `--salvage` |  | `flag` |  | Versions that can't be proven: re-encrypt what their keys decrypt under a fresh key; never store the supplied keys. |
 | `--from-cloud` |  | `flag` |  | Instead of --kit or --export: have the keys relayed through a linked Vaulthalla Cloud account, which is not yet available (needs --vault-uid and a terminal). |
 | `--keep-copy` |  | `flag` |  | With --from-orphan: keep the copy on that server as this vault's opaque copy (it is re-bound to this server; the next delivery sends only what changed). Not with a salvage or --generation other than the head. |

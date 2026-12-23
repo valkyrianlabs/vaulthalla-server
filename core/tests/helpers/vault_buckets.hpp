@@ -308,9 +308,22 @@ protected:
         return ops::vault_keys::toJson(ops::vault_keys::exportVault(superUser, f.vault, ops::vault_keys::Channel::Cli), "admin");
     }
 
+    // The recovery kit `vh-recovery kit add-vault` makes from `vh vault keys status --json` as it is now.
+    static json kitOf(const Fixture& f) {
+        const auto status = ops::vault_keys::toJson(ops::vault_keys::status(superUser, f.vault).front());
+        json entry{{"vault_uid", status.at("vault_uid")},
+                   {"origin", {{"node_id", status.at("node_id")}, {"vault_id", f.vault}}},
+                   {"attestation_public_keys", status.at("attestation_public_keys")},
+                   {"checkpoint", status.at("checkpoint")},
+                   {"bucket_checkpoints", status.at("bucket_checkpoints")}};
+        return vl::keykit::toJson(vl::keykit::Kit{vl::keykit::RecoverySeed::generate(),
+                                                  {vl::keykit::kitVaultFromJson(entry)}});
+    }
+
     // Through `vh vault recover`'s operation, from one bucket.
     static ops::vault_recover::Result recover(const std::string& bucketName, const std::shared_ptr<VersionedBucket>& bucket,
-                                              const unsigned int apiKey, const json* exported, const json* kit = nullptr) {
+                                              const unsigned int apiKey, const json* exported, const json* kit = nullptr,
+                                              ops::vault_recover::Request request = {}) {
         storage::bucket_capability::setControllerFactoryForTesting(
             [bucket](unsigned int, const std::string&) -> std::shared_ptr<storage::s3::Controller> { return bucket; });
         ops::vault_recover::setStoreFactoryForTesting(
@@ -324,7 +337,6 @@ protected:
                 return std::unique_ptr<storage::RemoteFetchReservation>{};
             });
         });
-        ops::vault_recover::Request request;
         request.api_key_id = apiKey;
         request.bucket = bucketName;
         request.exported = exported;

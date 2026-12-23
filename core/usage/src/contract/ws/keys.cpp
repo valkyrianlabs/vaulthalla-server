@@ -183,7 +183,9 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                     str("into").opt().nullable().desc("The restored vault's name (default: the manifest's)."),
                     str("vault_uid").opt().nullable().desc("Which vault of the bucket (default: the kit's)."),
                     uinteger("owner_id").opt().nullable().desc("The owner (default: the caller)."),
-                    boolean("accept_rollback").opt().desc("Restore a root older than the kit's checkpoint."),
+                    boolean("accept_rollback").opt().desc(
+                        "Restore a root older than the kit's checkpoint; or, with a checkpoint that doesn't say which "
+                        "bucket it is of, one that contradicts it (fork)."),
                     boolean("dry_run").opt().desc("Report only; write nothing."),
                     boolean("salvage").opt().desc("Re-encrypt what unproven versions decrypt under a fresh key."),
                     str("confirm_name").opt().nullable().desc("The restored vault's name: the person confirmed a salvage.")},

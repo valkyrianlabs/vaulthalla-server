@@ -71,9 +71,9 @@ struct Material {
     std::optional<vl::keykit::Kit> kit;
     std::vector<ExportedVault> exports;
     // A checkpoint recorded outside the bucket and outside the kit: the one Vaulthalla Cloud holds for an enrolled vault
-    // (`vh vault recover --from-cloud`). It bounds rollback like the kit's (§4.5) when the kit's entry has none. It was
-    // uploaded by the vault's own node at enrollment; the cloud can withhold it or give an older one, which bounds less,
-    // never more, and a root that forks from it is refused like any other.
+    // (`vh vault recover --from-cloud`). It bounds rollback like a kit's `checkpoint` (§4.5) when the kit's entry has no
+    // position at all, and like that one it doesn't say which of the vault's buckets it is of. It was uploaded by the
+    // vault's own node at enrollment; the cloud can withhold it or give an older one, which bounds less, never more.
     std::optional<vl::keykit::KitCheckpoint> checkpoint;
 };
 
@@ -147,8 +147,17 @@ private:
     std::string code_;
 };
 
+// Where the restore reads from, as a kit's bucket_checkpoints name a bucket (vl::keykit::sameBucket).
+struct BucketAt {
+    std::string bucket;
+    std::string endpoint;   // of the API key it is read with: a URL or a host
+};
+
 struct Options {
     std::optional<Uid> vault_uid;                 // which vault in the bucket (default: the kit's, else the bucket's hint)
+    std::optional<BucketAt> source;               // nullopt: not known, so no entry of bucket_checkpoints is about it
+    // Restore what a checkpoint speaks against: a state older than it, or, for a checkpoint that doesn't say which
+    // bucket it is of, a chain it isn't in. A fork from the bucket's own checkpoint is refused all the same.
     bool accept_rollback{false};
     std::vector<std::vector<uint8_t>> self_keys;  // this node's attestation public keys
     // A join (vh vault join): the bucket is shared with the writers the root names, so an object no live entry names
@@ -220,7 +229,7 @@ struct Plan {
 };
 
 // Reads the bucket and the material and decides everything a restore needs. Throws Refusal (no key material, a kit for
-// another vault, a wrong seed, a rollback without accept_rollback, a fork), or the store's errors.
+// another vault, a wrong seed, a rollback without accept_rollback, a fork: see Options), or the store's errors.
 [[nodiscard]] Plan plan(vl::vaultfmt::manifest::ObjectStore& store, const Material& material, const Options& options);
 
 // The report a dry run returns (and a restore extends): never key material.

@@ -24,6 +24,5 @@ says which one to set.
 
 **What such a vault can't do yet:** event-driven sync, replicas, read grants, provider versioning, managed storage and key
 salvage don't work with several buckets. Detaching a vault, or deleting it together with its bucket,
-needs all but one bucket to be taken away first. A recovery kit knows the position of the first bucket's index only: to
-recover from another bucket, use a key export. A bucket that already holds the vault can't be connected to it again. The
+needs all but one bucket to be taken away first. A bucket that already holds the vault can't be connected to it again. The
 web console shows only the first bucket.
