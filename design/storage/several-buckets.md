@@ -604,7 +604,10 @@ regression there has one cause. There is no honest shortcut: a second bucket sha
 the first bucket's record of what it holds. Two separate vaults with the same files avoid the work, but have different
 keys and uids, double the disk use and cannot stand in for each other.
 
-Contract fields land with the slice that fills them, so slice 6 is screens only. A small Desktop
+Contract fields land with the slice that fills them, so slice 6 is screens only, with one exception: downloading for
+`fs.keep.set` and freeing with `fs.free` still run inside the ws request, on one of the server's few connection threads. A
+request stops after 20 seconds, but not within a file, and a large one takes minutes. Before the console and Desktop offer
+them they have to become a job whose progress is asked for. A small Desktop
 "add a second bucket" sheet can move into slice 2 if the feature should be usable from there first. Slices 3 and 4 should ship with 2 or
 right after: a vault that cannot rotate its key is acceptable only briefly.
 

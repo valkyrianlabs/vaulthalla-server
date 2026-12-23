@@ -57,6 +57,7 @@ enum class Why {
     Busy               // the vault is busy with something that must be alone with it
 };
 [[nodiscard]] std::string_view code(Why why);
+[[nodiscard]] bool temporary(Why why);   // it ends by itself, as an upload does: nobody has to do anything about it
 
 struct Stay {
     Why why{};
@@ -143,11 +144,13 @@ using Stays = std::map<Why, Count>;
 [[nodiscard]] nlohmann::json toJson(const Stays& stays);   // {code: {files, bytes}}
 
 // Frees these files in their order, within the vault's request and price budgets.
+inline constexpr std::size_t kReservedFiles = 100;   // whose requests are reserved in the price budget at once
 struct FreeRun {
     Count freed;
     std::vector<std::pair<std::shared_ptr<fs::model::File>, Stay>> stayed;
     std::optional<std::string> stopped;   // why it ended before the end: the time, a budget, a bucket that doesn't answer
     std::size_t looked_at{};              // files it got to
+    std::size_t reserved{};               // files whose requests were reserved
 };
 [[nodiscard]] FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider,
                               const std::vector<std::shared_ptr<fs::model::File>>& files, std::optional<uint64_t> enough,

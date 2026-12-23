@@ -247,7 +247,7 @@ KeepView show(const Actor& actor, const uint32_t vaultId, const std::filesystem:
 }
 
 KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
-               const bool send) {
+               const bool send, const unsigned int seconds) {
     namespace d = fs_local_detail;
     const auto t = d::target(actor, vaultId, path);
     d::requireEdit(actor, vaultId, "fs.keep");
@@ -304,7 +304,7 @@ KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem
         report.set = true;
     }
     if (report.set && !missing.empty()) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kMaxRunSeconds);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
         std::size_t next = 0;
         for (; next < missing.size() && !report.stopped; ++next) {
             const auto& f = missing[next];
@@ -399,7 +399,7 @@ FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesyste
             throw Refused("not_releasable", path.string() + " stays on this server: " + d::space::text(report.stays.front().stay));
         return report;
     }
-    const auto run = d::space::freeAll(*t.engine, decider, candidates, std::nullopt, kMaxRunSeconds, "fs.free", path.string());
+    const auto run = d::space::freeAll(*t.engine, decider, candidates, std::nullopt, ask.seconds, "fs.free", path.string());
     report.freed = run.freed;
     report.stopped = run.stopped;
     report.left = candidates.size() - run.looked_at;

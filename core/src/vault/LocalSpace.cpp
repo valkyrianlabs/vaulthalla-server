@@ -221,6 +221,17 @@ std::string text(const Stay& stay) {
     return "the vault is busy";
 }
 
+bool temporary(const Why why) {
+    using enum Why;
+    switch (why) {
+    case BucketsChanging: case Rotating: case Unfinished: case Open: case Backlog: case NotUploaded: case Filling:
+    case NotPublished: case Unreachable: case Changed: case Busy: return true;
+    case NotCache: case ReadableNames: case Mirrored: case Versioned: case Kept: case Conflict: case Paused: case Restricted:
+    case Archived: case ChangedInBucket: case Unproven: case Budget: case Snapshot: case Damaged: return false;
+    }
+    return false;
+}
+
 // ---- pins ---------------------------------------------------------------------------------------------------------------
 
 Pins::Pins(const uint32_t vaultId) : pins_(db::query::fs::LocalSpace::pins(vaultId)) {
@@ -591,32 +602,46 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
     using recovery::provider::metering::PriceReservation;
     const auto vaultId = engine.vault->id;
     FreeRun run;
-    // As many as it takes; the rest isn't asked about. Two HEADs per bucket and file: what has to be read back is reserved
-    // when it is (CloudEngine::readBack).
-    std::size_t wanted = 0;
-    for (uint64_t bytes = 0; wanted < files.size() && (!enough || bytes < *enough); ++wanted) bytes += sealedSize(*files[wanted]);
-    if (!wanted) return run;
-    sync::model::S3CostEstimate planned;
-    planned.head_requests = 2 * wanted;
+    // Two HEADs per bucket and file, reserved for a few files at a time: a run may end long before the last one, and what is
+    // reserved is charged. What has to be read back is reserved when it is (CloudEngine::readBack).
     std::vector<std::unique_ptr<PriceReservation>> price;
-    try {
-        for (const auto& remote : engine.remotes())
-            price.push_back(std::make_unique<PriceReservation>(*remote, planned, operation, path));
-    } catch (const storage::ContentUnavailable& e) {
-        for (const auto& r : price) r->release();
-        run.stopped = e.what();
-        return run;
-    }
+    std::size_t reserved = 0;
+    const auto settle = [&] {
+        for (const auto& r : price) r->commit();
+        price.clear();
+    };
+    const auto reserve = [&](const std::size_t from) {
+        uint64_t bytes = run.freed.bytes;
+        for (reserved = 0; reserved < kReservedFiles && from + reserved < files.size() && (!enough || bytes < *enough); ++reserved)
+            bytes += sealedSize(*files[from + reserved]);
+        run.reserved += reserved;
+        sync::model::S3CostEstimate planned;
+        planned.head_requests = 2 * reserved;
+        try {
+            for (const auto& remote : engine.remotes())
+                price.push_back(std::make_unique<PriceReservation>(*remote, planned, operation, path));
+        } catch (const storage::ContentUnavailable& e) {
+            for (const auto& r : price) r->release();
+            price.clear();
+            run.stopped = e.what();
+        }
+    };
 
     const auto policy = engine.remote_policy();
     const storage::ScopedS3RequestUsageCapture budget(engine,
                                                       policy ? std::make_optional(policy->s3_request_budget) : std::nullopt);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-    for (const auto& f : files) {
+    for (std::size_t i = 0; i < files.size(); ++i, --reserved) {
+        const auto& f = files[i];
         if (enough && run.freed.bytes >= *enough) break;
         if (run.looked_at && std::chrono::steady_clock::now() >= deadline) {
             run.stopped = "the time for one run is up";
             break;
+        }
+        if (!reserved) {
+            settle();
+            reserve(i);
+            if (run.stopped) break;
         }
         std::optional<Stay> stay;
         try {
@@ -644,7 +669,7 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             break;
         }
     }
-    for (const auto& r : price) r->commit();
+    settle();
     return run;
 }
 
@@ -663,9 +688,9 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
     Decider decider(engine);
     const auto whole = decider.vault();
     const auto used = d::Space::lastUses(vaultId);
-    const auto lastUse = [&](const d::FilePtr& f) {
+    const auto lastUse = [&](const d::FilePtr& f) {   // written over since it was last opened: that counts too
         const auto it = used.find(f->id);
-        return it != used.end() ? it->second : f->updated_at;
+        return it != used.end() ? std::max(it->second, f->updated_at) : f->updated_at;
     };
     std::ranges::stable_sort(held.files, {}, lastUse);
 
@@ -695,8 +720,11 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
             for (const auto& f : candidates) run.stays[Why::Budget].add(sealedSize(*f));
     }
     if (run.after <= *limit) run.stays.clear();
-    // Reported as not met only once nothing is left to try.
-    const bool unmet = run.after > *limit && (!run.unfinished || !freed.looked_at);
+    // Reported as not met only once nothing is left to try, and what is merely on its way (an upload, say) couldn't help.
+    uint64_t waiting = 0;
+    for (const auto& [why, count] : run.stays)
+        if (temporary(why)) waiting += count.bytes;
+    const bool unmet = run.after - std::min(waiting, run.after) > *limit && (!run.unfinished || !freed.looked_at);
     d::Space::recordMeasured(vaultId, run.after, now, unmet ? toJson(run.stays) : nlohmann::json(nullptr));
     if (run.freed.files || unmet)
         log::Registry::storage()->info("[LocalSpace] Vault {}: {} on disk with a limit of {}; freed {} file(s), {}{}", vaultId,

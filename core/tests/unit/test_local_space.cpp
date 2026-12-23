@@ -695,11 +695,13 @@ TEST_F(LocalSpaceTest, OverTheLimitTheLeastRecentlyUsedGoFirst) {
     const auto f = two({"/old.txt", "/kept.txt", "/used.txt", "/new.txt"});
     const auto engine = f.engine();
     const auto now = std::time(nullptr);
-    sql("UPDATE fs_entry SET updated_at = CURRENT_TIMESTAMP - INTERVAL '9 days' WHERE id = $1", {row(f, "/used.txt")->id});
+    // The modification date is the later of the two only for new.txt, which was written over since it was opened.
+    sql("UPDATE fs_entry SET updated_at = CURRENT_TIMESTAMP - INTERVAL '9 days' WHERE vault_id = $1", {f.vault});
+    sql("UPDATE fs_entry SET updated_at = to_timestamp($2) WHERE id = $1", {row(f, "/new.txt")->id, now - 1000});
     Settings::noteUse(row(f, "/old.txt")->id, now - 5000);
     Settings::noteUse(row(f, "/kept.txt")->id, now - 9000);
     Settings::noteUse(row(f, "/used.txt")->id, now - 100);
-    Settings::noteUse(row(f, "/new.txt")->id, now - 1000);
+    Settings::noteUse(row(f, "/new.txt")->id, now - 9500);
     ASSERT_TRUE(Settings::setPin(f.vault, row(f, "/kept.txt")->id, true));
     EXPECT_FALSE(space::enforceLimit(engine, now)) << "off: nothing is looked at";
 
@@ -733,6 +735,37 @@ TEST_F(LocalSpaceTest, OverTheLimitTheLeastRecentlyUsedGoFirst) {
 
     ASSERT_EQ(cli("vault update " + f.id() + " --local-limit off").first, 0);
     EXPECT_TRUE(Settings::unmet().empty());
+}
+
+// A large upload is over the limit until it is done, and nobody has to do anything about that.
+TEST_F(LocalSpaceTest, WhatIsStillBeingSentIsNoFinding) {
+    const auto f = two({"/a.txt"});
+    write(f, "/new.txt", "not sent yet");
+    ASSERT_EQ(cli("vault update " + f.id() + " --local-limit 1").first, 0);
+    auto run = space::enforceLimit(f.engine());
+    ASSERT_TRUE(run);
+    EXPECT_EQ(run->freed.files, 1u);
+    EXPECT_EQ(run->stays.at(Why::NotUploaded).files, 1u);
+    EXPECT_GT(run->after, run->limit);
+    EXPECT_TRUE(Settings::unmet().empty());
+
+    ASSERT_TRUE(Settings::setPin(f.vault, row(f, "/new.txt")->id, true));
+    (void)space::enforceLimit(f.engine());
+    EXPECT_EQ(Settings::unmet().size(), 1u) << "that lasts";
+    Settings::setLimit(f.vault, std::nullopt);
+}
+
+// What a run reserves in the price budget is charged: a long list of files it never gets to must not be in it.
+TEST_F(LocalSpaceTest, ARunReservesTheRequestsOfAFewFilesAtATime) {
+    const auto f = two({"/a.txt", "/b.txt"});
+    const auto engine = f.engine();
+    std::vector<std::shared_ptr<fs::model::File>> many(5 * space::kReservedFiles, row(f, "/a.txt"));
+    many.front() = row(f, "/b.txt");
+    space::Decider decider(engine);
+    const auto run = space::freeAll(*engine, decider, many, std::nullopt, 0, "test.free", "/");
+    EXPECT_EQ(run.looked_at, 1u) << "no time: one file, always";
+    EXPECT_EQ(run.freed.files, 1u);
+    EXPECT_EQ(run.reserved, space::kReservedFiles);
 }
 
 TEST_F(LocalSpaceTest, TheMaintenancePassEnforcesItAndABucketThatDoesNotAnswerIsAskedNextTime) {

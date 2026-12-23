@@ -151,8 +151,8 @@ std::vector<WsCommandUsage> fsCommands() {
                        "disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it "
                        "stays with the entry through renames and moves. When files have to be downloaded nothing changes "
                        "without `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when "
-                       "they don't fit. Archived files are named, never restored. One request downloads for up to five "
-                       "minutes. Needs vault Edit and Lookup on the path, with `fetch` also vault sync Trigger.",
+                       "they don't fit. Archived files are named, never restored. A request begins no further file "
+                       "after 20 seconds: send it again while `left` isn't 0. Needs vault Edit and Lookup on the path, with `fetch` also vault sync Trigger.",
         .payload = {vaultId(), vaultPath("path"), boolean("keep").opt().nullable().desc("Default true."),
                     boolean("fetch").opt().nullable().desc("Set it and download what is missing.")},
         .response = modelFields("FsKeepSet"),
@@ -186,8 +186,8 @@ std::vector<WsCommandUsage> fsCommands() {
         .description = "Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that "
                        "the vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports "
                        "what would go, what stays and why. archived_ok also frees files whose other copies are all archived, "
-                       "confirmed with the vault's name. One request works for up to five minutes. A single file that has to "
-                       "stay is refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and "
+                       "confirmed with the vault's name. A request begins no further file after 20 seconds: send it again while "
+                       "`left` isn't 0. A single file that has to stay is refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and "
                        "Lookup on the path.",
         .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
                     boolean("archived_ok").opt().nullable(),

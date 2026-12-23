@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '09e9cb3c37383f07b76b567afdf66c63e7a58c8fcc59b2d05a77974889a23a6c'
+export const WS_CONTRACT_HASH = 'e494081671dc753b08aeb6098af5bfad86fc7169db302737794d081783f9e67e'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'b291d19c7634bb560718d63e9da5934828dc91e0e16d7ab03567fe30ae7f3341'
@@ -6430,9 +6430,9 @@ export interface WsContract {
    * Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the
    * vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports what
    * would go, what stays and why. archived_ok also frees files whose other copies are all archived, confirmed
-   * with the vault's name. One request works for up to five minutes. A single file that has to stay is
-   * refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on the
-   * path.
+   * with the vault's name. A request begins no further file after 20 seconds: send it again while `left`
+   * isn't 0. A single file that has to stay is refused (not_releasable). For S3 vaults with the sync strategy
+   * cache. Needs vault Edit and Lookup on the path.
    */
   'fs.free': {
     payload: {
@@ -6477,8 +6477,9 @@ export interface WsContract {
    * disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it stays
    * with the entry through renames and moves. When files have to be downloaded nothing changes without
    * `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when they don't
-   * fit. Archived files are named, never restored. One request downloads for up to five minutes. Needs vault
-   * Edit and Lookup on the path, with `fetch` also vault sync Trigger.
+   * fit. Archived files are named, never restored. A request begins no further file after 20 seconds: send it
+   * again while `left` isn't 0. Needs vault Edit and Lookup on the path, with `fetch` also vault sync
+   * Trigger.
    */
   'fs.keep.set': {
     payload: { vault_id: number; path: string; keep?: boolean | null; fetch?: boolean | null }

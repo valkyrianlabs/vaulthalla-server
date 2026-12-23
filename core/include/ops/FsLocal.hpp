@@ -24,7 +24,9 @@ namespace vh::ops::fs::local {
 
 using vh::vault::local_space::Count;
 
-inline constexpr unsigned int kMaxRunSeconds = 300;   // one call; run it again for the rest
+// A call begins no further file after this long; run it again for the rest. A ws request has a thread of the server's few to
+// itself while it runs.
+inline constexpr unsigned int kMaxRunSeconds = 300, kWsRunSeconds = 20;
 inline constexpr std::size_t kFilesNamed = 20;        // of each kind in a report
 
 // A file's copy in one bucket.
@@ -83,13 +85,15 @@ struct KeepReport {
 };
 // `keep` false: files under it may be freed though a folder above it is kept. Throws Refused "fetch_no_space" with the
 // numbers when what is missing doesn't fit; nothing is set then.
-[[nodiscard]] KeepReport set(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool keep, bool send);
+[[nodiscard]] KeepReport set(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool keep, bool send,
+                             unsigned int seconds = kMaxRunSeconds);
 KeepView clear(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
 struct FreeAsk {
     bool send{false};                      // false: only report
     bool archived_ok{false};               // vault::local_space::Choices
     std::optional<std::string> confirm{};  // archived_ok with send: the vault's name
+    unsigned int seconds{kMaxRunSeconds};
 };
 struct FreeReport {
     Count files{};      // at the path

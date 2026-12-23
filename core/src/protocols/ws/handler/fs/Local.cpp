@@ -35,7 +35,7 @@ json Local::keepSet(const json& payload, const std::shared_ptr<Session>& session
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
     return d::local::toJson(d::local::set(session->user, vault, path, d::flag(payload, "keep", true),
-                                          d::flag(payload, "fetch", false)));
+                                          d::flag(payload, "fetch", false), d::local::kWsRunSeconds));
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -60,7 +60,7 @@ json Local::free(const json& payload, const std::shared_ptr<Session>& session) t
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
     d::local::FreeAsk ask{.send = d::flag(payload, "apply", false), .archived_ok = d::flag(payload, "archived_ok", false),
-                          .confirm = std::nullopt};
+                          .confirm = std::nullopt, .seconds = d::local::kWsRunSeconds};
     if (payload.contains("confirm") && !payload.at("confirm").is_null()) ask.confirm = payload.at("confirm").get<std::string>();
     return d::local::toJson(d::local::free(session->user, vault, path, ask));
 } catch (...) {

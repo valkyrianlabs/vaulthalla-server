@@ -25,7 +25,8 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
 - **`system.storage.local_limit_unmet`** (card `system.storage`, warning, doesn't notify, leaves the card's severity alone,
   remedy Health › Storage): one per node listing the vaults with more on this disk than their limit and nothing left that may
-  be freed (`db::query::fs::LocalSpace::unmet`, `addLocalLimitFinding`). Recorded by `vault::local_space::enforceLimit`;
+  be freed (`db::query::fs::LocalSpace::unmet`, `addLocalLimitFinding`); what is only waiting, as an upload does
+  (`local_space::temporary`), doesn't count. Recorded by `vault::local_space::enforceLimit`;
   cleared when a pass meets the limit, or it is changed or removed. `vh status` lists them too, without changing the status.
   Test: `LocalSpaceTest.OverTheLimitTheLeastRecentlyUsedGoFirst`.
 - **`system.storage.opaque_copy_behind`** (#554 slice E2, card `system.storage`, max severity error, notifies, remedy
