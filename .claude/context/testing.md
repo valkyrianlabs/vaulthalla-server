@@ -599,7 +599,9 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   enrolls there. `ManifestStore.*` and `ManifestPublish.*Refuses*|*RejectsConditions*` (`test_manifest.cpp`) cover
   the Store seam; CLI ↔ ws:
   `VaultStorageParityTest.*` (`test_ops_parity_vault_storage.cpp`, db-only); attach-remote CLI ↔ ws:
-  `VaultRemoteParityTest.*` (`test_ops_parity_vault_remote.cpp`, db-only; attach, detach, abort).
+  `VaultRemoteParityTest.*` (`test_ops_parity_vault_remote.cpp`, db-only; attach, detach, abort). Several buckets, from
+  the commands down to ordinary passes: `VaultBucketsTest.*` (`test_vault_buckets.cpp`; `Fixture::engine()` puts the fake
+  buckets behind the storage manager's engine again after an engine swap); the engine and sync: `SyncRemotesDb.*`.
 - opaque_v1 data plane (#369, `test_opaque_layout.cpp`): `OpaqueObjectKeys.*`, `OpaqueRequestPolicy.*` and
   `OpaqueMultipart.*` are DB-free (the 60 GiB object is a sparse file behind a part-counting controller: ~20 s);
   `OpaqueLayoutTest.*` (db) makes a vault opaque_v1 before it holds anything (test mode; `UPDATE s3 SET

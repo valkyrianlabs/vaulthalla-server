@@ -111,7 +111,7 @@ plain storage, but protection locks still apply.
   the write (never refuses: a rescue path), `ops::vault_layout::start` (fresh probe; refuses an Insufficient bucket,
   spec 01 §6.1 step 5), `ops::vault_remote::attach` (a local vault attaching the bucket: `s3::probeBucket` through the
   attach's own controller, the verdict kept on `vault_remote_attach` and copied to the remote by the cutover; refuses
-  an Insufficient bucket; `vault.remote.detach` reverses it and only unbinds the `upstream_bucket` row, never touching
+  an Insufficient bucket), `ops::vault_remote::add` (likewise, recorded with the new remote; `vault.remote.detach` reverses it and only unbinds the `upstream_bucket` row, never touching
   the bucket), `vh vault storage probe`, and lazily on first use for rows from
   before 136 (`resolve`, at most one failed attempt per vault an hour). **Test mode never probes on its own**
   (`setLazyProbingForTesting`, `setControllerFactoryForTesting`): existing suites see Unknown and unchanged requests.

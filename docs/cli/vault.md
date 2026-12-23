@@ -623,13 +623,14 @@ provider changed, or when a vault reports `bucket_capability_changed`. See
 
 ### `vh vault storage probe`
 
-::usage[vh vault storage probe <vault> [--owner id|name] [--json]]
+::usage[vh vault storage probe <vault> [--owner id|name] [--remote <remote>] [--json]]
 
 ::docs-table[vh vault storage probe]{kind="options" from="cli:vault storage probe" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ## `vh vault remote`
 
@@ -641,13 +642,18 @@ reverse: it fetches and verifies every file on this server, copies the recovery 
 makes the vault local, leaving the bucket as it is; `abort` stops a detach before the switch too. See
 [Detaching A Bucket From A Vault](/vaults/s3-r2-vaults#detaching-a-bucket-from-a-vault). `access` limits what an
 S3/R2 vault may do with its bucket (read-only: no uploads, deletes or manifest publish; none: no request at all); see
-[Remote Access](/vaults/s3-r2-vaults#remote-access).
+[Remote Access](/vaults/s3-r2-vaults#remote-access). `add`, `list` and `set` give an encrypted vault that has a bucket
+further ones, and show and change them; see
+[Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault).
 
 ```bash
 vh vault remote attach <vault> --api-key <key> --bucket <name> [--storage-tier <tier>] [--accept-unpriced]
 vh vault remote status <vault-or-all>
 vh vault remote access <vault> --set full|read-only|none [--reason <text>]
 vh vault remote detach <vault> --confirm <vault name>
+vh vault remote add <vault> --api-key <key> --bucket <name> [--name <remote>] [--yes]
+vh vault remote list <vault>
+vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume | --tier <tier>
 ```
 
 ::docs-table[vh vault remote]{#vh-vault-remote-commands kind="commands" from="cli:vault remote" complete omit="join, leave, replica"}
@@ -658,6 +664,9 @@ vh vault remote detach <vault> --confirm <vault name>
 | `access` | `<vault>` |  | write | Set what an S3 or R2 vault may still do with its bucket. |
 | `status` | `<vault>` |  | read | Show where attaching a remote to a vault stands: the state (preparing, uploading, catching_up, verifying, cutover, done, failed or aborted), the bucket and how its manifest is published, the progress (files and bytes sent, the rate over the last minute and the time left when known), the cost estimate and what was actually sent, the last error, and after the switch the result of the vault's first sync pass. |
 | `abort` | `<vault>` |  | destructive | Abort attaching a remote to a vault, or detaching it, before the vault has switched. |
+| `add` | `<vault>` |  | destructive | Give a vault that already has a bucket another one, for example Backblaze B2 beside AWS, so that every file is kept in both. |
+| `list` | `<vault>` | `ls` | read | Show a vault's buckets: the name, provider, bucket, storage tier and state (filling, active or paused) of each, in which order it is read, and with several how many files it holds, what is still to be sent and why something waits. |
+| `set` | `<vault> <remote>` |  | write | Change the settings of one of a vault's buckets. |
 
 ### `vh vault remote attach`
 
@@ -687,7 +696,7 @@ vh vault remote detach <vault> --confirm <vault name>
 
 ### `vh vault remote access`
 
-::usage[vh vault remote access <vault> --set <mode> [--owner id|name] [--reason <text>] [--json]]
+::usage[vh vault remote access <vault> --set <mode> [--owner id|name] [--remote <remote>] [--all] [--reason <text>] [--json]]
 
 ::docs-table[vh vault remote access]{kind="options" from="cli:vault remote access" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -696,16 +705,19 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--reason` |  | `text` |  | no | Why (shown in the status and the audit trail). |
 | `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+| `--remote` |  | `remote` |  | no | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
+| `--all` |  | `flag` |  | no | Every bucket of the vault, instead of `--remote`. |
 
 ### `vh vault remote status`
 
-::usage[vh vault remote status <vault> [--owner id|name] [--json]]
+::usage[vh vault remote status <vault> [--owner id|name] [--remote <remote>] [--json]]
 
 ::docs-table[vh vault remote status]{kind="options" from="cli:vault remote status" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh vault remote abort`
 
@@ -718,13 +730,56 @@ vh vault remote detach <vault> --confirm <vault name>
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | no | Output in JSON format. |
 
+### `vh vault remote add`
+
+::usage[vh vault remote add <vault> --api-key name|id --bucket <name> [--name <name>] [--storage-tier <tier>] [--owner id|name] [--yes] [--json]]
+
+Without `--yes` nothing changes: the command checks the bucket and shows what would be uploaded, what must first be
+downloaded from another of the vault's buckets, and what that costs.
+
+::docs-table[vh vault remote add]{kind="options" from="cli:vault remote add" complete}
+| Option | Aliases | Type | Default | Required | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `--api-key` |  | `name\|id` |  | yes | Name or ID of the API key that reaches the bucket. |
+| `--bucket` |  | `name` |  | yes | The empty bucket to add. |
+| `--name` |  | `name` |  | no | What to call it in later commands: lowercase letters, digits, - and _ (default: from the provider, for example b2). |
+| `--storage-tier` | `--storage-class` | `tier` |  | no | Storage tier for files uploaded from now on ('none' or 'default' clears it). |
+| `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
+| `--yes` |  | `flag` |  | no | Start; without it the command only reports. |
+| `--json` | `-j` | `flag` |  | no | Output in JSON format. |
+
+### `vh vault remote list`
+
+::usage[vh vault remote list <vault> [--owner id|name] [--json]]
+
+::docs-table[vh vault remote list]{kind="options" from="cli:vault remote list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh vault remote set`
+
+::usage[vh vault remote set <vault> <remote> [--read-rank <rank>] [--pause] [--resume] [--tier <tier>] [--owner id|name] [--json]]
+
+::docs-table[vh vault remote set]{kind="options" from="cli:vault remote set" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--read-rank` |  | `rank` |  | 0 to 1000, the lowest is read first; auto: by price. |
+| `--pause` |  | `flag` |  | Send no request to the bucket until it is resumed. |
+| `--resume` |  | `flag` |  | Use a paused bucket again. |
+| `--tier` |  | `tier` |  | Storage tier for new uploads to this bucket; default clears it. |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
 ## `vh vault sync`
 
-::usage[vh vault sync <vault> [--owner id|name]]
+::usage[vh vault sync <vault> [--owner id|name] [--remote <remote>]]
 
 `vh vault sync <vault>` runs a sync pass now; the subcommands show and change the vault's sync policy and feed it
 inventory or event data. S3/R2 sync policy fields include strategy, conflict policy, interval, request budgets, and
-maximum remote-index age. Resolving conflicts is [vh sync resolve](/cli/sync). See [Sync](/vaults/sync) and
+maximum remote-index age. On a vault with several buckets a pass runs for each of them, or for the one `--remote` names;
+`dry-run` shows the plan of each, and `reconcile` and `inventory` need `--remote`. Resolving conflicts is [vh sync resolve](/cli/sync). See [Sync](/vaults/sync) and
 [Request Budgets](/cost-control/request-budgets).
 
 ```bash
@@ -736,10 +791,10 @@ vh vault sync events <vault> --file s3-events.json
 vh vault sync reconcile <vault> --allow-list-scan
 ```
 
-::docs-table[vh vault sync]{#vh-vault-sync-commands kind="commands" from="cli:vault sync" complete omit="join, leave, replica, --owner"}
+::docs-table[vh vault sync]{#vh-vault-sync-commands kind="commands" from="cli:vault sync" complete omit="join, leave, replica, --owner, --remote"}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
-| `info` | `<vault>` | `show, get` | read | Display the current synchronization settings for a specific vault. |
+| `info` | `<vault>` | `show, get` | read | Display the current synchronization settings for a specific vault, and what is recorded of its bucket (of each, with several). |
 | `dry-run` | `<vault>` | `dryrun, plan` | read | Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index. |
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
 | `inventory` | `<vault>` | `import-inventory, inventory-import` | write | Import a local S3 Inventory CSV into the remote object index without downloading object bodies. |
@@ -757,7 +812,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 
 ### `vh vault sync dry-run`
 
-::usage[vh vault sync dry-run <vault> [--owner id|name] [--refresh-index] [--refresh-pricing] [--no-pricing]]
+::usage[vh vault sync dry-run <vault> [--owner id|name] [--remote <remote>] [--refresh-index] [--refresh-pricing] [--no-pricing]]
 
 ::docs-table[vh vault sync dry-run]{kind="options" from="cli:vault sync dry-run" complete}
 | Option | Aliases | Type | Default | Summary |
@@ -766,20 +821,22 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `--refresh-index` | `--refresh-remote-index` | `flag` |  | Refresh the remote index manifest before planning. Requires sync trigger permission and may issue S3 HEAD/GET requests. |
 | `--refresh-pricing` |  | `flag` |  | Ask for a price catalog fetch in the background now; this dry-run prices from the catalog already cached. |
 | `--no-pricing` |  | `flag` |  | Skip storage-rate price estimates for this dry-run. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh vault sync reconcile`
 
-::usage[vh vault sync reconcile <vault> [--owner id|name] [--allow-list-scan]]
+::usage[vh vault sync reconcile <vault> [--owner id|name] [--remote <remote>] [--allow-list-scan]]
 
 ::docs-table[vh vault sync reconcile]{kind="options" from="cli:vault sync reconcile" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--allow-list-scan` |  | `flag` |  | Allow a full S3 ListObjectsV2 scan when no LIST budget is configured. |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh vault sync inventory`
 
-::usage[vh vault sync inventory <vault> --file <path> [--owner id|name] [--schema <columns>] [--has-header]]
+::usage[vh vault sync inventory <vault> --file <path> [--owner id|name] [--remote <remote>] [--schema <columns>] [--has-header]]
 
 ::docs-table[vh vault sync inventory]{kind="options" from="cli:vault sync inventory" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -788,6 +845,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `--owner` | `-o` | `id\|name` |  | no | User ID or username of the vault owner (required if using name). |
 | `--schema` |  | `columns` |  | no | Comma-separated CSV columns when the inventory file has no header. |
 | `--has-header` | `--header` | `flag` |  | no | Treat the first inventory CSV row as a header row. |
+| `--remote` |  | `remote` |  | no | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
 
 ### `vh vault sync events`
 
