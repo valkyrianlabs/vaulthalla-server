@@ -1,7 +1,7 @@
 ---
 title: vh fs
 navTitle: fs
-description: Reference for vh fs - list, download, upload, create, move, delete and restore archived vault files over the control socket, without a mount.
+description: Reference for vh fs - list, download, upload, create, move, delete and restore archived vault files, and choose what stays on the server's disk, over the control socket, without a mount.
 order: 122
 status: published
 tags:
@@ -26,6 +26,9 @@ vh fs restore <vault> <path> [--days <n>] [--tier standard|bulk] [--yes] [--owne
 vh fs tier set <vault> <path> <tier> [--owner <user>]
 vh fs tier clear|show <vault> <path> [--owner <user>]
 vh fs tier apply <vault> <path> [--yes] [--owner <user>]
+vh fs keep set <vault> <path> [--off] [--yes] [--owner <user>]
+vh fs keep clear|show <vault> <path> [--owner <user>]
+vh fs free <vault> <path> [--archived-ok --confirm <vault>] [--yes] [--owner <user>]
 ```
 
 `vh` itself reads the local file (or standard input) for `put` and writes the local file for `get`; the daemon only
@@ -39,7 +42,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | Code | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`, `tier apply`: a request failed or was refused. |
+| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`, `tier apply`, `keep set`: a request failed or was refused. `keep set`: it doesn't fit. `free`: it stopped early, or the file has to stay. |
 | `64` | Invalid arguments. |
 | `65` | A damaged or incomplete transfer. |
 | `66` | No such file (local or, where you can read, in the vault). |
@@ -65,6 +68,8 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (restorable from there), folders and links are removed. |
 | `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
 | `tier` |  |  |  | Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. |
+| `keep` |  |  |  | Choose what of an S3 vault always stays on this server's disk. |
+| `free` | `<vault> <path>` |  | destructive | Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the vault's buckets can give them back. |
 
 ## `vh fs ls`
 
@@ -240,3 +245,74 @@ files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the pro
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--yes` |  | `flag` |  | Rewrite the objects; without it the command only reports. |
 | `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
+
+## `vh fs keep`
+
+::docs-table[vh fs keep]{#vh-fs-keep-commands kind="commands" from="cli:fs keep" complete}
+| Command | Arguments | Aliases | Effect | Summary |
+| --- | --- | --- | --- | --- |
+| `set` | `<vault> <path>` |  | write | Keep a file, or everything in a folder, on this server's disk, whatever the vault's local limit says. |
+| `clear` | `<vault> <path>` |  | write | Remove a file's or folder's own setting: the next one above it holds again, and without one its files may be freed. |
+| `show` | `<vault> <path>` |  | read | Show whether a path is kept on this server's disk, by which setting, and how much of it is there now. |
+
+These choose what of an S3 vault always stays on **this server's** disk. What Vaulthalla Desktop keeps downloaded on a Mac
+is set in Finder and has nothing to do with it. How keeping, freeing and the limit work together is in
+[What stays on this server's disk](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk).
+
+### `vh fs keep set`
+
+::usage[vh fs keep set <vault> <path> [--owner id|name] [--yes] [--off]]
+
+The nearest setting at or above a file holds, so one folder inside a kept folder can be let go with `--off`. When everything
+at the path is on the disk already, the setting is made at once. When files have to be downloaded first, the command shows
+how many, from which bucket, what that costs and how much room there is, and changes nothing until you add `--yes`. It is
+refused with the numbers when they don't fit. Archived files are listed; `vh fs restore` makes them readable first.
+
+Needs the permission to edit the vault, and the vault's sync trigger permission to download.
+
+::docs-table[vh fs keep set]{kind="options" from="cli:fs keep set" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--yes` |  | `flag` |  | Set it and download what isn't on this server's disk yet; without it a command that would have to download only reports. |
+| `--off` |  | `flag` |  | Don't keep it: its files may be freed though a folder above it is kept. |
+
+### `vh fs keep clear`
+
+::usage[vh fs keep clear <vault> <path> [--owner id|name]]
+
+::docs-table[vh fs keep clear]{kind="options" from="cli:fs keep clear" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+### `vh fs keep show`
+
+::usage[vh fs keep show <vault> <path> [--owner id|name]]
+
+For a folder it also lists the settings below it. For a file it shows what each of the vault's buckets has of it. It reads
+this server's records and sends no request.
+
+::docs-table[vh fs keep show]{kind="options" from="cli:fs keep show" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs free`
+
+::usage[vh fs free <vault> <path> [--owner id|name] [--confirm vault] [--yes] [--archived-ok]]
+
+Deletes the copies of a file, or of a folder's files, from this server's disk. The files stay in the vault: they are listed
+as before, and opening one downloads it again. Without `--yes` nothing is deleted: the command shows how much would go, what
+stays and why.
+
+With `--yes` every bucket is asked about each file right before its copy goes. A copy stays whenever that doesn't prove that
+the file can be read back, so less may go than the report said. One run takes up to five minutes; run it again for the rest.
+
+::docs-table[vh fs free]{kind="options" from="cli:fs free" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--confirm` |  | `vault` |  | The vault's name, to confirm --archived-ok. |
+| `--yes` |  | `flag` |  | Free the files; without it the command only reports. |
+| `--archived-ok` |  | `flag` |  | Also free files whose other copies are all archived: opening one then needs a paid restore that takes hours. With --yes it also needs --confirm. |

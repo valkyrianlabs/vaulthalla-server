@@ -323,6 +323,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 | `--api-key` |  | `name\|id` |  | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | S3 Vault Options | Name of the S3 bucket. |  |
 | `--storage-tier` | `--storage-class` | `tier` |  | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
+| `--local-limit` |  | `size\|off` |  | S3 Vault Options | How much of the vault may stay on this server's disk ('off', the default, removes the limit). See [A limit for this server's disk](/vaults/s3-r2-vaults#a-limit-for-this-servers-disk). |  |
 | `--sync-strategy` | `--strategy` | `cache\|sync\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults (new vaults default to vaults.s3.default_remote_sync_strategy in config.yaml). |  |
 | `--encrypt` |  | `flag` |  | S3 Vault Options | Enable upstream encryption for the S3 vault. |  |
 | `--no-encrypt` |  | `flag` |  | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |

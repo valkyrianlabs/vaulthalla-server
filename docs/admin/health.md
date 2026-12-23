@@ -91,6 +91,7 @@ to.
 | `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
 | `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
 | `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
+| `system.storage.local_limit_unmet` | A vault keeps more on this server's disk than its [local limit](/vaults/s3-r2-vaults#a-limit-for-this-servers-disk), and nothing else may be freed. No file is at risk; the message says how to list what stays and why | warning | Health › Storage |
 | `system.storage.opaque_copy_behind` | An opaque copy of one of this server's vaults has failed and waits on a person (an error, at once), or has not been current for more than a day while publishing is retried (a warning) | error | Linked servers › Mirrored vaults |
 | `system.storage.opaque_copy_removed` | The server that held an opaque copy of one of this server's vaults removed it; nothing is published there any more. Cleared once the vault is offered to that server again and accepted | error | Linked servers › Mirrored vaults |
 | `system.storage.aws_credentials_failing` | AWS refuses the [IAM Roles Anywhere](/vaults/aws-roles-anywhere#when-aws-refuses) sign-in of an API key or SES email: a warning while the last session still works, then an error | error | Health › Storage |
