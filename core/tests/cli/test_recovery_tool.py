@@ -82,10 +82,28 @@ class RecoveryTool(unittest.TestCase):
         self.assertEqual(vaults[0]["origin"], {"node_id": "00000000-0000-4000-8000-000000000001", "vault_id": 42})
         self.assertEqual(vaults[0]["attestation_public_keys"][0]["key_id"], 3)
         self.assertEqual(vaults[0]["checkpoint"]["epoch"], 812)
+        self.assertNotIn("bucket_checkpoints", vaults[0], "a server from before several buckets")
         # Pinning it again replaces the entry instead of adding a second one.
         r = run("kit", "add-vault", str(self.kit), "--status", "-", stdin=json.dumps(status))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(json.loads(self.kit.read_text())["vaults"]), 1)
+
+    def test_add_vault_pins_every_buckets_position(self) -> None:
+        self.create()
+        status = {"vault_id": 42, "vault_uid": "as4f38nkrkaydxr834n3pk2xdr", "attestation_public_keys": [], "checkpoint": None,
+                  "bucket_checkpoints": [{"remote": "aws", "bucket": "photos", "endpoint": "s3.us-east-1.amazonaws.com",
+                                          "epoch": 812, "root_sha256": "ab" * 32, "at": "2026-12-23T09:00:00Z"},
+                                         {"remote": "b2", "bucket": "photos", "endpoint": "s3.us-west-004.backblazeb2.com",
+                                          "epoch": 97, "root_sha256": "cd" * 32, "at": None}]}
+        r = run("kit", "add-vault", str(self.kit), "--status", "-", stdin=json.dumps(status))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        vault = json.loads(self.kit.read_text())["vaults"][0]
+        self.assertNotIn("checkpoint", vault)
+        self.assertEqual(vault["bucket_checkpoints"],
+                         [{"bucket": "photos", "endpoint": "s3.us-east-1.amazonaws.com", "epoch": 812,
+                           "root_sha256": "ab" * 32, "at": "2026-12-23T09:00:00Z"},
+                          {"bucket": "photos", "endpoint": "s3.us-west-004.backblazeb2.com", "epoch": 97,
+                           "root_sha256": "cd" * 32}])
 
     def test_a_damaged_kit_is_refused(self) -> None:
         self.create()

@@ -8,7 +8,8 @@
 //   vh-recovery kit public-key kit.json               the recipient public key (base64)
 //   vh-recovery kit add-vault kit.json --status s.json
 //                                                     pin a vault from `vh vault keys status <vault> --json`: its uid,
-//                                                     origin node, attestation public keys and manifest checkpoint
+//                                                     origin node, attestation public keys and the manifest
+//                                                     checkpoint of each of its buckets
 //   vh-recovery kit show kit.json                     what the kit holds (never the seed)
 //
 // A kit file is written with mode 0600 and never over an existing file (add-vault replaces it atomically).
@@ -155,6 +156,9 @@ int addVault(const std::vector<std::string>& args) {
                 keys.push_back({{"key_id", k.at("key_id")}, {"public_key", k.at("public_key")}});
         entry["attestation_public_keys"] = keys;
         if (s.contains("checkpoint") && s["checkpoint"].is_object()) entry["checkpoint"] = s["checkpoint"];
+        // One per bucket, each saying which bucket it is of. For a vault with one bucket too, beside `checkpoint`: only so
+        // can a restore tell that bucket from one the vault gets later.
+        if (s.contains("bucket_checkpoints")) entry["bucket_checkpoints"] = s["bucket_checkpoints"];
         auto vault = vl::keykit::kitVaultFromJson(entry);
         std::erase_if(kit.vaults, [&](const auto& v) { return v.vault_uid == vault.vault_uid; });
         kit.vaults.push_back(std::move(vault));

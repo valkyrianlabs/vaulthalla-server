@@ -28,6 +28,17 @@ public:
     // functions are what the server's StateStore (sync/vault_manifest/Service.cpp) calls for one vault.
     [[nodiscard]] static vl::vaultfmt::manifest::ChainState state(RemoteRef remote);
 
+    // The recorded chain position of each of the vault's buckets, in the order they were added; a bucket without a
+    // recorded root is left out.
+    struct Position {
+        std::string remote, bucket;           // its name in the vault, its name at the provider
+        std::string endpoint;                 // its API key's S3 endpoint
+        uint64_t epoch{};
+        std::string root_sha256;
+        std::optional<std::string> recorded_at;   // ISO 8601, UTC: when this server published it or took it over
+    };
+    [[nodiscard]] static std::vector<Position> positions(uint32_t vaultId);
+
     // A root this vault published (or verified as the next one): its chain position and ETag, plus its sids in the
     // root history, which keeps the newest kRetainedRoots. Clears a recorded refusal (the chain moved on), and the
     // applying marker when it names this root. In the same transaction the base copy (remote_manifest_state.base_root,

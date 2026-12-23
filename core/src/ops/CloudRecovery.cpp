@@ -143,7 +143,10 @@ std::vector<std::vector<uint8_t>> bucketEnvelopes(const vault::model::Vault& vau
 
 std::string uidPath(const std::string& vaultUid) { return "/v1/recovery/vaults/" + vaultUid; }
 
-// The request body of an enrollment (PUT /v1/recovery/vaults/{uid}).
+// The request body of an enrollment (PUT /v1/recovery/vaults/{uid}). The checkpoint is there for a vault with one bucket
+// only (KeyStatus::checkpoint). The cloud has room for one, without the bucket it is of, and isn't told the names of the
+// vault's buckets; what it recorded while the vault had one bucket stays there, and a restore takes it for what it is
+// (vault::recover, a checkpoint without a name).
 nlohmann::json bodyOf(const vault_keys::KeyStatus& ks, const unsigned int vaultId,
                       const std::vector<std::vector<uint8_t>>& envelopes) {
     auto encoded = nlohmann::json::array();

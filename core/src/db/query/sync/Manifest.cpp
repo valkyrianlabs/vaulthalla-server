@@ -111,6 +111,26 @@ vl::vaultfmt::manifest::ChainState Manifest::state(const RemoteRef remote) {
     });
 }
 
+std::vector<Manifest::Position> Manifest::positions(const uint32_t vaultId) {
+    using namespace manifest_query_detail;
+    return Transactions::exec("Manifest::positions", [&](pqxx::work& txn) {
+        std::vector<Position> out;
+        for (const auto& row : txn.exec(
+                 "SELECT r.name, r.bucket, k.endpoint, s.epoch, s.root_sha256, "
+                 "       to_char(h.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS recorded_at "
+                 "FROM vault_remote r JOIN api_keys k ON k.id = r.api_key_id "
+                 "JOIN remote_manifest_state s ON s.remote_id = r.id AND s.manifest_key = $2 "
+                 "LEFT JOIN remote_manifest_root h ON h.remote_id = r.id AND h.epoch = s.epoch "
+                 "WHERE r.vault_id = $1 AND s.epoch IS NOT NULL AND s.root_sha256 IS NOT NULL ORDER BY r.id",
+                 pqxx::params{vaultId, kRootStateKey}))
+            out.push_back({.remote = row["name"].as<std::string>(), .bucket = row["bucket"].as<std::string>(),
+                           .endpoint = row["endpoint"].as<std::string>(), .epoch = row["epoch"].as<uint64_t>(),
+                           .root_sha256 = row["root_sha256"].as<std::string>(),
+                           .recorded_at = optText(row["recorded_at"])});
+        return out;
+    });
+}
+
 void Manifest::setWritersChange(pqxx::work& txn, const RemoteRef remote,
                                 const std::optional<vl::vaultfmt::manifest::WritersChange>& change) {
     using namespace manifest_query_detail;
